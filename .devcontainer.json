@@ -27,7 +27,7 @@
         "editor.formatOnType": false,
         "files.trimTrailingWhitespace": true,
         "python.languageServer": "None",
-        "basedpyright.importStrategy": "fromEnvironment",
+        "basedpyright.importStrategy": "useBundled",
         "python.defaultInterpreterPath": "${containerEnv:PWD}/.venv/bin/python",
         "[python]": {
           "editor.defaultFormatter": "charliermarsh.ruff"

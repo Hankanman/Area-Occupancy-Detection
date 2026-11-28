@@ -52,6 +52,3 @@ tmp/
 
 # Throwaway Home Assistant instances built by scripts/harness
 instances/
-
-# Personal editor settings (scripts/bootstrap seeds them from settings.default.json)
-.vscode/settings.json
