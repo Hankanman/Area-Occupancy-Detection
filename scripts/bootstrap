@@ -44,6 +44,11 @@ else
   echo "    WARNING: libturbojpeg not found. Install it manually for camera snapshot support."
 fi
 
+if [ ! -f ".vscode/settings.json" ]; then
+    echo "==> Creating .vscode/settings.json from the defaults..."
+    cp .vscode/settings.default.json .vscode/settings.json
+fi
+
 echo "==> Creating virtual environment if needed..."
 if [ ! -d ".venv" ]; then
     uv venv --python 3.14

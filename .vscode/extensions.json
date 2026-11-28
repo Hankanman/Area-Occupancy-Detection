@@ -1,7 +1,10 @@
 {
   "recommendations": [
     "charliermarsh.ruff",
-    "ms-python.python",
-    "prettier.prettier-vscode"
+    "detachhead.basedpyright",
+    "ms-python.python"
+  ],
+  "unwantedRecommendations": [
+    "ms-python.vscode-pylance"
   ]
 }

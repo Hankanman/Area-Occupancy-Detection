@@ -1,21 +1,27 @@
 {
-    // Please keep this file (mostly!) in sync with settings in home-assistant/.devcontainer/devcontainer.json
-    // Added --no-cov to work around TypeError: message must be set
-    // https://github.com/microsoft/vscode-python/issues/14067
-    "python.testing.pytestArgs": [
-        "--no-cov"
-    ],
-    // https://code.visualstudio.com/docs/python/testing#_pytest-configuration-settings
-    "python.testing.pytestEnabled": false,
-    // https://code.visualstudio.com/docs/python/linting#_general-settings
-    "pylint.importStrategy": "fromEnvironment",
-    "json.schemas": [
-        {
-            "fileMatch": [
-                "homeassistant/components/*/manifest.json"
-            ],
-            // This value differs between working with devcontainer and locally, therefor this value should NOT be in sync!
-            "url": "./script/json_schemas/manifest_schema.json"
+    // Copied to .vscode/settings.json by scripts/bootstrap if that file is
+    // missing. settings.json is yours (git-ignored); change this file only
+    // for settings every contributor should get.
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+    // basedpyright (configured in pyproject.toml) provides the language
+    // features, so the Python extension mustn't start a second server.
+    "python.languageServer": "None",
+    "basedpyright.importStrategy": "fromEnvironment",
+    "python.testing.pytestEnabled": true,
+    "python.testing.unittestEnabled": false,
+    // --no-cov: the coverage plugin breaks test discovery
+    // (https://github.com/microsoft/vscode-python/issues/14067).
+    "python.testing.pytestArgs": ["tests", "--no-cov"],
+    "ruff.importStrategy": "fromEnvironment",
+    "[python]": {
+        "editor.defaultFormatter": "charliermarsh.ruff",
+        "editor.formatOnSave": true,
+        "editor.codeActionsOnSave": {
+            "source.fixAll.ruff": "explicit",
+            "source.organizeImports.ruff": "explicit"
         }
-    ]
+    },
+    "files.eol": "\n",
+    "files.trimTrailingWhitespace": true,
+    "files.insertFinalNewline": true
 }

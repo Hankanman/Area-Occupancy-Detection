@@ -15,8 +15,8 @@
       "extensions": [
         "charliermarsh.ruff",
         "github.vscode-pull-request-github",
+        "detachhead.basedpyright",
         "ms-python.python",
-        "ms-python.vscode-pylance",
         "ryanluker.vscode-coverage-gutters"
       ],
       "settings": {
@@ -26,8 +26,8 @@
         "editor.formatOnSave": true,
         "editor.formatOnType": false,
         "files.trimTrailingWhitespace": true,
-        "python.analysis.typeCheckingMode": "basic",
-        "python.analysis.autoImportCompletions": true,
+        "python.languageServer": "None",
+        "basedpyright.importStrategy": "fromEnvironment",
         "python.defaultInterpreterPath": "${containerEnv:PWD}/.venv/bin/python",
         "[python]": {
           "editor.defaultFormatter": "charliermarsh.ruff"
