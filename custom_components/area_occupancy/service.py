@@ -276,7 +276,7 @@ async def _export_config(hass: HomeAssistant, call: ServiceCall) -> dict[str, An
     The areas are read from their config subentries, which is where they have
     lived since CONF_VERSION 19; an entry that still carries the legacy list
     (one that has not been migrated yet) is read from that instead. The
-    export is what users paste into bug reports and the simulator, so it has
+    export is what users paste into bug reports, so it has
     to describe the whole instance either way.
     """
     try:
