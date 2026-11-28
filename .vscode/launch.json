@@ -2,14 +2,19 @@
   "version": "0.2.0",
   "configurations": [
     {
-      // The devcontainer's Home Assistant, as scripts/develop runs it.
       "name": "Home Assistant",
       "type": "debugpy",
       "request": "launch",
       "module": "homeassistant",
       "justMyCode": false,
-      "args": ["--debug", "-c", "${workspaceFolder}/config"],
-      "env": { "PYTHONPATH": "${workspaceFolder}/custom_components" }
+      "args": [
+        "--debug",
+        "-c",
+        "${workspaceFolder}/config"
+      ],
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/custom_components"
+      }
     },
     {
       "name": "Debug current test file",
@@ -18,16 +23,20 @@
       "module": "pytest",
       "justMyCode": false,
       "console": "integratedTerminal",
-      "args": ["-vv", "--no-cov", "${file}"]
+      "args": [
+        "-vv",
+        "--no-cov",
+        "${file}"
+      ]
     },
     {
-      // Attach to a Home Assistant running the debugpy integration
-      // (https://www.home-assistant.io/integrations/debugpy/), with this
-      // integration installed in its config/custom_components.
       "name": "Attach to Home Assistant",
       "type": "debugpy",
       "request": "attach",
-      "connect": { "host": "homeassistant.local", "port": 5678 },
+      "connect": {
+        "host": "homeassistant.local",
+        "port": 5678
+      },
       "pathMappings": [
         {
           "localRoot": "${workspaceFolder}/custom_components/area_occupancy",
