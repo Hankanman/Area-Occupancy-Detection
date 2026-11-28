@@ -140,7 +140,7 @@ class ContinuityState:
                     for day, counters in (data.get("days") or {}).items()
                 },
             )
-        except (AttributeError, KeyError, TypeError, ValueError):
+        except AttributeError, KeyError, TypeError, ValueError:
             return cls()
 
 

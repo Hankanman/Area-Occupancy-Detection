@@ -365,7 +365,7 @@ def _numeric_state(client: Client, entity_id: str) -> float | None:
         return None
     try:
         return float(state["state"])
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 

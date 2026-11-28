@@ -203,7 +203,7 @@ class OnlinePriorState:
                     if isinstance(entry, dict)
                 ],
             )
-        except (KeyError, TypeError, ValueError):
+        except KeyError, TypeError, ValueError:
             return cls()
 
 
@@ -350,7 +350,7 @@ class OnlinePriorEstimator:
                     streak += 1
                 else:
                     break
-            except (KeyError, TypeError, ValueError):
+            except KeyError, TypeError, ValueError:
                 break
         return streak
 
@@ -461,6 +461,6 @@ class OnlinePriorEstimator:
                     streak += 1
                 else:
                     break
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 break
         return streak

@@ -220,7 +220,7 @@ class LikelihoodShadowState:
                     if isinstance(entry, dict)
                 ],
             )
-        except (AttributeError, TypeError, ValueError):
+        except AttributeError, TypeError, ValueError:
             return cls()
 
 

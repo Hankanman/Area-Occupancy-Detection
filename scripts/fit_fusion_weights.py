@@ -85,7 +85,7 @@ def _load_entities(conn: sqlite3.Connection, area: str) -> dict[str, dict]:
             continue
         try:
             defaults = DEFAULT_TYPES[InputType(entity_type)]
-        except (KeyError, ValueError):
+        except KeyError, ValueError:
             continue
         if not defaults.get("active_states"):
             continue  # numeric types: see limitations header
