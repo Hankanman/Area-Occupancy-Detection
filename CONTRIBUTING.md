@@ -49,7 +49,7 @@ People *love* thorough bug reports. I'm not even kidding.
 This project uses a **devcontainer** for a consistent development environment. When you open this repository in VS Code (or another IDE that supports devcontainers), you'll be prompted to reopen the project in a container. **Accept this prompt** - it will automatically:
 
 - Set up the development environment
-- Install all dependencies (root project, simulator, and docs)
+- Install all dependencies (root project and docs)
 - Configure the development tools
 - Set up pre-commit hooks
 

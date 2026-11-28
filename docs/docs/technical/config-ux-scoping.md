@@ -177,8 +177,6 @@ right shape for *adding* an area and the wrong shape for *editing* one.
   changes (reload) from settings changes (in-place update). Any new write path
   should go through `hass.config_entries.async_update_entry` so this listener
   keeps doing that job.
-- `simulator/app.py` already recomputes probability in-process from
-  `Entity`/`EntityType`/`Decay`. That is the seed of a preview endpoint.
 - `number.py::Threshold` is the precedent for a per-area config entity that
   writes back through `AreaConfig.update_config()`.
 
@@ -246,7 +244,7 @@ The command would compute, from the live evidence the coordinator already
 holds for that area plus the candidate weights/threshold/decay in
 `user_input`, the probability and occupied/not-occupied result, and re-send
 on every form change. The maths is the same call chain `Area.probability()`
-uses; the simulator already shows how to run it outside the coordinator.
+uses, run against the candidate values instead of the saved ones.
 
 This is the one feature a custom panel would have offered that the native
 form otherwise lacks, and it is the cheapest part of the whole plan.
