@@ -52,6 +52,8 @@ from .const import (
     ONLINE_PRIOR_STORE_KEY_PREFIX,
     ONLINE_PRIOR_STORE_VERSION,
     PLATFORMS,
+    SHOWER_SHADOW_STORE_KEY_PREFIX,
+    SHOWER_SHADOW_STORE_VERSION,
     TIME_PRIORS_CARD_FILENAME,
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
     TRANSITION_SHADOW_STORE_VERSION,
@@ -580,6 +582,18 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         except Exception:
             _LOGGER.exception(
                 "Failed to remove continuity storage during entry removal %s",
+                entry.entry_id,
+            )
+
+        try:
+            await Store(
+                hass,
+                SHOWER_SHADOW_STORE_VERSION,
+                f"{SHOWER_SHADOW_STORE_KEY_PREFIX}.{entry.entry_id}",
+            ).async_remove()
+        except Exception:
+            _LOGGER.exception(
+                "Failed to remove shower shadow storage during entry removal %s",
                 entry.entry_id,
             )
 

@@ -493,6 +493,9 @@ TRANSITION_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.transition_shadow"
 # --- Shadow presence continuity for open-plan rooms (#558) ---
 CONTINUITY_STORE_VERSION: Final = 1
 CONTINUITY_STORE_KEY_PREFIX: Final = f"{DOMAIN}.continuity"
+# --- Shadow showering decay stretch (#676) ---
+SHOWER_SHADOW_STORE_VERSION: Final = 1
+SHOWER_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.shower_shadow"
 # Largest gap in any next-room share that counts as agreeing.
 TRANSITION_DIFF_TOLERANCE: Final = 0.1
 

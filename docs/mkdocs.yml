@@ -114,6 +114,7 @@ nav:
       - Wasp in Box: features/wasp-in-box.md
       - Sleep Presence: features/sleep-presence.md
       - Activity Detection: features/activity-detection.md
+      - Bathrooms and Showers: features/bathrooms.md
       - Decay: features/decay.md
       - Entities: features/entities.md
       - Sensor Health: features/sensor-health.md
