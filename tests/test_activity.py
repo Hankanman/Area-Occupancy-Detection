@@ -42,6 +42,7 @@ def _make_entity(
     gaussian_params: GaussianParams | None = None,
     ha_device_class: str | None = None,
     media_is_tv_source: bool = False,
+    media_content_kind: str | None = None,
 ) -> Mock:
     """Build a lightweight mock entity for scoring tests."""
     entity = Mock()
@@ -56,6 +57,7 @@ def _make_entity(
     entity.learned_gaussian_params = gaussian_params
     entity.ha_device_class = ha_device_class
     entity.media_is_tv_source = media_is_tv_source
+    entity.media_content_kind = media_content_kind
     entity.active = evidence is True or is_decaying
     return entity
 
@@ -865,30 +867,33 @@ class TestDeviceClassFiltering:
         )
 
     @pytest.mark.parametrize(
-        ("motion_on", "expected_confidence"),
+        ("device_class", "content_kind", "expected"),
         [
-            # Media 0.6 + motion 0.1, over the definition's total weight 1.0.
-            (True, 0.7),
-            # Media 0.6 alone.
-            (False, 0.6),
+            # No device class: the content decides (#696).
+            (None, "tv", ActivityId.WATCHING_TV),
+            (None, "music", ActivityId.LISTENING_TO_MUSIC),
+            # A speaker playing a film (a soundbar) is TV.
+            ("speaker", "tv", ActivityId.WATCHING_TV),
+            ("speaker", "music", ActivityId.LISTENING_TO_MUSIC),
+            # A TV's class is trusted even when it streams music.
+            ("tv", "music", ActivityId.WATCHING_TV),
         ],
     )
-    def test_media_without_device_class_is_watching_tv(
-        self, motion_on: bool, expected_confidence: float
+    def test_media_content_type_decides_when_class_is_missing_or_speaker(
+        self,
+        device_class: str | None,
+        content_kind: str | None,
+        expected: ActivityId,
     ) -> None:
-        """A playing media_player with no device class reads as TV (#696).
-
-        Before, it matched neither TV nor music, so motion (0.2 in music,
-        0.1 in TV) decided and a playing Apple TV read as music.
-        """
+        """What the player says it is playing settles TV vs music (#696)."""
         media = _make_entity(
-            "media_player.apple_tv",
+            "media_player.lounge",
             InputType.MEDIA,
             evidence=True,
-            ha_device_class=None,
+            ha_device_class=device_class,
+            media_content_kind=content_kind,
         )
-        motion = _make_entity("binary_sensor.m1", InputType.MOTION, evidence=motion_on)
-
+        motion = _make_entity("binary_sensor.m1", InputType.MOTION, evidence=False)
         area = _make_area(
             purpose=AreaPurpose.SOCIAL,
             entities_by_type={
@@ -896,29 +901,29 @@ class TestDeviceClassFiltering:
                 InputType.MOTION: [motion],
             },
         )
-        result = detect_activity(area)
-        assert result.activity_id == ActivityId.WATCHING_TV
-        assert result.confidence == pytest.approx(expected_confidence)
+        assert detect_activity(area).activity_id == expected
 
-    def test_media_without_device_class_is_not_music(self) -> None:
-        """An unclassed media_player is not music evidence; a speaker still is."""
+    def test_unclassed_media_with_unknown_content_matches_neither(self) -> None:
+        """No class and no telling content type: no TV or music evidence."""
         media = _make_entity(
             "media_player.apple_tv",
             InputType.MEDIA,
             evidence=True,
             ha_device_class=None,
+            media_content_kind=None,
         )
-        motion = _make_entity("binary_sensor.m1", InputType.MOTION, evidence=True)
-
+        motion = _make_entity("binary_sensor.m1", InputType.MOTION, evidence=False)
         area = _make_area(
-            purpose=AreaPurpose.WORKING,  # music is allowed here, TV is not
+            purpose=AreaPurpose.SOCIAL,
             entities_by_type={
                 InputType.MEDIA: [media],
                 InputType.MOTION: [motion],
             },
         )
-        result = detect_activity(area)
-        assert result.activity_id != ActivityId.LISTENING_TO_MUSIC
+        assert detect_activity(area).activity_id not in (
+            ActivityId.WATCHING_TV,
+            ActivityId.LISTENING_TO_MUSIC,
+        )
 
 
 # ─── Speaker Relaying TV Audio (media_is_tv_source) ──────────────────

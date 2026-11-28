@@ -38,7 +38,9 @@ Each activity definition contains a list of **indicators** — sensor types with
 
 ### TV or music?
 
-Media players are told apart by their Home Assistant device class: `tv` counts as watching TV, `speaker` as listening to music, and `receiver` as either. A soundbar playing from its TV input counts as TV. A media player with no device class (an Apple TV, some TVs) counts as TV.
+Media players are told apart by their Home Assistant device class: `tv` counts as watching TV, `speaker` as listening to music, and `receiver` as either. A soundbar playing from its TV input counts as TV.
+
+When a player has no device class (an Apple TV, some TVs) or is a speaker, what it says it is playing decides: a film, show, episode or video counts as TV, and music or a podcast counts as music. This comes from the player's `media_content_type` attribute. If the player reports neither, it still counts towards occupancy but not towards either activity.
 
 If a player is still detected wrongly, set its class in `configuration.yaml`. Media players have no **Show as** option in the UI:
 
