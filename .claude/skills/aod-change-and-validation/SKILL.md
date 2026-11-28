@@ -515,7 +515,7 @@ Use `coordinator_with_sensors` (or build your own real states via `hass.states.a
 
 ### Pure math tests
 
-Live in `tests/test_utils.py` (1234 lines) — **not** `test_calculate_prob.py`. AGENTS.md's "Common Workflows → Modifying Bayesian Calculation" section says to update `tests/test_calculate_prob.py or similar`; the repo shows the actual file is `tests/test_utils.py`, class `TestBayesianProbability` (plus `TestCombinePriors`, `TestSigmoidFunctions`, `TestApplyActivityBoost`, `TestCombinedProbability`, `TestSigmoidVsBayesian`, `TestPresenceEnvironmentalSplit`, `TestMapBinaryStateToSemantic`). Treat AGENTS.md's filename here as stale and use this table instead. (There is also a stale `.github/instructions/testing_requirements.instructions.md` that lists files like `test_calculate_prior.py`, `test_calculate_prob.py`, `test_storage.py`, `test_probabilities.py`, `test_types.py`, `test_ml_models.py` — **none of these exist in `tests/` today.** Do not trust that file's file list; it predates the current architecture. Use `ls tests/` as ground truth.)
+Live in `tests/test_utils.py` (1234 lines) — **not** `test_calculate_prob.py`. AGENTS.md's "Common Workflows → Modifying Bayesian Calculation" section says to update `tests/test_calculate_prob.py or similar`; the repo shows the actual file is `tests/test_utils.py`, class `TestBayesianProbability` (plus `TestCombinePriors`, `TestSigmoidFunctions`, `TestApplyActivityBoost`, `TestCombinedProbability`, `TestSigmoidVsBayesian`, `TestPresenceEnvironmentalSplit`, `TestMapBinaryStateToSemantic`). Treat AGENTS.md's filename here as stale and use this table instead. Use `ls tests/` as ground truth.
 
 ## The golden test-file map
 
