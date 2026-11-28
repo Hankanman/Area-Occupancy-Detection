@@ -168,7 +168,7 @@ reportImplicitStringConcatenation = false
 # requires 3.14 for homeassistant==2026.9.0. py314 target makes ruff-format
 # strip except-tuple parentheses (PEP 758), which is a SyntaxError on 3.13 —
 # keep this at the runtime floor, not the dev interpreter version.
-target-version = "py313"
+target-version = "py314"
 required-version = ">=0.13.0"
 
 [tool.ruff.lint]

@@ -15,9 +15,24 @@
         "editor.codeActionsOnSave": {
             "source.fixAll.ruff": "explicit",
             "source.organizeImports.ruff": "explicit"
-        }
+        },
+        "editor.rulers": [
+            88
+        ]
     },
     "files.eol": "\n",
     "files.trimTrailingWhitespace": true,
-    "files.insertFinalNewline": true
+    "files.insertFinalNewline": true,
+    "files.watcherExclude": {
+        "**/.venv/**": true,
+        "**/__pycache__/**": true,
+        "config/.storage/**": true
+    },
+    "search.exclude": {
+        "**/.venv": true,
+        "config/.storage": true,
+        "config/*.log*": true,
+        "htmlcov": true,
+        "docs/site": true
+    }
 }

@@ -2,7 +2,9 @@
   "recommendations": [
     "charliermarsh.ruff",
     "detachhead.basedpyright",
-    "ms-python.python"
+    "github.vscode-pull-request-github",
+    "ms-python.python",
+    "ryanluker.vscode-coverage-gutters"
   ],
   "unwantedRecommendations": [
     "ms-python.vscode-pylance"
