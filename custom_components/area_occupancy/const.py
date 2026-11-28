@@ -720,15 +720,6 @@ def get_state_options(platform_type: str) -> PlatformStates:
     return platform_map.get(platform_type, MOTION_STATES)
 
 
-def get_friendly_state_name(platform_type: str, state: str) -> str:
-    """Get the friendly name for a state in a given platform type."""
-    states = get_state_options(platform_type)
-    for option in states["options"]:
-        if option.value == state:
-            return option.name
-    return state
-
-
 def get_state_icon(platform_type: str, state: str) -> str | None:
     """Get the icon for a state in a given platform type."""
     states = get_state_options(platform_type)

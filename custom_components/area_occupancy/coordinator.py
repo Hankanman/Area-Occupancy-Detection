@@ -542,24 +542,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Get list of all configured area names."""
         return list(self.areas.keys())
 
-    def find_area_for_entity(self, entity_id: str) -> str | None:
-        """Find which area contains a specific entity.
-
-        Args:
-            entity_id: The entity ID to search for
-
-        Returns:
-            Area name if entity is found, None otherwise
-        """
-        for area_name, area in self.areas.items():
-            try:
-                area.entities.get_entity(entity_id)
-            except ValueError:
-                continue
-            else:
-                return area_name
-        return None
-
     def get_all_areas(self) -> AllAreas:
         """Get or create the AllAreas aggregator instance.
 
@@ -2009,96 +1991,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.warning(
                     "Failed to prune orphaned DB area '%s': %s", area_name, err
                 )
-
-    async def async_update_options(self, options: dict[str, Any]) -> None:
-        """Update coordinator options.
-
-        Args:
-            options: Updated options dict (may contain CONF_AREAS for multi-area updates)
-        """
-        if self.config_entry is None:
-            raise HomeAssistantError("Cannot update options: config_entry is None")
-
-        # Load new areas into a temporary dict first to avoid race condition
-        # where self.areas is empty while platform entities are still active
-        new_areas: dict[str, Area] = {}
-        self._load_areas_from_config(
-            target_dict=new_areas
-        )  # orphans already cleaned at setup
-
-        # Identify areas that will be removed by comparing old and new area names
-        removed_area_names = set(self.areas.keys()) - set(new_areas.keys())
-        if removed_area_names:
-            _LOGGER.info(
-                "Cleaning up %d removed area(s): %s",
-                len(removed_area_names),
-                ", ".join(removed_area_names),
-            )
-
-            for area_name in removed_area_names:
-                area = self.areas.get(area_name)
-                if area:
-                    await self._cleanup_removed_area(area_name, area)
-
-        # Cancel existing entity state listeners (will be recreated with new entity lists)
-        for listener in self._area_state_listeners.values():
-            listener()
-        self._area_state_listeners.clear()
-
-        # Reset AllAreas aggregator to release references to old areas
-        self._all_areas = None
-        _LOGGER.debug("Reset AllAreas aggregator after area update")
-
-        # Atomically replace self.areas with new_areas
-        # This ensures self.areas is never empty when platform entities can access it
-        self.areas = new_areas
-
-        # Update area handles to point to new Area objects
-        # This ensures platform entities can access the updated areas
-        for area_name, area in self.areas.items():
-            self.get_area_handle(area_name).attach(area)
-
-        # Update each area's configuration
-        # Clean up and recreate entities from new config first
-        for area_name, area in self.areas.items():
-            _LOGGER.info(
-                "Configuration updated, re-initializing entities for area: %s",
-                area_name,
-            )
-
-            # Clean up existing entity tracking and recreate from new config
-            # This ensures entities match the updated configuration
-            await area.entities.cleanup()
-
-            # Area components are now initialized synchronously in __init__
-
-        # Reload database data for new areas (restores priors, entity states)
-        # This must happen AFTER entities are recreated from config so database
-        # state can be applied to the correctly configured entities
-        # This is critical to restore state after config changes without requiring a full reload
-        await self.db.load_data()
-
-        # Refresh cached correlations for new areas
-        await self.async_refresh_correlations()
-
-        # Reconcile restored entity state with current HA reality
-        self._reconcile_entity_state()
-
-        # Re-establish entity state tracking with new entity lists
-        await self.async_track_area_entities()
-
-        # Rebuild floor-based aggregators for updated areas
-        self._build_floor_aggregators()
-
-        # Force immediate save after configuration changes
-        await self.hass.async_add_executor_job(self.db.save_data)
-
-        # Neighbour lists may have changed; save_data has just re-synced them.
-        await self.async_load_adjacency_snapshot()
-
-        # Only request refresh if setup is complete to avoid debouncer conflicts
-        if self.setup_complete:
-            await self.async_request_refresh()
 
     # --- Entity State Tracking ---
     async def async_track_area_entities(self) -> None:

@@ -46,15 +46,6 @@ def to_local(value: datetime) -> datetime:
     return dt_util.as_local(to_utc(value))
 
 
-def assert_utc_aware(value: datetime, context: str = "") -> None:
-    """Assert that a datetime is timezone-aware UTC (debug helper)."""
-    if value.tzinfo is None or value.tzinfo != dt_util.UTC:
-        ctx = f" ({context})" if context else ""
-        raise ValueError(
-            f"Expected UTC-aware datetime{ctx}, got: {value} (tz={value.tzinfo})"
-        )
-
-
 # Backwards-compatible aliases (keep time-related helpers out of utils.py)
 def ensure_timezone_aware(value: datetime) -> datetime:
     """Ensure a datetime is timezone-aware, assuming UTC if naive.

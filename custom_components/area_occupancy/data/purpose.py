@@ -84,27 +84,6 @@ class Purpose:
         self.min_prior = definition.min_prior
         self.awake_half_life = definition.awake_half_life
 
-    @classmethod
-    def get_purpose(cls, purpose: AreaPurpose) -> Purpose:
-        """Get purpose definition by enum.
-
-        Args:
-            purpose: The purpose enum to get.
-
-        Returns:
-            Purpose instance for the given enum.
-        """
-        return PURPOSE_DEFINITIONS[purpose]
-
-    @classmethod
-    def get_all_purposes(cls) -> dict[AreaPurpose, Purpose]:
-        """Get all purpose definitions.
-
-        Returns:
-            Dictionary mapping purpose enums to Purpose instances.
-        """
-        return PURPOSE_DEFINITIONS.copy()
-
     @staticmethod
     def display_name(purpose: str) -> str:
         """Get the human-readable display name for a purpose value.
