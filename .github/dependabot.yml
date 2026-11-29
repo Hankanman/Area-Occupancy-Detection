@@ -50,7 +50,7 @@ updates:
       - dependency-name: "pymicro-vad"
       - dependency-name: "pyspeex-noise"
 
-  - package-ecosystem: "pip"
+  - package-ecosystem: "uv"
     directory: "/docs"
     target-branch: "next"
     schedule:
