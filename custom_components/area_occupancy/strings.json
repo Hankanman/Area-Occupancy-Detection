@@ -1522,7 +1522,8 @@
             },
             "abort": {
                 "area_required": "Select a Home Assistant area first.",
-                "area_already_configured": "That area is already configured."
+                "area_already_configured": "That area is already configured.",
+                "reconfigure_successful": "The area's settings were saved."
             }
         }
     },
