@@ -1259,10 +1259,10 @@ class TestOrchestrationFunctions:
             database_slots[(2, 9)]
         )
 
-    async def test_part_hour_zones_keep_the_database_slots(
+    async def test_quarter_hour_zones_keep_the_database_slots(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        """Where the clock is a part-hour from UTC only the global prior switches."""
+        """Where the clock is a quarter-hour off, only the global prior switches."""
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
         coordinator.db.save_area_data(area_name)
@@ -1274,7 +1274,7 @@ class TestOrchestrationFunctions:
             occupied_seconds=18000.0,
         )
         previous = dt_util.get_default_time_zone()
-        dt_util.set_default_time_zone(ZoneInfo("Asia/Kolkata"))
+        dt_util.set_default_time_zone(ZoneInfo("Asia/Kathmandu"))
         try:
             with (
                 patch(

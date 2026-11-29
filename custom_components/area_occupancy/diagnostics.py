@@ -199,7 +199,7 @@ def _prior_statistics(
     """Where the prior comes from, and the database's value beside it (#500)."""
     prior = area.prior
     series = coordinator.prior_statistics.series(area_name)
-    occupied, observed = series.accumulator.current if series else (0.0, 0.0)
+    occupied, observed, *_ = series.accumulator.current if series else (0.0, 0.0)
     return {
         "source": prior.source,
         "global_prior": round(prior.global_prior, 4)

@@ -114,8 +114,8 @@ async def test_live_ticks_carry_on_from_the_seed(
     seeded_hour = NOW.replace(minute=0)
     next_hour = seeded_hour + timedelta(hours=1)
     # The seeded hour keeps the database's 37 minutes and adds the live 23.
-    assert hours[seeded_hour] == pytest.approx((23 * 60, 3600.0))
-    assert hours[next_hour] == pytest.approx((3600.0, 3600.0))
+    assert hours[seeded_hour] == pytest.approx((23 * 60, 3600.0, 0.0, 1800.0))
+    assert hours[next_hour] == pytest.approx((3600.0, 3600.0, 1800.0, 1800.0))
 
     occupied, observed, away = _history()
     occupied = [*occupied, (NOW, end)]
@@ -189,7 +189,8 @@ async def test_hours_wait_until_ready_then_flush(
     await async_wait_recording_done(hass)
     assert not series.pending
     hours = await async_read_hours(hass, "lounge", later.replace(minute=0))
-    assert hours[later.replace(minute=0)] == pytest.approx((0.0, 23 * 60))
+    # 17:37 to 18:00: all in the second half-hour.
+    assert hours[later.replace(minute=0)] == pytest.approx((0.0, 23 * 60, 0.0, 0.0))
 
 
 async def test_remove_clears_the_area(

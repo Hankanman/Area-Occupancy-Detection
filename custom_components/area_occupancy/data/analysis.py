@@ -42,7 +42,7 @@ from ..time_utils import ensure_utc_datetime, to_local, to_utc
 from ..utils import format_area_names
 from .entity import entity_signature, ground_truth_signature
 from .entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES
-from .occupancy_statistics import whole_hour_offsets
+from .occupancy_statistics import half_hour_offsets
 from .online_prior import OnlinePriorEstimator, is_stale
 from .prior import DEFAULT_SLOT_MINUTES, Prior
 from .types import ZonePriors
@@ -745,12 +745,12 @@ async def _apply_statistics_prior(
         return False
     if result is None or result.global_prior is None:
         return False
-    # Hourly statistics can't split an hour between two local hours, so
-    # where the clock is offset by a part-hour the weekly slots stay the
-    # database's; the global prior doesn't depend on the slots.
+    # Half-hours can't be split between two local hours, so where the clock
+    # is offset by a quarter-hour (Nepal, the Chatham Islands) the weekly
+    # slots stay the database's; the global prior doesn't depend on them.
     prior.apply_statistics(
         result.global_prior,
-        result.time_priors if whole_hour_offsets(now) else None,
+        result.time_priors if half_hour_offsets(now) else None,
         result.data_points,
     )
     _LOGGER.debug(

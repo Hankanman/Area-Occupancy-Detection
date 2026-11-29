@@ -11,15 +11,18 @@ each of the 168 weekly slots is the same ratio over the hours that fall in
 it (local wall clock), with the number of distinct weeks behind it.
 
 This module keeps those two series as hourly totals, which Home Assistant
-stores as long-term statistics (running sums, one row per hour). This file
-holds the pure arithmetic, so it can be checked against the database's own
-functions; reading and writing the recorder lives beside it.
+stores as long-term statistics (running sums, one row per hour), with the
+first half-hour of each kept as well. This file holds the pure arithmetic,
+so it can be checked against the database's own functions; reading and
+writing the recorder lives beside it.
 
-Hours are UTC hours, as long-term statistics are. A slot is the local hour
-an hour starts in, which is exact wherever the UTC offset is a whole number
-of hours. Where it isn't (India, Iran, parts of Australia), one UTC hour
-spans two local hours and can't be split faithfully, so callers keep the
-database's weekly slots there (:func:`whole_hour_offsets`).
+Hours are UTC hours, as long-term statistics are. Slots are built from
+half-hours, each counted in the local hour it starts in. That is exact
+wherever local time is a whole number of half-hours from UTC, which covers
+India, Iran, Newfoundland and central Australia as well as whole-hour
+zones. Where it isn't (Nepal, the Chatham Islands), a half-hour spans two
+local hours, so callers keep the database's weekly slots there
+(:func:`half_hour_offsets`).
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 import math
+from typing import NamedTuple
 
 from ..const import (
     MAX_PRIOR,
@@ -39,11 +43,34 @@ from ..const import (
 from ..time_utils import ensure_utc_datetime, to_local
 
 HOUR = timedelta(hours=1)
+HALF_HOUR = timedelta(minutes=30)
 
 Span = tuple[datetime, datetime]
-# hour start (UTC) -> (occupied seconds, observed seconds)
-HourlyTotals = dict[datetime, tuple[float, float]]
 SlotKey = tuple[int, int]  # (weekday, hour) in local time
+
+
+class HourTotals(NamedTuple):
+    """One UTC hour's seconds, and the share of them in its first half-hour."""
+
+    occupied: float
+    observed: float
+    first_occupied: float = 0.0
+    first_observed: float = 0.0
+
+    def halves(self, start: datetime) -> tuple[tuple[datetime, float, float], ...]:
+        """The two half-hours as ``(start, occupied, observed)``."""
+        return (
+            (start, self.first_occupied, self.first_observed),
+            (
+                start + HALF_HOUR,
+                max(0.0, self.occupied - self.first_occupied),
+                max(0.0, self.observed - self.first_observed),
+            ),
+        )
+
+
+# hour start (UTC) -> its totals
+HourlyTotals = dict[datetime, HourTotals]
 
 
 def hour_start(moment: datetime) -> datetime:
@@ -51,8 +78,8 @@ def hour_start(moment: datetime) -> datetime:
     return ensure_utc_datetime(moment).replace(minute=0, second=0, microsecond=0)
 
 
-def seconds_per_hour(spans: Iterable[Span]) -> dict[datetime, float]:
-    """How many seconds of ``spans`` fall in each UTC hour.
+def seconds_per_half_hour(spans: Iterable[Span]) -> dict[datetime, float]:
+    """How many seconds of ``spans`` fall in each UTC half-hour.
 
     The spans are assumed not to overlap (merge them first).
     """
@@ -63,11 +90,22 @@ def seconds_per_hour(spans: Iterable[Span]) -> dict[datetime, float]:
         current = start
         while current < end:
             bucket = hour_start(current)
-            step_end = min(end, bucket + HOUR)
+            if current >= bucket + HALF_HOUR:
+                bucket += HALF_HOUR
+            step_end = min(end, bucket + HALF_HOUR)
             totals[bucket] = (
                 totals.get(bucket, 0.0) + (step_end - current).total_seconds()
             )
             current = step_end
+    return totals
+
+
+def seconds_per_hour(spans: Iterable[Span]) -> dict[datetime, float]:
+    """How many seconds of ``spans`` fall in each UTC hour."""
+    totals: dict[datetime, float] = {}
+    for bucket, seconds in seconds_per_half_hour(spans).items():
+        hour = hour_start(bucket)
+        totals[hour] = totals.get(hour, 0.0) + seconds
     return totals
 
 
@@ -79,29 +117,42 @@ def hourly_totals(occupied: Iterable[Span], observed: Iterable[Span]) -> HourlyT
         observed: Observed spans (occupied time included), merged.
 
     Returns:
-        Every hour with observed time, mapped to its two totals.
+        Every hour with observed time, mapped to its totals.
     """
-    occupied_by_hour = seconds_per_hour(occupied)
-    observed_by_hour = seconds_per_hour(observed)
-    return {
-        bucket: (min(occupied_by_hour.get(bucket, 0.0), seen), seen)
-        for bucket, seen in observed_by_hour.items()
-        if seen > 0
-    }
+    occupied_by_half = seconds_per_half_hour(occupied)
+    observed_by_half = seconds_per_half_hour(observed)
+    halves: dict[datetime, list[float]] = {}
+    for bucket, seen in observed_by_half.items():
+        if seen <= 0:
+            continue
+        busy = min(occupied_by_half.get(bucket, 0.0), seen)
+        row = halves.setdefault(hour_start(bucket), [0.0, 0.0, 0.0, 0.0])
+        row[0] += busy
+        row[1] += seen
+        if bucket.minute < 30:
+            row[2] += busy
+            row[3] += seen
+    return {hour: HourTotals(*row) for hour, row in halves.items()}
 
 
-def whole_hour_offsets(now: datetime) -> bool:
-    """Whether local time is a whole number of hours from UTC, now and half a year ago.
+def half_hour_offsets(now: datetime) -> bool:
+    """Whether local time is a whole number of half-hours from UTC, now and half a year ago.
 
-    Only then does each UTC hour fall in exactly one local hour, so the
-    weekly slots from hourly statistics match the database's. Checking
+    Only then does each UTC half-hour fall in exactly one local hour, so
+    the weekly slots from the statistics match the database's. Checking
     half a year back catches either side of a clock change.
     """
     return all(
         (offset := to_local(moment).utcoffset()) is not None
-        and offset.total_seconds() % 3600 == 0
+        and offset.total_seconds() % 1800 == 0
         for moment in (now, now - timedelta(days=182))
     )
+
+
+def _local_hour_start(now: datetime) -> datetime:
+    """The start, in UTC, of the local hour ``now`` falls in."""
+    local = to_local(now)
+    return ensure_utc_datetime(local.replace(minute=0, second=0, microsecond=0))
 
 
 @dataclass(frozen=True)
@@ -117,48 +168,52 @@ class PriorsFromHours:
 
 
 def priors_from_hours(
-    hours: Mapping[datetime, tuple[float, float]],
+    hours: Mapping[datetime, HourTotals],
     window_start: datetime,
     now: datetime,
-    current: tuple[float, float] = (0.0, 0.0),
+    current: HourTotals | None = None,
 ) -> PriorsFromHours:
     """The global prior and the weekly time priors, as the database computes them.
 
     Mirrors ``PriorAnalyzer.calculate_and_update_prior`` and
     ``compute_slot_priors``: the global prior counts every hour in the
-    window and the hour in progress; the weekly slots count completed hours
-    only, so the present hour can't rewrite its own slot.
+    window and the hour in progress; the weekly slots count completed local
+    hours only, so the present hour can't rewrite its own slot.
 
     Args:
-        hours: Completed hours' ``(occupied, observed)`` seconds.
-        window_start: Start of the learning window. Hours that end before
-            it are left out; the hour it falls in counts for the part of it
-            inside the window, pro rata.
+        hours: Completed hours' totals.
+        window_start: Start of the learning window. Half-hours that end
+            before it are left out; the one it falls in counts for the part
+            of it inside the window, pro rata.
         now: The time of the calculation.
-        current: The hour in progress, ``(occupied, observed)`` so far.
+        current: The hour in progress so far.
 
     Returns:
         The priors, clamped to the database's bounds.
     """
     start = ensure_utc_datetime(window_start)
     current_hour = hour_start(now)
+    slot_cutoff = _local_hour_start(now)
     occupied_total = 0.0
     observed_total = 0.0
     slot_occupied: dict[SlotKey, float] = {}
     slot_observed: dict[SlotKey, float] = {}
     slot_weeks: dict[SlotKey, set[tuple[int, int]]] = {}
-    for raw_bucket, (occupied, observed) in hours.items():
-        bucket = ensure_utc_datetime(raw_bucket)
-        if bucket + HOUR <= start or bucket >= current_hour or observed <= 0:
-            continue
+
+    def add(bucket: datetime, occupied: float, observed: float) -> None:
+        nonlocal occupied_total, observed_total
+        if bucket + HALF_HOUR <= start or observed <= 0:
+            return
         occupied = min(occupied, observed)
         if bucket < start:
-            # The window starts mid-hour: keep the share inside it.
-            share = (bucket + HOUR - start) / HOUR
+            # The window starts mid-way: keep the share inside it.
+            share = (bucket + HALF_HOUR - start) / HALF_HOUR
             occupied *= share
             observed *= share
         occupied_total += occupied
         observed_total += observed
+        if bucket >= slot_cutoff:
+            return
         local = to_local(bucket)
         key = (local.weekday(), local.hour)
         slot_occupied[key] = slot_occupied.get(key, 0.0) + occupied
@@ -166,10 +221,20 @@ def priors_from_hours(
         year, week, _ = local.isocalendar()
         slot_weeks.setdefault(key, set()).add((year, week))
 
-    current_occupied, current_observed = current
-    if current_observed > 0:
-        occupied_total += min(current_occupied, current_observed)
-        observed_total += current_observed
+    for raw_bucket, totals in hours.items():
+        bucket = ensure_utc_datetime(raw_bucket)
+        if bucket >= current_hour:
+            continue
+        for half, occupied, observed in HourTotals(*totals).halves(bucket):
+            add(half, occupied, observed)
+    # The hour in progress: its first half-hour can belong to a completed
+    # local hour (in a half-hour zone, after :30); the rest only counts
+    # for the global prior.
+    current = current or HourTotals(0.0, 0.0)
+    first, (_, second_occupied, second_observed) = current.halves(current_hour)
+    add(*first)
+    occupied_total += min(second_occupied, second_observed)
+    observed_total += second_observed
 
     global_prior: float | None = None
     if observed_total >= PRIOR_WARMUP_MIN_SPAN_HOURS * 3600:
@@ -198,7 +263,7 @@ class HourAccumulator:
     """One area's live totals for the hour in progress (persisted as JSON).
 
     Each tick credits the time since the previous tick to the previous
-    tick's state, split at hour boundaries. A gap longer than
+    tick's state, split at half-hour boundaries. A gap longer than
     ``max_gap_seconds`` (Home Assistant was down) credits nothing, so it
     is neither occupied nor observed, as the database treats an outage.
     """
@@ -206,6 +271,8 @@ class HourAccumulator:
     hour: datetime | None = None
     occupied: float = 0.0
     observed: float = 0.0
+    first_occupied: float = 0.0
+    first_observed: float = 0.0
     last_tick: datetime | None = None
     last_occupied: bool = False
     last_observed: bool = False
@@ -228,7 +295,7 @@ class HourAccumulator:
             max_gap_seconds: Longest gap still credited.
 
         Returns:
-            Completed hours, ``(occupied, observed)`` seconds, oldest first.
+            Completed hours' totals, oldest first.
         """
         now = ensure_utc_datetime(now)
         completed: HourlyTotals = {}
@@ -239,13 +306,10 @@ class HourAccumulator:
                 current = last
                 while current < now:
                     bucket = hour_start(current)
-                    step_end = min(now, bucket + HOUR)
+                    first_half = current < bucket + HALF_HOUR
+                    step_end = min(now, bucket + (HALF_HOUR if first_half else HOUR))
                     self._roll(bucket, completed)
-                    seconds = (step_end - current).total_seconds()
-                    if self.last_observed or self.last_occupied:
-                        self.observed += seconds
-                        if self.last_occupied:
-                            self.occupied += seconds
+                    self._credit((step_end - current).total_seconds(), first_half)
                     current = step_end
         self._roll(hour_start(now), completed)
         if last is None or now > last:
@@ -253,6 +317,18 @@ class HourAccumulator:
         self.last_occupied = occupied
         self.last_observed = observed
         return completed
+
+    def _credit(self, seconds: float, first_half: bool) -> None:
+        """Credit ``seconds`` of the previous tick's state."""
+        if not (self.last_observed or self.last_occupied):
+            return
+        self.observed += seconds
+        if first_half:
+            self.first_observed += seconds
+        if self.last_occupied:
+            self.occupied += seconds
+            if first_half:
+                self.first_occupied += seconds
 
     def _roll(self, bucket: datetime, completed: HourlyTotals) -> None:
         """Move to ``bucket``, handing over the previous hour if it ended."""
@@ -262,15 +338,27 @@ class HourAccumulator:
         if bucket <= self.hour:
             return
         if self.observed > 0:
-            completed[self.hour] = (min(self.occupied, self.observed), self.observed)
+            completed[self.hour] = self.current
         self.hour = bucket
-        self.occupied = 0.0
-        self.observed = 0.0
+        self.occupied = self.observed = 0.0
+        self.first_occupied = self.first_observed = 0.0
+
+    def start_hour(self, hour: datetime, totals: HourTotals) -> None:
+        """Continue ``hour`` from totals gathered elsewhere (the database)."""
+        self.hour = hour
+        self.occupied, self.observed = totals.occupied, totals.observed
+        self.first_occupied = totals.first_occupied
+        self.first_observed = totals.first_observed
 
     @property
-    def current(self) -> tuple[float, float]:
-        """The hour in progress, ``(occupied, observed)`` so far."""
-        return (min(self.occupied, self.observed), self.observed)
+    def current(self) -> HourTotals:
+        """The hour in progress so far."""
+        return HourTotals(
+            min(self.occupied, self.observed),
+            self.observed,
+            min(self.first_occupied, self.first_observed),
+            self.first_observed,
+        )
 
     def to_dict(self) -> dict[str, object]:
         """Serialize for the HA storage helper (JSON-safe)."""
@@ -278,6 +366,8 @@ class HourAccumulator:
             "hour": self.hour.isoformat() if self.hour else None,
             "occupied": self.occupied,
             "observed": self.observed,
+            "first_occupied": self.first_occupied,
+            "first_observed": self.first_observed,
             "last_tick": self.last_tick.isoformat() if self.last_tick else None,
             "last_occupied": self.last_occupied,
             "last_observed": self.last_observed,
@@ -305,6 +395,8 @@ class HourAccumulator:
                 hour=when("hour"),
                 occupied=seconds("occupied"),
                 observed=seconds("observed"),
+                first_occupied=seconds("first_occupied"),
+                first_observed=seconds("first_observed"),
                 last_tick=when("last_tick"),
                 last_occupied=data.get("last_occupied") is True,
                 last_observed=data.get("last_observed") is True,
