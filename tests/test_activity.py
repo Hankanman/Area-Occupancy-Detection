@@ -526,7 +526,7 @@ class TestAreaDetectedActivityCache:
         assert result1.activity_id == ActivityId.UNOCCUPIED
 
         # Now set up a cached result.
-        cache_key = (frozenset(), round(0.3, 4))
+        cache_key = (frozenset(), round(0.3, 4), frozenset())
         area._activity_cache_key = cache_key
         area._activity_cache = result1
 
@@ -554,7 +554,7 @@ class TestAreaDetectedActivityCache:
 
         # Save cache state.
         area._activity_cache = result1
-        area._activity_cache_key = (frozenset(), round(0.3, 4))
+        area._activity_cache_key = (frozenset(), round(0.3, 4), frozenset())
 
         # Change state: add an active entity.
         mock_entity = Mock()
@@ -566,6 +566,32 @@ class TestAreaDetectedActivityCache:
         result2 = Area.detected_activity(area)
         # Cache key changed, so result should be recomputed.
         assert result2 is not result1
+
+    def test_cache_invalidated_when_media_content_changes(self) -> None:
+        """A playing player switching from music to a film is re-detected (#696)."""
+        player = _make_entity(
+            "media_player.lounge",
+            InputType.MEDIA,
+            evidence=True,
+            ha_device_class=None,
+            media_content_kind="music",
+        )
+        area = _make_area(
+            purpose=AreaPurpose.SOCIAL,
+            entities_by_type={InputType.MEDIA: [player]},
+        )
+        area._base_probability = Mock(return_value=0.8)
+        area.config = Mock(threshold=0.5)
+        area._activity_cache = None
+        area._activity_cache_key = None
+
+        first = Area.detected_activity(area)
+        area._activity_cache = first
+        assert first.activity_id == ActivityId.LISTENING_TO_MUSIC
+
+        player.media_content_kind = "tv"
+        second = Area.detected_activity(area)
+        assert second.activity_id == ActivityId.WATCHING_TV
 
 
 # ─── Edge Cases ──────────────────────────────────────────────────────
