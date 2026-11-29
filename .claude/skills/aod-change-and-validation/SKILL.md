@@ -467,7 +467,7 @@ Location: `tests/` — **on `main` as of 2026-07-06 (HEAD `17b71d2`): 37 files, 
 ```bash
 scripts/test                      # full suite + coverage report (xml + term-missing)
 uv run pytest tests/test_area_area.py            # one file
-uv run pytest tests/test_area_area.py::test_area_initialization -v   # one test
+uv run pytest tests/test_area_area.py::TestAreaMethods::test_probability_with_entities -v   # one test
 ```
 
 ### Framework and config (`pyproject.toml [tool.pytest.ini_options]`)
