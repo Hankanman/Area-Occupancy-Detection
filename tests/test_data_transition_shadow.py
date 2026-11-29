@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 import math
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -226,3 +227,49 @@ class TestCoordinatorWiring:
         await coordinator.update()
         area_name = coordinator.get_area_names()[0]
         assert area_name in coordinator.transition_shadow.state.occupied
+
+
+class TestSeedAndSwitch:
+    """The live counts take over from the database's once seeded (#500)."""
+
+    def test_seed_replaces_the_counts_and_decays_from_then(self) -> None:
+        shadow = _live()
+        shadow.seed({"Hall|": {12: {"Kitchen": 8.0}}}, T)
+        assert shadow.state.seeded
+        assert shadow.snapshot_counts() == {("Hall", ""): {12: {"Kitchen": 8.0}}}
+        shadow.observe(now=T + timedelta(days=30), labels={}, adjacency=ADJACENCY)
+        assert shadow.state.counts["Hall|"][12]["Kitchen"] == pytest.approx(4.0)
+        restored = TransitionShadowState.from_dict(shadow.state.to_dict())
+        assert restored.seeded
+
+    def test_forget_area_drops_its_chains(self) -> None:
+        shadow = _live()
+        shadow.forget_area("Hall")
+        assert all("Hall" not in chain.split("|") for chain in shadow.state.counts)
+        assert all(
+            "Hall" not in tos
+            for by_hour in shadow.state.counts.values()
+            for tos in by_hour.values()
+        )
+        assert "Hall" not in shadow.state.occupied
+
+    async def test_coordinator_seeds_once_and_the_snapshot_uses_live_counts(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        database = {"A|": {5: {"B": 3.0}}}
+        seed = AsyncMock(return_value=database)
+        with patch(
+            "custom_components.area_occupancy.database_seed.async_transition_seed",
+            seed,
+        ):
+            await coordinator.async_seed_transitions()
+            await coordinator.async_seed_transitions()
+        seed.assert_awaited_once()
+        assert coordinator.transition_shadow.state.seeded
+
+        coordinator.transition_shadow.state.counts["A|"][5]["B"] = 5.0
+        await coordinator.async_load_adjacency_snapshot()
+        snapshot = coordinator._adjacency_snapshot  # noqa: SLF001
+        assert snapshot.counts[("A", "")][5]["B"] == 5.0
+        # The comparison still sees the database's own counts.
+        assert "A|" not in coordinator.db_transition_counts()

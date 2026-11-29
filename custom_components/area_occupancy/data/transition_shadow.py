@@ -157,6 +157,9 @@ class TransitionShadowState:
 
     counts: Counts = field(default_factory=dict)
     last_decay: datetime | None = None
+    # Set once the database's counts have been copied in (#500); from then
+    # on these counts drive the adjacency boost instead of the database's.
+    seeded: bool = False
     # Areas currently labelled occupied, and recent "end" events.
     occupied: dict[str, bool] = field(default_factory=dict)
     recent_ends: list[tuple[str, datetime]] = field(default_factory=list)
@@ -171,6 +174,7 @@ class TransitionShadowState:
                 for chain, by_hour in self.counts.items()
             },
             "last_decay": self.last_decay.isoformat() if self.last_decay else None,
+            "seeded": self.seeded,
             "occupied": dict(self.occupied),
             "recent_ends": [(a, t.isoformat()) for a, t in self.recent_ends],
             "diff_history": [dict(e) for e in self.diff_history],
@@ -186,6 +190,7 @@ class TransitionShadowState:
         return cls(
             counts=_parse_counts(raw.get("counts")),
             last_decay=_parse_datetime(raw.get("last_decay")),
+            seeded=raw.get("seeded") is True,
             occupied={k: bool(v) for k, v in occupied.items() if isinstance(k, str)},
             recent_ends=_parse_recent_ends(raw.get("recent_ends")),
             diff_history=_parse_diff_history(raw.get("diff_history")),
@@ -220,6 +225,46 @@ class TransitionShadow:
                 if not by_hour:
                     del state.counts[chain]
         state.last_decay = now
+
+    def seed(self, counts: Counts, now: datetime) -> None:
+        """Replace the counts with ones learned elsewhere (the database), once.
+
+        ``counts`` must be decayed up to ``now``; decay carries on from there.
+        """
+        self.state.counts = {
+            chain: {hour: dict(tos) for hour, tos in by_hour.items()}
+            for chain, by_hour in counts.items()
+        }
+        self.state.last_decay = ensure_utc_datetime(now)
+        self.state.seeded = True
+
+    def forget_area(self, area_name: str) -> None:
+        """Drop every chain through a removed area, as its database rows go."""
+        state = self.state
+        for chain in list(state.counts):
+            from_area, _, mid_area = chain.partition("|")
+            if area_name in (from_area, mid_area):
+                del state.counts[chain]
+                continue
+            by_hour = state.counts[chain]
+            for hour in list(by_hour):
+                _ = by_hour[hour].pop(area_name, None)
+                if not by_hour[hour]:
+                    del by_hour[hour]
+            if not by_hour:
+                del state.counts[chain]
+        _ = state.occupied.pop(area_name, None)
+        state.recent_ends = [(a, t) for a, t in state.recent_ends if a != area_name]
+
+    def snapshot_counts(self) -> dict[tuple[str, str], dict[int, dict[str, float]]]:
+        """A copy of the counts, keyed as ``AdjacencySnapshot.counts`` is."""
+        counts: dict[tuple[str, str], dict[int, dict[str, float]]] = {}
+        for chain, by_hour in self.state.counts.items():
+            from_area, _, mid_area = chain.partition("|")
+            counts[(from_area, mid_area)] = {
+                hour: dict(tos) for hour, tos in by_hour.items()
+            }
+        return counts
 
     def _count(self, from_area: str, mid_area: str, to_area: str, hour: int) -> None:
         tos = self.state.counts.setdefault(f"{from_area}|{mid_area}", {}).setdefault(

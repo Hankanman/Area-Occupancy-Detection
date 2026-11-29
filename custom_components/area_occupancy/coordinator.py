@@ -415,6 +415,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Live transition counts (#603), fed every area's latest label.
         self._latest_labels: dict[str, bool] = {}
         self._transition_shadow = TransitionShadow()
+        # The database's counts as last loaded, for the comparison (#500).
+        self._database_transition_counts: dict[str, dict[int, dict[str, float]]] = {}
         self._transition_shadow_store: Store[dict[str, Any]] = Store(
             hass,
             TRANSITION_SHADOW_STORE_VERSION,
@@ -1180,14 +1182,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._transition_shadow
 
     def db_transition_counts(self) -> dict[str, dict[int, dict[str, float]]]:
-        """The database's transition counts, keyed like the live shadow."""
-        return {
-            f"{from_area}|{mid_area}": by_hour
-            for (
-                from_area,
-                mid_area,
-            ), by_hour in self._adjacency_snapshot.counts.items()
-        }
+        """The database's transition counts, keyed like the live learner."""
+        return self._database_transition_counts
 
     async def async_save_transition_shadow(self) -> None:
         """Persist the live transition counts via the HA storage helper."""
@@ -1733,8 +1729,38 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         snapshot = await self.hass.async_add_executor_job(
             load_adjacency_snapshot, self.db, self.entry_id
         )
-        if snapshot is not None:
-            self._adjacency_snapshot = snapshot
+        if snapshot is None:
+            return
+        self._database_transition_counts = {
+            f"{from_area}|{mid_area}": by_hour
+            for (from_area, mid_area), by_hour in snapshot.counts.items()
+        }
+        if self._transition_shadow.state.seeded:
+            # The live counts drive the boost once seeded (#500); the
+            # database's are kept above for the comparison.
+            snapshot = AdjacencySnapshot(
+                adjacency_index=snapshot.adjacency_index,
+                counts=self._transition_shadow.snapshot_counts(),
+            )
+        self._adjacency_snapshot = snapshot
+
+    async def async_seed_transitions(self) -> None:
+        """Copy the database's transition counts into the live learner, once (#500).
+
+        Runs straight after the database's own transition step, so the
+        copied counts are decayed to now. The snapshot picks them up on its
+        next reload, at the end of the same analysis.
+        """
+        if self._transition_shadow.state.seeded:
+            return
+        counts = await database_seed.async_transition_seed(self)
+        if counts is None:
+            return
+        self._transition_shadow.seed(counts, dt_util.utcnow())
+        await self.async_save_transition_shadow()
+        _LOGGER.info(
+            "Area transitions seeded from the database: %d chains", len(counts)
+        )
 
     def trajectory_for(self, target_area: str, *, now: datetime) -> Trajectory:
         """Return the trajectory describing recent ends excluding target.
@@ -1974,6 +2000,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.sensor_statistics.remove(
             area_name, area.statistics_key, list(area.entities.entities)
         )
+        self._transition_shadow.forget_area(area_name)
 
         # Delete all database records for this area
         try:

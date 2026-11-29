@@ -320,6 +320,7 @@ async def _run_transition_learning(coordinator: AreaOccupancyCoordinator) -> Non
         coordinator.db,
         coordinator.config_entry.entry_id,
     )
+    await coordinator.async_seed_transitions()
 
 
 def _db_occupied_seconds(
