@@ -1,6 +1,7 @@
 """Tests for the presence-continuity shadow (#558)."""
 
 from datetime import UTC, datetime, timedelta
+import math
 
 import pytest
 
@@ -153,6 +154,49 @@ class TestOutcomes:
         _tick(shadow, -10, present=True, occupied=False)
         _tick(shadow, 0, occupied=False)
         assert shadow.state.episode is None
+
+
+class TestExitsAndBounds:
+    """Door exit in the quiet tick, capped false holds, bad inputs (#672)."""
+
+    def test_door_opening_as_the_room_goes_quiet_is_an_exit(self) -> None:
+        shadow = ContinuityShadow()
+        _tick(shadow, -10, present=True)
+        _tick(shadow, 0, doors_open=True)
+        assert shadow.state.episode is None
+        summary = shadow.summary()
+        assert summary is not None
+        assert summary["exits"] == 1
+        # Before: the episode stayed open and, with nothing else seen, timed
+        # out as unexplained two hours later.
+        assert summary["unexplained"] == 0
+
+    def test_false_hold_counts_only_the_watched_window(self) -> None:
+        """A 6000 s live clear stretched x1.65 would run past the 7200 s window."""
+        shadow = ContinuityShadow()
+        _episode(shadow, live_clear=6000)
+        _tick(shadow, EPISODE_MAX_SECONDS, occupied=False)
+        summary = shadow.summary()
+        assert summary is not None
+        assert summary["unexplained"] == 1
+        # min(6000 x 1.6489, 7200) - 6000 = 1200 s = 20.0 min (was 65.3 min).
+        assert summary["false_hold_minutes"] == pytest.approx(20.0)
+
+    @pytest.mark.parametrize(
+        ("base", "live", "silence", "expected"),
+        [
+            (math.nan, 600.0, 0.5, 600.0),
+            (-1.0, 600.0, 0.5, 600.0),
+            (math.nan, math.nan, 0.5, 0.0),
+            (600.0, math.inf, 0.5, 1200.0),
+            (600.0, 600.0, math.nan, 600.0),
+            (600.0, 600.0, 2.0, 1800.0),
+        ],
+    )
+    def test_bad_inputs_never_give_nan(
+        self, base: float, live: float, silence: float, expected: float
+    ) -> None:
+        assert continuity_half_life(base, live, silence) == pytest.approx(expected)
 
 
 class TestSummary:
