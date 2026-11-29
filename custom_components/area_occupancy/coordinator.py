@@ -11,6 +11,8 @@ import logging
 import math
 from typing import Any, cast
 
+from sqlalchemy.exc import SQLAlchemyError
+
 # Home Assistant imports
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_ON
@@ -664,7 +666,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # only chance to keep what was learned since the last periodic save.
         try:
             await self.hass.async_add_executor_job(self.db.save_data)
-        except (HomeAssistantError, OSError, RuntimeError) as err:
+        except (HomeAssistantError, OSError, RuntimeError, SQLAlchemyError) as err:
+            # Whatever the database does, the Stores are still saved below.
             _LOGGER.error(
                 "Failed to save the database before Home Assistant stopped: %s", err
             )
@@ -2128,12 +2131,17 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "Periodic database save completed for areas: %s",
                 format_area_names(self),
             )
-        except (HomeAssistantError, OSError, RuntimeError) as err:
+        except (HomeAssistantError, OSError, RuntimeError, SQLAlchemyError) as err:
             _LOGGER.error(
                 "Failed periodic save for areas: %s: %s",
                 format_area_names(self),
                 err,
             )
+        # Shutdown may have started while the database saved: the stop
+        # handler saves the Stores itself, and after an entry is removed a
+        # late save would recreate files it just deleted.
+        if self._stop_requested:
+            return
         # A power cut skips the stop event: this bounds what it can lose.
         await self.async_save_stores()
 

@@ -5,6 +5,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from custom_components.area_occupancy.area.area import Area
 from custom_components.area_occupancy.const import (
@@ -872,6 +873,41 @@ class TestAreaOccupancyCoordinator:
         ):
             await coordinator.async_save_stores()
         likelihoods.assert_awaited_once()
+
+    async def test_a_locked_database_still_saves_the_stores_on_stop(
+        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
+    ) -> None:
+        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+        with (
+            patch.object(
+                coordinator.hass,
+                "async_add_executor_job",
+                new=AsyncMock(side_effect=OperationalError("save", {}, Exception())),
+            ),
+            patch.object(coordinator, "async_save_stores", new=AsyncMock()) as stores,
+        ):
+            await coordinator._on_homeassistant_stop(Mock())
+        stores.assert_awaited_once()
+
+    async def test_periodic_save_skips_the_stores_once_stopping(
+        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
+    ) -> None:
+        """Shutdown starting during the database save: no late Store writes."""
+        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+
+        async def stop_during_save(*_args: object) -> None:
+            coordinator._stop_requested = True
+
+        with (
+            patch.object(
+                coordinator.hass,
+                "async_add_executor_job",
+                new=AsyncMock(side_effect=stop_during_save),
+            ),
+            patch.object(coordinator, "async_save_stores", new=AsyncMock()) as stores,
+        ):
+            await coordinator._handle_save_timer(dt_util.utcnow())
+        stores.assert_not_awaited()
 
     async def test_periodic_save_also_saves_the_stores(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
