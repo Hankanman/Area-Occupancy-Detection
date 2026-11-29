@@ -2628,7 +2628,7 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow, BaseOccupancyFlow):
             # user can edit another page without the dialog closing. Saving
             # here means closing the dialog later (e.g. Android Back) loses
             # nothing.
-            self.hass.config_entries.async_update_subentry(
+            _ = self.hass.config_entries.async_update_subentry(
                 entry, self._get_reconfigure_subentry(), data=config, title=title
             )
             if sensor_group is not None:
@@ -2721,7 +2721,7 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow, BaseOccupancyFlow):
         )
 
     async def async_step_finish_reconfigure(
-        self, user_input: dict[str, Any] | None = None
+        self, _user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Close the hub. Each spoke has already saved its own page."""
         return self.async_abort(reason="reconfigure_successful")
