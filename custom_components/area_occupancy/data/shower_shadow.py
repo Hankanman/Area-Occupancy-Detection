@@ -143,7 +143,7 @@ class ShowerState:
                 episode=ShowerEpisode.from_dict(episode) if episode else None,
                 days=_restore_days(data.get("days")),
             )
-        except (AttributeError, KeyError, TypeError, ValueError):
+        except AttributeError, KeyError, TypeError, ValueError:
             return cls()
 
 

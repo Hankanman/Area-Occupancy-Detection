@@ -107,7 +107,7 @@ def _max_reading(entities: list[Any]) -> float | None:
     for entity in entities:
         try:
             value = float(entity.state)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
         if math.isfinite(value):
             readings.append(value)
