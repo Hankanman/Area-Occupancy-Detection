@@ -31,5 +31,35 @@ updates:
         patterns:
           - "*"
     ignore:
-      # Dependabot should not update Home Assistant as that should match the homeassistant key in hacs.json
+      # Home Assistant is pinned to the minimum in hacs.json, and these move
+      # with it: they are HA's own pins for that release (frontend, voice,
+      # media) or the test harness built for it. Bump them together, by hand,
+      # when the minimum supported HA changes.
       - dependency-name: "homeassistant"
+      - dependency-name: "pytest-homeassistant-custom-component"
+      - dependency-name: "home-assistant-frontend"
+      - dependency-name: "home-assistant-intents"
+      - dependency-name: "rf-protocols"
+      - dependency-name: "infrared-protocols"
+      - dependency-name: "gTTS"
+      - dependency-name: "hassil"
+      - dependency-name: "unicode-rbnf"
+      - dependency-name: "gazetteer-matcher"
+      - dependency-name: "mutagen"
+      - dependency-name: "ha-ffmpeg"
+      - dependency-name: "pymicro-vad"
+      - dependency-name: "pyspeex-noise"
+
+  - package-ecosystem: "pip"
+    directory: "/docs"
+    target-branch: "next"
+    schedule:
+      interval: "weekly"
+    groups:
+      docs-dependencies:
+        patterns:
+          - "*"
+    ignore:
+      # MkDocs 2.0 is incompatible with Material for MkDocs (docs/MIGRATION.md).
+      - dependency-name: "mkdocs"
+        update-types: ["version-update:semver-major"]
