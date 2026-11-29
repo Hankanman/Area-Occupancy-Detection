@@ -26,6 +26,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+import math
 
 from ..const import (
     MAX_PRIOR,
@@ -169,6 +170,126 @@ def priors_from_hours(
         observed_seconds=observed_total,
         occupied_seconds=occupied_total,
     )
+
+
+@dataclass
+class HourAccumulator:
+    """One area's live totals for the hour in progress (persisted as JSON).
+
+    Each tick credits the time since the previous tick to the previous
+    tick's state, split at hour boundaries. A gap longer than
+    ``max_gap_seconds`` (Home Assistant was down) credits nothing, so it
+    is neither occupied nor observed, as the database treats an outage.
+    """
+
+    hour: datetime | None = None
+    occupied: float = 0.0
+    observed: float = 0.0
+    last_tick: datetime | None = None
+    last_occupied: bool = False
+    last_observed: bool = False
+
+    def observe(
+        self,
+        now: datetime,
+        *,
+        occupied: bool,
+        observed: bool,
+        max_gap_seconds: float,
+    ) -> HourlyTotals:
+        """Record one tick and return any hours it completed.
+
+        Args:
+            now: The tick time.
+            occupied: Whether the area is occupied now (the live label).
+            observed: Whether the area is observed now (a motion sensor
+                reporting or the area occupied, and the household not away).
+            max_gap_seconds: Longest gap still credited.
+
+        Returns:
+            Completed hours, ``(occupied, observed)`` seconds, oldest first.
+        """
+        now = ensure_utc_datetime(now)
+        completed: HourlyTotals = {}
+        last = self.last_tick
+        if last is not None and now > last:
+            gap = (now - last).total_seconds()
+            if gap <= max_gap_seconds:
+                current = last
+                while current < now:
+                    bucket = hour_start(current)
+                    step_end = min(now, bucket + HOUR)
+                    self._roll(bucket, completed)
+                    seconds = (step_end - current).total_seconds()
+                    if self.last_observed or self.last_occupied:
+                        self.observed += seconds
+                        if self.last_occupied:
+                            self.occupied += seconds
+                    current = step_end
+        self._roll(hour_start(now), completed)
+        if last is None or now > last:
+            self.last_tick = now
+        self.last_occupied = occupied
+        self.last_observed = observed
+        return completed
+
+    def _roll(self, bucket: datetime, completed: HourlyTotals) -> None:
+        """Move to ``bucket``, handing over the previous hour if it ended."""
+        if self.hour is None:
+            self.hour = bucket
+            return
+        if bucket <= self.hour:
+            return
+        if self.observed > 0:
+            completed[self.hour] = (min(self.occupied, self.observed), self.observed)
+        self.hour = bucket
+        self.occupied = 0.0
+        self.observed = 0.0
+
+    @property
+    def current(self) -> tuple[float, float]:
+        """The hour in progress, ``(occupied, observed)`` so far."""
+        return (min(self.occupied, self.observed), self.observed)
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize for the HA storage helper (JSON-safe)."""
+        return {
+            "hour": self.hour.isoformat() if self.hour else None,
+            "occupied": self.occupied,
+            "observed": self.observed,
+            "last_tick": self.last_tick.isoformat() if self.last_tick else None,
+            "last_occupied": self.last_occupied,
+            "last_observed": self.last_observed,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, object]) -> HourAccumulator:
+        """Restore from storage; a malformed payload starts afresh."""
+
+        def when(key: str) -> datetime | None:
+            raw = data.get(key)
+            return (
+                ensure_utc_datetime(datetime.fromisoformat(raw))
+                if isinstance(raw, str)
+                else None
+            )
+
+        def seconds(key: str) -> float:
+            raw = data.get(key)
+            value = float(raw) if isinstance(raw, int | float) else 0.0
+            return value if math.isfinite(value) and value >= 0 else 0.0
+
+        try:
+            return cls(
+                hour=when("hour"),
+                occupied=seconds("occupied"),
+                observed=seconds("observed"),
+                last_tick=when("last_tick"),
+                last_occupied=data.get("last_occupied") is True,
+                last_observed=data.get("last_observed") is True,
+            )
+        except ValueError, OverflowError:
+            return cls()
 
 
 def utc(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> datetime:

@@ -18,6 +18,7 @@ from custom_components.area_occupancy.data.analysis import (
     observed_coverage,
 )
 from custom_components.area_occupancy.data.occupancy_statistics import (
+    HourAccumulator,
     hour_start,
     hourly_totals,
     priors_from_hours,
@@ -134,3 +135,87 @@ class TestPriors:
         result = priors_from_hours(hours, start, start + timedelta(hours=40))
         assert result.observed_seconds == 30 * 3600
         assert result.global_prior == pytest.approx(0.5)
+
+
+class TestHourAccumulator:
+    def test_ticks_give_the_same_hours_as_the_spans(self) -> None:
+        """Ticking every 10 s through random states equals the span totals."""
+        rng = random.Random(7)
+        start = utc(2026, 11, 2, 9, 40)
+        acc = HourAccumulator()
+        occupied_spans: list[tuple[datetime, datetime]] = []
+        observed_spans: list[tuple[datetime, datetime]] = []
+        hours: dict[datetime, tuple[float, float]] = {}
+        state = (False, True)
+        t = start
+        end = start + timedelta(hours=5)
+        while t < end:
+            if rng.random() < 0.05:
+                occupied = rng.random() < 0.4
+                state = (occupied, occupied or rng.random() < 0.9)
+            nxt = t + timedelta(seconds=10)
+            hours.update(
+                acc.observe(t, occupied=state[0], observed=state[1], max_gap_seconds=60)
+            )
+            if state[1]:
+                observed_spans.append((t, nxt))
+            if state[0]:
+                occupied_spans.append((t, nxt))
+            t = nxt
+        hours.update(
+            acc.observe(end, occupied=False, observed=False, max_gap_seconds=60)
+        )
+        expected = hourly_totals(occupied_spans, observed_spans)
+        expected.pop(hour_start(end), None)
+        assert hours.keys() == {k for k in expected if k < hour_start(end)}
+        for key, (occ, obs) in expected.items():
+            if key < hour_start(end):
+                assert hours[key] == pytest.approx((occ, obs)), key
+
+    def test_downtime_counts_for_nothing(self) -> None:
+        acc = HourAccumulator()
+        t0 = utc(2026, 11, 2, 10)
+        acc.observe(t0, occupied=True, observed=True, max_gap_seconds=60)
+        acc.observe(
+            t0 + timedelta(seconds=30), occupied=True, observed=True, max_gap_seconds=60
+        )
+        # Home Assistant down for two hours.
+        done = acc.observe(
+            t0 + timedelta(hours=2), occupied=True, observed=True, max_gap_seconds=60
+        )
+        assert done == {t0: (30.0, 30.0)}
+        assert acc.current == (0.0, 0.0)
+
+    def test_unobserved_time_is_neither(self) -> None:
+        acc = HourAccumulator()
+        t0 = utc(2026, 11, 2, 10)
+        acc.observe(t0, occupied=False, observed=False, max_gap_seconds=60)
+        acc.observe(
+            t0 + timedelta(seconds=50),
+            occupied=False,
+            observed=True,
+            max_gap_seconds=60,
+        )
+        acc.observe(
+            t0 + timedelta(seconds=100),
+            occupied=False,
+            observed=True,
+            max_gap_seconds=60,
+        )
+        assert acc.current == (0.0, 50.0)
+
+    def test_round_trip_and_malformed(self) -> None:
+        acc = HourAccumulator()
+        t0 = utc(2026, 11, 2, 10)
+        acc.observe(t0, occupied=True, observed=True, max_gap_seconds=60)
+        acc.observe(
+            t0 + timedelta(seconds=40),
+            occupied=False,
+            observed=True,
+            max_gap_seconds=60,
+        )
+        assert HourAccumulator.from_dict(acc.to_dict()) == acc
+        assert (
+            HourAccumulator.from_dict({"hour": "nope", "occupied": "x"})
+            == HourAccumulator()
+        )
