@@ -156,6 +156,30 @@ class TestRobustness:
         assert state.recent_ends == [("Hall", T)]
         assert state.diff_history == [{"date": "2026-10-07", "max_diff": 0.1}]
 
+    def test_an_overflowing_number_drops_only_its_entry(self) -> None:
+        state = TransitionShadowState.from_dict(
+            {
+                "occupied": {"Hall": True},
+                "diff_history": [
+                    {"date": "2026-10-06", "max_diff": 10**400},
+                    {"date": "2026-10-07", "max_diff": 0.1},
+                ],
+            }
+        )
+        assert state.occupied == {"Hall": True}
+        assert state.diff_history == [{"date": "2026-10-07", "max_diff": 0.1}]
+
+    def test_a_streak_reaching_the_first_date_stops_there(self) -> None:
+        shadow = TransitionShadow(
+            TransitionShadowState(
+                diff_history=[
+                    {"date": "0001-01-01", "max_diff": 0.0},
+                    {"date": "0001-01-02", "max_diff": 0.0},
+                ]
+            )
+        )
+        assert shadow.days_within_tolerance(0.05) == 2
+
     @pytest.mark.parametrize("data", [None, [], "x", 3])
     def test_a_non_mapping_restores_empty(self, data: object) -> None:
         assert TransitionShadowState.from_dict(data) == TransitionShadowState()

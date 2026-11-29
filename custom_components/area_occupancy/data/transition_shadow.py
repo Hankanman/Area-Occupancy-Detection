@@ -53,7 +53,7 @@ def _as_count(value: object) -> float | None:
         return None
     try:
         number = float(cast("str | float", value))
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         return None
     return number if math.isfinite(number) and number >= 0 else None
 
@@ -356,5 +356,7 @@ class TransitionShadow:
             if entry.get("max_diff", math.inf) > tolerance:
                 break
             streak += 1
+            if day == date.min:
+                break
             expected = day - timedelta(days=1)
         return streak
