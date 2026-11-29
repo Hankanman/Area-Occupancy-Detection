@@ -58,6 +58,7 @@ from .const import (
     GROUND_TRUTH_STORE_VERSION,
     LIKELIHOOD_SHADOW_STORE_KEY_PREFIX,
     LIKELIHOOD_SHADOW_STORE_VERSION,
+    OBSERVED_GAP_TOLERANCE_SECONDS,
     ONLINE_PRIOR_STORE_KEY_PREFIX,
     ONLINE_PRIOR_STORE_VERSION,
     SAVE_INTERVAL,
@@ -92,6 +93,7 @@ from .data.health import SensorHealthRepairs
 from .data.likelihood_shadow import LikelihoodShadow, LikelihoodShadowState
 from .data.metrics import AccuracyMetrics, AccuracyTally, TickSample
 from .data.online_prior import OnlinePriorEstimator, OnlinePriorState
+from .data.prior_statistics import PriorStatistics, SeedSpans
 from .data.shower_shadow import ShowerShadow, ShowerState
 from .data.trajectory import TrajectoryTracker
 from .data.transition_shadow import TransitionShadow, TransitionShadowState
@@ -350,6 +352,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ONLINE_PRIOR_STORE_VERSION,
             f"{ONLINE_PRIOR_STORE_KEY_PREFIX}.{self.entry_id}",
         )
+        # The prior's hourly statistics (#500): occupied and observed time,
+        # accumulated each tick and kept in the recorder's long-term
+        # statistics; the hourly analysis computes the prior from them.
+        self.prior_statistics: PriorStatistics = PriorStatistics(hass, self.entry_id)
+        # When each area last had a motion sensor reporting, for observed
+        # time (gaps up to OBSERVED_GAP_TOLERANCE_SECONDS are bridged).
+        self._motion_reported_at: dict[str, datetime] = {}
         # Live ground-truth labellers (#603): label each tick by the same
         # rule the database applies after the fact, so learners don't need
         # the database to know the truth.
@@ -736,6 +745,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         OnlinePriorState.from_dict(stored_priors[area_name])
                     )
 
+            # Restore the prior statistics' hours in progress (#500)
+            await self.prior_statistics.async_load(list(self.areas))
+
             # Restore the daily accuracy tallies (#499) for known areas
             stored_accuracy = await self._accuracy_store.async_load() or {}
             for area_name in self.areas:
@@ -997,9 +1009,20 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._online_priors.setdefault(area_name, OnlinePriorEstimator()).observe(
             motion_active=truth, now=now
         )
+        away = self.household_away()
+        # The prior's statistics (#500), counted as the database counts
+        # them: away time is neither occupied nor observed.
+        self.prior_statistics.observe(
+            area_name,
+            area.statistics_key,
+            now,
+            occupied=truth and not away,
+            observed=(truth or self._motion_reporting(area_name, area, now))
+            and not away,
+            max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
+        )
         # Away mode (#584, shadow): what the away prior would have decided.
         # The extra probability calculation only runs while away.
-        away = self.household_away()
         away_shadow = (
             self._away_shadow.setdefault(area_name, AwayShadow())
             if away
@@ -1348,6 +1371,57 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the cached decay modifier for ``area_name`` this tick."""
         return self._adjacency_decay_modifiers.get(area_name)
 
+    def _motion_reporting(self, area_name: str, area: Area, now: datetime) -> bool:
+        """Whether the area is watched: a motion sensor reporting (#574).
+
+        Any state but ``unknown``/``unavailable`` counts, as it does for the
+        database's observed intervals, and a gap of up to
+        ``OBSERVED_GAP_TOLERANCE_SECONDS`` since one last reported is
+        bridged, as the database merges its intervals.
+        """
+        if any(
+            entity.type.input_type is InputType.MOTION and entity.available
+            for entity in area.entities.entities.values()
+        ):
+            self._motion_reported_at[area_name] = now
+            return True
+        last = self._motion_reported_at.get(area_name)
+        return (
+            last is not None
+            and (now - last).total_seconds() <= OBSERVED_GAP_TOLERANCE_SECONDS
+        )
+
+    async def async_prepare_prior_statistics(self) -> None:
+        """Ready each area's prior statistics before the priors are computed.
+
+        Reads the running sums back from the recorder after a restart and,
+        the first time, replays the database's history into statistics
+        (#500). Runs after the away spans are refreshed, so the replay
+        leaves out away time exactly as the database's prior does.
+        """
+        now = dt_util.utcnow()
+        for area_name, area in self.areas.items():
+
+            async def load(start: datetime, name: str = area_name) -> SeedSpans:
+                occupied = await self.hass.async_add_executor_job(
+                    self.db.get_occupied_intervals, name, start
+                )
+                observed = await self.hass.async_add_executor_job(
+                    self.db.get_observed_intervals, name, start
+                )
+                return SeedSpans(occupied, observed, list(self.away_spans))
+
+            try:
+                await self.prior_statistics.async_prepare(
+                    area_name, area.statistics_key, now, load
+                )
+            except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
+                _LOGGER.warning(
+                    "Could not prepare the prior statistics for area %s: %s",
+                    area_name,
+                    err,
+                )
+
     def household_away(self) -> bool:
         """Whether the away-mode entity says the household is away (#584).
 
@@ -1606,6 +1680,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         its own, so one failure doesn't stop the rest.
         """
         saves: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = (
+            ("prior statistics", self.prior_statistics.async_save),
             ("online-prior shadow state", self.async_save_online_priors),
             ("live transition counts", self.async_save_transition_shadow),
             ("shadow likelihoods", self.async_save_likelihood_shadow),
@@ -1814,6 +1889,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 area.config.area_id,
             )
 
+        self.prior_statistics.remove(area_name, area.statistics_key)
+
         # Delete all database records for this area
         try:
             deleted_count = await self.hass.async_add_executor_job(
@@ -1893,6 +1970,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         area_id,
                         err,
                     )
+
+            self.prior_statistics.remove(area_name or area_id, area_id)
 
             # Clean up database records if we found the area_name
             if area_name:

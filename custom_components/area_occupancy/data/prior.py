@@ -103,6 +103,11 @@ class Prior:
         # of data behind the value. 0 means the slot was never learned and the
         # cached value is the neutral fallback, not an observation.
         self._cached_time_prior_points: dict[tuple[int, int], int] | None = None
+        # Where the live prior came from in the last analysis ("statistics"
+        # or "database"), and the database's own global prior, kept for
+        # diagnostics through the transition release (#500).
+        self.source: str = "database"
+        self.database_global_prior: float | None = None
 
     @property
     def value(self) -> float:
@@ -459,6 +464,36 @@ class Prior:
         stored = self.db.get_stored_time_priors(area_name=self.area_name)
         if stored is None:
             return None
+        return self._publish_time_priors(stored)
+
+    def apply_statistics(
+        self,
+        global_prior: float,
+        time_priors: dict[tuple[int, int], float],
+        data_points: dict[tuple[int, int], int],
+    ) -> None:
+        """Use priors computed from the hourly statistics (#500).
+
+        Replaces the global prior and the whole weekly grid at once, as
+        :meth:`load_time_priors` does from the database.
+
+        Args:
+            global_prior: The global prior.
+            time_priors: Learned weekly slots, ``(weekday, hour)`` to prior.
+            data_points: Weeks of data behind each learned slot.
+        """
+        self.set_global_prior(global_prior)
+        _ = self._publish_time_priors(
+            {
+                key: (value, data_points.get(key, 0))
+                for key, value in time_priors.items()
+            }
+        )
+
+    def _publish_time_priors(
+        self, stored: dict[tuple[int, int], tuple[float, int]]
+    ) -> dict[tuple[int, int], float]:
+        """Fill the weekly grid from learned slots and publish it."""
         fallback = self.unlearned_slot_prior
 
         priors: dict[tuple[int, int], float] = {}

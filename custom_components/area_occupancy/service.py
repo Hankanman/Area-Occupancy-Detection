@@ -358,6 +358,9 @@ async def async_purge_area_data(
     # Reset in-memory prior state so next calculation rebuilds cleanly.
     with contextlib.suppress(AttributeError):
         area.prior.clear_cache()
+    # The prior statistics (#500) go too; the next analysis seeds them
+    # afresh from the (now empty) database.
+    coordinator.prior_statistics.remove(area_name, area.statistics_key)
 
     # Re-persist the area shell so subsequent operations still find it.
     # A failure here does not invalidate the purge itself (the user-visible

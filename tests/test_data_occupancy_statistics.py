@@ -128,6 +128,14 @@ class TestPriors:
         assert result.occupied_seconds == 0.0
         assert result.global_prior == MIN_PRIOR
 
+    def test_a_mid_hour_window_counts_its_share_of_the_first_hour(self) -> None:
+        start = utc(2026, 11, 2)
+        hours = {start + timedelta(hours=h): (900.0, 3600.0) for h in range(30)}
+        window_start = start + timedelta(minutes=30)
+        result = priors_from_hours(hours, window_start, start + timedelta(hours=31))
+        assert result.observed_seconds == pytest.approx(29.5 * 3600)
+        assert result.occupied_seconds == pytest.approx(29.5 * 900)
+
     def test_unobserved_hours_count_for_nothing(self) -> None:
         start = utc(2026, 11, 2)
         hours = {start + timedelta(hours=h): (1800.0, 3600.0) for h in range(30)}

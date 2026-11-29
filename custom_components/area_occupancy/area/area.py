@@ -197,6 +197,11 @@ class Area:
             )
         return self._health_monitor
 
+    @property
+    def statistics_key(self) -> str:
+        """The key of the area's long-term statistics: its id, which survives a rename."""
+        return self.config.area_id or self.area_name
+
     async def run_prior_analysis(self) -> None:
         """Run prior analysis for this area."""
         await start_prior_analysis(self.coordinator, self.area_name, self.prior)

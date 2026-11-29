@@ -135,6 +135,7 @@ async def run_full_analysis(
 
     async def _recalculate_priors() -> None:
         await coordinator.async_refresh_away_spans()
+        await coordinator.async_prepare_prior_statistics()
         for area in coordinator.areas.values():
             await area.run_prior_analysis()
         await _recalculate_zone_priors(coordinator)
@@ -509,7 +510,9 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
         online = estimator.prior(now)
         if online is None:
             continue
-        stored = area.prior.global_prior
+        stored = area.prior.database_global_prior
+        if stored is None:
+            stored = area.prior.global_prior
         if stored is None:
             _LOGGER.debug(
                 "Online prior (shadow) for area %s: online=%.4f db=<not yet "
@@ -692,6 +695,42 @@ async def start_prior_analysis(
     # Publish the time priors this run saved. Refreshes keep using the
     # previous snapshot until this completes; time_prior never reads SQLite.
     await coordinator.hass.async_add_executor_job(prior.load_time_priors)
+    prior.database_global_prior = prior.global_prior
+    prior.source = "database"
+
+    # The same priors from the hourly statistics (#500), which take over
+    # once they're seeded and past the warm-up. The database's values stay
+    # in use otherwise, and in diagnostics for comparison.
+    area = coordinator.areas.get(area_name)
+    if area is None:
+        return
+    try:
+        result = await coordinator.prior_statistics.async_priors(
+            area_name,
+            area.statistics_key,
+            dt_util.utcnow(),
+            analysis_period_days,
+        )
+    except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
+        _LOGGER.warning(
+            "Could not read the prior statistics for area %s; using the "
+            "database's prior: %s",
+            area_name,
+            err,
+        )
+        return
+    if result is None or result.global_prior is None:
+        return
+    prior.apply_statistics(result.global_prior, result.time_priors, result.data_points)
+    prior.source = "statistics"
+    _LOGGER.debug(
+        "Prior for area %s from statistics: %.4f (database: %s)",
+        area_name,
+        result.global_prior,
+        f"{prior.database_global_prior:.4f}"
+        if prior.database_global_prior is not None
+        else "none",
+    )
 
 
 def db_likelihoods(area: Area) -> dict[str, dict[str, float]]:

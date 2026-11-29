@@ -116,8 +116,9 @@ def priors_from_hours(
 
     Args:
         hours: Completed hours' ``(occupied, observed)`` seconds.
-        window_start: Start of the learning window. Hours that start before
-            it are left out, so the window starts on an hour boundary.
+        window_start: Start of the learning window. Hours that end before
+            it are left out; the hour it falls in counts for the part of it
+            inside the window, pro rata.
         now: The time of the calculation.
         current: The hour in progress, ``(occupied, observed)`` so far.
 
@@ -133,9 +134,14 @@ def priors_from_hours(
     slot_weeks: dict[SlotKey, set[tuple[int, int]]] = {}
     for raw_bucket, (occupied, observed) in hours.items():
         bucket = ensure_utc_datetime(raw_bucket)
-        if bucket < start or bucket >= current_hour or observed <= 0:
+        if bucket + HOUR <= start or bucket >= current_hour or observed <= 0:
             continue
         occupied = min(occupied, observed)
+        if bucket < start:
+            # The window starts mid-hour: keep the share inside it.
+            share = (bucket + HOUR - start) / HOUR
+            occupied *= share
+            observed *= share
         occupied_total += occupied
         observed_total += observed
         local = to_local(bucket)
