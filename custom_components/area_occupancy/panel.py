@@ -28,6 +28,8 @@ from homeassistant.helpers.typing import VolDictType
 from homeassistant.loader import async_get_integration
 
 from .const import DOMAIN, FRONTEND_DIR, FRONTEND_URL_BASE
+from .data.forecast import build_area_time_priors
+from .data.prior import DEFAULT_SLOT_MINUTES
 from .utils import evidence_value
 
 if TYPE_CHECKING:
@@ -54,6 +56,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     """
     if not hass.data.get(_COMMANDS_KEY):
         websocket_api.async_register_command(hass, ws_overview)
+        websocket_api.async_register_command(hass, ws_area)
         hass.data[_COMMANDS_KEY] = True
 
     if PANEL_URL_PATH in hass.data.get(frontend.DATA_PANELS, {}):
@@ -136,6 +139,81 @@ def area_overview(hass: HomeAssistant, area: Area) -> dict[str, Any]:
     }
 
 
+def _sensor_detail(hass: HomeAssistant, entity: Any) -> dict[str, Any]:
+    """One sensor as the area tab shows it: what it reads and what was learned."""
+    state = hass.states.get(entity.entity_id)
+    gaussian = entity.learned_gaussian_params
+    factor = evidence_value(entity)
+    return {
+        "entity_id": entity.entity_id,
+        "name": state.name if state is not None else entity.entity_id,
+        "input_type": entity.type.input_type.value,
+        "weight": round(entity.weight, 3),
+        "evidence": round(factor, 3),
+        "active": factor >= 1.0,
+        "decaying": 0.0 < factor < 1.0,
+        "available": bool(entity.available),
+        "prob_given_true": round(entity.prob_given_true, 4),
+        "prob_given_false": round(entity.prob_given_false, 4),
+        "analysis_error": entity.analysis_error,
+        "likelihood_source": getattr(entity, "likelihood_source", None),
+        "gaussian": (
+            {
+                "mean_occupied": round(gaussian.mean_occupied, 3),
+                "std_occupied": round(gaussian.std_occupied, 3),
+                "mean_unoccupied": round(gaussian.mean_unoccupied, 3),
+                "std_unoccupied": round(gaussian.std_unoccupied, 3),
+            }
+            if gaussian is not None
+            else None
+        ),
+    }
+
+
+def area_detail(hass: HomeAssistant, area: Area) -> dict[str, Any]:
+    """Everything the area tab shows for one area.
+
+    Blocking (the weekly matrix may load the time-prior cache), so call it
+    in the executor.
+    """
+    weekly = build_area_time_priors(area, DEFAULT_SLOT_MINUTES)
+    coordinator = area.coordinator
+    boost = coordinator.adjacency_boost_for(area.area_name)
+    modifier = coordinator.adjacency_decay_modifier_for(area.area_name)
+    sensors = sorted(
+        (_sensor_detail(hass, e) for e in area.entities.entities.values()),
+        key=lambda s: (-s["evidence"], s["input_type"], s["name"]),
+    )
+    return {
+        **area_overview(hass, area),
+        "half_life": area.config.decay.half_life,
+        "decay_enabled": area.config.decay.enabled,
+        "weekly": {
+            "slots": weekly["slots_baseline"],
+            "data_points": weekly["data_points"],
+            "current_slot": weekly["current_slot"],
+            "slot_minutes": weekly["slot_minutes"],
+        },
+        "sensors": sensors,
+        "adjacency": {
+            # Configured by area id; shown by name where the area is loaded.
+            "neighbours": [
+                next(
+                    (
+                        name
+                        for name, other in coordinator.areas.items()
+                        if other.config.area_id == neighbour
+                    ),
+                    neighbour,
+                )
+                for neighbour in area.config.adjacent_areas
+            ],
+            "boost_from": boost.trajectory_prev if boost and boost.fired else None,
+            "decay_modifier": round(modifier.decay_modifier, 3) if modifier else 1.0,
+        },
+    }
+
+
 def overview(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> dict[str, Any]:
@@ -172,3 +250,31 @@ def ws_overview(
     connection.subscriptions[msg["id"]] = unsubscribe
     connection.send_result(msg["id"])
     _send()
+
+
+_AREA_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/area",
+    vol.Required("area_name"): str,
+}
+
+
+@websocket_api.websocket_command(_AREA_SCHEMA)
+@websocket_api.async_response
+async def ws_area(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """One area in detail, for the area tab."""
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
+    area = coordinator.areas.get(msg["area_name"])
+    if area is None:
+        connection.send_error(
+            msg["id"], "not_found", f"No area named '{msg['area_name']}'"
+        )
+        return
+    result = await hass.async_add_executor_job(area_detail, hass, area)
+    connection.send_result(msg["id"], result)

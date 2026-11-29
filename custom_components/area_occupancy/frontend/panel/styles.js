@@ -348,11 +348,128 @@ ha-spinner:not(:defined), ha-icon:not(:defined), ha-state-icon:not(:defined) {
 }
 `;
 
+// The area tab: weekly heatmap, learned sensor figures, area facts.
+export const areaCss = `
+/* Area picker: a second tab row inside the content */
+.area-picker {
+  display: block;
+  margin-block-end: var(--ha-space-4, 16px);
+}
+
+/* Weekly heatmap. One row per weekday, 24 hour cells. Each cell sets
+   --v (0..1) inline; the colour mixes the card background towards the
+   primary colour, so themes and dark mode apply. */
+.heatmap {
+  display: grid;
+  grid-template-columns: auto repeat(24, minmax(0, 1fr));
+  gap: 2px;
+  align-items: center;
+  font-size: var(--ha-font-size-s, 12px);
+  color: var(--secondary-text-color, #5e5e5e);
+  font-variant-numeric: tabular-nums;
+}
+.heatmap .day {
+  padding-inline-end: var(--ha-space-2, 8px);
+  white-space: nowrap;
+}
+.heatmap .hour {
+  text-align: center;
+  overflow: hidden;
+}
+.heatmap .cell {
+  aspect-ratio: 1.6;
+  min-height: 8px;
+  border-radius: var(--ha-border-radius-sm, 4px);
+  background: color-mix(
+    in srgb,
+    var(--primary-color, #009ac7) calc(var(--v, 0) * 100%),
+    var(--secondary-background-color, #e5e5e5)
+  );
+}
+.heatmap .cell.unlearned {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--divider-color, #0000001f);
+}
+.heatmap .cell.now {
+  outline: 2px solid var(--primary-text-color, #141414);
+  outline-offset: 1px;
+}
+.heatmap-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--ha-space-2, 8px);
+  margin-block-start: var(--ha-space-3, 12px);
+  font-size: var(--ha-font-size-s, 12px);
+  color: var(--secondary-text-color, #5e5e5e);
+}
+.heatmap-legend .ramp {
+  flex: 0 0 96px;
+  height: 8px;
+  border-radius: var(--ha-border-radius-pill, 9999px);
+  background: linear-gradient(
+    to right,
+    var(--secondary-background-color, #e5e5e5),
+    var(--primary-color, #009ac7)
+  );
+}
+:host-context([dir="rtl"]) .heatmap-legend .ramp { transform: scaleX(-1); }
+:host([narrow]) .heatmap { gap: 1px; font-size: 10px; }
+:host([narrow]) .heatmap .cell { aspect-ratio: 1; border-radius: 2px; }
+
+/* Learned figures on the right of a sensor row */
+.sensor-figures {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: var(--ha-font-size-s, 12px);
+  color: var(--secondary-text-color, #5e5e5e);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+}
+.sensor-figures .primary-figure {
+  color: var(--primary-text-color, #141414);
+  font-size: var(--ha-font-size-m, 14px);
+}
+.driver.unavailable .driver-name { color: var(--disabled-text-color, #bdbdbd); }
+/* Narrow: the learned figures drop below the name, so neither is cut short */
+:host([narrow]) .driver:has(.sensor-figures) { grid-template-rows: auto auto; }
+:host([narrow]) .driver .sensor-figures {
+  grid-column: 2 / -1;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--ha-space-2, 8px);
+  text-align: start;
+  white-space: normal;
+}
+:host([narrow]) .driver:has(.sensor-figures) .driver-type { white-space: normal; }
+
+/* Area facts: label / value pairs */
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--ha-space-2, 8px) var(--ha-space-4, 16px);
+  margin: 0;
+}
+.facts dt { color: var(--secondary-text-color, #5e5e5e); }
+.facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+`;
+
 export const hostStyle = sheet(hostCss);
 export const appBarStyle = sheet(appBarCss);
 export const layoutStyle = sheet(layoutCss);
 export const occupancyStyle = sheet(occupancyCss);
 export const fallbackStyle = sheet(fallbackCss);
+export const areaStyle = sheet(areaCss);
 
 /** Every sheet, in cascade order, for the panel's shadow root. */
-export const panelStyles = [hostStyle, appBarStyle, layoutStyle, occupancyStyle, fallbackStyle];
+export const panelStyles = [
+  hostStyle,
+  appBarStyle,
+  layoutStyle,
+  occupancyStyle,
+  areaStyle,
+  fallbackStyle,
+];

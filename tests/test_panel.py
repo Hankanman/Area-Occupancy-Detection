@@ -11,6 +11,7 @@ from custom_components.area_occupancy.panel import (
     PANEL_COMPONENT,
     PANEL_TITLE,
     PANEL_URL_PATH,
+    area_detail,
     area_overview,
     async_register_panel,
     async_unregister_panel,
@@ -166,3 +167,58 @@ def test_unregister_removes_only_a_registered_page(hass: HomeAssistant) -> None:
         hass.data.setdefault(frontend.DATA_PANELS, {})[PANEL_URL_PATH] = Mock()
         async_unregister_panel(hass)
         remove.assert_called_once_with(hass, PANEL_URL_PATH)
+
+
+def test_area_detail_has_the_week_sensors_and_neighbours(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    data = area_detail(hass, area)
+
+    assert set(data) >= OVERVIEW_KEYS
+    weekly = data["weekly"]
+    assert len(weekly["slots"]) == 7 * 24
+    assert weekly["current_slot"] in weekly["slots"]
+    assert {s["entity_id"] for s in data["sensors"]} == set(area.entities.entities)
+    sensor = data["sensors"][0]
+    for key in (
+        "weight",
+        "prob_given_true",
+        "prob_given_false",
+        "analysis_error",
+        "available",
+        "gaussian",
+    ):
+        assert key in sensor
+    assert data["adjacency"]["decay_modifier"] >= 1.0
+
+
+async def test_area_command(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(
+            hass.http, "async_register_static_paths", AsyncMock(), create=True
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    name = coordinator.get_area_names()[0]
+
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/area", "area_name": name})
+    reply = await client.receive_json()
+    assert reply["success"] is True
+    assert reply["result"]["area_name"] == name
+
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/area", "area_name": "Nope"})
+    reply = await client.receive_json()
+    assert reply["success"] is False
+    assert reply["error"]["code"] == "not_found"
