@@ -210,7 +210,7 @@ class AreaOccupancyPanel extends HTMLElement {
     return `
       <li class="driver${driver.decaying ? "" : " active"}" data-entity="${escape(driver.entity_id)}">
         <ha-state-icon class="driver-icon" data-entity="${escape(driver.entity_id)}"
-          icon="${TYPE_ICONS[driver.input_type] || "mdi:eye"}"></ha-state-icon>
+          data-fallback="${TYPE_ICONS[driver.input_type] || "mdi:eye"}"></ha-state-icon>
         <div class="driver-text">
           <div class="driver-name">${escape(driver.name)}</div>
           <div class="driver-type">${escape(typeLabel(driver.input_type))} · ${state}</div>
@@ -226,7 +226,14 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!this._hass || !this._content) return;
     for (const icon of this._content.querySelectorAll("ha-state-icon[data-entity]")) {
       const stateObj = this._hass.states[icon.dataset.entity];
-      if (stateObj) icon.stateObj = stateObj;
+      if (stateObj) {
+        // The entity's own icon (domain, device class, state); an icon
+        // attribute would override it.
+        icon.removeAttribute("icon");
+        icon.stateObj = stateObj;
+      } else {
+        icon.setAttribute("icon", icon.dataset.fallback);
+      }
     }
   }
 
