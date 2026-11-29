@@ -3,7 +3,8 @@
 Each series is an external long-term statistic with a running sum, one row
 per completed UTC hour (``area_occupancy:<area>_occupied_time``). The
 recorder keeps them indefinitely; a window of any length is one query, and
-``change`` gives each hour's own value back.
+``change`` gives each hour's own value back. Beside each hour's totals, the
+``..._first_half`` series keep its first half-hour, for half-hour slots.
 
 This is the only module that talks to the recorder's statistics API, so a
 change there is fixed in one place.
@@ -31,12 +32,20 @@ from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant
 
 from ..const import DOMAIN
-from .occupancy_statistics import HourlyTotals
+from .occupancy_statistics import HourlyTotals, HourTotals
 
 OCCUPIED: Final = "occupied_time"
 OBSERVED: Final = "observed_time"
-KINDS: Final = (OCCUPIED, OBSERVED)
-_NAMES: Final = {OCCUPIED: "occupied time", OBSERVED: "observed time"}
+FIRST_OCCUPIED: Final = "occupied_time_first_half"
+FIRST_OBSERVED: Final = "observed_time_first_half"
+# In ``HourTotals`` field order.
+KINDS: Final = (OCCUPIED, OBSERVED, FIRST_OCCUPIED, FIRST_OBSERVED)
+_NAMES: Final = {
+    OCCUPIED: "occupied time",
+    OBSERVED: "observed time",
+    FIRST_OCCUPIED: "occupied time, first half-hour",
+    FIRST_OBSERVED: "observed time, first half-hour",
+}
 
 
 def _slug(text: str) -> str:
@@ -68,7 +77,7 @@ def write_hours(
     hass: HomeAssistant,
     area_id: str,
     area_name: str,
-    hours: Mapping[datetime, tuple[float, float]],
+    hours: Mapping[datetime, HourTotals],
     last_sums: Mapping[str, float],
 ) -> dict[str, float]:
     """Queue completed hours for the recorder, as running sums.
@@ -77,8 +86,8 @@ def write_hours(
         hass: Home Assistant.
         area_id: The area's id (used in the statistic ids).
         area_name: The area's name (used in the statistic names).
-        hours: Completed hours to add, ``(occupied, observed)`` seconds,
-            each later than anything already written.
+        hours: Completed hours to add, each later than anything already
+            written.
         last_sums: Each series' running sum before these hours.
 
     Returns:
@@ -89,8 +98,7 @@ def write_hours(
         return sums
     rows: dict[str, list[StatisticData]] = {kind: [] for kind in KINDS}
     for start in sorted(hours):
-        occupied, observed = hours[start]
-        for kind, value in ((OCCUPIED, occupied), (OBSERVED, observed)):
+        for kind, value in zip(KINDS, hours[start], strict=True):
             sums[kind] += value
             rows[kind].append(StatisticData(start=start, state=value, sum=sums[kind]))
     for kind in KINDS:
@@ -103,7 +111,7 @@ def write_hours(
 async def async_read_hours(
     hass: HomeAssistant, area_id: str, start: datetime
 ) -> HourlyTotals:
-    """Each completed hour's ``(occupied, observed)`` seconds since ``start``."""
+    """Each completed hour's totals since ``start``."""
     ids = {statistic_id(area_id, kind): kind for kind in KINDS}
     result = await get_instance(hass).async_add_executor_job(
         statistics_during_period,
@@ -126,7 +134,7 @@ async def async_read_hours(
             bucket = datetime.fromtimestamp(started, tz=UTC)
             values.setdefault(bucket, {})[kind] = float(change)
     return {
-        bucket: (kinds.get(OCCUPIED, 0.0), kinds.get(OBSERVED, 0.0))
+        bucket: HourTotals(*(kinds.get(kind, 0.0) for kind in KINDS))
         for bucket, kinds in values.items()
     }
 

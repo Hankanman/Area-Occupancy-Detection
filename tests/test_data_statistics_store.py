@@ -5,8 +5,10 @@ from datetime import timedelta
 import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
-from custom_components.area_occupancy.data.occupancy_statistics import utc
+from custom_components.area_occupancy.data.occupancy_statistics import HourTotals, utc
 from custom_components.area_occupancy.data.statistics_store import (
+    FIRST_OBSERVED,
+    FIRST_OCCUPIED,
     OBSERVED,
     OCCUPIED,
     async_last_written,
@@ -54,38 +56,49 @@ async def test_hours_round_trip_with_running_sums(
     recorder_mock: Recorder, hass: HomeAssistant
 ) -> None:
     start = utc(2026, 11, 1, 10)
-    first = {start: (900.0, 3600.0), start + timedelta(hours=1): (0.0, 1800.0)}
+    first = {
+        start: HourTotals(900.0, 3600.0, 900.0, 1800.0),
+        start + timedelta(hours=1): HourTotals(0.0, 1800.0, 0.0, 0.0),
+    }
     sums = write_hours(hass, "lounge", "Lounge", first, {})
-    assert sums == {OCCUPIED: 900.0, OBSERVED: 5400.0}
-    second = {start + timedelta(hours=2): (3600.0, 3600.0)}
+    assert sums == {
+        OCCUPIED: 900.0,
+        OBSERVED: 5400.0,
+        FIRST_OCCUPIED: 900.0,
+        FIRST_OBSERVED: 1800.0,
+    }
+    second = {start + timedelta(hours=2): HourTotals(3600.0, 3600.0, 1800.0, 1800.0)}
     sums = write_hours(hass, "lounge", "Lounge", second, sums)
     await async_wait_recording_done(hass)
 
     hours = await async_read_hours(hass, "lounge", start)
-    assert hours == {
-        start: (900.0, 3600.0),
-        start + timedelta(hours=1): (0.0, 1800.0),
-        start + timedelta(hours=2): (3600.0, 3600.0),
-    }
+    assert hours == {**first, **second}
     last_hour, last_sums = await async_last_written(hass, "lounge")
     assert last_hour == start + timedelta(hours=2)
-    assert last_sums == {OCCUPIED: 4500.0, OBSERVED: 9000.0}
+    assert last_sums == {
+        OCCUPIED: 4500.0,
+        OBSERVED: 9000.0,
+        FIRST_OCCUPIED: 2700.0,
+        FIRST_OBSERVED: 3600.0,
+    }
 
     # A window starting later still gives each hour its own value.
     later = await async_read_hours(hass, "lounge", start + timedelta(hours=2))
-    assert later == {start + timedelta(hours=2): (3600.0, 3600.0)}
+    assert later == second
 
 
 async def test_clear_removes_an_areas_statistics(
     recorder_mock: Recorder, hass: HomeAssistant
 ) -> None:
     start = utc(2026, 11, 1, 10)
-    write_hours(hass, "lounge", "Lounge", {start: (900.0, 3600.0)}, {})
-    write_hours(hass, "hall", "Hall", {start: (60.0, 3600.0)}, {})
+    lounge = {start: HourTotals(900.0, 3600.0, 0.0, 1800.0)}
+    hall = {start: HourTotals(60.0, 3600.0, 60.0, 1800.0)}
+    write_hours(hass, "lounge", "Lounge", lounge, {})
+    write_hours(hass, "hall", "Hall", hall, {})
     await async_wait_recording_done(hass)
 
     clear(hass, "lounge")
     await async_wait_recording_done(hass)
 
     assert await async_read_hours(hass, "lounge", start) == {}
-    assert await async_read_hours(hass, "hall", start) == {start: (60.0, 3600.0)}
+    assert await async_read_hours(hass, "hall", start) == hall

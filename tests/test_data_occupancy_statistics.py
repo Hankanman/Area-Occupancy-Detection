@@ -19,12 +19,13 @@ from custom_components.area_occupancy.data.analysis import (
 )
 from custom_components.area_occupancy.data.occupancy_statistics import (
     HourAccumulator,
+    HourTotals,
+    half_hour_offsets,
     hour_start,
     hourly_totals,
     priors_from_hours,
     seconds_per_hour,
     utc,
-    whole_hour_offsets,
 )
 from homeassistant.util import dt as dt_util
 
@@ -76,13 +77,18 @@ class TestSecondsPerHour:
 
 class TestParityWithTheDatabase:
     @pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
-    def test_same_priors_as_the_database(self, seed: int) -> None:
+    @pytest.mark.parametrize(
+        "zone", ["Europe/London", "Asia/Kolkata", "America/St_Johns"]
+    )
+    def test_same_priors_as_the_database(self, seed: int, zone: str) -> None:
         """Global prior, all weekly slots and their week counts match exactly.
 
-        The window starts on an hour (the statistics' resolution) and spans
-        the 25 October DST change; ``now`` is mid-hour, so the hour in
-        progress counts for the global prior but not for its slot.
+        The window starts on an hour and spans the October/November clock
+        changes; ``now`` is mid-hour, so the hour in progress counts for the
+        global prior but not for its slot. Half-hour zones (India,
+        Newfoundland) are exact too, from the first-half series.
         """
+        dt_util.set_default_time_zone(ZoneInfo(zone))
         rng = random.Random(seed)
         period_start = utc(2026, 10, 10)
         now = utc(2026, 11, 2, 14, 37)
@@ -99,7 +105,7 @@ class TestParityWithTheDatabase:
         )
 
         hours = hourly_totals(occupied, coverage)
-        current = hours.pop(hour_start(now), (0.0, 0.0))
+        current = hours.pop(hour_start(now), HourTotals(0.0, 0.0))
         result = priors_from_hours(hours, period_start, now, current)
 
         assert result.global_prior == pytest.approx(db_global, abs=1e-12)
@@ -112,18 +118,26 @@ class TestParityWithTheDatabase:
 class TestPriors:
     def test_warm_up_needs_25_observed_hours(self) -> None:
         start = utc(2026, 11, 1)
-        hours = {start + timedelta(hours=h): (900.0, 3600.0) for h in range(24)}
+        hours = {
+            start + timedelta(hours=h): HourTotals(900.0, 3600.0, 450.0, 1800.0)
+            for h in range(24)
+        }
         now = start + timedelta(hours=24, minutes=30)
         assert priors_from_hours(hours, start, now).global_prior is None
-        result = priors_from_hours(hours, start, now, current=(0.0, 3600.0))
+        result = priors_from_hours(
+            hours, start, now, current=HourTotals(0.0, 3600.0, 0.0, 1800.0)
+        )
         # 24 x 900 occupied over 25 observed hours.
         assert result.global_prior == pytest.approx(21600 / 90000)
 
     def test_hours_before_the_window_are_left_out(self) -> None:
         start = utc(2026, 11, 2)
         hours = {
-            start - timedelta(hours=1): (3600.0, 3600.0),
-            **{start + timedelta(hours=h): (0.0, 3600.0) for h in range(30)},
+            start - timedelta(hours=1): HourTotals(3600.0, 3600.0, 1800.0, 1800.0),
+            **{
+                start + timedelta(hours=h): HourTotals(0.0, 3600.0, 0.0, 1800.0)
+                for h in range(30)
+            },
         }
         result = priors_from_hours(hours, start, start + timedelta(hours=31))
         assert result.occupied_seconds == 0.0
@@ -131,7 +145,10 @@ class TestPriors:
 
     def test_a_mid_hour_window_counts_its_share_of_the_first_hour(self) -> None:
         start = utc(2026, 11, 2)
-        hours = {start + timedelta(hours=h): (900.0, 3600.0) for h in range(30)}
+        hours = {
+            start + timedelta(hours=h): HourTotals(900.0, 3600.0, 450.0, 1800.0)
+            for h in range(30)
+        }
         window_start = start + timedelta(minutes=30)
         result = priors_from_hours(hours, window_start, start + timedelta(hours=31))
         assert result.observed_seconds == pytest.approx(29.5 * 3600)
@@ -139,8 +156,11 @@ class TestPriors:
 
     def test_unobserved_hours_count_for_nothing(self) -> None:
         start = utc(2026, 11, 2)
-        hours = {start + timedelta(hours=h): (1800.0, 3600.0) for h in range(30)}
-        hours[start + timedelta(hours=30)] = (0.0, 0.0)
+        hours = {
+            start + timedelta(hours=h): HourTotals(1800.0, 3600.0, 900.0, 1800.0)
+            for h in range(30)
+        }
+        hours[start + timedelta(hours=30)] = HourTotals(0.0, 0.0)
         result = priors_from_hours(hours, start, start + timedelta(hours=40))
         assert result.observed_seconds == 30 * 3600
         assert result.global_prior == pytest.approx(0.5)
@@ -151,14 +171,16 @@ class TestPriors:
     [
         ("Europe/London", True),
         ("UTC", True),
-        ("Asia/Kolkata", False),
-        ("Australia/Adelaide", False),
-        ("America/St_Johns", False),
+        ("Asia/Kolkata", True),
+        ("Australia/Adelaide", True),
+        ("America/St_Johns", True),
+        ("Asia/Kathmandu", False),
+        ("Pacific/Chatham", False),
     ],
 )
-def test_whole_hour_offsets(zone: str, expected: bool) -> None:
+def test_half_hour_offsets(zone: str, expected: bool) -> None:
     dt_util.set_default_time_zone(ZoneInfo(zone))
-    assert whole_hour_offsets(utc(2026, 11, 2, 12)) is expected
+    assert half_hour_offsets(utc(2026, 11, 2, 12)) is expected
 
 
 class TestHourAccumulator:
@@ -169,7 +191,7 @@ class TestHourAccumulator:
         acc = HourAccumulator()
         occupied_spans: list[tuple[datetime, datetime]] = []
         observed_spans: list[tuple[datetime, datetime]] = []
-        hours: dict[datetime, tuple[float, float]] = {}
+        hours: dict[datetime, HourTotals] = {}
         state = (False, True)
         t = start
         end = start + timedelta(hours=5)
@@ -192,9 +214,9 @@ class TestHourAccumulator:
         expected = hourly_totals(occupied_spans, observed_spans)
         expected.pop(hour_start(end), None)
         assert hours.keys() == {k for k in expected if k < hour_start(end)}
-        for key, (occ, obs) in expected.items():
+        for key, totals in expected.items():
             if key < hour_start(end):
-                assert hours[key] == pytest.approx((occ, obs)), key
+                assert hours[key] == pytest.approx(totals), key
 
     def test_downtime_counts_for_nothing(self) -> None:
         acc = HourAccumulator()
@@ -207,8 +229,8 @@ class TestHourAccumulator:
         done = acc.observe(
             t0 + timedelta(hours=2), occupied=True, observed=True, max_gap_seconds=60
         )
-        assert done == {t0: (30.0, 30.0)}
-        assert acc.current == (0.0, 0.0)
+        assert done == {t0: HourTotals(30.0, 30.0, 30.0, 30.0)}
+        assert acc.current == HourTotals(0.0, 0.0)
 
     def test_unobserved_time_is_neither(self) -> None:
         acc = HourAccumulator()
@@ -226,7 +248,7 @@ class TestHourAccumulator:
             observed=True,
             max_gap_seconds=60,
         )
-        assert acc.current == (0.0, 50.0)
+        assert acc.current == HourTotals(0.0, 50.0, 0.0, 50.0)
 
     def test_round_trip_and_malformed(self) -> None:
         acc = HourAccumulator()

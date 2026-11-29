@@ -37,6 +37,7 @@ from .analysis import observed_coverage
 from .occupancy_statistics import (
     HourAccumulator,
     HourlyTotals,
+    HourTotals,
     PriorsFromHours,
     hour_start,
     hourly_totals,
@@ -226,7 +227,7 @@ class PriorStatistics:
             list(spans.observed), list(spans.occupied), start, now, spans.away
         )
         hours = hourly_totals(occupied, coverage)
-        current = hours.pop(current_hour, (0.0, 0.0))
+        current = hours.pop(current_hour, HourTotals(0.0, 0.0))
         completed = {h: v for h, v in hours.items() if h < current_hour}
         series.sums = statistics_store.write_hours(
             self.hass, stat_key, area_name, completed, series.sums or {}
@@ -234,9 +235,7 @@ class PriorStatistics:
         if completed:
             series.last_written = max(completed)
         # The hour in progress continues from the database's view of it.
-        accumulator = series.accumulator
-        accumulator.hour = current_hour
-        accumulator.occupied, accumulator.observed = current
+        series.accumulator.start_hour(current_hour, current)
         series.pending = {}
         series.seeded = True
         await get_instance(self.hass).async_block_till_done()
