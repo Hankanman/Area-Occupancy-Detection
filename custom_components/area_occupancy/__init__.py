@@ -52,6 +52,8 @@ from .const import (
     ONLINE_PRIOR_STORE_KEY_PREFIX,
     ONLINE_PRIOR_STORE_VERSION,
     PLATFORMS,
+    SHOWER_SHADOW_STORE_KEY_PREFIX,
+    SHOWER_SHADOW_STORE_VERSION,
     TIME_PRIORS_CARD_FILENAME,
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
     TRANSITION_SHADOW_STORE_VERSION,
@@ -59,7 +61,7 @@ from .const import (
     WASP_IN_BOX_DOCS_URL,
 )
 from .coordinator import AreaOccupancyCoordinator
-from .data.health import SensorHealthRepairs
+from .data.health import SensorHealthRepairs, delete_pipeline_repairs
 from .db.operations import delete_area_data as _delete_area_data
 from .db.schema import (
     AreaRelationships,
@@ -424,6 +426,13 @@ def _delete_db_file(db_path: Path) -> bool:
     return deleted_any
 
 
+def _delete_entry_pipeline_repairs(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the entry's pipeline repairs, which an unload keeps (#683)."""
+    for _, data in iter_area_subentries(entry):
+        if data.get(CONF_AREA_ID):
+            delete_pipeline_repairs(hass, str(data[CONF_AREA_ID]))
+
+
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Handle removal of a config entry and clean up learned history.
 
@@ -435,6 +444,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     Home Assistant from completing the entry removal.
     """
     ir.async_delete_issue(hass, DOMAIN, WASP_IN_BOX_DEPRECATION_ISSUE)
+    _delete_entry_pipeline_repairs(hass, entry)
     _LOGGER.info(
         "Removing Area Occupancy config entry %s (cleaning up learned history)",
         entry.entry_id,
@@ -580,6 +590,18 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         except Exception:
             _LOGGER.exception(
                 "Failed to remove continuity storage during entry removal %s",
+                entry.entry_id,
+            )
+
+        try:
+            await Store(
+                hass,
+                SHOWER_SHADOW_STORE_VERSION,
+                f"{SHOWER_SHADOW_STORE_KEY_PREFIX}.{entry.entry_id}",
+            ).async_remove()
+        except Exception:
+            _LOGGER.exception(
+                "Failed to remove shower shadow storage during entry removal %s",
                 entry.entry_id,
             )
 
@@ -774,6 +796,9 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
         if removed_area_ids:
             dev_reg = dr.async_get(hass)
             for area_id in removed_area_ids:
+                # The reload unloads with removed=False, which keeps repairs,
+                # and nothing loads this area again to clear them.
+                delete_pipeline_repairs(hass, area_id)
                 device = dev_reg.async_get_device_by_identifier(
                     (DOMAIN, area_id), entry.entry_id
                 )

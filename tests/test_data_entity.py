@@ -2247,6 +2247,52 @@ class TestMediaIsTvSource:
         assert entity.media_is_tv_source is True
 
 
+class TestMediaContentKind:
+    """Test Entity.media_content_kind property (#696)."""
+
+    @pytest.fixture
+    def test_entity(self, coordinator: AreaOccupancyCoordinator) -> Entity:
+        """Create a test entity for property testing."""
+        return create_test_entity(coordinator=coordinator)
+
+    @pytest.mark.parametrize(
+        ("content_type", "expected"),
+        [
+            ("movie", "tv"),
+            ("tvshow", "tv"),
+            ("episode", "tv"),
+            ("video", "tv"),
+            ("channel", "tv"),
+            ("MUSIC", "music"),
+            ("track", "music"),
+            ("podcast", "music"),
+            ("app", None),
+            ("url", None),
+            ("playlist", None),
+            (None, None),
+        ],
+    )
+    def test_maps_media_content_type(
+        self,
+        test_entity: Entity,
+        coordinator: AreaOccupancyCoordinator,
+        content_type: str | None,
+        expected: str | None,
+    ) -> None:
+        """Content types that name TV or music map; the rest say nothing."""
+        mock_state = Mock()
+        mock_state.attributes = {"media_content_type": content_type}
+        _set_states_get(coordinator.hass, lambda _: mock_state)
+        assert test_entity.media_content_kind == expected
+
+    def test_none_when_no_state(
+        self, test_entity: Entity, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """No HA state: nothing to read."""
+        _set_states_get(coordinator.hass, lambda _: None)
+        assert test_entity.media_content_kind is None
+
+
 class TestEntityFactory:
     """Test the EntityFactory class."""
 

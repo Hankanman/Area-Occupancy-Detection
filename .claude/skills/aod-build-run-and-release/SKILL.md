@@ -1,13 +1,13 @@
 ---
 name: aod-build-run-and-release
-description: Use when setting up, resetting, or debugging the local development environment for Area Occupancy Detection — bootstrap fails, `uv sync` errors, wrong Python version, ruff or pytest behaving differently locally vs CI, uv.lock showing unexpected diffs, devcontainer questions, or anything mentioning scripts/bootstrap, scripts/setup, scripts/lint, scripts/test, libturbojpeg, or "three uv projects" — and when you need to actually run the integration or its satellite tools — launch the devcontainer's Home Assistant instance, add an area through the config-flow UI, enable debug logging, find the SQLite DB, read or interpret the hourly analysis pipeline's log lines, run the Flask simulator locally, or understand the release/HACS/docs-deploy machinery. Triggers on "how do I run this", "start HA", "add an area", "where's the database", "Step N FAILED", "sync_states", "run the simulator", "cut a release", "HACS", or "docs site".
+description: Use when setting up, resetting, or debugging the local development environment for Area Occupancy Detection — bootstrap fails, `uv sync` errors, wrong Python version, ruff or pytest behaving differently locally vs CI, uv.lock showing unexpected diffs, devcontainer questions, or anything mentioning scripts/bootstrap, scripts/setup, scripts/lint, scripts/test, libturbojpeg, or "three uv projects" — and when you need to actually run the integration or its satellite tools — launch the devcontainer's Home Assistant instance, add an area through the config-flow UI, enable debug logging, find the SQLite DB, read or interpret the hourly analysis pipeline's log lines, or understand the release/HACS/docs-deploy machinery. Triggers on "how do I run this", "start HA", "add an area", "where's the database", "Step N FAILED", "sync_states", "cut a release", "HACS", or "docs site".
 ---
 
 # AOD Build, Run, and Release
 
 ## What this covers
 
-How to recreate this repo's dev environment from a clean clone (three independent `uv` projects, devcontainer, bootstrap script sequence), the differences between local `scripts/lint`/`scripts/test` and their CI counterparts, and the specific environment traps that have wasted time here before: Python-version skew between CI and local, ruff triple-version skew, `pytest-homeassistant-custom-component` quirks, the test-only DB-init env var, and uv.lock churn. It also covers command anatomy and artifact conventions for actually operating this project: starting the devcontainer's Home Assistant instance and adding an area through the UI, the debug-logging recipe, where the SQLite database lives (real install vs. tests), the hourly analysis pipeline as an operational process (steps, log lines, failure/backoff), recorder-sync watermark mechanics, the Flask simulator, and the release / HACS / docs-deploy machinery.
+How to recreate this repo's dev environment from a clean clone (two independent `uv` projects, devcontainer, bootstrap script sequence), the differences between local `scripts/lint`/`scripts/test` and their CI counterparts, and the specific environment traps that have wasted time here before: Python-version skew between CI and local, ruff triple-version skew, `pytest-homeassistant-custom-component` quirks, the test-only DB-init env var, and uv.lock churn. It also covers command anatomy and artifact conventions for actually operating this project: starting the devcontainer's Home Assistant instance and adding an area through the UI, the debug-logging recipe, where the SQLite database lives (real install vs. tests), the hourly analysis pipeline as an operational process (steps, log lines, failure/backoff), recorder-sync watermark mechanics, and the release / HACS / docs-deploy machinery.
 
 ## When NOT to use this
 
@@ -37,23 +37,21 @@ scripts/bootstrap
 2. **Install `libturbojpeg`**, a system (non-Python) dependency required by Home Assistant's camera component (`PyTurboJPEG`, listed in `pyproject.toml` dependencies). Debian/Ubuntu: `apt-get install -y libturbojpeg0`. Fedora/RHEL: `dnf install -y turbojpeg`. Anything else: warns and continues (camera snapshot support degraded, not fatal).
 3. **Create the venv pinned to Python 3.14**: `uv venv --python 3.14` (only if `.venv` doesn't already exist).
 4. **Sync root project deps**: `uv sync --extra dev --extra test --extra viz`.
-5. **Sync simulator deps**, in its own directory, explicitly unsetting `VIRTUAL_ENV` first and pointing at the root venv's interpreter: `(cd simulator && unset VIRTUAL_ENV && uv sync --python ../.venv/bin/python)`.
-6. **Sync docs deps**, same pattern: `(cd docs && unset VIRTUAL_ENV && uv sync --python ../.venv/bin/python)`.
-7. **Install pre-commit hooks**: `uv run pre-commit install`.
+5. **Sync docs deps**, in its own directory, explicitly unsetting `VIRTUAL_ENV` first and pointing at the root venv's interpreter: `(cd docs && unset VIRTUAL_ENV && uv sync --python ../.venv/bin/python)`.
+6. **Install pre-commit hooks**: `uv run pre-commit install`.
 
-Why `unset VIRTUAL_ENV` before the simulator/docs syncs: after step 4, the shell (or a prior `source .venv/bin/activate`) may have `VIRTUAL_ENV` pointing at the root venv, which would make `uv sync` inside `simulator/`/`docs/` try to reuse the wrong project's environment. Unsetting it forces `uv` to build each subproject's own `.venv` (confirmed present on disk: `simulator/.venv/pyvenv.cfg` and `docs/.venv/pyvenv.cfg` each independently report `version_info = 3.14.3`, sourced from the same Python 3.14 interpreter resolved for the root venv, but as physically separate venvs).
+Why `unset VIRTUAL_ENV` before the docs sync: after step 4, the shell (or a prior `source .venv/bin/activate`) may have `VIRTUAL_ENV` pointing at the root venv, which would make `uv sync` inside `docs/` try to reuse the wrong project's environment. Unsetting it forces `uv` to build the docs project's own `.venv`.
 
-### Three separate uv projects — not a workspace
+### Two separate uv projects — not a workspace
 
-This is not a `uv` workspace (`git grep -n workspace pyproject.toml docs/pyproject.toml simulator/pyproject.toml` → zero hits; no `[tool.uv.workspace]` anywhere). It is **three fully independent `uv` projects**, each with its own `pyproject.toml`, its own `.venv/`, and its own `uv.lock`:
+This is not a `uv` workspace (`git grep -n workspace pyproject.toml docs/pyproject.toml` → zero hits; no `[tool.uv.workspace]` anywhere). It is **two fully independent `uv` projects** (a third, the Flask simulator, was removed in 2026.11.2), each with its own `pyproject.toml`, its own `.venv/`, and its own `uv.lock`:
 
 | Project | Path | `pyproject.toml` | `requires-python` |
 |---|---|---|---|
 | Integration (root) | `.` | `pyproject.toml` | `>=3.14.2` |
 | Docs (mkdocs) | `docs/` | `docs/pyproject.toml` | `>=3.13` (unchanged by the 2026-07-06 toolchain bump — docs project was not moved to 3.14) |
-| Simulator (Flask) | `simulator/` | `simulator/pyproject.toml` | `>=3.14.2` |
 
-Consequence for maintenance: a dependency bump in one project's `pyproject.toml`/`uv.lock` never touches the other two. If you add a Python dependency, check which of the three projects actually needs it before running `uv add` — running it from the repo root only ever touches the root project's lock.
+Consequence for maintenance: a dependency bump in one project's `pyproject.toml`/`uv.lock` never touches the other. If you add a Python dependency, check which of the two projects actually needs it before running `uv add` — running it from the repo root only ever touches the root project's lock.
 
 ### Devcontainer
 
@@ -64,7 +62,7 @@ Consequence for maintenance: a dependency bump in one project's `pyproject.toml`
 - `postStartCommand: scripts/motd` — prints a welcome banner (repo name, branch, `python3 --version`) plus `scripts/help` on every container start; not load-bearing, just orientation.
 - Forwards port 8123 (the devcontainer's own Home Assistant instance, config at `config/configuration.yaml`).
 - Installs `ffmpeg`, `libturbojpeg0`, `libpcap-dev` via the `apt-packages` devcontainer feature (note: this covers the same `libturbojpeg` need as `scripts/bootstrap`'s manual apt/dnf branch, so inside the devcontainer that step is a no-op).
-- VS Code customizations: ruff extension set as the default Python formatter, format-on-save enabled, Pylance in `basic` type-checking mode, default interpreter pinned to `${containerEnv:PWD}/.venv/bin/python` (the root project's venv — docs/simulator venvs are not wired into the editor by default).
+- VS Code customizations: ruff extension set as the default Python formatter, format-on-save enabled, Pylance in `basic` type-checking mode, default interpreter pinned to `${containerEnv:PWD}/.venv/bin/python` (the root project's venv — the docs venv is not wired into the editor by default).
 
 Use the devcontainer when you want a known-good, pre-provisioned environment (including a runnable HA instance) without touching your host machine. Everything below still applies inside it. The CI-vs-local Python skew described below is now settled history (both sides run 3.14 as of 2026-07-06) — the devcontainer locks to 3.14, same as the manual bootstrap.
 
@@ -97,11 +95,11 @@ CI's `test.yml` runs the identical pytest invocation but additionally sets `AREA
 
 **Status: fixed, as of the 2026-07-06 toolchain-refresh merge wave (#496). Keeping the full story below since the failure mode is instructive if this ever regresses.**
 
-Historically, no `.python-version` file existed anywhere in the repo (root, `docs/`, `simulator/` all checked — none found). Root `pyproject.toml` declared `requires-python = ">=3.13.2"` with no upper bound, and local tooling (bootstrap, devcontainer) pinned 3.13 while CI's `uv sync` (no explicit version pin in the workflow) picked up whatever `uv` resolved by default — which had drifted to 3.14 on GitHub's runners. That produced a real local-3.13-vs-CI-3.14 mismatch that could hide bugs that only reproduced on one side.
+Historically, no `.python-version` file existed anywhere in the repo (root, `docs/` and the since-removed `simulator/` all checked — none found). Root `pyproject.toml` declared `requires-python = ">=3.13.2"` with no upper bound, and local tooling (bootstrap, devcontainer) pinned 3.13 while CI's `uv sync` (no explicit version pin in the workflow) picked up whatever `uv` resolved by default — which had drifted to 3.14 on GitHub's runners. That produced a real local-3.13-vs-CI-3.14 mismatch that could hide bugs that only reproduced on one side.
 
 **Current state, verified 2026-07-06 against `main` HEAD `17b71d2`:**
 - A `.python-version` file now exists at repo root and pins `3.14`.
-- Root and simulator `pyproject.toml` both declare `requires-python = ">=3.14.2"` (docs project is unchanged at `>=3.13`, see the three-projects table above — it doesn't run CI-critical code so this asymmetry is not itself a trap).
+- Root `pyproject.toml` declares `requires-python = ">=3.14.2"` (docs project is unchanged at `>=3.13`, see the two-projects table above — it doesn't run CI-critical code so this asymmetry is not itself a trap).
 - `scripts/bootstrap` now runs `uv venv --python 3.14`, and the devcontainer's base image is `mcr.microsoft.com/devcontainers/python:3.14`. Confirmed: `.venv/bin/python --version` → `Python 3.14.3`.
 - CI (`test.yml`, `lint.yml`) still calls `astral-sh/setup-uv@v7` then `uv sync` with no explicit python-version pin in the workflow YAML itself, but now picks up the committed `.python-version` file. Verified directly from a real CI run's logs (2026-07-06, run `28808228593`, `headSha 17b71d2...`): uv resolved `Using CPython 3.14.6` and pytest reported `platform linux -- Python 3.14.6`.
 - `pyproject.toml` `classifiers` now list only `Programming Language :: Python :: 3.14` — the prior dual `3.13`/`3.14` classifier listing (which had signaled deliberate dual support) is gone, consistent with 3.13 being dropped rather than merely one of two supported versions.
@@ -187,7 +185,7 @@ Re-verification commands, by volatile fact:
 | Coverage gate threshold | `grep fail_under pyproject.toml` |
 | Local vs CI lint commands | `cat scripts/lint`; `cat .github/workflows/lint.yml` |
 | Devcontainer base image / features | `cat .devcontainer.json` |
-| Three-uv-project layout | `find . -maxdepth 2 -name uv.lock -not -path './.venv/*'`; `grep -rn workspace pyproject.toml docs/pyproject.toml simulator/pyproject.toml` |
+| Two-uv-project layout | `find . -maxdepth 2 -name uv.lock -not -path './.venv/*'`; `grep -rn workspace pyproject.toml docs/pyproject.toml` |
 | CI Python version actually used | `gh run list --workflow=test.yml --limit 1 --json databaseId -q '.[0].databaseId'` then `gh run view <id> --log \| grep -i "Using CPython"` |
 | Local Python version | `.venv/bin/python --version` |
 | Ruff version skew (3 sources) | `grep required-version pyproject.toml`; `grep "rev:" .pre-commit-config.yaml`; `uv run ruff --version` |
@@ -320,42 +318,9 @@ Verified: `custom_components/area_occupancy/db/sync.py` (`git show main:...`) `s
 
 ---
 
-### 6. The simulator
+### 6. The simulator (removed)
 
-`simulator/app.py` is a **Flask** web app that lets you paste the YAML/dict output of the `area_occupancy.run_analysis` service and interactively toggle sensors to see probability recalculate live. It imports and calls the **real** `EntityType`/`Entity`/`Decay` classes from `custom_components.area_occupancy.data.*` — not a reimplementation of those data classes.
-
-**Resolved nuance for anyone using it to sanity-check math (fixed in PR #529, 2026.8.1):** the simulator's probability calculation used to call `bayesian_probability()` from `utils.py` — the classic naive-Bayes log-odds accumulator — which had **zero call sites in the live production coordinator/area path** ever since PR #353 (merged 2026-02-15) moved production onto a sigmoid/logistic pipeline (`sigmoid_probability`/`presence_probability`/`environmental_confidence`/`combined_probability`). So for over a release's worth of history, the simulator reproduced real `EntityType`/`Entity` state handling faithfully, but its probability *math* was the legacy formula, not what a running HA instance actually computed. PR #529 rewired `calculate_probability_breakdown()` onto the live pipeline (mirroring `Area._base_probability()`) and deleted `bayesian_probability()` entirely, so the simulator's numbers should now match production. Still worth a spot-check against the diagnostics export's `current.probability` if you're relying on exact figures, but it's no longer a *known* divergence.
-
-**Run it locally:**
-
-```bash
-# one-time: install simulator deps into the shared .venv (same command scripts/bootstrap
-# runs for you automatically — see Bootstrap sequence under Environment Setup above)
-(cd simulator && uv sync --python ../.venv/bin/python)
-
-# from repo root
-python main.py
-```
-
-`main.py` at repo root imports `simulator.app:app` and runs it with `PORT` (default `5000`), `FLASK_DEBUG` (default `1`), `FLASK_HOST` (default `0.0.0.0`) env vars. `simulator/app.py` inserts the repo root onto `sys.path` itself, so `custom_components` imports work without any extra `PYTHONPATH` — unlike `scripts/develop`, no manual path wiring needed. Routes: `POST /api/analyze`, `POST /api/load`, `GET /api/get-purposes`.
-
-Optionally pair it with a local docs preview (`cd docs && mkdocs serve`, open `http://localhost:8000/Area-Occupancy-Detection/simulator/`, point its "API Connection" field at `http://127.0.0.1:5000`).
-
-**`simulator/README.md` is stale**: it instructs `pip install -r simulator/requirements.txt`, but no such file exists anywhere in the repo — `simulator/` is a `uv`/`pyproject.toml`-managed project (own `uv.lock`), so that line will fail as written. Use the `uv sync` command above instead.
-
-**Docker / IBM Cloud deployment:** `simulator/Dockerfile` + `simulator/docker-compose.yml` build and run the same Flask app for container deployment (default port `10000` in that path, vs. `5000` via `main.py` locally — two different defaults, don't be surprised). `simulator/README.md` documents a manual `ibmcloud cr` push flow to IBM Cloud Container Registry.
-
-**The docs site's interactive simulator is a thin client, not a local server.** `docs/docs/assets/simulator/app.js` hardcodes a production backend URL:
-
-```js
-const DEFAULT_API_BASE_URL = "https://area-occupancy-simulator.23ffgm1eszu1.eu-gb.codeengine.appdomain.cloud";
-```
-
-That's an IBM Cloud Code Engine instance the maintainer runs and updates manually. **The deploy process for that Code Engine instance is undocumented** — there is no CI workflow, script, or doc anywhere in this repo that automates or even describes pushing a new image to it (verified: no `.github/workflows/*.yml` references `simulator`; no repo doc mentions "Code Engine"). Treat this as a known gap, not something to reverse-engineer or invent a process for — if you need to update the live docs-site simulator backend, that requires the maintainer's out-of-band IBM Cloud access.
-
-**Zero automated tests.** `pyproject.toml`'s `[tool.coverage.run]` `source` is scoped to `custom_components.area_occupancy` only, and no file under `tests/` references `simulator/`. `simulator/app.py` (~1000 lines) has no test coverage at all — changes to it are unverified by CI beyond `ruff` linting.
-
-Verified (2026-07-06, pre-#529): `simulator/app.py` lines 1–45 (imports, `bayesian_probability` import, `sys.path` insertion), lines 448–1000+ (route/function definitions); `simulator/README.md` (full file — local-dev steps, stale `requirements.txt` reference, Docker/IBM Cloud section, "How It Works" section naming `bayesian_probability()`); `main.py` (repo root, full file); `simulator/Dockerfile`, `simulator/docker-compose.yml` (PORT=10000 default); `docs/docs/assets/simulator/app.js` lines 1–10 (hardcoded URL); `grep -rln "simulator" .github/workflows/` → no matches; `grep -rln "Code Engine\|codeengine"` across `*.md`/`*.yml` → no matches; `pyproject.toml` `[tool.coverage.run]` lines ~94–98; git blame on `def sigmoid_probability` → commit `a90f77b` "Add sigmoid-based occupancy detection framework (#353)". **Post-#529 (2026.8.1)**: `simulator/app.py` now imports `combine_priors`, `combined_probability`, `environmental_confidence`, `presence_probability` instead of `bayesian_probability`; `simulator/README.md`'s "How It Works" section names the live functions. The "zero automated tests" gap above is unchanged by that PR — it was smoke-tested manually, not added to CI.
+The Flask simulator (`simulator/`, `main.py`), its Docker/IBM Cloud deploy files, the docs-site page and its hosted IBM Code Engine backend were retired in 2026.11.2: they added nothing for users. To sanity-check a probability, work it by hand from the diagnostics export or replay a recorded timeline through the real classes in a scratch script (see `aod-change-and-validation` §1).
 
 ---
 
@@ -398,8 +363,6 @@ Re-verification commands for volatile facts:
 | Analysis timer intervals / backoff | `grep -n 'ANALYSIS_INTERVAL\|DECAY_INTERVAL\|SAVE_INTERVAL' custom_components/area_occupancy/const.py`; `grep -n 'timedelta(minutes=15)\|timedelta(minutes=5)' custom_components/area_occupancy/coordinator.py` |
 | Recorder sync watermark constants | `grep -n 'timedelta(days=10)\|timedelta(hours=1)' custom_components/area_occupancy/db/queries.py` |
 | DB location | `grep -n 'DB_NAME' custom_components/area_occupancy/const.py`; `ls -la config/.storage/` |
-| Simulator's probability function (dead vs. live) | `grep -n 'bayesian_probability\|sigmoid_probability' simulator/app.py custom_components/area_occupancy/area/area.py` |
-| Docs-site simulator backend URL | `grep -n 'DEFAULT_API_BASE_URL' docs/docs/assets/simulator/app.js` |
 | Release list / changelog | `gh release list --limit 10` |
 | Branch strategy reality (dev/preview/rc dead?) | `git ls-remote --heads origin`; `gh pr list --state merged --limit 15 --json number,baseRefName` |
 | HACS / validate.yml cron and floating refs | `cat .github/workflows/validate.yml` |

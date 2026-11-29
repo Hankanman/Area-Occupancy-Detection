@@ -52,7 +52,6 @@ docs/
     │   │   time-prior-flow.md, transition-learning.md, entity-evidence.md,
     │   │   likelihood-calculation.md, database-schema.md, prerelease.md,
     │   │   diagnostics.md, debug.md
-    ├── simulator/index.md          # interactive probability simulator page
     └── images/, assets/, javascript/
 ```
 
@@ -334,8 +333,8 @@ at minimum:
    spelled out well enough that a future session could recompute it from the
    same DB (`config/.storage/area_occupancy.db`) — see
    `aod-math-reference` for the actual measurement tools
-   (`scripts/visualize_distributions.py`, the `run_analysis` service +
-   simulator).
+   (`scripts/visualize_distributions.py`, the `run_analysis` service, and
+   timeline replays).
 5. **What's held constant**: same purpose/threshold/decay config across the
    before/after, unless the config change itself is the thing being measured.
 

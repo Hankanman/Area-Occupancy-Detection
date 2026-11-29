@@ -248,7 +248,7 @@ class IntegrationConfig:
                     CONF_SENSOR_PRECISION, DEFAULT_SENSOR_PRECISION
                 )
             )
-        except (ValueError, TypeError, OverflowError):
+        except ValueError, TypeError, OverflowError:
             return DEFAULT_SENSOR_PRECISION
         return max(0, min(2, precision))
 
@@ -288,7 +288,7 @@ class IntegrationConfig:
                         DEFAULT_SLEEP_CONFIDENCE_THRESHOLD,
                     )
                 )
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 _LOGGER.warning(
                     "Invalid confidence threshold for %s, using default",
                     person_entity,
@@ -746,68 +746,6 @@ class AreaConfig:
             *self.sensors.custom_binary,
             *self.sensors.custom_numeric,
         ]
-
-    def validate_entity_configuration(self) -> list[str]:
-        """Validate entity configuration and return any issues found.
-
-        Returns:
-            List of validation error messages (empty if valid)
-
-        """
-        errors = []
-
-        # Check for duplicate entity IDs
-        all_entity_ids = self.entity_ids
-        duplicates = {eid for eid in all_entity_ids if all_entity_ids.count(eid) > 1}
-        if duplicates:
-            errors.append(f"Duplicate entity IDs found: {duplicates}")
-
-        # Check for empty entity lists
-        if (
-            not self.sensors.motion
-            and not self.sensors.media
-            and not self.sensors.appliance
-        ):
-            errors.append("No motion, media, or appliance sensors configured")
-
-        # Validate individual sensor lists
-        for sensor_type, entity_list in [
-            ("motion", self.sensors.motion),
-            ("media", self.sensors.media),
-            ("appliance", self.sensors.appliance),
-            ("button", self.sensors.button),
-            ("door", self.sensors.door),
-            ("lock", self.sensors.lock),
-            ("window", self.sensors.window),
-            ("illuminance", self.sensors.illuminance),
-            ("humidity", self.sensors.humidity),
-            ("temperature", self.sensors.temperature),
-            ("co2", self.sensors.co2),
-            ("co", self.sensors.co),
-            ("sound_pressure", self.sensors.sound_pressure),
-            ("pressure", self.sensors.pressure),
-            ("air_quality", self.sensors.air_quality),
-            ("voc", self.sensors.voc),
-            ("pm25", self.sensors.pm25),
-            ("pm10", self.sensors.pm10),
-            ("power", self.sensors.power),
-            ("wifi_clients", self.sensors.wifi_clients),
-            ("custom_binary", self.sensors.custom_binary),
-            ("custom_numeric", self.sensors.custom_numeric),
-        ]:
-            if entity_list and not all(
-                isinstance(eid, str) and eid.strip() for eid in entity_list
-            ):
-                errors.append(f"Invalid {sensor_type} sensor entity IDs: {entity_list}")
-
-        return errors
-
-    @staticmethod
-    def _merge_entry(config_entry: ConfigEntry) -> dict[str, Any]:
-        """Merge the config entry data and options."""
-        merged = dict(config_entry.data)
-        merged.update(config_entry.options)
-        return merged
 
     def _find_area_subentry(
         self, config_entry: ConfigEntry, area_name: str | None

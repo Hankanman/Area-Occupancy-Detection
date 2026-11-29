@@ -29,16 +29,6 @@ class EnvironmentalData:
 
 
 @dataclass(frozen=True)
-class EnvironmentalAnalysisResult:
-    """Result of environmental analysis for occupancy detection."""
-
-    occupancy_probability: float
-    env_data: EnvironmentalData
-    learned_params: GaussianParams | None = None
-    anomalies: dict[str, float] | None = None
-
-
-@dataclass(frozen=True)
 class ZonePriors:
     """Empirical priors for an aggregate zone ("All Areas" or a floor) (#557).
 

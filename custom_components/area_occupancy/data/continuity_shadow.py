@@ -70,7 +70,20 @@ def continuity_half_life(base: float, live: float, silence: float) -> float:
         live: Today's effective half-life (with the adjacency stretch).
         silence: The adjacency silence score in [0, 1].
     """
+    # Defensive normalization: callers should provide valid model values, but
+    # malformed sensor/config values must not produce NaN or negative half-lives.
+    if not math.isfinite(base) or base <= 0:
+        return live if math.isfinite(live) and live > 0 else 0.0
+    if not math.isfinite(live) or live <= 0:
+        live = base
+    if not math.isfinite(silence):
+        silence = 0.0
+    silence = max(0.0, min(1.0, silence))
+
     stretched = base * (1.0 + (CONTINUITY_MULTIPLIER - 1.0) * silence)
+    # Continuity never shortens today's live half-life. The cap applies to
+    # the stretched estimate, but cannot shorten a live half-life already
+    # above the configured cap.
     return max(live, min(stretched, CONTINUITY_MAX_HALF_LIFE))
 
 
@@ -140,7 +153,7 @@ class ContinuityState:
                     for day, counters in (data.get("days") or {}).items()
                 },
             )
-        except (AttributeError, KeyError, TypeError, ValueError):
+        except AttributeError, KeyError, TypeError, ValueError:
             return cls()
 
 
@@ -194,11 +207,18 @@ class ContinuityShadow:
                 episode.live_cleared = elapsed
         # A room that is held occupied when its sensors go quiet starts one.
         if state.episode is None and was_present is True and not present and occupied:
-            state.episode = Episode(
+            episode = Episode(
                 start=now,
                 half_life_ratio=half_life_ratio,
                 quiet_neighbours=sorted(n for n, on in neighbours.items() if not on),
             )
+            if door_opened:
+                # The door opened in the same tick the room went quiet: the
+                # exit is already seen, so don't leave the episode open until
+                # it times out as unexplained.
+                self._close(episode, "exits", 0.0)
+            else:
+                state.episode = episode
 
     def _close(self, episode: Episode, outcome: str, elapsed: float) -> None:
         """Score a finished episode into its day's counters."""
@@ -210,9 +230,12 @@ class ContinuityShadow:
         if outcome == "unexplained":
             if live is not None:
                 continuity = live * episode.half_life_ratio
-                if continuity > live:
+                # The episode is only observed for EPISODE_MAX_SECONDS.
+                # Do not count a hypothetical hold beyond that horizon.
+                observed_end = min(continuity, EPISODE_MAX_SECONDS)
+                if observed_end > live:
                     counters["false_holds"] += 1
-                    counters["false_hold_seconds"] += continuity - live
+                    counters["false_hold_seconds"] += observed_end - live
         elif live is not None:
             continuity = live * episode.half_life_ratio
             # Time continuity kept the room occupied past today's clear,

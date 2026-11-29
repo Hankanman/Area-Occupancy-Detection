@@ -478,7 +478,7 @@ class Instance:
         pid = int(pid)
         try:
             os.kill(pid, signal.SIGTERM)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             self.meta["pid"] = None
             self.save()
             return

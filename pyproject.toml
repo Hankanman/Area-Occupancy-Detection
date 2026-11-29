@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "area-occupancy-detection"
-version = "2026.11.1"
+version = "2026.11.2"
 license = "Apache-2.0"
 description = "Home Assistant integration for intelligent room occupancy detection using learned, weighted sensor probability."
 readme = "README.md"  # Assuming you'll have a README.md
@@ -163,12 +163,12 @@ reportImportCycles = false
 reportImplicitStringConcatenation = false
 
 [tool.ruff]
-# Shipped integration code must IMPORT on the Python of the oldest supported
-# HA runtime (3.13 for HA <=2026.5), even though the dev/test environment
-# requires 3.14 for homeassistant==2026.9.0. py314 target makes ruff-format
-# strip except-tuple parentheses (PEP 758), which is a SyntaxError on 3.13 —
-# keep this at the runtime floor, not the dev interpreter version.
-target-version = "py313"
+# Shipped integration code must import on the Python of the oldest supported
+# HA runtime: keep this at the runtime floor, not the dev interpreter version.
+# hacs.json's minimum is HA 2026.9.0, which needs Python 3.14, so py314 (and
+# PEP 758's unparenthesised except, which is a SyntaxError on 3.13) is safe.
+# Lowering hacs.json's minimum below a 3.14-only HA means lowering this too.
+target-version = "py314"
 required-version = ">=0.13.0"
 
 [tool.ruff.lint]

@@ -80,7 +80,7 @@ class AwayShadowState:
                 last_present=bool(data.get("last_present", False)),
                 last_differ=bool(data.get("last_differ", False)),
             )
-        except (AttributeError, TypeError, ValueError):
+        except AttributeError, TypeError, ValueError:
             return cls()
 
 

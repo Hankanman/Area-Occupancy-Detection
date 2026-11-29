@@ -834,30 +834,6 @@ def create_test_area(
     return area
 
 
-@contextmanager
-def patch_area_method(area_class: type, method_name: str, return_value: Any):
-    """Patch an area method at class level so it works after area reloads.
-
-    This context manager patches an area method at the class level, making
-    it persist even when areas are cleared and reloaded (e.g., in async_update_options).
-
-    Args:
-        area_class: The Area class to patch
-        method_name: Name of the method to patch
-        return_value: Value to return from the patched method
-
-    Example:
-        with patch_area_method(Area, "async_cleanup", AsyncMock()) as mock_cleanup:
-            await coordinator.async_update_options(options)
-            mock_cleanup.assert_called()
-    """
-
-    with patch.object(
-        area_class, method_name, return_value=return_value
-    ) as mock_method:
-        yield mock_method
-
-
 @pytest.fixture
 def mock_area(mock_config: AreaConfig, mock_entity_manager: Mock) -> Mock:
     """Create a mock area with standard attributes.

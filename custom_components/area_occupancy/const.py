@@ -38,7 +38,7 @@ FRONTEND_REGISTERED_KEY: Final = f"{DOMAIN}_frontend_registered"
 # Device information
 DEVICE_MANUFACTURER: Final = "Hankanman"
 DEVICE_MODEL: Final = "Area Occupancy Detector"
-DEVICE_SW_VERSION: Final = "2026.11.1"
+DEVICE_SW_VERSION: Final = "2026.11.2"
 # Oldest Home Assistant this release runs on; keep in step with hacs.json.
 # HACS doesn't always enforce that file, so the migration checks it too.
 MIN_HA_VERSION: Final = "2026.9.0"
@@ -493,6 +493,9 @@ TRANSITION_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.transition_shadow"
 # --- Shadow presence continuity for open-plan rooms (#558) ---
 CONTINUITY_STORE_VERSION: Final = 1
 CONTINUITY_STORE_KEY_PREFIX: Final = f"{DOMAIN}.continuity"
+# --- Shadow showering decay stretch (#676) ---
+SHOWER_SHADOW_STORE_VERSION: Final = 1
+SHOWER_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.shower_shadow"
 # Largest gap in any next-room share that counts as agreeing.
 TRANSITION_DIFF_TOLERANCE: Final = 0.1
 
@@ -718,15 +721,6 @@ def get_state_options(platform_type: str) -> PlatformStates:
         "custom": CUSTOM_STATES,
     }
     return platform_map.get(platform_type, MOTION_STATES)
-
-
-def get_friendly_state_name(platform_type: str, state: str) -> str:
-    """Get the friendly name for a state in a given platform type."""
-    states = get_state_options(platform_type)
-    for option in states["options"]:
-        if option.value == state:
-            return option.name
-    return state
 
 
 def get_state_icon(platform_type: str, state: str) -> str | None:

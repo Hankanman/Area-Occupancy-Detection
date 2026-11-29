@@ -1,18 +1,17 @@
 ---
 name: aod-diagnostics-and-tooling
-description: Use when you need to MEASURE what Area Occupancy Detection is actually doing instead of guessing — downloading and reading the HA diagnostics export, interpreting a health/repair issue, reading hourly-analysis debug logs, or using the simulator to compare a predicted probability against the live sensor. Load this before answering "why is this area stuck occupied", "is the prior learned correctly", "what does this repair mean", or "how do I reproduce this probability by hand".
+description: Use when you need to MEASURE what Area Occupancy Detection is actually doing instead of guessing — downloading and reading the HA diagnostics export, interpreting a health/repair issue, or reading hourly-analysis debug logs. Load this before answering "why is this area stuck occupied", "is the prior learned correctly", "what does this repair mean", or "how do I reproduce this probability by hand".
 ---
 
 # AOD Diagnostics and Tooling
 
 ## What this covers
 
-The four instruments this project has for observing real runtime state
+The three instruments this project has for observing real runtime state
 instead of eyeballing code: the HA **diagnostics export** (a JSON snapshot,
 no debug logging required), the **health/repairs system** (structured
 anomaly detection, not just log noise), **debug log** interpretation (which
-lines mean what during the hourly analysis pipeline), and the **simulator**
-(feed a scenario, compare a predicted probability against reality). It also
+lines mean what during the hourly analysis pipeline). It also
 ships three tested, read-only scripts against the real SQLite schema for
 answering "what did the DB actually learn" without waiting for a diagnostics
 export.
@@ -334,46 +333,13 @@ assuming it's a math bug.
 
 ---
 
-## 4. The simulator as a measurement instrument
+## 4. The simulator (removed)
 
-Located at `simulator/` (Flask backend, `app.py`) + a browser UI served from
-the MkDocs site (`docs/docs/simulator/simulator.html`). Workflow:
-
-1. In HA, call the `area_occupancy.run_analysis` service (Developer Tools →
-   Actions, or automations) — it forces an immediate analysis cycle and
-   returns YAML/dict output per area: `current_probability`, `current_occupied`,
-   `current_threshold`, `current_prior`, `global_prior`, `time_prior`,
-   `prior_entity_ids`, `entity_states`, `likelihoods` (see
-   `custom_components/area_occupancy/service.py::_build_analysis_data`).
-2. Run the simulator locally: `python main.py` from repo root (listens on
-   `0.0.0.0:5000` by default; `PORT` env var overrides), then either open the
-   simulator UI directly or `cd docs && mkdocs serve` and browse to
-   `/simulator/`, pointing its **API Connection** field at
-   `http://127.0.0.1:5000`.
-3. Paste the `run_analysis` output, click **Load Simulation** — this
-   reconstructs the area's `Entity` objects and priors inside the simulator
-   process.
-4. Toggle binary sensors / adjust numeric values and read the recomputed
-   probability plus the per-entity contribution breakdown
-   (`calculate_probability_breakdown` in `simulator/app.py`) to see which
-   sensor is driving the number.
-
-### Resolved: the simulator now runs production's math (PR #529, 2026.8.1)
-
-Until 2026.8.1, the simulator's sensor-fusion step called the legacy
-dead-code `bayesian_probability()` path, not the live sigmoid/logit
-pipeline — a divergence documented at length in `aod-build-run-and-release` §6
-before the fix. PR #529 (2026.8.1) rewired `calculate_probability_breakdown`
-in `simulator/app.py` onto `presence_probability()` /
-`environmental_confidence()` / `combined_probability()`, mirroring
-`Area._base_probability()` exactly, and deleted `bayesian_probability()`
-entirely. Simulator probabilities and per-entity breakdowns should now match
-what a live HA instance computes for the same sensor inputs — still worth a
-spot-check against the diagnostics export's `current.probability` if you're
-relying on exact numbers, but it's no longer a *known-divergent* legacy
-formula.
-
----
+The Flask simulator (`simulator/`, `main.py`) and its docs page were removed
+in 2026.11.2: they added nothing for users. To check a predicted probability,
+compute it by hand from the diagnostics export (see `aod-math-reference`), or
+replay recorded sensor timelines through the real classes in a scratch
+script.
 
 ## 5. Scripts (in `scripts/`)
 
@@ -426,6 +392,5 @@ Re-verification commands, by volatile fact category:
 - **`AnalysisStatus` exact values**: `grep -n "NOT_ANALYZED\|MOTION_EXCLUDED\|ANALYZED =" custom_components/area_occupancy/data/entity_type.py`
 - **Correlation failure-error set**: `grep -n "CORRELATION_FAILURE_ERRORS" -A 20 custom_components/area_occupancy/db/correlation.py`
 - **Adjacency constants**: `grep -n "ADJACENCY_" custom_components/area_occupancy/const.py`
-- **Simulator legacy-math caveat resolved (verify it's stayed that way)**: `grep -n "bayesian_probability" simulator/app.py` (should return nothing — fixed in PR #529, 2026.8.1) and `grep -n "presence_probability\|environmental_confidence\|combined_probability" simulator/app.py` (should show the live pipeline imports)
 - **Open per-sensor-suppression / vacation-suppression issues**: `gh issue view 466`, `gh issue view 485`
 - **Scripts still run clean against current schema**: re-run each script's usage example against a fresh scratch DB built from `custom_components/area_occupancy/db/schema.py::Base.metadata.create_all()`

@@ -753,7 +753,7 @@ class TestPurgeAreaHistory:
 
 
 class TestExportConfig:
-    """The export users paste into bug reports and the simulator."""
+    """The export users paste into bug reports."""
 
     async def test_areas_come_from_their_subentries(
         self,

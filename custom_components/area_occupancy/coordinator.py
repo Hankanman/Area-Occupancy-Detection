@@ -8,6 +8,7 @@ from collections.abc import Iterable
 import contextlib
 from datetime import datetime, timedelta
 import logging
+import math
 from typing import Any, cast
 
 # Home Assistant imports
@@ -58,9 +59,12 @@ from .const import (
     ONLINE_PRIOR_STORE_KEY_PREFIX,
     ONLINE_PRIOR_STORE_VERSION,
     SAVE_INTERVAL,
+    SHOWER_SHADOW_STORE_KEY_PREFIX,
+    SHOWER_SHADOW_STORE_VERSION,
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
     TRANSITION_SHADOW_STORE_VERSION,
 )
+from .data.activity import ActivityId
 from .data.adjacency import (
     BoostContribution,
     DecayModifierContribution,
@@ -86,6 +90,7 @@ from .data.health import SensorHealthRepairs
 from .data.likelihood_shadow import LikelihoodShadow, LikelihoodShadowState
 from .data.metrics import AccuracyMetrics, AccuracyTally, TickSample
 from .data.online_prior import OnlinePriorEstimator, OnlinePriorState
+from .data.shower_shadow import ShowerShadow, ShowerState
 from .data.trajectory import TrajectoryTracker
 from .data.transition_shadow import TransitionShadow, TransitionShadowState
 from .db import AreaOccupancyDB
@@ -94,6 +99,19 @@ from .time_utils import to_local
 from .utils import clamp_probability, evidence_value, format_area_names, logit
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _max_reading(entities: list[Any]) -> float | None:
+    """The highest finite numeric state among ``entities``, or None."""
+    readings: list[float] = []
+    for entity in entities:
+        try:
+            value = float(entity.state)
+        except TypeError, ValueError:
+            continue
+        if math.isfinite(value):
+            readings.append(value)
+    return max(readings) if readings else None
 
 
 def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
@@ -346,6 +364,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             CONTINUITY_STORE_VERSION,
             f"{CONTINUITY_STORE_KEY_PREFIX}.{self.entry_id}",
         )
+        # Showering decay-stretch shadow (#676).
+        self._shower_shadows: dict[str, ShowerShadow] = {}
+        self._shower_shadow_store: Store[dict[str, dict[str, Any]]] = Store(
+            hass,
+            SHOWER_SHADOW_STORE_VERSION,
+            f"{SHOWER_SHADOW_STORE_KEY_PREFIX}.{self.entry_id}",
+        )
         # Closed-door holds (#558), persisted so a restart keeps a hold.
         self._door_holds: dict[str, DoorHold] = {}
         self._door_hold_store: Store[dict[str, dict[str, Any]]] = Store(
@@ -434,7 +459,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     exc_info=True,
                 )
                 self._cached_correlations[area_name] = {}
-            except (AttributeError, ValueError, OSError, RuntimeError):
+            except AttributeError, ValueError, OSError, RuntimeError:
                 _LOGGER.debug(
                     "Failed to load entity correlations for area %s",
                     area_name,
@@ -541,24 +566,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def get_area_names(self) -> list[str]:
         """Get list of all configured area names."""
         return list(self.areas.keys())
-
-    def find_area_for_entity(self, entity_id: str) -> str | None:
-        """Find which area contains a specific entity.
-
-        Args:
-            entity_id: The entity ID to search for
-
-        Returns:
-            Area name if entity is found, None otherwise
-        """
-        for area_name, area in self.areas.items():
-            try:
-                area.entities.get_entity(entity_id)
-            except ValueError:
-                continue
-            else:
-                return area_name
-        return None
 
     def get_all_areas(self) -> AllAreas:
         """Get or create the AllAreas aggregator instance.
@@ -695,7 +702,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # area_id (e.g. historical rows left behind by reconfiguration).
             try:
                 await self._prune_fully_orphaned_db_areas()
-            except (HomeAssistantError, OSError, RuntimeError):
+            except HomeAssistantError, OSError, RuntimeError:
                 _LOGGER.debug(
                     "Pruning fully-orphaned DB areas failed at startup",
                     exc_info=True,
@@ -954,6 +961,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             adjacency=self._adjacency_snapshot.adjacency_index,
         )
         self._observe_continuity(area_name, area, now, is_occupied)
+        self._observe_shower_shadow(area_name, area, now, is_occupied)
         self._accuracy_ticks.setdefault(
             area_name, deque(maxlen=ACCURACY_TICK_BUFFER_MAXLEN)
         ).append(
@@ -1088,7 +1096,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     continue
                 try:
                     numeric[entity_id] = float(entity.state)
-                except (TypeError, ValueError):
+                except TypeError, ValueError:
                     continue
         self._likelihood_shadow.setdefault(area_name, LikelihoodShadow()).observe(
             now=now, label=truth, binary=binary, numeric=numeric
@@ -1196,6 +1204,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Restore closed-door holds and the continuity shadow (#558)."""
         stored_holds = await self._door_hold_store.async_load() or {}
         stored_continuity = await self._continuity_store.async_load() or {}
+        stored_showers = await self._shower_shadow_store.async_load() or {}
         for area_name in self.areas:
             if area_name in stored_holds:
                 self._door_holds[area_name] = DoorHold(
@@ -1204,6 +1213,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if area_name in stored_continuity:
                 self._continuity[area_name] = ContinuityShadow(
                     ContinuityState.from_dict(stored_continuity[area_name])
+                )
+            if area_name in stored_showers:
+                self._shower_shadows[area_name] = ShowerShadow(
+                    ShowerState.from_dict(stored_showers[area_name])
                 )
 
     def continuity_for(self, area_name: str) -> ContinuityShadow | None:
@@ -1243,6 +1256,41 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             neighbours={n: self._latest_labels.get(n, False) for n in neighbours},
             half_life_ratio=ratio,
+        )
+
+    def shower_shadow_for(self, area_name: str) -> ShowerShadow | None:
+        """The area's showering decay-stretch shadow, if it has one (#676)."""
+        return self._shower_shadows.get(area_name)
+
+    def _observe_shower_shadow(
+        self, area_name: str, area: Area, now: datetime, is_occupied: bool
+    ) -> None:
+        """Record one tick of the showering decay-stretch shadow (#676).
+
+        Only areas with a humidity sensor and decay: showering is detected
+        from humidity, and a room that never decays never clears.
+        """
+        sensors = [
+            entity
+            for entity in area.entities.entities.values()
+            if entity.type.input_type == InputType.HUMIDITY
+        ]
+        if not sensors or not area.config.decay.enabled:
+            _ = self._shower_shadows.pop(area_name, None)
+            return
+        self._shower_shadows.setdefault(area_name, ShowerShadow()).observe(
+            now,
+            present=_ground_truth_present(area),
+            occupied=is_occupied,
+            showering=area.detected_activity().activity_id
+            in (ActivityId.SHOWERING, ActivityId.BATHING),
+            humidity=_max_reading(sensors),
+        )
+
+    async def async_save_shower_shadow(self) -> None:
+        """Persist the showering decay-stretch shadow via the HA storage helper."""
+        await self._shower_shadow_store.async_save(
+            {name: s.state.to_dict() for name, s in self._shower_shadows.items()}
         )
 
     async def async_save_continuity(self) -> None:
@@ -1622,6 +1670,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 err,
             )
         try:
+            await self.async_save_shower_shadow()
+        except (HomeAssistantError, OSError, RuntimeError) as err:
+            _LOGGER.warning(
+                "Failed to save the shower shadow for areas: %s: %s",
+                format_area_names(self),
+                err,
+            )
+        try:
             await self.async_save_door_holds()
         except (HomeAssistantError, OSError, RuntimeError) as err:
             _LOGGER.warning(
@@ -1682,7 +1738,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except (HomeAssistantError, OSError, RuntimeError) as err:
             _LOGGER.warning("Failed to save sensor health Ignore choices: %s", err)
         for area in list(self.areas.values()):
-            await area.async_cleanup()
+            await area.async_cleanup(removed=False)
 
         # Step 8: Reset AllAreas and floor aggregators to release references to old areas
         # This must be done after areas are cleaned up to break circular references
@@ -1933,7 +1989,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     .first()
                 )
                 return result[0] if result else None
-        except (OSError, RuntimeError, HomeAssistantError):
+        except OSError, RuntimeError, HomeAssistantError:
             _LOGGER.exception(
                 "Failed to look up area_name for area_id '%s' from DB", area_id
             )
@@ -1953,7 +2009,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     .all()
                 )
                 return [(row[0], row[1]) for row in rows]
-        except (OSError, RuntimeError, HomeAssistantError):
+        except OSError, RuntimeError, HomeAssistantError:
             _LOGGER.exception(
                 "Failed to list DB areas for entry '%s' during orphan prune",
                 self.entry_id,
@@ -2009,96 +2065,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.warning(
                     "Failed to prune orphaned DB area '%s': %s", area_name, err
                 )
-
-    async def async_update_options(self, options: dict[str, Any]) -> None:
-        """Update coordinator options.
-
-        Args:
-            options: Updated options dict (may contain CONF_AREAS for multi-area updates)
-        """
-        if self.config_entry is None:
-            raise HomeAssistantError("Cannot update options: config_entry is None")
-
-        # Load new areas into a temporary dict first to avoid race condition
-        # where self.areas is empty while platform entities are still active
-        new_areas: dict[str, Area] = {}
-        self._load_areas_from_config(
-            target_dict=new_areas
-        )  # orphans already cleaned at setup
-
-        # Identify areas that will be removed by comparing old and new area names
-        removed_area_names = set(self.areas.keys()) - set(new_areas.keys())
-        if removed_area_names:
-            _LOGGER.info(
-                "Cleaning up %d removed area(s): %s",
-                len(removed_area_names),
-                ", ".join(removed_area_names),
-            )
-
-            for area_name in removed_area_names:
-                area = self.areas.get(area_name)
-                if area:
-                    await self._cleanup_removed_area(area_name, area)
-
-        # Cancel existing entity state listeners (will be recreated with new entity lists)
-        for listener in self._area_state_listeners.values():
-            listener()
-        self._area_state_listeners.clear()
-
-        # Reset AllAreas aggregator to release references to old areas
-        self._all_areas = None
-        _LOGGER.debug("Reset AllAreas aggregator after area update")
-
-        # Atomically replace self.areas with new_areas
-        # This ensures self.areas is never empty when platform entities can access it
-        self.areas = new_areas
-
-        # Update area handles to point to new Area objects
-        # This ensures platform entities can access the updated areas
-        for area_name, area in self.areas.items():
-            self.get_area_handle(area_name).attach(area)
-
-        # Update each area's configuration
-        # Clean up and recreate entities from new config first
-        for area_name, area in self.areas.items():
-            _LOGGER.info(
-                "Configuration updated, re-initializing entities for area: %s",
-                area_name,
-            )
-
-            # Clean up existing entity tracking and recreate from new config
-            # This ensures entities match the updated configuration
-            await area.entities.cleanup()
-
-            # Area components are now initialized synchronously in __init__
-
-        # Reload database data for new areas (restores priors, entity states)
-        # This must happen AFTER entities are recreated from config so database
-        # state can be applied to the correctly configured entities
-        # This is critical to restore state after config changes without requiring a full reload
-        await self.db.load_data()
-
-        # Refresh cached correlations for new areas
-        await self.async_refresh_correlations()
-
-        # Reconcile restored entity state with current HA reality
-        self._reconcile_entity_state()
-
-        # Re-establish entity state tracking with new entity lists
-        await self.async_track_area_entities()
-
-        # Rebuild floor-based aggregators for updated areas
-        self._build_floor_aggregators()
-
-        # Force immediate save after configuration changes
-        await self.hass.async_add_executor_job(self.db.save_data)
-
-        # Neighbour lists may have changed; save_data has just re-synced them.
-        await self.async_load_adjacency_snapshot()
-
-        # Only request refresh if setup is complete to avoid debouncer conflicts
-        if self.setup_complete:
-            await self.async_request_refresh()
 
     # --- Entity State Tracking ---
     async def async_track_area_entities(self) -> None:

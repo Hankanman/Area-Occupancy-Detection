@@ -74,7 +74,7 @@ class Purpose:
         try:
             purpose_enum = AreaPurpose(purpose_value)
             definition = PURPOSE_DEFINITIONS[purpose_enum]
-        except (ValueError, KeyError):
+        except ValueError, KeyError:
             definition = PURPOSE_DEFINITIONS[AreaPurpose.SOCIAL]
 
         self.purpose = definition.purpose
@@ -83,27 +83,6 @@ class Purpose:
         self.half_life = definition.half_life
         self.min_prior = definition.min_prior
         self.awake_half_life = definition.awake_half_life
-
-    @classmethod
-    def get_purpose(cls, purpose: AreaPurpose) -> Purpose:
-        """Get purpose definition by enum.
-
-        Args:
-            purpose: The purpose enum to get.
-
-        Returns:
-            Purpose instance for the given enum.
-        """
-        return PURPOSE_DEFINITIONS[purpose]
-
-    @classmethod
-    def get_all_purposes(cls) -> dict[AreaPurpose, Purpose]:
-        """Get all purpose definitions.
-
-        Returns:
-            Dictionary mapping purpose enums to Purpose instances.
-        """
-        return PURPOSE_DEFINITIONS.copy()
 
     @staticmethod
     def display_name(purpose: str) -> str:
@@ -118,7 +97,7 @@ class Purpose:
         """
         try:
             return PURPOSE_DEFINITIONS[AreaPurpose(purpose)].name
-        except (ValueError, KeyError):
+        except ValueError, KeyError:
             return purpose.replace("_", " ").title()
 
     @staticmethod
@@ -149,7 +128,7 @@ class Purpose:
             return False
         try:
             return PURPOSE_DEFINITIONS[AreaPurpose(purpose)].half_life == value
-        except (ValueError, KeyError):
+        except ValueError, KeyError:
             return False
 
     def cleanup(self) -> None:
@@ -257,7 +236,7 @@ def get_default_decay_half_life(purpose: str | None = None) -> float:
         try:
             purpose_enum = AreaPurpose(purpose)
             return PURPOSE_DEFINITIONS[purpose_enum].half_life
-        except (ValueError, KeyError):
+        except ValueError, KeyError:
             pass
     # Fallback to default purpose half-life
     return PURPOSE_DEFINITIONS[AreaPurpose(DEFAULT_PURPOSE)].half_life

@@ -87,8 +87,9 @@ The integration supports multiple sensor types with different default weights:
 
 ### Bathroom
 
-- **Sensors**: Motion sensors, door sensors
-- **Wasp in Box**: Maintain occupancy when door is closed
+- **Sensors**: Motion sensors, door sensors, humidity; ideally water flow, shower power or mmWave
+- **Closed-door hold**: Maintain occupancy when the door is closed
+- See [Bathrooms and Showers](features/bathrooms.md) for keeping a shower occupied
 - **Automation**: Turn on lights when occupied, turn off when unoccupied
 
 ## Challenges with Basic Motion Sensors

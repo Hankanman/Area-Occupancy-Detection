@@ -701,6 +701,47 @@ class TestEntryUpdated:
 
         mock_reload.assert_called_once_with(mock_config_entry.entry_id)
 
+    async def test_area_removed_deletes_only_its_pipeline_repairs(
+        self, hass: HomeAssistant, mock_config_entry: Mock
+    ) -> None:
+        """A removed area's repairs go before the reload; the others stay (#683)."""
+        object.__setattr__(mock_config_entry, "data", {})
+        object.__setattr__(
+            mock_config_entry,
+            "subentries",
+            make_area_subentries([{CONF_AREA_ID: "area_1"}]),
+        )
+        object.__setattr__(mock_config_entry, "options", {})
+        hass.data[DOMAIN_CONST] = self._setup_coordinator_mock(
+            hass, mock_config_entry, area_ids=["area_1", "area_2"]
+        )
+        for area_id in ("area_1", "area_2"):
+            ir.async_create_issue(
+                hass,
+                DOMAIN_CONST,
+                f"pipeline_health_{area_id}_prior_above_threshold",
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="pipeline_health_prior_above_threshold",
+            )
+
+        with patch.object(hass.config_entries, "async_reload", new=AsyncMock()):
+            await _async_entry_updated(hass, mock_config_entry)
+
+        registry = ir.async_get(hass)
+        assert (
+            registry.async_get_issue(
+                DOMAIN_CONST, "pipeline_health_area_2_prior_above_threshold"
+            )
+            is None
+        )
+        assert (
+            registry.async_get_issue(
+                DOMAIN_CONST, "pipeline_health_area_1_prior_above_threshold"
+            )
+            is not None
+        )
+
 
 def _path_exists(path: Path) -> bool:
     """Sync wrapper around Path.exists for use in async tests.

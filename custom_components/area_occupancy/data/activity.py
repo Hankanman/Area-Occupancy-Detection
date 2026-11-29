@@ -424,14 +424,25 @@ def _effective_device_class(indicator: Indicator, entity: Entity) -> str | None:
     indicators, so WATCHING_TV vs LISTENING_TO_MUSIC scoring reflects
     what's really happening rather than the device_class HA reports for
     the hardware.
+
+    Where the device class is missing (Apple TV and some TVs set none) or
+    can't be trusted (a speaker can be a soundbar playing a film), what the
+    player says it is playing (``media_content_type``, see
+    Entity.media_content_kind) decides: a film or show is "tv", music or a
+    podcast is "speaker". With neither, an unclassed player matches no
+    filtered activity, as before (#696). A TV or receiver keeps its class.
     """
     device_class = entity.ha_device_class
-    if (
-        indicator.input_type == InputType.MEDIA
-        and device_class == "speaker"
-        and entity.media_is_tv_source
-    ):
+    if indicator.input_type != InputType.MEDIA:
+        return device_class
+    if device_class == "speaker" and entity.media_is_tv_source:
         return "tv"
+    if device_class is None or device_class == "speaker":
+        kind = entity.media_content_kind
+        if kind == "tv":
+            return "tv"
+        if kind == "music":
+            return "speaker"
     return device_class
 
 
@@ -495,7 +506,7 @@ def _score_environmental_indicator(
 
         try:
             val = float(state)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             continue  # e.g. "unknown" / "unavailable"
         if not math.isfinite(val):
             continue  # "nan" / "inf" states are not usable readings

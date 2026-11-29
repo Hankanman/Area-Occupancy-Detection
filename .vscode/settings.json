@@ -1,17 +1,38 @@
 {
-  // Added --no-cov to work around TypeError: message must be set
-  // https://github.com/microsoft/vscode-python/issues/14067
-  "python.testing.pytestArgs": ["tests"],
-  // https://code.visualstudio.com/docs/python/testing#_pytest-configuration-settings
-  "python.testing.pytestEnabled": true,
-  "json.schemas": [
-    {
-      "fileMatch": ["custom_components/*/manifest.json"],
-      "url": "./script/json_schemas/manifest_schema.json"
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+    "python.languageServer": "None",
+    "basedpyright.importStrategy": "useBundled",
+    "python.testing.pytestEnabled": true,
+    "python.testing.unittestEnabled": false,
+    "python.testing.pytestArgs": [
+        "tests",
+        "--no-cov"
+    ],
+    "ruff.importStrategy": "fromEnvironment",
+    "[python]": {
+        "editor.defaultFormatter": "charliermarsh.ruff",
+        "editor.formatOnSave": true,
+        "editor.codeActionsOnSave": {
+            "source.fixAll.ruff": "explicit",
+            "source.organizeImports.ruff": "explicit"
+        },
+        "editor.rulers": [
+            88
+        ]
+    },
+    "files.eol": "\n",
+    "files.trimTrailingWhitespace": true,
+    "files.insertFinalNewline": true,
+    "files.watcherExclude": {
+        "**/.venv/**": true,
+        "**/__pycache__/**": true,
+        "config/.storage/**": true
+    },
+    "search.exclude": {
+        "**/.venv": true,
+        "config/.storage": true,
+        "config/*.log*": true,
+        "htmlcov": true,
+        "docs/site": true
     }
-  ],
-  "python.testing.unittestEnabled": false,
-  "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
-  "ruff.organizeImports": true,
-  "ruff.enable": true
 }

@@ -89,7 +89,7 @@ reviews:
       instructions: |
         Probability maths. A change to a prior, likelihood, decay or boost
         must state the expected numbers in the PR description, worked by
-        hand or with the simulator, before tests. Flag a math change that
+        hand or by replaying real data, before tests. Flag a math change that
         has none, and flag a test whose expected value was copied from the
         new output rather than derived independently.
 

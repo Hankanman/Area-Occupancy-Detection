@@ -44,6 +44,15 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# HA ``media_content_type`` values that say what is playing (#696). The
+# rest (app, url, game, image, playlist...) say nothing about TV or music.
+MEDIA_CONTENT_TYPES_TV: frozenset[str] = frozenset(
+    {"movie", "tvshow", "episode", "season", "video", "channel"}
+)
+MEDIA_CONTENT_TYPES_MUSIC: frozenset[str] = frozenset(
+    {"music", "track", "album", "artist", "podcast"}
+)
+
 
 class SleepOverrideProvider:
     """Live reader of an area's own Sleep Presence sensor for decay switching.
@@ -438,6 +447,33 @@ class Entity:
         return "htastream" in content_id
 
     @property
+    def media_content_kind(self) -> str | None:
+        """What a media_player says it is playing: ``"tv"``, ``"music"`` or None.
+
+        Read from HA's ``media_content_type`` attribute, which describes the
+        content rather than the hardware: a film on an Apple TV reports
+        ``movie`` whatever device class the player has (#696). Types that
+        say nothing either way (an app, a URL, a game, a playlist of
+        unknown content) give None.
+        """
+        if self.state_provider:
+            state_obj = self.state_provider(self.entity_id)
+            attrs = getattr(state_obj, "attributes", None) if state_obj else None
+        elif self.hass is not None:
+            ha_state = self.hass.states.get(self.entity_id)
+            attrs = ha_state.attributes if ha_state is not None else None
+        else:
+            attrs = None
+        if not attrs:
+            return None
+        content_type = str(attrs.get("media_content_type") or "").strip().lower()
+        if content_type in MEDIA_CONTENT_TYPES_TV:
+            return "tv"
+        if content_type in MEDIA_CONTENT_TYPES_MUSIC:
+            return "music"
+        return None
+
+    @property
     def available(self) -> bool:
         """Get the entity availability."""
         return self.state is not None
@@ -542,7 +578,7 @@ class Entity:
             min_val, max_val = self.active_range
             try:
                 return min_val <= float(self.state) <= max_val
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 return False
 
         return None
@@ -1013,7 +1049,7 @@ class EntityFactory:
         try:
             if MIN_WEIGHT <= db_weight <= MAX_WEIGHT:
                 entity_type.weight = db_weight
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             # Weight is invalid, keep the default from EntityType initialization
             pass
 

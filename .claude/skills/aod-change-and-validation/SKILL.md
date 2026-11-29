@@ -1,6 +1,6 @@
 ---
 name: aod-change-and-validation
-description: Use before opening, reviewing, or merging any PR against Area Occupancy Detection (AOD) — especially anything touching Bayesian math (utils.py sigmoid pipeline), priors, decay/half-life, likelihoods, config schema (const.py CONF_*/DEFAULT_*), the config-entry migration ladder (migrations.py), or the DB schema (db/schema.py). Also load when deciding how to reply to CodeRabbit, when bumping the release version, when someone proposes a new per-sensor config knob, or when you're unsure whether a change needs a version bump, a migration, or extra validation before merge. Also use when writing, reviewing, or deciding what evidence is required for ANY change to Area Occupancy Detection — before opening a PR, when asked "is this tested enough?", when adding a test for math/behavior/config/DB code, when coverage or CI is failing, or when a reviewer/CodeRabbit flags a test as rigged, redundant, or encoding a bug. Covers the evidence bar per change class, conftest.py fixture anatomy, the golden test-file map, and lint/coverage gates. Also use when turning a hunch, user report, or measurement into an accepted change to AOD's Bayesian/learning math — deciding whether a root-cause theory is proven, designing the discriminating experiment (DB query, simulator run, or predicted-numbers test), shipping an experimental capability behind a config flag, or adversarially refuting a claimed bug/fix. Also load this before trusting any "verified" claim from a single home's data or a single refutation pass.
+description: Use before opening, reviewing, or merging any PR against Area Occupancy Detection (AOD) — especially anything touching Bayesian math (utils.py sigmoid pipeline), priors, decay/half-life, likelihoods, config schema (const.py CONF_*/DEFAULT_*), the config-entry migration ladder (migrations.py), or the DB schema (db/schema.py). Also load when deciding how to reply to CodeRabbit, when bumping the release version, when someone proposes a new per-sensor config knob, or when you're unsure whether a change needs a version bump, a migration, or extra validation before merge. Also use when writing, reviewing, or deciding what evidence is required for ANY change to Area Occupancy Detection — before opening a PR, when asked "is this tested enough?", when adding a test for math/behavior/config/DB code, when coverage or CI is failing, or when a reviewer/CodeRabbit flags a test as rigged, redundant, or encoding a bug. Covers the evidence bar per change class, conftest.py fixture anatomy, the golden test-file map, and lint/coverage gates. Also use when turning a hunch, user report, or measurement into an accepted change to AOD's Bayesian/learning math — deciding whether a root-cause theory is proven, designing the discriminating experiment (DB query, replay of recorded timelines, or predicted-numbers test), shipping an experimental capability behind a config flag, or adversarially refuting a claimed bug/fix. Also load this before trusting any "verified" claim from a single home's data or a single refutation pass.
 ---
 
 # AOD Change and Validation
@@ -41,8 +41,8 @@ zero-context AI session picking up this project cold.
 - Root-causing a live/reported bug step by step, or a bug with a known,
   obvious mechanism and no live debate about root cause, use
   `aod-debugging-and-history`.
-- Building or running the cross-check simulator / correlation tooling itself,
-  use `aod-math-reference`.
+- Building or running the correlation tooling itself, use
+  `aod-math-reference`.
 - You want the current list of open research questions / frontier ideas
   themselves, not the method for validating them, use `aod-research-frontier`.
 - You're running an accuracy campaign across many homes/areas, use
@@ -83,10 +83,11 @@ mistake, not a style nit.
 ### Law 1 — NO SILENT MATH CHANGES
 
 **Rule**: any change to Bayesian/prior/decay/likelihood output must be
-validated with predicted numbers *before* running — either against the
-simulator (`simulator/app.py`, paste a `run_analysis` service response and
-watch the recomputed probability) or against real recorder data
-(`scripts/visualize_distributions.py`). State what you expect the numbers to
+validated with predicted numbers *before* running — worked by hand from a
+diagnostics export, by replaying recorded sensor timelines through the real
+classes in a scratch script (as #676's shower replay did), or against real
+recorder data (`scripts/visualize_distributions.py`). (The Flask simulator
+that used to serve this purpose was removed in 2026.11.2.) State what you expect the numbers to
 do, then run it, then compare. (This is also the core discipline behind the
 research-methodology "hypothesis-predicts-numbers-before-running" house
 style in §9 below — Law 1 is its canonical statement for math-affecting code
@@ -134,7 +135,7 @@ correct number independently before the test was written. A green test suite
 proves nothing if the assertions themselves are wrong. When you touch
 `utils.py` (sigmoid/logit pipeline), `data/prior.py`, `data/decay.py`, or
 correlation likelihood code in `db/correlation.py`, compute the expected
-output by hand or via the simulator *before* trusting the test suite's green
+output by hand or by replaying real data *before* trusting the test suite's green
 checkmark.
 
 ### Law 2 — NEVER BREAK USER CONFIGS
@@ -262,7 +263,7 @@ and review depth is required.
 | **Docs-only** | `docs/docs/**`, `README.md`, docstring wording | Standard PR + CI; no math/behavior review needed. Note: `docs/docs/features/sensor-health.md` and `docs/docs/technical/database-schema.md` are *already* known-stale vs code (thresholds and retention numbers) — don't propagate their numbers into a new doc without re-verifying against the source file |
 | **Test-only** | New/changed test cases, fixtures, no production code touched | Standard PR + CI; if the test encodes a previously-buggy expected value, treat it as a math-affecting change in disguise (see Law 1's #483 lesson) |
 | **Behavior-affecting, non-math** | Health-check thresholds, repair-issue UX, service schemas, entity registry defaults | Standard PR + CI + manual verification of the specific behavior changed (e.g. `scripts/develop` + the synthetic sensor rig in `config/configuration.yaml`) |
-| **Math-affecting** | Anything touching `utils.py` (sigmoid/logit pipeline), `data/prior.py`, `data/decay.py`, correlation/likelihood code in `db/correlation.py`, adjacency boost/decay-modifier math | Law 1 applies: predicted numbers before running, simulator or `scripts/visualize_distributions.py` validation, no reliance on tests alone |
+| **Math-affecting** | Anything touching `utils.py` (sigmoid/logit pipeline), `data/prior.py`, `data/decay.py`, correlation/likelihood code in `db/correlation.py`, adjacency boost/decay-modifier math | Law 1 applies: predicted numbers before running, a replay of real data or `scripts/visualize_distributions.py` validation, no reliance on tests alone |
 | **Config-schema-affecting** | New `CONF_*`/`DEFAULT_*` in `const.py`, new options-flow field, new per-area setting | Law 3 applies: justify why a smart default can't cover it first; if shipped, `.get()`-based defaulting is mandatory, plus a migration-ladder entry if the key needs a version-gated introduction |
 | **DB-schema-affecting** | New table/column in `db/schema.py` | Law 2 applies: additive-only changes use `create_all(checkfirst=True)` and skip the `CONF_VERSION` bump; anything requiring an actual data transformation needs a real migration plan, not just a version bump (a bump alone triggers the destructive full-DB recreate) |
 
@@ -437,7 +438,7 @@ counts as proof for docs vs. behavior vs. math changes.
 |---|---|---|
 | Docs only (`docs/`, README, docstrings) | CI green (`lint.yml` + `test.yml` unaffected/pass) | No new tests required. Verify links/build via `aod-docs-and-positioning`. |
 | Behavior change (config flow, sensors, coordinator wiring, health monitor, DB CRUD) | A unit test that exercises the **real code path** — the actual entry point a user/HA would hit — not a shortcut that manipulates internal state to force the assertion true | See anti-pattern #1 below. Must pass locally (`uv run pytest <file> -v`) and coverage gate must still pass. |
-| Math change (anything touching `utils.py`'s sigmoid/logit pipeline, `data/prior.py`, `data/decay.py`, `data/analysis.py` prior/period logic, `data/adjacency.py`, or `simulator/app.py`'s `calculate_probability_breakdown`/`_base_probability` — since PR #529 (2026.8.1) that function mirrors the live pipeline rather than a dead formula, so it's real math now, not just a UI helper) | (1) Hand-computed expected number(s) written down **before** running the code, (2) cross-check via the simulator or a DB-backed test (real interval data, not synthetic zeros), (3) a regression test that encodes the **correct** behavior with the hand-computed number in the assertion | See anti-pattern #2 below. This is the highest-stakes class in the project — the maintainer's stated hardest problem is prior/likelihood learning accuracy on real homes. |
+| Math change (anything touching `utils.py`'s sigmoid/logit pipeline, `data/prior.py`, `data/decay.py`, `data/analysis.py` prior/period logic, `data/adjacency.py`) | (1) Hand-computed expected number(s) written down **before** running the code, (2) cross-check via a replay of real data or a DB-backed test (real interval data, not synthetic zeros), (3) a regression test that encodes the **correct** behavior with the hand-computed number in the assertion | See anti-pattern #2 below. This is the highest-stakes class in the project — the maintainer's stated hardest problem is prior/likelihood learning accuracy on real homes. |
 
 Never make a silent math change — any modification to a probability/decay/prior formula must be called out explicitly in the PR description with before/after numbers, per the project's unwritten law "no silent math changes" (see §1, Law 1 above).
 
@@ -456,7 +457,7 @@ suite proves nothing if the assertions themselves are wrong.** The existing
 test `test_valid_calculation_sets_correct_prior` passed on every CI run
 right up until the fix — nothing failed, because the test's *expectation*
 (0.99) was itself the bug, not because the code was untested. For any math
-change, compute the expected number by hand (or via the simulator / a
+change, compute the expected number by hand (or via a replay of real data / a
 known-good DB query) **before** you run the code, then make the test assert
 that number — never "whatever the code currently outputs."
 
@@ -467,7 +468,7 @@ Location: `tests/` — **on `main` as of 2026-07-06 (HEAD `17b71d2`): 37 files, 
 ```bash
 scripts/test                      # full suite + coverage report (xml + term-missing)
 uv run pytest tests/test_area_area.py            # one file
-uv run pytest tests/test_area_area.py::test_area_initialization -v   # one test
+uv run pytest tests/test_area_area.py::TestAreaMethods::test_probability_with_entities -v   # one test
 ```
 
 ### Framework and config (`pyproject.toml [tool.pytest.ini_options]`)
@@ -515,7 +516,7 @@ Use `coordinator_with_sensors` (or build your own real states via `hass.states.a
 
 ### Pure math tests
 
-Live in `tests/test_utils.py` (1234 lines) — **not** `test_calculate_prob.py`. AGENTS.md's "Common Workflows → Modifying Bayesian Calculation" section says to update `tests/test_calculate_prob.py or similar`; the repo shows the actual file is `tests/test_utils.py`, class `TestBayesianProbability` (plus `TestCombinePriors`, `TestSigmoidFunctions`, `TestApplyActivityBoost`, `TestCombinedProbability`, `TestSigmoidVsBayesian`, `TestPresenceEnvironmentalSplit`, `TestMapBinaryStateToSemantic`). Treat AGENTS.md's filename here as stale and use this table instead. (There is also a stale `.github/instructions/testing_requirements.instructions.md` that lists files like `test_calculate_prior.py`, `test_calculate_prob.py`, `test_storage.py`, `test_probabilities.py`, `test_types.py`, `test_ml_models.py` — **none of these exist in `tests/` today.** Do not trust that file's file list; it predates the current architecture. Use `ls tests/` as ground truth.)
+Live in `tests/test_utils.py` (1234 lines) — **not** `test_calculate_prob.py`. AGENTS.md's "Common Workflows → Modifying Bayesian Calculation" section says to update `tests/test_calculate_prob.py or similar`; the repo shows the actual file is `tests/test_utils.py`, class `TestBayesianProbability` (plus `TestCombinePriors`, `TestSigmoidFunctions`, `TestApplyActivityBoost`, `TestCombinedProbability`, `TestSigmoidVsBayesian`, `TestPresenceEnvironmentalSplit`, `TestMapBinaryStateToSemantic`). Treat AGENTS.md's filename here as stale and use this table instead. Use `ls tests/` as ground truth.
 
 ## The golden test-file map
 
@@ -646,7 +647,7 @@ suite*, and re-check for drift the next time HA ships a release this repo hasn't
 ### Hypothesis-predicts-numbers-before-running
 
 The house style — state the number your hypothesis predicts, *then* run the experiment (query,
-simulator, or test) that measures it, *then* compare — is the same discipline as §1's Law 1
+replay, or test) that measures it, *then* compare — is the same discipline as §1's Law 1
 ("no silent math changes"); Law 1 is the canonical statement of it for math-affecting code
 changes. The two worked examples below are additional evidence of the discipline in practice,
 one of which (PR #486) isn't covered anywhere else in this skill.
@@ -671,7 +672,7 @@ the incident already narrated in full in §1, Law 1: the hypothesis committed to
 whatever the post-fix code happened to output. See § Law 1 above for the incident detail.
 
 **Takeaway for your own hypotheses:** before running a DB query, a `scripts/visualize_distributions.py`
-plot, or a simulator session, write down the number(s) you expect and why. If you can't derive a
+plot, or a replay script, write down the number(s) you expect and why. If you can't derive a
 number from the mechanism, you don't have a mechanism yet — you have a guess.
 
 ### The idea lifecycle here
@@ -680,7 +681,7 @@ number from the mechanism, you don't have a mechanism yet — you have a guess.
 issue / observation (usually from a real home)
    → hypothesis with predicted numbers
    → discriminating experiment (DB query against config/.storage/area_occupancy.db,
-     scripts/visualize_distributions.py, or a simulator/ run reproducing the reported snapshot)
+     scripts/visualize_distributions.py, or a replay of the reported timeline)
    → PR with regression tests that encode the CORRECT behavior (not the old behavior)
    → CodeRabbit review + CI (Ruff, CI:Test, Hassfest, HACS validation)
    → maintainer merge
@@ -698,9 +699,9 @@ Notes on specific stages:
   query against `config/.storage/area_occupancy.db` (see `aod-math-reference` for
   query recipes) or a `scripts/visualize_distributions.py` run to check whether a numeric
   sensor's learned Gaussian actually fits its real occupied/unoccupied distributions. For
-  end-to-end Bayesian-math questions, the `simulator/` Flask app (`main.py`, imports the real
-  `EntityType`/`Entity` classes rather than reimplementing the math) lets you paste a captured
-  `area_occupancy.run_analysis` service response and interactively toggle sensors.
+  end-to-end questions, replay a recorded timeline through the real classes
+  (`ShowerShadow`, `DoorHold`, `Entity`...) in a scratch script rather than
+  reimplementing the maths.
 - **Regression tests encode correct behavior, not current behavior.** PR #491 is the template:
   when a test's assertion *is* the bug (asserting 0.99 where reality is 0.25), fix the assertion,
   don't just patch around it. A test suite where every assertion matches "whatever the code

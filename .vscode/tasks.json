@@ -1,0 +1,40 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Develop: run Home Assistant",
+      "type": "shell",
+      "command": "scripts/develop",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Test",
+      "type": "shell",
+      "command": "scripts/test",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Lint",
+      "type": "shell",
+      "command": "scripts/lint",
+      "problemMatcher": []
+    },
+    {
+      "label": "Type check",
+      "type": "shell",
+      "command": "uv run basedpyright",
+      "problemMatcher": []
+    },
+    {
+      "label": "Harness: verify",
+      "type": "shell",
+      "command": "scripts/harness verify",
+      "problemMatcher": []
+    }
+  ]
+}
