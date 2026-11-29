@@ -1249,14 +1249,16 @@
                         "edit_motion": "Motion sensors",
                         "edit_sensors": "Additional sensors",
                         "edit_behavior": "Detection behaviour",
-                        "edit_area": "Edit everything (wizard)"
+                        "edit_area": "Edit everything (wizard)",
+                        "finish_reconfigure": "Done"
                     },
                     "menu_option_descriptions": {
                         "edit_basics": "Purpose: {purpose} · Adjacent: {adjacent}",
                         "edit_motion": "{motion_count} sensor(s) · weight {weight_motion} · timeout {motion_timeout}",
                         "edit_sensors": "Doors {door_count} · Windows {window_count} · Locks {lock_count} · Covers {cover_count} · Media {media_count} · Appliances {appliance_count} · Environmental {environmental_count} · Power {power_count} · Wi-Fi {wifi_count} · Custom {custom_count}",
                         "edit_behavior": "Threshold {threshold}% · Decay {decay} · Wasp in Box {wasp}",
-                        "edit_area": "Walk through all four pages in order"
+                        "edit_area": "Walk through all four pages in order",
+                        "finish_reconfigure": "Close. Each page is saved when you submit it"
                     }
                 },
                 "area_basics": {
@@ -1520,7 +1522,8 @@
             },
             "abort": {
                 "area_required": "Select a Home Assistant area first.",
-                "area_already_configured": "That area is already configured."
+                "area_already_configured": "That area is already configured.",
+                "reconfigure_successful": "The area's settings were saved."
             }
         }
     },

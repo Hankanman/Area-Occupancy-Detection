@@ -2924,7 +2924,7 @@ class TestAreaSubentryFlow:
         )
         assert result["description_placeholders"]["area_name"] == "Living Room"
 
-    async def test_reconfigure_spoke_saves_and_finishes(
+    async def test_reconfigure_spoke_saves_and_returns_to_the_hub(
         self, hass: HomeAssistant, config_flow_mock_config_entry_with_areas
     ) -> None:
         entry = config_flow_mock_config_entry_with_areas
@@ -2946,13 +2946,51 @@ class TestAreaSubentryFlow:
             }
         )
 
-        assert result["type"] == FlowResultType.ABORT
-        assert result["reason"] == "reconfigure_successful"
+        # The page is saved straight away, but the dialog stays open on the
+        # hub so another page can be edited.
+        assert result["type"] == FlowResultType.MENU
+        assert result["step_id"] == "area_action"
+        assert result["description_placeholders"]["threshold"] == "75"
         saved = self._areas(entry)["Living Room"]
         assert saved[CONF_THRESHOLD] == 75
         assert saved[CONF_DECAY_HALF_LIFE] == 600
         # Pages the spoke did not touch are preserved.
         assert saved[CONF_MOTION_SENSORS] == ["binary_sensor.motion1"]
+
+        # A second page in the same dialog keeps the first page's save.
+        await flow.async_step_edit_basics()
+        result = await flow.async_step_area_basics(
+            {CONF_AREA_ID: saved[CONF_AREA_ID], CONF_PURPOSE: "sleeping"}
+        )
+        assert result["step_id"] == "area_action"
+        saved = self._areas(entry)["Living Room"]
+        assert saved[CONF_PURPOSE] == "sleeping"
+        assert saved[CONF_THRESHOLD] == 75
+
+        result = await flow.async_step_finish_reconfigure()
+        assert result["type"] == FlowResultType.ABORT
+        assert result["reason"] == "reconfigure_successful"
+
+    async def test_reconfigure_sensor_group_returns_to_the_sensor_menu(
+        self, hass: HomeAssistant, config_flow_mock_config_entry_with_areas
+    ) -> None:
+        entry = config_flow_mock_config_entry_with_areas
+        flow = self._handler(hass, entry, self._subentry_id(entry))
+        await flow.async_step_reconfigure()
+        result = await flow.async_step_edit_sensors()
+        assert result["step_id"] == "area_sensors_menu"
+
+        result = await flow.async_step_edit_sensors_media()
+        assert result["step_id"] == "area_sensors"
+        result = await flow.async_step_area_sensors(
+            {"media": {CONF_MEDIA_DEVICES: ["media_player.tv"]}}
+        )
+
+        assert result["type"] == FlowResultType.MENU
+        assert result["step_id"] == "area_sensors_menu"
+        assert self._areas(entry)["Living Room"][CONF_MEDIA_DEVICES] == [
+            "media_player.tv"
+        ]
 
     async def test_adding_an_area_creates_a_subentry_and_mirrors_adjacency(
         self,
