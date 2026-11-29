@@ -37,7 +37,7 @@ Each purpose's half-life is tuned to match typical usage patterns:
 
 - **Garden (360s / 6 min):** Outdoor activities like gardening, relaxing, or yard work can involve periods of stillness where motion sensors may not detect activity. A moderate-long half-life accounts for sparse motion detection while maintaining occupancy during active outdoor use.
 
-- **Bathroom (450s / 7.5 min):** Showers typically last 5-15 minutes, but motion sensors may not detect much movement during showers. A moderate-long half-life ensures the area stays marked as occupied throughout a typical shower, preventing lights from turning off.
+- **Bathroom (450s / 7.5 min):** Showers typically last 5-15 minutes, but motion sensors may not detect much movement during showers. A moderate-long half-life rides out short still spells. With motion alone the room can still clear 10-13 minutes after the last movement, so see [Bathrooms and Showers](bathrooms.md) for sensors that hold it through a whole shower.
 
 - **Dining Room (480s / 8 min):** Meals typically last 10-20 minutes, but people sit relatively still while eating. A moderate-long half-life matches typical meal duration, accounting for periods of stillness between bites.
 

@@ -8,6 +8,7 @@ from collections.abc import Iterable
 import contextlib
 from datetime import datetime, timedelta
 import logging
+import math
 from typing import Any, cast
 
 # Home Assistant imports
@@ -58,9 +59,12 @@ from .const import (
     ONLINE_PRIOR_STORE_KEY_PREFIX,
     ONLINE_PRIOR_STORE_VERSION,
     SAVE_INTERVAL,
+    SHOWER_SHADOW_STORE_KEY_PREFIX,
+    SHOWER_SHADOW_STORE_VERSION,
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
     TRANSITION_SHADOW_STORE_VERSION,
 )
+from .data.activity import ActivityId
 from .data.adjacency import (
     BoostContribution,
     DecayModifierContribution,
@@ -86,6 +90,7 @@ from .data.health import SensorHealthRepairs
 from .data.likelihood_shadow import LikelihoodShadow, LikelihoodShadowState
 from .data.metrics import AccuracyMetrics, AccuracyTally, TickSample
 from .data.online_prior import OnlinePriorEstimator, OnlinePriorState
+from .data.shower_shadow import ShowerShadow, ShowerState
 from .data.trajectory import TrajectoryTracker
 from .data.transition_shadow import TransitionShadow, TransitionShadowState
 from .db import AreaOccupancyDB
@@ -94,6 +99,19 @@ from .time_utils import to_local
 from .utils import clamp_probability, evidence_value, format_area_names, logit
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _max_reading(entities: list[Any]) -> float | None:
+    """The highest finite numeric state among ``entities``, or None."""
+    readings: list[float] = []
+    for entity in entities:
+        try:
+            value = float(entity.state)
+        except TypeError, ValueError:
+            continue
+        if math.isfinite(value):
+            readings.append(value)
+    return max(readings) if readings else None
 
 
 def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
@@ -345,6 +363,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             hass,
             CONTINUITY_STORE_VERSION,
             f"{CONTINUITY_STORE_KEY_PREFIX}.{self.entry_id}",
+        )
+        # Showering decay-stretch shadow (#676).
+        self._shower_shadows: dict[str, ShowerShadow] = {}
+        self._shower_shadow_store: Store[dict[str, dict[str, Any]]] = Store(
+            hass,
+            SHOWER_SHADOW_STORE_VERSION,
+            f"{SHOWER_SHADOW_STORE_KEY_PREFIX}.{self.entry_id}",
         )
         # Closed-door holds (#558), persisted so a restart keeps a hold.
         self._door_holds: dict[str, DoorHold] = {}
@@ -936,6 +961,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             adjacency=self._adjacency_snapshot.adjacency_index,
         )
         self._observe_continuity(area_name, area, now, is_occupied)
+        self._observe_shower_shadow(area_name, area, now, is_occupied)
         self._accuracy_ticks.setdefault(
             area_name, deque(maxlen=ACCURACY_TICK_BUFFER_MAXLEN)
         ).append(
@@ -1178,6 +1204,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Restore closed-door holds and the continuity shadow (#558)."""
         stored_holds = await self._door_hold_store.async_load() or {}
         stored_continuity = await self._continuity_store.async_load() or {}
+        stored_showers = await self._shower_shadow_store.async_load() or {}
         for area_name in self.areas:
             if area_name in stored_holds:
                 self._door_holds[area_name] = DoorHold(
@@ -1186,6 +1213,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if area_name in stored_continuity:
                 self._continuity[area_name] = ContinuityShadow(
                     ContinuityState.from_dict(stored_continuity[area_name])
+                )
+            if area_name in stored_showers:
+                self._shower_shadows[area_name] = ShowerShadow(
+                    ShowerState.from_dict(stored_showers[area_name])
                 )
 
     def continuity_for(self, area_name: str) -> ContinuityShadow | None:
@@ -1225,6 +1256,41 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             neighbours={n: self._latest_labels.get(n, False) for n in neighbours},
             half_life_ratio=ratio,
+        )
+
+    def shower_shadow_for(self, area_name: str) -> ShowerShadow | None:
+        """The area's showering decay-stretch shadow, if it has one (#676)."""
+        return self._shower_shadows.get(area_name)
+
+    def _observe_shower_shadow(
+        self, area_name: str, area: Area, now: datetime, is_occupied: bool
+    ) -> None:
+        """Record one tick of the showering decay-stretch shadow (#676).
+
+        Only areas with a humidity sensor and decay: showering is detected
+        from humidity, and a room that never decays never clears.
+        """
+        sensors = [
+            entity
+            for entity in area.entities.entities.values()
+            if entity.type.input_type == InputType.HUMIDITY
+        ]
+        if not sensors or not area.config.decay.enabled:
+            _ = self._shower_shadows.pop(area_name, None)
+            return
+        self._shower_shadows.setdefault(area_name, ShowerShadow()).observe(
+            now,
+            present=_ground_truth_present(area),
+            occupied=is_occupied,
+            showering=area.detected_activity().activity_id
+            in (ActivityId.SHOWERING, ActivityId.BATHING),
+            humidity=_max_reading(sensors),
+        )
+
+    async def async_save_shower_shadow(self) -> None:
+        """Persist the showering decay-stretch shadow via the HA storage helper."""
+        await self._shower_shadow_store.async_save(
+            {name: s.state.to_dict() for name, s in self._shower_shadows.items()}
         )
 
     async def async_save_continuity(self) -> None:
@@ -1600,6 +1666,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except (HomeAssistantError, OSError, RuntimeError) as err:
             _LOGGER.warning(
                 "Failed to save the continuity shadow for areas: %s: %s",
+                format_area_names(self),
+                err,
+            )
+        try:
+            await self.async_save_shower_shadow()
+        except (HomeAssistantError, OSError, RuntimeError) as err:
+            _LOGGER.warning(
+                "Failed to save the shower shadow for areas: %s: %s",
                 format_area_names(self),
                 err,
             )
