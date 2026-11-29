@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+import math
 
 import pytest
 
@@ -101,6 +102,101 @@ class TestDetection:
         assert shadow.state.counts["Bedroom|"][hour]["Hall"] == pytest.approx(
             0.5, abs=1e-3
         )
+
+
+class TestRobustness:
+    """Bad stored data, out-of-order ticks and dead counts (#673)."""
+
+    @pytest.mark.parametrize(("days", "kept"), [(390, True), (420, False)])
+    def test_dead_counts_are_dropped(self, days: int, kept: bool) -> None:
+        """A count of 1 falls below 1e-4 after about 399 days (13.3 half-lives)."""
+        shadow = TransitionShadow(
+            TransitionShadowState(
+                counts={"Hall|": {12: {"Kitchen": 1.0}}}, last_decay=_t(0)
+            )
+        )
+        shadow.observe(now=_t(0) + timedelta(days=days), labels={}, adjacency=ADJACENCY)
+        assert ("Hall|" in shadow.state.counts) is kept
+
+    def test_an_out_of_order_tick_does_not_move_the_decay_back(self) -> None:
+        shadow = TransitionShadow(
+            TransitionShadowState(
+                counts={"Hall|": {12: {"Kitchen": 4.0}}}, last_decay=_t(3600)
+            )
+        )
+        shadow.observe(now=_t(0), labels={}, adjacency=ADJACENCY)
+        assert shadow.state.last_decay == _t(3600)
+        # Before: the anchor moved back an hour, so the next tick decayed
+        # that hour a second time.
+        shadow.observe(now=_t(3600), labels={}, adjacency=ADJACENCY)
+        assert shadow.state.counts["Hall|"][12]["Kitchen"] == pytest.approx(4.0)
+
+    def test_bad_parts_of_stored_state_are_dropped_one_by_one(self) -> None:
+        state = TransitionShadowState.from_dict(
+            {
+                "counts": {
+                    "Hall|": {
+                        "12": {"Kitchen": 3, "Bad": "x", "Neg": -1},
+                        "999": {"Kitchen": 1},
+                    },
+                    "Junk|": "not a mapping",
+                },
+                "last_decay": "not a date",
+                "occupied": {"Hall": 1},
+                "recent_ends": [["Hall", T.isoformat()], ["Bad"], 7],
+                "diff_history": [
+                    {"date": "2026-10-07", "max_diff": 0.1},
+                    {"date": "nope", "max_diff": 0.2},
+                ],
+            }
+        )
+        # Before: any one bad value emptied the whole state.
+        assert state.counts == {"Hall|": {12: {"Kitchen": 3.0}}}
+        assert state.last_decay is None
+        assert state.occupied == {"Hall": True}
+        assert state.recent_ends == [("Hall", T)]
+        assert state.diff_history == [{"date": "2026-10-07", "max_diff": 0.1}]
+
+    def test_an_overflowing_number_drops_only_its_entry(self) -> None:
+        state = TransitionShadowState.from_dict(
+            {
+                "occupied": {"Hall": True},
+                "diff_history": [
+                    {"date": "2026-10-06", "max_diff": 10**400},
+                    {"date": "2026-10-07", "max_diff": 0.1},
+                ],
+            }
+        )
+        assert state.occupied == {"Hall": True}
+        assert state.diff_history == [{"date": "2026-10-07", "max_diff": 0.1}]
+
+    def test_an_overflowing_timestamp_or_hour_drops_only_itself(self) -> None:
+        """Year 1 at +01:00 overflows converting to UTC; an infinite hour key."""
+        state = TransitionShadowState.from_dict(
+            {
+                "counts": {"Hall|": {math.inf: {"Kitchen": 1}, 12: {"Kitchen": 2}}},
+                "last_decay": "0001-01-01T00:00:00+01:00",
+                "occupied": {"Hall": True},
+            }
+        )
+        assert state.last_decay is None
+        assert state.counts == {"Hall|": {12: {"Kitchen": 2.0}}}
+        assert state.occupied == {"Hall": True}
+
+    def test_a_streak_reaching_the_first_date_stops_there(self) -> None:
+        shadow = TransitionShadow(
+            TransitionShadowState(
+                diff_history=[
+                    {"date": "0001-01-01", "max_diff": 0.0},
+                    {"date": "0001-01-02", "max_diff": 0.0},
+                ]
+            )
+        )
+        assert shadow.days_within_tolerance(0.05) == 2
+
+    @pytest.mark.parametrize("data", [None, [], "x", 3])
+    def test_a_non_mapping_restores_empty(self, data: object) -> None:
+        assert TransitionShadowState.from_dict(data) == TransitionShadowState()
 
 
 class TestCompare:
