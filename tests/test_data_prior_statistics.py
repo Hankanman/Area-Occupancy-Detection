@@ -1,0 +1,228 @@
+"""Tests for the live prior statistics: seed, accumulate, read back (#500)."""
+
+from datetime import datetime, timedelta
+
+import pytest
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
+
+from custom_components.area_occupancy.const import MAX_PRIOR, MIN_PRIOR
+from custom_components.area_occupancy.data.analysis import (
+    compute_slot_priors,
+    observed_coverage,
+)
+from custom_components.area_occupancy.data.occupancy_statistics import utc
+from custom_components.area_occupancy.data.prior_statistics import (
+    PriorStatistics,
+    SeedSpans,
+)
+from custom_components.area_occupancy.data.statistics_store import async_read_hours
+from homeassistant.components.recorder import Recorder
+from homeassistant.core import HomeAssistant
+
+# The recorder must be set up before ``hass``; see test_data_statistics_store.
+
+
+@pytest.fixture
+def coordinator() -> None:
+    """Not needed: these tests use the recorder only."""
+
+
+@pytest.fixture
+def ensure_config_entries_have_state() -> None:
+    """Not needed: these tests create no config entries."""
+
+
+@pytest.fixture
+def mock_frame_helper() -> None:
+    """Not needed: these tests use the recorder only."""
+
+
+NOW = utc(2026, 11, 29, 14, 37)
+DAYS = 60
+Spans = list[tuple[datetime, datetime]]
+
+
+def _history() -> tuple[Spans, Spans, Spans]:
+    """Ten days watched, a two-hour visit each evening, one day away."""
+    start = NOW - timedelta(days=10)
+    observed = [(start, NOW)]
+    occupied = [
+        (start + timedelta(days=d, hours=4), start + timedelta(days=d, hours=6))
+        for d in range(10)
+    ]
+    away = [(start + timedelta(days=3), start + timedelta(days=4))]
+    return occupied, observed, away
+
+
+def _database_prior(
+    occupied: Spans, observed: Spans, away: Spans, now: datetime
+) -> tuple[float, dict[tuple[int, int], float]]:
+    """The database's global prior and weekly slots for the same history."""
+    window_start = now - timedelta(days=DAYS)
+    coverage, occ = observed_coverage(observed, occupied, window_start, now, away)
+    total = sum((e - s).total_seconds() for s, e in coverage)
+    seen = sum((e - s).total_seconds() for s, e in occ)
+    slots, _ = compute_slot_priors(occ, window_start, now, observed=coverage)
+    return max(MIN_PRIOR, min(MAX_PRIOR, seen / total)), slots
+
+
+async def _seeded(hass: HomeAssistant) -> tuple[PriorStatistics, int]:
+    occupied, observed, away = _history()
+    calls = 0
+
+    async def load(start: datetime) -> SeedSpans:
+        nonlocal calls
+        calls += 1
+        return SeedSpans(occupied, observed, away)
+
+    stats = PriorStatistics(hass, "entry")
+    await stats.async_prepare("Lounge", "lounge", NOW, load)
+    await async_wait_recording_done(hass)
+    return stats, calls
+
+
+async def test_seeded_priors_equal_the_databases(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    stats, calls = await _seeded(hass)
+    assert calls == 1
+
+    result = await stats.async_priors("Lounge", "lounge", NOW, DAYS)
+    assert result is not None
+    db_global, db_slots = _database_prior(*_history(), NOW)
+    assert result.global_prior == pytest.approx(db_global, abs=1e-12)
+    assert result.time_priors.keys() == db_slots.keys()
+    for key, value in db_slots.items():
+        assert result.time_priors[key] == pytest.approx(value, abs=1e-12), key
+
+
+async def test_live_ticks_carry_on_from_the_seed(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """An occupied, watched hour after the seed is written and counted."""
+    stats, _ = await _seeded(hass)
+    t = NOW
+    end = NOW.replace(minute=0) + timedelta(hours=2, minutes=5)
+    while t <= end:
+        stats.observe(
+            "Lounge", "lounge", t, occupied=True, observed=True, max_gap_seconds=600
+        )
+        t += timedelta(seconds=10)
+    await async_wait_recording_done(hass)
+
+    hours = await async_read_hours(hass, "lounge", NOW.replace(minute=0))
+    seeded_hour = NOW.replace(minute=0)
+    next_hour = seeded_hour + timedelta(hours=1)
+    # The seeded hour keeps the database's 37 minutes and adds the live 23.
+    assert hours[seeded_hour] == pytest.approx((23 * 60, 3600.0))
+    assert hours[next_hour] == pytest.approx((3600.0, 3600.0))
+
+    occupied, observed, away = _history()
+    occupied = [*occupied, (NOW, end)]
+    db_global, _ = _database_prior(occupied, observed, away, end)
+    result = await stats.async_priors("Lounge", "lounge", end, DAYS)
+    assert result is not None
+    assert result.global_prior == pytest.approx(db_global, abs=1e-9)
+
+
+async def test_a_restart_reads_the_sums_back_and_never_reseeds(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    stats, _ = await _seeded(hass)
+    await stats.async_save()
+    sums = stats.series("Lounge").sums  # type: ignore[union-attr]
+
+    restarted = PriorStatistics(hass, "entry")
+    await restarted.async_load(["Lounge"])
+
+    async def no_seed(start: datetime) -> SeedSpans:
+        raise AssertionError("seeded twice")
+
+    await restarted.async_prepare("Lounge", "lounge", NOW, no_seed)
+    series = restarted.series("Lounge")
+    assert series is not None
+    assert series.ready
+    assert series.sums == pytest.approx(sums)
+
+
+async def test_lost_store_is_recovered_from_the_recorder(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Statistics in the recorder mean seeded, whatever the Store says."""
+    await _seeded(hass)
+
+    async def no_seed(start: datetime) -> SeedSpans:
+        raise AssertionError("seeded twice")
+
+    fresh = PriorStatistics(hass, "other-entry")
+    await fresh.async_prepare("Lounge", "lounge", NOW, no_seed)
+    assert fresh.series("Lounge").ready  # type: ignore[union-attr]
+
+
+async def test_hours_wait_until_ready_then_flush(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    stats, _ = await _seeded(hass)
+    await stats.async_save()
+    restarted = PriorStatistics(hass, "entry")
+    await restarted.async_load(["Lounge"])
+
+    # Ticks before the first analysis: the sums aren't known yet.
+    later = NOW + timedelta(hours=3)
+    for minutes in range(0, 70, 1):
+        restarted.observe(
+            "Lounge",
+            "lounge",
+            later + timedelta(minutes=minutes),
+            occupied=False,
+            observed=True,
+            max_gap_seconds=600,
+        )
+    series = restarted.series("Lounge")
+    assert series is not None
+    assert series.pending
+
+    async def no_seed(start: datetime) -> SeedSpans:
+        raise AssertionError("seeded twice")
+
+    await restarted.async_prepare("Lounge", "lounge", later, no_seed)
+    await async_wait_recording_done(hass)
+    assert not series.pending
+    hours = await async_read_hours(hass, "lounge", later.replace(minute=0))
+    assert hours[later.replace(minute=0)] == pytest.approx((0.0, 23 * 60))
+
+
+async def test_remove_clears_the_area(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    stats, _ = await _seeded(hass)
+    stats.remove("Lounge", "lounge")
+    await async_wait_recording_done(hass)
+    assert stats.series("Lounge") is None
+    assert await async_read_hours(hass, "lounge", NOW - timedelta(days=DAYS)) == {}
+
+
+async def test_an_area_removed_while_seeding_writes_nothing(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    occupied, observed, away = _history()
+    stats = PriorStatistics(hass, "entry")
+
+    async def load(start: datetime) -> SeedSpans:
+        stats.remove("Lounge", "lounge")
+        return SeedSpans(occupied, observed, away)
+
+    await stats.async_prepare("Lounge", "lounge", NOW, load)
+    await async_wait_recording_done(hass)
+    assert stats.series("Lounge") is None
+    assert await async_read_hours(hass, "lounge", NOW - timedelta(days=DAYS)) == {}
+
+
+async def test_nothing_without_the_recorder(hass: HomeAssistant) -> None:
+    stats = PriorStatistics(hass, "entry")
+
+    async def no_seed(start: datetime) -> SeedSpans:
+        raise AssertionError("no recorder, no seed")
+
+    await stats.async_prepare("Lounge", "lounge", NOW, no_seed)
+    assert await stats.async_priors("Lounge", "lounge", NOW, DAYS) is None

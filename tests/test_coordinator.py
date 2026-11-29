@@ -1,6 +1,6 @@
 """Tests for coordinator module."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -2231,3 +2231,71 @@ class TestAreaIsFading:
         """No decaying sensor: nothing is fading, whatever is active."""
         area = self._area(self._entity(InputType.TEMPERATURE, active=True))
         assert _area_is_fading(area) is False
+
+
+class TestPriorStatisticsTicks:
+    """Each tick feeds the prior's statistics as the database counts time (#500)."""
+
+    @staticmethod
+    def _motion(available: bool) -> Mock:
+        entity = Mock()
+        entity.type.input_type = InputType.MOTION
+        entity.available = available
+        return entity
+
+    def test_a_reporting_motion_sensor_means_observed(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        area = Mock()
+        area.entities.entities = {"binary_sensor.m": self._motion(True)}
+        t0 = dt_util.utcnow()
+        assert coordinator._motion_reporting(area_name, area, t0) is True
+
+        # Unavailable: bridged for up to ten minutes, as the database does.
+        area.entities.entities = {"binary_sensor.m": self._motion(False)}
+        assert coordinator._motion_reporting(area_name, area, t0) is True
+        later = t0 + timedelta(seconds=600)
+        assert coordinator._motion_reporting(area_name, area, later) is True
+        gone = t0 + timedelta(seconds=601)
+        assert coordinator._motion_reporting(area_name, area, gone) is False
+
+    @pytest.mark.parametrize(
+        ("truth", "reporting", "away", "expected"),
+        [
+            (True, False, False, (True, True)),
+            (False, True, False, (False, True)),
+            (False, False, False, (False, False)),
+            (True, True, True, (False, False)),
+        ],
+        ids=["occupied", "watched-empty", "unwatched", "away"],
+    )
+    def test_tick_counts_occupied_and_observed(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        truth: bool,
+        reporting: bool,
+        away: bool,
+        expected: tuple[bool, bool],
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        now = dt_util.utcnow()
+        with (
+            patch.object(coordinator, "_label_ground_truth", return_value=truth),
+            patch.object(
+                coordinator, "_motion_reporting", return_value=reporting
+            ) as motion_reporting,
+            patch.object(coordinator, "household_away", return_value=away),
+            patch.object(coordinator.prior_statistics, "observe") as observe,
+        ):
+            coordinator._record_shadow_tick(
+                area_name, area, now, probability=0.5, is_occupied=truth
+            )
+        observe.assert_called_once()
+        kwargs = observe.call_args.kwargs
+        assert (kwargs["occupied"], kwargs["observed"]) == expected
+        assert kwargs["max_gap_seconds"] == 600
+        assert observe.call_args.args[1] == area.statistics_key
+        # Asked every tick, so the last report stays fresh while occupied.
+        motion_reporting.assert_called_once()

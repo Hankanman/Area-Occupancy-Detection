@@ -29,6 +29,7 @@ from custom_components.area_occupancy.data.analysis import (
     start_prior_analysis,
 )
 from custom_components.area_occupancy.data.health import HealthIssueType
+from custom_components.area_occupancy.data.occupancy_statistics import PriorsFromHours
 from custom_components.area_occupancy.db.utils import (
     apply_motion_timeout,
     find_overlapping_motion_intervals,
@@ -1119,6 +1120,207 @@ class TestOrchestrationFunctions:
 
         assert area.prior._cached_time_priors is not None
         assert area.prior._cached_time_priors[slot] == pytest.approx(0.42)
+
+    async def test_statistics_take_over_once_ready(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """The prior from statistics replaces the database's; both are kept."""
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        coordinator.db.save_area_data(area_name)
+        result = PriorsFromHours(
+            global_prior=0.2,
+            time_priors={(2, 9): 0.6},
+            data_points={(2, 9): 4},
+            observed_seconds=90000.0,
+            occupied_seconds=18000.0,
+        )
+
+        with (
+            patch(
+                "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
+            ) as mock_analyzer_class,
+            patch.object(
+                coordinator.prior_statistics,
+                "async_priors",
+                AsyncMock(return_value=result),
+            ),
+        ):
+            mock_analyzer_class.return_value.calculate_and_update_prior = Mock(
+                side_effect=lambda _days: area.prior.set_global_prior(0.3)
+            )
+            await start_prior_analysis(coordinator, area_name, area.prior)
+
+        assert area.prior.global_prior == pytest.approx(0.2)
+        assert area.prior.database_global_prior == pytest.approx(0.3)
+        assert area.prior.source == "statistics"
+        assert area.prior._cached_time_priors is not None
+        assert area.prior._cached_time_priors[(2, 9)] == pytest.approx(0.6)
+        assert area.prior._cached_time_prior_points is not None
+        assert area.prior._cached_time_prior_points[(2, 9)] == 4
+        # An unlearned slot falls back to the statistics' global prior.
+        assert area.prior._cached_time_priors[(0, 0)] == pytest.approx(0.2)
+        assert area.prior._cached_time_prior_points[(0, 0)] == 0
+
+    @pytest.mark.parametrize(
+        "statistics",
+        [
+            None,
+            PriorsFromHours(
+                global_prior=None,
+                time_priors={},
+                data_points={},
+                observed_seconds=3600.0,
+                occupied_seconds=0.0,
+            ),
+        ],
+        ids=["not-ready", "warming-up"],
+    )
+    async def test_database_prior_kept_without_statistics(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        statistics: PriorsFromHours | None,
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        coordinator.db.save_area_data(area_name)
+
+        with (
+            patch(
+                "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
+            ) as mock_analyzer_class,
+            patch.object(
+                coordinator.prior_statistics,
+                "async_priors",
+                AsyncMock(return_value=statistics),
+            ),
+        ):
+            mock_analyzer_class.return_value.calculate_and_update_prior = Mock(
+                side_effect=lambda _days: area.prior.set_global_prior(0.3)
+            )
+            await start_prior_analysis(coordinator, area_name, area.prior)
+
+        assert area.prior.global_prior == pytest.approx(0.3)
+        assert area.prior.source == "database"
+
+    async def test_deferred_database_run_keeps_the_database_values(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A database run that defers must not adopt the statistics' prior.
+
+        Hour 1: database 0.3, statistics 0.2 in use. Hour 2: the database
+        defers (sensor-change warm-up) and statistics fail: the database's
+        0.3 and its slots come back, labelled "database".
+        """
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        coordinator.db.save_area_data(area_name)
+        statistics = PriorsFromHours(
+            global_prior=0.2,
+            time_priors={(2, 9): 0.6},
+            data_points={(2, 9): 4},
+            observed_seconds=90000.0,
+            occupied_seconds=18000.0,
+        )
+        analyzer = "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
+        with (
+            patch(analyzer) as mock_analyzer_class,
+            patch.object(
+                coordinator.prior_statistics,
+                "async_priors",
+                AsyncMock(return_value=statistics),
+            ),
+        ):
+            mock_analyzer_class.return_value.calculate_and_update_prior = Mock(
+                side_effect=lambda _days: area.prior.set_global_prior(0.3)
+            )
+            await start_prior_analysis(coordinator, area_name, area.prior)
+        assert area.prior.global_prior == pytest.approx(0.2)
+        database_slots = area.prior.database_time_priors
+        assert database_slots is not None
+        assert database_slots[(2, 9)] != pytest.approx(0.6)
+
+        with (
+            patch(analyzer) as mock_analyzer_class,
+            patch.object(
+                coordinator.prior_statistics,
+                "async_priors",
+                AsyncMock(side_effect=HomeAssistantError("recorder gone")),
+            ),
+        ):
+            mock_analyzer_class.return_value.calculate_and_update_prior = Mock()
+            await start_prior_analysis(coordinator, area_name, area.prior)
+
+        assert area.prior.database_global_prior == pytest.approx(0.3)
+        assert area.prior.global_prior == pytest.approx(0.3)
+        assert area.prior.source == "database"
+        assert area.prior._cached_time_priors is not None
+        assert area.prior._cached_time_priors[(2, 9)] == pytest.approx(
+            database_slots[(2, 9)]
+        )
+
+    async def test_part_hour_zones_keep_the_database_slots(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Where the clock is a part-hour from UTC only the global prior switches."""
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        coordinator.db.save_area_data(area_name)
+        statistics = PriorsFromHours(
+            global_prior=0.2,
+            time_priors={(2, 9): 0.6},
+            data_points={(2, 9): 4},
+            observed_seconds=90000.0,
+            occupied_seconds=18000.0,
+        )
+        previous = dt_util.get_default_time_zone()
+        dt_util.set_default_time_zone(ZoneInfo("Asia/Kolkata"))
+        try:
+            with (
+                patch(
+                    "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
+                ) as mock_analyzer_class,
+                patch.object(
+                    coordinator.prior_statistics,
+                    "async_priors",
+                    AsyncMock(return_value=statistics),
+                ),
+            ):
+                mock_analyzer_class.return_value.calculate_and_update_prior = Mock(
+                    side_effect=lambda _days: area.prior.set_global_prior(0.3)
+                )
+                await start_prior_analysis(coordinator, area_name, area.prior)
+        finally:
+            dt_util.set_default_time_zone(previous)
+
+        assert area.prior.global_prior == pytest.approx(0.2)
+        assert area.prior.source == "statistics"
+        assert area.prior._cached_time_priors is area.prior.database_time_priors
+
+    async def test_a_statistics_failure_keeps_the_database_prior(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        coordinator.db.save_area_data(area_name)
+
+        with (
+            patch(
+                "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
+            ) as mock_analyzer_class,
+            patch.object(
+                coordinator.prior_statistics,
+                "async_priors",
+                AsyncMock(side_effect=HomeAssistantError("recorder gone")),
+            ),
+        ):
+            mock_analyzer_class.return_value.calculate_and_update_prior = Mock(
+                side_effect=lambda _days: area.prior.set_global_prior(0.3)
+            )
+            await start_prior_analysis(coordinator, area_name, area.prior)
+
+        assert area.prior.global_prior == pytest.approx(0.3)
+        assert area.prior.source == "database"
 
     async def test_start_prior_analysis_reloads_time_priors_on_error(
         self, coordinator: AreaOccupancyCoordinator

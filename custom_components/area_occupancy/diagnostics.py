@@ -193,6 +193,33 @@ def _health_snapshot(area: Area) -> dict[str, Any]:
     }
 
 
+def _prior_statistics(
+    coordinator: AreaOccupancyCoordinator, area_name: str, area: Area
+) -> dict[str, Any]:
+    """Where the prior comes from, and the database's value beside it (#500)."""
+    prior = area.prior
+    series = coordinator.prior_statistics.series(area_name)
+    occupied, observed = series.accumulator.current if series else (0.0, 0.0)
+    return {
+        "source": prior.source,
+        "global_prior": round(prior.global_prior, 4)
+        if prior.global_prior is not None
+        else None,
+        "database_global_prior": round(prior.database_global_prior, 4)
+        if prior.database_global_prior is not None
+        else None,
+        "statistics_key": area.statistics_key,
+        "seeded": series.seeded if series else False,
+        "ready": series.ready if series else False,
+        "last_hour_written": series.last_written.isoformat()
+        if series and series.last_written
+        else None,
+        "pending_hours": len(series.pending) if series else 0,
+        "current_hour_occupied_seconds": round(occupied, 1),
+        "current_hour_observed_seconds": round(observed, 1),
+    }
+
+
 def _accuracy_days(
     coordinator: AreaOccupancyCoordinator, area_name: str
 ) -> dict[str, Any]:
@@ -322,12 +349,15 @@ def _area_snapshot(
         if accuracy is not None:
             current["accuracy"] = metrics_to_diagnostics(accuracy)
             current["accuracy"].update(_accuracy_days(coordinator, area_name))
+        current["prior_statistics"] = _prior_statistics(coordinator, area_name, area)
         estimator = coordinator.online_prior_for(area_name)
         if estimator is not None:
             now = dt_util.utcnow()
             online_value = estimator.prior(now)
             if online_value is not None:
-                db_prior = area.prior.global_prior
+                db_prior = area.prior.database_global_prior
+                if db_prior is None:
+                    db_prior = area.prior.global_prior
                 current["online_prior"] = {
                     "shadow_mode": True,
                     "value": round(online_value, 4),

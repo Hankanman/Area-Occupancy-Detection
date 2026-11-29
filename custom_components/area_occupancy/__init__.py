@@ -64,6 +64,12 @@ from .const import (
 )
 from .coordinator import AreaOccupancyCoordinator
 from .data.health import SensorHealthRepairs, delete_pipeline_repairs
+from .data.prior_statistics import (
+    STORE_KEY_PREFIX as PRIOR_STATISTICS_STORE_KEY_PREFIX,
+    STORE_VERSION as PRIOR_STATISTICS_STORE_VERSION,
+    recorder_ready,
+)
+from .data.statistics_store import clear as clear_area_statistics
 from .db.operations import delete_area_data as _delete_area_data
 from .db.schema import (
     AreaRelationships,
@@ -435,6 +441,31 @@ def _delete_entry_pipeline_repairs(hass: HomeAssistant, entry: ConfigEntry) -> N
             delete_pipeline_repairs(hass, str(data[CONF_AREA_ID]))
 
 
+async def _async_remove_prior_statistics(
+    hass: HomeAssistant, entry: ConfigEntry, area_configs: list[dict[str, Any]]
+) -> None:
+    """Remove the prior statistics (#500) of a removed entry.
+
+    The hour-in-progress Store, and each area's long-term statistics in
+    the recorder. Never raises, like the rest of the entry removal.
+    """
+    try:
+        await Store(
+            hass,
+            PRIOR_STATISTICS_STORE_VERSION,
+            f"{PRIOR_STATISTICS_STORE_KEY_PREFIX}.{entry.entry_id}",
+        ).async_remove()
+        if recorder_ready(hass):
+            for area_data in area_configs:
+                if area_id := area_data.get(CONF_AREA_ID):
+                    clear_area_statistics(hass, area_id)
+    except Exception:
+        _LOGGER.exception(
+            "Failed to remove prior statistics during entry removal %s",
+            entry.entry_id,
+        )
+
+
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Handle removal of a config entry and clean up learned history.
 
@@ -631,6 +662,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 "Failed to remove away-mode shadow storage during entry removal %s",
                 entry.entry_id,
             )
+
+        await _async_remove_prior_statistics(hass, entry, area_configs)
 
         # Same for the learned-fusion Store (#501).
         try:
