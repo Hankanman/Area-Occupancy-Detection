@@ -818,7 +818,7 @@ class TestAreaOccupancyCoordinator:
         assert coordinator._save_timer is None
 
     async def test_stop_event_saves_the_database_and_every_store(
-        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
+        self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         """HA's stop event keeps what was learned (#500).
 
@@ -826,7 +826,7 @@ class TestAreaOccupancyCoordinator:
         only the hourly saves survived a restart, and the shadow
         likelihoods (saved nowhere else) were never kept at all.
         """
-        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+        hass = coordinator.hass
         save_names = [
             "async_save_online_priors",
             "async_save_transition_shadow",
@@ -858,9 +858,8 @@ class TestAreaOccupancyCoordinator:
             assert mock.await_count == 1, name
 
     async def test_one_failed_store_save_does_not_stop_the_rest(
-        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
+        self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
         with (
             patch.object(
                 coordinator,
@@ -875,9 +874,8 @@ class TestAreaOccupancyCoordinator:
         likelihoods.assert_awaited_once()
 
     async def test_a_locked_database_still_saves_the_stores_on_stop(
-        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
+        self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
         with (
             patch.object(
                 coordinator.hass,
@@ -890,10 +888,9 @@ class TestAreaOccupancyCoordinator:
         stores.assert_awaited_once()
 
     async def test_periodic_save_skips_the_stores_once_stopping(
-        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
+        self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         """Shutdown starting during the database save: no late Store writes."""
-        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
 
         async def stop_during_save(*_args: object) -> None:
             coordinator._stop_requested = True
@@ -910,10 +907,9 @@ class TestAreaOccupancyCoordinator:
         stores.assert_not_awaited()
 
     async def test_periodic_save_also_saves_the_stores(
-        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
+        self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         """A power cut skips the stop event; the 10-minute save bounds the loss."""
-        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
         with (
             patch.object(coordinator.hass, "async_add_executor_job", new=AsyncMock()),
             patch.object(coordinator, "async_save_stores", new=AsyncMock()) as stores,
