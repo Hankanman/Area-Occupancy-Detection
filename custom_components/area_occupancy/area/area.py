@@ -25,6 +25,7 @@ from ..data.activity import ActivityId, DetectedActivity, detect_activity
 from ..data.adjacency import apply_logit_boost
 from ..data.analysis import start_prior_analysis
 from ..data.door_hold import DoorHold
+from ..data.entity_type import InputType
 from ..data.health import HealthMonitor
 from ..utils import (
     activity_boost_fade,
@@ -147,7 +148,9 @@ class Area:
 
         # Activity detection cache
         self._activity_cache: DetectedActivity | None = None
-        self._activity_cache_key: tuple[frozenset[str], float] | None = None
+        self._activity_cache_key: (
+            tuple[frozenset[str], float, frozenset[tuple[str, str | None, bool]]] | None
+        ) = None
 
     @property
     def factory(self) -> EntityFactory:
@@ -434,15 +437,22 @@ class Area:
         """Detect the current activity in this area.
 
         Results are cached and recomputed only when the set of active
-        entity IDs or the base probability changes.
+        entity IDs, the base probability or what an active media player
+        says it is playing (which decides TV or music) changes.
 
         Returns:
             DetectedActivity with activity_id, confidence, and matching indicators.
         """
-        active_ids = frozenset(e.entity_id for e in self.entities.active_entities)
+        active = self.entities.active_entities
+        active_ids = frozenset(e.entity_id for e in active)
+        media = frozenset(
+            (e.entity_id, e.media_content_kind, e.media_is_tv_source)
+            for e in active
+            if e.type.input_type == InputType.MEDIA
+        )
         base = self._base_probability()
         prob = round(base, 4)
-        cache_key = (active_ids, prob)
+        cache_key = (active_ids, prob, media)
 
         if self._activity_cache_key == cache_key and self._activity_cache is not None:
             return self._activity_cache
