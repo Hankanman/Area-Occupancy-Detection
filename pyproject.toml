@@ -28,7 +28,8 @@ dependencies = [
   # homeassistant pin: copy them from that release's
   # homeassistant/package_constraints.txt and component manifests (a
   # mismatched home-assistant-intents, for example, stops the frontend
-  # booting). The homeassistant pin matches hacs.json's minimum.
+  # booting). The homeassistant pin is the latest patch of hacs.json's
+  # minimum release (2026.11.3 for a 2026.11.0 minimum).
   # The frontend, radio_frequency, infrared and google_translate pins are
   # there because scripts/harness boots with --skip-pip: without them in the
   # venv the frontend fails, Home Assistant drops into recovery mode, and
