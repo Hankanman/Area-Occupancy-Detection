@@ -364,6 +364,7 @@ async def async_purge_area_data(
     coordinator.sensor_statistics.remove(
         area_name, area.statistics_key, list(area.entities.entities)
     )
+    coordinator.transition_shadow.forget_area(area_name)
 
     # Re-persist the area shell so subsequent operations still find it.
     # A failure here does not invalidate the purge itself (the user-visible

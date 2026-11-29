@@ -34,6 +34,7 @@ from .data.occupancy_statistics import (
     seconds_per_hour,
 )
 from .db.correlation import convert_hourly_aggregates_to_samples
+from .db.transitions import load_adjacency_snapshot
 from .db.utils import (
     get_occupied_intervals_for_analysis,
     is_timestamp_in_prepared_intervals,
@@ -227,6 +228,28 @@ def read_sensor_history(
                 )
             numeric_history[entity_id] = samples
     return SensorHistory(occupied, binary_history, numeric_history)
+
+
+# --- Transitions ---
+
+
+async def async_transition_seed(
+    coordinator: AreaOccupancyCoordinator,
+) -> dict[str, dict[int, dict[str, float]]] | None:
+    """The database's transition counts, keyed like the live learner's.
+
+    Read right after the database's own transition step has decayed and
+    updated them, so they are current to now. ``None`` on a database error.
+    """
+    snapshot = await coordinator.hass.async_add_executor_job(
+        load_adjacency_snapshot, coordinator.db, coordinator.entry_id
+    )
+    if snapshot is None:
+        return None
+    return {
+        f"{from_area}|{mid_area}": {h: dict(t) for h, t in by_hour.items()}
+        for (from_area, mid_area), by_hour in snapshot.counts.items()
+    }
 
 
 async def async_sensor_seed(

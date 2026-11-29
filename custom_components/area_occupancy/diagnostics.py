@@ -596,8 +596,9 @@ async def async_get_config_entry_diagnostics(
         "database": database_section,
         # Area transitions learned live, beside the database's (#603).
         "transition_shadow": {
-            "shadow_mode": True,
-            "engaged": False,
+            # Seeded: these counts drive the adjacency boost (#500).
+            "shadow_mode": not transitions.state.seeded,
+            "engaged": transitions.state.seeded,
             "max_diff": comparison["max_diff"],
             "diff_tolerance": TRANSITION_DIFF_TOLERANCE,
             "days_within_tolerance": transitions.days_within_tolerance(
