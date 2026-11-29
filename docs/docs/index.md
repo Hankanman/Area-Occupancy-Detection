@@ -62,7 +62,6 @@ The integration supports multiple sensor types with different default weights:
 - **Motion Sensors** (1.00): Highest reliability, ground truth for occupancy detection
 - **Sleep** (0.90): Very high reliability for overnight occupancy
 - **Media Devices** (0.85): High reliability indicator of active use
-- **Wasp in Box** (0.80): High reliability virtual sensor for single-entry rooms
 - **Cover Sensors** (0.50): Moderate reliability for blinds, shades, shutters, garage doors
 - **Appliances** (0.40): Moderate reliability
 - **Door Sensors** (0.30): Lower reliability, but useful for entry/exit
@@ -88,7 +87,7 @@ The integration supports multiple sensor types with different default weights:
 ### Bathroom
 
 - **Sensors**: Motion sensors, door sensors, humidity; ideally water flow, shower power or mmWave
-- **Closed-door hold**: Maintain occupancy when the door is closed
+- **Wasp in Box**: keep a room with one way in occupied while its door stays closed
 - See [Bathrooms and Showers](features/bathrooms.md) for keeping a shower occupied
 - **Automation**: Turn on lights when occupied, turn off when unoccupied
 

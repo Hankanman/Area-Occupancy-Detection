@@ -12,7 +12,6 @@ from sqlalchemy.orm import sessionmaker
 
 from custom_components.area_occupancy import (
     _async_entry_updated,
-    _async_sync_wasp_deprecation_issue,
     _purge_entry_database_data,
     async_remove_entry,
     async_setup_entry,
@@ -109,6 +108,15 @@ class TestAsyncSetupEntry:
     ) -> None:
         """Test successful setup flow with real database initialization."""
         self._ensure_domain_not_in_hass_data(hass)
+        # A repair left by 2026.11.1's Wasp in Box deprecation (#705).
+        ir.async_create_issue(
+            hass,
+            DOMAIN_CONST,
+            WASP_IN_BOX_DEPRECATION_ISSUE,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=WASP_IN_BOX_DEPRECATION_ISSUE,
+        )
 
         # Use real coordinator to test actual database initialization
         coordinator = AreaOccupancyCoordinator(hass, mock_config_entry)
@@ -141,6 +149,13 @@ class TestAsyncSetupEntry:
 
         assert result is True
         mock_coord.assert_called_once_with(hass, mock_config_entry)
+        # Wasp in Box became an upgrade, so the old repair is cleared.
+        assert (
+            ir.async_get(hass).async_get_issue(
+                DOMAIN_CONST, WASP_IN_BOX_DEPRECATION_ISSUE
+            )
+            is None
+        )
 
         # Verify database initialization was called
         mock_init_db.assert_awaited_once()
@@ -1012,42 +1027,3 @@ class TestAsyncRemoveEntry:
                 session.close()
         finally:
             engine.dispose()
-
-
-class TestWaspDeprecationIssue:
-    """The Wasp in Box deprecation repair tracks which areas still use it."""
-
-    @staticmethod
-    def _coordinator(enabled: dict[str, bool]) -> Mock:
-        coordinator = Mock()
-        coordinator.areas = {}
-        for name, on in enabled.items():
-            area = Mock()
-            area.config.wasp_in_box.enabled = on
-            coordinator.areas[name] = area
-        return coordinator
-
-    async def test_issue_lists_areas_with_wasp_enabled(
-        self, hass: HomeAssistant
-    ) -> None:
-        _async_sync_wasp_deprecation_issue(
-            hass, self._coordinator({"Kitchen": False, "Bathroom": True, "Attic": True})
-        )
-
-        issue = ir.async_get(hass).async_get_issue(
-            DOMAIN_CONST, WASP_IN_BOX_DEPRECATION_ISSUE
-        )
-        assert issue is not None
-        assert issue.severity == ir.IssueSeverity.WARNING
-        assert issue.translation_placeholders == {"areas": "Attic, Bathroom"}
-
-    async def test_issue_clears_when_no_area_uses_it(self, hass: HomeAssistant) -> None:
-        _async_sync_wasp_deprecation_issue(hass, self._coordinator({"Bathroom": True}))
-        _async_sync_wasp_deprecation_issue(hass, self._coordinator({"Bathroom": False}))
-
-        assert (
-            ir.async_get(hass).async_get_issue(
-                DOMAIN_CONST, WASP_IN_BOX_DEPRECATION_ISSUE
-            )
-            is None
-        )

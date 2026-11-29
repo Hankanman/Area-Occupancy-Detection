@@ -1080,7 +1080,6 @@ class EntityFactory:
             )
 
         # Create decay object
-        # Wasp-in-Box sensors should not have decay (immediate vacancy)
         # Sleep sensors use a very long half-life (persistent presence)
         half_life = self.config.decay.half_life
         # If half_life is 0, resolve from purpose
@@ -1088,16 +1087,13 @@ class EntityFactory:
             half_life = get_default_decay_half_life(self.config.purpose)
 
         area = self.coordinator.areas.get(self.area_name)
-        is_wasp = area and area.wasp_entity_id == entity_id
         is_sleep = area and area.sleep_entity_id == entity_id
-        if is_wasp:
-            half_life = 0.1  # Effectively zero decay (clears in <0.5s)
-        elif is_sleep:
+        if is_sleep:
             half_life = SLEEP_PRESENCE_HALF_LIFE
 
         # Get sleep settings from integration config
-        # For WASP/SLEEP entities, bypass sleeping semantics
-        if is_wasp or is_sleep:
+        # For SLEEP entities, bypass sleeping semantics
+        if is_sleep:
             purpose_for_decay = None
             sleep_start = None
             sleep_end = None
@@ -1190,7 +1186,6 @@ class EntityFactory:
             active_range=active_range,
         )
 
-        # Wasp-in-Box sensors should not have decay (immediate vacancy)
         # Sleep sensors use a very long half-life (persistent presence)
         half_life = self.config.decay.half_life
         # If half_life is 0, resolve from purpose
@@ -1198,16 +1193,13 @@ class EntityFactory:
             half_life = get_default_decay_half_life(self.config.purpose)
 
         area = self.coordinator.areas.get(self.area_name)
-        is_wasp = area and area.wasp_entity_id == entity_id
         is_sleep = area and area.sleep_entity_id == entity_id
-        if is_wasp:
-            half_life = 0.1  # Effectively zero decay (clears in <0.5s)
-        elif is_sleep:
+        if is_sleep:
             half_life = SLEEP_PRESENCE_HALF_LIFE
 
         # Get sleep settings from integration config
-        # For WASP/SLEEP entities, bypass sleeping semantics
-        if is_wasp or is_sleep:
+        # For SLEEP entities, bypass sleeping semantics
+        if is_sleep:
             purpose_for_decay = None
             sleep_start = None
             sleep_end = None
@@ -1301,15 +1293,11 @@ class EntityFactory:
 
         # Process each sensor type using the mapping
         for sensor_type, input_type in get_sensor_type_mapping().items():
-            # Skip sleep — handled separately below (virtual sensor like wasp)
+            # Skip sleep — handled separately below (a virtual sensor)
             if sensor_type == "sleep":
                 continue
 
             sensor_list = getattr(self.config.sensors, sensor_type, [])
-
-            # Special handling for motion sensors (includes wasp)
-            if sensor_type == "motion":
-                sensor_list = self.config.sensors.get_motion_sensors(self.coordinator)
 
             for entity_id in sensor_list:
                 specs[entity_id] = input_type.value

@@ -1244,14 +1244,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             motion_on=any(
                 entity.evidence is True
                 and entity.type.input_type == InputType.MOTION
-                and entity.entity_id != area.wasp_entity_id
                 and getattr(entity, "is_stuck", False) is not True
                 for entity in area.entities.entities.values()
             ),
             presence_on=any(
                 entity.evidence is True
                 and getattr(entity, "is_stuck", False) is not True
-                and entity.entity_id != area.wasp_entity_id
                 and (
                     entity.type.input_type in DOOR_HOLD_CONFIRMING_TYPES
                     or (
@@ -2279,7 +2277,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     # check. The virtual sensors are never checked.
                     if (
                         health_enabled
-                        and entity_id not in (area.wasp_entity_id, area.sleep_entity_id)
+                        and entity_id != area.sleep_entity_id
                         and area.health_monitor.entity_changed(entity)
                     ):
                         changed = True

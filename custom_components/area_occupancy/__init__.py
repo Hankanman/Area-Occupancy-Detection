@@ -61,7 +61,6 @@ from .const import (
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
     TRANSITION_SHADOW_STORE_VERSION,
     WASP_IN_BOX_DEPRECATION_ISSUE,
-    WASP_IN_BOX_DOCS_URL,
 )
 from .coordinator import AreaOccupancyCoordinator
 from .data.health import SensorHealthRepairs, delete_pipeline_repairs
@@ -252,7 +251,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
         hass.config_entries.async_schedule_reload(entry.entry_id)
 
-    _async_sync_wasp_deprecation_issue(hass, coordinator)
+    # 2026.11.1 announced Wasp in Box's removal; it became an upgrade
+    # instead (#705), so clear any repair left from then.
+    ir.async_delete_issue(hass, DOMAIN, WASP_IN_BOX_DEPRECATION_ISSUE)
 
     # Log setup completion
     area_count = len(coordinator.get_area_names())
@@ -779,37 +780,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return unload_ok
 
 
-def _async_sync_wasp_deprecation_issue(hass: HomeAssistant, coordinator: Any) -> None:
-    """Raise, update or clear the Wasp in Box deprecation repair issue.
-
-    One issue lists every area that still has Wasp in Box enabled, so users
-    can repoint automations that use its sensor before the built-in
-    replacement takes over. It clears itself once no area uses it.
-
-    Args:
-        hass: Home Assistant instance.
-        coordinator: The running coordinator.
-    """
-    areas = sorted(
-        name
-        for name, area in coordinator.areas.items()
-        if area.config.wasp_in_box.enabled
-    )
-    if not areas:
-        ir.async_delete_issue(hass, DOMAIN, WASP_IN_BOX_DEPRECATION_ISSUE)
-        return
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        WASP_IN_BOX_DEPRECATION_ISSUE,
-        is_fixable=False,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key=WASP_IN_BOX_DEPRECATION_ISSUE,
-        translation_placeholders={"areas": ", ".join(areas)},
-        learn_more_url=WASP_IN_BOX_DOCS_URL,
-    )
-
-
 def _configured_and_loaded_area_ids(
     entry: ConfigEntry, coordinator: Any
 ) -> tuple[set[str], set[str]]:
@@ -901,4 +871,3 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
             )
         )
         await coordinator.async_request_refresh()
-        _async_sync_wasp_deprecation_issue(hass, coordinator)

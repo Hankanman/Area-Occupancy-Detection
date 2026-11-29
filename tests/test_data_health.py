@@ -2410,7 +2410,7 @@ class TestRepairsClearOnRecovery:
         coordinator = coordinator_with_sensors
         area = coordinator.get_area()
         if virtual:
-            area.wasp_entity_id = self.MOTION
+            area.sleep_entity_id = self.MOTION
         coordinator.config_entry.options = {CONF_HEALTH_ENABLED: health_enabled}
         await self._listen(coordinator)
 

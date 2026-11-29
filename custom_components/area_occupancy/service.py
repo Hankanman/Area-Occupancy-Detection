@@ -564,6 +564,11 @@ async def _set_area_option(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
         for option in SETTABLE_AREA_OPTIONS
         if option in call.data
     }
+    # Wasp in Box 2.0 (#705): wasp_enabled is the closed-door hold's switch
+    # under its old name, kept so automations using it keep working.
+    if CONF_WASP_ENABLED in requested:
+        wasp = requested.pop(CONF_WASP_ENABLED)
+        requested.setdefault(CONF_CLOSED_DOOR_HOLD, wasp)
 
     subentry_id = area.config.subentry_id
     subentry = (

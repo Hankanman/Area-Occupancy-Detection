@@ -54,14 +54,11 @@ from custom_components.area_occupancy.const import (
     CONF_VERSION_MINOR,
     CONF_WASP_ENABLED,
     CONF_WASP_MAX_DURATION,
-    CONF_WASP_MOTION_TIMEOUT,
-    CONF_WASP_WEIGHT,
     CONF_WEIGHT_APPLIANCE,
     CONF_WEIGHT_DOOR,
     CONF_WEIGHT_ENVIRONMENTAL,
     CONF_WEIGHT_MEDIA,
     CONF_WEIGHT_MOTION,
-    CONF_WEIGHT_WASP,
     CONF_WEIGHT_WINDOW,
     CONF_WINDOW_ACTIVE_STATE,
     CONF_WINDOW_SENSORS,
@@ -73,8 +70,6 @@ from custom_components.area_occupancy.const import (
     DEFAULT_PURPOSE,
     DEFAULT_THRESHOLD,
     DEFAULT_WASP_MAX_DURATION,
-    DEFAULT_WASP_MOTION_TIMEOUT,
-    DEFAULT_WASP_WEIGHT,
     DEFAULT_WEIGHT_APPLIANCE,
     DEFAULT_WEIGHT_DOOR,
     DEFAULT_WEIGHT_ENVIRONMENTAL,
@@ -249,10 +244,7 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_WEIGHT_DOOR: DEFAULT_WEIGHT_DOOR,
             CONF_WEIGHT_WINDOW: DEFAULT_WEIGHT_WINDOW,
             CONF_WEIGHT_ENVIRONMENTAL: DEFAULT_WEIGHT_ENVIRONMENTAL,
-            CONF_WEIGHT_WASP: DEFAULT_WASP_WEIGHT,
             CONF_WASP_ENABLED: False,
-            CONF_WASP_MOTION_TIMEOUT: DEFAULT_WASP_MOTION_TIMEOUT,
-            CONF_WASP_WEIGHT: DEFAULT_WASP_WEIGHT,
             CONF_WASP_MAX_DURATION: DEFAULT_WASP_MAX_DURATION,
             CONF_DOOR_ACTIVE_STATE: DEFAULT_DOOR_ACTIVE_STATE,
             CONF_WINDOW_ACTIVE_STATE: DEFAULT_WINDOW_ACTIVE_STATE,
@@ -1271,16 +1263,13 @@ def mock_config() -> Mock:
         door=0.5,
         window=0.4,
         environmental=0.3,
-        wasp=0.8,
     )
 
     # Create decay configuration
     config.decay = DecayConfig(half_life=300, enabled=True)
 
     # Create wasp configuration
-    config.wasp_in_box = WaspInBox(
-        enabled=False, motion_timeout=60, weight=0.8, max_duration=600
-    )
+    config.wasp_in_box = WaspInBox(enabled=False, max_duration=600)
 
     # Add properties that might be accessed
     config.start_time = dt_util.utcnow() - timedelta(days=HA_RECORDER_DAYS)
