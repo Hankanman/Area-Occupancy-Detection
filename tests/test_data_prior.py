@@ -630,13 +630,6 @@ def test_time_prior_cache_invalidation(coordinator: AreaOccupancyCoordinator):
     prior.clear_cache()
     assert prior._cached_time_priors is None
 
-    # The public invalidator drops both the values and the sample counts.
-    prior._cached_time_priors = {slot_key: 0.4}
-    prior._cached_time_prior_points = {slot_key: 3}
-    prior.invalidate_time_prior_cache()
-    assert prior._cached_time_priors is None
-    assert prior._cached_time_prior_points is None
-
 
 def test_clear_cache(coordinator: AreaOccupancyCoordinator):
     """Test clear_cache method clears all cached data."""

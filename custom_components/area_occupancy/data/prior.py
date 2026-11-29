@@ -385,14 +385,6 @@ class Prior:
         self._last_updated = None
         self.last_calculation_at = None
 
-    def invalidate_time_prior_cache(self) -> None:
-        """Drop the cached weekly priors so the next read reloads from the DB.
-
-        Public because the analysis pipeline must invalidate *after* it writes
-        new priors, not only when the global prior changes.
-        """
-        self._invalidate_time_prior_cache()
-
     def _invalidate_time_prior_cache(self) -> None:
         """Invalidate the time_prior cache."""
         self._cached_time_priors = None
