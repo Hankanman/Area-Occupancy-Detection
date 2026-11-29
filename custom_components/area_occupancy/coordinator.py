@@ -33,6 +33,8 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
+from . import database_seed
+
 # Local imports
 from .area import AllAreas, Area, AreaDeviceHandle, FloorAreas
 from .config_helpers import iter_area_subentries
@@ -92,8 +94,9 @@ from .data.ground_truth import LabelerState, LiveLabeler
 from .data.health import SensorHealthRepairs
 from .data.likelihood_shadow import LikelihoodShadow, LikelihoodShadowState
 from .data.metrics import AccuracyMetrics, AccuracyTally, TickSample
+from .data.occupancy_statistics import HourlyTotals, HourTotals
 from .data.online_prior import OnlinePriorEstimator, OnlinePriorState
-from .data.prior_statistics import PriorStatistics, SeedSpans
+from .data.prior_statistics import PriorStatistics
 from .data.shower_shadow import ShowerShadow, ShowerState
 from .data.trajectory import TrajectoryTracker
 from .data.transition_shadow import TransitionShadow, TransitionShadowState
@@ -1403,18 +1406,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now = dt_util.utcnow()
         for area_name, area in self.areas.items():
 
-            async def load(start: datetime, name: str = area_name) -> SeedSpans:
-                occupied = await self.hass.async_add_executor_job(
-                    self.db.get_occupied_intervals, name, start
-                )
-                observed = await self.hass.async_add_executor_job(
-                    self.db.get_observed_intervals, name, start
-                )
-                return SeedSpans(occupied, observed, list(self.away_spans))
+            async def seed(
+                at: datetime, name: str = area_name
+            ) -> tuple[HourlyTotals, HourTotals]:
+                return await database_seed.async_prior_seed(self, name, at)
 
             try:
                 await self.prior_statistics.async_prepare(
-                    area_name, area.statistics_key, now, load
+                    area_name, area.statistics_key, now, seed
                 )
             except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
                 _LOGGER.warning(

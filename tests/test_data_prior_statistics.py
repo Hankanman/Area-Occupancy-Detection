@@ -10,12 +10,14 @@ from custom_components.area_occupancy.data.analysis import (
     compute_slot_priors,
     observed_coverage,
 )
-from custom_components.area_occupancy.data.occupancy_statistics import utc
-from custom_components.area_occupancy.data.prior_statistics import (
-    PriorStatistics,
-    SeedSpans,
+from custom_components.area_occupancy.data.occupancy_statistics import (
+    HourlyTotals,
+    HourTotals,
+    utc,
 )
+from custom_components.area_occupancy.data.prior_statistics import PriorStatistics
 from custom_components.area_occupancy.data.statistics_store import async_read_hours
+from custom_components.area_occupancy.database_seed import prior_hours
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
 
@@ -70,10 +72,10 @@ async def _seeded(hass: HomeAssistant) -> tuple[PriorStatistics, int]:
     occupied, observed, away = _history()
     calls = 0
 
-    async def load(start: datetime) -> SeedSpans:
+    async def load(now: datetime) -> tuple[HourlyTotals, HourTotals]:
         nonlocal calls
         calls += 1
-        return SeedSpans(occupied, observed, away)
+        return prior_hours(occupied, observed, away, now - timedelta(days=DAYS), now)
 
     stats = PriorStatistics(hass, "entry")
     await stats.async_prepare("Lounge", "lounge", NOW, load)
@@ -135,7 +137,7 @@ async def test_a_restart_reads_the_sums_back_and_never_reseeds(
     restarted = PriorStatistics(hass, "entry")
     await restarted.async_load(["Lounge"])
 
-    async def no_seed(start: datetime) -> SeedSpans:
+    async def no_seed(now: datetime) -> tuple[HourlyTotals, HourTotals]:
         raise AssertionError("seeded twice")
 
     await restarted.async_prepare("Lounge", "lounge", NOW, no_seed)
@@ -151,7 +153,7 @@ async def test_lost_store_is_recovered_from_the_recorder(
     """Statistics in the recorder mean seeded, whatever the Store says."""
     await _seeded(hass)
 
-    async def no_seed(start: datetime) -> SeedSpans:
+    async def no_seed(now: datetime) -> tuple[HourlyTotals, HourTotals]:
         raise AssertionError("seeded twice")
 
     fresh = PriorStatistics(hass, "other-entry")
@@ -182,7 +184,7 @@ async def test_hours_wait_until_ready_then_flush(
     assert series is not None
     assert series.pending
 
-    async def no_seed(start: datetime) -> SeedSpans:
+    async def no_seed(now: datetime) -> tuple[HourlyTotals, HourTotals]:
         raise AssertionError("seeded twice")
 
     await restarted.async_prepare("Lounge", "lounge", later, no_seed)
@@ -209,9 +211,9 @@ async def test_an_area_removed_while_seeding_writes_nothing(
     occupied, observed, away = _history()
     stats = PriorStatistics(hass, "entry")
 
-    async def load(start: datetime) -> SeedSpans:
+    async def load(now: datetime) -> tuple[HourlyTotals, HourTotals]:
         stats.remove("Lounge", "lounge")
-        return SeedSpans(occupied, observed, away)
+        return prior_hours(occupied, observed, away, now - timedelta(days=DAYS), now)
 
     await stats.async_prepare("Lounge", "lounge", NOW, load)
     await async_wait_recording_done(hass)
@@ -222,7 +224,7 @@ async def test_an_area_removed_while_seeding_writes_nothing(
 async def test_nothing_without_the_recorder(hass: HomeAssistant) -> None:
     stats = PriorStatistics(hass, "entry")
 
-    async def no_seed(start: datetime) -> SeedSpans:
+    async def no_seed(now: datetime) -> tuple[HourlyTotals, HourTotals]:
         raise AssertionError("no recorder, no seed")
 
     await stats.async_prepare("Lounge", "lounge", NOW, no_seed)
