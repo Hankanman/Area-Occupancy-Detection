@@ -34,7 +34,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from ..time_utils import ensure_utc_datetime, to_local
 
@@ -141,13 +141,27 @@ class ShowerState:
                 ),
                 peak=None if peak is None else float(peak),
                 episode=ShowerEpisode.from_dict(episode) if episode else None,
-                days={
-                    str(day): {k: float(counters.get(k, 0.0)) for k in _COUNTERS}
-                    for day, counters in (data.get("days") or {}).items()
-                },
+                days=_restore_days(data.get("days")),
             )
         except (AttributeError, KeyError, TypeError, ValueError):
             return cls()
+
+
+def _restore_days(raw: object) -> dict[str, dict[str, float]]:
+    """Restore the per-day counters; raises on a malformed payload."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise TypeError("days must be a mapping")
+    days: dict[str, dict[str, float]] = {}
+    for day, counters in cast("dict[object, object]", raw).items():
+        if not isinstance(counters, dict):
+            raise TypeError("each day's counters must be a mapping")
+        values = cast("dict[str, object]", counters)
+        days[str(day)] = {
+            k: float(cast("float", values.get(k, 0.0))) for k in _COUNTERS
+        }
+    return days
 
 
 class ShowerShadow:
@@ -155,7 +169,7 @@ class ShowerShadow:
 
     def __init__(self, state: ShowerState | None = None) -> None:
         """Initialize from persisted state (or empty)."""
-        self.state = state or ShowerState()
+        self.state: ShowerState = state or ShowerState()
 
     def observe(
         self,
@@ -197,9 +211,11 @@ class ShowerShadow:
             elapsed = max((now - episode.start).total_seconds(), 0.0)
             if falling and episode.humidity_fell is None:
                 episode.humidity_fell = elapsed
-            if present:
+            if present and elapsed < EPISODE_MAX_SECONDS:
                 self._close(episode, "resumed", elapsed)
             elif elapsed >= EPISODE_MAX_SECONDS:
+                # Also a return after the window (no tick closed it first,
+                # e.g. across a restart): a new visit, not the same shower.
                 self._close(episode, "ended", elapsed)
             elif episode.live_cleared is None and not occupied:
                 episode.live_cleared = elapsed

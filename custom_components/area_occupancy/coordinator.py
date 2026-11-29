@@ -1276,7 +1276,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if entity.type.input_type == InputType.HUMIDITY
         ]
         if not sensors or not area.config.decay.enabled:
-            self._shower_shadows.pop(area_name, None)
+            _ = self._shower_shadows.pop(area_name, None)
             return
         self._shower_shadows.setdefault(area_name, ShowerShadow()).observe(
             now,

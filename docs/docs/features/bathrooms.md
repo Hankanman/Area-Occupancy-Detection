@@ -32,7 +32,7 @@ If you only have motion and humidity:
 
 - Put the motion sensor where it sees the shower or bath, not just the doorway or sink.
 - Keep the area's purpose as **Bathroom**. Its 7.5-minute half-life is chosen for bathroom visits, and it lets the room detect Showering and Bathing.
-- In automations, tolerate a brief vacancy: a light that turns off a minute or two after the area clears rarely catches someone mid-shower.
+- In automations, a delay of a minute or two before turning a light off helps only a little: in one home the motion came back about five minutes after the room cleared mid-shower, so a short delay would still have switched the light off. Treat it as a partial mitigation, not a fix; the sensors above are the fix.
 
 ## What AOD is learning
 

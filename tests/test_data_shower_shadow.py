@@ -150,6 +150,19 @@ class TestExtraOccupancy:
         assert summary["ended"] == 1
         assert summary["resumed"] == 0
 
+    def test_late_return_with_no_tick_between_is_ended(self) -> None:
+        """A return past the window with nothing in between (a restart)."""
+        shadow = ShowerShadow()
+        _tick(shadow, 0, present=True)
+        _tick(shadow, 10)
+        _tick(shadow, 600, occupied=False)
+        _tick(shadow, EPISODE_MAX_SECONDS + 300, present=True)
+        summary = shadow.summary()
+        assert summary is not None
+        assert summary["ended"] == 1
+        assert summary["resumed"] == 0
+        assert summary["false_vacancies_live"] == 0
+
 
 class TestGuards:
     def test_no_episode_without_showering_or_humidity(self) -> None:
