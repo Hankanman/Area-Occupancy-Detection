@@ -26,6 +26,8 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
+# Imported first: refuses to load on a Home Assistant older than the minimum.
+from ._ha_version import ensure_supported as ensure_supported
 from .config_helpers import iter_area_subentries
 from .const import (
     ACCURACY_STORE_KEY_PREFIX,

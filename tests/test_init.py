@@ -796,7 +796,7 @@ class TestAsyncRemoveEntry:
     def isolated_db(self, tmp_path: Path, hass: HomeAssistant) -> Path:
         """Route hass's .storage to a temporary directory."""
         storage_dir = tmp_path / ".storage"
-        storage_dir.mkdir()
+        storage_dir.mkdir(exist_ok=True)
         db_path = storage_dir / DB_NAME
         # Redirect hass.config.config_dir so _resolve_db_path finds tmp_path
         object.__setattr__(hass.config, "config_dir", str(tmp_path))

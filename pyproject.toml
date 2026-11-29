@@ -25,26 +25,28 @@ dependencies = [
   # These companions are not used by the integration; they are the
   # requirements Home Assistant's own bundled components declare, pinned so
   # the dev and test environment resolves. They have to move with the
-  # homeassistant pin above: 2026.9.0's conversation component calls
-  # get_intent_info(), which the older home-assistant-intents does not have,
-  # and the frontend fails to boot on the exception that raises.
+  # homeassistant pin: copy them from that release's
+  # homeassistant/package_constraints.txt and component manifests (a
+  # mismatched home-assistant-intents, for example, stops the frontend
+  # booting). The homeassistant pin is the latest patch of hacs.json's
+  # minimum release (2026.11.3 for a 2026.11.0 minimum).
   # The frontend, radio_frequency, infrared and google_translate pins are
   # there because scripts/harness boots with --skip-pip: without them in the
   # venv the frontend fails, Home Assistant drops into recovery mode, and
   # recovery mode loads no custom integrations at all.
-  "homeassistant==2026.9.0",
-  "home-assistant-frontend==20260826.4",
+  "homeassistant==2026.11.3",
+  "home-assistant-frontend==20261028.8",
   "rf-protocols==4.3.0",
-  "infrared-protocols==9.0.0",
+  "infrared-protocols==10.5.0",
   "gTTS==2.5.4",
-  "hassil==3.12.0",
+  "hassil==3.12.1",
   "unicode-rbnf==2.4.0",
-  "home-assistant-intents==2026.8.28",
+  "home-assistant-intents==2026.10.27",
   "gazetteer-matcher==1.1.0",
-  "mutagen==1.47.0",
+  "mutagen==1.48.1",
   "ha-ffmpeg==3.2.2",
-  "pymicro-vad==2.0.1",
-  "pyspeex-noise==2.0.0",
+  "pymicro-vad==1.0.1",
+  "pyspeex-noise==1.0.2",
   "PyTurboJPEG"
 ]
 
@@ -55,7 +57,7 @@ dev = [
   "pre-commit",
 ]
 test = [
-  "pytest-homeassistant-custom-component==0.13.363",
+  "pytest-homeassistant==2026.11.3",
   "pytest-cov",
 ]
 viz = [
@@ -66,6 +68,11 @@ shots = [
   # the harness or the test suite needs a browser.
   "playwright",
 ]
+
+[tool.uv]
+# Home Assistant's own constraints (package_constraints.txt) for packages
+# its dependencies leave open; without them the lock picks a yanked grpcio.
+constraint-dependencies = ["grpcio==1.83.1", "grpcio-status==1.83.1"]
 
 [project.urls]
 "Homepage" = "https://github.com/hankanman/Area-Occupancy-Detection" # Add your repo URL
@@ -90,6 +97,9 @@ log_format = "%(asctime)s.%(msecs)03d %(levelname)-8s %(threadName)s %(name)s:%(
 log_date_format = "%Y-%m-%d %H:%M:%S"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# Let Home Assistant install its httpx alias before respx is imported
+# (pytest-homeassistant's documented setting; its mocks still use respx).
+addopts = "-p no:respx"
 markers = [
   "expected_lingering_timers: mark test as expected to have lingering timers (Home Assistant test plugin)"
 ]
@@ -165,7 +175,7 @@ reportImplicitStringConcatenation = false
 [tool.ruff]
 # Shipped integration code must import on the Python of the oldest supported
 # HA runtime: keep this at the runtime floor, not the dev interpreter version.
-# hacs.json's minimum is HA 2026.9.0, which needs Python 3.14, so py314 (and
+# hacs.json's minimum is HA 2026.11.0, which needs Python 3.14, so py314 (and
 # PEP 758's unparenthesised except, which is a SyntaxError on 3.13) is safe.
 # Lowering hacs.json's minimum below a 3.14-only HA means lowering this too.
 target-version = "py314"

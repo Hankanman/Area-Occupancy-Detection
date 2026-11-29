@@ -3562,9 +3562,7 @@ class TestEntityDeviceId:
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         """Two channels of one device resolve to the same device id."""
-        from pytest_homeassistant_custom_component.common import (  # noqa: PLC0415
-            MockConfigEntry,
-        )
+        from pytest_homeassistant.common import MockConfigEntry  # noqa: PLC0415
 
         from homeassistant.helpers import (  # noqa: PLC0415
             device_registry as dr,

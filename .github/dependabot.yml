@@ -36,7 +36,7 @@ updates:
       # media) or the test harness built for it. Bump them together, by hand,
       # when the minimum supported HA changes.
       - dependency-name: "homeassistant"
-      - dependency-name: "pytest-homeassistant-custom-component"
+      - dependency-name: "pytest-homeassistant"
       - dependency-name: "home-assistant-frontend"
       - dependency-name: "home-assistant-intents"
       - dependency-name: "rf-protocols"

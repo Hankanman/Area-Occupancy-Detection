@@ -14,7 +14,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 import sqlalchemy as sa
 from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -120,12 +120,23 @@ from homeassistant.util import dt as dt_util
 # creation and cleanup automatically.
 
 
+@pytest.fixture
+def hass_config_dir(hass_tmp_config_dir: str) -> str:
+    """Give each test its own writable config directory.
+
+    pytest-homeassistant's ``hass`` uses a shared, uncreated
+    ``tests/testing_config`` by default; the integration writes its
+    database and Stores under ``.storage``, so it needs a real directory.
+    """
+    return hass_tmp_config_dir
+
+
 # Ensure all config entries have state attribute for hass fixture teardown
 @pytest.fixture(autouse=True)
 def ensure_config_entries_have_state(hass: HomeAssistant) -> Generator[None]:
     """Ensure all config entries returned by async_entries() have state attribute.
 
-    The hass fixture from pytest-homeassistant-custom-component checks entry.state
+    The hass fixture from pytest-homeassistant checks entry.state
     during teardown. This fixture ensures all entries have state set to prevent
     AttributeError during teardown.
     """
@@ -206,7 +217,7 @@ def mock_config_entry() -> MockConfigEntry:
     # Set state attribute explicitly in constructor kwargs is not supported by MockConfigEntry
     # We need to set it before it's frozen or use a workaround if it's already frozen
     # MockConfigEntry inherits from ConfigEntry which freezes state.
-    # However, pytest-homeassistant-custom-component's MockConfigEntry might behave differently.
+    # However, pytest-homeassistant's MockConfigEntry might behave differently.
     # Let's try to set it via __init__ if possible, or use the property mock.
 
     entry = MockConfigEntry(

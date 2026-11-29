@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.const import (
     CONF_AREA_ID,
@@ -243,7 +243,7 @@ class TestAsyncResetDatabaseIfNeeded:
         # Set up temporary config directory
         hass.config.config_dir = str(tmp_path)
         storage_dir = tmp_path / ".storage"
-        storage_dir.mkdir()
+        storage_dir.mkdir(exist_ok=True)
         db_path = storage_dir / "area_occupancy.db"
         db_path.write_bytes(b"SQLite format 3")
 
@@ -260,7 +260,7 @@ class TestAsyncResetDatabaseIfNeeded:
         # Set up temporary config directory
         hass.config.config_dir = str(tmp_path)
         storage_dir = tmp_path / ".storage"
-        storage_dir.mkdir()
+        storage_dir.mkdir(exist_ok=True)
         db_path = storage_dir / "area_occupancy.db"
         wal_path = storage_dir / "area_occupancy.db-wal"
         shm_path = storage_dir / "area_occupancy.db-shm"
@@ -288,7 +288,7 @@ class TestAsyncMigrateEntryAdditional:
         """Test migration resets database for old versions."""
         hass.config.config_dir = str(tmp_path)
         storage_dir = tmp_path / ".storage"
-        storage_dir.mkdir()
+        storage_dir.mkdir(exist_ok=True)
         db_path = storage_dir / "area_occupancy.db"
         db_path.write_bytes(b"SQLite format 3")
 
