@@ -473,10 +473,10 @@ uv run pytest tests/test_area_area.py::TestAreaMethods::test_probability_with_en
 
 ### Framework and config (`pyproject.toml [tool.pytest.ini_options]`)
 
-- Uses `pytest-homeassistant-custom-component==0.13.345` (pinned in `pyproject.toml` under `[project.optional-dependencies].test`, bumped alongside `homeassistant==2026.7.1` in the #496 dependency refresh), which supplies the `hass` fixture and HA-flavored test infrastructure.
+- Uses `pytest-homeassistant` (Home Assistant's official test package; its version equals the `homeassistant` pin, 2026.11.3 since 2026.12.1), which supplies the `hass` fixture and HA-flavoured test infrastructure. It needs `-p no:respx` and the `hass_config_dir` override in `tests/conftest.py`.
 - `asyncio_mode = "auto"` — async test functions run without needing `@pytest.mark.asyncio`.
 - `filterwarnings = ["error::sqlalchemy.exc.SAWarning", ...]` — any SQLAlchemy warning (e.g. an unclosed session, a implicit-cartesian-product query) is promoted to a hard test failure. If you add a DB test and see a cryptic `SAWarning` failure, that is the gate working, not a flake — fix the session handling, don't suppress it.
-- Only one custom marker is registered: `expected_lingering_timers` (from `pytest-homeassistant-custom-component`) — mark a test with `@pytest.mark.parametrize("expected_lingering_timers", [True])` (used in `test_config_flow.py`, `test_binary_sensor.py`, `test_coordinator.py`) when it deliberately leaves an HA timer running past teardown (e.g. testing the 10-second decay timer or hourly analysis timer) so the plugin doesn't fail the test for a timer leak.
+- Only one custom marker is registered: `expected_lingering_timers` (from `pytest-homeassistant`) — mark a test with `@pytest.mark.parametrize("expected_lingering_timers", [True])` (used in `test_config_flow.py`, `test_binary_sensor.py`, `test_coordinator.py`) when it deliberately leaves an HA timer running past teardown (e.g. testing the 10-second decay timer or hourly analysis timer) so the plugin doesn't fail the test for a timer leak.
 - `norecursedirs = [".git", "testing_config"]`, `testpaths = ["tests"]`.
 
 ### Key fixtures in `tests/conftest.py` (1926 lines)

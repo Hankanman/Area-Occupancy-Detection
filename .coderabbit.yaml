@@ -141,10 +141,10 @@ reviews:
           area reloads.
         - Use `create_test_area(coordinator, area_name=..., entity_ids=...,
           **config_overrides)` for standardized test-area creation.
-        - Use the `hass` fixture from `pytest-homeassistant-custom-component`
-          directly; import `HomeAssistant` from `homeassistant.core`.
+        - Use the `hass` fixture from `pytest-homeassistant` directly;
+          import `HomeAssistant` from `homeassistant.core`.
         - Use the `device_registry`/`entity_registry` fixtures from
-          `pytest-homeassistant-custom-component` for registry interactions
+          `pytest-homeassistant` for registry interactions
           instead of manual mocking.
 
         Database testing:

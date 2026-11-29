@@ -185,7 +185,7 @@ The integration uses Home Assistant's config flow with a **subentry-per-area arc
 
 ### Testing Architecture
 
-Tests use `pytest-homeassistant-custom-component` with extensive mocking:
+Tests use `pytest-homeassistant`, Home Assistant's official test package (its version must match the `homeassistant` pin), with extensive mocking:
 - `tests/conftest.py`: Shared fixtures for Home Assistant, coordinator, database
 - Coverage: 85% enforced in CI (`fail_under` in pyproject.toml); aim for 90%+ on core calculation modules
 - Tests organized by component: area, coordinator, db, entities, config flow, etc.
@@ -266,7 +266,7 @@ Pre-commit runs ruff formatting and linting automatically. If it fails:
 - Use ruff for formatting and linting (matches Home Assistant core standards)
 - basedpyright type-checks `custom_components/area_occupancy` (config in `pyproject.toml`, recommended mode, `db/` excluded because it goes in 2026.12.1). Findings that existed when it was added are in `.basedpyright/baseline.json`, so only new ones fail. Fix some and shrink the baseline with `uv run basedpyright --writebaseline`; don't add suppressions to hide new findings. `Any` is allowed, as in Home Assistant's own APIs.
 - Full type annotations required
-- The dev/test environment runs Python 3.14 (`.python-version`, required by the pinned `homeassistant` test dependency). Shipped code must import on the Python of the oldest supported HA: `hacs.json`'s minimum, HA 2026.9.0, needs 3.14, so `[tool.ruff] target-version = "py314"` (and PEP 758's unparenthesised `except`) is safe. Lowering the HA minimum below a 3.14-only release means lowering the target too
+- The dev/test environment runs Python 3.14 (`.python-version`, required by the pinned `homeassistant` test dependency). Shipped code must import on the Python of the oldest supported HA: `hacs.json`'s minimum, HA 2026.11.0, needs 3.14, so `[tool.ruff] target-version = "py314"` (and PEP 758's unparenthesised `except`) is safe. Lowering the HA minimum below a 3.14-only release means lowering the target too
 - Google-style docstrings for public APIs
 - Log at appropriate levels: debug for internals, info for user-visible events, warning/error for issues
 - Use `_LOGGER` from module-level `logging.getLogger(__name__)`
