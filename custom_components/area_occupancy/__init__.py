@@ -796,6 +796,9 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
         if removed_area_ids:
             dev_reg = dr.async_get(hass)
             for area_id in removed_area_ids:
+                # The reload unloads with removed=False, which keeps repairs,
+                # and nothing loads this area again to clear them.
+                delete_pipeline_repairs(hass, area_id)
                 device = dev_reg.async_get_device_by_identifier(
                     (DOMAIN, area_id), entry.entry_id
                 )

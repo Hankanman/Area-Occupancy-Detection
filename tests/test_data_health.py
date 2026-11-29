@@ -29,6 +29,7 @@ from custom_components.area_occupancy.data.health import (
     SensorHealthRepairs,
     _format_duration_human,
     _issue_id,
+    delete_pipeline_repairs,
     stuck_active_threshold,
     suggested_threshold,
 )
@@ -2636,6 +2637,21 @@ class TestPipelineRepairAge:
         monitor.cleanup()
 
         assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+    async def test_removing_an_area_spares_a_similarly_named_one(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Removing ``bedroom`` must not touch ``bedroom_2``'s repairs."""
+        HealthMonitor("Bedroom 2", "bedroom_2", hass).check_pipeline_health(**self.CALL)
+        other = _issue_id("bedroom_2", None, HealthIssueType.PRIOR_ABOVE_THRESHOLD)
+        ir.async_ignore_issue(hass, DOMAIN, other, True)
+
+        delete_pipeline_repairs(hass, "bedroom")
+
+        # Before: the "pipeline_health_bedroom_" prefix matched bedroom_2 too.
+        entry = ir.async_get(hass).async_get_issue(DOMAIN, other)
+        assert entry is not None
+        assert entry.dismissed_version is not None
 
 
 class TestSharedSensorRepairs:

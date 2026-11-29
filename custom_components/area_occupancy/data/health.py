@@ -256,10 +256,21 @@ def delete_pipeline_repairs(hass: HomeAssistant, area_id: str) -> None:
     An unload keeps them (#683), so removing an area or the integration has
     to delete them even when no monitor for the area is in memory.
     """
-    prefix = f"pipeline_health_{area_id}_"
+    ids = _pipeline_issue_ids(area_id)
     for domain, issue_id in list(ir.async_get(hass).issues):
-        if domain == DOMAIN and issue_id.startswith(prefix):
+        if domain == DOMAIN and issue_id in ids:
             ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
+def _pipeline_issue_ids(area_id: str) -> frozenset[str]:
+    """Every pipeline repair ID ``area_id`` can have.
+
+    Matched in full, never by prefix: ``bedroom``'s prefix would also match
+    ``bedroom_2``'s repairs.
+    """
+    return frozenset(
+        _issue_id(area_id, None, issue_type) for issue_type in _PIPELINE_ISSUE_TYPES
+    )
 
 
 def _issue_id(area_id: str, entity_id: str | None, issue_type: HealthIssueType) -> str:
@@ -607,13 +618,13 @@ class HealthMonitor:
         cleaned up if the underlying sensor or pipeline state has recovered
         while HA was down. Sensor repairs are owned by the shared publisher.
         """
-        prefix = f"pipeline_health_{self._area_id}_"
+        ids = _pipeline_issue_ids(self._area_id)
         try:
             registry = ir.async_get(self._hass)
             return {
                 issue_id
                 for (domain, issue_id) in registry.issues
-                if domain == DOMAIN and issue_id.startswith(prefix)
+                if domain == DOMAIN and issue_id in ids
             }
         except AttributeError, KeyError, TypeError:
             _LOGGER.debug(
