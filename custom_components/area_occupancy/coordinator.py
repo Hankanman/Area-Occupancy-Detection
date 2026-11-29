@@ -33,6 +33,8 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
+from . import database_seed
+
 # Local imports
 from .area import AllAreas, Area, AreaDeviceHandle, FloorAreas
 from .config_helpers import iter_area_subentries
@@ -91,9 +93,16 @@ from .data.fusion import FusionLearner, FusionState, FusionTick
 from .data.ground_truth import LabelerState, LiveLabeler
 from .data.health import SensorHealthRepairs
 from .data.likelihood_shadow import LikelihoodShadow, LikelihoodShadowState
+from .data.likelihood_statistics import SensorHours
 from .data.metrics import AccuracyMetrics, AccuracyTally, TickSample
+from .data.occupancy_statistics import HourlyTotals, HourTotals
 from .data.online_prior import OnlinePriorEstimator, OnlinePriorState
-from .data.prior_statistics import PriorStatistics, SeedSpans
+from .data.prior_statistics import PriorStatistics
+from .data.sensor_statistics import (
+    LearnableSensors,
+    SensorStatistics,
+    learnable_sensors,
+)
 from .data.shower_shadow import ShowerShadow, ShowerState
 from .data.trajectory import TrajectoryTracker
 from .data.transition_shadow import TransitionShadow, TransitionShadowState
@@ -356,6 +365,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # accumulated each tick and kept in the recorder's long-term
         # statistics; the hourly analysis computes the prior from them.
         self.prior_statistics: PriorStatistics = PriorStatistics(hass, self.entry_id)
+        # The likelihoods' hourly statistics (#500), per learnable sensor.
+        self.sensor_statistics: SensorStatistics = SensorStatistics(hass, self.entry_id)
+        # What the database taught each sensor, captured before statistics
+        # replace it, so the likelihood shadow still compares with the
+        # database (#500 transition release).
+        self.database_likelihoods: dict[str, dict[str, dict[str, float]]] = {}
         # When each area last had a motion sensor reporting, for observed
         # time (gaps up to OBSERVED_GAP_TOLERANCE_SECONDS are bridged).
         self._motion_reported_at: dict[str, datetime] = {}
@@ -747,6 +762,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             # Restore the prior statistics' hours in progress (#500)
             await self.prior_statistics.async_load(list(self.areas))
+            await self.sensor_statistics.async_load(list(self.areas))
 
             # Restore the daily accuracy tallies (#499) for known areas
             stored_accuracy = await self._accuracy_store.async_load() or {}
@@ -1141,6 +1157,22 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._likelihood_shadow.setdefault(area_name, LikelihoodShadow()).observe(
             now=now, label=truth, binary=binary, numeric=numeric
         )
+        # The likelihoods' statistics (#500): the learnable sensors only,
+        # labelled as the database labels them (away time included).
+        learnable = learnable_sensors(area.entities.entities)
+        entities = area.entities.entities
+        self.sensor_statistics.observe(
+            area_name,
+            area.statistics_key,
+            now,
+            occupied=truth,
+            binary={
+                entity_id: (binary.get(entity_id, False), entities[entity_id].available)
+                for entity_id in learnable.binary
+            },
+            numeric={k: v for k, v in numeric.items() if k in learnable.numeric},
+            max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
+        )
 
     @property
     def transition_shadow(self) -> TransitionShadow:
@@ -1403,18 +1435,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now = dt_util.utcnow()
         for area_name, area in self.areas.items():
 
-            async def load(start: datetime, name: str = area_name) -> SeedSpans:
-                occupied = await self.hass.async_add_executor_job(
-                    self.db.get_occupied_intervals, name, start
-                )
-                observed = await self.hass.async_add_executor_job(
-                    self.db.get_observed_intervals, name, start
-                )
-                return SeedSpans(occupied, observed, list(self.away_spans))
+            async def seed(
+                at: datetime, name: str = area_name
+            ) -> tuple[HourlyTotals, HourTotals]:
+                return await database_seed.async_prior_seed(self, name, at)
 
             try:
                 await self.prior_statistics.async_prepare(
-                    area_name, area.statistics_key, now, load
+                    area_name, area.statistics_key, now, seed
                 )
             except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
                 _LOGGER.warning(
@@ -1422,6 +1450,57 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     area_name,
                     err,
                 )
+
+    async def async_apply_sensor_statistics(self) -> None:
+        """Put the statistics' likelihoods in use, once they're ready (#500).
+
+        Runs after the database's correlation analysis, whose values stay in
+        use for any area whose statistics aren't ready, and are kept for the
+        likelihood shadow's comparison. The first run copies each area's
+        history from the database once.
+        """
+        from .data.analysis import db_likelihoods  # noqa: PLC0415
+
+        now = dt_util.utcnow()
+        for area_name, area in self.areas.items():
+            self.database_likelihoods[area_name] = db_likelihoods(area)
+            for entity in area.entities.entities.values():
+                entity.likelihood_source = "database"
+            sensors = learnable_sensors(area.entities.entities)
+
+            async def seed(
+                at: datetime, name: str = area_name, learn: LearnableSensors = sensors
+            ) -> tuple[dict[datetime, SensorHours], SensorHours]:
+                return await database_seed.async_sensor_seed(
+                    self, name, learn.binary, learn.numeric, at
+                )
+
+            try:
+                await self.sensor_statistics.async_prepare(
+                    area_name, area.statistics_key, sensors, now, seed
+                )
+                results = await self.sensor_statistics.async_likelihoods(
+                    area_name, area.statistics_key, sensors, now
+                )
+            except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
+                _LOGGER.warning(
+                    "Could not use the sensor statistics for area %s; keeping "
+                    "the database's likelihoods: %s",
+                    area_name,
+                    err,
+                )
+                continue
+            if results is None:
+                continue
+            for entity_id, result in results.items():
+                entity = area.entities.entities.get(entity_id)
+                if entity is None:
+                    continue
+                if entity_id in sensors.binary:
+                    entity.update_binary_likelihoods(result)
+                else:
+                    entity.update_correlation(result)
+                entity.likelihood_source = "statistics"
 
     def household_away(self) -> bool:
         """Whether the away-mode entity says the household is away (#584).
@@ -1682,6 +1761,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         saves: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = (
             ("prior statistics", self.prior_statistics.async_save),
+            ("sensor statistics", self.sensor_statistics.async_save),
             ("online-prior shadow state", self.async_save_online_priors),
             ("live transition counts", self.async_save_transition_shadow),
             ("shadow likelihoods", self.async_save_likelihood_shadow),
@@ -1891,6 +1971,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
         self.prior_statistics.remove(area_name, area.statistics_key)
+        self.sensor_statistics.remove(
+            area_name, area.statistics_key, list(area.entities.entities)
+        )
 
         # Delete all database records for this area
         try:
@@ -1973,6 +2056,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
 
             self.prior_statistics.remove(area_name or area_id, area_id)
+            orphan = self.areas.get(area_name) if area_name else None
+            self.sensor_statistics.remove(
+                area_name or area_id,
+                area_id,
+                list(orphan.entities.entities) if orphan else [],
+            )
 
             # Clean up database records if we found the area_name
             if area_name:

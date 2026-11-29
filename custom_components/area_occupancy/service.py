@@ -361,6 +361,9 @@ async def async_purge_area_data(
     # The prior statistics (#500) go too; the next analysis seeds them
     # afresh from the (now empty) database.
     coordinator.prior_statistics.remove(area_name, area.statistics_key)
+    coordinator.sensor_statistics.remove(
+        area_name, area.statistics_key, list(area.entities.entities)
+    )
 
     # Re-persist the area shell so subsequent operations still find it.
     # A failure here does not invalidate the purge itself (the user-visible

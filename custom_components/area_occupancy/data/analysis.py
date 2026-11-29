@@ -144,6 +144,7 @@ async def run_full_analysis(
     async def _run_correlations() -> None:
         await run_correlation_analysis(coordinator)
         await coordinator.async_refresh_correlations()
+        await coordinator.async_apply_sensor_statistics()
 
     async def _pipeline_health_check() -> None:
         await _run_pipeline_health_check(coordinator)
@@ -575,7 +576,9 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
         if shadow is None:
             continue
         shadow.forget_others(set(area.entities.entities))
-        result = shadow.compare(db_likelihoods(area))
+        result = shadow.compare(
+            coordinator.database_likelihoods.get(area_name) or db_likelihoods(area)
+        )
         shadow.record_divergence(today, result["max_diff"])
     transitions = coordinator.transition_shadow
     transitions.record_divergence(

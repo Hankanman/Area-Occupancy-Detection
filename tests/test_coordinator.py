@@ -2299,3 +2299,81 @@ class TestPriorStatisticsTicks:
         assert observe.call_args.args[1] == area.statistics_key
         # Asked every tick, so the last report stays fresh while occupied.
         motion_reporting.assert_called_once()
+
+
+class TestApplySensorStatistics:
+    """The statistics' likelihoods replace the database's once ready (#500)."""
+
+    async def test_results_reach_the_entities(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        binary = next(
+            (
+                e
+                for e in area.entities.entities.values()
+                if e.type.input_type
+                in (
+                    InputType.DOOR,
+                    InputType.MEDIA,
+                    InputType.APPLIANCE,
+                    InputType.WINDOW,
+                )
+                and e.type.active_states
+            ),
+            None,
+        )
+        if binary is None:
+            pytest.skip("the test area has no learnable binary sensor")
+        results = {
+            binary.entity_id: {
+                "prob_given_true": 0.7,
+                "prob_given_false": 0.1,
+                "analysis_error": None,
+            }
+        }
+        with (
+            patch.object(coordinator.sensor_statistics, "async_prepare", AsyncMock()),
+            patch.object(
+                coordinator.sensor_statistics,
+                "async_likelihoods",
+                AsyncMock(return_value=results),
+            ),
+        ):
+            await coordinator.async_apply_sensor_statistics()
+
+        assert binary.prob_given_true == pytest.approx(0.7)
+        assert binary.prob_given_false == pytest.approx(0.1)
+        assert binary.likelihood_source == "statistics"
+        assert area_name in coordinator.database_likelihoods
+
+    @pytest.mark.parametrize(
+        "likelihoods",
+        [AsyncMock(return_value=None), AsyncMock(side_effect=HomeAssistantError("x"))],
+        ids=["not-ready", "failed"],
+    )
+    async def test_database_values_kept_without_statistics(
+        self, coordinator: AreaOccupancyCoordinator, likelihoods: AsyncMock
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        before = {
+            e.entity_id: (e.prob_given_true, e.prob_given_false)
+            for e in area.entities.entities.values()
+        }
+        with (
+            patch.object(coordinator.sensor_statistics, "async_prepare", AsyncMock()),
+            patch.object(
+                coordinator.sensor_statistics, "async_likelihoods", likelihoods
+            ),
+        ):
+            await coordinator.async_apply_sensor_statistics()
+        after = {
+            e.entity_id: (e.prob_given_true, e.prob_given_false)
+            for e in area.entities.entities.values()
+        }
+        assert after == before
+        assert all(
+            e.likelihood_source == "database" for e in area.entities.entities.values()
+        )

@@ -7,12 +7,15 @@ recorder keeps them indefinitely; a window of any length is one query, and
 ``..._first_half`` series keep its first half-hour, for half-hour slots.
 
 This is the only module that talks to the recorder's statistics API, so a
-change there is fixed in one place.
+change there is fixed in one place. The generic part (:class:`Series`,
+``write_series`` and friends) serves every kind of statistic; the prior's
+and the sensors' series are defined on top of it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 import re
 from typing import Final
@@ -55,22 +58,144 @@ def _slug(text: str) -> str:
     return slug or "area"
 
 
-def statistic_id(area_id: str, kind: str) -> str:
-    """The statistic id for one of an area's series."""
-    return f"{DOMAIN}:{_slug(area_id)}_{kind}"
+def object_id(*parts: str) -> str:
+    """A statistic id under this integration from slugged parts."""
+    return f"{DOMAIN}:{'_'.join(_slug(part) for part in parts)}"
 
 
-def metadata(area_id: str, area_name: str, kind: str) -> StatisticMetaData:
-    """The metadata for one of an area's series (seconds, summed)."""
-    return StatisticMetaData(
-        mean_type=StatisticMeanType.NONE,
-        has_sum=True,
-        name=f"{area_name} {_NAMES[kind]}",
-        source=DOMAIN,
-        statistic_id=statistic_id(area_id, kind),
-        unit_class="duration",
-        unit_of_measurement=UnitOfTime.SECONDS,
+@dataclass(frozen=True)
+class Series:
+    """One summed long-term statistic."""
+
+    statistic_id: str
+    name: str
+    unit: str | None = UnitOfTime.SECONDS
+    unit_class: str | None = "duration"
+
+    @property
+    def metadata(self) -> StatisticMetaData:
+        """The recorder's metadata for this series."""
+        return StatisticMetaData(
+            mean_type=StatisticMeanType.NONE,
+            has_sum=True,
+            name=self.name,
+            source=DOMAIN,
+            statistic_id=self.statistic_id,
+            unit_class=self.unit_class,
+            unit_of_measurement=self.unit,
+        )
+
+
+def write_series[K](
+    hass: HomeAssistant,
+    series: Mapping[K, Series],
+    hours: Mapping[datetime, Mapping[K, float]],
+    last_sums: Mapping[K, float],
+    *,
+    skip_zero: bool = False,
+) -> dict[K, float]:
+    """Queue completed hours for the recorder, as running sums.
+
+    Args:
+        hass: Home Assistant.
+        series: The series, by key.
+        hours: Completed hours to add, each later than anything already
+            written; a key missing from an hour counts as zero.
+        last_sums: Each series' running sum before these hours.
+        skip_zero: Leave out rows whose value is zero. Reads count a
+            missing hour as zero, so sparse series stay small.
+
+    Returns:
+        The running sums after these hours.
+    """
+    sums = {key: float(last_sums.get(key, 0.0)) for key in series}
+    rows: dict[K, list[StatisticData]] = {key: [] for key in series}
+    for start in sorted(hours):
+        values = hours[start]
+        for key in series:
+            value = float(values.get(key, 0.0))
+            if skip_zero and value == 0:
+                continue
+            sums[key] += value
+            rows[key].append(StatisticData(start=start, state=value, sum=sums[key]))
+    for key, spec in series.items():
+        if rows[key]:
+            async_add_external_statistics(hass, spec.metadata, rows[key])
+    return sums
+
+
+async def async_read_series[K](
+    hass: HomeAssistant, series: Mapping[K, Series], start: datetime
+) -> dict[datetime, dict[K, float]]:
+    """Each hour's value of every series since ``start``, by key."""
+    if not series:
+        return {}
+    keys = {spec.statistic_id: key for key, spec in series.items()}
+    result = await get_instance(hass).async_add_executor_job(
+        statistics_during_period,
+        hass,
+        start,
+        None,
+        set(keys),
+        "hour",
+        None,
+        {"change"},
     )
+    values: dict[datetime, dict[K, float]] = {}
+    for stat_id, rows in result.items():
+        key = keys[stat_id]
+        for row in rows:
+            change = row.get("change")
+            started = row.get("start")
+            if change is None or started is None:
+                continue
+            bucket = datetime.fromtimestamp(started, tz=UTC)
+            values.setdefault(bucket, {})[key] = float(change)
+    return values
+
+
+async def async_last_series[K](
+    hass: HomeAssistant, series: Mapping[K, Series]
+) -> tuple[datetime | None, dict[K, float]]:
+    """The last hour written to any of the series, and each one's running sum."""
+
+    def read() -> tuple[datetime | None, dict[K, float]]:
+        last_hour: datetime | None = None
+        sums: dict[K, float] = {}
+        for key, spec in series.items():
+            result = get_last_statistics(hass, 1, spec.statistic_id, False, {"sum"})
+            rows = result.get(spec.statistic_id) or []
+            if not rows or (started := rows[0].get("start")) is None:
+                continue
+            sums[key] = float(rows[0].get("sum") or 0.0)
+            hour = datetime.fromtimestamp(started, tz=UTC)
+            last_hour = hour if last_hour is None else max(last_hour, hour)
+        return last_hour, sums
+
+    return await get_instance(hass).async_add_executor_job(read)
+
+
+def clear_series(hass: HomeAssistant, statistic_ids: Iterable[str]) -> None:
+    """Queue deleting statistics (an area, sensor or integration was removed)."""
+    ids = list(statistic_ids)
+    if ids:
+        get_instance(hass).async_clear_statistics(ids)
+
+
+# --- The prior's series (#500) ---
+
+
+def statistic_id(area_id: str, kind: str) -> str:
+    """The statistic id for one of an area's prior series."""
+    return object_id(area_id, kind)
+
+
+def prior_series(area_id: str, area_name: str) -> dict[str, Series]:
+    """An area's prior series, by kind."""
+    return {
+        kind: Series(statistic_id(area_id, kind), f"{area_name} {_NAMES[kind]}")
+        for kind in KINDS
+    }
 
 
 def write_hours(
@@ -80,59 +205,23 @@ def write_hours(
     hours: Mapping[datetime, HourTotals],
     last_sums: Mapping[str, float],
 ) -> dict[str, float]:
-    """Queue completed hours for the recorder, as running sums.
-
-    Args:
-        hass: Home Assistant.
-        area_id: The area's id (used in the statistic ids).
-        area_name: The area's name (used in the statistic names).
-        hours: Completed hours to add, each later than anything already
-            written.
-        last_sums: Each series' running sum before these hours.
-
-    Returns:
-        The running sums after these hours.
-    """
-    sums = {kind: float(last_sums.get(kind, 0.0)) for kind in KINDS}
-    if not hours:
-        return sums
-    rows: dict[str, list[StatisticData]] = {kind: [] for kind in KINDS}
-    for start in sorted(hours):
-        for kind, value in zip(KINDS, hours[start], strict=True):
-            sums[kind] += value
-            rows[kind].append(StatisticData(start=start, state=value, sum=sums[kind]))
-    for kind in KINDS:
-        async_add_external_statistics(
-            hass, metadata(area_id, area_name, kind), rows[kind]
-        )
-    return sums
+    """Queue an area's completed prior hours; returns the new running sums."""
+    return write_series(
+        hass,
+        prior_series(area_id, area_name),
+        {
+            start: dict(zip(KINDS, totals, strict=True))
+            for start, totals in hours.items()
+        },
+        last_sums,
+    )
 
 
 async def async_read_hours(
     hass: HomeAssistant, area_id: str, start: datetime
 ) -> HourlyTotals:
-    """Each completed hour's totals since ``start``."""
-    ids = {statistic_id(area_id, kind): kind for kind in KINDS}
-    result = await get_instance(hass).async_add_executor_job(
-        statistics_during_period,
-        hass,
-        start,
-        None,
-        set(ids),
-        "hour",
-        None,
-        {"change"},
-    )
-    values: dict[datetime, dict[str, float]] = {}
-    for stat_id, rows in result.items():
-        kind = ids[stat_id]
-        for row in rows:
-            change = row.get("change")
-            started = row.get("start")
-            if change is None or started is None:
-                continue
-            bucket = datetime.fromtimestamp(started, tz=UTC)
-            values.setdefault(bucket, {})[kind] = float(change)
+    """Each completed hour's prior totals since ``start``."""
+    values = await async_read_series(hass, prior_series(area_id, area_id), start)
     return {
         bucket: HourTotals(*(kinds.get(kind, 0.0) for kind in KINDS))
         for bucket, kinds in values.items()
@@ -142,28 +231,10 @@ async def async_read_hours(
 async def async_last_written(
     hass: HomeAssistant, area_id: str
 ) -> tuple[datetime | None, dict[str, float]]:
-    """The last hour written for an area, and each series' running sum there."""
-    last_hour: datetime | None = None
-    sums: dict[str, float] = {}
-    for kind in KINDS:
-        stat_id = statistic_id(area_id, kind)
-        result = await get_instance(hass).async_add_executor_job(
-            get_last_statistics, hass, 1, stat_id, False, {"sum"}
-        )
-        rows = result.get(stat_id) or []
-        if not rows:
-            continue
-        started = rows[0].get("start")
-        if started is None:
-            continue
-        sums[kind] = float(rows[0].get("sum") or 0.0)
-        hour = datetime.fromtimestamp(started, tz=UTC)
-        last_hour = hour if last_hour is None else max(last_hour, hour)
-    return last_hour, sums
+    """The last prior hour written for an area, and each series' running sum."""
+    return await async_last_series(hass, prior_series(area_id, area_id))
 
 
 def clear(hass: HomeAssistant, area_id: str) -> None:
-    """Queue deleting an area's statistics (the area or integration was removed)."""
-    get_instance(hass).async_clear_statistics(
-        [statistic_id(area_id, kind) for kind in KINDS]
-    )
+    """Queue deleting an area's prior statistics."""
+    clear_series(hass, (statistic_id(area_id, kind) for kind in KINDS))

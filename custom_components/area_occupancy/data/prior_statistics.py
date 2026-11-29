@@ -5,10 +5,11 @@ every tick. Completed hours go to Home Assistant's long-term statistics
 (:mod:`.statistics_store`), and the hourly analysis reads the learning
 window back to compute the prior (:func:`priors_from_hours`).
 
-Statistics start from the database: the first analysis after the upgrade
-replays the database's occupied and observed time over the learning window
-into them, so the prior read from statistics equals the database's at that
-moment, and live accumulation carries on from there.
+Statistics start from a seed: the first analysis after the upgrade asks the
+caller's seed for the history so far (the database's, replayed by
+:mod:`..database_seed`), so the prior read from statistics equals the
+database's at that moment, and live accumulation carries on from there.
+This module never reads the database itself.
 
 Until an area's statistics are ready (the running sums read back from the
 recorder, and the area seeded), completed hours wait in memory; the seed
@@ -31,16 +32,14 @@ from homeassistant.components.recorder import get_instance
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from ..const import DEFAULT_LOOKBACK_DAYS, DOMAIN
+from ..const import DOMAIN
 from . import statistics_store
-from .analysis import observed_coverage
 from .occupancy_statistics import (
     HourAccumulator,
     HourlyTotals,
     HourTotals,
     PriorsFromHours,
     hour_start,
-    hourly_totals,
     priors_from_hours,
 )
 
@@ -54,7 +53,8 @@ STORE_KEY_PREFIX: Final = f"{DOMAIN}.prior_statistics"
 # from the database.
 MAX_PENDING_HOURS: Final = 48
 
-Span = tuple[datetime, datetime]
+# Given now: the completed hours so far, and the hour in progress.
+PriorSeed = Callable[[datetime], Awaitable[tuple[HourlyTotals, HourTotals]]]
 
 
 def recorder_ready(hass: HomeAssistant) -> bool:
@@ -79,18 +79,6 @@ class AreaSeries:
     def ready(self) -> bool:
         """Whether completed hours can go straight to the recorder."""
         return self.seeded and self.sums is not None
-
-
-@dataclass(frozen=True)
-class SeedSpans:
-    """What the database knows about an area, for the one-off replay."""
-
-    occupied: Sequence[Span]
-    observed: Sequence[Span]
-    away: Sequence[Span]
-
-
-SpanLoader = Callable[[datetime], Awaitable[SeedSpans]]
 
 
 class PriorStatistics:
@@ -177,7 +165,7 @@ class PriorStatistics:
         area_name: str,
         stat_key: str,
         now: datetime,
-        load_spans: SpanLoader,
+        seed: PriorSeed,
     ) -> None:
         """Make an area's statistics ready: read the sums, seed once, flush.
 
@@ -185,8 +173,8 @@ class PriorStatistics:
             area_name: The area.
             stat_key: The area's statistics key (its area id).
             now: The time of the analysis.
-            load_spans: An awaitable factory returning :class:`SeedSpans`
-                for a window start, only called when the area needs seeding.
+            seed: Returns the history so far; only called when the area
+                hasn't been seeded.
         """
         if not recorder_ready(self.hass):
             return
@@ -201,7 +189,7 @@ class PriorStatistics:
                 # Store that said so was lost.
                 series.seeded = True
         if not series.seeded:
-            await self._async_seed(series, area_name, stat_key, now, load_spans)
+            await self._async_seed(series, area_name, stat_key, now, seed)
             return
         if series.pending:
             self._write(series, stat_key, area_name, series.pending)
@@ -213,21 +201,14 @@ class PriorStatistics:
         area_name: str,
         stat_key: str,
         now: datetime,
-        load_spans: SpanLoader,
+        seed: PriorSeed,
     ) -> None:
-        """Replay the database's history into statistics, once."""
-
+        """Write the seed's history into statistics, once."""
         current_hour = hour_start(now)
-        start = hour_start(now - timedelta(days=DEFAULT_LOOKBACK_DAYS))
-        spans: SeedSpans = await load_spans(start)
+        hours, current = await seed(now)
         if self._series.get(area_name) is not series:
-            # The area was removed or purged while the spans loaded.
+            # The area was removed or purged while the history loaded.
             return
-        coverage, occupied = observed_coverage(
-            list(spans.observed), list(spans.occupied), start, now, spans.away
-        )
-        hours = hourly_totals(occupied, coverage)
-        current = hours.pop(current_hour, HourTotals(0.0, 0.0))
         completed = {h: v for h, v in hours.items() if h < current_hour}
         series.sums = statistics_store.write_hours(
             self.hass, stat_key, area_name, completed, series.sums or {}
@@ -240,7 +221,7 @@ class PriorStatistics:
         series.seeded = True
         await get_instance(self.hass).async_block_till_done()
         _LOGGER.info(
-            "Prior statistics for area %s seeded from the database: %d hours",
+            "Prior statistics for area %s seeded: %d hours",
             area_name,
             len(completed),
         )
