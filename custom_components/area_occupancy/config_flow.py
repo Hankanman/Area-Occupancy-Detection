@@ -2614,12 +2614,30 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow, BaseOccupancyFlow):
         """Write the area, mirroring adjacency onto its neighbours."""
         entry = self._get_entry()
         editing = self._area_being_edited
+        section = self._area_edit_section
+        sensor_group = self._sensor_group_being_edited
         # Neighbours are written here; this area's own row is written by the
         # create/update call below, which is what ends the flow.
         self._persist_area_subentry(entry, config, editing, create_missing=False)
         area_id = str(config.get(CONF_AREA_ID) or "")
         title = self._area_title(area_id)
         self._reset_wizard_state()
+
+        if editing and section is not None:
+            # A single-page spoke: save now, then go back to the menu so the
+            # user can edit another page without the dialog closing. Saving
+            # here means closing the dialog later (e.g. Android Back) loses
+            # nothing.
+            self.hass.config_entries.async_update_subentry(
+                entry, self._get_reconfigure_subentry(), data=config, title=title
+            )
+            if sensor_group is not None:
+                self._area_being_edited = editing
+                return cast(
+                    "SubentryFlowResult",
+                    cast("object", await self.async_step_area_sensors_menu()),
+                )
+            return await self.async_step_area_action()
 
         if editing:
             return self.async_update_and_abort(
@@ -2696,11 +2714,17 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow, BaseOccupancyFlow):
         self._area_being_edited = str(area_id)
         return self.async_show_menu(
             step_id="area_action",
-            menu_options=[*AREA_EDIT_SPOKES, "edit_area"],
+            menu_options=[*AREA_EDIT_SPOKES, "edit_area", "finish_reconfigure"],
             description_placeholders=_build_area_description_placeholders(
                 area_data, str(area_id), self.hass
             ),
         )
+
+    async def async_step_finish_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Close the hub. Each spoke has already saved its own page."""
+        return self.async_abort(reason="reconfigure_successful")
 
     async def async_step_edit_area(
         self, user_input: dict[str, Any] | None = None
