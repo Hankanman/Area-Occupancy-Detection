@@ -11,6 +11,7 @@ from custom_components.area_occupancy.const import (
     ACTIVITY_BOOST_HIGH,
     ACTIVITY_BOOST_STRONG,
 )
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import activity as activity_module
 from custom_components.area_occupancy.data.activity import (
     ACTIVITY_DEFINITIONS,
@@ -21,8 +22,10 @@ from custom_components.area_occupancy.data.activity import (
     _environmental_signal_strength,
     detect_activity,
 )
-from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.data.purpose import AreaPurpose
+from custom_components.area_occupancy.data.decay import Decay
+from custom_components.area_occupancy.data.entity import Entity
+from custom_components.area_occupancy.data.entity_type import EntityType, InputType
+from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
 from custom_components.area_occupancy.data.types import GaussianParams
 
 # ruff: noqa: SLF001
@@ -567,30 +570,45 @@ class TestAreaDetectedActivityCache:
         # Cache key changed, so result should be recomputed.
         assert result2 is not result1
 
-    def test_cache_invalidated_when_media_content_changes(self) -> None:
-        """A playing player switching from music to a film is re-detected (#696)."""
-        player = _make_entity(
-            "media_player.lounge",
-            InputType.MEDIA,
-            evidence=True,
-            ha_device_class=None,
-            media_content_kind="music",
-        )
-        area = _make_area(
-            purpose=AreaPurpose.SOCIAL,
-            entities_by_type={InputType.MEDIA: [player]},
-        )
-        area._base_probability = Mock(return_value=0.8)
-        area.config = Mock(threshold=0.5)
-        area._activity_cache = None
-        area._activity_cache_key = None
+    def test_cache_invalidated_when_media_content_changes(
+        self, coordinator: AreaOccupancyCoordinator, default_area: Area
+    ) -> None:
+        """A playing player switching from music to a film is re-detected (#696).
 
-        first = Area.detected_activity(area)
-        area._activity_cache = first
+        Runs on the real area, entity and HA state, so the content type is
+        read the way production reads it.
+        """
+        hass = coordinator.hass
+        entity_id = "media_player.lounge"
+        hass.states.async_set(entity_id, "playing", {"media_content_type": "music"})
+        player = Entity(
+            entity_id=entity_id,
+            type=EntityType(InputType.MEDIA, active_states=["playing"]),
+            prob_given_true=0.9,
+            prob_given_false=0.05,
+            decay=Decay(half_life=600.0),
+            hass=hass,
+        )
+        # Someone is in the room, so activity detection runs.
+        hass.states.async_set("binary_sensor.lounge_motion", "on")
+        motion = Entity(
+            entity_id="binary_sensor.lounge_motion",
+            type=EntityType(InputType.MOTION, active_states=["on"]),
+            prob_given_true=0.95,
+            prob_given_false=0.02,
+            decay=Decay(half_life=600.0),
+            hass=hass,
+        )
+        default_area.entities._entities = {entity_id: player, motion.entity_id: motion}
+        default_area._purpose = Purpose(purpose=AreaPurpose.SOCIAL)
+        default_area._activity_cache = None
+        default_area._activity_cache_key = None
+
+        first = default_area.detected_activity()
         assert first.activity_id == ActivityId.LISTENING_TO_MUSIC
 
-        player.media_content_kind = "tv"
-        second = Area.detected_activity(area)
+        hass.states.async_set(entity_id, "playing", {"media_content_type": "movie"})
+        second = default_area.detected_activity()
         assert second.activity_id == ActivityId.WATCHING_TV
 
 
