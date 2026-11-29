@@ -4,12 +4,14 @@ from __future__ import annotations
 
 # Standard library imports
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 import contextlib
 from datetime import datetime, timedelta
 import logging
 import math
 from typing import Any, cast
+
+from sqlalchemy.exc import SQLAlchemyError
 
 # Home Assistant imports
 from homeassistant.config_entries import ConfigEntry
@@ -633,7 +635,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         return self._stop_requested
 
-    def _on_homeassistant_stop(self, _event: Event) -> None:
+    async def _on_homeassistant_stop(self, _event: Event) -> None:
         """Handle HA's ``EVENT_HOMEASSISTANT_STOP``.
 
         Setting the flag is enough for the analysis pipeline (which polls
@@ -660,6 +662,20 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._save_timer is not None:
             self._save_timer()
             self._save_timer = None
+        # HA does not unload config entries when it stops, so this is the
+        # only chance to keep what was learned since the last periodic save.
+        try:
+            await self.hass.async_add_executor_job(self.db.save_data)
+        except (HomeAssistantError, OSError, RuntimeError, SQLAlchemyError) as err:
+            # Whatever the database does, the Stores are still saved below.
+            _LOGGER.error(
+                "Failed to save the database before Home Assistant stopped: %s", err
+            )
+        await self.async_save_stores()
+        _LOGGER.info(
+            "Saved learned state before Home Assistant stopped, for areas: %s",
+            format_area_names(self),
+        )
 
     # --- Public Methods ---
     def _validate_areas_configured(self) -> None:
@@ -1579,6 +1595,39 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             target_area, hour_of_week=hour_of_week, now=now
         )
 
+    async def async_save_stores(self) -> None:
+        """Save every learned state kept in Home Assistant Stores.
+
+        Runs on Home Assistant's stop event, on the periodic save timer and
+        on unload. HA does not unload config entries when it stops, so
+        ``async_shutdown`` alone never ran on a restart and everything
+        learned since the last hourly save was lost (the shadow likelihoods,
+        saved nowhere else, were never kept at all). Each Store is saved on
+        its own, so one failure doesn't stop the rest.
+        """
+        saves: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = (
+            ("online-prior shadow state", self.async_save_online_priors),
+            ("live transition counts", self.async_save_transition_shadow),
+            ("shadow likelihoods", self.async_save_likelihood_shadow),
+            ("ground-truth labellers", self.async_save_ground_truth),
+            ("continuity shadow", self.async_save_continuity),
+            ("shower shadow", self.async_save_shower_shadow),
+            ("closed-door holds", self.async_save_door_holds),
+            ("away-mode shadow state", self.async_save_away_shadow),
+            ("accuracy history", self.async_save_accuracy_history),
+            ("learned-fusion shadow state", self.async_save_fusion_state),
+        )
+        for what, save in saves:
+            try:
+                await save()
+            except (HomeAssistantError, OSError, RuntimeError) as err:
+                _LOGGER.warning(
+                    "Failed to save the %s for areas: %s: %s",
+                    what,
+                    format_area_names(self),
+                    err,
+                )
+
     async def async_shutdown(self) -> None:
         """Shutdown the coordinator.
 
@@ -1628,87 +1677,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 err,
             )
 
-        # Step 2b: Persist online-prior shadow state so a restart doesn't
-        # silently drop the occupied-seconds numerator while the period
-        # denominator (anchored at first_observation) keeps growing —
-        # previously this was only saved once per hour by the analysis
-        # pipeline, biasing the online prior low across every restart.
-        try:
-            await self.async_save_online_priors()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save online-prior shadow state for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_transition_shadow()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning("Failed to save live transition counts: %s", err)
-        try:
-            await self.async_save_likelihood_shadow()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save shadow likelihoods for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_ground_truth()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save ground-truth labellers for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_continuity()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save the continuity shadow for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_shower_shadow()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save the shower shadow for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_door_holds()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save closed-door holds for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_away_shadow()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save away-mode shadow state for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_accuracy_history()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save accuracy history for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_fusion_state()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save learned-fusion shadow state for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
+        # Step 2b: Persist the learned state kept in HA Stores.
+        await self.async_save_stores()
 
         # Step 3: Cancel all area state listeners
         for listener in self._area_state_listeners.values():
@@ -2150,8 +2120,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Bail before kicking off executor work if shutdown has been
         # signalled. ``db.save_data`` runs in the executor pool and
         # would otherwise reproduce the "Thread is still running at
-        # shutdown" warning. ``async_shutdown`` does its own final
-        # save, so skipping this tick is safe.
+        # shutdown" warning. The stop handler and ``async_shutdown`` do
+        # their own final save, so skipping this tick is safe.
         if self._stop_requested:
             return
 
@@ -2161,12 +2131,19 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "Periodic database save completed for areas: %s",
                 format_area_names(self),
             )
-        except (HomeAssistantError, OSError, RuntimeError) as err:
+        except (HomeAssistantError, OSError, RuntimeError, SQLAlchemyError) as err:
             _LOGGER.error(
                 "Failed periodic save for areas: %s: %s",
                 format_area_names(self),
                 err,
             )
+        # Shutdown may have started while the database saved: the stop
+        # handler saves the Stores itself, and after an entry is removed a
+        # late save would recreate files it just deleted.
+        if self._stop_requested:
+            return
+        # A power cut skips the stop event: this bounds what it can lose.
+        await self.async_save_stores()
 
         # Reschedule the timer — but not if shutdown was signalled
         # while ``save_data`` was running in the executor. Otherwise we
