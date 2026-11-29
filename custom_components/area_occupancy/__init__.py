@@ -855,6 +855,19 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 area.entities.refresh_from_config()
             except Exception:
                 _LOGGER.exception("Failed to update config for area %s", area_name)
+        # Wasp in Box turned on or off: its sensor is added or removed by
+        # the platform, so reload (#705). Duration-only edits stay here.
+        wanted = {
+            name
+            for name, area in coordinator.areas.items()
+            if area.config.closed_door_hold
+        }
+        if wanted != coordinator.wasp_sensor_areas:
+            _LOGGER.info(
+                "Wasp in Box turned on or off, reloading to update its sensors"
+            )
+            await hass.config_entries.async_reload(entry.entry_id)
+            return
         # A newly added sensor starts with no recorded evidence: reconcile it
         # with its live state so its first change is a real transition (an
         # active sensor that goes quiet then decays instead of dropping).

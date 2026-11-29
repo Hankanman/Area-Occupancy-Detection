@@ -264,7 +264,14 @@ class DoorHold:
             # on behind a closed door does not hold the room for ever.
             arm = True
         if arm:
-            if state.held_from is None:
+            expired = (
+                state.held_from is not None
+                and max_hold > 0
+                and (now - state.held_from).total_seconds() >= max_hold
+            )
+            if state.held_from is None or expired:
+                # A new hold, including one arming after the last ran out
+                # unobserved (a restart past its deadline).
                 state.held_since = now
             state.held_from = now
             state.fade_from = None

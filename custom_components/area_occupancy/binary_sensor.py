@@ -296,8 +296,12 @@ class WaspInBoxSensor(
                 if state is not None and state.held_since and hold and hold.held
                 else None
             ),
+            # "on"/"off" as the Wasp in Box sensor always reported, so
+            # automations matching it keep working.
             ATTR_DOOR_STATE: (
-                None if doors_open is None else ("open" if doors_open else "closed")
+                None
+                if doors_open is None
+                else (DOOR_OPEN if doors_open else DOOR_CLOSED)
             ),
             ATTR_MAX_DURATION: area.config.wasp_in_box.max_duration if area else None,
         }
@@ -625,6 +629,7 @@ async def async_setup_entry(
 
         # Wasp in Box: reports the closed-door hold when it's on (#705).
         if area and area.config.closed_door_hold:
+            coordinator.wasp_sensor_areas.add(area_name)
             _LOGGER.debug(
                 "Wasp in Box sensor enabled for area %s, creating sensor", area_name
             )

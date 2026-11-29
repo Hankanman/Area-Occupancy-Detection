@@ -21,6 +21,7 @@ from custom_components.area_occupancy.coordinator import (
     _area_is_fading,
 )
 from custom_components.area_occupancy.data.config import Sensors
+from custom_components.area_occupancy.data.door_hold import DoorHold
 from custom_components.area_occupancy.data.entity_type import InputType
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
@@ -534,6 +535,32 @@ class TestAreaOccupancyCoordinator:
         mock_refresh.assert_not_called()
         assert len(coordinator.accuracy_samples_for(area_name)) == 1
         assert coordinator.online_prior_for(area_name) is not None
+
+    async def test_decay_timer_refreshes_while_a_hold_runs_without_decay(
+        self,
+        hass: HomeAssistant,
+        mock_realistic_config_entry: Mock,
+    ) -> None:
+        """A Wasp in Box hold expires on time even with decay off (#705)."""
+        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+        coordinator._global_decay_timer = Mock()
+        area = create_test_area(coordinator, area_name="Test Area")
+        coordinator.get_area = Mock(return_value=area)
+        area.config.decay.enabled = False
+        hold = DoorHold()
+        hold.state.held_from = dt_util.utcnow()
+        coordinator._door_holds["Test Area"] = hold
+
+        with (
+            patch.object(coordinator, "async_refresh", new=AsyncMock()) as mock_refresh,
+            patch(
+                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                return_value=None,
+            ),
+        ):
+            await coordinator._handle_decay_timer(dt_util.utcnow())
+
+        mock_refresh.assert_awaited_once()
 
     async def test_handle_decay_timer_checks_all_buttons_without_bypassing_occupied(
         self,
@@ -2377,3 +2404,18 @@ class TestApplySensorStatistics:
         assert all(
             e.likelihood_source == "database" for e in area.entities.entities.values()
         )
+
+
+class TestDoorReading:
+    """A door's open/closed/unreadable reading, for the hold's refreshes (#705)."""
+
+    @pytest.mark.parametrize(
+        ("state", "expected"),
+        [("on", True), ("off", False), ("unavailable", None), (None, None)],
+    )
+    def test_reading(self, state: str | None, expected: bool | None) -> None:
+        from custom_components.area_occupancy.coordinator import (  # noqa: PLC0415
+            _door_reading,
+        )
+
+        assert _door_reading(Mock(state=state) if state else None) is expected

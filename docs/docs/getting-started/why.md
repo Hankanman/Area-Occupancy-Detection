@@ -316,7 +316,7 @@ You're in the bathroom. Motion stops, but the door is closed.
 
 - Motion stops → but the door has been closed since you came in
 - Wasp in Box: nobody can have left through a closed door
-- Probability: held at 75% or more (above threshold) until the door opens
+- Probability: held at 75% or more (above threshold) until the door opens, or until the maximum duration (an hour by default) passes with no motion
 - Occupancy sensor → `on`
 - Your automation keeps lights on
 - You're comfortable

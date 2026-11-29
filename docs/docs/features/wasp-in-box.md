@@ -45,8 +45,8 @@ Each area with Wasp in Box on has a `binary_sensor.<area>_wasp_in_box` (device c
 
 | Attribute | Meaning |
 | --- | --- |
-| `held_since` | When the current hold began, or empty when not held. Motion behind the closed door renews the hold, not this time. |
-| `door_state` | `open` or `closed`: the area's doors as the hold last saw them. Any open door counts as open. |
+| `held_since` | When the current hold began, or empty when not held. Motion behind the closed door renews the hold, not this time. A hold already running when you upgraded from 2026.11 has no recorded start, so this stays empty until the next hold begins. |
+| `door_state` | `on` (open) or `off` (closed): the area's doors as the hold last saw them, as the sensor has always reported. Any open door counts as open. |
 | `max_duration` | The area's maximum duration, in seconds. |
 
 The area's **Occupancy Status** sensor already includes the hold. Use the Wasp in Box sensor when you want to know *why* a room reads occupied, or to act only on a closed-door hold.
@@ -62,7 +62,7 @@ What happens on upgrade:
   - **motion timeout:** the area's own motion timeout is used
   - **weight:** the hold is a floor, not a weighted input
   - **verification delay**
-- **The sensor** is driven by the hold. It reports `held_since`, `door_state` and `max_duration`. The old `motion_state`, `last_motion_time`, `last_door_time` and verification attributes are gone.
+- **The sensor** is driven by the hold. It reports `held_since`, `door_state` (still `on`/`off`) and `max_duration`. The old `motion_state`, `last_motion_time`, `last_door_time` and verification attributes are gone.
 - **The repair** that 2026.11.1 raised about the removal is cleared.
 
 **Why the old sensor went.** It was a separate state machine bolted onto the probability model, fed back as a motion sensor. Two things went wrong:

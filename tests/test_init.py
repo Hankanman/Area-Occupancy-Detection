@@ -612,8 +612,10 @@ class TestEntryUpdated:
             mock_area.entities.cleanup = AsyncMock()
             mock_area.entities.refresh_from_config = Mock()
             mock_area.entities.entity_ids = [f"binary_sensor.{aid}_motion"]
+            mock_area.config.closed_door_hold = False
             areas[f"Area {aid}"] = mock_area
         mock_coordinator.areas = areas
+        mock_coordinator.wasp_sensor_areas = set()
 
         return mock_coordinator
 
@@ -626,6 +628,42 @@ class TestEntryUpdated:
 
         # Should return without error
         await _async_entry_updated(hass, mock_config_entry)
+
+    @pytest.mark.parametrize(
+        ("hold_on", "sensor_exists", "reloads"),
+        [(True, False, True), (False, True, True), (True, True, False)],
+        ids=["turned-on", "turned-off", "unchanged"],
+    )
+    async def test_wasp_in_box_toggle_reloads_for_its_sensor(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: Mock,
+        hold_on: bool,
+        sensor_exists: bool,
+        reloads: bool,
+    ) -> None:
+        """Turning Wasp in Box on or off adds or removes its sensor (#705)."""
+        area_data = {CONF_AREA_ID: "test_area"}
+        object.__setattr__(mock_config_entry, "data", {})
+        object.__setattr__(
+            mock_config_entry, "subentries", make_area_subentries([area_data])
+        )
+        object.__setattr__(mock_config_entry, "options", {})
+        mock_coordinator = self._setup_coordinator_mock(
+            hass, mock_config_entry, area_ids=["test_area"]
+        )
+        mock_coordinator.areas["Area test_area"].config.closed_door_hold = hold_on
+        mock_coordinator.wasp_sensor_areas = (
+            {"Area test_area"} if sensor_exists else set()
+        )
+        hass.data[DOMAIN_CONST] = mock_coordinator
+
+        with patch.object(
+            hass.config_entries, "async_reload", new=AsyncMock()
+        ) as mock_reload:
+            await _async_entry_updated(hass, mock_config_entry)
+
+        assert mock_reload.await_count == (1 if reloads else 0)
 
     async def test_settings_change_lightweight_update(
         self, hass: HomeAssistant, mock_config_entry: Mock

@@ -276,7 +276,7 @@ class TestWaspInBoxSensor:
         assert sensor.is_on is True
         attributes = sensor.extra_state_attributes
         assert attributes["held_since"] == (self.T0 + timedelta(seconds=10)).isoformat()
-        assert attributes["door_state"] == "closed"
+        assert attributes["door_state"] == "off"
 
         # Motion again later renews the hold but not when it began.
         observe(600, doors_open=False, motion_on=False)
@@ -290,7 +290,7 @@ class TestWaspInBoxSensor:
         observe(800, doors_open=True, motion_on=False)
         assert sensor.is_on is False
         assert sensor.extra_state_attributes["held_since"] is None
-        assert sensor.extra_state_attributes["door_state"] == "open"
+        assert sensor.extra_state_attributes["door_state"] == "on"
 
 
 class TestAsyncSetupEntry:
