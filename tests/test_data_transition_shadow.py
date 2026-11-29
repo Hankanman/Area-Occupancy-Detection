@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+import math
 
 import pytest
 
@@ -168,6 +169,19 @@ class TestRobustness:
         )
         assert state.occupied == {"Hall": True}
         assert state.diff_history == [{"date": "2026-10-07", "max_diff": 0.1}]
+
+    def test_an_overflowing_timestamp_or_hour_drops_only_itself(self) -> None:
+        """Year 1 at +01:00 overflows converting to UTC; an infinite hour key."""
+        state = TransitionShadowState.from_dict(
+            {
+                "counts": {"Hall|": {math.inf: {"Kitchen": 1}, 12: {"Kitchen": 2}}},
+                "last_decay": "0001-01-01T00:00:00+01:00",
+                "occupied": {"Hall": True},
+            }
+        )
+        assert state.last_decay is None
+        assert state.counts == {"Hall|": {12: {"Kitchen": 2.0}}}
+        assert state.occupied == {"Hall": True}
 
     def test_a_streak_reaching_the_first_date_stops_there(self) -> None:
         shadow = TransitionShadow(

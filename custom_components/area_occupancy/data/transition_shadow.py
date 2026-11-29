@@ -63,7 +63,7 @@ def _parse_datetime(raw: object) -> datetime | None:
         return None
     try:
         return ensure_utc_datetime(datetime.fromisoformat(raw))
-    except ValueError:
+    except ValueError, OverflowError:
         return None
 
 
@@ -106,7 +106,7 @@ def _parse_counts(raw: object) -> Counts:
                 continue
             try:
                 hour = int(cast("str | int", raw_hour))
-            except TypeError, ValueError:
+            except TypeError, ValueError, OverflowError:
                 continue
             if not 0 <= hour < HOURS_PER_WEEK:
                 continue
