@@ -185,6 +185,7 @@ class Occupancy(
         await super().async_will_remove_from_hass()
 
     @callback
+    @override
     def async_entity_id_changed(self, old_entity_id: str) -> None:
         """Keep the area's record of this sensor's id after a rename (#614)."""
         _entity_id_changed_base(self, old_entity_id)
@@ -403,6 +404,7 @@ class WaspInBoxSensor(RestoreEntity, BinarySensorEntity):
         await super().async_will_remove_from_hass()
 
     @callback
+    @override
     def async_entity_id_changed(self, old_entity_id: str) -> None:
         """Move this sensor's id in its area after a rename (#614).
 
@@ -1106,6 +1108,7 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
         await super().async_will_remove_from_hass()
 
     @callback
+    @override
     def async_entity_id_changed(self, old_entity_id: str) -> None:
         """Move this sensor's input in its area after a rename (#614).
 
