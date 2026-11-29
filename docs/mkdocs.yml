@@ -84,8 +84,6 @@ markdown_extensions:
 plugins:
   - search:
       separator: '[\s\-,:!=\[\]()"/]+|(?!\b)(?=[A-Z][a-z])|\.(?!\d)|&[lg]t;'
-  - include-markdown:
-      preserve_includer_indent: false
   - minify:
       minify_html: true
 
@@ -138,4 +136,3 @@ nav:
       - Diagnostics: technical/diagnostics.md
       - Debugging: technical/debug.md
       - Test Harness: technical/dev-harness.md
-  - Simulator: simulator/index.md

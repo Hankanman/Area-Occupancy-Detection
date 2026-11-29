@@ -605,7 +605,7 @@ def check_export_config(instance: Instance, client: Client) -> Result:
     """The config export describes the whole instance, areas included.
 
     Worth its own check because the export is what users paste into bug
-    reports and the simulator, and because it reads the areas through a
+    reports, and because it reads the areas through a
     different path from everything else -- it once kept reading the legacy
     list after the areas had moved into subentries, and came back empty.
 
