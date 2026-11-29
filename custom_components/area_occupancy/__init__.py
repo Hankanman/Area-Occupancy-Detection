@@ -866,7 +866,7 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
             _LOGGER.info(
                 "Wasp in Box turned on or off, reloading to update its sensors"
             )
-            await hass.config_entries.async_reload(entry.entry_id)
+            _ = await hass.config_entries.async_reload(entry.entry_id)
             return
         # A newly added sensor starts with no recorded evidence: reconcile it
         # with its live state so its first change is a real transition (an
