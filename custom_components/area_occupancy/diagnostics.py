@@ -76,6 +76,7 @@ def _entity_snapshot(entity: Entity, correlation: float | None) -> dict[str, Any
         "previous_evidence": entity.previous_evidence,
         "last_updated": _isoformat(entity.last_updated),
         "analysis_error": entity.analysis_error,
+        "likelihood_source": entity.likelihood_source,
         "correlation_type": entity.correlation_type,
         "correlation_strength": correlation,
         "learned_active_range": (
@@ -350,6 +351,20 @@ def _area_snapshot(
             current["accuracy"] = metrics_to_diagnostics(accuracy)
             current["accuracy"].update(_accuracy_days(coordinator, area_name))
         current["prior_statistics"] = _prior_statistics(coordinator, area_name, area)
+        sensors = coordinator.sensor_statistics.area(area_name)
+        current["sensor_statistics"] = {
+            "seeded": sensors.seeded if sensors else False,
+            "ready": sensors.ready if sensors else False,
+            "last_hour_written": sensors.last_written.isoformat()
+            if sensors and sensors.last_written
+            else None,
+            "pending_hours": len(sensors.pending) if sensors else 0,
+            "from_statistics": sorted(
+                entity_id
+                for entity_id, entity in area.entities.entities.items()
+                if entity.likelihood_source == "statistics"
+            ),
+        }
         estimator = coordinator.online_prior_for(area_name)
         if estimator is not None:
             now = dt_util.utcnow()
@@ -388,7 +403,9 @@ def _area_snapshot(
         if likelihood_shadow is not None:
             from .data.analysis import db_likelihoods  # noqa: PLC0415
 
-            comparison = likelihood_shadow.compare(db_likelihoods(area))
+            comparison = likelihood_shadow.compare(
+                coordinator.database_likelihoods.get(area_name) or db_likelihoods(area)
+            )
             current["likelihood_shadow"] = {
                 "shadow_mode": True,
                 "engaged": False,

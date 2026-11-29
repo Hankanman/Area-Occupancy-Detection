@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import contextmanager
 import logging
 from pathlib import Path
@@ -69,7 +70,12 @@ from .data.prior_statistics import (
     STORE_VERSION as PRIOR_STATISTICS_STORE_VERSION,
     recorder_ready,
 )
-from .data.statistics_store import clear as clear_area_statistics
+from .data.sensor_statistics import (
+    STORE_KEY_PREFIX as SENSOR_STATISTICS_STORE_KEY_PREFIX,
+    STORE_VERSION as SENSOR_STATISTICS_STORE_VERSION,
+    statistic_ids as sensor_statistic_ids,
+)
+from .data.statistics_store import clear as clear_area_statistics, clear_series
 from .db.operations import delete_area_data as _delete_area_data
 from .db.schema import (
     AreaRelationships,
@@ -441,13 +447,33 @@ def _delete_entry_pipeline_repairs(hass: HomeAssistant, entry: ConfigEntry) -> N
             delete_pipeline_repairs(hass, str(data[CONF_AREA_ID]))
 
 
+def _entity_ids(area_data: Mapping[str, Any]) -> list[str]:
+    """Every entity id an area's stored config names, at any depth."""
+    found: list[str] = []
+
+    def walk(value: object) -> None:
+        if isinstance(value, str):
+            if "." in value and " " not in value:
+                found.append(value)
+        elif isinstance(value, Mapping):
+            for item in cast(Mapping[object, object], value).values():
+                walk(item)
+        elif isinstance(value, list | tuple):
+            for item in cast(list[object], value):
+                walk(item)
+
+    walk(area_data)
+    return sorted(set(found))
+
+
 async def _async_remove_prior_statistics(
     hass: HomeAssistant, entry: ConfigEntry, area_configs: list[dict[str, Any]]
 ) -> None:
-    """Remove the prior statistics (#500) of a removed entry.
+    """Remove the statistics (#500) of a removed entry.
 
-    The hour-in-progress Store, and each area's long-term statistics in
-    the recorder. Never raises, like the rest of the entry removal.
+    The hour-in-progress Stores, and each area's prior and sensor
+    long-term statistics in the recorder. Never raises, like the rest of
+    the entry removal.
     """
     try:
         await Store(
@@ -455,10 +481,18 @@ async def _async_remove_prior_statistics(
             PRIOR_STATISTICS_STORE_VERSION,
             f"{PRIOR_STATISTICS_STORE_KEY_PREFIX}.{entry.entry_id}",
         ).async_remove()
+        await Store(
+            hass,
+            SENSOR_STATISTICS_STORE_VERSION,
+            f"{SENSOR_STATISTICS_STORE_KEY_PREFIX}.{entry.entry_id}",
+        ).async_remove()
         if recorder_ready(hass):
             for area_data in area_configs:
                 if area_id := area_data.get(CONF_AREA_ID):
                     clear_area_statistics(hass, area_id)
+                    clear_series(
+                        hass, sensor_statistic_ids(area_id, _entity_ids(area_data))
+                    )
     except Exception:
         _LOGGER.exception(
             "Failed to remove prior statistics during entry removal %s",

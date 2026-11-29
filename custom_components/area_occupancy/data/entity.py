@@ -157,6 +157,9 @@ class Entity:
     analysis_error: str | None = None
     correlation_type: str | None = None
     correlation_coefficient: float | None = None
+    # Where the learned likelihoods came from in the last analysis:
+    # "database" or "statistics" (#500 transition release).
+    likelihood_source: str = "database"
     # Set by the health check when this sensor is flagged stuck active and
     # the user hasn't ignored the repair: the start of the stuck stretch.
     # While set, the sensor contributes no evidence (see ``is_stuck``).

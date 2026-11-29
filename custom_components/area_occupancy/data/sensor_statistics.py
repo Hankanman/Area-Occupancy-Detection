@@ -1,0 +1,422 @@
+"""The likelihoods' statistics, live: accumulate, write, seed and read (#500).
+
+The sensor counterpart of :mod:`.prior_statistics`. Each area keeps a
+:class:`SensorHourAccumulator` for the hour in progress, fed every tick
+with the live label (away time included) and its learnable sensors.
+Completed hours go to long-term statistics, and the hourly analysis reads
+the 30-day window back to compute each sensor's likelihoods
+(:mod:`.likelihood_statistics`).
+
+Series per area, ``area_occupancy:<area>_...``:
+
+* ``occupied_time_with_away``: the label's occupied seconds;
+* per binary sensor ``<entity>_active_occupied`` / ``_active_empty`` /
+  ``_reported`` (seconds);
+* per numeric sensor ``<entity>_occupied_count`` / ``_sum`` /
+  ``_squares`` and the same for ``empty``.
+
+Rows are written only where a value is non-zero, so a quiet sensor costs
+little. As with the prior, the first analysis seeds the history from the
+caller's seed (the database, via :mod:`..database_seed`); running sums are
+read back from the recorder; only the hour in progress is kept in a Store.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+import logging
+from typing import Any, Final, cast
+
+from homeassistant.components.recorder import get_instance
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
+
+from ..const import DOMAIN
+from .entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES
+from .likelihood_statistics import (
+    LIKELIHOOD_WINDOW_DAYS,
+    BinaryHour,
+    NumericHour,
+    SensorHourAccumulator,
+    SensorHours,
+    binary_likelihood,
+    numeric_likelihood,
+    window_seconds,
+    window_totals,
+)
+from .occupancy_statistics import hour_start
+from .prior_statistics import MAX_PENDING_HOURS, recorder_ready
+from .statistics_store import (
+    Series,
+    async_last_series,
+    async_read_series,
+    clear_series,
+    object_id,
+    write_series,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+STORE_VERSION: Final = 1
+STORE_KEY_PREFIX: Final = f"{DOMAIN}.sensor_statistics"
+
+AREA_OCCUPIED: Final = "occupied_time_with_away"
+BINARY_KINDS: Final = ("active_occupied", "active_empty", "reported")
+NUMERIC_KINDS: Final = (
+    "occupied_count",
+    "occupied_sum",
+    "occupied_squares",
+    "empty_count",
+    "empty_sum",
+    "empty_squares",
+)
+
+# (entity id, kind); the area's own series has an empty entity id.
+Key = tuple[str, str]
+_AREA_KEY: Final[Key] = ("", AREA_OCCUPIED)
+# Given now: the completed hours so far, and the hour in progress.
+SensorSeed = Callable[
+    [datetime], Awaitable[tuple[dict[datetime, SensorHours], SensorHours]]
+]
+
+
+@dataclass(frozen=True)
+class LearnableSensors:
+    """An area's sensors whose likelihoods are learned."""
+
+    # entity id -> active states
+    binary: Mapping[str, Sequence[str]]
+    numeric: Sequence[str]
+
+
+def learnable_sensors(entities: Mapping[str, Any]) -> LearnableSensors:
+    """The sensors the likelihood analysis learns, from an area's entities.
+
+    The same set as ``db.correlation.get_correlatable_entities_by_area``:
+    binary inputs with active states (motion and sleep are ground truth,
+    not correlates, so they aren't binary inputs) and numeric inputs.
+    """
+    binary: dict[str, Sequence[str]] = {}
+    numeric: list[str] = []
+    for entity_id, entity in entities.items():
+        entity_type = getattr(entity, "type", None)
+        input_type = getattr(entity_type, "input_type", None)
+        if input_type in BINARY_INPUT_TYPES:
+            states = getattr(entity_type, "active_states", None)
+            if states:
+                binary[entity_id] = list(states)
+        elif input_type in NUMERIC_INPUT_TYPES:
+            numeric.append(entity_id)
+    return LearnableSensors(binary, numeric)
+
+
+def series_for(
+    stat_key: str, area_name: str, binary: Sequence[str], numeric: Sequence[str]
+) -> dict[Key, Series]:
+    """The series of an area and the given sensors."""
+    series: dict[Key, Series] = {
+        _AREA_KEY: Series(
+            object_id(stat_key, AREA_OCCUPIED),
+            f"{area_name} occupied time (away included)",
+        )
+    }
+    for entity_id in binary:
+        for kind in BINARY_KINDS:
+            series[(entity_id, kind)] = Series(
+                object_id(stat_key, entity_id, kind),
+                f"{area_name} {entity_id} {kind.replace('_', ' ')}",
+            )
+    for entity_id in numeric:
+        for kind in NUMERIC_KINDS:
+            series[(entity_id, kind)] = Series(
+                object_id(stat_key, entity_id, kind),
+                f"{area_name} {entity_id} {kind.replace('_', ' ')}",
+                unit=None,
+                unit_class=None,
+            )
+    return series
+
+
+def _from_values(values: Mapping[Key, float], sensors: LearnableSensors) -> SensorHours:
+    return SensorHours(
+        occupied=values.get(_AREA_KEY, 0.0),
+        binary={
+            e: BinaryHour(*(values.get((e, k), 0.0) for k in BINARY_KINDS))
+            for e in sensors.binary
+            if any((e, k) in values for k in BINARY_KINDS)
+        },
+        numeric={
+            e: NumericHour(*(values.get((e, k), 0.0) for k in NUMERIC_KINDS))
+            for e in sensors.numeric
+            if any((e, k) in values for k in NUMERIC_KINDS)
+        },
+    )
+
+
+def likelihoods_from_hours(
+    hours: Mapping[datetime, SensorHours],
+    current: SensorHours,
+    sensors: LearnableSensors,
+    now: datetime,
+) -> dict[str, dict[str, Any]]:
+    """Each sensor's likelihood results over the 30-day window to ``now``.
+
+    Args:
+        hours: Completed hours.
+        current: The hour in progress.
+        sensors: The sensors to report.
+        now: End of the window.
+    """
+    window_start = now - timedelta(days=LIKELIHOOD_WINDOW_DAYS)
+    occupied = window_totals(
+        {h: (v.occupied,) for h, v in hours.items()},
+        window_start,
+        now,
+        (current.occupied,),
+    )
+    length = window_seconds(window_start, now)
+    results: dict[str, dict[str, Any]] = {}
+    for entity_id in sensors.binary:
+        sums = window_totals(
+            {h: v.binary[entity_id] for h, v in hours.items() if entity_id in v.binary},
+            window_start,
+            now,
+            current.binary.get(entity_id),
+        )
+        result = binary_likelihood(
+            BinaryHour(*sums) if sums else None,
+            occupied[0] if occupied else 0.0,
+            length,
+        )
+        results[entity_id] = {
+            "prob_given_true": result.prob_given_true,
+            "prob_given_false": result.prob_given_false,
+            "analysis_error": result.analysis_error,
+        }
+    for entity_id in sensors.numeric:
+        sums = window_totals(
+            {
+                h: v.numeric[entity_id]
+                for h, v in hours.items()
+                if entity_id in v.numeric
+            },
+            window_start,
+            now,
+            current.numeric.get(entity_id),
+        )
+        results[entity_id] = numeric_likelihood(NumericHour(*sums) if sums else None)
+    return results
+
+
+def _values(hours: SensorHours) -> dict[Key, float]:
+    values: dict[Key, float] = {_AREA_KEY: hours.occupied}
+    for entity_id, row in hours.binary.items():
+        values.update(
+            {(entity_id, k): v for k, v in zip(BINARY_KINDS, row, strict=True)}
+        )
+    for entity_id, row in hours.numeric.items():
+        values.update(
+            {(entity_id, k): v for k, v in zip(NUMERIC_KINDS, row, strict=True)}
+        )
+    return values
+
+
+@dataclass
+class AreaSensors:
+    """One area's sensor statistics state."""
+
+    accumulator: SensorHourAccumulator = field(default_factory=SensorHourAccumulator)
+    seeded: bool = False
+    sums: dict[Key, float] | None = None
+    last_written: datetime | None = None
+    pending: dict[datetime, SensorHours] = field(default_factory=dict)
+
+    @property
+    def ready(self) -> bool:
+        """Whether completed hours can go straight to the recorder."""
+        return self.seeded and self.sums is not None
+
+
+class SensorStatistics:
+    """Every area's sensor statistics, for one config entry."""
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        """Set up the Store; nothing is read until :meth:`async_load`."""
+        self.hass: HomeAssistant = hass
+        self._store: Store[dict[str, dict[str, Any]]] = Store(
+            hass, STORE_VERSION, f"{STORE_KEY_PREFIX}.{entry_id}"
+        )
+        self._areas: dict[str, AreaSensors] = {}
+
+    def area(self, area_name: str) -> AreaSensors | None:
+        """An area's state, if it has any."""
+        return self._areas.get(area_name)
+
+    async def async_load(self, area_names: Sequence[str]) -> None:
+        """Restore the hours in progress and seeded flags for known areas."""
+        stored = await self._store.async_load() or {}
+        for name in area_names:
+            data = stored.get(name)
+            if not isinstance(data, dict):
+                continue
+            accumulator = data.get("accumulator")
+            self._areas[name] = AreaSensors(
+                accumulator=SensorHourAccumulator.from_dict(
+                    cast(dict[str, object], accumulator)
+                )
+                if isinstance(accumulator, dict)
+                else SensorHourAccumulator(),
+                seeded=data.get("seeded") is True,
+            )
+
+    async def async_save(self) -> None:
+        """Save the hours in progress and seeded flags."""
+        await self._store.async_save(
+            {
+                name: {"accumulator": a.accumulator.to_dict(), "seeded": a.seeded}
+                for name, a in self._areas.items()
+            }
+        )
+
+    def observe(
+        self,
+        area_name: str,
+        stat_key: str,
+        now: datetime,
+        *,
+        occupied: bool,
+        binary: Mapping[str, tuple[bool, bool]],
+        numeric: Mapping[str, float],
+        max_gap_seconds: float,
+    ) -> None:
+        """Record one tick, writing (or holding) any hour it completed."""
+        state = self._areas.setdefault(area_name, AreaSensors())
+        done = state.accumulator.observe(
+            now,
+            occupied=occupied,
+            binary=binary,
+            numeric=numeric,
+            max_gap_seconds=max_gap_seconds,
+        )
+        if not done:
+            return
+        if state.ready and recorder_ready(self.hass):
+            self._write(state, stat_key, area_name, done)
+            return
+        state.pending.update(done)
+        for hour in sorted(state.pending)[:-MAX_PENDING_HOURS]:
+            del state.pending[hour]
+
+    def _write(
+        self,
+        state: AreaSensors,
+        stat_key: str,
+        area_name: str,
+        hours: Mapping[datetime, SensorHours],
+    ) -> None:
+        last = state.last_written
+        new = {h: v for h, v in hours.items() if last is None or h > last}
+        if not new:
+            return
+        binary = sorted({e for h in new.values() for e in h.binary})
+        numeric = sorted({e for h in new.values() for e in h.numeric})
+        state.sums = {
+            **(state.sums or {}),
+            **write_series(
+                self.hass,
+                series_for(stat_key, area_name, binary, numeric),
+                {h: _values(v) for h, v in new.items()},
+                state.sums or {},
+                skip_zero=True,
+            ),
+        }
+        state.last_written = max(new)
+
+    async def async_prepare(
+        self,
+        area_name: str,
+        stat_key: str,
+        sensors: LearnableSensors,
+        now: datetime,
+        seed: SensorSeed,
+    ) -> None:
+        """Make an area's statistics ready: read the sums, seed once, flush."""
+        if not recorder_ready(self.hass):
+            return
+        state = self._areas.setdefault(area_name, AreaSensors())
+        if state.sums is None:
+            state.last_written, state.sums = await async_last_series(
+                self.hass,
+                series_for(stat_key, area_name, list(sensors.binary), sensors.numeric),
+            )
+            if state.last_written is not None:
+                state.seeded = True
+        if not state.seeded:
+            await self._async_seed(state, area_name, stat_key, now, seed)
+            return
+        if state.pending:
+            self._write(state, stat_key, area_name, state.pending)
+            state.pending = {}
+
+    async def _async_seed(
+        self,
+        state: AreaSensors,
+        area_name: str,
+        stat_key: str,
+        now: datetime,
+        seed: SensorSeed,
+    ) -> None:
+        current_hour = hour_start(now)
+        hours, current = await seed(now)
+        if self._areas.get(area_name) is not state:
+            return
+        completed = {h: v for h, v in hours.items() if h < current_hour}
+        state.sums = state.sums or {}
+        self._write(state, stat_key, area_name, completed)
+        state.accumulator.start_hour(current_hour, current)
+        state.pending = {}
+        state.seeded = True
+        await get_instance(self.hass).async_block_till_done()
+        _LOGGER.info(
+            "Sensor statistics for area %s seeded: %d hours", area_name, len(completed)
+        )
+
+    async def async_likelihoods(
+        self,
+        area_name: str,
+        stat_key: str,
+        sensors: LearnableSensors,
+        now: datetime,
+    ) -> dict[str, dict[str, Any]] | None:
+        """Each learnable sensor's likelihood results, or ``None`` if not ready.
+
+        Binary sensors get ``prob_given_true``, ``prob_given_false`` and
+        ``analysis_error``; numeric sensors the database's correlation
+        result fields. Both are what ``Entity.update_binary_likelihoods``
+        and ``Entity.update_correlation`` take.
+        """
+        state = self._areas.get(area_name)
+        if state is None or not state.ready or not recorder_ready(self.hass):
+            return None
+        window_start = now - timedelta(days=LIKELIHOOD_WINDOW_DAYS)
+        # Before the await: an hour rolling over meanwhile would otherwise
+        # hand over totals from after ``now``.
+        current = state.accumulator.current
+        series = series_for(stat_key, area_name, list(sensors.binary), sensors.numeric)
+        values = await async_read_series(self.hass, series, hour_start(window_start))
+        hours = {hour: _from_values(row, sensors) for hour, row in values.items()}
+        return likelihoods_from_hours(hours, current, sensors, now)
+
+    def remove(self, area_name: str, stat_key: str, entity_ids: Sequence[str]) -> None:
+        """Forget an area and delete its sensor statistics."""
+        _ = self._areas.pop(area_name, None)
+        if recorder_ready(self.hass):
+            clear_series(self.hass, statistic_ids(stat_key, entity_ids))
+
+
+def statistic_ids(stat_key: str, entity_ids: Sequence[str]) -> list[str]:
+    """Every sensor statistic id an area with these entities could have."""
+    series = series_for(stat_key, "", entity_ids, entity_ids)
+    return [spec.statistic_id for spec in series.values()]

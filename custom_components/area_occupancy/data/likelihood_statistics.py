@@ -310,6 +310,13 @@ class SensorHourAccumulator:
         self.binary = {}
         self.numeric = {}
 
+    def start_hour(self, hour: datetime, totals: SensorHours) -> None:
+        """Continue ``hour`` from totals gathered elsewhere (the database)."""
+        self.hour = hour
+        self.occupied = totals.occupied
+        self.binary = {k: list(v) for k, v in totals.binary.items()}
+        self.numeric = {k: list(v) for k, v in totals.numeric.items()}
+
     @property
     def current(self) -> SensorHours:
         """The hour in progress so far."""
