@@ -1010,6 +1010,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             motion_active=truth, now=now
         )
         away = self.household_away()
+        # Every tick, so the last-reported time stays fresh while occupied.
+        reporting = self._motion_reporting(area_name, area, now)
         # The prior's statistics (#500), counted as the database counts
         # them: away time is neither occupied nor observed.
         self.prior_statistics.observe(
@@ -1017,8 +1019,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             area.statistics_key,
             now,
             occupied=truth and not away,
-            observed=(truth or self._motion_reporting(area_name, area, now))
-            and not away,
+            observed=(truth or reporting) and not away,
             max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
         )
         # Away mode (#584, shadow): what the away prior would have decided.

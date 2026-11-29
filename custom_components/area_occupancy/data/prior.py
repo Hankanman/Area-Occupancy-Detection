@@ -107,7 +107,13 @@ class Prior:
         # or "database"), and the database's own global prior, kept for
         # diagnostics through the transition release (#500).
         self.source: str = "database"
+        # The database's own values, kept apart from the live ones so a
+        # deferred database calculation can't adopt the statistics' value,
+        # and so the online-prior shadow still compares with the database.
         self.database_global_prior: float | None = None
+        self.database_calculated_at: datetime | None = None
+        self.database_time_priors: dict[tuple[int, int], float] | None = None
+        self.database_time_prior_points: dict[tuple[int, int], int] | None = None
 
     @property
     def value(self) -> float:
@@ -438,7 +444,9 @@ class Prior:
             dict.fromkeys(keys, 0),
         )
 
-    def load_time_priors(self) -> dict[tuple[int, int], float] | None:
+    def load_time_priors(
+        self, fallback_global: float | None = None
+    ) -> dict[tuple[int, int], float] | None:
         """Load all 168 time priors from database into cache.
 
         Reads the stored slots in a single query and fills the rest of the
@@ -464,25 +472,65 @@ class Prior:
         stored = self.db.get_stored_time_priors(area_name=self.area_name)
         if stored is None:
             return None
-        return self._publish_time_priors(stored)
+        return self._publish_time_priors(stored, fallback_global)
+
+    def remember_database_priors(
+        self, *, global_calculated: bool, slots_loaded: bool
+    ) -> None:
+        """Snapshot what the database analysis just produced (#500).
+
+        Args:
+            global_calculated: Whether the database set a new global prior
+                this run. When it deferred, the live value may be the
+                statistics', so the previous snapshot is kept.
+            slots_loaded: Whether the weekly grid was just reloaded from the
+                database; if the read failed, the cache may hold the
+                statistics' slots, so the previous snapshot is kept.
+        """
+        if global_calculated or self.database_global_prior is None:
+            self.database_global_prior = self.global_prior
+            self.database_calculated_at = self.last_calculation_at
+        if slots_loaded:
+            self.database_time_priors = self._cached_time_priors
+            self.database_time_prior_points = self._cached_time_prior_points
+
+    def restore_database_priors(self) -> None:
+        """Put the database's values back in use (statistics unavailable)."""
+        self.source = "database"
+        if (
+            self.database_global_prior is not None
+            and self.global_prior != self.database_global_prior
+        ):
+            self.set_global_prior(
+                self.database_global_prior,
+                calculation_date=self.database_calculated_at,
+            )
+        if self.database_time_priors is not None:
+            self._cached_time_priors = self.database_time_priors
+            self._cached_time_prior_points = self.database_time_prior_points
 
     def apply_statistics(
         self,
         global_prior: float,
-        time_priors: dict[tuple[int, int], float],
+        time_priors: dict[tuple[int, int], float] | None,
         data_points: dict[tuple[int, int], int],
     ) -> None:
         """Use priors computed from the hourly statistics (#500).
 
-        Replaces the global prior and the whole weekly grid at once, as
-        :meth:`load_time_priors` does from the database.
+        Replaces the global prior and, unless ``time_priors`` is ``None``,
+        the whole weekly grid at once, as :meth:`load_time_priors` does from
+        the database.
 
         Args:
             global_prior: The global prior.
-            time_priors: Learned weekly slots, ``(weekday, hour)`` to prior.
+            time_priors: Learned weekly slots, ``(weekday, hour)`` to prior,
+                or ``None`` to keep the database's grid.
             data_points: Weeks of data behind each learned slot.
         """
+        self.source = "statistics"
         self.set_global_prior(global_prior)
+        if time_priors is None:
+            return
         _ = self._publish_time_priors(
             {
                 key: (value, data_points.get(key, 0))
@@ -491,10 +539,20 @@ class Prior:
         )
 
     def _publish_time_priors(
-        self, stored: dict[tuple[int, int], tuple[float, int]]
+        self,
+        stored: dict[tuple[int, int], tuple[float, int]],
+        fallback_global: float | None = None,
     ) -> dict[tuple[int, int], float]:
-        """Fill the weekly grid from learned slots and publish it."""
-        fallback = self.unlearned_slot_prior
+        """Fill the weekly grid from learned slots and publish it.
+
+        ``fallback_global`` fills unlearned slots in place of the live
+        global prior (the database's, while the statistics' is in use).
+        """
+        fallback = (
+            self.unlearned_slot_prior
+            if fallback_global is None
+            else max(TIME_PRIOR_MIN_BOUND, min(TIME_PRIOR_MAX_BOUND, fallback_global))
+        )
 
         priors: dict[tuple[int, int], float] = {}
         points: dict[tuple[int, int], int] = {}

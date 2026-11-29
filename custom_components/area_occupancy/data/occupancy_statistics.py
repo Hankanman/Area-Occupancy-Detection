@@ -17,8 +17,9 @@ functions; reading and writing the recorder lives beside it.
 
 Hours are UTC hours, as long-term statistics are. A slot is the local hour
 an hour starts in, which is exact wherever the UTC offset is a whole number
-of hours; in a half-hour zone each UTC hour is attributed to the local hour
-it starts in.
+of hours. Where it isn't (India, Iran, parts of Australia), one UTC hour
+spans two local hours and can't be split faithfully, so callers keep the
+database's weekly slots there (:func:`whole_hour_offsets`).
 """
 
 from __future__ import annotations
@@ -87,6 +88,20 @@ def hourly_totals(occupied: Iterable[Span], observed: Iterable[Span]) -> HourlyT
         for bucket, seen in observed_by_hour.items()
         if seen > 0
     }
+
+
+def whole_hour_offsets(now: datetime) -> bool:
+    """Whether local time is a whole number of hours from UTC, now and half a year ago.
+
+    Only then does each UTC hour fall in exactly one local hour, so the
+    weekly slots from hourly statistics match the database's. Checking
+    half a year back catches either side of a clock change.
+    """
+    return all(
+        (offset := to_local(moment).utcoffset()) is not None
+        and offset.total_seconds() % 3600 == 0
+        for moment in (now, now - timedelta(days=182))
+    )
 
 
 @dataclass(frozen=True)

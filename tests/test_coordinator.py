@@ -2283,7 +2283,9 @@ class TestPriorStatisticsTicks:
         now = dt_util.utcnow()
         with (
             patch.object(coordinator, "_label_ground_truth", return_value=truth),
-            patch.object(coordinator, "_motion_reporting", return_value=reporting),
+            patch.object(
+                coordinator, "_motion_reporting", return_value=reporting
+            ) as motion_reporting,
             patch.object(coordinator, "household_away", return_value=away),
             patch.object(coordinator.prior_statistics, "observe") as observe,
         ):
@@ -2295,3 +2297,5 @@ class TestPriorStatisticsTicks:
         assert (kwargs["occupied"], kwargs["observed"]) == expected
         assert kwargs["max_gap_seconds"] == 600
         assert observe.call_args.args[1] == area.statistics_key
+        # Asked every tick, so the last report stays fresh while occupied.
+        motion_reporting.assert_called_once()

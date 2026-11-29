@@ -219,6 +219,9 @@ class PriorStatistics:
         current_hour = hour_start(now)
         start = hour_start(now - timedelta(days=DEFAULT_LOOKBACK_DAYS))
         spans: SeedSpans = await load_spans(start)
+        if self._series.get(area_name) is not series:
+            # The area was removed or purged while the spans loaded.
+            return
         coverage, occupied = observed_coverage(
             list(spans.observed), list(spans.occupied), start, now, spans.away
         )
@@ -251,10 +254,13 @@ class PriorStatistics:
         if series is None or not series.ready or not recorder_ready(self.hass):
             return None
         window_start = now - timedelta(days=days)
+        # Before the await: an hour rolling over meanwhile would otherwise
+        # hand over totals from after ``now``.
+        current = series.accumulator.current
         hours = await statistics_store.async_read_hours(
             self.hass, stat_key, hour_start(window_start)
         )
-        return priors_from_hours(hours, window_start, now, series.accumulator.current)
+        return priors_from_hours(hours, window_start, now, current)
 
     def remove(self, area_name: str, stat_key: str) -> None:
         """Forget an area and delete its statistics (the area was removed)."""

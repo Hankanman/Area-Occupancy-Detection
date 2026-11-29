@@ -24,6 +24,7 @@ from custom_components.area_occupancy.data.occupancy_statistics import (
     priors_from_hours,
     seconds_per_hour,
     utc,
+    whole_hour_offsets,
 )
 from homeassistant.util import dt as dt_util
 
@@ -143,6 +144,21 @@ class TestPriors:
         result = priors_from_hours(hours, start, start + timedelta(hours=40))
         assert result.observed_seconds == 30 * 3600
         assert result.global_prior == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize(
+    ("zone", "expected"),
+    [
+        ("Europe/London", True),
+        ("UTC", True),
+        ("Asia/Kolkata", False),
+        ("Australia/Adelaide", False),
+        ("America/St_Johns", False),
+    ],
+)
+def test_whole_hour_offsets(zone: str, expected: bool) -> None:
+    dt_util.set_default_time_zone(ZoneInfo(zone))
+    assert whole_hour_offsets(utc(2026, 11, 2, 12)) is expected
 
 
 class TestHourAccumulator:

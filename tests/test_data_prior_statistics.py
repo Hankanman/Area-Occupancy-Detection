@@ -202,6 +202,22 @@ async def test_remove_clears_the_area(
     assert await async_read_hours(hass, "lounge", NOW - timedelta(days=DAYS)) == {}
 
 
+async def test_an_area_removed_while_seeding_writes_nothing(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    occupied, observed, away = _history()
+    stats = PriorStatistics(hass, "entry")
+
+    async def load(start: datetime) -> SeedSpans:
+        stats.remove("Lounge", "lounge")
+        return SeedSpans(occupied, observed, away)
+
+    await stats.async_prepare("Lounge", "lounge", NOW, load)
+    await async_wait_recording_done(hass)
+    assert stats.series("Lounge") is None
+    assert await async_read_hours(hass, "lounge", NOW - timedelta(days=DAYS)) == {}
+
+
 async def test_nothing_without_the_recorder(hass: HomeAssistant) -> None:
     stats = PriorStatistics(hass, "entry")
 

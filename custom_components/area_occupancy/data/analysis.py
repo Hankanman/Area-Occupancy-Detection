@@ -42,6 +42,7 @@ from ..time_utils import ensure_utc_datetime, to_local, to_utc
 from ..utils import format_area_names
 from .entity import entity_signature, ground_truth_signature
 from .entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES
+from .occupancy_statistics import whole_hour_offsets
 from .online_prior import OnlinePriorEstimator, is_stale
 from .prior import DEFAULT_SLOT_MINUTES, Prior
 from .types import ZonePriors
@@ -532,8 +533,8 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
         # (their cache value is a fill, not an observation).
         bucket_diff: float | None = None
         buckets_compared = 0
-        db_slots = area.prior._cached_time_priors  # noqa: SLF001
-        db_points = getattr(area.prior, "_cached_time_prior_points", None)
+        db_slots = area.prior.database_time_priors
+        db_points = area.prior.database_time_prior_points
         if db_slots:
             diffs: list[float] = []
             for (day_of_week, time_slot), db_value in db_slots.items():
@@ -684,6 +685,7 @@ async def start_prior_analysis(
     analysis_period_days: int = DEFAULT_LOOKBACK_DAYS,
 ) -> None:
     """Start prior analysis for an area (wrapper for PriorAnalyzer)."""
+    calculated_before = prior.last_calculation_at
     try:
         analyzer = PriorAnalyzer(coordinator, area_name)
         await coordinator.hass.async_add_executor_job(
@@ -694,22 +696,44 @@ async def start_prior_analysis(
 
     # Publish the time priors this run saved. Refreshes keep using the
     # previous snapshot until this completes; time_prior never reads SQLite.
-    await coordinator.hass.async_add_executor_job(prior.load_time_priors)
-    prior.database_global_prior = prior.global_prior
-    prior.source = "database"
+    # When the database deferred, the live global prior may be the
+    # statistics', so unlearned slots are filled from the database's own.
+    global_calculated = prior.last_calculation_at != calculated_before
+    loaded = await coordinator.hass.async_add_executor_job(
+        prior.load_time_priors,
+        None if global_calculated else prior.database_global_prior,
+    )
+    prior.remember_database_priors(
+        global_calculated=global_calculated, slots_loaded=loaded is not None
+    )
 
     # The same priors from the hourly statistics (#500), which take over
     # once they're seeded and past the warm-up. The database's values stay
     # in use otherwise, and in diagnostics for comparison.
+    if not await _apply_statistics_prior(
+        coordinator, area_name, prior, analysis_period_days
+    ):
+        prior.restore_database_priors()
+
+
+async def _apply_statistics_prior(
+    coordinator: AreaOccupancyCoordinator,
+    area_name: str,
+    prior: Prior,
+    analysis_period_days: int,
+) -> bool:
+    """Put the statistics' priors in use, if they're ready (#500).
+
+    Returns:
+        Whether the statistics' priors are now in use.
+    """
     area = coordinator.areas.get(area_name)
     if area is None:
-        return
+        return False
+    now = dt_util.utcnow()
     try:
         result = await coordinator.prior_statistics.async_priors(
-            area_name,
-            area.statistics_key,
-            dt_util.utcnow(),
-            analysis_period_days,
+            area_name, area.statistics_key, now, analysis_period_days
         )
     except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
         _LOGGER.warning(
@@ -718,11 +742,17 @@ async def start_prior_analysis(
             area_name,
             err,
         )
-        return
+        return False
     if result is None or result.global_prior is None:
-        return
-    prior.apply_statistics(result.global_prior, result.time_priors, result.data_points)
-    prior.source = "statistics"
+        return False
+    # Hourly statistics can't split an hour between two local hours, so
+    # where the clock is offset by a part-hour the weekly slots stay the
+    # database's; the global prior doesn't depend on the slots.
+    prior.apply_statistics(
+        result.global_prior,
+        result.time_priors if whole_hour_offsets(now) else None,
+        result.data_points,
+    )
     _LOGGER.debug(
         "Prior for area %s from statistics: %.4f (database: %s)",
         area_name,
@@ -731,6 +761,7 @@ async def start_prior_analysis(
         if prior.database_global_prior is not None
         else "none",
     )
+    return True
 
 
 def db_likelihoods(area: Area) -> dict[str, dict[str, float]]:
