@@ -103,6 +103,64 @@ class TestDetection:
         )
 
 
+class TestRobustness:
+    """Bad stored data, out-of-order ticks and dead counts (#673)."""
+
+    @pytest.mark.parametrize(("days", "kept"), [(390, True), (420, False)])
+    def test_dead_counts_are_dropped(self, days: int, kept: bool) -> None:
+        """A count of 1 falls below 1e-4 after about 399 days (13.3 half-lives)."""
+        shadow = TransitionShadow(
+            TransitionShadowState(
+                counts={"Hall|": {12: {"Kitchen": 1.0}}}, last_decay=_t(0)
+            )
+        )
+        shadow.observe(now=_t(0) + timedelta(days=days), labels={}, adjacency=ADJACENCY)
+        assert ("Hall|" in shadow.state.counts) is kept
+
+    def test_an_out_of_order_tick_does_not_move_the_decay_back(self) -> None:
+        shadow = TransitionShadow(
+            TransitionShadowState(
+                counts={"Hall|": {12: {"Kitchen": 4.0}}}, last_decay=_t(3600)
+            )
+        )
+        shadow.observe(now=_t(0), labels={}, adjacency=ADJACENCY)
+        assert shadow.state.last_decay == _t(3600)
+        # Before: the anchor moved back an hour, so the next tick decayed
+        # that hour a second time.
+        shadow.observe(now=_t(3600), labels={}, adjacency=ADJACENCY)
+        assert shadow.state.counts["Hall|"][12]["Kitchen"] == pytest.approx(4.0)
+
+    def test_bad_parts_of_stored_state_are_dropped_one_by_one(self) -> None:
+        state = TransitionShadowState.from_dict(
+            {
+                "counts": {
+                    "Hall|": {
+                        "12": {"Kitchen": 3, "Bad": "x", "Neg": -1},
+                        "999": {"Kitchen": 1},
+                    },
+                    "Junk|": "not a mapping",
+                },
+                "last_decay": "not a date",
+                "occupied": {"Hall": 1},
+                "recent_ends": [["Hall", T.isoformat()], ["Bad"], 7],
+                "diff_history": [
+                    {"date": "2026-10-07", "max_diff": 0.1},
+                    {"date": "nope", "max_diff": 0.2},
+                ],
+            }
+        )
+        # Before: any one bad value emptied the whole state.
+        assert state.counts == {"Hall|": {12: {"Kitchen": 3.0}}}
+        assert state.last_decay is None
+        assert state.occupied == {"Hall": True}
+        assert state.recent_ends == [("Hall", T)]
+        assert state.diff_history == [{"date": "2026-10-07", "max_diff": 0.1}]
+
+    @pytest.mark.parametrize("data", [None, [], "x", 3])
+    def test_a_non_mapping_restores_empty(self, data: object) -> None:
+        assert TransitionShadowState.from_dict(data) == TransitionShadowState()
+
+
 class TestCompare:
     def test_next_room_shares(self) -> None:
         """Live Hall -> Kitchen 4, Bedroom 1 (0.8/0.2); DB 3/2 (0.6/0.4): 0.2."""

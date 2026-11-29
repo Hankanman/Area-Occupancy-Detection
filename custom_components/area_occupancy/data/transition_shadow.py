@@ -20,7 +20,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import math
-from typing import Any
+from typing import Any, cast
 
 from ..const import (
     ADJACENCY_RECENCY_HALF_LIFE_DAYS,
@@ -47,18 +47,18 @@ def _hour_of_week(ts: datetime) -> int:
     return local.weekday() * 24 + local.hour
 
 
-def _as_count(value: Any) -> float | None:
+def _as_count(value: object) -> float | None:
     """Return ``value`` as a finite, non-negative float, else ``None``."""
     if isinstance(value, bool):
         return None
     try:
-        number = float(value)
+        number = float(cast("str | float", value))
     except TypeError, ValueError:
         return None
     return number if math.isfinite(number) and number >= 0 else None
 
 
-def _parse_datetime(raw: Any) -> datetime | None:
+def _parse_datetime(raw: object) -> datetime | None:
     if not isinstance(raw, str) or not raw:
         return None
     try:
@@ -67,7 +67,7 @@ def _parse_datetime(raw: Any) -> datetime | None:
         return None
 
 
-def _parse_day(raw: Any) -> date | None:
+def _parse_day(raw: object) -> date | None:
     if not isinstance(raw, str):
         return None
     try:
@@ -76,19 +76,36 @@ def _parse_day(raw: Any) -> date | None:
         return None
 
 
-def _parse_counts(raw: Any) -> Counts:
-    if not isinstance(raw, dict):
+def _mapping(raw: object) -> dict[object, object] | None:
+    """``raw`` as a mapping of unknown keys and values, or None."""
+    return cast("dict[object, object]", raw) if isinstance(raw, dict) else None
+
+
+def _sequence(raw: object) -> list[object] | tuple[object, ...] | None:
+    """``raw`` as a list or tuple of unknown items, or None."""
+    if isinstance(raw, list):
+        return cast("list[object]", raw)
+    if isinstance(raw, tuple):
+        return cast("tuple[object, ...]", raw)
+    return None
+
+
+def _parse_counts(raw: object) -> Counts:
+    chains = _mapping(raw)
+    if chains is None:
         return {}
     counts: Counts = {}
-    for chain, by_hour in raw.items():
-        if not isinstance(chain, str) or not isinstance(by_hour, dict):
+    for chain, raw_by_hour in chains.items():
+        by_hour = _mapping(raw_by_hour)
+        if not isinstance(chain, str) or by_hour is None:
             continue
         hours: dict[int, dict[str, float]] = {}
-        for raw_hour, tos in by_hour.items():
-            if isinstance(raw_hour, bool) or not isinstance(tos, dict):
+        for raw_hour, raw_tos in by_hour.items():
+            tos = _mapping(raw_tos)
+            if isinstance(raw_hour, bool) or tos is None:
                 continue
             try:
-                hour = int(raw_hour)
+                hour = int(cast("str | int", raw_hour))
             except TypeError, ValueError:
                 continue
             if not 0 <= hour < HOURS_PER_WEEK:
@@ -105,12 +122,13 @@ def _parse_counts(raw: Any) -> Counts:
     return counts
 
 
-def _parse_recent_ends(raw: Any) -> list[tuple[str, datetime]]:
+def _parse_recent_ends(raw: object) -> list[tuple[str, datetime]]:
     if not isinstance(raw, list):
         return []
     ends: list[tuple[str, datetime]] = []
-    for item in raw:
-        if not isinstance(item, (list, tuple)) or len(item) != 2:
+    for raw_item in cast("list[object]", raw):
+        item = _sequence(raw_item)
+        if item is None or len(item) != 2:
             continue
         area, raw_time = item
         if isinstance(area, str) and (ts := _parse_datetime(raw_time)) is not None:
@@ -118,12 +136,13 @@ def _parse_recent_ends(raw: Any) -> list[tuple[str, datetime]]:
     return ends[-MAX_RECENT_ENDS:]
 
 
-def _parse_diff_history(raw: Any) -> list[dict[str, Any]]:
+def _parse_diff_history(raw: object) -> list[dict[str, Any]]:
     if not isinstance(raw, list):
         return []
     history: list[dict[str, Any]] = []
-    for item in raw:
-        if not isinstance(item, dict):
+    for raw_item in cast("list[object]", raw):
+        item = _mapping(raw_item)
+        if item is None:
             continue
         day = item.get("date")
         diff = _as_count(item.get("max_diff"))
@@ -158,21 +177,18 @@ class TransitionShadowState:
         }
 
     @classmethod
-    def from_dict(cls, data: Any) -> TransitionShadowState:
+    def from_dict(cls, data: object) -> TransitionShadowState:
         """Restore from storage; malformed parts are dropped individually."""
-        if not isinstance(data, dict):
+        raw = _mapping(data)
+        if raw is None:
             return cls()
-        occupied = data.get("occupied")
+        occupied = _mapping(raw.get("occupied")) or {}
         return cls(
-            counts=_parse_counts(data.get("counts")),
-            last_decay=_parse_datetime(data.get("last_decay")),
-            occupied=(
-                {k: bool(v) for k, v in occupied.items() if isinstance(k, str)}
-                if isinstance(occupied, dict)
-                else {}
-            ),
-            recent_ends=_parse_recent_ends(data.get("recent_ends")),
-            diff_history=_parse_diff_history(data.get("diff_history")),
+            counts=_parse_counts(raw.get("counts")),
+            last_decay=_parse_datetime(raw.get("last_decay")),
+            occupied={k: bool(v) for k, v in occupied.items() if isinstance(k, str)},
+            recent_ends=_parse_recent_ends(raw.get("recent_ends")),
+            diff_history=_parse_diff_history(raw.get("diff_history")),
         )
 
 
@@ -248,7 +264,7 @@ class TransitionShadow:
             if not label or state.occupied.get(area_name, False):
                 continue
             while ends and now - ends[0][1] > trajectory_window:
-                ends.popleft()
+                _ = ends.popleft()
             if not ends:
                 continue
             x_area, x_end = ends[-1]
