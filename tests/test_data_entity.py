@@ -1195,69 +1195,6 @@ class TestEntityPropertiesAndMethods:
         with pytest.raises(exception_type, match=error_message):
             factory.create_from_db(mock_db_entity)
 
-    @pytest.mark.parametrize(
-        "creation_method", ["create_from_db", "create_from_config_spec"]
-    )
-    def test_wasp_entity_sets_half_life(
-        self,
-        coordinator: AreaOccupancyCoordinator,
-        creation_method: str,
-    ) -> None:
-        """Test WASP entity sets half_life to 0.1 regardless of creation method."""
-        with (
-            patch(
-                "custom_components.area_occupancy.data.entity.EntityType"
-            ) as mock_entity_type_class,
-            patch(
-                "custom_components.area_occupancy.data.entity.Decay"
-            ) as mock_decay_class,
-        ):
-            mock_entity_type = Mock()
-            mock_entity_type_class.return_value = mock_entity_type
-            mock_decay = Mock()
-            mock_decay_class.return_value = mock_decay
-
-            area_name = coordinator.get_area_names()[0]
-            area = coordinator.get_area(area_name)
-            # Set WASP entity ID
-            area.wasp_entity_id = "binary_sensor.wasp"
-
-            factory = EntityFactory(coordinator, area_name=area_name)
-            area.config.decay.half_life = 300.0
-
-            if creation_method == "create_from_db":
-                mock_db_entity = Mock()
-                mock_db_entity.entity_id = "binary_sensor.wasp"
-                mock_db_entity.entity_type = "motion"
-                mock_db_entity.prob_given_true = 0.8
-                mock_db_entity.prob_given_false = 0.1
-                mock_db_entity.decay_start = dt_util.utcnow()
-                mock_db_entity.is_decaying = False
-                mock_db_entity.last_updated = dt_util.utcnow()
-                mock_db_entity.evidence = True
-
-                def mock_to_dict():
-                    return {
-                        "entity_id": "binary_sensor.wasp",
-                        "entity_type": "motion",
-                        "prob_given_true": 0.8,
-                        "prob_given_false": 0.1,
-                        "decay_start": mock_db_entity.decay_start,
-                        "is_decaying": False,
-                        "last_updated": mock_db_entity.last_updated,
-                        "evidence": True,
-                        "weight": 0.5,
-                    }
-
-                mock_db_entity.to_dict = mock_to_dict
-                factory.create_from_db(mock_db_entity)
-            else:  # create_from_config_spec
-                factory.create_from_config_spec("binary_sensor.wasp", "motion")
-
-            # Verify Decay was created with half_life=0.1 for WASP entity
-            decay_call_args = mock_decay_class.call_args
-            assert decay_call_args.kwargs.get("half_life") == 0.1
-
     def test_entity_manager_get_entities_by_input_type(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:

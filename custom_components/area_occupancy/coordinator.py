@@ -177,6 +177,11 @@ def _doors_open(states: Iterable[str]) -> bool | None:
     return None if seen_unknown else False
 
 
+def _door_reading(state: Any) -> bool | None:
+    """One door's state as the hold reads it: open, closed or unreadable."""
+    return _doors_open([str(state.state)] if state is not None else ["unavailable"])
+
+
 def _area_is_fading(area: Area) -> bool:
     """Return whether the area is on only because sensors are fading out.
 
@@ -399,6 +404,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         # Closed-door holds (#558), persisted so a restart keeps a hold.
         self._door_holds: dict[str, DoorHold] = {}
+        # Areas whose Wasp in Box sensor the platform created; when the
+        # setting changes, the entry reloads to add or remove it (#705).
+        self.wasp_sensor_areas: set[str] = set()
         self._door_hold_store: Store[dict[str, dict[str, Any]]] = Store(
             hass,
             DOOR_HOLD_STORE_VERSION,
@@ -1244,14 +1252,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             motion_on=any(
                 entity.evidence is True
                 and entity.type.input_type == InputType.MOTION
-                and entity.entity_id != area.wasp_entity_id
                 and getattr(entity, "is_stuck", False) is not True
                 for entity in area.entities.entities.values()
             ),
             presence_on=any(
                 entity.evidence is True
                 and getattr(entity, "is_stuck", False) is not True
-                and entity.entity_id != area.wasp_entity_id
                 and (
                     entity.type.input_type in DOOR_HOLD_CONFIRMING_TYPES
                     or (
@@ -2274,12 +2280,23 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         and area.probability() >= area.threshold()
                     )
                     changed = entity.has_new_evidence(count_button_press)
+                    # Wasp in Box (#705): a door going open, closed or
+                    # unreadable matters to the hold even when its evidence
+                    # doesn't change (unavailable -> open is None -> False
+                    # for a door whose active state is closed).
+                    if (
+                        area.config.closed_door_hold
+                        and entity.type.input_type is InputType.DOOR
+                        and _door_reading(event.data.get("old_state"))
+                        != _door_reading(event.data.get("new_state"))
+                    ):
+                        changed = True
                     # Take down repairs the change resolved (sensor back
                     # online, no longer stuck) now, not at the next hourly
                     # check. The virtual sensors are never checked.
                     if (
                         health_enabled
-                        and entity_id not in (area.wasp_entity_id, area.sleep_entity_id)
+                        and entity_id != area.sleep_entity_id
                         and area.health_monitor.entity_changed(entity)
                     ):
                         changed = True
@@ -2382,7 +2399,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Refresh the coordinator if decay is enabled for any area
         decay_enabled = any(area.config.decay.enabled for area in self.areas.values())
-        if decay_enabled:
+        # A Wasp in Box hold must expire and fade on time even where no
+        # area decays (#705): nothing else refreshes a quiet closed room.
+        hold_running = any(
+            hold.state.held_from is not None or hold.state.fade_from is not None
+            for hold in self._door_holds.values()
+        )
+        if decay_enabled or hold_running:
             await self.async_refresh()
         else:
             button_expired = False

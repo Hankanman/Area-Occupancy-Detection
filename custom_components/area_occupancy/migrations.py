@@ -23,15 +23,18 @@ from homeassistant.helpers import (
 from .const import (
     CONF_AREA_ID,
     CONF_AREAS,
+    CONF_CLOSED_DOOR_HOLD,
     CONF_MOTION_TIMEOUT,
     CONF_PEOPLE,
     CONF_PERSON_SLEEP_SENSOR,
     CONF_PERSON_SLEEP_SENSORS,
     CONF_VERSION,
+    CONF_WASP_ENABLED,
     DEFAULT_MOTION_TIMEOUT,
     DOMAIN,
     LEGACY_DEFAULT_MOTION_TIMEOUT,
     MIN_HA_VERSION,
+    RETIRED_WASP_KEYS,
     SUBENTRY_TYPE_AREA,
 )
 from .db import DB_NAME
@@ -650,6 +653,41 @@ def _migrate_motion_timeout_default(
         )
 
 
+def _migrate_wasp_into_hold(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+    """Wasp in Box 2.0 (#705): the closed-door hold becomes Wasp in Box.
+
+    ``closed_door_hold`` is the one switch from now on, shown as Wasp in
+    Box. An area that never set it takes ``wasp_enabled``'s value, as the
+    loader already did; an area that set it keeps its choice. The old
+    sensor's own settings go: ``wasp_weight`` (the hold is a floor, not a
+    weighted input), ``wasp_motion_timeout`` (the area's motion timeout is
+    used) and ``wasp_verification_delay``. ``wasp_max_duration`` stays: the
+    hold already reads it. Running it twice changes nothing.
+    """
+    for subentry in list(config_entry.subentries.values()):
+        if subentry.subentry_type != SUBENTRY_TYPE_AREA:
+            continue
+        data = dict(subentry.data)
+        if CONF_CLOSED_DOOR_HOLD not in data:
+            data[CONF_CLOSED_DOOR_HOLD] = bool(data.get(CONF_WASP_ENABLED, False))
+        elif data.get(CONF_WASP_ENABLED) and not data[CONF_CLOSED_DOOR_HOLD]:
+            # They kept the old sensor but turned the hold off: their choice
+            # stands, so this area no longer has Wasp in Box. Say so.
+            _LOGGER.warning(
+                "Area '%s' had Wasp in Box on with the closed-door hold turned "
+                "off. Wasp in Box is now the closed-door hold, so it is off "
+                "for this area; turn Wasp in Box on in the area's settings to "
+                "keep the room occupied while its door stays closed",
+                subentry.title,
+            )
+        for key in (CONF_WASP_ENABLED, *RETIRED_WASP_KEYS):
+            data.pop(key, None)
+        if data != dict(subentry.data):
+            _ = hass.config_entries.async_update_subentry(
+                config_entry, subentry, data=data
+            )
+
+
 async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:  # noqa: C901
     """Migrate old entry to the new version.
 
@@ -758,6 +796,14 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
             hass.config_entries.async_update_entry(config_entry, version=20)
             _LOGGER.debug(
                 "Migrated entry %s from v19 to v20 (motion timeout default)",
+                config_entry.entry_id,
+            )
+
+        if config_entry.version == 20:
+            _migrate_wasp_into_hold(hass, config_entry)
+            _ = hass.config_entries.async_update_entry(config_entry, version=21)
+            _LOGGER.debug(
+                "Migrated entry %s from v20 to v21 (Wasp in Box 2.0)",
                 config_entry.entry_id,
             )
 

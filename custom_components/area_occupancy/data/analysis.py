@@ -274,8 +274,6 @@ async def _run_sensor_health_check(coordinator: AreaOccupancyCoordinator) -> Non
         )
     for area in coordinator.areas.values():
         excluded = set()
-        if area.wasp_entity_id:
-            excluded.add(area.wasp_entity_id)
         if area.sleep_entity_id:
             excluded.add(area.sleep_entity_id)
         issues = area.health_monitor.check_health(

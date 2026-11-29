@@ -285,9 +285,9 @@ class EvidenceSensor(AreaOccupancySensorBase):
                 ]
             )
             health_monitor = area.health_monitor
-            excluded_ids = {
-                eid for eid in (area.wasp_entity_id, area.sleep_entity_id) if eid
-            }
+            excluded_ids: set[str] = (
+                {area.sleep_entity_id} if area.sleep_entity_id else set()
+            )
 
             def _health_status(entity_id: str, input_type: InputType) -> str:
                 if entity_id in excluded_ids or input_type == InputType.SLEEP:

@@ -92,6 +92,9 @@ class DoorHoldState:
     # Set while held: the last motion seen behind the closed door (or the
     # arming time), which ``max_hold`` counts from.
     held_from: datetime | None = None
+    # When the current hold began (motion renews ``held_from``, not this);
+    # shown by the Wasp in Box sensor (#705).
+    held_since: datetime | None = None
     # Set while fading after ``max_hold``: when the fade began.
     fade_from: datetime | None = None
     # The doors' state at the previous observation (None: not seen yet).
@@ -112,6 +115,7 @@ class DoorHoldState:
         """Serialize for the HA storage helper (JSON-safe)."""
         return {
             "held_from": self.held_from.isoformat() if self.held_from else None,
+            "held_since": self.held_since.isoformat() if self.held_since else None,
             "fade_from": self.fade_from.isoformat() if self.fade_from else None,
             "doors_open": self.doors_open,
             "motion_on_previous": self.motion_on_previous,
@@ -137,6 +141,7 @@ class DoorHoldState:
             awaiting = data.get("awaiting")
             return cls(
                 held_from=_ts("held_from"),
+                held_since=_ts("held_since"),
                 fade_from=_ts("fade_from"),
                 doors_open=None if doors_open is None else bool(doors_open),
                 motion_on_previous=None if motion_on is None else bool(motion_on),
@@ -203,7 +208,7 @@ class DoorHold:
         fade_half_life = _safe_half_life(fade_half_life)
         # A timestamp after "now" (a restored state, or the clock moving back)
         # must not stretch a hold: count from now instead.
-        for name in ("held_from", "fade_from", "motion_rising_at"):
+        for name in ("held_from", "held_since", "fade_from", "motion_rising_at"):
             stamp = getattr(state, name)
             if stamp is not None and stamp > now:
                 setattr(state, name, now)
@@ -231,6 +236,7 @@ class DoorHold:
             if motion_rising:
                 state.motion_rising_at = now
             state.held_from = None
+            state.held_since = None
             state.fade_from = None
             return
         arm = False
@@ -258,6 +264,15 @@ class DoorHold:
             # on behind a closed door does not hold the room for ever.
             arm = True
         if arm:
+            expired = (
+                state.held_from is not None
+                and max_hold > 0
+                and (now - state.held_from).total_seconds() >= max_hold
+            )
+            if state.held_from is None or expired:
+                # A new hold, including one arming after the last ran out
+                # unobserved (a restart past its deadline).
+                state.held_since = now
             state.held_from = now
             state.fade_from = None
             state.awaiting = None
@@ -274,6 +289,7 @@ class DoorHold:
             # Fade from the moment the hold ran out, not from this tick.
             state.fade_from = state.held_from + timedelta(seconds=max_hold)
             state.held_from = None
+            state.held_since = None
         if (
             state.fade_from is not None
             and (now - state.fade_from).total_seconds()

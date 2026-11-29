@@ -10,10 +10,10 @@ import voluptuous as vol
 from custom_components.area_occupancy.const import (
     CONF_AREA_ID,
     CONF_AREAS,
+    CONF_CLOSED_DOOR_HOLD,
     CONF_DECAY_HALF_LIFE,
     CONF_MOTION_SENSORS,
     CONF_THRESHOLD,
-    CONF_WASP_ENABLED,
     DEVICE_SW_VERSION,
     DOMAIN,
 )
@@ -865,7 +865,10 @@ class TestSetAreaOption:
             _create_service_call(area_id=area.config.area_id, wasp_enabled=True),
         )
 
-        assert area.config.update_config.await_args[0][0] == {CONF_WASP_ENABLED: True}
+        # wasp_enabled is the hold's switch under its old name (#705).
+        assert area.config.update_config.await_args[0][0] == {
+            CONF_CLOSED_DOOR_HOLD: True
+        }
 
     async def test_invalid_value_is_rejected_before_it_is_stored(
         self,

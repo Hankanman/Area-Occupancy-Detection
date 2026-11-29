@@ -139,10 +139,7 @@ def _area_config_snapshot(area: Area) -> dict[str, Any]:
         "decay": {"enabled": decay.enabled, "half_life": decay.half_life},
         "wasp_in_box": {
             "enabled": wasp.enabled,
-            "motion_timeout": wasp.motion_timeout,
-            "weight": wasp.weight,
             "max_duration": wasp.max_duration,
-            "verification_delay": wasp.verification_delay,
         },
         "weights": {
             "motion": weights.motion,
@@ -158,7 +155,6 @@ def _area_config_snapshot(area: Area) -> dict[str, Any]:
             "wifi_clients": weights.wifi_clients,
             "custom_binary": weights.custom_binary,
             "custom_numeric": weights.custom_numeric,
-            "wasp": weights.wasp,
         },
         "min_prior_override": getattr(config, "min_prior_override", None),
         "motion_timeout": sensors.motion_timeout,

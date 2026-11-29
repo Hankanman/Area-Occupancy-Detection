@@ -146,9 +146,6 @@ from .const import (
     CONF_VOC_SENSORS,
     CONF_WASP_ENABLED,
     CONF_WASP_MAX_DURATION,
-    CONF_WASP_MOTION_TIMEOUT,
-    CONF_WASP_VERIFICATION_DELAY,
-    CONF_WASP_WEIGHT,
     CONF_WEIGHT_APPLIANCE,
     CONF_WEIGHT_BUTTON,
     CONF_WEIGHT_COVER,
@@ -187,9 +184,6 @@ from .const import (
     DEFAULT_SLEEP_START,
     DEFAULT_THRESHOLD,
     DEFAULT_WASP_MAX_DURATION,
-    DEFAULT_WASP_MOTION_TIMEOUT,
-    DEFAULT_WASP_VERIFICATION_DELAY,
-    DEFAULT_WASP_WEIGHT,
     DEFAULT_WEIGHT_APPLIANCE,
     DEFAULT_WEIGHT_BUTTON,
     DEFAULT_WEIGHT_COVER,
@@ -1146,44 +1140,23 @@ def _create_custom_section_schema(
 
 
 def _create_wasp_in_box_section_schema(defaults: dict[str, Any]) -> vol.Schema:
-    """Create schema for the wasp in box section."""
+    """Create schema for the Wasp in Box section (#705).
+
+    The switch is the closed-door hold's: Wasp in Box is the hold since
+    2026.12.1. The maximum duration is how long the hold lasts after the
+    last motion (0: no limit).
+    """
     return vol.Schema(
         {
             vol.Optional(
-                CONF_WASP_ENABLED, default=defaults.get(CONF_WASP_ENABLED, False)
+                CONF_CLOSED_DOOR_HOLD, default=_closed_door_hold_default(defaults)
             ): BooleanSelector(),
-            vol.Optional(
-                CONF_WASP_MOTION_TIMEOUT,
-                default=seconds_to_duration(
-                    defaults.get(CONF_WASP_MOTION_TIMEOUT, DEFAULT_WASP_MOTION_TIMEOUT)
-                ),
-            ): DurationSelector(DurationSelectorConfig(enable_day=False)),
-            vol.Optional(
-                CONF_WASP_WEIGHT,
-                default=defaults.get(CONF_WASP_WEIGHT, DEFAULT_WASP_WEIGHT),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=0.0,
-                    max=1.0,
-                    step=0.05,
-                    mode=NumberSelectorMode.SLIDER,
-                    unit_of_measurement="weight",
-                )
-            ),
             vol.Optional(
                 CONF_WASP_MAX_DURATION,
                 default=seconds_to_duration(
                     defaults.get(CONF_WASP_MAX_DURATION, DEFAULT_WASP_MAX_DURATION)
                 ),
             ): DurationSelector(DurationSelectorConfig(enable_day=True)),
-            vol.Optional(
-                CONF_WASP_VERIFICATION_DELAY,
-                default=seconds_to_duration(
-                    defaults.get(
-                        CONF_WASP_VERIFICATION_DELAY, DEFAULT_WASP_VERIFICATION_DELAY
-                    )
-                ),
-            ): DurationSelector(DurationSelectorConfig(enable_day=False)),
         }
     )
 
@@ -1399,9 +1372,6 @@ def _create_behavior_step_schema(
             CONF_EXCLUDE_FROM_ALL_AREAS, default=DEFAULT_EXCLUDE_FROM_ALL_AREAS
         ): BooleanSelector(),
         vol.Optional(
-            CONF_CLOSED_DOOR_HOLD, default=_closed_door_hold_default(defaults)
-        ): BooleanSelector(),
-        vol.Optional(
             CONF_DECAY_HALF_LIFE,
             default=seconds_to_duration(DEFAULT_DECAY_HALF_LIFE),
         ): DurationSelector(DurationSelectorConfig(enable_day=False)),
@@ -1563,13 +1533,7 @@ def _nest_config_for_sections(flat_config: dict[str, Any]) -> dict[str, Any]:  #
 
     # Wasp in box section
     wasp: dict[str, Any] = {}
-    for key in (
-        CONF_WASP_ENABLED,
-        CONF_WASP_MOTION_TIMEOUT,
-        CONF_WASP_WEIGHT,
-        CONF_WASP_MAX_DURATION,
-        CONF_WASP_VERIFICATION_DELAY,
-    ):
+    for key in (CONF_CLOSED_DOOR_HOLD, CONF_WASP_MAX_DURATION):
         if key in flat_config:
             val = flat_config[key]
             if key in DURATION_FIELDS:
@@ -1746,7 +1710,7 @@ def _build_area_description_placeholders(
             int(threshold) if float(threshold).is_integer() else threshold
         ),
         "decay": decay,
-        "wasp": "on" if area_config.get(CONF_WASP_ENABLED, False) else "off",
+        "wasp": "on" if _closed_door_hold_default(area_config) else "off",
     }
 
 
@@ -2541,7 +2505,6 @@ class BaseOccupancyFlow(_FlowBase):
             CONF_DECAY_HALF_LIFE,
             CONF_MIN_PRIOR_OVERRIDE,
             CONF_EXCLUDE_FROM_ALL_AREAS,
-            CONF_CLOSED_DOOR_HOLD,
         }
         if user_input is not None:
             data_schema = self.add_suggested_values_to_schema(base_schema, user_input)

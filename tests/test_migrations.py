@@ -13,6 +13,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.area_occupancy.const import (
     CONF_AREA_ID,
     CONF_AREAS,
+    CONF_CLOSED_DOOR_HOLD,
     CONF_MOTION_SENSORS,
     CONF_MOTION_TIMEOUT,
     CONF_PEOPLE,
@@ -23,6 +24,8 @@ from custom_components.area_occupancy.const import (
     CONF_THRESHOLD,
     CONF_VERSION,
     CONF_VERSION_MINOR,
+    CONF_WASP_ENABLED,
+    CONF_WASP_MAX_DURATION,
     DOMAIN,
     MIN_HA_VERSION,
     SUBENTRY_TYPE_AREA,
@@ -34,6 +37,7 @@ from custom_components.area_occupancy.migrations import (
     _fuzzy_match_area,
     _migrate_areas_to_subentries,
     _migrate_sleep_sensor_to_list,
+    _migrate_wasp_into_hold,
     _normalize_area_name,
     async_migrate_entry,
     async_reset_database_if_needed,
@@ -1729,10 +1733,105 @@ class TestMigrateMotionTimeoutDefault:
 
         assert await async_migrate_entry(hass, entry)
 
-        assert entry.version == 20
+        assert entry.version == CONF_VERSION
         timeouts = {
             subentry.title: subentry.data.get(CONF_MOTION_TIMEOUT)
             for subentry in entry.subentries.values()
             if subentry.subentry_type == SUBENTRY_TYPE_AREA
         }
         assert timeouts == {"Living Room": 90, "Kitchen": 120, "Testing": None}
+
+
+class TestMigrateWaspIntoHold:
+    """v20 -> v21, Wasp in Box 2.0 (#705): the hold is the one switch."""
+
+    RETIRED = {
+        "wasp_motion_timeout": 300,
+        "wasp_weight": 0.8,
+        "wasp_verification_delay": 0,
+    }
+
+    @staticmethod
+    def _entry(
+        hass: HomeAssistant, setup_area_registry: dict[str, str], area: dict
+    ) -> MockConfigEntry:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="Area Occupancy Detection",
+            version=18,
+            data={
+                CONF_AREAS: [{CONF_AREA_ID: setup_area_registry["Living Room"], **area}]
+            },
+        )
+        entry.add_to_hass(hass)
+        _migrate_areas_to_subentries(hass, entry)
+        hass.config_entries.async_update_entry(entry, version=20)
+        return entry
+
+    @staticmethod
+    def _area_data(entry: MockConfigEntry) -> dict:
+        (subentry,) = [
+            s
+            for s in entry.subentries.values()
+            if s.subentry_type == SUBENTRY_TYPE_AREA
+        ]
+        return dict(subentry.data)
+
+    @pytest.mark.parametrize(
+        ("stored", "expected"),
+        [
+            ({CONF_WASP_ENABLED: True}, True),
+            ({CONF_WASP_ENABLED: False}, False),
+            ({}, False),
+            ({CONF_WASP_ENABLED: True, CONF_CLOSED_DOOR_HOLD: False}, False),
+            ({CONF_WASP_ENABLED: True, CONF_CLOSED_DOOR_HOLD: True}, True),
+            ({CONF_WASP_ENABLED: False, CONF_CLOSED_DOOR_HOLD: True}, True),
+            ({CONF_WASP_ENABLED: False, CONF_CLOSED_DOOR_HOLD: False}, False),
+            ({CONF_CLOSED_DOOR_HOLD: True}, True),
+        ],
+    )
+    async def test_every_combination(
+        self,
+        hass: HomeAssistant,
+        setup_area_registry: dict[str, str],
+        stored: dict,
+        expected: bool,
+    ) -> None:
+        entry = self._entry(
+            hass,
+            setup_area_registry,
+            {**stored, **self.RETIRED, CONF_MOTION_TIMEOUT: 90},
+        )
+
+        assert await async_migrate_entry(hass, entry)
+
+        assert entry.version == CONF_VERSION
+        data = self._area_data(entry)
+        assert data[CONF_CLOSED_DOOR_HOLD] is expected
+        assert CONF_WASP_ENABLED not in data
+        assert not set(self.RETIRED) & set(data)
+        # Everything else is left as it was.
+        assert data[CONF_MOTION_TIMEOUT] == 90
+
+    @pytest.mark.parametrize("duration", [0, 600, 3600])
+    async def test_max_duration_carries_over(
+        self, hass: HomeAssistant, setup_area_registry: dict[str, str], duration: int
+    ) -> None:
+        entry = self._entry(
+            hass,
+            setup_area_registry,
+            {CONF_WASP_ENABLED: True, CONF_WASP_MAX_DURATION: duration},
+        )
+        assert await async_migrate_entry(hass, entry)
+        assert self._area_data(entry)[CONF_WASP_MAX_DURATION] == duration
+
+    async def test_running_it_twice_changes_nothing(
+        self, hass: HomeAssistant, setup_area_registry: dict[str, str]
+    ) -> None:
+        entry = self._entry(
+            hass, setup_area_registry, {CONF_WASP_ENABLED: True, **self.RETIRED}
+        )
+        _migrate_wasp_into_hold(hass, entry)
+        once = self._area_data(entry)
+        _migrate_wasp_into_hold(hass, entry)
+        assert self._area_data(entry) == once
