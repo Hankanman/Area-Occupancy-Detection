@@ -250,7 +250,7 @@ class FusionState:
                     for day, tallies in (data.get("score_days") or {}).items()
                 },
             )
-        except (AttributeError, KeyError, TypeError, ValueError):
+        except AttributeError, KeyError, TypeError, ValueError:
             return cls()
 
 

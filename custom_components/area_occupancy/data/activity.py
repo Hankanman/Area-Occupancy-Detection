@@ -495,7 +495,7 @@ def _score_environmental_indicator(
 
         try:
             val = float(state)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             continue  # e.g. "unknown" / "unavailable"
         if not math.isfinite(val):
             continue  # "nan" / "inf" states are not usable readings

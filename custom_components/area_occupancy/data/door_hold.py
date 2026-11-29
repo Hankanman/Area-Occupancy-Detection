@@ -146,7 +146,7 @@ class DoorHoldState:
                 motion_rising_at=_ts("motion_rising_at"),
                 awaiting=awaiting if awaiting in ("trailing", "cleared") else None,
             )
-        except (AttributeError, TypeError, ValueError):
+        except AttributeError, TypeError, ValueError:
             return cls()
 
 

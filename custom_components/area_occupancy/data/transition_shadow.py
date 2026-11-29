@@ -96,7 +96,7 @@ class TransitionShadowState:
                     if isinstance(e, dict)
                 ],
             )
-        except (AttributeError, TypeError, ValueError):
+        except AttributeError, TypeError, ValueError:
             return cls()
 
 

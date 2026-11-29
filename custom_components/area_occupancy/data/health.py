@@ -265,7 +265,7 @@ def _is_ignored(hass: HomeAssistant, issue_id: str) -> bool:
     """Read HA's persistent Ignore choice, including for inactive repairs."""
     try:
         entry = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
-    except (AttributeError, KeyError, TypeError):
+    except AttributeError, KeyError, TypeError:
         return False
     return isinstance(getattr(entry, "dismissed_version", None), str)
 
@@ -296,7 +296,7 @@ class SensorHealthRepairs:
                 for domain, issue_id in ir.async_get(hass).issues
                 if domain == DOMAIN and issue_id.startswith("sensor_health_")
             }
-        except (AttributeError, KeyError, TypeError):
+        except AttributeError, KeyError, TypeError:
             self._active_issue_ids = set()
 
     async def async_load(self) -> None:
@@ -598,7 +598,7 @@ class HealthMonitor:
                 for (domain, issue_id) in registry.issues
                 if domain == DOMAIN and issue_id.startswith(prefix)
             }
-        except (AttributeError, KeyError, TypeError):
+        except AttributeError, KeyError, TypeError:
             _LOGGER.debug(
                 "Could not load existing health issues for area '%s'",
                 self._area_name,
@@ -1041,7 +1041,7 @@ class HealthMonitor:
         state = self._hass.states.get(HOME_ZONE_ENTITY_ID)
         try:
             count = int(state.state) if state is not None else None
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             count = None
         if count is None:
             return None

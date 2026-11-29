@@ -228,7 +228,7 @@ class AccuracyTally:
             kind = int if isinstance(getattr(tally, name)[0], int) else float
             try:
                 bins[name] = [kind(v) for v in values]
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 return cls()
         for name, converted in bins.items():
             setattr(tally, name, converted)

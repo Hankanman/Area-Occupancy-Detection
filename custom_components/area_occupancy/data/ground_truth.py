@@ -151,7 +151,7 @@ class LabelerState:
                 },
                 pulse={str(k): bool(v) for k, v in (data.get("pulse") or {}).items()},
             )
-        except (AttributeError, TypeError, ValueError):
+        except AttributeError, TypeError, ValueError:
             return cls()
 
 
