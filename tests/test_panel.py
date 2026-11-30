@@ -7,6 +7,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
@@ -16,16 +17,19 @@ from custom_components.area_occupancy.panel import (
     PANEL_COMPONENT,
     PANEL_TITLE,
     PANEL_URL_PATH,
+    _probability_entity_id,
     area_accuracy,
     area_detail,
     area_health,
     area_overview,
     async_register_panel,
     async_unregister_panel,
+    home,
     overview,
 )
 from homeassistant.components import frontend
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -196,9 +200,111 @@ def test_area_detail_has_the_week_sensors_and_neighbours(
         "analysis_error",
         "available",
         "gaussian",
+        "active_states",
+        "active_range",
     ):
         assert key in sensor
+    # The timeline shades a sensor by exactly one of the two.
+    for s in data["sensors"]:
+        assert (s["active_states"] is None) != (s["active_range"] is None)
     assert data["adjacency"]["decay_modifier"] >= 1.0
+
+
+def test_probability_sensor_is_found_beside_the_occupancy_sensor(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    mock_config_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "panel-test")},
+    )
+    occupancy = registry.async_get_or_create(
+        "binary_sensor", DOMAIN, "panel-occ", device_id=device.id
+    )
+    registry.async_get_or_create(
+        "sensor", DOMAIN, "panel-other", device_id=device.id, translation_key="evidence"
+    )
+    probability = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "panel-prob",
+        device_id=device.id,
+        translation_key="occupancy_probability",
+    )
+
+    area.occupancy_entity_id = None
+    assert _probability_entity_id(hass, area) is None
+    area.occupancy_entity_id = occupancy.entity_id
+    assert _probability_entity_id(hass, area) == probability.entity_id
+
+
+def test_home_finds_the_all_areas_entities_and_lists_its_areas(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    # The All Areas device is looked up within the coordinator's own entry.
+    MockConfigEntry(domain=DOMAIN, entry_id=coordinator.entry_id).add_to_hass(hass)
+    # Nothing registered yet: no entities, but every included area listed.
+    data = home(hass, coordinator)
+    assert data["probability_entity_id"] is None
+    assert data["occupancy_entity_id"] is None
+    assert [a["area_name"] for a in data["areas"]] == [
+        a.area_name for a in coordinator.get_all_areas().areas()
+    ]
+    assert all(0.0 <= a["threshold"] <= 1.0 for a in data["areas"])
+
+    # The All Areas device belongs to the coordinator's own entry.
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=coordinator.entry_id,
+        identifiers=coordinator.get_all_areas().device_info()["identifiers"],
+    )
+    registry = er.async_get(hass)
+    probability = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "home-prob",
+        device_id=device.id,
+        translation_key="occupancy_probability",
+    )
+    occupancy = registry.async_get_or_create(
+        "binary_sensor",
+        DOMAIN,
+        "home-occ",
+        device_id=device.id,
+        translation_key="occupancy_status",
+    )
+    data = home(hass, coordinator)
+    assert data["probability_entity_id"] == probability.entity_id
+    assert data["occupancy_entity_id"] == occupancy.entity_id
+
+
+async def test_home_command(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(
+            hass.http, "async_register_static_paths", AsyncMock(), create=True
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/home"})
+    reply = await client.receive_json()
+    assert reply["success"] is True
+    assert {"probability_entity_id", "occupancy_entity_id", "areas"} <= set(
+        reply["result"]
+    )
 
 
 async def test_area_command(
@@ -225,6 +331,7 @@ async def test_area_command(
     reply = await client.receive_json()
     assert reply["success"] is True
     assert reply["result"]["area_name"] == name
+    assert "probability_entity_id" in reply["result"]
 
     await client.send_json({"id": 2, "type": f"{DOMAIN}/area", "area_name": "Nope"})
     reply = await client.receive_json()

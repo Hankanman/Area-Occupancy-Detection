@@ -33,11 +33,18 @@ from homeassistant.components.websocket_api import (
     websocket_command,  # pyright: ignore[reportUnknownVariableType]
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.typing import VolDictType
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
-from .const import ACCURACY_SUMMARY_DAYS, DOMAIN, FRONTEND_DIR, FRONTEND_URL_BASE
+from .const import (
+    ACCURACY_SUMMARY_DAYS,
+    ALL_AREAS_IDENTIFIER,
+    DOMAIN,
+    FRONTEND_DIR,
+    FRONTEND_URL_BASE,
+)
 from .data.entity_type import AnalysisStatus
 from .data.forecast import build_area_time_priors
 from .data.metrics import (
@@ -72,7 +79,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     must never stop the integration loading.
     """
     if not hass.data.get(_COMMANDS_KEY):
-        for command in (ws_overview, ws_area, ws_accuracy, ws_health):
+        for command in (ws_overview, ws_area, ws_home, ws_accuracy, ws_health):
             async_register_command(hass, command)
         hass.data[_COMMANDS_KEY] = True
 
@@ -181,6 +188,14 @@ def _sensor_detail(hass: HomeAssistant, entity: Any) -> dict[str, Any]:
         "prob_given_false": round(entity.prob_given_false, 4),
         "analysis_error": entity.analysis_error,
         "likelihood_source": getattr(entity, "likelihood_source", None),
+        # What counts as active, so the timeline can shade a sensor's
+        # history the way AOD reads it (one of the two is set).
+        "active_states": list(entity.type.active_states or []) or None,
+        "active_range": (
+            list(entity.type.active_range)
+            if entity.type.active_range is not None
+            else None
+        ),
         "gaussian": (
             {
                 "mean_occupied": round(gaussian.mean_occupied, 3),
@@ -191,6 +206,67 @@ def _sensor_detail(hass: HomeAssistant, entity: Any) -> dict[str, Any]:
             if gaussian is not None
             else None
         ),
+    }
+
+
+def _probability_entity_id(hass: HomeAssistant, area: Area) -> str | None:
+    """The area's occupancy probability sensor, found beside its binary sensor.
+
+    Both live on the area's device; the probability sensor is the one with
+    the ``occupancy_probability`` translation key.
+    """
+    if area.occupancy_entity_id is None:
+        return None
+    occupancy = er.async_get(hass).async_get(area.occupancy_entity_id)
+    if occupancy is None or occupancy.device_id is None:
+        return None
+    return _device_entity(hass, occupancy.device_id, "sensor", "occupancy_probability")
+
+
+def _device_entity(
+    hass: HomeAssistant, device_id: str, domain: str, translation_key: str
+) -> str | None:
+    """The entity of ours on a device with this domain and translation key."""
+    registry = er.async_get(hass)
+    return next(
+        (
+            entry.entity_id
+            for entry in er.async_entries_for_device(registry, device_id)
+            if entry.domain == domain
+            and entry.platform == DOMAIN
+            and entry.translation_key == translation_key
+        ),
+        None,
+    )
+
+
+def home(hass: HomeAssistant, coordinator: AreaOccupancyCoordinator) -> dict[str, Any]:
+    """The whole home for the overview's timeline: its entities and its areas'.
+
+    The home's probability is the highest of its areas' and it is occupied
+    when any area is (the "All Areas" device), so it has no threshold of
+    its own. Areas left out of All Areas are left out here too.
+    """
+    all_areas = coordinator.get_all_areas()
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, ALL_AREAS_IDENTIFIER), coordinator.entry_id
+    )
+    probability = occupancy = None
+    if device is not None:
+        probability = _device_entity(hass, device.id, "sensor", "occupancy_probability")
+        occupancy = _device_entity(hass, device.id, "binary_sensor", "occupancy_status")
+    return {
+        "probability_entity_id": probability,
+        "occupancy_entity_id": occupancy,
+        "areas": [
+            {
+                "area_name": area.area_name,
+                "occupancy_entity_id": area.occupancy_entity_id,
+                "probability_entity_id": _probability_entity_id(hass, area),
+                "threshold": round(area.threshold(), 4),
+            }
+            for area in all_areas.areas()
+        ],
     }
 
 
@@ -415,7 +491,27 @@ async def ws_area(
         )
         return
     result = await hass.async_add_executor_job(area_detail, hass, area)
+    # The registry is read on the event loop, not in the executor job.
+    result["probability_entity_id"] = _probability_entity_id(hass, area)
     connection.send_result(msg["id"], result)
+
+
+_HOME_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/home"}
+
+
+@websocket_command(_HOME_SCHEMA)
+@callback
+def ws_home(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """The whole home's entities and its areas', for the overview's timeline."""
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
+    connection.send_result(msg["id"], home(hass, coordinator))
 
 
 _ACCURACY_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/accuracy"}
