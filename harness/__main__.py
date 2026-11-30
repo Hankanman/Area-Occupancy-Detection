@@ -8,15 +8,23 @@ takes ``--help`` of its own.
 from __future__ import annotations
 
 import argparse
+from datetime import UTC, datetime, timedelta
 import math
 from pathlib import Path
+import socket
 import sys
 import time
 
 from custom_components.area_occupancy.const import CONF_VERSION
 
-from . import screenshots, simulate, upgrade, verify
-from .instance import DEFAULT_PASSWORD, DEFAULT_USERNAME, Instance, InstanceError
+from . import backfill, screenshots, simulate, snapshots, storage, upgrade, verify
+from .instance import (
+    DEFAULT_PASSWORD,
+    DEFAULT_USERNAME,
+    Instance,
+    InstanceError,
+    free_port,
+)
 from .profiles import DEFAULT_PROFILE, PROFILES
 from .storage import LEGACY_ENTRY_VERSION, SUPPORTED_ENTRY_VERSIONS
 
@@ -286,6 +294,112 @@ def cmd_destroy(args: argparse.Namespace) -> int:
     instance.destroy()
     print(f"destroyed {path}")
     return 0
+
+
+def _port_free(port: int) -> bool:
+    """Whether a localhost port can be listened on now."""
+    with socket.socket() as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def cmd_snapshot(args: argparse.Namespace) -> int:
+    """Snapshot an instance, stopping it for the copy if it is running.
+
+    Args:
+        args: Parsed arguments.
+
+    Returns:
+        Process exit code.
+    """
+    instance = Instance.load(_instance_path(args))
+    was_running = instance.is_running()
+    if was_running:
+        print(f"stopping {instance.path} for the snapshot ...")
+        instance.stop()
+    label = args.label or instance.path.name
+    # A running instance is started again whatever happens to the copy (a
+    # full disk, say); the copy's own error still carries on.
+    try:
+        snapshot = snapshots.create(instance, label)
+    finally:
+        if was_running:
+            _start(instance, follow=False)
+    size = snapshot.path.stat().st_size / 1e6
+    until = snapshot.lived_until
+    print(f"{_colour('saved', GREEN)} {snapshot.path} ({size:.0f} MB)")
+    if until:
+        print(f"  lived until   {until.astimezone():%a %d %b %Y %H:%M}")
+    print(f"  restore with: scripts/harness restore {label} --name <instance>")
+    return 0
+
+
+def cmd_snapshots(_args: argparse.Namespace) -> int:
+    """List the snapshots.
+
+    Returns:
+        Process exit code.
+    """
+    found = snapshots.all_snapshots()
+    if not found:
+        print(f"no snapshots in {snapshots.SNAPSHOT_DIR}")
+        return 0
+    for snapshot in found:
+        until = snapshot.lived_until
+        manifest = snapshot.manifest
+        lived = (
+            f"lived until {until.astimezone():%a %d %b %H:%M}"
+            if until
+            else "no recorder history"
+        )
+        print(
+            f"{snapshot.label:20s} {manifest.get('profile') or '?':10s} {lived}  "
+            f"{snapshot.path.stat().st_size / 1e6:6.0f} MB  "
+            f"from {manifest.get('source')} at {manifest.get('commit')}"
+        )
+    return 0
+
+
+def cmd_restore(args: argparse.Namespace) -> int:
+    """Restore a snapshot, backfill the time since it last lived, and start it.
+
+    Args:
+        args: Parsed arguments.
+
+    Returns:
+        Process exit code.
+    """
+    try:
+        snapshot = snapshots.find(args.snapshot)
+        path = _instance_path(args)
+        instance = snapshots.unpack(snapshot, path, force=args.force)
+    except snapshots.SnapshotError as err:
+        print(err, file=sys.stderr)
+        return 1
+    print(f"{_colour('restored', GREEN)} {snapshot.label} into {path}")
+
+    port = args.port if args.port is not None else instance.port
+    if not port or not _port_free(port):
+        port = free_port()
+    if port != instance.port:
+        storage.write_http_config(path, port)
+        instance.meta["port"] = port
+        instance.save()
+        print(f"  port          {port} (the snapshot's was taken)")
+
+    until = snapshot.lived_until
+    if until is not None and not args.no_catch_up:
+        gap = datetime.now(UTC) - until
+        if gap > timedelta(minutes=1):
+            print(f"  catching up   {gap} since it last lived")
+            backfill.run(path, days=0, seed=datetime.now(UTC).isoformat(), since=until)
+    if args.no_start:
+        print(f"\nstart it with: scripts/harness start --dir {path}")
+        return 0
+    return _start(instance, follow=not args.detach)
 
 
 def cmd_simulate(args: argparse.Namespace) -> int:
@@ -588,6 +702,48 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sim.add_argument("--seed", default=None, help="random seed (default: fresh)")
     sim.set_defaults(func=cmd_simulate)
+
+    snap = subparsers.add_parser(
+        "snapshot",
+        help="save an instance's lived history to instances/snapshots/ "
+        "(stops it for the copy, then starts it again)",
+    )
+    _add_target_arguments(snap)
+    snap.add_argument(
+        "--label", default=None, help="the snapshot's name (default: the instance's)"
+    )
+    snap.set_defaults(func=cmd_snapshot)
+
+    snaps = subparsers.add_parser("snapshots", help="list the saved snapshots")
+    snaps.set_defaults(func=cmd_snapshots)
+
+    restore = subparsers.add_parser(
+        "restore",
+        help="restore a snapshot, backfill the time since it last lived, and start it",
+    )
+    restore.add_argument("snapshot", help="snapshot label, or path to its archive")
+    _add_target_arguments(restore)
+    restore.add_argument(
+        "--force", action="store_true", help="replace an existing instance"
+    )
+    restore.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="port to listen on (default: the snapshot's, or a free one if taken)",
+    )
+    restore.add_argument(
+        "--no-catch-up",
+        action="store_true",
+        help="start from the snapshot as it was, without backfilling the gap",
+    )
+    restore.add_argument(
+        "--no-start", action="store_true", help="restore it but do not start"
+    )
+    restore.add_argument(
+        "--detach", action="store_true", help="leave it running in the background"
+    )
+    restore.set_defaults(func=cmd_restore)
 
     info = subparsers.add_parser("info", help="describe an instance")
     _add_target_arguments(info)

@@ -9,10 +9,14 @@ CI rather than in a five-minute boot.
 
 from __future__ import annotations
 
+import argparse
 from datetime import UTC, datetime, timedelta
+import io
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
+import tarfile
 from unittest.mock import Mock
 
 import pytest
@@ -38,6 +42,7 @@ from harness import (
     instance as instance_module,
     mock_config,
     simulate,
+    snapshots,
     storage,
     upgrade,
 )
@@ -657,6 +662,210 @@ class TestBackfill:
         assert created.meta["rows"] == {}
         # Nothing written to the integration's database: it fills it itself.
         assert not (path / ".storage" / DB_NAME).exists()
+
+
+class TestSnapshots:
+    LIVED = datetime(2026, 11, 30, 9, 15, tzinfo=UTC)
+
+    @pytest.fixture
+    def built(self, tmp_path) -> instance_module.Instance:
+        """A built (never started) instance with a little recorder history."""
+        made = instance_module.Instance.create(
+            tmp_path / "instances" / "house",
+            profile_name="minimal",
+            entry_version=CONF_VERSION,
+            days=0,
+            seed=1,
+            time_zone="UTC",
+            port=8123,
+            frontend=False,
+        )
+        db = made.path / snapshots.RECORDER_DB
+        with sqlite3.connect(db) as connection:
+            connection.execute("CREATE TABLE states (last_updated_ts FLOAT)")
+            connection.executemany(
+                "INSERT INTO states VALUES (?)",
+                [(self.LIVED.timestamp() - 600,), (self.LIVED.timestamp(),)],
+            )
+        (made.path / "home-assistant.log").write_text("noise")
+        (made.path / "backfill.log").write_text("noise")
+        return made
+
+    def test_lived_until_is_the_recorders_latest_state(
+        self, built: instance_module.Instance
+    ) -> None:
+        assert snapshots.lived_until(built.path) == self.LIVED
+        assert snapshots.lived_until(built.path / "nowhere") is None
+
+    def test_a_snapshot_keeps_the_history_not_the_logs_or_the_code_link(
+        self, built: instance_module.Instance, tmp_path
+    ) -> None:
+        saved = snapshots.create(built, "month", directory=tmp_path / "snaps")
+
+        assert saved.path == tmp_path / "snaps" / "month.tar.zst"
+        assert saved.lived_until == self.LIVED
+        assert saved.manifest["profile"] == "minimal"
+        with tarfile.open(saved.path, "r:zst") as archive:
+            names = archive.getnames()
+        assert names[0] == snapshots.MANIFEST
+        assert snapshots.RECORDER_DB in names
+        assert instance_module.MARKER in names
+        assert not any(n.endswith(".log") for n in names)
+        assert not any(n.startswith("custom_components") for n in names)
+        # Listed and found again by path.
+        assert [s.label for s in snapshots.all_snapshots(tmp_path / "snaps")] == [
+            "month"
+        ]
+        assert snapshots.find(str(saved.path)).label == "month"
+
+    def test_a_running_instance_is_not_snapshotted(
+        self,
+        built: instance_module.Instance,
+        tmp_path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(instance_module.Instance, "is_running", lambda _self: True)
+        with pytest.raises(snapshots.SnapshotError, match="running"):
+            snapshots.create(built, "x", directory=tmp_path / "snaps")
+
+    def test_restoring_points_at_this_checkout(
+        self, built: instance_module.Instance, tmp_path
+    ) -> None:
+        saved = snapshots.create(built, "month", directory=tmp_path / "snaps")
+        target = tmp_path / "instances" / "copy"
+
+        restored = snapshots.unpack(saved, target)
+
+        assert (target / snapshots.RECORDER_DB).is_file()
+        link = target / "custom_components"
+        assert link.is_symlink()
+        assert link.resolve() == (instance_module.REPO_ROOT / "custom_components")
+        assert restored.meta["restored_from"] == "month"
+        assert restored.meta["pid"] is None
+        assert snapshots.lived_until(target) == self.LIVED
+        # An existing instance is only replaced when asked.
+        with pytest.raises(snapshots.SnapshotError, match="already exists"):
+            snapshots.unpack(saved, target)
+        snapshots.unpack(saved, target, force=True)
+
+    def test_an_unknown_snapshot_says_where_it_looked(self) -> None:
+        with pytest.raises(snapshots.SnapshotError, match="no snapshot"):
+            snapshots.find("never-made")
+
+    def test_force_never_deletes_what_the_harness_did_not_build(
+        self, built: instance_module.Instance, tmp_path
+    ) -> None:
+        saved = snapshots.create(built, "month", directory=tmp_path / "snaps")
+        precious = tmp_path / "precious"
+        precious.mkdir()
+        (precious / "thesis.tex").write_text("years of work")
+
+        with pytest.raises(snapshots.SnapshotError, match="refusing to replace"):
+            snapshots.unpack(saved, precious, force=True)
+        assert (precious / "thesis.tex").read_text() == "years of work"
+
+    def test_a_damaged_archive_leaves_the_existing_instance(
+        self, built: instance_module.Instance, tmp_path
+    ) -> None:
+        # A readable manifest, but no instance inside.
+        broken = tmp_path / "broken.tar.zst"
+        with tarfile.open(broken, "w:zst") as archive:
+            body = json.dumps({"label": "broken"}).encode()
+            info = tarfile.TarInfo(snapshots.MANIFEST)
+            info.size = len(body)
+            archive.addfile(info, io.BytesIO(body))
+
+        with pytest.raises(snapshots.SnapshotError, match="holds no harness instance"):
+            snapshots.unpack(snapshots.read(broken), built.path, force=True)
+        # The existing history is untouched, and nothing is left half-unpacked.
+        assert snapshots.lived_until(built.path) == self.LIVED
+        assert not (built.path.with_name(f".{built.path.name}.restoring")).exists()
+
+    def test_a_manifest_that_is_not_json_is_a_snapshot_error(self, tmp_path) -> None:
+        bad = tmp_path / "bad.tar.zst"
+        with tarfile.open(bad, "w:zst") as archive:
+            info = tarfile.TarInfo(snapshots.MANIFEST)
+            info.size = 5
+            archive.addfile(info, io.BytesIO(b"{oops"))
+        with pytest.raises(snapshots.SnapshotError, match="can't read"):
+            snapshots.read(bad)
+
+    def test_a_failed_snapshot_still_restarts_a_running_instance(
+        self,
+        built: instance_module.Instance,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        started: list[Path] = []
+        monkeypatch.setattr(instance_module.Instance, "is_running", lambda _self: True)
+        monkeypatch.setattr(instance_module.Instance, "stop", lambda _self: None)
+        monkeypatch.setattr(
+            harness_cli, "_start", lambda inst, follow: started.append(inst.path) or 0
+        )
+
+        def full_disk(*_args: object, **_kwargs: object) -> None:
+            raise OSError("No space left on device")
+
+        monkeypatch.setattr(snapshots, "create", full_disk)
+        args = harness_cli.build_parser().parse_args(
+            ["snapshot", "--dir", str(built.path)]
+        )
+        with pytest.raises(OSError, match="No space"):
+            harness_cli.cmd_snapshot(args)
+        assert started == [built.path]
+
+    def test_a_snapshot_without_history_still_lists_its_label(
+        self,
+        built: instance_module.Instance,
+        tmp_path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        (built.path / snapshots.RECORDER_DB).unlink()
+        snapshots.create(built, "empty", directory=tmp_path / "snaps")
+        monkeypatch.setattr(snapshots, "SNAPSHOT_DIR", tmp_path / "snaps")
+
+        harness_cli.cmd_snapshots(Mock())
+
+        line = capsys.readouterr().out
+        assert "empty" in line
+        assert "minimal" in line
+        assert "no recorder history" in line
+
+
+class TestBackfillWindow:
+    @pytest.mark.parametrize(
+        "text", ["2026-11-29T09:00:00", "yesterday", "2026-13-01T00:00:00+00:00"]
+    )
+    def test_times_need_an_offset(self, text: str) -> None:
+        with pytest.raises(argparse.ArgumentTypeError):
+            backfill.aware_time(text)
+
+    def test_an_offset_time_is_kept(self) -> None:
+        assert backfill.aware_time("2026-11-29T09:00:00+01:00").utcoffset() == (
+            timedelta(hours=1)
+        )
+
+    async def test_a_reversed_window_fails_before_home_assistant_starts(
+        self, tmp_path
+    ) -> None:
+        built = instance_module.Instance.create(
+            tmp_path / "inst",
+            profile_name="minimal",
+            entry_version=CONF_VERSION,
+            days=0,
+            seed=1,
+            time_zone="UTC",
+            port=8124,
+            frontend=False,
+        )
+        with pytest.raises(ValueError, match="nothing to backfill"):
+            await backfill.replay(
+                built.path,
+                days=0,
+                seed="x",
+                since=FIXED_END,
+                until=FIXED_END - timedelta(hours=1),
+            )
 
 
 class TestSimulateSpeed:

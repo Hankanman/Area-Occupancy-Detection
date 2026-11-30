@@ -58,6 +58,9 @@ The instance listens on a free port, so several can run at once.
 | `start` | Start an existing instance. |
 | `stop` | Stop it, waiting for a clean shutdown. |
 | `simulate` | Drive a running instance's sensors in real time, following each area's routine. `--hours` (default 24), `--speed` (simulated seconds per real second, default 1), `--seed`. See [Live simulation](#live-simulation). |
+| `snapshot` | Save an instance's lived history as one file in `instances/snapshots/` (`--label`, default the instance's name). Stops it for the copy and starts it again. See [Snapshots](#snapshots). |
+| `restore` | Restore a snapshot into an instance, backfill the time since it last lived, and start it. `--force` to replace, `--port`, `--no-catch-up`, `--no-start`, `--detach`. |
+| `snapshots` | List the saved snapshots. |
 | `info` | Print what an instance is and whether it is running. |
 | `destroy` | Stop and delete it. |
 | `profiles` | List the available profiles. |
@@ -208,8 +211,44 @@ same code in normal use. To backfill another branch's code, run it from a
 directory where `custom_components` is that branch's and `harness` is this
 one's, for example two symlinks in a scratch directory.
 
-On the five-room house, one simulated day takes about 80 seconds, so about
-10 minutes a week and 40 minutes a month.
+On the five-room house, a young instance's simulated day takes about 80
+seconds, but days get slower as history grows: the integration's hourly
+analysis reads more of it, among other things. A week takes about 15 minutes
+and a month about three hours, which is what snapshots are for.
+
+## Snapshots
+
+A long backfill is worth keeping. A snapshot is one zstd-compressed tar of
+the whole stopped instance: its configuration, `.storage` (the
+integration's database and stores, Home Assistant's registries and auth)
+and the recorder's database. A month of the house is about 250 MB. Logs,
+lock files and the `custom_components` link are left out: restoring
+recreates the link against the current checkout, so a restored instance
+runs today's code and a snapshot can be copied between machines.
+
+```bash
+scripts/harness snapshot --name lived --label showcase-month   # ~10 s
+scripts/harness snapshots                                      # what's saved
+scripts/harness restore showcase-month --name showcase --detach
+```
+
+Restoring unpacks the snapshot, then backfills only the gap from when its
+house last lived up to now, so a snapshot from weeks ago comes back
+current; `--no-catch-up` restores it exactly as saved. "Last lived" is read
+from the recorder's latest state, so a snapshot of an instance that sat
+stopped catches up from the right place. If the snapshot's port is taken
+(the instance it came from is still running), a free one is picked.
+
+The backfill module itself also takes `--since` and `--until`. `--until`
+ahead of now runs a throwaway copy into the future, which is how to look
+at a late-history day without waiting for one:
+
+```bash
+scripts/harness restore showcase-month --name prof --no-catch-up --no-start
+python -m cProfile -o day.prof -m harness.backfill instances/prof 1 \
+    --since <lived until> --until <a day later>
+scripts/harness destroy --name prof
+```
 
 ## Live simulation
 
