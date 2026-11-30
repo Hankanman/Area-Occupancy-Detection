@@ -48,9 +48,13 @@ behind it.
 - Status colours: wrong-on `--warning-color`, wrong-off `--error-color`,
   right `--success-color`. Links to other HA pages carry `data-navigate` and
   go through `history.pushState` + `location-changed` (no reload).
-- To see states the harness doesn't produce (issues, a month of accuracy),
-  find the element through the shadow roots in `browser_evaluate`, edit
-  `panel._insights.<tab>.data` and call `panel._renderContent()`.
+- For realistic data, build `scripts/harness new --profile showcase --days 30
+  --detach` (a month lived through Home Assistant by the integration's real
+  code, plus a silent and an offline sensor) and run `scripts/harness
+  simulate --name showcase` alongside so it moves.
+  For a state even that doesn't produce, find the element through the shadow
+  roots in `browser_evaluate`, edit `panel._insights.<tab>.data` and call
+  `panel._renderContent()`.
 
 ## Elements
 

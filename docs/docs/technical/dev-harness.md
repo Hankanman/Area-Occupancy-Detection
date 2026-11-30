@@ -29,8 +29,12 @@ All of those need a real instance, real storage and the real frontend API.
 ## Quick start
 
 ```bash
-# Build a five-area instance with two weeks of history and start it
+# Build a five-area instance, live two weeks of history through Home
+# Assistant (minutes), and start it
 scripts/harness new
+
+# The same in seconds, with the history written straight into the database
+scripts/harness new --seed-db
 
 # Same, but seeded as a pre-subentry (v18) entry so startup runs the
 # real migration
@@ -50,9 +54,10 @@ The instance listens on a free port, so several can run at once.
 
 | Command | What it does |
 | --- | --- |
-| `new` | Create an instance and start it. `--no-start` to only build it, `--detach` to leave it running in the background. |
+| `new` | Create an instance, [backfill](#backfill) its history through Home Assistant, and start it. `--seed-db` to write the history straight into the database instead (fast), `--no-start` to only build it, `--detach` to leave it running in the background. |
 | `start` | Start an existing instance. |
 | `stop` | Stop it, waiting for a clean shutdown. |
+| `simulate` | Drive a running instance's sensors in real time, following each area's routine. `--hours` (default 24), `--speed` (simulated seconds per real second, default 1), `--seed`. See [Live simulation](#live-simulation). |
 | `info` | Print what an instance is and whether it is running. |
 | `destroy` | Stop and delete it. |
 | `profiles` | List the available profiles. |
@@ -77,9 +82,13 @@ adds it in all three places.
 | `minimal` | One social area, motion only. Fastest to boot. |
 | `single` | One area with every channel. For sensor-group and preview work. |
 | `house` | Five adjacent areas covering every purpose. The default. |
+| `showcase` | The house plus two faulty sensors, for the Occupancy page: the hallway's second door never fires (the integration's own checks flag it once it has been idle a week) and the bedroom window is offline (a repair an hour after start; turn on `input_boolean.mock_bedroom_window_1_online` to bring it back). Pair with `--days 30` and `simulate`. |
 
 Profiles live in `harness/profiles.py`. Adding one is a `Profile` entry in
-`PROFILES`; adding a sensor class is a `ChannelSpec` in `CHANNELS`.
+`PROFILES`; adding a sensor class is a `ChannelSpec` in `CHANNELS`; a
+misbehaving sensor is a `Fault` on its area (`silent` or `offline`). Faults
+live in their own profile so `house` stays the clean baseline that `verify`
+and the upgrade tests compare against.
 
 ## What gets seeded
 
@@ -122,9 +131,19 @@ hand-configured entry and a standing test that those defaults hold.
 
 An instance with no history is only half an instance: priors sit at the
 default and nothing that depends on learning can be looked at. `--days N`
-synthesises N days of it.
+gives it N days of past, in one of two ways:
 
-Occupancy is generated per area as a two-state Markov chain: the rate out of
+- **Backfill** (`new`'s default): the harness only decides when each mock
+  sensor's helper changes. Home Assistant and the integration do everything
+  else with their real code, on a fast clock. See [Backfill](#backfill).
+- **Database seeding** (`new --seed-db`, and always for `verify` and the
+  upgrade tests): the history is written straight into the integration's
+  SQLite database. Seconds instead of minutes, but only the inputs exist:
+  accuracy, the shadow learners and health start empty, and Home
+  Assistant's own history and statistics have nothing in them.
+
+Both start from the same generated history. Occupancy is generated per area
+as a two-state Markov chain: the rate out of
 "occupied" comes from the profile's `mean_visit_minutes`, and the rate into it
 is solved so the stationary occupancy matches the hourly routine. Visits
 therefore have realistic dwell times while the day still adds up to the
@@ -138,14 +157,73 @@ realised correlation always drifts from the profile's declared
 actually produced and seeds *that* as each entity's likelihood, so the
 database is internally consistent with its own intervals.
 
-Rows go into the integration's own SQLite database -- the same `intervals`
-table the recorder sync fills -- so everything downstream runs on them
-unchanged: the occupied-interval cache, priors, correlation analysis and
-transition learning. The database is stamped with `DB_SCHEMA_VERSION`, so the
-integration adopts it rather than deciding it is stale and recreating it.
+With `--seed-db`, rows go into the integration's own SQLite database -- the
+same `intervals` table the recorder sync fills -- so everything downstream
+runs on them unchanged: the occupied-interval cache, priors, correlation
+analysis and transition learning. The database is stamped with
+`DB_SCHEMA_VERSION`, so the integration adopts it rather than deciding it is
+stale and recreating it.
 
-`--no-priors` seeds the intervals but not the priors they imply, which is the
-state a real install is in before its first analysis run.
+`--no-priors` (database seeding only) seeds the intervals but not the priors
+they imply, which is the state a real install is in before its first
+analysis run.
+
+## Backfill
+
+Backfill lives an instance's past through its own Home Assistant before the
+first real start (`harness/backfill.py`, run in its own process):
+
+1. Boot Home Assistant from the instance directory (its configuration,
+   recorder and the integration) on a clock set `--days` in the past.
+2. Switch each mock sensor's helper through Home Assistant's own services
+   when the generated plan says, and move the clock from one due timer to
+   the next in between, so the integration's refresh and decay timers, its
+   hourly analysis, the recorder's statistics and the daily accuracy all
+   run as if the time had passed.
+3. Catch up to the present, stop cleanly so everything is saved, and start
+   the instance normally on top of it.
+
+The harness writes nothing but helper states. Everything the integration
+holds -- its database, priors and likelihoods, long-term statistics,
+accuracy, shadow learners, health -- and Home Assistant's own history and
+statistics come from the real code reacting to those helpers. A fresh
+install's first hours are in there too: the first analyses find nothing to
+learn from yet, exactly as they would.
+
+The clock is freezegun with `tick=True` (Home Assistant's own test tooling
+uses freezegun the same way), which moves wall time and the event loop's
+monotonic clock together. Fast interval timers (the recorder's one-second
+commit) are not stopped at one by one; they run whenever the clock passes
+them. The integration's debug logging is turned down to warnings for the
+backfill only.
+
+Home Assistant's log for the backfill is the instance's
+`home-assistant.log`; the terminal shows progress. The recorder keeps a week
+longer than `--days`, so the first night's purge leaves it all.
+
+## Live simulation
+
+`simulate` carries the same generator forward from now. It does one thing:
+it moves the mock sensors' `input_*` helpers as each change falls due, as a
+person flipping them by hand would. Everything else -- probabilities, decay,
+Wasp in Box, ground truth, accuracy scoring, health, the learners, the
+Occupancy page -- is the integration's real maths reacting to those sensors:
+
+```bash
+scripts/harness new --profile showcase --days 30 --detach
+scripts/harness simulate --name showcase              # real time, 24 h
+scripts/harness simulate --name showcase --speed 30   # 30x, for a quick look
+```
+
+Each run uses a fresh seed (or `--seed` to repeat one), prints when the plan
+has someone enter or leave an area (the occupancy the sensors are generated
+from; only the sensors reach the integration), and stops cleanly on Ctrl-C.
+Faulty sensors are left alone.
+
+`--speed` only packs the sensor changes closer together. Home Assistant's
+clock is not sped up, so decay, the hourly analysis and the daily accuracy
+still run in real time: at 30x the house is simply very busy. Use real time
+to judge behaviour; use speed to see the page move.
 
 ## Verification
 
