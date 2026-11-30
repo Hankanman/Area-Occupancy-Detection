@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import UTC, datetime, timedelta
+import io
 import json
 from pathlib import Path
 import sqlite3
@@ -759,9 +760,35 @@ class TestSnapshots:
         precious.mkdir()
         (precious / "thesis.tex").write_text("years of work")
 
-        with pytest.raises(snapshots.SnapshotError, match="not a harness instance"):
+        with pytest.raises(snapshots.SnapshotError, match="refusing to replace"):
             snapshots.unpack(saved, precious, force=True)
         assert (precious / "thesis.tex").read_text() == "years of work"
+
+    def test_a_damaged_archive_leaves_the_existing_instance(
+        self, built: instance_module.Instance, tmp_path
+    ) -> None:
+        # A readable manifest, but no instance inside.
+        broken = tmp_path / "broken.tar.zst"
+        with tarfile.open(broken, "w:zst") as archive:
+            body = json.dumps({"label": "broken"}).encode()
+            info = tarfile.TarInfo(snapshots.MANIFEST)
+            info.size = len(body)
+            archive.addfile(info, io.BytesIO(body))
+
+        with pytest.raises(snapshots.SnapshotError, match="holds no harness instance"):
+            snapshots.unpack(snapshots.read(broken), built.path, force=True)
+        # The existing history is untouched, and nothing is left half-unpacked.
+        assert snapshots.lived_until(built.path) == self.LIVED
+        assert not (built.path.with_name(f".{built.path.name}.restoring")).exists()
+
+    def test_a_manifest_that_is_not_json_is_a_snapshot_error(self, tmp_path) -> None:
+        bad = tmp_path / "bad.tar.zst"
+        with tarfile.open(bad, "w:zst") as archive:
+            info = tarfile.TarInfo(snapshots.MANIFEST)
+            info.size = 5
+            archive.addfile(info, io.BytesIO(b"{oops"))
+        with pytest.raises(snapshots.SnapshotError, match="can't read"):
+            snapshots.read(bad)
 
     def test_a_failed_snapshot_still_restarts_a_running_instance(
         self,

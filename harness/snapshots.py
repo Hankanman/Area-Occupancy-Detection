@@ -20,12 +20,13 @@ from datetime import UTC, datetime
 import io
 import json
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import tarfile
 from typing import Any
 
-from .instance import MARKER, REPO_ROOT, Instance, InstanceError
+from .instance import MARKER, REPO_ROOT, Instance
 
 #: Where snapshots are kept (gitignored with the instances).
 SNAPSHOT_DIR = REPO_ROOT / "instances" / "snapshots"
@@ -181,9 +182,13 @@ def read(path: Path) -> Snapshot:
                 raise SnapshotError(f"{path} has no {MANIFEST}")
             handle = archive.extractfile(member)
             assert handle is not None
-            return Snapshot(path, json.loads(handle.read()))
-    except (OSError, tarfile.TarError) as err:
+            manifest = json.loads(handle.read())
+    except (OSError, tarfile.TarError, ValueError) as err:
+        # ValueError covers a manifest that isn't valid JSON.
         raise SnapshotError(f"can't read {path}: {err}") from err
+    if not isinstance(manifest, dict) or "label" not in manifest:
+        raise SnapshotError(f"{path} has a malformed {MANIFEST}")
+    return Snapshot(path, manifest)
 
 
 def find(name: str) -> Snapshot:
@@ -220,24 +225,43 @@ def unpack(snapshot: Snapshot, path: Path, *, force: bool = False) -> Instance:
         The instance, stopped, its code link pointing at this checkout.
 
     Raises:
-        SnapshotError: If the directory exists and ``force`` isn't set.
+        SnapshotError: If the directory exists and ``force`` isn't set, it
+            isn't a harness instance, or the archive doesn't hold one.
+
+    The replacement is unpacked and checked beside the target first; an
+    existing instance is only removed once it is ready, so a damaged
+    archive costs nothing.
     """
     if path.exists():
         if not force:
             raise SnapshotError(f"{path} already exists; pass --force to replace it")
         # Only ever a harness instance: anything without the marker is
         # refused, never deleted (a mistyped --dir must not cost files).
-        try:
-            Instance.load(path).stop()
-            Instance._remove_tree(path)  # noqa: SLF001
-        except InstanceError as err:
-            raise SnapshotError(str(err)) from err
-    path.mkdir(parents=True)
-    with tarfile.open(snapshot.path, "r:zst") as archive:
-        members = [m for m in archive.getmembers() if m.name != MANIFEST]
-        archive.extractall(path, members=members, filter="data")
-    if not (path / MARKER).is_file():
+        if not (path / MARKER).is_file():
+            raise SnapshotError(
+                f"refusing to replace {path}: no {MARKER}, so it was not built "
+                "by the harness"
+            )
+
+    staging = path.with_name(f".{path.name}.restoring")
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
+    try:
+        with tarfile.open(snapshot.path, "r:zst") as archive:
+            members = [m for m in archive.getmembers() if m.name != MANIFEST]
+            archive.extractall(staging, members=members, filter="data")
+    except (OSError, tarfile.TarError) as err:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise SnapshotError(f"can't unpack {snapshot.path}: {err}") from err
+    if not (staging / MARKER).is_file():
+        shutil.rmtree(staging, ignore_errors=True)
         raise SnapshotError(f"{snapshot.path} holds no harness instance")
+
+    if path.exists():
+        Instance.load(path).stop()
+        Instance._remove_tree(path)  # noqa: SLF001
+    staging.rename(path)
     (path / "custom_components").symlink_to(
         REPO_ROOT / "custom_components", target_is_directory=True
     )
