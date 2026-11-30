@@ -24,6 +24,14 @@ import probatio as vol
 
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
+
+# Home Assistant types these two with probatio's ``All`` left generic, which
+# the checker reads as partly unknown. That gap is upstream, so it is named
+# once here rather than at every use.
+from homeassistant.components.websocket_api import (
+    async_register_command,  # pyright: ignore[reportUnknownVariableType]
+    websocket_command,  # pyright: ignore[reportUnknownVariableType]
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.typing import VolDictType
 from homeassistant.loader import async_get_integration
@@ -64,13 +72,11 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     must never stop the integration loading.
     """
     if not hass.data.get(_COMMANDS_KEY):
-        websocket_api.async_register_command(hass, ws_overview)
-        websocket_api.async_register_command(hass, ws_area)
-        websocket_api.async_register_command(hass, ws_accuracy)
-        websocket_api.async_register_command(hass, ws_health)
+        for command in (ws_overview, ws_area, ws_accuracy, ws_health):
+            async_register_command(hass, command)
         hass.data[_COMMANDS_KEY] = True
 
-    if PANEL_URL_PATH in hass.data.get(frontend.DATA_PANELS, {}):
+    if _panel_registered(hass):
         return
 
     panel_dir = Path(__file__).parent / FRONTEND_DIR / PANEL_DIR
@@ -108,8 +114,14 @@ async def async_register_panel(hass: HomeAssistant) -> None:
 @callback
 def async_unregister_panel(hass: HomeAssistant) -> None:
     """Take the Occupancy page out of the sidebar (the last entry unloaded)."""
-    if PANEL_URL_PATH in hass.data.get(frontend.DATA_PANELS, {}):
+    if _panel_registered(hass):
         frontend.async_remove_panel(hass, PANEL_URL_PATH)
+
+
+def _panel_registered(hass: HomeAssistant) -> bool:
+    """Whether the Occupancy page is in the sidebar."""
+    panels = hass.data.get(frontend.DATA_PANELS)
+    return panels is not None and PANEL_URL_PATH in panels
 
 
 # --- Data for the page ---
@@ -271,6 +283,9 @@ def area_accuracy(area: Area) -> dict[str, Any]:
                 "scored_minutes": _minutes(
                     tally.true_on + tally.true_off + tally.false_on + tally.false_off
                 ),
+                # From the seconds, before rounding: a day with a few
+                # seconds wrong was not right all day.
+                "right_all_day": tally.false_on == 0 and tally.false_off == 0,
             }
             for day, tally in days.items()
         ],
@@ -292,7 +307,7 @@ def accuracy(coordinator: AreaOccupancyCoordinator) -> dict[str, Any]:
 def area_health(hass: HomeAssistant, area: Area) -> dict[str, Any]:
     """An area's health: open issues (as the repairs raise them) and learning."""
     monitor = area.health_monitor
-    issues = []
+    issues: list[dict[str, Any]] = []
     for issue in monitor.issues:
         state = hass.states.get(issue.entity_id) if issue.entity_id else None
         issues.append(
@@ -347,7 +362,7 @@ def health(
 _OVERVIEW_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/overview"}
 
 
-@websocket_api.websocket_command(_OVERVIEW_SCHEMA)
+@websocket_command(_OVERVIEW_SCHEMA)
 @callback
 def ws_overview(
     hass: HomeAssistant,
@@ -362,6 +377,7 @@ def ws_overview(
 
     @callback
     def _send() -> None:
+        payload: dict[str, Any]
         try:
             payload = overview(hass, coordinator)
         except Exception as err:  # noqa: BLE001 - the page must not take the socket down
@@ -381,7 +397,7 @@ _AREA_SCHEMA: VolDictType = {
 }
 
 
-@websocket_api.websocket_command(_AREA_SCHEMA)
+@websocket_command(_AREA_SCHEMA)
 @websocket_api.async_response
 async def ws_area(
     hass: HomeAssistant,
@@ -406,7 +422,7 @@ async def ws_area(
 _ACCURACY_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/accuracy"}
 
 
-@websocket_api.websocket_command(_ACCURACY_SCHEMA)
+@websocket_command(_ACCURACY_SCHEMA)
 @callback
 def ws_accuracy(
     hass: HomeAssistant,
@@ -424,7 +440,7 @@ def ws_accuracy(
 _HEALTH_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/health"}
 
 
-@websocket_api.websocket_command(_HEALTH_SCHEMA)
+@websocket_command(_HEALTH_SCHEMA)
 @callback
 def ws_health(
     hass: HomeAssistant,

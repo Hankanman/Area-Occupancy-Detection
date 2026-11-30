@@ -109,7 +109,10 @@ const rate = (value) =>
     : `${percent(value)}<span class="unit">%</span>`;
 
 const minutesText = (minutes) => {
-  const m = Math.round(Number(minutes) || 0);
+  const raw = Number(minutes) || 0;
+  // Seconds of error shouldn't read as none.
+  if (raw > 0 && raw < 0.5) return "under 1 min";
+  const m = Math.round(raw);
   if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60);
   return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
@@ -161,8 +164,8 @@ class AreaOccupancyPanel extends HTMLElement {
     this._detailFetchedAt = 0;
     this._detailLoading = false;
     this._insights = {
-      accuracy: { data: null, error: null, at: 0, loading: false },
-      health: { data: null, error: null, at: 0, loading: false },
+      accuracy: { data: null, error: null, at: 0, tried: 0, loading: false },
+      health: { data: null, error: null, at: 0, tried: 0, loading: false },
     };
     this._renderFrame();
   }
@@ -236,8 +239,12 @@ class AreaOccupancyPanel extends HTMLElement {
   async _fetchInsight(name, force = false) {
     const state = this._insights[name];
     if (!this._hass || state.loading) return;
-    if (!force && state.data && Date.now() - state.at < INSIGHT_REFRESH_MS) return;
+    // Throttled on the last attempt, not the last success, so a failing
+    // command isn't retried on every overview update. Opening the tab
+    // (force) always tries.
+    if (!force && Date.now() - state.tried < INSIGHT_REFRESH_MS) return;
     state.loading = true;
+    state.tried = Date.now();
     try {
       state.data = await this._hass.callWS({ type: INSIGHTS[name] });
       state.error = null;
@@ -342,6 +349,20 @@ class AreaOccupancyPanel extends HTMLElement {
       return `<ha-alert alert-type="error" title="${escape(title)}">${escape(state.error)}</ha-alert>`;
     }
     return `<div class="loading"><ha-spinner size="medium"></ha-spinner><span>Loading…</span></div>`;
+  }
+
+  /** A warning above cached results when the latest refresh failed, else "". */
+  _staleNotice(name) {
+    const state = this._insights[name];
+    if (!state.data || !state.error) return "";
+    const when = new Date(state.at).toLocaleTimeString(navigator.language || "en", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    return `
+      <ha-alert alert-type="warning" title="Showing results from ${escape(when)}">
+        The latest refresh failed: ${escape(state.error)}
+      </ha-alert>`;
   }
 
   /** Error, loading or empty states shared by every tab, else null. */
@@ -615,6 +636,7 @@ class AreaOccupancyPanel extends HTMLElement {
       <section class="section">
         <h2 class="section-title">Accuracy</h2>
         <p class="section-intro">How often each area's occupied state matched whether someone was really there, judged by its motion and sleep sensors. Nothing acts on these figures yet; they show whether an area's settings suit it.</p>
+        ${this._staleNotice("accuracy")}
         <div class="cards">${(data.areas || []).map((a) => this._accuracyCard(a, data.today)).join("")}</div>
       </section>`;
   }
@@ -690,7 +712,8 @@ class AreaOccupancyPanel extends HTMLElement {
         }
         const on = Number(day.false_on_minutes) || 0;
         const off = Number(day.false_off_minutes) || 0;
-        if (on + off < 0.5) {
+        // From the exact seconds, so a few seconds wrong isn't rounded away.
+        if (day.right_all_day) {
           return `<div class="bar right" title="${escape(shortDate(date))} · right all day"><div></div></div>`;
         }
         const title = `${shortDate(date)} · occupied while empty ${minutesText(on)} · clear while someone was there ${minutesText(off)}`;
@@ -736,6 +759,7 @@ class AreaOccupancyPanel extends HTMLElement {
       <section class="section">
         <h2 class="section-title">Health</h2>
         <p class="section-intro">Sensors that look stuck, missing or silent, and problems with learning. These are the same issues Home Assistant lists under <a href="/config/repairs" data-navigate>Repairs</a>.</p>
+        ${this._staleNotice("health")}
         <div class="cards">
           ${status}
           ${withIssues.map((a) => this._healthCard(a)).join("")}

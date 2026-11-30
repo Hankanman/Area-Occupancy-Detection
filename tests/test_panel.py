@@ -270,6 +270,32 @@ def test_area_accuracy_pools_the_month_and_lists_each_day(
     assert month["agreement"] == pytest.approx(7200 / 9600)
     assert [d["date"] for d in data["days"]] == [old, recent]
     assert data["days"][1]["scored_minutes"] == 160.0
+    assert data["days"][1]["right_all_day"] is False
+
+
+def test_a_few_seconds_wrong_is_not_right_all_day(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    name = coordinator.get_area_names()[0]
+    area = coordinator.areas[name]
+    today = dt_util.now().date()
+    clean = (today - timedelta(days=2)).isoformat()
+    slip = (today - timedelta(days=1)).isoformat()
+    coordinator.add_accuracy_tallies(
+        name,
+        {
+            clean: AccuracyTally(samples=10, true_on=600, true_off=600),
+            # 12 seconds occupied while empty: 0.2 minutes once rounded.
+            slip: AccuracyTally(samples=10, true_on=600, true_off=588, false_on=12),
+        },
+        dt_util.utcnow(),
+    )
+
+    days = {d["date"]: d for d in area_accuracy(area)["days"]}
+
+    assert days[clean]["right_all_day"] is True
+    assert days[slip]["right_all_day"] is False
+    assert days[slip]["false_on_minutes"] == 0.2
 
 
 def test_area_health_lists_issues_and_learning(
