@@ -9,6 +9,7 @@ CI rather than in a five-minute boot.
 
 from __future__ import annotations
 
+import argparse
 from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
@@ -749,6 +750,95 @@ class TestSnapshots:
     def test_an_unknown_snapshot_says_where_it_looked(self) -> None:
         with pytest.raises(snapshots.SnapshotError, match="no snapshot"):
             snapshots.find("never-made")
+
+    def test_force_never_deletes_what_the_harness_did_not_build(
+        self, built: instance_module.Instance, tmp_path
+    ) -> None:
+        saved = snapshots.create(built, "month", directory=tmp_path / "snaps")
+        precious = tmp_path / "precious"
+        precious.mkdir()
+        (precious / "thesis.tex").write_text("years of work")
+
+        with pytest.raises(snapshots.SnapshotError, match="not a harness instance"):
+            snapshots.unpack(saved, precious, force=True)
+        assert (precious / "thesis.tex").read_text() == "years of work"
+
+    def test_a_failed_snapshot_still_restarts_a_running_instance(
+        self,
+        built: instance_module.Instance,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        started: list[Path] = []
+        monkeypatch.setattr(instance_module.Instance, "is_running", lambda _self: True)
+        monkeypatch.setattr(instance_module.Instance, "stop", lambda _self: None)
+        monkeypatch.setattr(
+            harness_cli, "_start", lambda inst, follow: started.append(inst.path) or 0
+        )
+
+        def full_disk(*_args: object, **_kwargs: object) -> None:
+            raise OSError("No space left on device")
+
+        monkeypatch.setattr(snapshots, "create", full_disk)
+        args = harness_cli.build_parser().parse_args(
+            ["snapshot", "--dir", str(built.path)]
+        )
+        with pytest.raises(OSError, match="No space"):
+            harness_cli.cmd_snapshot(args)
+        assert started == [built.path]
+
+    def test_a_snapshot_without_history_still_lists_its_label(
+        self,
+        built: instance_module.Instance,
+        tmp_path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        (built.path / snapshots.RECORDER_DB).unlink()
+        snapshots.create(built, "empty", directory=tmp_path / "snaps")
+        monkeypatch.setattr(snapshots, "SNAPSHOT_DIR", tmp_path / "snaps")
+
+        harness_cli.cmd_snapshots(Mock())
+
+        line = capsys.readouterr().out
+        assert "empty" in line
+        assert "minimal" in line
+        assert "no recorder history" in line
+
+
+class TestBackfillWindow:
+    @pytest.mark.parametrize(
+        "text", ["2026-11-29T09:00:00", "yesterday", "2026-13-01T00:00:00+00:00"]
+    )
+    def test_times_need_an_offset(self, text: str) -> None:
+        with pytest.raises(argparse.ArgumentTypeError):
+            backfill.aware_time(text)
+
+    def test_an_offset_time_is_kept(self) -> None:
+        assert backfill.aware_time("2026-11-29T09:00:00+01:00").utcoffset() == (
+            timedelta(hours=1)
+        )
+
+    async def test_a_reversed_window_fails_before_home_assistant_starts(
+        self, tmp_path
+    ) -> None:
+        built = instance_module.Instance.create(
+            tmp_path / "inst",
+            profile_name="minimal",
+            entry_version=CONF_VERSION,
+            days=0,
+            seed=1,
+            time_zone="UTC",
+            port=8124,
+            frontend=False,
+        )
+        with pytest.raises(ValueError, match="nothing to backfill"):
+            await backfill.replay(
+                built.path,
+                days=0,
+                seed="x",
+                since=FIXED_END,
+                until=FIXED_END - timedelta(hours=1),
+            )
 
 
 class TestSimulateSpeed:

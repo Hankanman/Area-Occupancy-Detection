@@ -321,14 +321,19 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
         print(f"stopping {instance.path} for the snapshot ...")
         instance.stop()
     label = args.label or instance.path.name
-    snapshot = snapshots.create(instance, label)
+    # A running instance is started again whatever happens to the copy (a
+    # full disk, say); the copy's own error still carries on.
+    try:
+        snapshot = snapshots.create(instance, label)
+    finally:
+        if was_running:
+            _start(instance, follow=False)
     size = snapshot.path.stat().st_size / 1e6
     until = snapshot.lived_until
     print(f"{_colour('saved', GREEN)} {snapshot.path} ({size:.0f} MB)")
-    print(f"  lived until   {until.astimezone():%a %d %b %Y %H:%M}" if until else "")
+    if until:
+        print(f"  lived until   {until.astimezone():%a %d %b %Y %H:%M}")
     print(f"  restore with: scripts/harness restore {label} --name <instance>")
-    if was_running:
-        return _start(instance, follow=False)
     return 0
 
 
@@ -345,14 +350,15 @@ def cmd_snapshots(_args: argparse.Namespace) -> int:
     for snapshot in found:
         until = snapshot.lived_until
         manifest = snapshot.manifest
-        print(
-            f"{snapshot.label:20s} {manifest.get('profile') or '?':10s} "
-            f"lived until {until.astimezone():%a %d %b %H:%M} "
+        lived = (
+            f"lived until {until.astimezone():%a %d %b %H:%M}"
             if until
-            else "",
+            else "no recorder history"
+        )
+        print(
+            f"{snapshot.label:20s} {manifest.get('profile') or '?':10s} {lived}  "
             f"{snapshot.path.stat().st_size / 1e6:6.0f} MB  "
-            f"from {manifest.get('source')} at {manifest.get('commit')}",
-            sep="",
+            f"from {manifest.get('source')} at {manifest.get('commit')}"
         )
     return 0
 

@@ -15,13 +15,11 @@ ago comes back current.
 
 from __future__ import annotations
 
-import contextlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import io
 import json
 from pathlib import Path
-import shutil
 import sqlite3
 import subprocess
 import tarfile
@@ -201,8 +199,9 @@ def find(name: str) -> Snapshot:
     return read(path)
 
 
-def all_snapshots(directory: Path = SNAPSHOT_DIR) -> list[Snapshot]:
-    """Every snapshot, newest first."""
+def all_snapshots(directory: Path | None = None) -> list[Snapshot]:
+    """Every snapshot, newest first (in ``SNAPSHOT_DIR`` unless told)."""
+    directory = directory or SNAPSHOT_DIR
     if not directory.is_dir():
         return []
     found = [read(path) for path in directory.glob(f"*{SUFFIX}")]
@@ -226,10 +225,13 @@ def unpack(snapshot: Snapshot, path: Path, *, force: bool = False) -> Instance:
     if path.exists():
         if not force:
             raise SnapshotError(f"{path} already exists; pass --force to replace it")
-        # Not a harness instance (a half-built one): nothing to stop.
-        with contextlib.suppress(InstanceError):
+        # Only ever a harness instance: anything without the marker is
+        # refused, never deleted (a mistyped --dir must not cost files).
+        try:
             Instance.load(path).stop()
-        shutil.rmtree(path)
+            Instance._remove_tree(path)  # noqa: SLF001
+        except InstanceError as err:
+            raise SnapshotError(str(err)) from err
     path.mkdir(parents=True)
     with tarfile.open(snapshot.path, "r:zst") as archive:
         members = [m for m in archive.getmembers() if m.name != MANIFEST]

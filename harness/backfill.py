@@ -187,6 +187,11 @@ async def replay(
     instance = Instance.load(config_dir)
     end = (until or dt_util.utcnow()).replace(microsecond=0)
     start = since if since is not None else end - timedelta(days=days)
+    if end <= start:
+        raise ValueError(
+            f"nothing to backfill: the window ends ({end.isoformat()}) "
+            f"at or before it starts ({start.isoformat()})"
+        )
     hours = (end - start).total_seconds() / 3600
     changes = [
         change
@@ -340,6 +345,24 @@ def _stop_child(process: subprocess.Popen[bytes]) -> None:
             process.wait()
 
 
+def aware_time(text: str) -> datetime:
+    """An argparse type: an ISO time with a UTC offset.
+
+    Raises:
+        argparse.ArgumentTypeError: If it isn't one, or has no offset (a
+            naive time can't be placed against the instance's clock).
+    """
+    try:
+        value = datetime.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an ISO time") from None
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} has no UTC offset; add one, e.g. +00:00"
+        )
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point for the backfill process."""
     parser = argparse.ArgumentParser(prog="python -m harness.backfill")
@@ -348,13 +371,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", default="backfill")
     parser.add_argument(
         "--since",
-        type=datetime.fromisoformat,
+        type=aware_time,
         default=None,
-        help="begin here (aware ISO time) instead of DAYS ago",
+        help="begin here (ISO time with offset) instead of DAYS ago",
     )
     parser.add_argument(
         "--until",
-        type=datetime.fromisoformat,
+        type=aware_time,
         default=None,
         help="end here instead of now; ahead of now only on a throwaway copy",
     )
