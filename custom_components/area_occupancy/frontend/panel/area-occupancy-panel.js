@@ -422,9 +422,12 @@ class AreaOccupancyPanel extends HTMLElement {
     state.loading = true;
     state.tried = Date.now();
     let result;
+    // The end the history is asked up to: what a success covers, which may
+    // be a few seconds before the response arrives.
+    const requestedEnd = this._timelineEnd ?? Date.now();
     try {
-      const request = historyRequest(detail, this._range, this._timelineEnd ?? Date.now());
-      result = { history: await this._hass.callWS(request), error: null };
+      const request = historyRequest(detail, this._range, requestedEnd);
+      result = { history: await this._hass.callWS(request), error: null, at: requestedEnd };
     } catch (err) {
       result = { error: err?.message || err?.code || String(err) };
     } finally {
@@ -436,8 +439,8 @@ class AreaOccupancyPanel extends HTMLElement {
       return;
     }
     if (result.error && state.key !== key) state.history = null;
-    // `at`: when the shown history was last fetched, for a failed refresh's notice.
-    if (!result.error) result.at = Date.now();
+    // `at` (set on success): the end the held history covers, where a graph
+    // frozen by a failed refresh stops, and the time its notice names.
     Object.assign(state, { key, ...result });
     if (this._timelineSource()) this._renderContent();
   }
@@ -543,7 +546,13 @@ class AreaOccupancyPanel extends HTMLElement {
       // children can't take focus until they are rendered.
       requestAnimationFrame(() => {
         if (this.shadowRoot.activeElement) return; // focus moved on meanwhile
-        content.querySelector(focused)?.focus({ preventScroll: true });
+        let target = content.querySelector(focused);
+        // A control the redraw disabled (› or Now on reaching the live
+        // window) can't take focus: keep it in the same group instead.
+        if (target?.disabled) {
+          target = target.closest(".window-nav, .range-picker")?.querySelector("button:not(:disabled)");
+        }
+        target?.focus({ preventScroll: true });
       });
     }
     // A re-render (every refresh) keeps the reading under the pointer.
