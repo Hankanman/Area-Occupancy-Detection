@@ -13,6 +13,12 @@
  *             each sensor's learned figures, decay and neighbours. Fetched
  *             when shown, then again on overview updates, at most every
  *             AREA_REFRESH_MS.
+ *   Accuracy  each area's last month against the ground truth, and its
+ *             wrong minutes per day (`area_occupancy/accuracy`).
+ *   Health    open sensor and learning issues, and where each area's
+ *             learned figures come from (`area_occupancy/health`).
+ *             Both are fetched when shown, then on overview updates at
+ *             most every INSIGHT_REFRESH_MS.
  */
 
 import { panelStyles } from "./styles.js";
@@ -20,6 +26,29 @@ import { panelStyles } from "./styles.js";
 const OVERVIEW = "area_occupancy/overview";
 const AREA = "area_occupancy/area";
 const AREA_REFRESH_MS = 15000;
+const INSIGHTS = { accuracy: "area_occupancy/accuracy", health: "area_occupancy/health" };
+const INSIGHT_REFRESH_MS = 60000;
+const CHART_DAYS = 30;
+
+// Short names for the health checks (data/health.py HealthIssueType).
+const ISSUE_LABELS = {
+  stuck_active: "Stuck on",
+  stuck_inactive: "Not changing",
+  unavailable: "Unavailable",
+  never_triggered: "Never triggered",
+  insufficient_priors: "No learned baseline yet",
+  stale_intervals_cache: "Occupancy history not refreshing",
+  slow_analysis: "Learning is slow",
+  correlation_failures: "Sensors not learning",
+  prior_above_threshold: "Baseline above the threshold",
+};
+const LEARNING_ICONS = {
+  insufficient_priors: "mdi:chart-bell-curve",
+  stale_intervals_cache: "mdi:history",
+  slow_analysis: "mdi:timer-sand",
+  correlation_failures: "mdi:school-outline",
+  prior_above_threshold: "mdi:arrow-collapse-up",
+};
 
 // Icons for sensors whose entity isn't in hass.states (yet).
 const TYPE_ICONS = {
@@ -73,6 +102,48 @@ const number = (value) => {
   return Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(1);
 };
 
+/** A rate as a whole percentage, or a dash when there is none. */
+const rate = (value) =>
+  value === null || value === undefined || !Number.isFinite(Number(value))
+    ? "–"
+    : `${percent(value)}<span class="unit">%</span>`;
+
+const minutesText = (minutes) => {
+  const m = Math.round(Number(minutes) || 0);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+};
+
+const hoursText = (hours) => {
+  const h = Number(hours) || 0;
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))} min`;
+  if (h < 48) return `${Math.round(h)} h`;
+  return `${Math.round(h / 24)} days`;
+};
+
+const agoText = (iso) => {
+  const then = Date.parse(iso);
+  if (!Number.isFinite(then)) return "never";
+  const minutes = Math.round((Date.now() - then) / 60000);
+  if (minutes < 1) return "just now";
+  return `${hoursText(minutes / 60)} ago`;
+};
+
+/** The ISO date `back` days before `iso` (both plain dates). */
+const daysBefore = (iso, back) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - back);
+  return d.toISOString().slice(0, 10);
+};
+
+const shortDate = (iso) =>
+  new Intl.DateTimeFormat(navigator.language || "en", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(new Date(`${iso}T00:00:00Z`));
+
 class AreaOccupancyPanel extends HTMLElement {
   constructor() {
     super();
@@ -89,6 +160,10 @@ class AreaOccupancyPanel extends HTMLElement {
     this._detailError = null;
     this._detailFetchedAt = 0;
     this._detailLoading = false;
+    this._insights = {
+      accuracy: { data: null, error: null, at: 0, loading: false },
+      health: { data: null, error: null, at: 0, loading: false },
+    };
     this._renderFrame();
   }
 
@@ -153,11 +228,26 @@ class AreaOccupancyPanel extends HTMLElement {
     this._error = data.error || null;
     const names = (data.areas || []).map((a) => a.area_name);
     if (!names.includes(this._areaName)) this._areaName = names[0] ?? null;
-    if (this._tab === "area") {
-      this._fetchArea();
-    } else {
-      this._renderContent();
+    this._renderContent();
+    if (this._tab === "area") this._fetchArea();
+    if (this._tab in INSIGHTS) this._fetchInsight(this._tab);
+  }
+
+  async _fetchInsight(name, force = false) {
+    const state = this._insights[name];
+    if (!this._hass || state.loading) return;
+    if (!force && state.data && Date.now() - state.at < INSIGHT_REFRESH_MS) return;
+    state.loading = true;
+    try {
+      state.data = await this._hass.callWS({ type: INSIGHTS[name] });
+      state.error = null;
+      state.at = Date.now();
+    } catch (err) {
+      state.error = err?.message || err?.code || String(err);
+    } finally {
+      state.loading = false;
     }
+    if (this._tab === name) this._renderContent();
   }
 
   async _fetchArea(force = false) {
@@ -190,6 +280,8 @@ class AreaOccupancyPanel extends HTMLElement {
         <ha-tab-group slot="subRow" class="page-tabs">
           <ha-tab-group-tab slot="nav" panel="overview" active>Overview</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="area">Area</ha-tab-group-tab>
+          <ha-tab-group-tab slot="nav" panel="accuracy">Accuracy</ha-tab-group-tab>
+          <ha-tab-group-tab slot="nav" panel="health">Health</ha-tab-group-tab>
         </ha-tab-group>
         <div class="content"></div>
       </ha-top-app-bar-fixed>`;
@@ -218,6 +310,7 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     this._renderContent();
     if (name === "area") this._fetchArea(true);
+    if (name in INSIGHTS) this._fetchInsight(name, true);
   }
 
   _selectArea(name) {
@@ -232,10 +325,23 @@ class AreaOccupancyPanel extends HTMLElement {
   _renderContent() {
     const content = this._content;
     if (!content) return;
-    content.innerHTML =
-      this._renderNotice() ??
-      (this._tab === "area" ? this._renderArea() : this._renderOverview());
+    const render = {
+      area: () => this._renderArea(),
+      accuracy: () => this._renderAccuracy(),
+      health: () => this._renderHealth(),
+    }[this._tab] ?? (() => this._renderOverview());
+    content.innerHTML = this._renderNotice() ?? render();
     this._updateLiveProperties();
+  }
+
+  /** An insight tab's loading or error state, else null. */
+  _insightNotice(name, title) {
+    const state = this._insights[name];
+    if (state.data) return null;
+    if (state.error) {
+      return `<ha-alert alert-type="error" title="${escape(title)}">${escape(state.error)}</ha-alert>`;
+    }
+    return `<div class="loading"><ha-spinner size="medium"></ha-spinner><span>Loading…</span></div>`;
   }
 
   /** Error, loading or empty states shared by every tab, else null. */
@@ -499,6 +605,208 @@ class AreaOccupancyPanel extends HTMLElement {
       </li>`;
   }
 
+  // --- Accuracy tab ---
+
+  _renderAccuracy() {
+    const notice = this._insightNotice("accuracy", "Could not load accuracy");
+    if (notice) return notice;
+    const data = this._insights.accuracy.data;
+    return `
+      <section class="section">
+        <h2 class="section-title">Accuracy</h2>
+        <p class="section-intro">How often each area's occupied state matched whether someone was really there, judged by its motion and sleep sensors. Nothing acts on these figures yet; they show whether an area's settings suit it.</p>
+        <div class="cards">${(data.areas || []).map((a) => this._accuracyCard(a, data.today)).join("")}</div>
+      </section>`;
+  }
+
+  _accuracyCard(area, today) {
+    const month = area.last_month || {};
+    const header = `<h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h1>`;
+    if (!month.days) {
+      return `
+        <ha-card>
+          ${header}
+          <div class="card-content">
+            <p class="caption">No accuracy yet. It builds up hour by hour once the area has a motion or sleep sensor.</p>
+          </div>
+        </ha-card>`;
+    }
+    const suggested = month.suggested_threshold;
+    const threshold = percent(area.threshold);
+    const suggestion =
+      suggested === null || suggested === undefined
+        ? ""
+        : `
+          <div class="figure">
+            <div class="value">${percent(suggested)}<span class="unit">%</span></div>
+            <div class="label">Threshold that fits best (now ${threshold}%)</div>
+          </div>`;
+    const days = Number(month.days);
+    const unrated = (value, what) =>
+      value === null || value === undefined
+        ? ` title="Needs an hour of ${what} time before it is rated"`
+        : "";
+    return `
+      <ha-card>
+        ${header}
+        <div class="card-content">
+          <div class="figures">
+            <div class="figure">
+              <div class="value">${rate(month.agreement)}</div>
+              <div class="label">Right, over ${days} day${days === 1 ? "" : "s"}</div>
+            </div>
+            <div class="figure"${unrated(month.false_on_rate, "empty")}>
+              <div class="value">${rate(month.false_on_rate)}</div>
+              <div class="label"><span class="swatch false-on"></span>Occupied while empty</div>
+            </div>
+            <div class="figure"${unrated(month.false_off_rate, "occupied")}>
+              <div class="value">${rate(month.false_off_rate)}</div>
+              <div class="label"><span class="swatch false-off"></span>Clear while someone was there</div>
+            </div>
+            ${suggestion}
+          </div>
+          ${this._dayChart(area, today)}
+        </div>
+      </ha-card>`;
+  }
+
+  /** Wrong minutes per day over the last CHART_DAYS days, oldest first. */
+  _dayChart(area, today) {
+    const byDate = new Map((area.days || []).map((d) => [d.date, d]));
+    const dates = Array.from({ length: CHART_DAYS }, (_, i) =>
+      daysBefore(today, CHART_DAYS - 1 - i)
+    );
+    const wrong = (d) =>
+      (Number(d?.false_on_minutes) || 0) + (Number(d?.false_off_minutes) || 0);
+    // The axis top, rounded up to a tidy label: 10 min steps, then half hours.
+    const most = Math.max(10, ...dates.map((date) => wrong(byDate.get(date))));
+    const step = most <= 60 ? 10 : 30;
+    const top = Math.ceil(most / step) * step;
+    const bars = dates
+      .map((date) => {
+        const day = byDate.get(date);
+        if (!day || !Number(day.scored_minutes)) {
+          return `<div class="bar unscored" title="${escape(shortDate(date))} · no data"></div>`;
+        }
+        const on = Number(day.false_on_minutes) || 0;
+        const off = Number(day.false_off_minutes) || 0;
+        if (on + off < 0.5) {
+          return `<div class="bar right" title="${escape(shortDate(date))} · right all day"><div></div></div>`;
+        }
+        const title = `${shortDate(date)} · occupied while empty ${minutesText(on)} · clear while someone was there ${minutesText(off)}`;
+        return `
+          <div class="bar" title="${escape(title)}">
+            <div class="false-off" style="height: ${((off / top) * 100).toFixed(2)}%"></div>
+            <div class="false-on" style="height: ${((on / top) * 100).toFixed(2)}%"></div>
+          </div>`;
+      })
+      .join("");
+    const month = area.last_month || {};
+    return `
+      <div class="day-chart" role="img" aria-label="Wrong minutes per day">
+        <div class="y-axis"><span>${escape(minutesText(top))}</span><span>0</span></div>
+        <div class="day-bars">${bars}</div>
+        <div class="x-axis"><span>${escape(shortDate(dates[0]))}</span><span>Today</span></div>
+      </div>
+      <div class="chart-legend">
+        <span><span class="swatch false-on"></span>Occupied while empty: ${escape(minutesText(month.false_on_minutes))}</span>
+        <span><span class="swatch false-off"></span>Clear while someone was there: ${escape(minutesText(month.false_off_minutes))}</span>
+        <span><span class="swatch right"></span>Right all day</span>
+        <span><span class="swatch unscored"></span>No data</span>
+      </div>`;
+  }
+
+  // --- Health tab ---
+
+  _renderHealth() {
+    const notice = this._insightNotice("health", "Could not load health");
+    if (notice) return notice;
+    const data = this._insights.health.data;
+    const areas = data.areas || [];
+    const withIssues = areas.filter((a) => (a.issues || []).length);
+    let status;
+    if (!data.enabled) {
+      status = `<ha-alert alert-type="info" title="Health checks are off">Turn on sensor health monitoring in the integration's options to be told about stuck, missing or silent sensors.</ha-alert>`;
+    } else if (!withIssues.length) {
+      status = `<ha-alert alert-type="success" title="No problems found">Every sensor is reporting and learning is running.</ha-alert>`;
+    } else {
+      status = "";
+    }
+    return `
+      <section class="section">
+        <h2 class="section-title">Health</h2>
+        <p class="section-intro">Sensors that look stuck, missing or silent, and problems with learning. These are the same issues Home Assistant lists under <a href="/config/repairs" data-navigate>Repairs</a>.</p>
+        <div class="cards">
+          ${status}
+          ${withIssues.map((a) => this._healthCard(a)).join("")}
+          ${this._learningCard(areas)}
+        </div>
+      </section>`;
+  }
+
+  _healthCard(area) {
+    return `
+      <ha-card>
+        <h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h1>
+        <div class="card-content">
+          <ul class="drivers">${area.issues.map((issue) => this._issueRow(issue)).join("")}</ul>
+        </div>
+      </ha-card>`;
+  }
+
+  _issueRow(issue) {
+    const label = ISSUE_LABELS[issue.issue_type] || typeLabel(issue.issue_type);
+    const sensor = Boolean(issue.entity_id);
+    const icon = sensor
+      ? this._icon(issue)
+      : `<ha-icon class="driver-icon" icon="${LEARNING_ICONS[issue.issue_type] || "mdi:alert-circle-outline"}"></ha-icon>`;
+    const name = sensor ? issue.name : label;
+    const kind = sensor ? `${typeLabel(issue.input_type)} · ${label}` : "Learning";
+    return `
+      <li class="driver"${sensor ? ` data-entity="${escape(issue.entity_id)}"` : ""}>
+        ${icon}
+        <div class="driver-text">
+          <div class="driver-name">${escape(name)}</div>
+          <div class="driver-type">${escape(kind)}</div>
+          <div class="issue-details">${escape(issue.details)}</div>
+        </div>
+        <div class="issue-since">${Number(issue.duration_hours) > 0 ? `for ${escape(hoursText(issue.duration_hours))}` : ""}</div>
+      </li>`;
+  }
+
+  _learningCard(areas) {
+    const rows = areas
+      .map((a) => {
+        const l = a.learning || {};
+        const learnable = Number(l.learnable) || 0;
+        const learned = learnable - (Number(l.not_learned) || 0);
+        const sensors = learnable
+          ? `${learned} of ${learnable}${l.from_statistics ? ` (${Number(l.from_statistics)} from statistics)` : ""}`
+          : "Motion only";
+        const baseline =
+          l.prior_source === "statistics" ? "Long-term statistics" : "Database";
+        return `
+          <tr>
+            <td>${escape(a.area_name)}</td>
+            <td>${escape(baseline)}</td>
+            <td>${escape(sensors)}</td>
+            <td class="wide">${escape(agoText(a.last_check))}</td>
+          </tr>`;
+      })
+      .join("");
+    return `
+      <ha-card class="span-all">
+        <h1 class="card-header">Learning</h1>
+        <div class="card-content">
+          <p class="secondary">Where each area's learned baseline comes from, and how many of its other sensors have learned figures (motion and sleep sensors are the ground truth, so they are not counted).</p>
+          <table class="data-table">
+            <thead><tr><th>Area</th><th>Baseline</th><th>Sensors learned</th><th class="wide">Last checked</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </ha-card>`;
+  }
+
   /** Set the object properties HA's elements read (never attributes). */
   _updateLiveProperties() {
     if (!this._hass || !this._content) return;
@@ -518,6 +826,14 @@ class AreaOccupancyPanel extends HTMLElement {
   // --- Interaction ---
 
   _onClick(event) {
+    const link = event.target.closest("a[data-navigate]");
+    if (link) {
+      // HA's own navigation: no reload, the sidebar follows.
+      event.preventDefault();
+      history.pushState(null, "", link.getAttribute("href"));
+      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+      return;
+    }
     const areaLink = event.target.closest("[data-area]");
     if (areaLink) {
       event.preventDefault();

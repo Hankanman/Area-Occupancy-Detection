@@ -15,6 +15,7 @@ start.
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import timedelta
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -26,9 +27,17 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.typing import VolDictType
 from homeassistant.loader import async_get_integration
+from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, FRONTEND_DIR, FRONTEND_URL_BASE
+from .const import ACCURACY_SUMMARY_DAYS, DOMAIN, FRONTEND_DIR, FRONTEND_URL_BASE
+from .data.entity_type import AnalysisStatus
 from .data.forecast import build_area_time_priors
+from .data.metrics import (
+    ACCURACY_MIN_CLASS_SECONDS,
+    accuracy_summary,
+    metrics_from_tally,
+    pool_days,
+)
 from .data.prior import DEFAULT_SLOT_MINUTES
 from .utils import evidence_value
 
@@ -57,6 +66,8 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     if not hass.data.get(_COMMANDS_KEY):
         websocket_api.async_register_command(hass, ws_overview)
         websocket_api.async_register_command(hass, ws_area)
+        websocket_api.async_register_command(hass, ws_accuracy)
+        websocket_api.async_register_command(hass, ws_health)
         hass.data[_COMMANDS_KEY] = True
 
     if PANEL_URL_PATH in hass.data.get(frontend.DATA_PANELS, {}):
@@ -221,6 +232,118 @@ def overview(
     return {"areas": [area_overview(hass, area) for area in coordinator.areas.values()]}
 
 
+def _minutes(seconds: float) -> float:
+    return round(seconds / 60, 1)
+
+
+def area_accuracy(area: Area) -> dict[str, Any]:
+    """An area's accuracy: the last month pooled, and each stored day.
+
+    From the persisted daily tallies (#499, shadow), scored against the
+    live ground truth. Nothing acts on these figures yet.
+    """
+    days = area.coordinator.accuracy_days_for(area.area_name)
+    first_day = (
+        dt_util.now().date() - timedelta(days=ACCURACY_SUMMARY_DAYS - 1)
+    ).isoformat()
+    recent, pooled = pool_days(days, first_day)
+    month = metrics_from_tally(pooled, min_class_seconds=ACCURACY_MIN_CLASS_SECONDS)
+    summary = accuracy_summary(month)
+    return {
+        "area_name": area.area_name,
+        "threshold": round(area.threshold(), 4),
+        "summary_days": ACCURACY_SUMMARY_DAYS,
+        "last_month": {
+            "days": len(recent),
+            "agreement": summary["agreement"],
+            "false_on_rate": summary["false_on_rate"],
+            "false_off_rate": summary["false_off_rate"],
+            "calibration_error": summary["expected_calibration_error"],
+            "suggested_threshold": summary["suggested_threshold"],
+            "false_on_minutes": _minutes(pooled.false_on),
+            "false_off_minutes": _minutes(pooled.false_off),
+        },
+        "days": [
+            {
+                "date": day,
+                "false_on_minutes": _minutes(tally.false_on),
+                "false_off_minutes": _minutes(tally.false_off),
+                "scored_minutes": _minutes(
+                    tally.true_on + tally.true_off + tally.false_on + tally.false_off
+                ),
+            }
+            for day, tally in days.items()
+        ],
+    }
+
+
+def accuracy(coordinator: AreaOccupancyCoordinator) -> dict[str, Any]:
+    """Every area's accuracy, for the accuracy tab.
+
+    ``today`` is Home Assistant's local date, which the daily tallies are
+    keyed by (the browser's may differ).
+    """
+    return {
+        "today": dt_util.now().date().isoformat(),
+        "areas": [area_accuracy(area) for area in coordinator.areas.values()],
+    }
+
+
+def area_health(hass: HomeAssistant, area: Area) -> dict[str, Any]:
+    """An area's health: open issues (as the repairs raise them) and learning."""
+    monitor = area.health_monitor
+    issues = []
+    for issue in monitor.issues:
+        state = hass.states.get(issue.entity_id) if issue.entity_id else None
+        issues.append(
+            {
+                "entity_id": issue.entity_id,
+                "name": state.name if state is not None else issue.entity_id,
+                "issue_type": issue.issue_type.value,
+                "input_type": (
+                    issue.input_type.value if issue.input_type is not None else None
+                ),
+                "since": issue.since.isoformat(),
+                "duration_hours": round(issue.duration_hours, 1),
+                "details": issue.details,
+            }
+        )
+    # Motion and sleep sensors are the ground truth, not learned.
+    entities = [
+        e
+        for e in area.entities.entities.values()
+        if e.analysis_error != AnalysisStatus.MOTION_EXCLUDED
+    ]
+    return {
+        "area_name": area.area_name,
+        "last_check": monitor.last_check.isoformat() if monitor.last_check else None,
+        "checked": monitor.checked_count,
+        "issues": issues,
+        "learning": {
+            "prior_source": area.prior.source,
+            "learnable": len(entities),
+            "from_statistics": sum(
+                1 for e in entities if e.likelihood_source == "statistics"
+            ),
+            "not_learned": sum(
+                1
+                for e in entities
+                if e.analysis_error not in (None, AnalysisStatus.ANALYZED)
+            ),
+        },
+    }
+
+
+def health(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> dict[str, Any]:
+    """Every area's health, for the health tab."""
+    return {
+        "enabled": coordinator.integration_config.health_enabled,
+        "areas": [area_health(hass, area) for area in coordinator.areas.values()],
+    }
+
+
 _OVERVIEW_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/overview"}
 
 
@@ -278,3 +401,39 @@ async def ws_area(
         return
     result = await hass.async_add_executor_job(area_detail, hass, area)
     connection.send_result(msg["id"], result)
+
+
+_ACCURACY_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/accuracy"}
+
+
+@websocket_api.websocket_command(_ACCURACY_SCHEMA)
+@callback
+def ws_accuracy(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Every area's accuracy, for the accuracy tab."""
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
+    connection.send_result(msg["id"], accuracy(coordinator))
+
+
+_HEALTH_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/health"}
+
+
+@websocket_api.websocket_command(_HEALTH_SCHEMA)
+@callback
+def ws_health(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Every area's health, for the health tab."""
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
+    connection.send_result(msg["id"], health(hass, coordinator))

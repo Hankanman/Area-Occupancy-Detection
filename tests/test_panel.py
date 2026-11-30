@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
+
+import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.health import HealthIssue, HealthIssueType
+from custom_components.area_occupancy.data.metrics import AccuracyTally
 from custom_components.area_occupancy.panel import (
     PANEL_COMPONENT,
     PANEL_TITLE,
     PANEL_URL_PATH,
+    area_accuracy,
     area_detail,
+    area_health,
     area_overview,
     async_register_panel,
     async_unregister_panel,
@@ -20,6 +27,7 @@ from custom_components.area_occupancy.panel import (
 from homeassistant.components import frontend
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 OVERVIEW_KEYS = {
     "area_name",
@@ -222,3 +230,124 @@ async def test_area_command(
     reply = await client.receive_json()
     assert reply["success"] is False
     assert reply["error"]["code"] == "not_found"
+
+
+def test_area_accuracy_pools_the_month_and_lists_each_day(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    name = coordinator.get_area_names()[0]
+    area = coordinator.areas[name]
+    today = dt_util.now().date()
+    old = (today - timedelta(days=40)).isoformat()
+    recent = (today - timedelta(days=1)).isoformat()
+    # An hour each of right-on, right-off, occupied-while-empty and missed.
+    tally = AccuracyTally(
+        samples=400, true_on=3600, true_off=3600, false_on=1800, false_off=600
+    )
+    tally.bin_weight[0] = 4200.0  # off decisions: true_off + false_off
+    tally.bin_hit[0] = 600.0
+    tally.bin_count[0] = 200
+    tally.bin_weight[9] = 5400.0  # on decisions: true_on + false_on
+    tally.bin_prob[9] = 0.95 * 5400
+    tally.bin_hit[9] = 3600.0
+    tally.bin_count[9] = 200
+    coordinator.add_accuracy_tallies(
+        name,
+        {old: AccuracyTally.from_dict(tally.to_dict()), recent: tally},
+        dt_util.utcnow(),
+    )
+
+    data = area_accuracy(area)
+
+    month = data["last_month"]
+    # The 40-day-old day is outside the month: only one day pooled.
+    assert month["days"] == 1
+    assert month["false_on_minutes"] == 30.0
+    assert month["false_off_minutes"] == 10.0
+    # 1800 of 5400 empty seconds, 600 of 4200 occupied seconds.
+    assert month["false_on_rate"] == pytest.approx(1800 / 5400)
+    assert month["false_off_rate"] == pytest.approx(600 / 4200)
+    assert month["agreement"] == pytest.approx(7200 / 9600)
+    assert [d["date"] for d in data["days"]] == [old, recent]
+    assert data["days"][1]["scored_minutes"] == 160.0
+
+
+def test_area_health_lists_issues_and_learning(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    area = coordinator.areas[coordinator.get_area_names()[0]]
+    entity_id = next(iter(area.entities.entities))
+    issue = HealthIssue(
+        entity_id=entity_id,
+        issue_type=HealthIssueType.UNAVAILABLE,
+        input_type=area.entities.entities[entity_id].type.input_type,
+        since=dt_util.utcnow() - timedelta(hours=5),
+        duration_hours=5.04,
+        details="Sensor has been unavailable for 5h",
+    )
+    pipeline = HealthIssue(
+        entity_id=None,
+        issue_type=HealthIssueType.SLOW_ANALYSIS,
+        input_type=None,
+        since=dt_util.utcnow(),
+        duration_hours=0.0,
+        details="Last analysis cycle took 200.0s",
+    )
+    with patch.object(
+        type(area.health_monitor),
+        "issues",
+        new_callable=PropertyMock,
+        return_value=[issue, pipeline],
+    ):
+        data = area_health(hass, area)
+
+    assert [i["issue_type"] for i in data["issues"]] == ["unavailable", "slow_analysis"]
+    assert data["issues"][0]["entity_id"] == entity_id
+    assert data["issues"][0]["duration_hours"] == 5.0
+    assert data["issues"][1]["entity_id"] is None
+    learning = data["learning"]
+    assert learning["prior_source"] in {"database", "statistics"}
+    # Motion and sleep sensors are the ground truth, not counted as learnable.
+    assert learning["learnable"] == sum(
+        1
+        for e in area.entities.entities.values()
+        if e.type.input_type.value not in {"motion", "sleep"}
+    )
+
+
+async def test_accuracy_and_health_commands(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(
+            hass.http, "async_register_static_paths", AsyncMock(), create=True
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    names = list(coordinator.areas)
+
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/accuracy"})
+    reply = await client.receive_json()
+    assert reply["success"] is True
+    assert reply["result"]["today"] == dt_util.now().date().isoformat()
+    assert [a["area_name"] for a in reply["result"]["areas"]] == names
+
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/health"})
+    reply = await client.receive_json()
+    assert reply["success"] is True
+    assert reply["result"]["enabled"] is coordinator.integration_config.health_enabled
+    assert [a["area_name"] for a in reply["result"]["areas"]] == names
+
+    hass.data.pop(DOMAIN)
+    await client.send_json({"id": 3, "type": f"{DOMAIN}/health"})
+    reply = await client.receive_json()
+    assert reply["error"]["code"] == "not_loaded"

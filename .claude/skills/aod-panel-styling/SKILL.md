@@ -38,9 +38,19 @@ behind it.
   modules have no version in their URL), and the entry module with
   `?v=<integration version>`.
 - Data: websocket subscriptions (`area_occupancy/overview`: one snapshot now,
-  one per coordinator refresh). Live entity state comes from `hass.states`.
+  one per coordinator refresh) and commands fetched when a tab opens
+  (`area_occupancy/area`, `/accuracy`, `/health`), refetched on overview
+  updates at most every 15 s (area) or 60 s (the others). Live entity state
+  comes from `hass.states`.
 - `styles.js` exports `panelStyles` (host, app bar tabs, layout, occupancy
-  widgets, fallback), each also as CSS text, and `sheet(cssText)`.
+  widgets, area, insight (figures, day chart, data table), fallback), each
+  also as CSS text, and `sheet(cssText)`.
+- Status colours: wrong-on `--warning-color`, wrong-off `--error-color`,
+  right `--success-color`. Links to other HA pages carry `data-navigate` and
+  go through `history.pushState` + `location-changed` (no reload).
+- To see states the harness doesn't produce (issues, a month of accuracy),
+  find the element through the shadow roots in `browser_evaluate`, edit
+  `panel._insights.<tab>.data` and call `panel._renderContent()`.
 
 ## Elements
 

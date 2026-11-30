@@ -457,12 +457,144 @@ export const areaCss = `
 .facts dd { margin: 0; font-variant-numeric: tabular-nums; }
 `;
 
+/* ------------------------------------------------------------------ */
+/* Accuracy and health tabs                                           */
+/* ------------------------------------------------------------------ */
+const FALSE_ON = `var(--warning-color, #ffa600)`;
+const FALSE_OFF = `var(--error-color, #db4437)`;
+
+export const insightCss = `
+/* Headline figures: a big number over a short label */
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--ha-space-4, 16px);
+  margin-block-end: var(--ha-space-4, 16px);
+}
+.figure .value {
+  font-size: var(--ha-font-size-2xl, 24px);
+  line-height: var(--ha-line-height-condensed, 1.2);
+  font-variant-numeric: tabular-nums;
+}
+.figure .value .unit {
+  font-size: var(--ha-font-size-m, 14px);
+  color: var(--secondary-text-color, #5e5e5e);
+  margin-inline-start: 2px;
+}
+.figure .label {
+  font-size: var(--ha-font-size-s, 12px);
+  color: var(--secondary-text-color, #5e5e5e);
+}
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-inline-end: 4px;
+  vertical-align: baseline;
+}
+.swatch.false-on, .day-bars .false-on { background: ${FALSE_ON}; }
+.swatch.false-off, .day-bars .false-off { background: ${FALSE_OFF}; }
+
+/* Wrong minutes per day: one stacked column a day, oldest on the left */
+.day-chart {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 var(--ha-space-2, 8px);
+  font-size: var(--ha-font-size-s, 12px);
+  color: var(--secondary-text-color, #5e5e5e);
+  font-variant-numeric: tabular-nums;
+}
+.day-chart .y-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: end;
+  height: 96px;
+}
+.day-bars {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
+  align-items: end;
+  height: 96px;
+  border-block-end: 1px solid var(--divider-color, #0000001f);
+}
+.day-bars .bar {
+  display: flex;
+  flex-direction: column-reverse;
+  height: 100%;
+}
+.day-bars .bar > div { min-height: 0; }
+.day-bars .bar > .false-off { border-radius: 0; }
+.day-bars .bar > :last-child { border-start-start-radius: 2px; border-start-end-radius: 2px; }
+.day-bars .bar.unscored, .swatch.unscored { background: repeating-linear-gradient(
+  135deg, transparent 0 3px, var(--divider-color, #0000001f) 3px 4px); }
+.swatch.unscored { box-shadow: inset 0 0 0 1px var(--divider-color, #0000001f); }
+/* A day with nothing wrong: a short tick on the baseline */
+.day-bars .bar.right > div, .swatch.right { background: var(--success-color, #43a047); }
+.day-bars .bar.right > div { height: 3px; }
+.day-chart .x-axis {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+  margin-block-start: var(--ha-space-1, 4px);
+}
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ha-space-1, 4px) var(--ha-space-4, 16px);
+  margin-block-start: var(--ha-space-3, 12px);
+  font-size: var(--ha-font-size-s, 12px);
+  color: var(--secondary-text-color, #5e5e5e);
+}
+
+/* Health: issue rows reuse .drivers; the details wrap under the name */
+.issue-details {
+  font-size: var(--ha-font-size-s, 12px);
+  color: var(--secondary-text-color, #5e5e5e);
+  white-space: normal;
+}
+.driver .issue-since {
+  font-size: var(--ha-font-size-s, 12px);
+  color: var(--secondary-text-color, #5e5e5e);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+ha-icon.driver-icon { color: var(--state-icon-color, var(--secondary-text-color, #5e5e5e)); }
+
+/* A plain data table, in the look of HA's settings lists */
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.data-table th {
+  text-align: start;
+  font-weight: var(--ha-font-weight-medium, 500);
+  font-size: var(--ha-font-size-s, 12px);
+  color: var(--secondary-text-color, #5e5e5e);
+  padding: var(--ha-space-2, 8px);
+  border-block-end: 1px solid var(--divider-color, #0000001f);
+}
+.data-table td {
+  padding: var(--ha-space-2, 8px);
+  border-block-end: 1px solid var(--divider-color, #0000001f);
+  vertical-align: top;
+}
+.data-table tr:last-child td { border-block-end: none; }
+:host([narrow]) .data-table .wide { display: none; }
+.cards > ha-alert { grid-column: 1 / -1; }
+`;
+
 export const hostStyle = sheet(hostCss);
 export const appBarStyle = sheet(appBarCss);
 export const layoutStyle = sheet(layoutCss);
 export const occupancyStyle = sheet(occupancyCss);
 export const fallbackStyle = sheet(fallbackCss);
 export const areaStyle = sheet(areaCss);
+export const insightStyle = sheet(insightCss);
 
 /** Every sheet, in cascade order, for the panel's shadow root. */
 export const panelStyles = [
@@ -471,5 +603,6 @@ export const panelStyles = [
   layoutStyle,
   occupancyStyle,
   areaStyle,
+  insightStyle,
   fallbackStyle,
 ];

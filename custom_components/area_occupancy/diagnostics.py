@@ -31,10 +31,10 @@ from .const import (
 )
 from .data.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
-    AccuracyTally,
     accuracy_summary,
     metrics_from_tally,
     metrics_to_diagnostics,
+    pool_days,
 )
 from .db import queries
 
@@ -236,20 +236,15 @@ def _accuracy_days(
         }
         for day, tally in list(days.items())[-14:]
     ]
-    # By calendar date, not the last N stored days: after a gap in the
-    # history those would reach back past the month.
-    cutoff = (
-        dt_util.now().date() - timedelta(days=ACCURACY_SUMMARY_DAYS - 1)
-    ).isoformat()
-    recent = [(day, tally) for day, tally in days.items() if day >= cutoff]
-    pooled = AccuracyTally()
-    for _day, tally in recent:
-        pooled.add(tally)
+    recent, pooled = pool_days(
+        days,
+        (dt_util.now().date() - timedelta(days=ACCURACY_SUMMARY_DAYS - 1)).isoformat(),
+    )
     return {
         "history": history,
         "last_30_days": {
             "days": len(recent),
-            "first_day": recent[0][0] if recent else None,
+            "first_day": recent[0] if recent else None,
             **accuracy_summary(
                 metrics_from_tally(pooled, min_class_seconds=ACCURACY_MIN_CLASS_SECONDS)
             ),
