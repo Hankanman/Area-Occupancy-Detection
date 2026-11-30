@@ -11,6 +11,7 @@
     "binary_sensor",
     "number",
     "frontend",
+    "panel_custom",
     "http"
   ],
   "documentation": "https://hankanman.github.io/Area-Occupancy-Detection",

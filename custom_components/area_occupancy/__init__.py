@@ -92,6 +92,7 @@ from .db.schema import (
     Priors,
 )
 from .migrations import async_migrate_entry
+from .panel import async_register_panel, async_unregister_panel
 from .service import async_setup_services, async_unload_services
 
 if TYPE_CHECKING:
@@ -232,6 +233,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if "_services_setup" not in hass.data:
             hass.data["_services_setup"] = {}
         hass.data["_services_setup"][DOMAIN] = True
+
+    # The Occupancy page in the sidebar (#712); a companion, so a failure
+    # here is logged and never fails the setup.
+    try:
+        await async_register_panel(hass)
+    except Exception:
+        _LOGGER.exception("Could not add the Occupancy page to the sidebar")
 
     # Add update listener
     entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
@@ -763,6 +771,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
             # Remove services and clean up the setup flag
             async_unload_services(hass)
+            async_unregister_panel(hass)
             if (
                 "_services_setup" in hass.data
                 and DOMAIN in hass.data["_services_setup"]
