@@ -390,17 +390,29 @@ class AreaOccupancyPanel extends HTMLElement {
     };
   }
 
-  /** Which history the timeline shows: its source, range and window end ("live" for now). */
-  _timelineKey(name = this._timelineSource()?.name) {
-    return `${name}|${this._range}|${this._timelineEnd ?? "live"}`;
+  /**
+   * Which history the timeline shows: its source, range, window end ("live"
+   * for now) and the entities asked for. The entities are part of it so a
+   * renamed or re-added entity fetches afresh instead of reading the old
+   * id's history (and a response asked for under the old ids is dropped).
+   */
+  _timelineKey(source = this._timelineSource()) {
+    if (!source) return null;
+    const { detail } = source;
+    const ids = [detail.probability_entity_id, ...(detail.sensors || []).map((s) => s.entity_id)]
+      .filter(Boolean)
+      .sort()
+      .join(",");
+    return `${source.name}|${this._range}|${this._timelineEnd ?? "live"}|${ids}`;
   }
 
   /** The recorder history behind the current tab's timeline. */
   async _fetchTimeline(force = false) {
-    const detail = this._timelineSource()?.detail;
+    const source = this._timelineSource();
+    const detail = source?.detail;
     if (!this._hass || !detail) return;
     const state = this._timeline;
-    const key = this._timelineKey();
+    const key = this._timelineKey(source);
     if (state.loading) return;
     if (!force && state.key === key) {
       // A past window doesn't change: fetched once (retried only after an error).
@@ -424,6 +436,8 @@ class AreaOccupancyPanel extends HTMLElement {
       return;
     }
     if (result.error && state.key !== key) state.history = null;
+    // `at`: when the shown history was last fetched, for a failed refresh's notice.
+    if (!result.error) result.at = Date.now();
     Object.assign(state, { key, ...result });
     if (this._timelineSource()) this._renderContent();
   }
@@ -514,13 +528,42 @@ class AreaOccupancyPanel extends HTMLElement {
       accuracy: () => this._renderAccuracy(),
       health: () => this._renderHealth(),
     }[this._tab] ?? (() => this._renderOverview());
+    // Redrawing replaces every control, so keyboard focus would fall back to
+    // the page: note which control had it and give it to its replacement.
+    const focused = this._focusedControl();
     content.innerHTML = this._renderNotice() ?? render();
     this._updateLiveProperties();
+    // The timeline's SVG mirrors in a right-to-left layout (see timelineCss).
+    // Read from the content, which is always rendered: a chart inside a
+    // just-created ha-card has no style until the card renders its slot.
+    const rtl = getComputedStyle(content).direction === "rtl";
+    for (const chart of content.querySelectorAll(".timeline")) chart.toggleAttribute("rtl", rtl);
+    if (focused) {
+      // Next frame: a new ha-card renders its slot asynchronously, and its
+      // children can't take focus until they are rendered.
+      requestAnimationFrame(() => {
+        if (this.shadowRoot.activeElement) return; // focus moved on meanwhile
+        content.querySelector(focused)?.focus({ preventScroll: true });
+      });
+    }
     // A re-render (every refresh) keeps the reading under the pointer.
     if (this._tab === "area" || this._tab === "overview") {
       this._applyHover();
       this._focusSeries(this._focusIndex ?? null);
     }
+  }
+
+  /** A selector for the content's focused control (by what it does), or null. */
+  _focusedControl() {
+    const el = this.shadowRoot.activeElement;
+    if (!el || !this._content?.contains(el)) return null;
+    for (const attr of ["data-series-toggle", "data-range", "data-nav", "data-pick-date", "data-area"]) {
+      if (el.hasAttribute(attr)) {
+        const value = el.getAttribute(attr);
+        return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
+      }
+    }
+    return null;
   }
 
   /** An insight tab's loading or error state, else null. */
@@ -714,11 +757,15 @@ class AreaOccupancyPanel extends HTMLElement {
       help,
     } = options;
     const state = this._timeline;
-    const current = state.key === this._timelineKey(source.name);
+    const current = state.key === this._timelineKey(source);
     const now = Date.now();
     const end = this._timelineEnd;
+    // A live window whose latest refresh failed stops at the last good fetch,
+    // rather than carrying its last states on to now as if they were current.
+    const stale = Boolean(current && state.history && state.error && state.at);
+    const drawnEnd = end ?? (stale ? state.at : now);
     this._timelineModel =
-      current && state.history ? buildModel(state.history, detail, this._range, end ?? now) : null;
+      current && state.history ? buildModel(state.history, detail, this._range, drawnEnd) : null;
     if (this._timelineModel) this._timelineModel.live = end === null;
     // The tooltip reads these on hover, between renders.
     this._timelineOptions = {
@@ -743,6 +790,16 @@ class AreaOccupancyPanel extends HTMLElement {
         : `<div class="loading"><ha-spinner size="small"></ha-spinner><span>Loading history…</span></div>`;
     } else if (!detail.probability_entity_id) {
       content = `<p class="caption">The probability sensor isn't registered, so only the sensors are shown.</p>${body}`;
+    }
+    if (this._timelineModel && stale) {
+      const when = new Date(state.at).toLocaleTimeString(navigator.language || "en", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      content = `
+        <ha-alert alert-type="warning" title="Showing history up to ${escape(when)}">
+          The latest refresh failed: ${escape(state.error)}
+        </ha-alert>${content}`;
     }
     return `
       <ha-card class="span-all timeline-card">

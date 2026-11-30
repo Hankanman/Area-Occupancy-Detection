@@ -699,6 +699,12 @@ export const timelineCss = `
 }
 :host([narrow]) .timeline .plot { height: 200px; }
 .timeline .plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+/* SVG x runs left to right whatever the text direction; the bands, cursor
+   and labels are placed with logical properties, so mirror the lines in a
+   right-to-left layout to keep time running the same way for all of them.
+   The panel sets [rtl] from the computed direction (HA sets it through CSS,
+   not only the dir attribute, so :dir() can disagree with the layout). */
+.timeline[rtl] .plot svg { transform: scaleX(-1); }
 .gridline, .threshold-line { position: absolute; inset-inline: 0; pointer-events: none; }
 .gridline { border-block-start: 1px solid var(--divider-color, #0000001f); }
 .threshold-line { border-block-start: 1px dashed var(--primary-text-color, #141414); opacity: .55; }
@@ -771,6 +777,8 @@ export const timelineCss = `
 
 .time-axis { position: relative; height: 20px; }
 .time-axis span { position: absolute; inset-block-start: 4px; transform: translateX(-50%); white-space: nowrap; }
+/* Centred on its tick: placed from the right in RTL, so shifted the other way */
+.timeline[rtl] .time-axis span { transform: translateX(50%); }
 
 /* Key: swatches beside text in the text colour, never coloured text */
 .series-legend {
