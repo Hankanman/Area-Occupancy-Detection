@@ -158,14 +158,21 @@ async def replay(
     days: float,
     seed: str,
     log: Callable[[str], None] = print,
+    since: datetime | None = None,
+    until: datetime | None = None,
 ) -> dict[str, int]:
-    """Live ``days`` up to now through the instance's own Home Assistant.
+    """Live up to now through the instance's own Home Assistant.
 
     Args:
-        config_dir: The instance directory, built but never started.
-        days: How far back to begin.
+        config_dir: The instance directory, not running.
+        days: How far back to begin, unless ``since`` is given.
         seed: Seed for the routine's plan.
         log: Where progress lines go.
+        since: Begin here instead: where a restored snapshot's house last
+            lived, so only the gap since is filled.
+        until: End here instead of now. Only for throwaway copies: a time
+            ahead of now leaves the instance's history in the future
+            (profiling a late-history day on a restored copy).
 
     Returns:
         Counts for the report: helper changes and clock stops.
@@ -178,20 +185,24 @@ async def replay(
     from .instance import Instance  # noqa: PLC0415
 
     instance = Instance.load(config_dir)
-    end = dt_util.utcnow().replace(microsecond=0)
-    start = end - timedelta(days=days)
+    end = (until or dt_util.utcnow()).replace(microsecond=0)
+    start = since if since is not None else end - timedelta(days=days)
+    hours = (end - start).total_seconds() / 3600
     changes = [
         change
         for change in simulate.plan(
             instance.profile,
             start=start,
-            hours=days * 24,
+            hours=hours,
             time_zone=str(instance.meta["time_zone"]),
             seed=seed,
         )
         if change.knob
     ]
-    log(f"backfill: {days:g} days, {len(changes)} sensor changes")
+    log(
+        f"backfill: {hours / 24:.2f} days from {dt_util.as_local(start):%a %d %b %H:%M},"
+        f" {len(changes)} sensor changes"
+    )
 
     wall = _real_seconds()
     stops = 0
@@ -231,19 +242,27 @@ async def replay(
                         f"  {index + 1}/{len(changes)} changes"
                         f"  {_real_seconds() - wall:.0f}s"
                     )
-            # Catch up to the real present, which moved on while this ran.
-            while (
-                now := freezegun.api.real_datetime.now(dt_util.UTC)
-            ) > dt_util.utcnow():
+            # Catch up to the real present, which moved on while this ran
+            # (not when told where to end).
+            while until is None and (
+                (now := freezegun.api.real_datetime.now(dt_util.UTC)) > dt_util.utcnow()
+            ):
                 stops += await _advance_to(hass, frozen, now)
+            if until is not None:
+                stops += await _advance_to(hass, frozen, end)
         finally:
             await hass.async_stop()
     log(f"backfill: done in {_real_seconds() - wall:.0f}s ({stops} clock stops)")
     return {"changes": len(changes), "stops": stops}
 
 
-def run(config_dir: Path, *, days: float, seed: str) -> None:
+def run(
+    config_dir: Path, *, days: float, seed: str, since: datetime | None = None
+) -> None:
     """Backfill an instance in a separate process.
+
+    ``since`` begins there instead of ``days`` ago (catching a restored
+    snapshot up to now).
 
     Progress lines reach the terminal. Everything the process writes to
     stderr -- Home Assistant's console output and any traceback, including
@@ -276,6 +295,7 @@ def run(config_dir: Path, *, days: float, seed: str) -> None:
                     str(days),
                     "--seed",
                     seed,
+                    *(["--since", since.isoformat()] if since is not None else []),
                 ],
                 stderr=stderr,
             )
@@ -326,13 +346,34 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("config_dir", type=Path)
     parser.add_argument("days", type=float)
     parser.add_argument("--seed", default="backfill")
+    parser.add_argument(
+        "--since",
+        type=datetime.fromisoformat,
+        default=None,
+        help="begin here (aware ISO time) instead of DAYS ago",
+    )
+    parser.add_argument(
+        "--until",
+        type=datetime.fromisoformat,
+        default=None,
+        help="end here instead of now; ahead of now only on a throwaway copy",
+    )
     args = parser.parse_args(argv)
     _patch_freezegun()
 
     def log(line: str) -> None:
         print(line, flush=True)
 
-    asyncio.run(replay(args.config_dir, days=args.days, seed=args.seed, log=log))
+    asyncio.run(
+        replay(
+            args.config_dir,
+            days=args.days,
+            seed=args.seed,
+            log=log,
+            since=args.since,
+            until=args.until,
+        )
+    )
     return 0
 
 

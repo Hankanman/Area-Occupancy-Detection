@@ -76,6 +76,8 @@ scripts/harness new --seed-db                 # the same in seconds: history wri
 scripts/harness new --entry-version 18        # seed a pre-subentry entry so startup migrates
 scripts/harness new --name showcase --profile showcase --days 30 --detach  # faulty sensors + a month, for the Occupancy page
 scripts/harness simulate --name showcase      # drive its helpers live (--speed 30 for a quick look)
+scripts/harness snapshot --name showcase --label month   # keep a long backfill (one file, instances/snapshots/)
+scripts/harness restore month --name showcase --detach   # restore it, backfilling only the gap since
 scripts/harness verify                        # build, run every check, report, delete
 scripts/harness upgrade-base --from 2026.8.1  # live on a real release (its own config flow)
 scripts/harness upgrade --to next             # restore that, upgrade, diff; run before every release

@@ -12,7 +12,9 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
+import tarfile
 from unittest.mock import Mock
 
 import pytest
@@ -38,6 +40,7 @@ from harness import (
     instance as instance_module,
     mock_config,
     simulate,
+    snapshots,
     storage,
     upgrade,
 )
@@ -657,6 +660,95 @@ class TestBackfill:
         assert created.meta["rows"] == {}
         # Nothing written to the integration's database: it fills it itself.
         assert not (path / ".storage" / DB_NAME).exists()
+
+
+class TestSnapshots:
+    LIVED = datetime(2026, 11, 30, 9, 15, tzinfo=UTC)
+
+    @pytest.fixture
+    def built(self, tmp_path) -> instance_module.Instance:
+        """A built (never started) instance with a little recorder history."""
+        made = instance_module.Instance.create(
+            tmp_path / "instances" / "house",
+            profile_name="minimal",
+            entry_version=CONF_VERSION,
+            days=0,
+            seed=1,
+            time_zone="UTC",
+            port=8123,
+            frontend=False,
+        )
+        db = made.path / snapshots.RECORDER_DB
+        with sqlite3.connect(db) as connection:
+            connection.execute("CREATE TABLE states (last_updated_ts FLOAT)")
+            connection.executemany(
+                "INSERT INTO states VALUES (?)",
+                [(self.LIVED.timestamp() - 600,), (self.LIVED.timestamp(),)],
+            )
+        (made.path / "home-assistant.log").write_text("noise")
+        (made.path / "backfill.log").write_text("noise")
+        return made
+
+    def test_lived_until_is_the_recorders_latest_state(
+        self, built: instance_module.Instance
+    ) -> None:
+        assert snapshots.lived_until(built.path) == self.LIVED
+        assert snapshots.lived_until(built.path / "nowhere") is None
+
+    def test_a_snapshot_keeps_the_history_not_the_logs_or_the_code_link(
+        self, built: instance_module.Instance, tmp_path
+    ) -> None:
+        saved = snapshots.create(built, "month", directory=tmp_path / "snaps")
+
+        assert saved.path == tmp_path / "snaps" / "month.tar.zst"
+        assert saved.lived_until == self.LIVED
+        assert saved.manifest["profile"] == "minimal"
+        with tarfile.open(saved.path, "r:zst") as archive:
+            names = archive.getnames()
+        assert names[0] == snapshots.MANIFEST
+        assert snapshots.RECORDER_DB in names
+        assert instance_module.MARKER in names
+        assert not any(n.endswith(".log") for n in names)
+        assert not any(n.startswith("custom_components") for n in names)
+        # Listed and found again by path.
+        assert [s.label for s in snapshots.all_snapshots(tmp_path / "snaps")] == [
+            "month"
+        ]
+        assert snapshots.find(str(saved.path)).label == "month"
+
+    def test_a_running_instance_is_not_snapshotted(
+        self,
+        built: instance_module.Instance,
+        tmp_path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(instance_module.Instance, "is_running", lambda _self: True)
+        with pytest.raises(snapshots.SnapshotError, match="running"):
+            snapshots.create(built, "x", directory=tmp_path / "snaps")
+
+    def test_restoring_points_at_this_checkout(
+        self, built: instance_module.Instance, tmp_path
+    ) -> None:
+        saved = snapshots.create(built, "month", directory=tmp_path / "snaps")
+        target = tmp_path / "instances" / "copy"
+
+        restored = snapshots.unpack(saved, target)
+
+        assert (target / snapshots.RECORDER_DB).is_file()
+        link = target / "custom_components"
+        assert link.is_symlink()
+        assert link.resolve() == (instance_module.REPO_ROOT / "custom_components")
+        assert restored.meta["restored_from"] == "month"
+        assert restored.meta["pid"] is None
+        assert snapshots.lived_until(target) == self.LIVED
+        # An existing instance is only replaced when asked.
+        with pytest.raises(snapshots.SnapshotError, match="already exists"):
+            snapshots.unpack(saved, target)
+        snapshots.unpack(saved, target, force=True)
+
+    def test_an_unknown_snapshot_says_where_it_looked(self) -> None:
+        with pytest.raises(snapshots.SnapshotError, match="no snapshot"):
+            snapshots.find("never-made")
 
 
 class TestSimulateSpeed:
