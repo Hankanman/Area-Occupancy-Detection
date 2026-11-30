@@ -312,6 +312,27 @@ def tally_by_day(
     return tallies
 
 
+def pool_days(
+    days: dict[str, AccuracyTally], first_day: str
+) -> tuple[list[str], AccuracyTally]:
+    """Pool the daily tallies from ``first_day`` (an ISO date) onwards.
+
+    By calendar date, not the last N stored days: after a gap in the
+    history those would reach back further than meant. Seconds are
+    pooled, not daily rates.
+
+    Returns:
+        The days pooled, oldest first, and their combined tally.
+    """
+    pooled = AccuracyTally()
+    used: list[str] = []
+    for day in sorted(days):
+        if day >= first_day:
+            pooled.add(days[day])
+            used.append(day)
+    return used, pooled
+
+
 def metrics_from_tally(
     tally: AccuracyTally,
     *,
