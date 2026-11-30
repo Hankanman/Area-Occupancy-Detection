@@ -4910,14 +4910,6 @@
             {
                 "code": "reportUnannotatedClassAttribute",
                 "range": {
-                    "startColumn": 4,
-                    "endColumn": 26,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUnannotatedClassAttribute",
-                "range": {
                     "startColumn": 13,
                     "endColumn": 28,
                     "lineCount": 1

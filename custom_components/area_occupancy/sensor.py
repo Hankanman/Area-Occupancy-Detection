@@ -176,6 +176,11 @@ class PriorsSensor(AreaOccupancySensorBase):
 class ProbabilitySensor(AreaOccupancySensorBase):
     """Probability sensor for current area occupancy."""
 
+    # Each decay factor moves on every 10-second refresh, so recording it
+    # gave the recorder a new attribute row for nearly every state (~70,000
+    # a week for one room). Still on the entity; not kept in history.
+    _unrecorded_attributes: frozenset[str] = frozenset({"decaying_entities"})
+
     def __init__(
         self,
         area_handle: AreaDeviceHandle | None = None,
@@ -475,7 +480,12 @@ class EnvironmentalConfidenceSensor(AreaOccupancySensorBase):
 class DetectedActivitySensor(AreaOccupancySensorBase):
     """Enum sensor reporting the detected activity in an area."""
 
-    _unrecorded_attributes = frozenset({"all_scores"})
+    # "confidence" steps on every refresh while an activity holds, giving
+    # the recorder a new attribute row each time. Still on the entity; its
+    # history is the Activity Confidence sensor's state (a diagnostic,
+    # disabled by default, enable it to keep that history).
+    # "all_scores" is no longer an attribute and so has no effect.
+    _unrecorded_attributes: frozenset[str] = frozenset({"all_scores", "confidence"})
 
     def __init__(
         self,
