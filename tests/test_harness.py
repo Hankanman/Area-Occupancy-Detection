@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
+import subprocess
 from unittest.mock import Mock
 
 import pytest
@@ -559,6 +560,68 @@ class TestBackfill:
             backfill.run(tmp_path, days=1, seed="x")
         assert "InstanceError" in str(raised.value)
         assert "InstanceError" in (tmp_path / "backfill.log").read_text()
+
+    def test_a_killed_backfill_leaves_the_configuration_as_it_was(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = tmp_path / "configuration.yaml"
+        config.write_text("recorder:\n  commit_interval: 1\n")
+
+        class Killed:
+            """A child that swapped in the backfill's config, then died."""
+
+            def __init__(self, *_args: object, **_kwargs: object) -> None:
+                config.write_text("recorder:\n  commit_interval: 30\n")
+
+            def wait(self, timeout: float | None = None) -> int:
+                return -9
+
+        monkeypatch.setattr(backfill.subprocess, "Popen", Killed)
+        with pytest.raises(RuntimeError, match="exit -9"):
+            backfill.run(tmp_path, days=1, seed="x")
+        assert config.read_text() == "recorder:\n  commit_interval: 1\n"
+
+    @pytest.mark.parametrize(
+        ("waits", "calls"),
+        [
+            # Shut down within the grace period: left alone.
+            ([0], []),
+            # Overran it: terminated.
+            ([subprocess.TimeoutExpired("x", 1), 0], ["terminate"]),
+            # Ctrl-C again: terminated at once.
+            ([KeyboardInterrupt(), 0], ["terminate"]),
+            # Ignored terminate too: killed.
+            (
+                [
+                    subprocess.TimeoutExpired("x", 1),
+                    subprocess.TimeoutExpired("x", 1),
+                    0,
+                ],
+                ["terminate", "kill"],
+            ),
+        ],
+    )
+    def test_an_interrupted_backfill_gets_time_to_stop(
+        self, waits: list[object], calls: list[str]
+    ) -> None:
+        made: list[str] = []
+        outcomes = iter(waits)
+
+        class Child:
+            def wait(self, timeout: float | None = None) -> int:
+                outcome = next(outcomes)
+                if isinstance(outcome, BaseException):
+                    raise outcome
+                return int(outcome)  # type: ignore[call-overload]
+
+            def terminate(self) -> None:
+                made.append("terminate")
+
+            def kill(self) -> None:
+                made.append("kill")
+
+        backfill._stop_child(Child())  # type: ignore[arg-type]  # noqa: SLF001
+        assert made == calls
 
     def test_new_backfills_after_the_instance_is_written(
         self, tmp_path, monkeypatch: pytest.MonkeyPatch

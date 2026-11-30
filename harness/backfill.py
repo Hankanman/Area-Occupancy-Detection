@@ -251,31 +251,71 @@ def run(config_dir: Path, *, days: float, seed: str) -> None:
     ``backfill.log`` in the instance directory, beside its
     ``home-assistant.log``.
 
+    On Ctrl-C the process gets the same interrupt and stops Home Assistant
+    cleanly; it is given ``_SHUTDOWN_GRACE`` seconds to, and only then
+    terminated. Whatever happens, the instance's ``configuration.yaml`` is
+    left as it was: if the process didn't get to restore it, this does.
+
     Raises:
         RuntimeError: If the backfill process fails, quoting the end of
             ``backfill.log``.
     """
+    config_file = config_dir / "configuration.yaml"
+    original_config = (
+        config_file.read_text(encoding="utf-8") if config_file.exists() else None
+    )
     stderr_log = config_dir / "backfill.log"
-    with stderr_log.open("w", encoding="utf-8") as stderr:
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "harness.backfill",
-                str(config_dir),
-                str(days),
-                "--seed",
-                seed,
-            ],
-            stderr=stderr,
-            check=False,
-        )
-    if result.returncode != 0:
+    try:
+        with stderr_log.open("w", encoding="utf-8") as stderr:
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "harness.backfill",
+                    str(config_dir),
+                    str(days),
+                    "--seed",
+                    seed,
+                ],
+                stderr=stderr,
+            )
+            try:
+                returncode = process.wait()
+            except KeyboardInterrupt:
+                _stop_child(process)
+                raise
+    finally:
+        if (
+            original_config is not None
+            and config_file.read_text(encoding="utf-8") != original_config
+        ):
+            config_file.write_text(original_config, encoding="utf-8")
+    if returncode != 0:
         tail = stderr_log.read_text(encoding="utf-8").splitlines()[-15:]
         raise RuntimeError(
-            f"backfill failed (exit {result.returncode}); see {stderr_log} "
+            f"backfill failed (exit {returncode}); see {stderr_log} "
             f"and {config_dir / 'home-assistant.log'}\n" + "\n".join(tail)
         )
+
+
+#: Seconds a backfill process gets to stop Home Assistant after Ctrl-C.
+_SHUTDOWN_GRACE = 60.0
+
+
+def _stop_child(process: subprocess.Popen[bytes]) -> None:
+    """Let an interrupted backfill finish shutting down, then make sure.
+
+    A second Ctrl-C during the grace period ends it at once.
+    """
+    try:
+        process.wait(timeout=_SHUTDOWN_GRACE)
+    except subprocess.TimeoutExpired, KeyboardInterrupt:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 def main(argv: list[str] | None = None) -> int:
