@@ -8,7 +8,7 @@ This represents a single device area in the multi-area architecture.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.util import dt as dt_util
@@ -441,6 +441,40 @@ class Area:
             True if occupied, False otherwise
         """
         return self.probability() >= self.config.threshold
+
+    def _tick_entry(self) -> dict[str, Any] | None:
+        """This area's figures from the coordinator's latest refresh, if any."""
+        # None until the first refresh, whatever the coordinator's type says.
+        data: dict[str, Any] | None = self.coordinator.data
+        if not data:
+            return None
+        entry = data.get(self.area_name)
+        return cast("dict[str, Any]", entry) if isinstance(entry, dict) else None
+
+    def tick_probability(self) -> float:
+        """The probability the coordinator's latest refresh worked out.
+
+        For what shows a refresh's result (the entities, the All Areas and
+        floor figures, the Occupancy page): read from the refresh instead
+        of recalculated by every reader, which cost several full
+        recalculations per area per refresh. Before the first refresh it
+        is ``probability()``. The integration's own logic keeps calling
+        ``probability()``, as it needs the value at that moment.
+        """
+        entry = self._tick_entry()
+        if entry is None:
+            return self.probability()
+        return float(entry["probability"])
+
+    def tick_occupied(self) -> bool:
+        """Whether the coordinator's latest refresh found the area occupied.
+
+        The counterpart of :meth:`tick_probability` for :meth:`occupied`.
+        """
+        entry = self._tick_entry()
+        if entry is None:
+            return self.occupied()
+        return bool(entry["occupied"])
 
     def detected_activity(self) -> DetectedActivity:
         """Detect the current activity in this area.

@@ -207,7 +207,7 @@ class Occupancy(
         area = self._get_area()
         if area is None:
             return False
-        return area.occupied()
+        return area.tick_occupied()
 
     @property
     @override

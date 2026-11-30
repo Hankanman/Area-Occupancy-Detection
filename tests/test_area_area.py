@@ -616,3 +616,73 @@ class TestTwoPhaseActivityBoost:
 
         result = default_area.detected_activity()
         assert result.activity_id == ActivityId.UNOCCUPIED
+
+
+class TestTickReads:
+    """What shows a refresh reads it, rather than recalculating it."""
+
+    def test_before_any_refresh_it_is_the_live_value(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area = coordinator.areas[coordinator.get_area_names()[0]]
+        coordinator.data = None
+        assert area.tick_probability() == area.probability()
+        assert area.tick_occupied() == area.occupied()
+        # A refresh payload that doesn't name the area falls back too.
+        coordinator.data = {"ready": True}
+        assert area.tick_probability() == area.probability()
+
+    async def test_after_a_refresh_it_is_exactly_the_refresh(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        name = coordinator.get_area_names()[0]
+        area = coordinator.areas[name]
+        coordinator.data = await coordinator.update()
+        stored = coordinator.data[name]
+
+        assert area.tick_probability() == stored["probability"]
+        assert area.tick_occupied() is stored["occupied"]
+        # Something changes before the next refresh: the live value moves,
+        # what the refresh showed stays put until the next one.
+        with patch.object(Area, "probability", return_value=0.987):
+            assert area.probability() == 0.987
+            assert area.tick_probability() == stored["probability"]
+
+    async def test_showing_a_refresh_costs_no_recalculation(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        from custom_components.area_occupancy.area.all_areas import (  # noqa: PLC0415
+            AllAreas,
+        )
+        from custom_components.area_occupancy.binary_sensor import (  # noqa: PLC0415
+            Occupancy,
+        )
+        from custom_components.area_occupancy.panel import (  # noqa: PLC0415
+            area_overview,
+        )
+        from custom_components.area_occupancy.sensor import (  # noqa: PLC0415
+            ProbabilitySensor,
+        )
+
+        names = coordinator.get_area_names()
+        with patch.object(
+            Area, "probability", autospec=True, side_effect=lambda self: 0.42
+        ) as probability:
+            coordinator.data = await coordinator.update()
+            # update() works each area out once.
+            assert probability.call_count == len(names)
+            probability.reset_mock()
+
+            all_areas = AllAreas(coordinator)
+            for name in names:
+                handle = coordinator.get_area_handle(name)
+                assert ProbabilitySensor(area_handle=handle).native_value == 42.0
+                assert Occupancy(area_handle=handle).is_on is False
+                assert area_overview(coordinator.hass, coordinator.areas[name])[
+                    "probability"
+                ] == pytest.approx(0.42)
+            assert all_areas.probability() == pytest.approx(0.42)
+            assert all_areas.occupied() is False
+
+            # Every reader above, for every area, without one recalculation.
+            assert probability.call_count == 0
