@@ -14,7 +14,7 @@ import time
 
 from custom_components.area_occupancy.const import CONF_VERSION
 
-from . import screenshots, upgrade, verify
+from . import screenshots, simulate, upgrade, verify
 from .instance import DEFAULT_PASSWORD, DEFAULT_USERNAME, Instance, InstanceError
 from .profiles import DEFAULT_PROFILE, PROFILES
 from .storage import LEGACY_ENTRY_VERSION, SUPPORTED_ENTRY_VERSIONS
@@ -130,7 +130,7 @@ def _add_build_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--no-priors",
         action="store_true",
-        help="seed intervals but not the priors they imply",
+        help="seed intervals but not the priors they imply (database seeding)",
     )
     parser.add_argument(
         "--force", action="store_true", help="replace an existing instance"
@@ -158,13 +158,16 @@ def _build(args: argparse.Namespace) -> Instance:
         frontend=not args.no_frontend,
         with_priors=not args.no_priors,
         force=args.force,
+        backfill=not getattr(args, "seed_db", True),
     )
     rows = instance.meta["rows"]
     print(f"{_colour('created', GREEN)} {path}")
     print(f"  profile       {args.profile} ({len(instance.profile.areas)} areas)")
     print(f"  entry version {args.entry_version}")
     print(f"  time zone     {args.time_zone}")
-    if rows:
+    if instance.meta.get("seeding") == "backfill":
+        print(f"  backfilled    {args.days} days, lived through Home Assistant")
+    elif rows:
         summary = ", ".join(
             f"{count} {table}" for table, count in rows.items() if count
         )
@@ -266,6 +269,23 @@ def cmd_destroy(args: argparse.Namespace) -> int:
     path = instance.path
     instance.destroy()
     print(f"destroyed {path}")
+    return 0
+
+
+def cmd_simulate(args: argparse.Namespace) -> int:
+    """Drive a running instance's sensors in real time.
+
+    Args:
+        args: Parsed arguments.
+
+    Returns:
+        Process exit code.
+    """
+    instance = Instance.load(_instance_path(args))
+    if not instance.is_running():
+        print(f"{instance.path} is not running; start it first", file=sys.stderr)
+        return 1
+    simulate.run(instance, hours=args.hours, speed=args.speed, seed=args.seed)
     return 0
 
 
@@ -510,6 +530,14 @@ def build_parser() -> argparse.ArgumentParser:
     new.add_argument(
         "--detach", action="store_true", help="leave it running in the background"
     )
+    new.add_argument(
+        "--seed-db",
+        action="store_true",
+        help=(
+            "write the history straight into the integration's database (fast) "
+            "instead of living it through Home Assistant (the default, minutes)"
+        ),
+    )
     new.set_defaults(func=cmd_new)
 
     start = subparsers.add_parser("start", help="start an existing instance")
@@ -526,6 +554,24 @@ def build_parser() -> argparse.ArgumentParser:
     destroy = subparsers.add_parser("destroy", help="stop and delete an instance")
     _add_target_arguments(destroy)
     destroy.set_defaults(func=cmd_destroy)
+
+    sim = subparsers.add_parser(
+        "simulate",
+        help="drive a running instance's sensors in real time, following each "
+        "area's routine",
+    )
+    _add_target_arguments(sim)
+    sim.add_argument(
+        "--hours", type=float, default=24.0, help="simulated hours (default 24)"
+    )
+    sim.add_argument(
+        "--speed",
+        type=float,
+        default=1.0,
+        help="simulated seconds per real second (default 1, real time)",
+    )
+    sim.add_argument("--seed", default=None, help="random seed (default: fresh)")
+    sim.set_defaults(func=cmd_simulate)
 
     info = subparsers.add_parser("info", help="describe an instance")
     _add_target_arguments(info)

@@ -1,0 +1,285 @@
+"""Backfill: live an instance's past through Home Assistant on a fast clock.
+
+A seeded database only gives the integration inputs; everything it works
+out live -- accuracy, the shadow learners, health, its long-term
+statistics -- would start empty. Backfill instead boots the instance's own
+Home Assistant (its configuration, recorder and integration) on a clock set
+``days`` in the past, switches the mock sensors' helpers through Home
+Assistant's own services as the profile's routine says (the same plan
+``simulate`` replays live), and moves the clock from one due timer to the
+next. Every number the instance then holds came from the integration's real
+code reacting to those helpers. When the clock reaches the present, Home
+Assistant stops cleanly and saves everything; the instance then starts
+normally on top of it.
+
+The clock is freezegun with ``tick=True``, which moves wall time and the
+monotonic clock (so the event loop's timers) together. Interval timers
+faster than ``_HOUSEKEEPING_SECONDS`` (the recorder's commit) are not
+stopped at one by one; they run whenever the clock passes them.
+
+Runs in its own process (``python -m harness.backfill <dir> <days>``) because
+bootstrap takes over logging, threads and the clock.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+from typing import Any
+
+import freezegun
+import yaml
+
+#: Interval timers at least this fast are housekeeping, not stops.
+_HOUSEKEEPING_SECONDS = 5.0
+
+#: Seconds of real time between progress lines.
+_REPORT_EVERY = 15.0
+
+#: The recorder's commit interval while backfilling. The instance commits
+#: every second so live changes show at once; over a backfill that is a
+#: commit at nearly every clock stop, and committing is much of the
+#: database's cost. Batching changes when rows are written, not what.
+BACKFILL_COMMIT_INTERVAL = 30
+
+
+@contextmanager
+def _batched_commits(config_dir: Path) -> Iterator[None]:
+    """Run with a longer recorder commit interval, restoring the file after."""
+    path = config_dir / "configuration.yaml"
+    original = path.read_text(encoding="utf-8")
+    config = yaml.safe_load(original)
+    config.setdefault("recorder", {})["commit_interval"] = BACKFILL_COMMIT_INTERVAL
+    path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    try:
+        yield
+    finally:
+        path.write_text(original, encoding="utf-8")
+
+
+def _patch_freezegun() -> None:
+    """Apply Home Assistant's freezegun adjustments, as its test plugin does."""
+    from pytest_homeassistant import patch_time  # noqa: PLC0415
+
+    api: Any = freezegun.api
+    api.FakeDate = patch_time.HAFakeDate
+    api.datetime_to_fakedatetime = patch_time.ha_datetime_to_fakedatetime
+    api.FakeDatetime = patch_time.HAFakeDatetime
+    api._get_module_attributes = patch_time.ha_get_module_attributes  # noqa: SLF001
+    api._get_module_attributes_hash = patch_time.ha_get_module_attributes_hash  # noqa: SLF001
+    api._should_use_real_time = patch_time.ha_should_use_real_time  # noqa: SLF001
+    api.get_current_time = patch_time.ha_get_current_time
+    sqlite3.register_adapter(patch_time.HAFakeDatetime, lambda v: v.isoformat(" "))
+
+
+def _real_seconds() -> float:
+    """A stopwatch that the frozen clock doesn't stop."""
+    return freezegun.api.real_monotonic()
+
+
+def _is_housekeeping(handle: asyncio.TimerHandle) -> bool:
+    """Whether a timer is a fast interval not worth stopping the clock for."""
+    owner = getattr(handle._callback, "__self__", None)  # noqa: SLF001
+    seconds = getattr(owner, "seconds", None)
+    return (
+        type(owner).__name__ == "_TrackTimeInterval"
+        and isinstance(seconds, int | float)
+        and seconds < _HOUSEKEEPING_SECONDS
+    )
+
+
+def next_stop(loop: asyncio.AbstractEventLoop) -> float | None:
+    """Seconds until the next timer worth stopping at, if any."""
+    scheduled: list[asyncio.TimerHandle] = loop._scheduled  # type: ignore[attr-defined]  # noqa: SLF001
+    due = [
+        handle.when()
+        for handle in scheduled
+        if not handle.cancelled() and not _is_housekeeping(handle)
+    ]
+    if not due:
+        return None
+    return max(min(due) - loop.time(), 0.0)
+
+
+async def _settle(hass: Any) -> None:
+    """Let due timers run and the work they start finish."""
+    for _ in range(3):
+        await asyncio.sleep(0)
+    await hass.async_block_till_done()
+
+
+async def _advance_to(hass: Any, frozen: Any, target: datetime) -> int:
+    """Move the clock to ``target``, stopping at every timer due on the way.
+
+    Returns:
+        How many stops it took.
+    """
+    from homeassistant.util import dt as dt_util  # noqa: PLC0415
+
+    loop = asyncio.get_running_loop()
+    stops = 0
+    while (now := dt_util.utcnow()) < target:
+        delay = next_stop(loop)
+        step = target
+        if delay is not None:
+            # At least a millisecond on, so a timer due "now" can't stall it.
+            step = min(target, now + timedelta(seconds=max(delay, 0.001)))
+        frozen.move_to(step)
+        stops += 1
+        await _settle(hass)
+    return stops
+
+
+async def _apply(hass: Any, knob: str, state: str) -> None:
+    """Move one helper through Home Assistant's own service."""
+    domain = knob.split(".", 1)[0]
+    if domain == "input_boolean":
+        service = "turn_on" if state == "on" else "turn_off"
+        data: dict[str, Any] = {}
+    elif domain == "input_select":
+        service, data = "select_option", {"option": state}
+    else:
+        service, data = "set_value", {"value": float(state)}
+    await hass.services.async_call(
+        domain, service, {"entity_id": knob, **data}, blocking=True
+    )
+
+
+async def replay(
+    config_dir: Path,
+    *,
+    days: float,
+    seed: str,
+    log: Callable[[str], None] = print,
+) -> dict[str, int]:
+    """Live ``days`` up to now through the instance's own Home Assistant.
+
+    Args:
+        config_dir: The instance directory, built but never started.
+        days: How far back to begin.
+        seed: Seed for the routine's plan.
+        log: Where progress lines go.
+
+    Returns:
+        Counts for the report: helper changes and clock stops.
+    """
+    from homeassistant import bootstrap  # noqa: PLC0415
+    from homeassistant.runner import RuntimeConfig  # noqa: PLC0415
+    from homeassistant.util import dt as dt_util  # noqa: PLC0415
+
+    from . import simulate  # noqa: PLC0415
+    from .instance import Instance  # noqa: PLC0415
+
+    instance = Instance.load(config_dir)
+    end = dt_util.utcnow().replace(microsecond=0)
+    start = end - timedelta(days=days)
+    changes = [
+        change
+        for change in simulate.plan(
+            instance.profile,
+            start=start,
+            hours=days * 24,
+            time_zone=str(instance.meta["time_zone"]),
+            seed=seed,
+        )
+        if change.knob
+    ]
+    log(f"backfill: {days:g} days, {len(changes)} sensor changes")
+
+    wall = _real_seconds()
+    stops = 0
+    with (
+        _batched_commits(config_dir),
+        freezegun.freeze_time(start, tick=True) as frozen,
+    ):
+        hass = await bootstrap.async_setup_hass(
+            RuntimeConfig(config_dir=str(config_dir), skip_pip=True)
+        )
+        if hass is None:
+            raise RuntimeError("Home Assistant failed to set up for the backfill")
+        await hass.async_start()
+        # The instance logs the integration at debug for live work; over a
+        # month that is gigabytes and most of the time. Warnings only here,
+        # without touching the instance's own configuration.
+        await hass.services.async_call(
+            "logger",
+            "set_level",
+            {"custom_components.area_occupancy": "warning"},
+            blocking=True,
+        )
+        await _settle(hass)
+
+        reported = _real_seconds()
+        for index, change in enumerate(changes):
+            stops += await _advance_to(hass, frozen, change.at)
+            await _apply(hass, change.knob, change.state)
+            if _real_seconds() - reported >= _REPORT_EVERY:
+                reported = _real_seconds()
+                done = (change.at - start) / (end - start)
+                log(
+                    f"  {done:5.1%}  {dt_util.as_local(change.at):%a %d %b %H:%M}"
+                    f"  {index + 1}/{len(changes)} changes"
+                    f"  {_real_seconds() - wall:.0f}s"
+                )
+        # Catch up to the real present, which moved on while this ran.
+        while (now := freezegun.api.real_datetime.now(dt_util.UTC)) > dt_util.utcnow():
+            stops += await _advance_to(hass, frozen, now)
+        await hass.async_stop()
+    log(f"backfill: done in {_real_seconds() - wall:.0f}s ({stops} clock stops)")
+    return {"changes": len(changes), "stops": stops}
+
+
+def run(config_dir: Path, *, days: float, seed: str) -> None:
+    """Backfill an instance in a separate process.
+
+    Home Assistant's own log goes to the instance directory as usual; only
+    the progress lines reach the terminal.
+
+    Raises:
+        RuntimeError: If the backfill process fails.
+    """
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "harness.backfill",
+            str(config_dir),
+            str(days),
+            "--seed",
+            seed,
+        ],
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"backfill failed (exit {result.returncode}); "
+            f"see {config_dir / 'home-assistant.log'}"
+        )
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for the backfill process."""
+    parser = argparse.ArgumentParser(prog="python -m harness.backfill")
+    parser.add_argument("config_dir", type=Path)
+    parser.add_argument("days", type=float)
+    parser.add_argument("--seed", default="backfill")
+    args = parser.parse_args(argv)
+    _patch_freezegun()
+
+    def log(line: str) -> None:
+        print(line, flush=True)
+
+    asyncio.run(replay(args.config_dir, days=args.days, seed=args.seed, log=log))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

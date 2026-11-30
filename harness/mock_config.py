@@ -18,7 +18,7 @@ from typing import Any
 
 import yaml
 
-from .profiles import CHANNELS, AreaSpec, ChannelSpec, Profile
+from .profiles import CHANNELS, FAULT_OFFLINE, AreaSpec, ChannelSpec, Profile
 
 #: Prefix for the helper entities that drive the mock sensors.
 KNOB_PREFIX = "mock"
@@ -36,6 +36,32 @@ def knob_id(area: AreaSpec, channel: str, index: int) -> str:
         The helper's object id, without its domain.
     """
     return f"{KNOB_PREFIX}_{area.slug}_{channel}_{index}"
+
+
+def knob_entity(area: AreaSpec, channel: str, index: int) -> str:
+    """Full entity id of the helper that drives one mock sensor.
+
+    Args:
+        area: The area the sensor belongs to.
+        channel: Channel name.
+        index: 1-based index within the channel.
+
+    Returns:
+        The helper's entity id, e.g. ``input_boolean.mock_kitchen_motion_1``.
+    """
+    spec = CHANNELS[channel]
+    if spec.is_numeric:
+        domain = "input_number"
+    elif spec.idle_state != "off" or spec.domain == "media_player":
+        domain = "input_select"
+    else:
+        domain = "input_boolean"
+    return f"{domain}.{knob_id(area, channel, index)}"
+
+
+def online_knob(area: AreaSpec, channel: str, index: int) -> str:
+    """Object id of the helper that brings an offline-fault sensor back."""
+    return f"{knob_id(area, channel, index)}_online"
 
 
 def _friendly(area: AreaSpec, channel: str, index: int) -> str:
@@ -126,6 +152,11 @@ def _helpers(profile: Profile) -> dict[str, Any]:
                     }
                 else:
                     booleans[object_id] = {"name": name, "initial": "off"}
+                if area.fault(channel, index) == FAULT_OFFLINE:
+                    booleans[online_knob(area, channel, index)] = {
+                        "name": f"{name} online",
+                        "initial": "off",
+                    }
 
     sections: dict[str, Any] = {}
     if booleans:
@@ -163,6 +194,11 @@ def _template_entities(profile: Profile) -> list[dict[str, Any]]:
                 }
                 if spec.device_class:
                     entity["device_class"] = spec.device_class
+                if area.fault(channel, index) == FAULT_OFFLINE:
+                    online = online_knob(area, channel, index)
+                    entity["availability"] = (
+                        f"{{{{ is_state('input_boolean.{online}', 'on') }}}}"
+                    )
                 if spec.is_numeric:
                     # A unitless channel (the custom numeric escape hatch)
                     # must not emit a null unit -- template setup rejects it.
@@ -234,7 +270,12 @@ def _media_players(profile: Profile) -> list[dict[str, Any]]:
 
 
 def build(
-    profile: Profile, *, time_zone: str, frontend: bool, port: int
+    profile: Profile,
+    *,
+    time_zone: str,
+    frontend: bool,
+    port: int,
+    history_days: int = 0,
 ) -> dict[str, Any]:
     """Assemble the full configuration for a profile.
 
@@ -250,6 +291,8 @@ def build(
             ``storage.write_http_config`` seeds it as the confirmed config
             instead. Kept as a parameter because the rendered header names
             the port, and to keep the two in one place.
+        history_days: Days of history the instance is built with; the
+            recorder keeps at least a week longer.
 
     Returns:
         The configuration as a mapping ready to be dumped to YAML.
@@ -269,7 +312,12 @@ def build(
         # The recorder is not optional: the analysis pipeline's first step
         # imports entity history through it, and get_instance() raises
         # without it.
-        "recorder": {"commit_interval": 1, "purge_keep_days": 30},
+        # Kept a week past the backfill, so its first night's purge leaves
+        # all of it.
+        "recorder": {
+            "commit_interval": 1,
+            "purge_keep_days": max(30, history_days + 7),
+        },
         "history": {},
         "logger": {
             "default": "warning",
@@ -295,7 +343,14 @@ def build(
     return config
 
 
-def render(profile: Profile, *, time_zone: str, frontend: bool, port: int) -> str:
+def render(
+    profile: Profile,
+    *,
+    time_zone: str,
+    frontend: bool,
+    port: int,
+    history_days: int = 0,
+) -> str:
     """Render a profile's configuration as YAML text.
 
     Args:
@@ -303,11 +358,18 @@ def render(profile: Profile, *, time_zone: str, frontend: bool, port: int) -> st
         time_zone: IANA time zone for the instance.
         frontend: Whether to load the frontend.
         port: Port to listen on.
+        history_days: Days of history the instance is built with.
 
     Returns:
         The YAML document, with a header explaining where it came from.
     """
-    config = build(profile, time_zone=time_zone, frontend=frontend, port=port)
+    config = build(
+        profile,
+        time_zone=time_zone,
+        frontend=frontend,
+        port=port,
+        history_days=history_days,
+    )
     body = yaml.safe_dump(config, sort_keys=False, default_flow_style=False, width=100)
     return (
         "# Generated by scripts/harness -- do not edit.\n"
