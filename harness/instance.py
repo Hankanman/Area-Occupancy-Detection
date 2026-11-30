@@ -477,17 +477,83 @@ class Instance:
             f"config entry did not finish setting up (state: {state}):\n{self.log_tail()}"
         )
 
+    # -- the live simulation companion -----------------------------------
+
+    @property
+    def simulator_log_path(self) -> Path:
+        """Where the companion simulation writes its progress."""
+        return self.path / "simulator.log"
+
+    def simulator_running(self) -> bool:
+        """Whether the companion simulation's process is alive."""
+        pid = self.meta.get("simulator_pid")
+        try:
+            return bool(pid) and _alive(int(pid))
+        except ValueError:
+            return False
+
+    def start_simulator(self) -> int:
+        """Run the live simulation alongside the instance until it stops.
+
+        ``scripts/harness simulate --endless`` in its own session, so it
+        keeps going after the command that started it returns; ``stop``
+        ends it. Turning ``input_boolean.harness_pause_simulation`` on in
+        Home Assistant pauses it.
+
+        Returns:
+            Its pid.
+        """
+        if self.simulator_running():
+            return int(self.meta["simulator_pid"])
+        log = self.simulator_log_path.open("a", encoding="utf-8")
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "harness",
+                "simulate",
+                "--dir",
+                str(self.path),
+                "--endless",
+            ],
+            cwd=REPO_ROOT,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            start_new_session=True,
+        )
+        self.meta["simulator_pid"] = process.pid
+        self.save()
+        return process.pid
+
+    def stop_simulator(self, *, timeout: float = 10.0) -> None:
+        """End the companion simulation, if one is running."""
+        pid = self.meta.get("simulator_pid")
+        if pid:
+            with contextlib.suppress(OSError, ValueError):
+                os.kill(int(pid), signal.SIGTERM)
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline and _alive(int(pid)):
+                    time.sleep(0.2)
+                if _alive(int(pid)):
+                    os.kill(int(pid), signal.SIGKILL)
+        if "simulator_pid" in self.meta:
+            self.meta["simulator_pid"] = None
+            self.save()
+
     def stop(self, *, timeout: float = 90.0) -> None:
         """Stop the instance, waiting for a clean shutdown.
 
         Waiting matters: Home Assistant defers registry and store writes
         while it is still starting, so a killed instance can leave ``.storage``
         showing pre-migration state even though the migration ran. A clean
-        shutdown flushes everything.
+        shutdown flushes everything. The companion simulation, if any, is
+        stopped first.
 
         Args:
             timeout: Seconds to wait before escalating to SIGKILL.
         """
+        self.stop_simulator()
         pid = self.meta.get("pid")
         if not pid:
             return

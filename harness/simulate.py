@@ -14,7 +14,7 @@ speed the hours no longer match the time of day.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import time
@@ -119,26 +119,86 @@ def plan(
     return changes
 
 
+#: The helper that pauses the simulation: off (the default) simulates, on
+#: leaves the sensors to whoever is moving them by hand.
+PAUSE_SWITCH = "input_boolean.harness_pause_simulation"
+
+#: Hours planned at a time; a run without an end plans one window after
+#: another.
+WINDOW_HOURS = 24.0
+
+#: Seconds between looks at the pause switch.
+PAUSE_CHECK_SECONDS = 10.0
+
+#: Give up once Home Assistant has been unreachable this long, so a
+#: companion doesn't outlive a crashed instance.
+GIVE_UP_SECONDS = 300.0
+
+
+def _windows(
+    profile: Profile,
+    *,
+    start: datetime,
+    hours: float | None,
+    time_zone: str,
+    seed: str,
+) -> Iterator[Change]:
+    """The plan, a window at a time, for ``hours`` or without end."""
+    window = 0
+    while hours is None or window * WINDOW_HOURS < hours:
+        offset = window * WINDOW_HOURS
+        span = WINDOW_HOURS if hours is None else min(WINDOW_HOURS, hours - offset)
+        yield from plan(
+            profile,
+            start=start + timedelta(hours=offset),
+            hours=span,
+            time_zone=time_zone,
+            seed=f"{seed}:{window}",
+        )
+        window += 1
+
+
+class _PauseSwitch:
+    """Whether to simulate, read from the pause helper at most every few seconds."""
+
+    def __init__(self, client: Client, clock: Callable[[], float]) -> None:
+        self._client = client
+        self._clock = clock
+        self._checked = -PAUSE_CHECK_SECONDS
+        self._on = True
+
+    def simulating(self) -> bool:
+        if self._clock() - self._checked >= PAUSE_CHECK_SECONDS:
+            self._checked = self._clock()
+            state = self._client.state(PAUSE_SWITCH)
+            # No switch (an instance built before it existed): simulate.
+            self._on = state is None or state.get("state") != "on"
+        return self._on
+
+
 def run(
     instance: Instance,
     *,
-    hours: float,
+    hours: float | None,
     speed: float,
     seed: str | None = None,
     log: Callable[[str], None] = print,
     client: Client | None = None,
     sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
 ) -> int:
-    """Replay a plan against a running instance until it ends or Ctrl-C.
+    """Replay the routine against a running instance until it ends or Ctrl-C.
 
     Args:
         instance: A running instance.
-        hours: How many simulated hours to run for.
+        hours: How many simulated hours to run for; ``None`` runs until
+            stopped (the companion ``start`` launches).
         speed: How many simulated seconds pass per real second.
         seed: Random seed, a fresh one per run when omitted.
         log: Where progress lines go.
         client: An authenticated client, the instance's own by default.
         sleep: How to wait (tests pass a fake).
+        clock: A monotonic clock (tests pass a fake).
 
     Returns:
         The number of changes applied.
@@ -147,36 +207,54 @@ def run(
     tz = ZoneInfo(str(instance.meta["time_zone"]))
     start = dt_util.utcnow()
     seed = seed or start.isoformat()
-    changes = plan(
-        instance.profile,
-        start=start,
-        hours=hours,
-        time_zone=str(instance.meta["time_zone"]),
-        seed=seed,
-    )
-    sensors = sum(1 for change in changes if change.knob)
+    span = "until stopped" if hours is None else f"{hours:g} h"
     log(
-        f"simulating {hours:g} h at {speed:g}x: {sensors} sensor changes "
-        f"across {len(instance.profile.areas)} areas (Ctrl-C to stop)"
+        f"simulating {span} at {speed:g}x across {len(instance.profile.areas)} "
+        f"areas; turning {PAUSE_SWITCH} on pauses it (Ctrl-C to stop)"
     )
+    pause = _PauseSwitch(client, clock)
     applied = 0
-    wall_start = time.monotonic()
+    paused = False
+    failing_since: float | None = None
+    wall_start = clock()
     try:
-        for change in changes:
+        for change in _windows(
+            instance.profile,
+            start=start,
+            hours=hours,
+            time_zone=str(instance.meta["time_zone"]),
+            seed=seed,
+        ):
             due = (change.at - start).total_seconds() / speed
-            wait = due - (time.monotonic() - wall_start)
+            wait = due - (clock() - wall_start)
             if wait > 0:
                 sleep(wait)
+            stamp = change.at.astimezone(tz).strftime("%H:%M")
             if change.occupancy is not None:
-                stamp = change.at.astimezone(tz).strftime("%H:%M")
                 verb = "someone arrives" if change.occupancy else "empty again"
                 log(f"{stamp}  {change.area}: {verb}")
                 continue
             try:
+                if not pause.simulating():
+                    if not paused:
+                        log(f"{stamp}  paused ({PAUSE_SWITCH} is on)")
+                    paused = True
+                    continue
+                if paused:
+                    log(f"{stamp}  resumed")
+                    paused = False
                 client.set_state(change.knob, change.state)
                 applied += 1
-            except ApiError as err:
+                failing_since = None
+            except (ApiError, OSError) as err:
                 log(f"could not set {change.knob}: {err}")
+                failing_since = failing_since if failing_since is not None else clock()
+                if clock() - failing_since >= GIVE_UP_SECONDS:
+                    log(
+                        f"Home Assistant unreachable for {GIVE_UP_SECONDS:.0f}s; "
+                        "stopping"
+                    )
+                    break
     except KeyboardInterrupt:
         log("stopped")
     log(f"applied {applied} sensor changes")

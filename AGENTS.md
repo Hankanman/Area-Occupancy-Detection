@@ -75,7 +75,9 @@ scripts/harness new                           # five areas, 14 days lived throug
 scripts/harness new --seed-db                 # the same in seconds: history written straight into the DB
 scripts/harness new --entry-version 18        # seed a pre-subentry entry so startup migrates
 scripts/harness new --name showcase --profile showcase --days 30 --detach  # faulty sensors + a month, for the Occupancy page
-scripts/harness simulate --name showcase      # drive its helpers live (--speed 30 for a quick look)
+#   new/start/restore keep the sensors moving through the routine while it runs
+#   (input_boolean.harness_pause_simulation pauses; --no-simulate opts out)
+scripts/harness simulate --name showcase --speed 30   # foreground replay at speed (start it --no-simulate)
 scripts/harness snapshot --name showcase --label month   # keep a long backfill (one file, instances/snapshots/)
 scripts/harness restore month --name showcase --force --detach   # replace it from the snapshot, backfilling only the gap since
 scripts/harness verify                        # build, run every check, report, delete

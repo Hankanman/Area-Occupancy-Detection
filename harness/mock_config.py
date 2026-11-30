@@ -158,6 +158,14 @@ def _helpers(profile: Profile) -> dict[str, Any]:
                         "initial": "off",
                     }
 
+    # The live simulation's pause switch (harness.simulate.PAUSE_SWITCH).
+    # Off (a new helper's state) simulates; on leaves the sensors to be
+    # moved by hand. No initial, so a pause survives restarts.
+    booleans["harness_pause_simulation"] = {
+        "name": "Harness: pause the simulated household",
+        "icon": "mdi:pause-circle-outline",
+    }
+
     sections: dict[str, Any] = {}
     if booleans:
         sections["input_boolean"] = booleans

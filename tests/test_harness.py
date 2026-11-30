@@ -158,7 +158,10 @@ class TestMockConfig:
             | {f"input_number.{key}" for key in document.get("input_number", {})}
         )
         rendered = yaml.safe_dump(document)
-        for helper in helpers:
+        # The live simulation's pause switch drives no sensor: the simulator
+        # reads it over the API.
+        assert simulate.PAUSE_SWITCH in helpers
+        for helper in helpers - {simulate.PAUSE_SWITCH}:
             assert helper in rendered, f"{helper} is defined but never referenced"
 
     def test_no_http_block_is_rendered(self, profile: Profile) -> None:
@@ -799,7 +802,9 @@ class TestSnapshots:
         monkeypatch.setattr(instance_module.Instance, "is_running", lambda _self: True)
         monkeypatch.setattr(instance_module.Instance, "stop", lambda _self: None)
         monkeypatch.setattr(
-            harness_cli, "_start", lambda inst, follow: started.append(inst.path) or 0
+            harness_cli,
+            "_start",
+            lambda inst, **_kwargs: started.append(inst.path) or 0,
         )
 
         def full_disk(*_args: object, **_kwargs: object) -> None:
@@ -884,11 +889,31 @@ class TestSimulateSpeed:
 
 
 class FakeClient:
-    def __init__(self) -> None:
+    def __init__(self, paused: bool | None = None) -> None:
         self.calls: list[tuple[str, str]] = []
+        # None: no pause switch at all (an older instance).
+        self.paused = paused
 
     def set_state(self, entity_id: str, state: str) -> None:
         self.calls.append((entity_id, state))
+
+    def state(self, entity_id: str) -> dict[str, str] | None:
+        if entity_id != simulate.PAUSE_SWITCH or self.paused is None:
+            return None
+        return {"state": "on" if self.paused else "off"}
+
+
+class FakeClock:
+    """A monotonic clock that sleeping moves on."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
 
 
 class TestSimulate:
@@ -936,6 +961,113 @@ class TestSimulate:
         # due within a second.
         assert waits
         assert max(waits) <= 1.0
+
+    @staticmethod
+    def _minimal() -> Mock:
+        instance = Mock()
+        instance.profile = get_profile("minimal")
+        instance.meta = {"time_zone": "UTC"}
+        return instance
+
+    def test_the_pause_switch_holds_the_sensors(self) -> None:
+        clock = FakeClock()
+        client = FakeClient(paused=True)
+
+        applied = simulate.run(
+            self._minimal(),
+            hours=2,
+            speed=1,
+            seed="p",
+            log=lambda _line: None,
+            client=client,  # type: ignore[arg-type]
+            sleep=clock.sleep,
+            clock=clock,
+        )
+
+        assert applied == 0
+        assert client.calls == []
+
+    def test_without_an_end_it_plans_day_after_day(self) -> None:
+        clock = FakeClock()
+        days_seen: set[int] = set()
+
+        class Counting(FakeClient):
+            def set_state(self, entity_id: str, state: str) -> None:
+                days_seen.add(int(clock.now // 86400))
+                if clock.now > 2.5 * 86400:
+                    raise KeyboardInterrupt  # stand-in for stopping it
+                super().set_state(entity_id, state)
+
+        simulate.run(
+            self._minimal(),
+            hours=None,
+            speed=1,
+            seed="e",
+            log=lambda _line: None,
+            client=Counting(),  # type: ignore[arg-type]
+            sleep=clock.sleep,
+            clock=clock,
+        )
+
+        # It kept going past the first day's window, into the third.
+        assert days_seen >= {0, 1, 2}
+
+    def test_it_stops_once_home_assistant_has_been_gone_a_while(self) -> None:
+        clock = FakeClock()
+        lines: list[str] = []
+
+        class Gone(FakeClient):
+            def set_state(self, entity_id: str, state: str) -> None:
+                raise OSError("connection refused")
+
+        applied = simulate.run(
+            self._minimal(),
+            hours=None,
+            speed=1,
+            seed="g",
+            log=lines.append,
+            client=Gone(),  # type: ignore[arg-type]
+            sleep=clock.sleep,
+            clock=clock,
+        )
+
+        assert applied == 0
+        assert any("unreachable" in line for line in lines)
+        assert clock.now >= simulate.GIVE_UP_SECONDS
+
+    def test_a_second_replay_beside_the_companion_is_refused(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        made = instance_module.Instance.create(
+            tmp_path / "inst",
+            profile_name="minimal",
+            entry_version=CONF_VERSION,
+            days=0,
+            seed=1,
+            time_zone="UTC",
+            port=8125,
+            frontend=False,
+        )
+        monkeypatch.setattr(instance_module.Instance, "is_running", lambda _self: True)
+        monkeypatch.setattr(
+            instance_module.Instance, "simulator_running", lambda _self: True
+        )
+        made.meta["simulator_pid"] = 4242
+        made.save()
+        ran: list[object] = []
+        monkeypatch.setattr(simulate, "run", lambda *a, **k: ran.append(a))
+
+        args = harness_cli.build_parser().parse_args(
+            ["simulate", "--dir", str(made.path)]
+        )
+        assert harness_cli.cmd_simulate(args) == 1
+        assert ran == []
+        # The companion itself (--endless) is let through.
+        args = harness_cli.build_parser().parse_args(
+            ["simulate", "--dir", str(made.path), "--endless"]
+        )
+        assert harness_cli.cmd_simulate(args) == 0
+        assert len(ran) == 1
 
 
 class TestUpgrade:

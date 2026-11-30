@@ -252,19 +252,34 @@ scripts/harness destroy --name prof
 
 ## Live simulation
 
-`simulate` carries the same generator forward from now. It does one thing:
-it moves the mock sensors' `input_*` helpers as each change falls due, as a
-person flipping them by hand would. Everything else -- probabilities, decay,
-Wasp in Box, ground truth, accuracy scoring, health, the learners, the
-Occupancy page -- is the integration's real maths reacting to those sensors:
+A running instance keeps living. `new`, `start` and `restore` launch the
+simulation alongside it: a companion process that carries the same
+generator forward from now and does one thing, moving the mock sensors'
+`input_*` helpers as each change falls due, as a person flipping them by
+hand would. Everything else -- probabilities, decay, Wasp in Box, ground
+truth, accuracy scoring, health, the learners, the Occupancy page -- is the
+integration's real maths reacting to those sensors.
+
+- It plans a day at a time and runs until the instance stops (`stop` ends
+  it first). Its log is the instance's `simulator.log`.
+- Turning `input_boolean.harness_pause_simulation` on in Home Assistant
+  pauses it, to move the sensors by hand; off resumes. A pause survives
+  restarts.
+- `--no-simulate` starts an instance without it. `verify` and the upgrade
+  tests never run it: they drive the sensors themselves.
+- It gives up if Home Assistant has been unreachable for five minutes.
+
+`simulate` runs the same replay in the foreground, for a set time or at
+speed. It refuses while a companion runs (they would fight over the same
+helpers), so start the instance with `--no-simulate` for that:
 
 ```bash
-scripts/harness new --name showcase --profile showcase --days 30 --detach
-scripts/harness simulate --name showcase              # real time, 24 h
+scripts/harness new --name showcase --profile showcase --days 30 --detach   # simulating
+scripts/harness start --name showcase --no-simulate --detach
 scripts/harness simulate --name showcase --speed 30   # 30x, for a quick look
 ```
 
-Each run uses a fresh seed (or `--seed` to repeat one), prints when the plan
+Each run uses a fresh seed (or `--seed` to repeat one), logs when the plan
 has someone enter or leave an area (the occupancy the sensors are generated
 from; only the sensors reach the integration), and stops cleanly on Ctrl-C.
 Faulty sensors are left alone.
