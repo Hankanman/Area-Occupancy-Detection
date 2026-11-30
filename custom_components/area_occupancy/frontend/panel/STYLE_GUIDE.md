@@ -142,8 +142,11 @@ the gap in the companion app. Register the panel with
   deep links, wrap the label in `<a href="/area-occupancy/learning">`; the
   link then fills the tab. Keyboard focus and arrow-key movement come from
   `ha-tab-group`.
-- `.content` is HA's settings column: 1040px wide, 28px by 20px padding.
-  Add `.wide` to drop the width cap. `.cards` is a grid that fits as many
+- `.content` uses the full width of the page: 16px below the app bar (HA's
+  settings pages use 28px, which read as dead space under our tabs), 20px
+  each side, 28px at the foot. On the Area tab the room tabs come first
+  and are pulled up flush under the page tabs, as a second row. Intros, `.secondary` and `.caption` paragraphs in a card
+  stay at 80ch so prose doesn't run across a wide screen. `.cards` is a grid that fits as many
   320px-minimum columns as there is room for; `.span-all` makes a card full
   width.
 
@@ -225,6 +228,84 @@ icon is `--state-icon-color` when idle and the occupancy colour when the
 row has `.active`. Long names truncate with an ellipsis. The evidence meter is
 a 4px, 64px `.meter` (40px when narrow); inactive rows show it in
 `--state-inactive-color`.
+
+### Area timeline
+
+`timeline.js` draws the card at the top of the Area tab: **one graph** on a
+0–100% axis. The probability is the bold `--primary-color` line (the
+theme's accent; a card-coloured halo keeps it readable over the bands)
+above the dashed threshold.
+Each on/off sensor has its own horizontal strip of the plot: the shown
+ones share the height evenly, top to bottom in the key's order, each
+shaded in its colour (42% mix) wherever it was active as AOD reads it (its
+`active_states`), so no two ever overlap. Faint rules divide the strips,
+and each strip's name sits at its start above the bands, ringed in the
+card colour (hidden when narrow: the key and tooltip name them). Each numeric sensor is a thin
+line on its own scale: its lowest and highest values over the window, each
+pushed out by 30% of its own size (`NUMERIC_PADDING`; 20 °C at the top
+makes the top 26, 20 at the bottom makes it 14; a bound at zero pads by the
+range instead). Scaling to the bare range made a 0.2 °C wobble fill the
+graph; padded, drift stays small and real jumps stand out. The tooltip gives its real
+value, and the key says it is scaled.
+
+- Key: one pill per sensor. Selecting it shows or hides the series (numeric
+  sensors start hidden; choices are remembered per browser). Hovering or
+  focusing a shown series picks it out and dims the rest.
+- Hover: a cursor and a tooltip listing the probability and every shown
+  series at that moment.
+- Colours say what kind of sensor a series is. Each family of input types
+  has one hue (`FAMILIES`, light and dark steps through `light-dark()`):
+  temperature orange, humidity blue, air quality (CO₂, CO, VOC, PM) red,
+  motion teal, illuminance yellow, sleep violet, appliances and power
+  green, media magenta, openings (door, window, cover, lock) brown, and
+  anything else grey (a little darker in dark mode). Humidity's blue is
+  deeper than the default accent the probability uses, and always a thin
+  line beside its 2.5px. A family's second, third… sensor is a lighter, then darker,
+  shade of its hue (`SHADES`, `color-mix` in oklab). The family hues pass the
+  colour-vision check in their listed order; red and green (air,
+  appliances) are close for deuteranopes, but one is always a line and the
+  other a strip, and the key and tooltip name every series. Colours follow
+  the sensor, not its place in the list, so hiding one repaints nothing.
+- Series that aren't sensors (the home timeline's rooms) use seven
+  categorical hues instead (`PALETTE`); past seven they repeat, hatched.
+- Line weights: probability 2.5px with a halo; numeric lines solid 1px
+  (2px when picked out from the key).
+- Data: HA's recorder (`history/history_during_period`, minimal, no
+  attributes) for the probability sensor and each input. Nothing new is
+  stored. `area_occupancy/area` supplies `probability_entity_id` and each
+  sensor's `active_states` / `active_range`.
+- Ranges: 1 h, 6 h, 24 h (remembered); the live window is refetched at
+  most every 30 s while the tab is open.
+- Paging: a bar under the description: ‹ and › step the window, the date
+  label opens the browser's date picker, and Now returns to live. On 24 h
+  the first step back lands on yesterday and then steps whole calendar days
+  (a clock-change day is its true 23 or 25 hours); 1 h and 6 h step by their
+  own length. Picking a date shows that day midnight to midnight (and
+  switches to 24 h); today means live. A past window is fetched once, and
+  stays put when the area changes, so rooms compare on the same day. The
+  tooltip names the day as well as the time on a past window.
+- The date picker opens on one hidden `<input type="date">` kept outside
+  `.content` (`showPicker()`, positioned under the label): the content is
+  redrawn on every refresh, which would close a picker inside it. Where
+  `showPicker` is missing, the field is shown so it can be typed into.
+- Narrow: a 200px plot and half the time labels. Names drop the area's
+  name ("Motion 1" under Living Room).
+- Its CSS is `timelineCss` in `timeline.js`; the panel adopts it before
+  `fallbackStyle`.
+
+#### Home timeline (Overview)
+
+The same graph at the top of the Overview, for the whole home
+(`area_occupancy/home`: the All Areas device's probability and occupancy
+sensors, and each included area's). The bold line is the home's
+probability, which is the highest of its rooms', so there is no threshold
+line. Each room has its own strip, shaded in its colour while its occupancy sensor was
+on (tooltip: occupied / clear). Each room's probability is a line in the
+same colour, off until chosen in the key, on the graph's own 0–100% axis
+(`percent: true`, not scaled). The panel builds these as the timeline
+module's `sensors` (`colour`, `percent`, `active_label`, `idle_label`,
+`keep_order`), so the module has no home-specific code. Range, paging and
+series choices are shared with the Area tab's timeline.
 
 ### Text, empty, loading, notices
 

@@ -1,0 +1,811 @@
+// The area timeline: one graph, one time axis, everything that moves an
+// area's occupancy (#712).
+//
+// A single 0–100% plot. The area's occupancy probability is the bold line,
+// over its threshold (dashed). Each on/off sensor has its own horizontal
+// strip of the plot (the shown ones share the height, in the key's order),
+// shaded in its colour wherever it was active as AOD reads it (its active
+// states), so no two overlap; each numeric sensor is a thin line scaled to its own
+// range over the window (the tooltip gives its real value). The legend turns
+// series on and off and, on hover, picks one out; hovering the plot reads
+// every visible series at one moment.
+//
+// History comes from Home Assistant's recorder
+// (`history/history_during_period`), so nothing new is stored. Plain
+// functions over plain data: the panel fetches, this module draws.
+
+import { sheet } from "./styles.js";
+
+/** Time ranges the chart offers, longest last. */
+export const RANGES = [
+  { key: "1h", label: "1 h", ms: 3600e3, tick: 10 * 60e3 },
+  { key: "6h", label: "6 h", ms: 6 * 3600e3, tick: 3600e3 },
+  { key: "24h", label: "24 h", ms: 24 * 3600e3, tick: 3 * 3600e3 },
+];
+export const DEFAULT_RANGE = "24h";
+
+// Series order (and so colour): the strongest, fastest signals first,
+// numeric ones last.
+const TYPE_ORDER = [
+  "motion", "sleep", "media", "appliance", "door", "window", "cover", "lock",
+  "button", "wifi_clients", "power",
+];
+
+// Colour says what kind of sensor a series is: each family of input types
+// has one hue (light and dark steps), and several sensors of one family are
+// shades of it (SHADES). The families were checked for colour-vision
+// deficiency in this order; red and green (air and appliances) are close
+// for deuteranopes, but one is always a line and the other a strip, and the
+// key and tooltip name every series. "Other" is grey on purpose.
+// The probability line is the theme's accent (--primary-color), drawn
+// thickest; humidity's blue is deeper and always a thin line beside it.
+const FAMILIES = {
+  temperature: ["#ef6c1a", "#e8772a"], // orange
+  humidity: ["#1f7ad6", "#4b8fe0"], // blue
+  air: ["#d93a3a", "#e05555"], // red
+  motion: ["#00a88f", "#0fa58c"], // teal
+  light: ["#e0a400", "#c99106"], // yellow
+  sleep: ["#7048e0", "#9b87f0"], // violet
+  appliance: ["#2e9e3e", "#3aae4a"], // green
+  media: ["#d6409f", "#e060ae"], // magenta
+  openings: ["#a5642a", "#b8763a"], // brown
+  // Grey, a little darker in dark mode so it stays behind the bright lines
+  other: ["#7a7f87", "#6b7178"],
+};
+
+const FAMILY_OF = {
+  temperature: "temperature",
+  humidity: "humidity",
+  co2: "air",
+  co: "air",
+  voc: "air",
+  air_quality: "air",
+  pm25: "air",
+  pm10: "air",
+  motion: "motion",
+  illuminance: "light",
+  sleep: "sleep",
+  appliance: "appliance",
+  power: "appliance",
+  media: "media",
+  door: "openings",
+  window: "openings",
+  cover: "openings",
+  lock: "openings",
+};
+
+// The second, third… sensor of a family: lighter, darker, then further each way.
+const SHADES = ["", "white 35%", "black 30%", "white 60%", "black 50%"];
+
+/** A family's colour for its `shade`-th sensor, as a CSS value. */
+const familyColour = (family, shade) => {
+  const base = `var(--family-${family})`;
+  const mix = SHADES[shade % SHADES.length];
+  return mix ? `color-mix(in oklab, ${base}, ${mix})` : base;
+};
+
+// Categorical colours for series that aren't sensors (the home timeline's
+// rooms), validated for colour-vision deficiency in this order. Past seven
+// they repeat, and a repeated room's band is hatched.
+const PALETTE = [
+  ["#f47230", "#e76624"], // orange
+  ["#00b894", "#00a888"], // aqua
+  ["#f2a600", "#d28e05"], // yellow
+  ["#ee7fac", "#e24d8b"], // magenta
+  ["#008a17", "#0aac23"], // green
+  ["#6a4ce2", "#9887ef"], // violet
+  ["#ec4647", "#eb6263"], // red
+];
+
+const UNAVAILABLE = new Set(["unavailable", "unknown", ""]);
+
+const escape = (text) =>
+  String(text ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
+  );
+
+const rangeOf = (key) => RANGES.find((r) => r.key === key) || RANGES[RANGES.length - 1];
+
+/** Local midnight at the start of the day holding `t`. */
+export function startOfDay(t) {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/** Local midnight `days` days after the one at `t` (DST-safe: by date, not ms). */
+export function addDays(t, days) {
+  const d = new Date(startOfDay(t));
+  d.setDate(d.getDate() + days);
+  return d.getTime();
+}
+
+/** A local date as the value of an <input type="date">. */
+export const dateValue = (t) => {
+  const d = new Date(t);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+/**
+ * Where the window ends after a step back (-1) or forward (+1).
+ * `end` is null for the live window (ending now). A whole-day window steps
+ * by calendar day, and the first step back from live lands on yesterday;
+ * shorter windows step by their own length. Null again once it reaches now.
+ */
+export function stepWindow(end, rangeKey, direction, now = Date.now()) {
+  const range = rangeOf(rangeKey);
+  if (end === null && direction > 0) return null;
+  let next;
+  if (range.key === "24h") {
+    if (end === null) {
+      next = startOfDay(now); // yesterday, the whole day
+    } else if (direction < 0) {
+      // A midnight end steps a day back; any other end snaps to its midnight.
+      next = end === startOfDay(end) ? addDays(end, -1) : startOfDay(end);
+    } else {
+      next = addDays(end, 1);
+    }
+  } else {
+    next = (end ?? now) + direction * range.ms;
+  }
+  return next >= now ? null : next;
+}
+
+/**
+ * Where a window ending at `end` starts. A whole day ending at midnight runs
+ * from the midnight before, so a clock-change day is its true 23 or 25 hours;
+ * anything else is the range's length back.
+ */
+export function windowStart(rangeKey, end) {
+  const range = rangeOf(rangeKey);
+  if (range.key === "24h" && end === startOfDay(end)) return addDays(end, -1);
+  return end - range.ms;
+}
+
+/** The history request for one area over one window ending at `end`. */
+export function historyRequest(detail, rangeKey, end = Date.now()) {
+  const ids = [
+    detail.probability_entity_id,
+    ...(detail.sensors || []).map((s) => s.entity_id),
+  ].filter(Boolean);
+  return {
+    type: "history/history_during_period",
+    start_time: new Date(windowStart(rangeKey, end)).toISOString(),
+    end_time: new Date(end).toISOString(),
+    entity_ids: [...new Set(ids)],
+    minimal_response: true,
+    no_attributes: true,
+    significant_changes_only: false,
+  };
+}
+
+/** Recorder rows as [{t, s}], oldest first, the first clamped to `start`. */
+function points(rows, start) {
+  const out = [];
+  for (const row of rows || []) {
+    const t = Math.max(start, Number(row.lu ?? row.lc) * 1000);
+    if (!Number.isFinite(t)) continue;
+    // Same instant as the previous row (the clamped start state): keep the later.
+    if (out.length && out[out.length - 1].t === t) out.pop();
+    out.push({ t, s: String(row.s ?? "") });
+  }
+  return out;
+}
+
+/** The state in force at `t`, or null before the first row. */
+export function stateAt(pts, t) {
+  let lo = 0;
+  let hi = pts.length - 1;
+  let found = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (pts[mid].t <= t) {
+      found = pts[mid];
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found ? found.s : null;
+}
+
+/** Runs of one classification: [{from, to, kind}], adjacent runs merged. */
+function runs(pts, end, classify) {
+  const out = [];
+  pts.forEach((p, i) => {
+    const to = i + 1 < pts.length ? pts[i + 1].t : end;
+    if (to <= p.t) return;
+    const kind = classify(p.s);
+    const last = out[out.length - 1];
+    if (last && last.kind === kind && last.to === p.t) last.to = to;
+    else out.push({ from: p.t, to, kind });
+  });
+  return out;
+}
+
+function isActive(sensor, state) {
+  if (sensor.active_range) {
+    const v = Number(state);
+    const [min, max] = sensor.active_range.map(Number);
+    return Number.isFinite(v) && v >= min && v <= max;
+  }
+  return (sensor.active_states || ["on"]).includes(state);
+}
+
+/**
+ * Everything the graph draws, from the history response and the area detail.
+ * Times are epoch milliseconds. Each sensor is a series with a fixed index
+ * (its colour), so hiding one never repaints the rest.
+ *
+ * `detail.sensors` may also be series made by the caller (the home timeline
+ * passes one band per room and one line per room's probability) with
+ * optional fields: `colour` (a palette slot, so a room's band and line
+ * match), `percent` (a 0–100% line on the graph's own axis, not scaled),
+ * `active_label` / `idle_label` (tooltip words). `detail.keep_order` keeps
+ * them in the order given.
+ */
+export function buildModel(history, detail, rangeKey, now = Date.now()) {
+  const range = rangeOf(rangeKey);
+  const end = now;
+  const start = windowStart(rangeKey, end);
+  const probability = points(history?.[detail.probability_entity_id], start);
+
+  const order = (s) => {
+    if (s.active_range) return TYPE_ORDER.length + 1;
+    const i = TYPE_ORDER.indexOf(s.input_type);
+    return i < 0 ? TYPE_ORDER.length : i;
+  };
+  const sensors = [...(detail.sensors || [])];
+  if (!detail.keep_order) {
+    sensors.sort((a, b) => order(a) - order(b) || String(a.name).localeCompare(String(b.name)));
+  }
+  // How many of each family came before: the next one's shade.
+  const shadesUsed = {};
+  const series = sensors
+    .map((sensor, index) => {
+      const pts = points(history?.[sensor.entity_id], start);
+      // A learned numeric sensor is read by its learned figures, not its
+      // active range, so it is a line; an unlearned one is still a line,
+      // since its value says more than the range test.
+      const numeric = Boolean(sensor.active_range);
+      const segments = numeric
+        ? []
+        : runs(pts, end, (s) => (UNAVAILABLE.has(s) ? "off" : isActive(sensor, s) ? "on" : "off"))
+            .filter((r) => r.kind === "on");
+      const values = numeric ? pts.map((p) => Number(p.s)).filter(Number.isFinite) : [];
+      // A caller's explicit slot (a room) takes the categorical palette;
+      // a sensor takes its family's hue, shaded by how many came before.
+      let colour;
+      let repeat = false;
+      if (sensor.colour !== undefined) {
+        colour = `var(--series-${sensor.colour % PALETTE.length})`;
+        repeat = sensor.colour >= PALETTE.length;
+      } else {
+        const family = FAMILY_OF[sensor.input_type] ?? "other";
+        const shade = shadesUsed[family] ?? 0;
+        shadesUsed[family] = shade + 1;
+        colour = familyColour(family, shade);
+      }
+      return {
+        sensor,
+        index,
+        colour,
+        repeat,
+        pts,
+        numeric,
+        segments,
+        min: values.length ? Math.min(...values) : 0,
+        max: values.length ? Math.max(...values) : 1,
+      };
+    });
+  return { start, end, range, probability, series };
+}
+
+const xPct = (t, model) => ((t - model.start) / (model.end - model.start)) * 100;
+
+/** A step path through the points in a 1000×100 viewBox, null y breaking it. */
+function stepPath(pts, model, yOf) {
+  const x = (t) => (xPct(t, model) * 10).toFixed(1);
+  let d = "";
+  let open = false;
+  pts.forEach((p, i) => {
+    const y = yOf(p.s);
+    const nextT = i + 1 < pts.length ? pts[i + 1].t : model.end;
+    if (y === null) {
+      open = false;
+      return;
+    }
+    const yy = y.toFixed(1);
+    d += open ? ` V${yy}` : ` M${x(p.t)} ${yy}`;
+    d += ` H${x(nextT)}`;
+    open = true;
+  });
+  return d.trim();
+}
+
+const probabilityY = (s) => {
+  const v = Number(s);
+  return UNAVAILABLE.has(s) || !Number.isFinite(v) ? null : 100 - Math.min(100, Math.max(0, v));
+};
+
+function numericY(series) {
+  // A percentage reads on the graph's own 0–100% axis.
+  if (series.sensor.percent) return probabilityY;
+  const { lo, hi } = numericBounds(series.min, series.max);
+  return (s) => {
+    const v = Number(s);
+    return UNAVAILABLE.has(s) || !Number.isFinite(v) ? null : 100 - ((v - lo) / (hi - lo)) * 100;
+  };
+}
+
+/** Share of a numeric series' own values added beyond its lowest and highest. */
+export const NUMERIC_PADDING = 0.3;
+
+/**
+ * The scale a numeric line is drawn on: its lowest and highest values over
+ * the window, each pushed out by NUMERIC_PADDING of its own size (20 °C at
+ * the top makes the top 26; 20 at the bottom makes it 14). Scaling to the
+ * bare range made a 0.2 °C wobble fill the graph; with the padding, small
+ * drift stays small and a real jump still stands out. A value at zero has
+ * no size to pad by, so the range's own span (or 1) is used instead.
+ */
+export function numericBounds(min, max) {
+  const span = max - min;
+  const pad = (v) => NUMERIC_PADDING * (Math.abs(v) || span || 1);
+  return { lo: min - pad(min), hi: max + pad(max) };
+}
+
+/**
+ * One on/off series' bands, in its own horizontal strip: strip `slot` of
+ * `slots`, top to bottom in the key's order, so no two series overlap.
+ */
+function bandsHtml(series, model, slot, slots) {
+  const top = (slot / slots) * 100;
+  const height = 100 / slots;
+  return series.segments
+    .map((r) => {
+      const width = ((r.to - r.from) / (model.end - model.start)) * 100;
+      return `<div class="band${series.repeat ? " repeat" : ""}" data-series="${series.index}"
+        style="--c: ${series.colour}; inset-block-start: ${top.toFixed(3)}%; height: ${height.toFixed(3)}%; inset-inline-start: ${xPct(r.from, model).toFixed(3)}%; width: max(1px, ${width.toFixed(3)}%)"></div>`;
+    })
+    .join("");
+}
+
+/** Faint rules between the strips, and each strip's name at its start. */
+function stripsHtml(bandSeries, areaName) {
+  const slots = bandSeries.length;
+  return bandSeries
+    .map((s, slot) => {
+      const top = (slot / slots) * 100;
+      return `<div class="strip" data-series="${s.index}" style="inset-block-start: ${top.toFixed(3)}%; height: ${(100 / slots).toFixed(3)}%">
+        <span class="strip-name">${escape(shortName(s.sensor.name, areaName))}</span></div>`;
+    })
+    .join("");
+}
+
+function timeAxis(model, narrow) {
+  // Half as many labels on a phone, so they don't run into each other.
+  const tick = model.range.tick * (narrow ? 2 : 1);
+  const format = new Intl.DateTimeFormat(navigator.language || "en", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  // Ticks on local round times: shift by the zone offset before rounding.
+  const offset = new Date(model.start).getTimezoneOffset() * 60e3;
+  const first = Math.ceil((model.start - offset) / tick) * tick + offset;
+  const labels = [];
+  for (let t = first; t < model.end; t += tick) {
+    const p = xPct(t, model);
+    if (p < 3 || p > 97) continue; // keep clear of the edges
+    labels.push(`<span style="inset-inline-start: ${p.toFixed(3)}%">${escape(format.format(t))}</span>`);
+  }
+  return labels.join("");
+}
+
+/** A series' state as text: with its unit, or "active" / its state. */
+export function readout(series, state, hass) {
+  if (state === null) return "–";
+  if (UNAVAILABLE.has(state)) return "unavailable";
+  if (series.numeric) {
+    const v = Number(state);
+    if (!Number.isFinite(v)) return state;
+    if (series.sensor.percent) return `${Math.round(v)}%`;
+    const unit = hass?.states?.[series.sensor.entity_id]?.attributes?.unit_of_measurement;
+    const text = Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1);
+    return unit ? `${text} ${unit}` : text;
+  }
+  if (isActive(series.sensor, state)) return series.sensor.active_label ?? "active";
+  return series.sensor.idle_label ?? state.replace(/_/g, " ");
+}
+
+/** The probability at `t` as text. */
+export function probabilityAt(model, t) {
+  const s = stateAt(model.probability, t);
+  if (s === null) return "–";
+  const v = Number(s);
+  return Number.isFinite(v) ? `${Math.round(v)}%` : "unavailable";
+}
+
+/** "Living Room Motion 1" reads as "Motion 1" under the Living Room tab. */
+export function shortName(name, areaName) {
+  const text = String(name ?? "");
+  const prefix = `${areaName} `.toLowerCase();
+  return areaName && text.toLowerCase().startsWith(prefix) && text.length > prefix.length
+    ? text.slice(prefix.length)
+    : text;
+}
+
+const swatch = (series) =>
+  `<span class="key ${series.numeric ? "line" : "fill"}${series.repeat ? " repeat" : ""}" style="--c: ${series.colour}"></span>`;
+
+/** The tooltip's contents at time `t`: the probability, then each shown series. */
+export function tooltipHtml(model, t, { hidden, hass, areaName, probabilityLabel = "Probability" }) {
+  // Past windows name the day too; the live one is plainly today.
+  const time = new Date(t).toLocaleString(navigator.language || "en", {
+    weekday: model.live ? undefined : "short",
+    day: model.live ? undefined : "numeric",
+    month: model.live ? undefined : "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: model.range.ms <= 3600e3 ? "2-digit" : undefined,
+  });
+  const rows = model.series
+    .filter((s) => !hidden.has(s.sensor.entity_id))
+    .map((s) => {
+      const state = stateAt(s.pts, t);
+      const active = !s.numeric && state !== null && isActive(s.sensor, state);
+      return `<div class="tip-row${active || s.numeric ? "" : " idle"}">${swatch(s)}<span class="tip-name">${escape(shortName(s.sensor.name, areaName))}</span><span class="tip-value">${escape(readout(s, state, hass))}</span></div>`;
+    })
+    .join("");
+  return `
+    <div class="tip-time">${escape(time)}</div>
+    <div class="tip-row strong"><span class="key line probability"></span><span class="tip-name">${escape(probabilityLabel)}</span><span class="tip-value">${escape(probabilityAt(model, t))}</span></div>
+    ${rows}`;
+}
+
+/** The range picker, and the graph with its legend (empty without a model). */
+export function timelineHtml(
+  model,
+  {
+    threshold, // null: no threshold line (the home has none of its own)
+    rangeKey,
+    hidden,
+    areaName = "",
+    narrow = false,
+    end = null,
+    now = Date.now(),
+    probabilityLabel = "Probability",
+    help = "Select a sensor in the key to show or hide it. Numeric sensors each have their own scale: their range over this window with 30% room above and below, so small drift stays small and real jumps stand out. Hover for their values.",
+  }
+) {
+  const picker = `
+    <div class="range-picker" role="group" aria-label="Time range">
+      ${RANGES.map(
+        (r) => `<button type="button" data-range="${r.key}" aria-pressed="${r.key === rangeKey}">${r.label}</button>`
+      ).join("")}
+    </div>`;
+  const nav = navHtml(rangeKey, end, now);
+  if (!model) return { picker, nav, body: "" };
+  const shown = model.series.filter((s) => !hidden.has(s.sensor.entity_id));
+  const bandSeries = shown.filter((s) => !s.numeric);
+  const bands = bandSeries
+    .map((s, slot) => bandsHtml(s, model, slot, bandSeries.length))
+    .join("");
+  const strips = stripsHtml(bandSeries, areaName);
+  const lines = shown
+    .filter((s) => s.numeric)
+    .map(
+      (s) => `<path class="series-line" data-series="${s.index}"
+        style="--c: ${s.colour}" d="${stepPath(s.pts, model, numericY(s))}"></path>`
+    )
+    .join("");
+  const probability = stepPath(model.probability, model, probabilityY);
+  const hasThreshold = threshold !== null && threshold !== undefined;
+  const th = (100 - Math.min(1, Math.max(0, Number(threshold) || 0)) * 100).toFixed(2);
+  const legend = model.series
+    .map((s) => {
+      const on = !hidden.has(s.sensor.entity_id);
+      const scaled = s.numeric && !s.sensor.percent ? " · on its own scale (its range ± 30%)" : "";
+      return `<button type="button" class="series-toggle" data-series-toggle="${escape(s.sensor.entity_id)}"
+        data-series-index="${s.index}" aria-pressed="${on}" title="${escape(s.sensor.name)}${scaled}">
+        ${swatch(s)}<span>${escape(shortName(s.sensor.name, areaName))}</span></button>`;
+    })
+    .join("");
+  const body = `
+    <div class="timeline">
+      <div class="y-axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
+      <div class="plot" role="img" aria-label="Occupancy probability and sensors over the last ${escape(model.range.label)}">
+        ${strips}
+        ${bands}
+        <div class="gridline" style="inset-block-start: 50%"></div>
+        ${hasThreshold ? `<div class="threshold-line" style="inset-block-start: ${th}%"></div>` : ""}
+        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+          ${lines}
+          <path class="probability-halo" d="${probability}"></path>
+          <path class="probability-line" d="${probability}"></path>
+        </svg>
+        <div class="cursor"></div>
+        <div class="tooltip" role="status"></div>
+      </div>
+      <div></div>
+      <div class="time-axis">${timeAxis(model, narrow)}</div>
+    </div>
+    <div class="series-legend">
+      <span class="fixed"><span class="key line probability"></span>${escape(probabilityLabel)}</span>
+      ${hasThreshold ? `<span class="fixed"><span class="key threshold"></span>Threshold</span>` : ""}
+      ${legend}
+    </div>
+    ${
+      model.probability.length || model.series.some((s) => s.pts.length)
+        ? ""
+        : `<p class="caption">No history was recorded for this period. Home Assistant keeps 10 days unless its recorder is set to keep more.</p>`
+    }
+    <p class="caption">${escape(help)}</p>`;
+  return { picker, nav, body };
+}
+
+/** What the window covers, in words: "Last 24 h", "Sun 29 Nov", "29 Nov 06:00 – 12:00". */
+export function windowLabel(rangeKey, end, now = Date.now()) {
+  const range = rangeOf(rangeKey);
+  if (end === null) return `Last ${range.label}`;
+  const lang = navigator.language || "en";
+  const start = windowStart(rangeKey, end);
+  const day = (t) =>
+    new Intl.DateTimeFormat(lang, {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: new Date(t).getFullYear() === new Date(now).getFullYear() ? undefined : "numeric",
+    }).format(t);
+  if (start === startOfDay(start) && end === addDays(start, 1)) return day(start);
+  const time = (t) => new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit" }).format(t);
+  return startOfDay(start) === startOfDay(end - 1)
+    ? `${day(start)}, ${time(start)} – ${time(end)}`
+    : `${day(start)} ${time(start)} – ${day(end)} ${time(end)}`;
+}
+
+/** Previous / date / next / now: paging the window back and forth through history. */
+function navHtml(rangeKey, end, now) {
+  const shown = end ?? now;
+  return `
+    <div class="window-nav" role="group" aria-label="Period shown">
+      <button type="button" class="nav-button" data-nav="prev" aria-label="Earlier" title="Earlier">
+        <ha-icon icon="mdi:chevron-left"></ha-icon>
+      </button>
+      <!-- Opens the browser's date picker on the panel's date field, which
+           lives outside the content so a refresh can't close it -->
+      <button type="button" class="window-label" data-pick-date
+        data-value="${dateValue(end === null ? shown : shown - 1)}" data-max="${dateValue(now)}"
+        title="Choose a day">
+        <ha-icon icon="mdi:calendar"></ha-icon><span>${escape(windowLabel(rangeKey, end, now))}</span>
+      </button>
+      <button type="button" class="nav-button" data-nav="next" aria-label="Later" title="Later"${end === null ? " disabled" : ""}>
+        <ha-icon icon="mdi:chevron-right"></ha-icon>
+      </button>
+      <button type="button" class="now-button" data-nav="now"${end === null ? " disabled" : ""}>Now</button>
+    </div>`;
+}
+
+const seriesVars = [
+  ...PALETTE.map(([light, dark], i) => `--series-${i}: light-dark(${light}, ${dark});`),
+  ...Object.entries(FAMILIES).map(
+    ([family, [light, dark]]) => `--family-${family}: light-dark(${light}, ${dark});`
+  ),
+].join("\n  ");
+
+export const timelineCss = `
+.timeline-card {
+  ${seriesVars}
+}
+.timeline-card .card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ha-space-2, 8px);
+  flex-wrap: wrap;
+}
+.range-picker {
+  display: inline-flex;
+  border: 1px solid var(--divider-color, #0000001f);
+  border-radius: var(--ha-border-radius-pill, 9999px);
+  overflow: hidden;
+  font-size: var(--ha-font-size-s, 12px);
+}
+.range-picker button {
+  font: inherit;
+  color: var(--secondary-text-color, #5e5e5e);
+  background: none;
+  border: none;
+  padding: var(--ha-space-1, 4px) var(--ha-space-3, 12px);
+  cursor: pointer;
+}
+.range-picker button + button { border-inline-start: 1px solid var(--divider-color, #0000001f); }
+.range-picker button[aria-pressed="true"] {
+  color: var(--primary-color, #009ac7);
+  background: color-mix(in srgb, var(--primary-color, #009ac7) 12%, transparent);
+  font-weight: var(--ha-font-weight-medium, 500);
+}
+.range-picker button:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: -2px; }
+.timeline-controls {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: var(--ha-space-2, 8px);
+  margin-block-end: var(--ha-space-3, 12px);
+}
+
+/* Paging through history: ‹ [date] › Now */
+.window-nav { display: inline-flex; align-items: center; gap: var(--ha-space-1, 4px); }
+.window-nav button {
+  font: inherit; color: var(--primary-text-color, #141414);
+  background: none; border: none; cursor: pointer;
+  border-radius: var(--ha-border-radius-pill, 9999px);
+}
+.window-nav button:hover:not(:disabled) { background: color-mix(in srgb, var(--primary-text-color, #141414) 8%, transparent); }
+.window-nav button:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 1px; }
+.window-nav button:disabled { color: var(--disabled-text-color, #bdbdbd); cursor: default; }
+.nav-button { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; }
+.window-label {
+  display: inline-flex; align-items: center; gap: var(--ha-space-2, 8px);
+  padding: var(--ha-space-1, 4px) var(--ha-space-3, 12px);
+  font-weight: var(--ha-font-weight-medium, 500);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.window-label ha-icon { --mdc-icon-size: 18px; color: var(--secondary-text-color, #5e5e5e); }
+/* The panel's one date field: rendered (showPicker needs that) but
+   invisible, moved under the label each time it opens */
+.date-proxy {
+  position: fixed; width: 1px; height: 1px; opacity: 0;
+  pointer-events: none; border: 0; padding: 0; margin: 0;
+}
+/* Shown and typed into only where the browser has no showPicker */
+.date-proxy.typed {
+  width: auto; height: auto; opacity: 1; pointer-events: auto; z-index: 3;
+  padding: var(--ha-space-1, 4px); font: inherit;
+  color: var(--primary-text-color, #141414);
+  background: var(--card-background-color, #fff);
+  border: 1px solid var(--divider-color, #0000001f);
+  border-radius: var(--ha-border-radius-sm, 4px);
+}
+.now-button {
+  font-size: var(--ha-font-size-s, 12px) !important;
+  padding: var(--ha-space-1, 4px) var(--ha-space-3, 12px);
+  border: 1px solid var(--divider-color, #0000001f) !important;
+}
+
+.timeline {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--ha-space-2, 8px);
+  font-size: var(--ha-font-size-s, 12px);
+  color: var(--secondary-text-color, #5e5e5e);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.timeline .y-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: end;
+  margin-block: -0.6em;
+}
+.timeline .plot {
+  position: relative;
+  height: 260px;
+  border-block-end: 1px solid var(--divider-color, #0000001f);
+  cursor: crosshair;
+  /* a sideways drag on a phone reads the graph, an upward one scrolls */
+  touch-action: pan-y;
+}
+:host([narrow]) .timeline .plot { height: 200px; }
+.timeline .plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+/* SVG x runs left to right whatever the text direction; the bands, cursor
+   and labels are placed with logical properties, so mirror the lines in a
+   right-to-left layout to keep time running the same way for all of them.
+   The panel sets [rtl] from the computed direction (HA sets it through CSS,
+   not only the dir attribute, so :dir() can disagree with the layout). */
+.timeline[rtl] .plot svg { transform: scaleX(-1); }
+.gridline, .threshold-line { position: absolute; inset-inline: 0; pointer-events: none; }
+.gridline { border-block-start: 1px solid var(--divider-color, #0000001f); }
+.threshold-line { border-block-start: 1px dashed var(--primary-text-color, #141414); opacity: .55; }
+
+/* Each on/off series has its own strip (top and height set inline), so
+   bands never overlap and can be stronger than a full-height wash */
+.band {
+  position: absolute; pointer-events: none;
+  background: color-mix(in srgb, var(--c) 42%, transparent);
+}
+.strip {
+  position: absolute; inset-inline: 0; pointer-events: none;
+  border-block-start: 1px solid color-mix(in srgb, var(--divider-color, #0000001f) 60%, transparent);
+  display: flex; align-items: center;
+  overflow: hidden;
+}
+.strip:first-child { border-block-start: none; }
+/* Names above the bands, ringed in the card colour so they read over them */
+.strip { z-index: 1; }
+.strip-name {
+  padding-inline-start: var(--ha-space-1, 4px);
+  font-size: 10px; line-height: 1;
+  color: var(--secondary-text-color, #5e5e5e);
+  white-space: nowrap;
+  text-shadow:
+    0 0 2px var(--card-background-color, #fff),
+    0 0 2px var(--card-background-color, #fff),
+    0 0 3px var(--card-background-color, #fff);
+}
+/* Too thin for a name: rely on the key and the tooltip */
+:host([narrow]) .strip-name { display: none; }
+.band.repeat {
+  background: repeating-linear-gradient(45deg,
+    color-mix(in srgb, var(--c) 40%, transparent) 0 2px, transparent 2px 6px);
+}
+/* Numeric lines: solid and thin, so the probability (2.5px) leads.
+   Shades of one family are told apart by their names in the key and tooltip. */
+.series-line { fill: none; stroke: var(--c); stroke-width: 1px; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+/* The probability is the theme's accent colour, the boldest line */
+.probability-line { fill: none; stroke: var(--primary-color, #009ac7); stroke-width: 2.5px; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+/* A ring in the card colour keeps the probability legible over the bands */
+.probability-halo { fill: none; stroke: var(--card-background-color, #fff); stroke-width: 5px; vector-effect: non-scaling-stroke; stroke-linejoin: round; opacity: .8; }
+
+/* Picking one series out from the key */
+.timeline.focusing [data-series]:not(.focus) { opacity: .12; }
+.timeline.focusing .band.focus { background: color-mix(in srgb, var(--c) 70%, transparent); }
+.timeline.focusing .series-line.focus { stroke-width: 2px; }
+
+.cursor {
+  position: absolute; inset-block: 0; width: 0; display: none; pointer-events: none;
+  border-inline-start: 1px solid var(--primary-text-color, #141414); opacity: .6;
+}
+.tooltip {
+  position: absolute; inset-block-start: var(--ha-space-2, 8px); display: none; pointer-events: none;
+  z-index: 2; min-width: 160px; max-width: 260px;
+  padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
+  background: var(--card-background-color, #fff);
+  color: var(--primary-text-color, #141414);
+  border: 1px solid var(--divider-color, #0000001f);
+  border-radius: var(--ha-border-radius-md, 8px);
+  box-shadow: 0 2px 8px rgb(0 0 0 / .15);
+}
+.timeline.hovering .cursor, .timeline.hovering .tooltip { display: block; }
+.tip-time { font-weight: var(--ha-font-weight-medium, 500); margin-block-end: var(--ha-space-1, 4px); }
+.tip-row { display: flex; align-items: center; gap: var(--ha-space-2, 8px); line-height: 1.6; }
+.tip-row.idle { color: var(--secondary-text-color, #5e5e5e); }
+.tip-row.strong { font-weight: var(--ha-font-weight-medium, 500); }
+.tip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tip-value { white-space: nowrap; }
+
+.time-axis { position: relative; height: 20px; }
+.time-axis span { position: absolute; inset-block-start: 4px; transform: translateX(-50%); white-space: nowrap; }
+/* Centred on its tick: placed from the right in RTL, so shifted the other way */
+.timeline[rtl] .time-axis span { transform: translateX(50%); }
+
+/* Key: swatches beside text in the text colour, never coloured text */
+.series-legend {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
+  margin-block-start: var(--ha-space-3, 12px);
+  font-size: var(--ha-font-size-s, 12px);
+  color: var(--secondary-text-color, #5e5e5e);
+}
+.series-legend .fixed { display: inline-flex; align-items: center; gap: 6px; padding-inline-end: var(--ha-space-2, 8px); }
+.series-toggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  font: inherit; color: var(--primary-text-color, #141414);
+  background: none; cursor: pointer;
+  border: 1px solid var(--divider-color, #0000001f);
+  border-radius: var(--ha-border-radius-pill, 9999px);
+  padding: 2px var(--ha-space-2, 8px);
+}
+.series-toggle[aria-pressed="false"] { color: var(--secondary-text-color, #5e5e5e); border-style: dashed; }
+.series-toggle[aria-pressed="false"] .key { opacity: .3; }
+.series-toggle:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 1px; }
+.key { display: inline-block; flex: none; width: 12px; }
+.key.fill { height: 10px; border-radius: 2px; background: color-mix(in srgb, var(--c) 55%, transparent); box-shadow: inset 0 0 0 1px var(--c); }
+.key.fill.repeat { background: repeating-linear-gradient(45deg, var(--c) 0 2px, transparent 2px 4px); }
+.key.line { height: 0; border-block-start: 2px solid var(--c); }
+.key.line.probability { border-block-start: 3px solid var(--primary-color, #009ac7); }
+.key.threshold { height: 0; border-block-start: 1px dashed var(--primary-text-color, #141414); }
+`;
+
+export const timelineStyle = sheet(timelineCss);

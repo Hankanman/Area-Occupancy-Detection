@@ -74,16 +74,19 @@ ha-tab-group-tab > a {
 }
 `;
 
-// Content column: HA's settings pages (ha-config-section) use a 1040px column
-// with 28px/20px padding; cards sit in a grid that drops to one column when
-// a card would be narrower than 320px.
+// Content: the full width of the page, 16px from the app bar (HA's settings
+// pages use 28px, which reads as dead space under the tabs), 20px each side.
+// Cards sit in a grid that adds a column for every 320px it can fit and drops
+// to one column when a card would be narrower than that, as HA's dashboards
+// do; prose stays at a readable measure.
 export const layoutCss = `
 .content {
-  max-width: 1040px;
+  /* The whole width the screen gives: the card grid adds columns as it grows */
   margin: 0 auto;
-  padding: 28px 20px;
+  padding: var(--ha-space-4, 16px) 20px 28px;
 }
-.content.wide { max-width: none; }
+/* Prose keeps a readable measure however wide the page gets */
+.section-intro, .card-content > p.secondary, .card-content > p.caption { max-width: 80ch; }
 :host([narrow]) .content { padding: var(--ha-space-4, 16px) var(--ha-space-2, 8px); }
 
 .cards {
@@ -93,9 +96,19 @@ export const layoutCss = `
   align-items: start;
 }
 .cards > .span-all { grid-column: 1 / -1; }
+/* A full-width row whose few cards share the width between them, rather
+   than leaving the rest of the grid's columns empty on a wide screen */
+.card-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: inherit;
+  align-items: start;
+}
 :host([narrow]) .cards { gap: var(--ha-space-2, 8px); }
 
 .section + .section { margin-top: var(--ha-space-8, 32px); }
+/* The overview's home timeline, above the areas */
+.home-timeline { margin-block-end: var(--ha-space-6, 24px); }
 :host([narrow]) .section + .section { margin-top: var(--ha-space-6, 24px); }
 .section-title {
   margin: 0 0 var(--ha-space-1, 4px);
@@ -198,6 +211,13 @@ ha-label.status ha-icon { --mdc-icon-size: 16px; }
   list-style: none;
   margin: 0;
   padding: 0;
+}
+/* A long sensor list flows into columns when the card is wide enough,
+   keeping each row's figures close to its name */
+.drivers.sensor-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 480px), 1fr));
+  column-gap: var(--ha-space-8, 32px);
 }
 .driver {
   display: grid;
@@ -355,10 +375,15 @@ export const areaCss = `
   display: block;
   margin-block-end: var(--ha-space-4, 16px);
 }
+/* First on the page, the room tabs sit straight under the page's own tabs
+   as a second row, not below a gap (the tabs bring their own padding) */
+.content > .area-picker:first-child { margin-block-start: calc(-1 * var(--ha-space-4, 16px)); }
 
 /* Weekly heatmap. One row per weekday, 24 hour cells. Each cell sets
    --v (0..1) inline; the colour mixes the card background towards the
    primary colour, so themes and dark mode apply. */
+/* The heatmap's card is the size container its cells measure (cqi) */
+.card-content:has(> .heatmap) { container-type: inline-size; }
 .heatmap {
   display: grid;
   grid-template-columns: auto repeat(24, minmax(0, 1fr));
@@ -377,8 +402,10 @@ export const areaCss = `
   overflow: hidden;
 }
 .heatmap .cell {
-  aspect-ratio: 1.6;
-  min-height: 8px;
+  /* About 1.6 times as wide as tall, from the heatmap's own width (24
+     columns after the day labels); on a wide screen the cells keep filling
+     the width but stop growing taller. */
+  height: clamp(8px, calc((100cqi - 40px) / 24 / 1.6), 28px);
   border-radius: var(--ha-border-radius-sm, 4px);
   background: color-mix(
     in srgb,
