@@ -298,6 +298,26 @@ def test_a_few_seconds_wrong_is_not_right_all_day(
     assert days[slip]["false_on_minutes"] == 0.2
 
 
+def test_one_second_wrong_survives_to_the_page(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    name = coordinator.get_area_names()[0]
+    day = (dt_util.now().date() - timedelta(days=1)).isoformat()
+    coordinator.add_accuracy_tallies(
+        name,
+        {day: AccuracyTally(samples=5, true_on=300, true_off=299, false_on=1)},
+        dt_util.utcnow(),
+    )
+
+    (entry,) = [
+        d for d in area_accuracy(coordinator.areas[name])["days"] if d["date"] == day
+    ]
+
+    # 1/60 of a minute, kept to the second rather than rounded to nothing.
+    assert entry["false_on_minutes"] == 0.017
+    assert entry["right_all_day"] is False
+
+
 def test_area_health_lists_issues_and_learning(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:

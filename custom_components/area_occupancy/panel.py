@@ -245,7 +245,9 @@ def overview(
 
 
 def _minutes(seconds: float) -> float:
-    return round(seconds / 60, 1)
+    # To the second (3 places), so a few seconds don't round to nothing:
+    # the page decides how to show them.
+    return round(seconds / 60, 3)
 
 
 def area_accuracy(area: Area) -> dict[str, Any]:

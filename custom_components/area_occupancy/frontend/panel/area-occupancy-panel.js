@@ -704,6 +704,9 @@ class AreaOccupancyPanel extends HTMLElement {
     const most = Math.max(10, ...dates.map((date) => wrong(byDate.get(date))));
     const step = most <= 60 ? 10 : 30;
     const top = Math.ceil(most / step) * step;
+    // A segment's height; any error at all stays visible, at least 1px.
+    const segment = (minutes) =>
+      minutes > 0 ? `max(1px, ${((minutes / top) * 100).toFixed(2)}%)` : "0";
     const bars = dates
       .map((date) => {
         const day = byDate.get(date);
@@ -719,8 +722,8 @@ class AreaOccupancyPanel extends HTMLElement {
         const title = `${shortDate(date)} · occupied while empty ${minutesText(on)} · clear while someone was there ${minutesText(off)}`;
         return `
           <div class="bar" title="${escape(title)}">
-            <div class="false-off" style="height: ${((off / top) * 100).toFixed(2)}%"></div>
-            <div class="false-on" style="height: ${((on / top) * 100).toFixed(2)}%"></div>
+            <div class="false-off" style="height: ${segment(off)}"></div>
+            <div class="false-on" style="height: ${segment(on)}"></div>
           </div>`;
       })
       .join("");
