@@ -313,7 +313,9 @@ def _stop_child(process: subprocess.Popen[bytes]) -> None:
         process.terminate()
         try:
             process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired, KeyboardInterrupt:
+            # Reaped before returning, so the caller restores the
+            # configuration only once nothing can rewrite it.
             process.kill()
             process.wait()
 

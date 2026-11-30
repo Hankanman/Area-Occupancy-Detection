@@ -590,6 +590,11 @@ class TestBackfill:
             ([subprocess.TimeoutExpired("x", 1), 0], ["terminate"]),
             # Ctrl-C again: terminated at once.
             ([KeyboardInterrupt(), 0], ["terminate"]),
+            # Ctrl-C while waiting on terminate: killed, and reaped.
+            (
+                [subprocess.TimeoutExpired("x", 1), KeyboardInterrupt(), 0],
+                ["terminate", "kill"],
+            ),
             # Ignored terminate too: killed.
             (
                 [
