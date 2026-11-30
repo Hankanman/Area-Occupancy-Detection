@@ -201,6 +201,16 @@ Home Assistant's log for the backfill is the instance's
 `home-assistant.log`; the terminal shows progress. The recorder keeps a week
 longer than `--days`, so the first night's purge leaves it all.
 
+The backfill process imports the integration from the checkout it runs in
+(`python -m harness.backfill` puts that directory first on the import
+path), not through the instance's `custom_components` link. The two are the
+same code in normal use. To backfill another branch's code, run it from a
+directory where `custom_components` is that branch's and `harness` is this
+one's, for example two symlinks in a scratch directory.
+
+On the five-room house, one simulated day takes about 80 seconds, so about
+10 minutes a week and 40 minutes a month.
+
 ## Live simulation
 
 `simulate` carries the same generator forward from now. It does one thing:
