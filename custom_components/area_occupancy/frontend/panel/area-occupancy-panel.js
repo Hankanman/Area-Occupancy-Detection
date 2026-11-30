@@ -22,10 +22,25 @@
  */
 
 import { panelStyles } from "./styles.js";
+import {
+  DEFAULT_RANGE,
+  RANGES,
+  addDays,
+  buildModel,
+  historyRequest,
+  stepWindow,
+  timelineHtml,
+  timelineStyle,
+  tooltipHtml,
+} from "./timeline.js";
 
 const OVERVIEW = "area_occupancy/overview";
 const AREA = "area_occupancy/area";
+const HOME = "area_occupancy/home";
 const AREA_REFRESH_MS = 15000;
+const TIMELINE_REFRESH_MS = 30000;
+const RANGE_STORAGE_KEY = "area-occupancy-timeline-range";
+const SERIES_STORAGE_KEY = "area-occupancy-timeline-series";
 const INSIGHTS = { accuracy: "area_occupancy/accuracy", health: "area_occupancy/health" };
 const INSIGHT_REFRESH_MS = 60000;
 const CHART_DAYS = 30;
@@ -150,7 +165,12 @@ const shortDate = (iso) =>
 class AreaOccupancyPanel extends HTMLElement {
   constructor() {
     super();
-    this.attachShadow({ mode: "open" }).adoptedStyleSheets = panelStyles;
+    // The timeline's sheet before the fallback, which stays last.
+    this.attachShadow({ mode: "open" }).adoptedStyleSheets = [
+      ...panelStyles.slice(0, -1),
+      timelineStyle,
+      ...panelStyles.slice(-1),
+    ];
     this._hass = null;
     this._narrow = false;
     this._tab = "overview";
@@ -167,6 +187,24 @@ class AreaOccupancyPanel extends HTMLElement {
       accuracy: { data: null, error: null, at: 0, tried: 0, loading: false },
       health: { data: null, error: null, at: 0, tried: 0, loading: false },
     };
+    this._range = DEFAULT_RANGE;
+    try {
+      const saved = localStorage.getItem(RANGE_STORAGE_KEY);
+      if (RANGES.some((r) => r.key === saved)) this._range = saved;
+    } catch { /* storage blocked: the default range */ }
+    // History for the area tab's timeline: `key` is "<area>|<range>".
+    this._timeline = { key: null, history: null, error: null, tried: 0, loading: false };
+    this._home = { data: null, error: null, tried: 0, loading: false };
+    // Where the timeline's window ends (epoch ms), or null for live (now).
+    this._timelineEnd = null;
+    this._timelineModel = null;
+    this._hoverAt = null;
+    // Series turned on or off in the timeline's key, by entity id.
+    this._seriesChoices = {};
+    try {
+      const saved = JSON.parse(localStorage.getItem(SERIES_STORAGE_KEY) || "{}");
+      if (saved && typeof saved === "object") this._seriesChoices = saved;
+    } catch { /* storage blocked or unreadable: the defaults */ }
     this._renderFrame();
   }
 
@@ -183,9 +221,12 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   set narrow(value) {
+    const changed = this._narrow !== Boolean(value);
     this._narrow = Boolean(value);
     this.toggleAttribute("narrow", this._narrow);
     this._appBar?.toggleAttribute("narrow", this._narrow);
+    // The timeline's time axis spaces its labels by width.
+    if (changed && this._tab === "area") this._renderContent();
   }
 
   get narrow() {
@@ -232,6 +273,10 @@ class AreaOccupancyPanel extends HTMLElement {
     const names = (data.areas || []).map((a) => a.area_name);
     if (!names.includes(this._areaName)) this._areaName = names[0] ?? null;
     this._renderContent();
+    if (this._tab === "overview") {
+      this._fetchHome();
+      this._fetchTimeline();
+    }
     if (this._tab === "area") this._fetchArea();
     if (this._tab in INSIGHTS) this._fetchInsight(this._tab);
   }
@@ -276,6 +321,111 @@ class AreaOccupancyPanel extends HTMLElement {
       this._detailLoading = false;
     }
     if (this._tab === "area") this._renderContent();
+    this._fetchTimeline();
+  }
+
+  /** The home's entities and its areas' (`area_occupancy/home`), for the overview's timeline. */
+  async _fetchHome(force = false) {
+    const state = this._home;
+    if (!this._hass || state.loading) return;
+    if (!force && state.data && Date.now() - state.tried < INSIGHT_REFRESH_MS) return;
+    state.loading = true;
+    state.tried = Date.now();
+    try {
+      state.data = await this._hass.callWS({ type: HOME });
+      state.error = null;
+    } catch (err) {
+      state.error = err?.message || err?.code || String(err);
+    } finally {
+      state.loading = false;
+    }
+    if (this._tab === "overview") this._renderContent();
+    this._fetchTimeline();
+  }
+
+  /**
+   * What the current tab's timeline draws, as the timeline module's "detail":
+   * on the area tab the area's sensors; on the overview the whole home, with
+   * one band per room while it was occupied and, hidden until chosen, one
+   * line per room's probability in the same colour. Null while loading.
+   */
+  _timelineSource() {
+    if (this._tab === "area") {
+      const detail = this._detail?.area_name === this._areaName ? this._detail : null;
+      return detail && { name: detail.area_name, detail };
+    }
+    if (this._tab !== "overview" || !this._home.data) return null;
+    const home = this._home.data;
+    const rooms = (home.areas || []).filter((a) => a.occupancy_entity_id);
+    const sensors = [
+      ...rooms.map((a, i) => ({
+        entity_id: a.occupancy_entity_id,
+        name: a.area_name,
+        input_type: "occupancy",
+        active_states: ["on"],
+        active_label: "occupied",
+        idle_label: "clear",
+        colour: i,
+      })),
+      ...rooms
+        .map((a, i) => ({ a, i }))
+        .filter(({ a }) => a.probability_entity_id)
+        .map(({ a, i }) => ({
+          entity_id: a.probability_entity_id,
+          name: `${a.area_name} probability`,
+          input_type: "probability",
+          active_range: [0, 100],
+          percent: true,
+          colour: i,
+        })),
+    ];
+    return {
+      name: "@home",
+      detail: {
+        area_name: "@home",
+        probability_entity_id: home.probability_entity_id,
+        sensors,
+        keep_order: true,
+      },
+    };
+  }
+
+  /** Which history the timeline shows: its source, range and window end ("live" for now). */
+  _timelineKey(name = this._timelineSource()?.name) {
+    return `${name}|${this._range}|${this._timelineEnd ?? "live"}`;
+  }
+
+  /** The recorder history behind the current tab's timeline. */
+  async _fetchTimeline(force = false) {
+    const detail = this._timelineSource()?.detail;
+    if (!this._hass || !detail) return;
+    const state = this._timeline;
+    const key = this._timelineKey();
+    if (state.loading) return;
+    if (!force && state.key === key) {
+      // A past window doesn't change: fetched once (retried only after an error).
+      if (this._timelineEnd !== null && !state.error) return;
+      if (Date.now() - state.tried < TIMELINE_REFRESH_MS) return;
+    }
+    state.loading = true;
+    state.tried = Date.now();
+    let result;
+    try {
+      const request = historyRequest(detail, this._range, this._timelineEnd ?? Date.now());
+      result = { history: await this._hass.callWS(request), error: null };
+    } catch (err) {
+      result = { error: err?.message || err?.code || String(err) };
+    } finally {
+      state.loading = false;
+    }
+    // The area, range or window changed while this was in flight: fetch that instead.
+    if (key !== this._timelineKey()) {
+      this._fetchTimeline(true);
+      return;
+    }
+    if (result.error && state.key !== key) state.history = null;
+    Object.assign(state, { key, ...result });
+    if (this._timelineSource()) this._renderContent();
   }
 
   // --- Rendering ---
@@ -299,6 +449,29 @@ class AreaOccupancyPanel extends HTMLElement {
       this._showTab(event.detail?.name)
     );
     this._content.addEventListener("click", (event) => this._onClick(event));
+    // The timeline's date field sits outside the content, so the refreshes
+    // that redraw the content never close its picker.
+    this._dateProxy = document.createElement("input");
+    this._dateProxy.type = "date";
+    this._dateProxy.className = "date-proxy";
+    this._dateProxy.tabIndex = -1;
+    this._dateProxy.setAttribute("aria-label", "Show a day");
+    this._dateProxy.addEventListener("change", () => {
+      this._dateProxy.classList.remove("typed");
+      this._pickDate(this._dateProxy.value);
+    });
+    this._dateProxy.addEventListener("blur", () => this._dateProxy.classList.remove("typed"));
+    this.shadowRoot.append(this._dateProxy);
+    this._content.addEventListener("pointermove", (event) => this._onPointer(event));
+    this._content.addEventListener("pointerleave", (event) => this._onPointer(event));
+    // Hovering (or focusing) a key entry picks its series out of the graph.
+    const keyFocus = (event) => {
+      const key = event.target.closest?.("button[data-series-toggle][aria-pressed='true']");
+      this._focusSeries(key ? key.dataset.seriesIndex : null);
+    };
+    this._content.addEventListener("pointerover", keyFocus);
+    this._content.addEventListener("focusin", keyFocus);
+    this._content.addEventListener("focusout", () => this._focusSeries(null));
     this._content.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") this._onClick(event);
     });
@@ -315,9 +488,13 @@ class AreaOccupancyPanel extends HTMLElement {
     for (const tab of this._pageTabs.querySelectorAll("ha-tab-group-tab")) {
       tab.toggleAttribute("active", tab.getAttribute("panel") === name);
     }
+    this._hoverAt = null;
     this._renderContent();
+    if (name === "overview") this._fetchHome();
     if (name === "area") this._fetchArea(true);
     if (name in INSIGHTS) this._fetchInsight(name, true);
+    // Each tab's timeline has its own history; fetch it if it is ready to.
+    if (name === "overview" || name === "area") this._fetchTimeline();
   }
 
   _selectArea(name) {
@@ -339,6 +516,11 @@ class AreaOccupancyPanel extends HTMLElement {
     }[this._tab] ?? (() => this._renderOverview());
     content.innerHTML = this._renderNotice() ?? render();
     this._updateLiveProperties();
+    // A re-render (every refresh) keeps the reading under the pointer.
+    if (this._tab === "area" || this._tab === "overview") {
+      this._applyHover();
+      this._focusSeries(this._focusIndex ?? null);
+    }
   }
 
   /** An insight tab's loading or error state, else null. */
@@ -391,7 +573,31 @@ class AreaOccupancyPanel extends HTMLElement {
 
   _renderOverview() {
     const areas = this._data.areas;
+    const source = this._timelineSource();
+    let timeline;
+    if (source) {
+      timeline = this._timelineCard(source, {
+        title: "Home timeline",
+        threshold: null,
+        probabilityLabel: "Home",
+        description:
+          "Whether anyone is home, with every room in one graph. The line is the most likely room's chance of being occupied; each room has its own strip, shaded while it was occupied. Hover to read a moment.",
+        help: "Select a room in the key to show or hide it. Each room's probability line is off until you choose it, and reads on the same 0–100% scale.",
+      });
+    } else {
+      const error = this._home.error;
+      timeline = `
+        <ha-card class="span-all timeline-card">
+          <h1 class="card-header"><span>Home timeline</span></h1>
+          <div class="card-content">${
+            error
+              ? `<ha-alert alert-type="error" title="Could not load the home">${escape(error)}</ha-alert>`
+              : `<div class="loading"><ha-spinner size="small"></ha-spinner><span>Loading…</span></div>`
+          }</div>
+        </ha-card>`;
+    }
     return `
+      <div class="cards home-timeline">${timeline}</div>
       <section class="section">
         <h2 class="section-title">Areas</h2>
         <p class="section-intro">How likely each area is to be occupied right now, and what is driving it. Select an area's name for its details.</p>
@@ -484,11 +690,168 @@ class AreaOccupancyPanel extends HTMLElement {
     return `
       ${picker}
       <div class="cards">
-        ${this._areaCard(live, false)}
-        ${this._behaviourCard(detail, live)}
+        ${this._timelineCard({ name: detail.area_name, detail }, { threshold: live.threshold })}
+        <div class="span-all card-row">
+          ${this._areaCard(live, false)}
+          ${this._behaviourCard(detail, live)}
+        </div>
         ${this._weekCard(detail)}
         ${this._sensorsCard(detail)}
       </div>`;
+  }
+
+  /**
+   * The timeline card for a source (see _timelineSource), with options:
+   * threshold (null for none), title, description, probabilityLabel, help.
+   */
+  _timelineCard(source, options = {}) {
+    const { detail } = source;
+    const {
+      threshold = null,
+      title = "Timeline",
+      description = "The occupancy probability and every sensor that feeds it, in one graph. Each on/off sensor has its own strip, shaded while it was active as AOD reads it; hover to read a moment.",
+      probabilityLabel,
+      help,
+    } = options;
+    const state = this._timeline;
+    const current = state.key === this._timelineKey(source.name);
+    const now = Date.now();
+    const end = this._timelineEnd;
+    this._timelineModel =
+      current && state.history ? buildModel(state.history, detail, this._range, end ?? now) : null;
+    if (this._timelineModel) this._timelineModel.live = end === null;
+    // The tooltip reads these on hover, between renders.
+    this._timelineOptions = {
+      areaName: source.name.startsWith("@") ? "" : source.name,
+      probabilityLabel: probabilityLabel ?? "Probability",
+    };
+    const { picker, nav, body } = timelineHtml(this._timelineModel, {
+      threshold,
+      rangeKey: this._range,
+      hidden: this._hiddenSeries(),
+      areaName: this._timelineOptions.areaName,
+      narrow: this._narrow,
+      end,
+      now,
+      probabilityLabel: this._timelineOptions.probabilityLabel,
+      ...(help ? { help } : {}),
+    });
+    let content = body;
+    if (!this._timelineModel) {
+      content = current && state.error
+        ? `<ha-alert alert-type="error" title="Could not load the history">${escape(state.error)}</ha-alert>`
+        : `<div class="loading"><ha-spinner size="small"></ha-spinner><span>Loading history…</span></div>`;
+    } else if (!detail.probability_entity_id) {
+      content = `<p class="caption">The probability sensor isn't registered, so only the sensors are shown.</p>${body}`;
+    }
+    return `
+      <ha-card class="span-all timeline-card">
+        <h1 class="card-header"><span>${escape(title)}</span>${picker}</h1>
+        <div class="card-content">
+          <p class="secondary">${escape(description)}</p>
+          <div class="timeline-controls">${nav}</div>
+          ${content}
+        </div>
+      </ha-card>`;
+  }
+
+  /** Move the timeline's window (null: live) and fetch its history. */
+  _setTimelineEnd(end) {
+    if (end === this._timelineEnd) return;
+    this._timelineEnd = end;
+    this._hoverAt = null;
+    this._renderContent();
+    this._fetchTimeline(true);
+  }
+
+  /** A date chosen in the picker: show that whole day. */
+  _pickDate(value) {
+    const [y, m, d] = String(value || "").split("-").map(Number);
+    if (!y || !m || !d) return;
+    const end = addDays(new Date(y, m - 1, d).getTime(), 1);
+    // Today (or later) is the live window; any other day, midnight to midnight.
+    const target = end > Date.now() ? null : end;
+    const rangeChanged = this._range !== "24h";
+    if (rangeChanged) {
+      this._range = "24h";
+      try {
+        localStorage.setItem(RANGE_STORAGE_KEY, this._range);
+      } catch { /* not remembered */ }
+    }
+    if (!rangeChanged && target === this._timelineEnd) return;
+    this._timelineEnd = target;
+    this._hoverAt = null;
+    this._renderContent();
+    this._fetchTimeline(true);
+  }
+
+  /** Entity ids hidden from the timeline: numeric sensors unless shown, plus any turned off. */
+  _hiddenSeries() {
+    const hidden = new Set();
+    for (const s of this._timelineModel?.series || []) {
+      const choice = this._seriesChoices[s.sensor.entity_id];
+      if (choice === false || (choice === undefined && s.numeric)) hidden.add(s.sensor.entity_id);
+    }
+    return hidden;
+  }
+
+  _toggleSeries(entityId) {
+    const hidden = this._hiddenSeries();
+    this._seriesChoices[entityId] = hidden.has(entityId);
+    try {
+      localStorage.setItem(SERIES_STORAGE_KEY, JSON.stringify(this._seriesChoices));
+    } catch { /* not remembered */ }
+    this._renderContent();
+  }
+
+  /** Pick one series out of the graph (its key is hovered), or none. */
+  _focusSeries(index) {
+    this._focusIndex = index;
+    const chart = this._content?.querySelector(".timeline");
+    if (!chart) return;
+    chart.classList.toggle("focusing", index !== null);
+    for (const el of chart.querySelectorAll("[data-series]")) {
+      el.classList.toggle("focus", el.dataset.series === index);
+    }
+  }
+
+  /** Show the cursor and tooltip at `this._hoverAt` (epoch ms), or hide them. */
+  _applyHover() {
+    const chart = this._content?.querySelector(".timeline");
+    const model = this._timelineModel;
+    if (!chart || !model) return;
+    const t = this._hoverAt;
+    const hovering = t !== null && t >= model.start && t <= model.end;
+    chart.classList.toggle("hovering", hovering);
+    if (!hovering) return;
+    const x = ((t - model.start) / (model.end - model.start)) * 100;
+    chart.querySelector(".cursor").style.insetInlineStart = `${x}%`;
+    const tooltip = chart.querySelector(".tooltip");
+    tooltip.innerHTML = tooltipHtml(model, t, {
+      hidden: this._hiddenSeries(),
+      hass: this._hass,
+      ...this._timelineOptions,
+    });
+    // Beside the cursor, on whichever side has room.
+    tooltip.style.insetInlineStart = x < 55 ? `calc(${x}% + 12px)` : "auto";
+    tooltip.style.insetInlineEnd = x < 55 ? "auto" : `calc(${100 - x}% + 12px)`;
+  }
+
+  _onPointer(event) {
+    const layer = event.target.closest?.(".timeline .plot");
+    const model = this._timelineModel;
+    if (!layer || !model || event.type === "pointerleave") {
+      if (this._hoverAt !== null) {
+        this._hoverAt = null;
+        this._applyHover();
+      }
+      return;
+    }
+    const box = layer.getBoundingClientRect();
+    let frac = (event.clientX - box.left) / box.width;
+    if (getComputedStyle(layer).direction === "rtl") frac = 1 - frac;
+    this._hoverAt = model.start + Math.min(1, Math.max(0, frac)) * (model.end - model.start);
+    this._applyHover();
   }
 
   _behaviourCard(detail, live) {
@@ -578,7 +941,7 @@ class AreaOccupancyPanel extends HTMLElement {
         <h1 class="card-header">Sensors</h1>
         <div class="card-content">
           <p class="secondary">What each sensor reads now, and what AOD has learned about it: how often it is on when the area is occupied and when it is empty, or its typical value in each.</p>
-          ${rows ? `<ul class="drivers">${rows}</ul>` : `<p class="caption">No sensors.</p>`}
+          ${rows ? `<ul class="drivers sensor-columns">${rows}</ul>` : `<p class="caption">No sensors.</p>`}
         </div>
       </ha-card>`;
   }
@@ -862,6 +1225,50 @@ class AreaOccupancyPanel extends HTMLElement {
       event.preventDefault();
       history.pushState(null, "", link.getAttribute("href"));
       window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+      return;
+    }
+    const rangeButton = event.target.closest("button[data-range]");
+    if (rangeButton) {
+      // Buttons fire click for Enter and Space themselves.
+      if (event.type !== "click") return;
+      this._range = rangeButton.dataset.range;
+      try {
+        localStorage.setItem(RANGE_STORAGE_KEY, this._range);
+      } catch { /* not remembered */ }
+      this._renderContent();
+      this._fetchTimeline(true);
+      return;
+    }
+    const navButton = event.target.closest("button[data-nav]");
+    if (navButton) {
+      if (event.type !== "click" || navButton.disabled) return;
+      const step = navButton.dataset.nav;
+      this._setTimelineEnd(
+        step === "now" ? null : stepWindow(this._timelineEnd, this._range, step === "prev" ? -1 : 1)
+      );
+      return;
+    }
+    const pickDate = event.target.closest("button[data-pick-date]");
+    if (pickDate) {
+      if (event.type !== "click") return;
+      const input = this._dateProxy;
+      const box = pickDate.getBoundingClientRect();
+      input.style.left = `${box.left}px`;
+      input.style.top = `${box.bottom}px`;
+      input.max = pickDate.dataset.max;
+      input.value = pickDate.dataset.value;
+      try {
+        input.showPicker();
+      } catch {
+        // No showPicker (older browsers): show the field so it can be typed into.
+        input.classList.add("typed");
+        input.focus();
+      }
+      return;
+    }
+    const seriesToggle = event.target.closest("button[data-series-toggle]");
+    if (seriesToggle) {
+      if (event.type === "click") this._toggleSeries(seriesToggle.dataset.seriesToggle);
       return;
     }
     const areaLink = event.target.closest("[data-area]");
