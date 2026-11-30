@@ -85,6 +85,18 @@ def _add_target_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_simulate_argument(parser: argparse.ArgumentParser) -> None:
+    """Add ``--no-simulate`` to a command that starts an instance."""
+    parser.add_argument(
+        "--no-simulate",
+        action="store_true",
+        help=(
+            "don't run the live simulation alongside it (by default the mock "
+            "sensors follow the profile's routine for as long as it runs)"
+        ),
+    )
+
+
 def _positive_float(text: str) -> float:
     """An argparse type: a finite number above zero.
 
@@ -214,7 +226,7 @@ def cmd_new(args: argparse.Namespace) -> int:
     if args.no_start:
         print(f"\nstart it with: scripts/harness start --dir {instance.path}")
         return 0
-    return _start(instance, follow=not args.detach)
+    return _start(instance, follow=not args.detach, simulating=not args.no_simulate)
 
 
 def cmd_start(args: argparse.Namespace) -> int:
@@ -227,15 +239,17 @@ def cmd_start(args: argparse.Namespace) -> int:
         Process exit code.
     """
     instance = Instance.load(_instance_path(args))
-    return _start(instance, follow=not args.detach)
+    return _start(instance, follow=not args.detach, simulating=not args.no_simulate)
 
 
-def _start(instance: Instance, *, follow: bool) -> int:
+def _start(instance: Instance, *, follow: bool, simulating: bool = True) -> int:
     """Start an instance and report how to reach it.
 
     Args:
         instance: The instance to start.
         follow: Stay in the foreground and stop the instance on Ctrl-C.
+        simulating: Run the live simulation alongside it, moving the mock
+            sensors through the profile's routine until it stops.
 
     Returns:
         Process exit code.
@@ -249,6 +263,12 @@ def _start(instance: Instance, *, follow: bool) -> int:
     print(f"  token         {instance.meta['token']}")
     print(f"  config entry  {entry.get('state')}")
     print(f"  log           {instance.path / 'home-assistant.log'}")
+    if simulating:
+        pid = instance.start_simulator()
+        print(
+            f"  simulating    pid {pid}, log {instance.simulator_log_path}; "
+            f"{simulate.PAUSE_SWITCH} on pauses it"
+        )
 
     if not follow:
         print(f"\nstop it with:  scripts/harness stop --dir {instance.path}")
@@ -317,17 +337,19 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     """
     instance = Instance.load(_instance_path(args))
     was_running = instance.is_running()
+    was_simulating = instance.simulator_running()
     if was_running:
         print(f"stopping {instance.path} for the snapshot ...")
         instance.stop()
     label = args.label or instance.path.name
     # A running instance is started again whatever happens to the copy (a
-    # full disk, say); the copy's own error still carries on.
+    # full disk, say), simulating if it was; the copy's own error still
+    # carries on.
     try:
         snapshot = snapshots.create(instance, label)
     finally:
         if was_running:
-            _start(instance, follow=False)
+            _start(instance, follow=False, simulating=was_simulating)
     size = snapshot.path.stat().st_size / 1e6
     until = snapshot.lived_until
     print(f"{_colour('saved', GREEN)} {snapshot.path} ({size:.0f} MB)")
@@ -399,7 +421,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
     if args.no_start:
         print(f"\nstart it with: scripts/harness start --dir {path}")
         return 0
-    return _start(instance, follow=not args.detach)
+    return _start(instance, follow=not args.detach, simulating=not args.no_simulate)
 
 
 def cmd_simulate(args: argparse.Namespace) -> int:
@@ -415,7 +437,22 @@ def cmd_simulate(args: argparse.Namespace) -> int:
     if not instance.is_running():
         print(f"{instance.path} is not running; start it first", file=sys.stderr)
         return 1
-    simulate.run(instance, hours=args.hours, speed=args.speed, seed=args.seed)
+    # --endless is the companion itself; a second replay beside it would
+    # fight it for the same helpers.
+    if not args.endless and instance.simulator_running():
+        print(
+            f"{instance.path} already simulates (pid {instance.meta['simulator_pid']}); "
+            "restart it with --no-simulate to drive it from here, or turn "
+            f"{simulate.PAUSE_SWITCH} on to pause it",
+            file=sys.stderr,
+        )
+        return 1
+    simulate.run(
+        instance,
+        hours=None if args.endless else args.hours,
+        speed=args.speed,
+        seed=args.seed,
+    )
     return 0
 
 
@@ -668,6 +705,7 @@ def build_parser() -> argparse.ArgumentParser:
             "instead of living it through Home Assistant (the default, minutes)"
         ),
     )
+    _add_simulate_argument(new)
     new.set_defaults(func=cmd_new)
 
     start = subparsers.add_parser("start", help="start an existing instance")
@@ -675,6 +713,7 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument(
         "--detach", action="store_true", help="leave it running in the background"
     )
+    _add_simulate_argument(start)
     start.set_defaults(func=cmd_start)
 
     stop = subparsers.add_parser("stop", help="stop a running instance")
@@ -693,6 +732,11 @@ def build_parser() -> argparse.ArgumentParser:
     _add_target_arguments(sim)
     sim.add_argument(
         "--hours", type=float, default=24.0, help="simulated hours (default 24)"
+    )
+    sim.add_argument(
+        "--endless",
+        action="store_true",
+        help="run until stopped (what start launches alongside an instance)",
     )
     sim.add_argument(
         "--speed",
@@ -743,6 +787,7 @@ def build_parser() -> argparse.ArgumentParser:
     restore.add_argument(
         "--detach", action="store_true", help="leave it running in the background"
     )
+    _add_simulate_argument(restore)
     restore.set_defaults(func=cmd_restore)
 
     info = subparsers.add_parser("info", help="describe an instance")
