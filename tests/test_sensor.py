@@ -1754,3 +1754,28 @@ class TestAccuracySensor:
         sensor = AccuracySensor(area_handle=coordinator.get_area_handle(area_name))
         assert sensor.entity_category == EntityCategory.DIAGNOSTIC
         assert sensor.entity_registry_enabled_default is False
+
+
+class TestChurningAttributesNotRecorded:
+    """Attributes that move on every refresh stay out of the recorder.
+
+    Each new value is a new state_attributes row; a week of the harness
+    house gave one probability sensor ~69,000 of them, from the decay
+    factors alone. The attributes stay on the entity for the UI.
+    """
+
+    def test_probability_decay_factors(self) -> None:
+        from custom_components.area_occupancy.sensor import ProbabilitySensor
+
+        assert "decaying_entities" in ProbabilitySensor._unrecorded_attributes
+        # What changes only with evidence or the hourly prior is kept.
+        assert "active_entities" not in ProbabilitySensor._unrecorded_attributes
+        assert "prior_value" not in ProbabilitySensor._unrecorded_attributes
+
+    def test_detected_activity_confidence(self) -> None:
+        from custom_components.area_occupancy.sensor import DetectedActivitySensor
+
+        assert "confidence" in DetectedActivitySensor._unrecorded_attributes
+        assert (
+            "matching_indicators" not in DetectedActivitySensor._unrecorded_attributes
+        )
