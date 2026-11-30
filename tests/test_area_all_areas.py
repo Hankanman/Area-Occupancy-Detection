@@ -18,6 +18,11 @@ def _mock_area(**overrides: object) -> MagicMock:
     """Create a mock area with exclude_from_all_areas defaulting to False."""
     area = MagicMock()
     area.config.exclude_from_all_areas = False
+    # At a refresh, the stored figures are what probability()/occupied()
+    # give, so the mocks answer the tick reads from whatever a test sets.
+    # Looked up at call time: tests replace probability/occupied later.
+    area.tick_probability.side_effect = lambda: area.probability()  # noqa: PLW0108
+    area.tick_occupied.side_effect = lambda: area.occupied()  # noqa: PLW0108
     for key, value in overrides.items():
         setattr(area, key, value)
     return area

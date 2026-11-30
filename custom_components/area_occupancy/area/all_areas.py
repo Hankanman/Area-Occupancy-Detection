@@ -157,12 +157,18 @@ class AllAreas:
         )
 
     def probability(self) -> float:
-        """Probability anyone is in an included area: the highest one (#557)."""
-        return _max(self._included_areas(), lambda a: a.probability(), MIN_PROBABILITY)
+        """Probability anyone is in an included area: the highest one (#557).
+
+        From each area's latest refresh (``Area.tick_probability``): this
+        is only read to show a refresh's result.
+        """
+        return _max(
+            self._included_areas(), lambda a: a.tick_probability(), MIN_PROBABILITY
+        )
 
     def occupied(self) -> bool:
-        """Check if ANY included area is occupied."""
-        return any(area.occupied() for area in self._included_areas())
+        """Check if ANY included area is occupied (as of its latest refresh)."""
+        return any(area.tick_occupied() for area in self._included_areas())
 
     def area_prior(self) -> float:
         """Prior that anyone is in an included area (#557)."""
@@ -251,12 +257,17 @@ class FloorAreas:
         )
 
     def probability(self) -> float:
-        """Probability anyone is on this floor: its highest room (#557)."""
-        return _max(self._floor_areas(), lambda a: a.probability(), MIN_PROBABILITY)
+        """Probability anyone is on this floor: its highest room (#557).
+
+        From each area's latest refresh, like ``AllAreas.probability``.
+        """
+        return _max(
+            self._floor_areas(), lambda a: a.tick_probability(), MIN_PROBABILITY
+        )
 
     def occupied(self) -> bool:
-        """Check if ANY area on this floor is occupied."""
-        return any(area.occupied() for area in self._floor_areas())
+        """Check if ANY area on this floor is occupied (as of its latest refresh)."""
+        return any(area.tick_occupied() for area in self._floor_areas())
 
     def area_prior(self) -> float:
         """Prior that anyone is on this floor (#557)."""

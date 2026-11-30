@@ -128,9 +128,10 @@ def area_overview(hass: HomeAssistant, area: Area) -> dict[str, Any]:
         "area_name": area.area_name,
         "area_id": area.config.area_id,
         "purpose": str(area.config.purpose),
-        "probability": round(area.probability(), 4),
+        # As of the latest refresh, which is when the overview is sent.
+        "probability": round(area.tick_probability(), 4),
         "threshold": round(area.threshold(), 4),
-        "occupied": area.occupied(),
+        "occupied": area.tick_occupied(),
         "prior": round(area.area_prior(), 4),
         "decay": round(area.decay(), 4),
         "held": bool(hold is not None and hold.held),

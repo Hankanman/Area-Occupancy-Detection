@@ -203,7 +203,7 @@ class ProbabilitySensor(AreaOccupancySensorBase):
         area = self._get_area()
         if area is None:
             return None
-        return format_float(area.probability() * 100, precision)
+        return format_float(area.tick_probability() * 100, precision)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
