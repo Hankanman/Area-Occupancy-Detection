@@ -10,7 +10,7 @@ the declared correlations. Change a profile and all three follow.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from custom_components.area_occupancy.const import (
     CONF_APPLIANCES,
@@ -261,6 +261,28 @@ def _routine(
     )
 
 
+#: Never active: seeded idle all along, so it reads as never triggered.
+FAULT_SILENT = "silent"
+#: Unavailable: its template entity starts offline (a repair after an hour);
+#: turn on its ``<knob>_online`` helper to bring it back.
+FAULT_OFFLINE = "offline"
+
+
+@dataclass(frozen=True, slots=True)
+class Fault:
+    """A sensor that misbehaves on purpose.
+
+    Attributes:
+        channel: Channel name.
+        index: 1-based index within the channel.
+        kind: ``FAULT_SILENT`` or ``FAULT_OFFLINE``.
+    """
+
+    channel: str
+    index: int
+    kind: str
+
+
 @dataclass(frozen=True, slots=True)
 class AreaSpec:
     """One area in a profile.
@@ -274,6 +296,7 @@ class AreaSpec:
         adjacent: Slugs of adjacent areas, applied symmetrically.
         threshold: Occupancy threshold as a percentage.
         wasp_enabled: Whether to turn on wasp-in-box for this area.
+        faults: Sensors that misbehave on purpose, to raise health issues.
     """
 
     slug: str
@@ -284,6 +307,22 @@ class AreaSpec:
     adjacent: tuple[str, ...] = ()
     threshold: float = 50.0
     wasp_enabled: bool = False
+    faults: tuple[Fault, ...] = ()
+
+    def fault(self, channel: str, index: int) -> str | None:
+        """The fault a sensor has, if any.
+
+        Args:
+            channel: Channel name.
+            index: 1-based index within the channel.
+
+        Returns:
+            ``FAULT_SILENT``, ``FAULT_OFFLINE`` or ``None``.
+        """
+        for fault in self.faults:
+            if fault.channel == channel and fault.index == index:
+                return fault.kind
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -434,6 +473,23 @@ PROFILES: dict[str, Profile] = {
         name="house",
         description="Five adjacent areas covering every purpose -- the default.",
         areas=(_LIVING_ROOM, _KITCHEN, _BATHROOM, _BEDROOM, _HALLWAY),
+    ),
+    # The house with a real home's rough edges, for the Occupancy page:
+    # health issues to list. Kept apart from "house" so verify and the
+    # upgrade tests keep their clean baseline.
+    "showcase": Profile(
+        name="showcase",
+        description=(
+            "The house plus two faulty sensors (one silent, one offline) -- "
+            "for the Occupancy page. Pair with --days 30 and simulate."
+        ),
+        areas=(
+            _LIVING_ROOM,
+            _KITCHEN,
+            _BATHROOM,
+            replace(_BEDROOM, faults=(Fault("window", 1, FAULT_OFFLINE),)),
+            replace(_HALLWAY, faults=(Fault("door", 2, FAULT_SILENT),)),
+        ),
     ),
 }
 

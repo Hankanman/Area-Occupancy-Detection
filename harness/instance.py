@@ -110,6 +110,7 @@ class Instance:
         frontend: bool = True,
         with_priors: bool = True,
         force: bool = False,
+        backfill: bool = False,
     ) -> Instance:
         """Build a new instance directory, seeded and ready to start.
 
@@ -123,8 +124,13 @@ class Instance:
             time_zone: IANA time zone for the instance.
             port: Port to listen on, or 0 to pick a free one.
             frontend: Whether to load the frontend.
-            with_priors: Whether to seed the priors the history implies.
+            with_priors: Whether to seed the priors the history implies
+                (database seeding only).
             force: Replace an existing harness instance at this path.
+            backfill: Live the days through Home Assistant on a fast clock
+                (``harness.backfill``) instead of writing the integration's
+                database directly. Slower, but everything the integration
+                computes comes from its own code.
 
         Returns:
             The created instance.
@@ -149,7 +155,11 @@ class Instance:
         (path / MARKER).write_text(json.dumps({"building": True}), encoding="utf-8")
         (path / "configuration.yaml").write_text(
             mock_config.render(
-                profile, time_zone=time_zone, frontend=frontend, port=port
+                profile,
+                time_zone=time_zone,
+                frontend=frontend,
+                port=port,
+                history_days=days,
             ),
             encoding="utf-8",
         )
@@ -166,7 +176,7 @@ class Instance:
         )
 
         counts: dict[str, int] = {}
-        if days > 0:
+        if days > 0 and not backfill:
             histories = history.generate(
                 profile, days=days, time_zone=time_zone, seed=seed
             )
@@ -184,6 +194,7 @@ class Instance:
             "entry_version": entry_version,
             "days": days,
             "seed": seed,
+            "seeding": "backfill" if backfill and days > 0 else "database",
             "time_zone": time_zone,
             "port": port,
             "frontend": frontend,
@@ -194,6 +205,11 @@ class Instance:
         }
         instance = cls(path=path, meta=meta)
         instance.save()
+        if backfill and days > 0:
+            # Needs the finished instance on disk: it boots from it.
+            from . import backfill as backfill_module  # noqa: PLC0415
+
+            backfill_module.run(path, days=days, seed=str(seed))
         return instance
 
     @classmethod

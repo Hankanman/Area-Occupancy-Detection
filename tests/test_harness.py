@@ -11,6 +11,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 import json
+from pathlib import Path
+import subprocess
+from unittest.mock import Mock
 
 import pytest
 import sqlalchemy as sa
@@ -27,9 +30,20 @@ from custom_components.area_occupancy.const import (
     DOMAIN,
     SUBENTRY_TYPE_AREA,
 )
-from harness import history, mock_config, storage, upgrade
+from custom_components.area_occupancy.db.schema import Entities
+from harness import (
+    __main__ as harness_cli,
+    backfill,
+    history,
+    instance as instance_module,
+    mock_config,
+    simulate,
+    storage,
+    upgrade,
+)
 from harness.profiles import (
     CHANNELS,
+    FAULT_SILENT,
     PROFILES,
     AreaSpec,
     OccupancySpec,
@@ -423,6 +437,296 @@ def _capture(**overrides: object) -> dict:
         "log_problems": [],
     }
     return base | overrides
+
+
+class TestFaults:
+    """The showcase profile's misbehaving sensors (for the Occupancy page)."""
+
+    def test_offline_sensor_has_an_availability_switch(self) -> None:
+        showcase = get_profile("showcase")
+        rendered = yaml.safe_load(
+            mock_config.render(showcase, time_zone="UTC", frontend=False, port=8123)
+        )
+        bedroom = showcase.area("bedroom")
+        online = mock_config.online_knob(bedroom, "window", 1)
+        assert rendered["input_boolean"][online]["initial"] == "off"
+        window = next(
+            entity
+            for block in rendered["template"]
+            for entity in block.get("binary_sensor", [])
+            if entity["unique_id"] == "bedroom_window_1"
+        )
+        assert online in window["availability"]
+
+    def test_silent_sensor_is_idle_and_last_changed_at_the_start(
+        self, tmp_path
+    ) -> None:
+        showcase = get_profile("showcase")
+        generated = history.generate(
+            showcase, days=2, time_zone="UTC", seed=3, end=FIXED_END
+        )
+        door = next(
+            s
+            for s in generated["hallway"].sensors
+            if s.entity_id == "binary_sensor.hallway_door_2"
+        )
+        assert [run.active for run in door.runs] == [False]
+        assert door.fault == FAULT_SILENT
+
+        history.write(tmp_path, showcase, generated, entry_id="e")
+        # The file the harness wrote, not the integration's live database,
+        # so no session fixture applies; read it through the ORM model.
+        engine = sa.create_engine(f"sqlite:///{tmp_path / '.storage' / DB_NAME}")
+        try:
+            with engine.connect() as connection:
+                stamp = connection.execute(
+                    sa.select(Entities.last_updated).where(
+                        Entities.entity_id == "binary_sensor.hallway_door_2"
+                    )
+                ).scalar_one()
+        finally:
+            engine.dispose()
+        assert str(stamp).startswith(
+            (FIXED_END - timedelta(days=2)).strftime("%Y-%m-%d %H:%M")
+        )
+
+    def test_faults_leave_the_other_sensors_unchanged(self) -> None:
+        house = history.generate(
+            get_profile("house"), days=1, time_zone="UTC", seed=3, end=FIXED_END
+        )
+        showcase = history.generate(
+            get_profile("showcase"), days=1, time_zone="UTC", seed=3, end=FIXED_END
+        )
+        for slug, area in house.items():
+            for before, after in zip(area.sensors, showcase[slug].sensors, strict=True):
+                if after.fault is None:
+                    assert before.runs == after.runs
+                    assert before.samples == after.samples
+
+
+class TestBackfill:
+    def test_recorder_keeps_a_week_past_the_backfill(self, profile: Profile) -> None:
+        config = mock_config.build(
+            profile, time_zone="UTC", frontend=False, port=1, history_days=60
+        )
+        assert config["recorder"]["purge_keep_days"] == 67
+        short = mock_config.build(profile, time_zone="UTC", frontend=False, port=1)
+        assert short["recorder"]["purge_keep_days"] == 30
+
+    def test_next_stop_skips_fast_housekeeping_intervals(self) -> None:
+        # Stand-ins named like Home Assistant's interval tracker and the
+        # asyncio pieces next_stop reads.
+        class _TrackTimeInterval:
+            def __init__(self, seconds: float) -> None:
+                self.seconds = seconds
+
+            def listener(self) -> None:
+                """The bound method a timer handle calls."""
+
+        class Handle:
+            def __init__(self, when: float, callback: object) -> None:
+                self._when = when
+                self._callback = callback
+
+            def when(self) -> float:
+                return self._when
+
+            def cancelled(self) -> bool:
+                return False
+
+        class Loop:
+            def __init__(self, handles: list[Handle]) -> None:
+                self._scheduled = handles
+
+            def time(self) -> float:
+                return 100.0
+
+        commit = Handle(101.0, _TrackTimeInterval(1).listener)
+        loop = Loop(
+            [
+                commit,
+                Handle(110.0, lambda: None),
+                Handle(105.0, _TrackTimeInterval(3600).listener),
+            ]
+        )
+        # The 1 s commit is passed over; the next stop is the hourly interval.
+        assert backfill.next_stop(loop) == pytest.approx(5.0)  # type: ignore[arg-type]
+        assert backfill.next_stop(Loop([commit])) is None  # type: ignore[arg-type]
+
+    def test_a_failed_backfill_keeps_its_traceback(self, tmp_path) -> None:
+        # Not an instance: the process fails before Home Assistant's own
+        # logging starts, which is the traceback that used to be lost.
+        with pytest.raises(RuntimeError) as raised:
+            backfill.run(tmp_path, days=1, seed="x")
+        assert "InstanceError" in str(raised.value)
+        assert "InstanceError" in (tmp_path / "backfill.log").read_text()
+
+    def test_a_killed_backfill_leaves_the_configuration_as_it_was(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = tmp_path / "configuration.yaml"
+        config.write_text("recorder:\n  commit_interval: 1\n")
+
+        class Killed:
+            """A child that swapped in the backfill's config, then died."""
+
+            def __init__(self, *_args: object, **_kwargs: object) -> None:
+                config.write_text("recorder:\n  commit_interval: 30\n")
+
+            def wait(self, timeout: float | None = None) -> int:
+                return -9
+
+        monkeypatch.setattr(backfill.subprocess, "Popen", Killed)
+        with pytest.raises(RuntimeError, match="exit -9"):
+            backfill.run(tmp_path, days=1, seed="x")
+        assert config.read_text() == "recorder:\n  commit_interval: 1\n"
+
+    @pytest.mark.parametrize(
+        ("waits", "calls"),
+        [
+            # Shut down within the grace period: left alone.
+            ([0], []),
+            # Overran it: terminated.
+            ([subprocess.TimeoutExpired("x", 1), 0], ["terminate"]),
+            # Ctrl-C again: terminated at once.
+            ([KeyboardInterrupt(), 0], ["terminate"]),
+            # Ctrl-C while waiting on terminate: killed, and reaped.
+            (
+                [subprocess.TimeoutExpired("x", 1), KeyboardInterrupt(), 0],
+                ["terminate", "kill"],
+            ),
+            # Ignored terminate too: killed.
+            (
+                [
+                    subprocess.TimeoutExpired("x", 1),
+                    subprocess.TimeoutExpired("x", 1),
+                    0,
+                ],
+                ["terminate", "kill"],
+            ),
+        ],
+    )
+    def test_an_interrupted_backfill_gets_time_to_stop(
+        self, waits: list[object], calls: list[str]
+    ) -> None:
+        made: list[str] = []
+        outcomes = iter(waits)
+
+        class Child:
+            def wait(self, timeout: float | None = None) -> int:
+                outcome = next(outcomes)
+                if isinstance(outcome, BaseException):
+                    raise outcome
+                return int(outcome)  # type: ignore[call-overload]
+
+            def terminate(self) -> None:
+                made.append("terminate")
+
+            def kill(self) -> None:
+                made.append("kill")
+
+        backfill._stop_child(Child())  # type: ignore[arg-type]  # noqa: SLF001
+        assert made == calls
+
+    def test_new_backfills_after_the_instance_is_written(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: list[tuple[Path, float, str]] = []
+
+        def fake_run(path: Path, *, days: float, seed: str) -> None:
+            # The instance must be complete on disk when the backfill boots it.
+            assert json.loads((path / instance_module.MARKER).read_text())[
+                "seeding"
+            ] == ("backfill")
+            calls.append((path, days, seed))
+
+        monkeypatch.setattr(backfill, "run", fake_run)
+        path = tmp_path / "inst"
+        created = instance_module.Instance.create(
+            path,
+            profile_name="minimal",
+            entry_version=CONF_VERSION,
+            days=3,
+            seed=9,
+            time_zone="UTC",
+            port=1234,
+            frontend=False,
+            backfill=True,
+        )
+        assert calls == [(path, 3, "9")]
+        assert created.meta["rows"] == {}
+        # Nothing written to the integration's database: it fills it itself.
+        assert not (path / ".storage" / DB_NAME).exists()
+
+
+class TestSimulateSpeed:
+    @pytest.mark.parametrize("text", ["0", "-2", "inf", "nan", "fast"])
+    def test_rejects_what_cannot_pace_a_replay(self, text: str) -> None:
+        with pytest.raises(SystemExit):
+            harness_cli.build_parser().parse_args(
+                ["simulate", "--name", "x", "--speed", text]
+            )
+
+    def test_accepts_positive_speeds(self) -> None:
+        args = harness_cli.build_parser().parse_args(
+            ["simulate", "--name", "x", "--speed", "0.5"]
+        )
+        assert args.speed == 0.5
+
+
+class FakeClient:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    def set_state(self, entity_id: str, state: str) -> None:
+        self.calls.append((entity_id, state))
+
+
+class TestSimulate:
+    def test_plan_drives_every_healthy_sensor_in_order(self) -> None:
+        showcase = get_profile("showcase")
+        start = FIXED_END
+        changes = simulate.plan(
+            showcase, start=start, hours=2, time_zone="UTC", seed="s"
+        )
+        assert [c.at for c in changes] == sorted(c.at for c in changes)
+        knobs = {c.knob for c in changes if c.knob}
+        bedroom = showcase.area("bedroom")
+        hallway = showcase.area("hallway")
+        # Faulty sensors are left alone; everything else gets a state at the start.
+        assert mock_config.knob_entity(bedroom, "window", 1) not in knobs
+        assert mock_config.knob_entity(hallway, "door", 2) not in knobs
+        assert mock_config.knob_entity(hallway, "door", 1) in knobs
+        first = {c.knob for c in changes if c.knob and c.at == start}
+        assert mock_config.knob_entity(hallway, "door", 1) in first
+        assert "input_number.mock_bedroom_temperature_1" in first
+
+    def test_run_replays_the_plan_against_the_helpers(self) -> None:
+        instance = Mock()
+        instance.profile = get_profile("minimal")
+        instance.meta = {"time_zone": "UTC"}
+        client = FakeClient()
+        waits: list[float] = []
+
+        applied = simulate.run(
+            instance,
+            hours=1,
+            speed=3600,
+            seed="fixed",
+            log=lambda _line: None,
+            client=client,  # type: ignore[arg-type]
+            sleep=waits.append,
+        )
+
+        assert applied == len(client.calls) > 0
+        assert {knob for knob, _ in client.calls} == {
+            "input_boolean.mock_living_room_motion_1"
+        }
+        assert {state for _, state in client.calls} <= {"on", "off"}
+        # Waits run to each change's due time; at 3600x an hour of plan is
+        # due within a second.
+        assert waits
+        assert max(waits) <= 1.0
 
 
 class TestUpgrade:

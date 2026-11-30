@@ -50,7 +50,14 @@ from custom_components.area_occupancy.db.schema import (
 from custom_components.area_occupancy.time_utils import to_db_utc
 from homeassistant.util import dt as dt_util
 
-from .profiles import CHANNELS, AreaSpec, ChannelSpec, Profile, area_entities
+from .profiles import (
+    CHANNELS,
+    FAULT_SILENT,
+    AreaSpec,
+    ChannelSpec,
+    Profile,
+    area_entities,
+)
 
 #: Resolution the Markov chains are stepped at.
 STEP = timedelta(minutes=1)
@@ -95,10 +102,12 @@ class SensorHistory:
         occupied_seconds: Seconds the area was occupied over the window.
         active_empty_seconds: Seconds active while the area was empty.
         empty_seconds: Seconds the area was empty over the window.
+        fault: The fault the profile gives it (``profiles.FAULT_*``), if any.
     """
 
     entity_id: str
     channel: str
+    fault: str | None = None
     runs: list[Run] = field(default_factory=list)
     samples: list[tuple[datetime, float]] = field(default_factory=list)
     active_occupied_seconds: float = 0.0
@@ -301,6 +310,7 @@ def _generate_sensor(
     spec: ChannelSpec,
     history: AreaHistory,
     rng: random.Random,
+    fault: str | None = None,
 ) -> SensorHistory:
     """Generate one sensor's history conditioned on the area's occupancy.
 
@@ -310,12 +320,13 @@ def _generate_sensor(
         spec: The channel's behaviour.
         history: The area history, with occupancy already generated.
         rng: Seeded random source.
+        fault: A silent sensor stays idle throughout.
 
     Returns:
         The sensor's generated history, including the correlation actually
         realised, which will differ slightly from the declared one.
     """
-    sensor = SensorHistory(entity_id=entity_id, channel=channel)
+    sensor = SensorHistory(entity_id=entity_id, channel=channel, fault=fault)
     is_occupied = _occupied_at(history.occupied)
 
     if spec.is_numeric:
@@ -338,6 +349,10 @@ def _generate_sensor(
     sensor.runs = list(
         _walk(history.start, history.end, target, spec.mean_active_minutes, rng)
     )
+    if fault == FAULT_SILENT:
+        # Walked anyway, so the random stream (and every sensor after this
+        # one) matches the unfaulted profile.
+        sensor.runs = [Run(active=False, start=history.start, end=history.end)]
 
     measure = _occupied_at(history.occupied)
     seconds = STEP.total_seconds()
@@ -362,25 +377,28 @@ def generate(
     *,
     days: int,
     time_zone: str,
-    seed: int = 1234,
+    seed: int | str = 1234,
     end: datetime | None = None,
+    start: datetime | None = None,
 ) -> dict[str, AreaHistory]:
     """Generate history for every area in a profile.
 
     Args:
         profile: The profile to generate for.
-        days: How many days of history to synthesise, ending now.
+        days: How many days of history to synthesise, ending at ``end``.
         time_zone: Instance time zone, used for routines and prior slots.
         seed: Random seed, so a given profile and seed always produce the
             same history.
         end: End of the window, defaulting to now.
+        start: Start of the window, overriding ``days`` (the simulator
+            generates forward from now).
 
     Returns:
         Mapping of area slug to its generated history.
     """
     tz = ZoneInfo(time_zone)
     window_end = end or dt_util.utcnow()
-    window_start = window_end - timedelta(days=days)
+    window_start = start or window_end - timedelta(days=days)
 
     histories: dict[str, AreaHistory] = {}
     for area in profile.areas:
@@ -408,9 +426,16 @@ def generate(
 
         for channel, entities in area_entities(area).items():
             spec = CHANNELS[channel]
-            for entity in entities:
+            for index, entity in enumerate(entities, start=1):
                 history.sensors.append(
-                    _generate_sensor(entity, channel, spec, history, rng)
+                    _generate_sensor(
+                        entity,
+                        channel,
+                        spec,
+                        history,
+                        rng,
+                        area.fault(channel, index),
+                    )
                 )
 
         histories[area.slug] = history
@@ -533,7 +558,13 @@ def write(
                         ),
                         "is_shared": False,
                         "shared_with_areas": None,
-                        "last_updated": now,
+                        # A silent sensor last changed when monitoring
+                        # began, so it reads as never triggered.
+                        "last_updated": (
+                            to_db_utc(history.start)
+                            if sensor.fault == FAULT_SILENT
+                            else now
+                        ),
                         "created_at": now,
                         "is_decaying": False,
                         "decay_start": None,
