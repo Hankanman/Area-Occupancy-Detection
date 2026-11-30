@@ -29,7 +29,9 @@ from custom_components.area_occupancy.const import (
     DOMAIN,
     SUBENTRY_TYPE_AREA,
 )
+from custom_components.area_occupancy.db.schema import Entities
 from harness import (
+    __main__ as harness_cli,
     backfill,
     history,
     instance as instance_module,
@@ -471,13 +473,18 @@ class TestFaults:
         assert door.fault == FAULT_SILENT
 
         history.write(tmp_path, showcase, generated, entry_id="e")
+        # The file the harness wrote, not the integration's live database,
+        # so no session fixture applies; read it through the ORM model.
         engine = sa.create_engine(f"sqlite:///{tmp_path / '.storage' / DB_NAME}")
-        with engine.connect() as connection:
-            stamp = connection.execute(
-                sa.text("select last_updated from entities where entity_id = :e"),
-                {"e": "binary_sensor.hallway_door_2"},
-            ).scalar_one()
-        engine.dispose()
+        try:
+            with engine.connect() as connection:
+                stamp = connection.execute(
+                    sa.select(Entities.last_updated).where(
+                        Entities.entity_id == "binary_sensor.hallway_door_2"
+                    )
+                ).scalar_one()
+        finally:
+            engine.dispose()
         assert str(stamp).startswith(
             (FIXED_END - timedelta(days=2)).strftime("%Y-%m-%d %H:%M")
         )
@@ -545,6 +552,14 @@ class TestBackfill:
         assert backfill.next_stop(loop) == pytest.approx(5.0)  # type: ignore[arg-type]
         assert backfill.next_stop(Loop([commit])) is None  # type: ignore[arg-type]
 
+    def test_a_failed_backfill_keeps_its_traceback(self, tmp_path) -> None:
+        # Not an instance: the process fails before Home Assistant's own
+        # logging starts, which is the traceback that used to be lost.
+        with pytest.raises(RuntimeError) as raised:
+            backfill.run(tmp_path, days=1, seed="x")
+        assert "InstanceError" in str(raised.value)
+        assert "InstanceError" in (tmp_path / "backfill.log").read_text()
+
     def test_new_backfills_after_the_instance_is_written(
         self, tmp_path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -574,6 +589,21 @@ class TestBackfill:
         assert created.meta["rows"] == {}
         # Nothing written to the integration's database: it fills it itself.
         assert not (path / ".storage" / DB_NAME).exists()
+
+
+class TestSimulateSpeed:
+    @pytest.mark.parametrize("text", ["0", "-2", "inf", "nan", "fast"])
+    def test_rejects_what_cannot_pace_a_replay(self, text: str) -> None:
+        with pytest.raises(SystemExit):
+            harness_cli.build_parser().parse_args(
+                ["simulate", "--name", "x", "--speed", text]
+            )
+
+    def test_accepts_positive_speeds(self) -> None:
+        args = harness_cli.build_parser().parse_args(
+            ["simulate", "--name", "x", "--speed", "0.5"]
+        )
+        assert args.speed == 0.5
 
 
 class FakeClient:

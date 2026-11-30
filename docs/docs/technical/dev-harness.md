@@ -220,7 +220,7 @@ Wasp in Box, ground truth, accuracy scoring, health, the learners, the
 Occupancy page -- is the integration's real maths reacting to those sensors:
 
 ```bash
-scripts/harness new --profile showcase --days 30 --detach
+scripts/harness new --name showcase --profile showcase --days 30 --detach
 scripts/harness simulate --name showcase              # real time, 24 h
 scripts/harness simulate --name showcase --speed 30   # 30x, for a quick look
 ```

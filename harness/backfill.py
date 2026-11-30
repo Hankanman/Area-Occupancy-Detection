@@ -204,34 +204,40 @@ async def replay(
         )
         if hass is None:
             raise RuntimeError("Home Assistant failed to set up for the backfill")
-        await hass.async_start()
-        # The instance logs the integration at debug for live work; over a
-        # month that is gigabytes and most of the time. Warnings only here,
-        # without touching the instance's own configuration.
-        await hass.services.async_call(
-            "logger",
-            "set_level",
-            {"custom_components.area_occupancy": "warning"},
-            blocking=True,
-        )
-        await _settle(hass)
+        # Shut down whatever happens from here, so a failure part-way still
+        # runs Home Assistant's stop and final writes; the error carries on.
+        try:
+            await hass.async_start()
+            # The instance logs the integration at debug for live work; over
+            # a month that is gigabytes and most of the time. Warnings only
+            # here, without touching the instance's own configuration.
+            await hass.services.async_call(
+                "logger",
+                "set_level",
+                {"custom_components.area_occupancy": "warning"},
+                blocking=True,
+            )
+            await _settle(hass)
 
-        reported = _real_seconds()
-        for index, change in enumerate(changes):
-            stops += await _advance_to(hass, frozen, change.at)
-            await _apply(hass, change.knob, change.state)
-            if _real_seconds() - reported >= _REPORT_EVERY:
-                reported = _real_seconds()
-                done = (change.at - start) / (end - start)
-                log(
-                    f"  {done:5.1%}  {dt_util.as_local(change.at):%a %d %b %H:%M}"
-                    f"  {index + 1}/{len(changes)} changes"
-                    f"  {_real_seconds() - wall:.0f}s"
-                )
-        # Catch up to the real present, which moved on while this ran.
-        while (now := freezegun.api.real_datetime.now(dt_util.UTC)) > dt_util.utcnow():
-            stops += await _advance_to(hass, frozen, now)
-        await hass.async_stop()
+            reported = _real_seconds()
+            for index, change in enumerate(changes):
+                stops += await _advance_to(hass, frozen, change.at)
+                await _apply(hass, change.knob, change.state)
+                if _real_seconds() - reported >= _REPORT_EVERY:
+                    reported = _real_seconds()
+                    done = (change.at - start) / (end - start)
+                    log(
+                        f"  {done:5.1%}  {dt_util.as_local(change.at):%a %d %b %H:%M}"
+                        f"  {index + 1}/{len(changes)} changes"
+                        f"  {_real_seconds() - wall:.0f}s"
+                    )
+            # Catch up to the real present, which moved on while this ran.
+            while (
+                now := freezegun.api.real_datetime.now(dt_util.UTC)
+            ) > dt_util.utcnow():
+                stops += await _advance_to(hass, frozen, now)
+        finally:
+            await hass.async_stop()
     log(f"backfill: done in {_real_seconds() - wall:.0f}s ({stops} clock stops)")
     return {"changes": len(changes), "stops": stops}
 
@@ -239,29 +245,36 @@ async def replay(
 def run(config_dir: Path, *, days: float, seed: str) -> None:
     """Backfill an instance in a separate process.
 
-    Home Assistant's own log goes to the instance directory as usual; only
-    the progress lines reach the terminal.
+    Progress lines reach the terminal. Everything the process writes to
+    stderr -- Home Assistant's console output and any traceback, including
+    one from before Home Assistant's own logging starts -- goes to
+    ``backfill.log`` in the instance directory, beside its
+    ``home-assistant.log``.
 
     Raises:
-        RuntimeError: If the backfill process fails.
+        RuntimeError: If the backfill process fails, quoting the end of
+            ``backfill.log``.
     """
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "harness.backfill",
-            str(config_dir),
-            str(days),
-            "--seed",
-            seed,
-        ],
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+    stderr_log = config_dir / "backfill.log"
+    with stderr_log.open("w", encoding="utf-8") as stderr:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "harness.backfill",
+                str(config_dir),
+                str(days),
+                "--seed",
+                seed,
+            ],
+            stderr=stderr,
+            check=False,
+        )
     if result.returncode != 0:
+        tail = stderr_log.read_text(encoding="utf-8").splitlines()[-15:]
         raise RuntimeError(
-            f"backfill failed (exit {result.returncode}); "
-            f"see {config_dir / 'home-assistant.log'}"
+            f"backfill failed (exit {result.returncode}); see {stderr_log} "
+            f"and {config_dir / 'home-assistant.log'}\n" + "\n".join(tail)
         )
 
 

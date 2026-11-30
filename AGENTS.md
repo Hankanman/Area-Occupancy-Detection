@@ -74,7 +74,7 @@ scripts/harness profiles                      # what can be built
 scripts/harness new                           # five areas, 14 days lived through HA (backfill), started
 scripts/harness new --seed-db                 # the same in seconds: history written straight into the DB
 scripts/harness new --entry-version 18        # seed a pre-subentry entry so startup migrates
-scripts/harness new --profile showcase --days 30 --detach  # faulty sensors + a month, for the Occupancy page
+scripts/harness new --name showcase --profile showcase --days 30 --detach  # faulty sensors + a month, for the Occupancy page
 scripts/harness simulate --name showcase      # drive its helpers live (--speed 30 for a quick look)
 scripts/harness verify                        # build, run every check, report, delete
 scripts/harness upgrade-base --from 2026.8.1  # live on a real release (its own config flow)

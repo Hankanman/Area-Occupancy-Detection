@@ -8,6 +8,7 @@ takes ``--help`` of its own.
 from __future__ import annotations
 
 import argparse
+import math
 from pathlib import Path
 import sys
 import time
@@ -74,6 +75,21 @@ def _add_target_arguments(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="explicit instance directory, overriding --name",
     )
+
+
+def _positive_float(text: str) -> float:
+    """An argparse type: a finite number above zero.
+
+    Raises:
+        argparse.ArgumentTypeError: If the text isn't one.
+    """
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"must be a finite number above 0, not {text}")
+    return value
 
 
 def _add_build_arguments(parser: argparse.ArgumentParser) -> None:
@@ -566,7 +582,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sim.add_argument(
         "--speed",
-        type=float,
+        type=_positive_float,
         default=1.0,
         help="simulated seconds per real second (default 1, real time)",
     )
