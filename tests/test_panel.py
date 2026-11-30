@@ -262,14 +262,14 @@ def test_area_accuracy_pools_the_month_and_lists_each_day(
     month = data["last_month"]
     # The 40-day-old day is outside the month: only one day pooled.
     assert month["days"] == 1
-    assert month["false_on_minutes"] == 30.0
-    assert month["false_off_minutes"] == 10.0
+    assert month["false_on_seconds"] == 1800.0
+    assert month["false_off_seconds"] == 600.0
     # 1800 of 5400 empty seconds, 600 of 4200 occupied seconds.
     assert month["false_on_rate"] == pytest.approx(1800 / 5400)
     assert month["false_off_rate"] == pytest.approx(600 / 4200)
     assert month["agreement"] == pytest.approx(7200 / 9600)
     assert [d["date"] for d in data["days"]] == [old, recent]
-    assert data["days"][1]["scored_minutes"] == 160.0
+    assert data["days"][1]["scored_seconds"] == 9600.0
     assert data["days"][1]["right_all_day"] is False
 
 
@@ -295,17 +295,18 @@ def test_a_few_seconds_wrong_is_not_right_all_day(
 
     assert days[clean]["right_all_day"] is True
     assert days[slip]["right_all_day"] is False
-    assert days[slip]["false_on_minutes"] == 0.2
+    assert days[slip]["false_on_seconds"] == 12.0
 
 
-def test_one_second_wrong_survives_to_the_page(
+def test_part_of_a_second_wrong_survives_to_the_page(
     coordinator: AreaOccupancyCoordinator,
 ) -> None:
     name = coordinator.get_area_names()[0]
     day = (dt_util.now().date() - timedelta(days=1)).isoformat()
+    # Two state-change ticks 20 ms apart can score this little.
     coordinator.add_accuracy_tallies(
         name,
-        {day: AccuracyTally(samples=5, true_on=300, true_off=299, false_on=1)},
+        {day: AccuracyTally(samples=5, true_on=300, true_off=299.98, false_on=0.02)},
         dt_util.utcnow(),
     )
 
@@ -313,8 +314,8 @@ def test_one_second_wrong_survives_to_the_page(
         d for d in area_accuracy(coordinator.areas[name])["days"] if d["date"] == day
     ]
 
-    # 1/60 of a minute, kept to the second rather than rounded to nothing.
-    assert entry["false_on_minutes"] == 0.017
+    # Exact, so the label, the chart and the day flag agree it was wrong.
+    assert entry["false_on_seconds"] == 0.02
     assert entry["right_all_day"] is False
 
 

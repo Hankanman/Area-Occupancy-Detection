@@ -244,12 +244,6 @@ def overview(
     return {"areas": [area_overview(hass, area) for area in coordinator.areas.values()]}
 
 
-def _minutes(seconds: float) -> float:
-    # To the second (3 places), so a few seconds don't round to nothing:
-    # the page decides how to show them.
-    return round(seconds / 60, 3)
-
-
 def area_accuracy(area: Area) -> dict[str, Any]:
     """An area's accuracy: the last month pooled, and each stored day.
 
@@ -274,19 +268,21 @@ def area_accuracy(area: Area) -> dict[str, Any]:
             "false_off_rate": summary["false_off_rate"],
             "calibration_error": summary["expected_calibration_error"],
             "suggested_threshold": summary["suggested_threshold"],
-            "false_on_minutes": _minutes(pooled.false_on),
-            "false_off_minutes": _minutes(pooled.false_off),
+            "false_on_seconds": pooled.false_on,
+            "false_off_seconds": pooled.false_off,
         },
+        # Each day in exact seconds, unrounded: the page's label, its chart
+        # segment and right_all_day all come from the same number, so any
+        # error at all -- even part of a second between two close ticks --
+        # shows as one.
         "days": [
             {
                 "date": day,
-                "false_on_minutes": _minutes(tally.false_on),
-                "false_off_minutes": _minutes(tally.false_off),
-                "scored_minutes": _minutes(
+                "false_on_seconds": tally.false_on,
+                "false_off_seconds": tally.false_off,
+                "scored_seconds": (
                     tally.true_on + tally.true_off + tally.false_on + tally.false_off
                 ),
-                # From the seconds, before rounding: a day with a few
-                # seconds wrong was not right all day.
                 "right_all_day": tally.false_on == 0 and tally.false_off == 0,
             }
             for day, tally in days.items()

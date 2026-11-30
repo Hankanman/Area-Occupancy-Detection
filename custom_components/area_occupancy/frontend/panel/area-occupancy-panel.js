@@ -698,8 +698,10 @@ class AreaOccupancyPanel extends HTMLElement {
     const dates = Array.from({ length: CHART_DAYS }, (_, i) =>
       daysBefore(today, CHART_DAYS - 1 - i)
     );
+    // Days arrive in exact seconds; shown in minutes.
+    const minutesOf = (seconds) => (Number(seconds) || 0) / 60;
     const wrong = (d) =>
-      (Number(d?.false_on_minutes) || 0) + (Number(d?.false_off_minutes) || 0);
+      minutesOf(d?.false_on_seconds) + minutesOf(d?.false_off_seconds);
     // The axis top, rounded up to a tidy label: 10 min steps, then half hours.
     const most = Math.max(10, ...dates.map((date) => wrong(byDate.get(date))));
     const step = most <= 60 ? 10 : 30;
@@ -710,12 +712,13 @@ class AreaOccupancyPanel extends HTMLElement {
     const bars = dates
       .map((date) => {
         const day = byDate.get(date);
-        if (!day || !Number(day.scored_minutes)) {
+        if (!day || !Number(day.scored_seconds)) {
           return `<div class="bar unscored" title="${escape(shortDate(date))} · no data"></div>`;
         }
-        const on = Number(day.false_on_minutes) || 0;
-        const off = Number(day.false_off_minutes) || 0;
-        // From the exact seconds, so a few seconds wrong isn't rounded away.
+        // Label, segment and tick all from the same exact seconds, so any
+        // error at all shows: "under 1 min" and at least a pixel of bar.
+        const on = minutesOf(day.false_on_seconds);
+        const off = minutesOf(day.false_off_seconds);
         if (day.right_all_day) {
           return `<div class="bar right" title="${escape(shortDate(date))} · right all day"><div></div></div>`;
         }
@@ -735,8 +738,8 @@ class AreaOccupancyPanel extends HTMLElement {
         <div class="x-axis"><span>${escape(shortDate(dates[0]))}</span><span>Today</span></div>
       </div>
       <div class="chart-legend">
-        <span><span class="swatch false-on"></span>Occupied while empty: ${escape(minutesText(month.false_on_minutes))}</span>
-        <span><span class="swatch false-off"></span>Clear while someone was there: ${escape(minutesText(month.false_off_minutes))}</span>
+        <span><span class="swatch false-on"></span>Occupied while empty: ${escape(minutesText(minutesOf(month.false_on_seconds)))}</span>
+        <span><span class="swatch false-off"></span>Clear while someone was there: ${escape(minutesText(minutesOf(month.false_off_seconds)))}</span>
         <span><span class="swatch right"></span>Right all day</span>
         <span><span class="swatch unscored"></span>No data</span>
       </div>`;
