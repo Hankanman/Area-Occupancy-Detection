@@ -1069,8 +1069,12 @@ class TestGetTimePriors:
             assert data["global_prior"] == 0.5
             assert data["slot_minutes"] == DEFAULT_SLOT_MINUTES
             # Slots keyed "day,slot"; the response wires through prior_for().
-            assert data["slots"]["0,0"] == round(area.prior.prior_for(0, 0), 4)
-            assert data["slots"]["6,23"] == round(area.prior.prior_for(6, 23), 4)
+            # The baseline, not "slots": those blend in the live probability
+            # for the slots just ahead of now, so they'd depend on the clock.
+            assert data["slots_baseline"]["0,0"] == round(area.prior.prior_for(0, 0), 4)
+            assert data["slots_baseline"]["6,23"] == round(
+                area.prior.prior_for(6, 23), 4
+            )
 
     async def test_get_time_priors_single_area(
         self,
@@ -1138,9 +1142,10 @@ class TestGetTimePriors:
         agg = result["areas"]["All Areas"]
         assert agg["area_id"] == "all_areas"
         assert agg["aggregate"] is True
-        # Single member → the aggregate equals that member's forecast.
+        # Single member → the aggregate equals that member's forecast
+        # (the baseline: "slots" near now depend on the clock).
         area = coordinator.get_area(coordinator.get_area_names()[0])
-        assert agg["slots"]["0,0"] == round(area.prior.prior_for(0, 0), 4)
+        assert agg["slots_baseline"]["0,0"] == round(area.prior.prior_for(0, 0), 4)
 
     async def test_get_time_priors_filter_selects_aggregate(
         self,
