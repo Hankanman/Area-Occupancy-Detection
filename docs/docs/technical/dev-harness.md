@@ -590,7 +590,7 @@ scripts/harness upgrade --to working       # the working tree, symlinked
 5. Makes the changes a user would: enables two areas' diagnostic entities,
    renames and re-ids the "All Areas" occupancy sensor, and moves a threshold slider.
 6. Walks the house live (motion on, area by area) so the trajectory tracker,
-   online prior and shadow learners have real ticks, then runs the analysis.
+   statistics and shadow learners have real ticks, then runs the analysis.
 7. Captures everything below as `captures/baseline.json` and snapshots the
    stopped instance to `instances/upgrade@baseline`.
 
@@ -605,7 +605,7 @@ the analysis, captures again, and writes
 | Entity registry | An entity lost its registry entry, or its entity id, name, or enabled/hidden state changed. Keyed by unique id; a unique-id change is reported as a re-key. |
 | Entity states | An entity that had a state became `unavailable`/`unknown`. |
 | Services | A service disappeared. |
-| Persisted stores | A store vanished or lost a non-empty field (online prior, fusion). |
+| Persisted stores | A store vanished or lost a non-empty field (fusion, accuracy). |
 | Integration database | Never flagged. Row counts, metadata and priors are reported so a deliberate `DB_SCHEMA_VERSION` reset is visible. |
 | Diagnostics | The download fails. |
 | Log | Any `ERROR`, or any `WARNING` from the integration, since the upgraded boot. |

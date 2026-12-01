@@ -87,8 +87,9 @@ By design, and in the 2026.12.1 release notes:
 - **The configured weight is used.** The database restored the weight a
   sensor had when its row was first saved, so a weight changed since never
   took effect.
-- **The online-prior shadow** compares with the live prior; its daily
-  comparison with the database's occupied time has ended.
+- **The online-prior and likelihood shadows are gone.** They were
+  cross-checks for the switch to statistics. Statistics are now the only
+  source, so 2026.12.1 removes both and deletes their Stores.
 
 ## Rollback
 
