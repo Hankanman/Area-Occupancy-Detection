@@ -1256,6 +1256,26 @@ class TestUpgrade:
         assert "lost k" in flags
         assert "diagnostics download failed" in flags
 
+    def test_a_retired_store_removed_is_not_flagged(self) -> None:
+        """The online prior's Store is deleted on purpose in 2026.12.1 (#745)."""
+        after = _capture()
+        after["stores"] = {}
+
+        report = upgrade.diff(_capture(), after)
+
+        assert report.flags == []
+        assert "area_occupancy.online_prior.x: retired" in report.markdown
+
+    def test_another_store_removed_is_flagged(self) -> None:
+        before = _capture()
+        before["stores"] = {"area_occupancy.fusion.x": {"version": 1, "data": {}}}
+        after = _capture()
+        after["stores"] = {}
+
+        flags = upgrade.diff(before, after).flags
+
+        assert "store area_occupancy.fusion.x removed" in flags
+
     def test_rekeyed_entity_is_named_as_such(self) -> None:
         after = _capture()
         after["registry"] = {"uid-new": after["registry"]["uid-1"]}

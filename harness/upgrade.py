@@ -41,7 +41,7 @@ from typing import Any
 
 import aiohttp
 
-from custom_components.area_occupancy.const import DOMAIN
+from custom_components.area_occupancy.const import DOMAIN, RETIRED_STORES
 from homeassistant.helpers import floor_registry as ha_floor_registry
 
 from . import history, mock_config, storage
@@ -966,6 +966,11 @@ def _diff_registry(
     return lines
 
 
+def _retired(name: str) -> bool:
+    """Whether a store file is one the integration deletes on purpose."""
+    return any(name.startswith(f"{prefix}.") for _version, prefix in RETIRED_STORES)
+
+
 def _diff_stores(
     old: dict[str, Any], new: dict[str, Any], flags: list[str]
 ) -> list[str]:
@@ -982,7 +987,10 @@ def _diff_stores(
     lines = []
     for name in sorted(set(old) | set(new)):
         old_store, new_store = old.get(name), new.get(name)
-        if new_store is None:
+        if new_store is None and _retired(name):
+            # Deleted on purpose by the new code (#745), not lost.
+            lines.append(f"- {name}: retired")
+        elif new_store is None:
             lines.append(f"- {name}: REMOVED")
             flags.append(f"store {name} removed")
         elif old_store is None:
