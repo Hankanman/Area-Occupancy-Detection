@@ -58,7 +58,8 @@ UPSTAIRS_PURPOSES = frozenset({"sleeping", "bathroom"})
 #: The customisations ``upgrade-base`` applies, which the upgrade must keep.
 #: The aggregate occupancy sensor is renamed rather than an area one, so the
 #: standard ``entities`` check (which finds area entities by name) still holds.
-RENAMED_NAME = "Anyone Home"
+# Not "Anyone Home": the household profiles have a binary_sensor.anyone_home.
+RENAMED_NAME = "Whole House Occupied"
 THRESHOLD_OVERRIDE = 45.0
 
 #: Wizard steps of the 2026.7-2026.8 single-entry config flow that need the
@@ -1216,6 +1217,8 @@ def build_base(
     )
     storage.write_http_config(path, port)
     storage.write_area_registry(path, profile)
+    # The mock devices the config flow picks the sensors from.
+    storage.write_devices_entry(path, profile)
     instance = Instance(
         path=path,
         meta={

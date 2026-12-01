@@ -307,29 +307,55 @@ def write_config_entry(
         "unique_id": None,
         "version": entry_version,
     }
-    # The mock devices, which the integration's sensors live on.
-    devices_entry = {
-        **entry,
-        "data": mock_config.device_spec(profile),
-        "domain": mock_config.DEVICES_DOMAIN,
-        "entry_id": ulid_util.ulid_now(),
-        "minor_version": 1,
-        "options": {},
-        "subentries": [],
-        "title": "Harness devices",
-        "version": 1,
-    }
-
     _write(
         config_dir / ".storage" / ha_config_entries.STORAGE_KEY,
         _store(
             ha_config_entries.STORAGE_KEY,
             ha_config_entries.STORAGE_VERSION,
             ha_config_entries.STORAGE_VERSION_MINOR,
-            {"entries": [entry, devices_entry]},
+            {"entries": [entry, devices_entry(profile, timestamp)]},
         ),
     )
     return entry_id
+
+
+def devices_entry(profile: Profile, timestamp: str) -> dict[str, Any]:
+    """The mock devices' config entry, which the integration's sensors live on."""
+    return {
+        "created_at": timestamp,
+        "data": mock_config.device_spec(profile),
+        "disabled_by": None,
+        "discovery_keys": {},
+        "domain": mock_config.DEVICES_DOMAIN,
+        "entry_id": ulid_util.ulid_now(),
+        "minor_version": 1,
+        "modified_at": timestamp,
+        "options": {},
+        "pref_disable_new_entities": False,
+        "pref_disable_polling": False,
+        "source": "user",
+        "subentries": [],
+        "title": "Harness devices",
+        "unique_id": None,
+        "version": 1,
+    }
+
+
+def write_devices_entry(config_dir: Path, profile: Profile) -> None:
+    """Write only the mock devices' config entry (the upgrade base).
+
+    The upgrade base adds the integration through its real config flow, so
+    only the devices it picks from are written beforehand.
+    """
+    _write(
+        config_dir / ".storage" / ha_config_entries.STORAGE_KEY,
+        _store(
+            ha_config_entries.STORAGE_KEY,
+            ha_config_entries.STORAGE_VERSION,
+            ha_config_entries.STORAGE_VERSION_MINOR,
+            {"entries": [devices_entry(profile, _now())]},
+        ),
+    )
 
 
 def read_config_entry(config_dir: Path) -> dict[str, Any] | None:

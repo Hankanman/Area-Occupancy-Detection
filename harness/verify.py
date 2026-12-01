@@ -20,20 +20,16 @@ from pathlib import Path
 import time
 from typing import Any
 
-import sqlalchemy as sa
-
 from custom_components.area_occupancy.const import (
     CONF_AREA_ID,
     CONF_AREAS,
     CONF_VERSION,
-    DB_NAME,
     DOMAIN,
     SUBENTRY_TYPE_AREA,
+    TRANSITION_SHADOW_STORE_KEY_PREFIX,
 )
-from custom_components.area_occupancy.db.schema import (
-    AreaRelationships,
-    AreaTransitions,
-    GlobalPriors,
+from custom_components.area_occupancy.data.learned_state import (
+    STORE_KEY_PREFIX as LEARNED_STATE_STORE_KEY_PREFIX,
 )
 
 from . import mock_config, storage
@@ -578,27 +574,38 @@ def check_analysis(instance: Instance, client: Client) -> Result:
     return _ok("analysis", f"priors derived for {len(priors)} areas", notes)
 
 
+def _read_store(config_dir: Path, key_prefix: str) -> dict[str, Any]:
+    """The data of the integration's Store with this key prefix (any entry)."""
+    for path in sorted((config_dir / ".storage").glob(f"{key_prefix}.*")):
+        try:
+            stored = json.loads(path.read_text(encoding="utf-8"))
+        except OSError, ValueError:
+            continue
+        data = stored.get("data")
+        if isinstance(data, dict):
+            return data
+    return {}
+
+
 def _read_global_priors(config_dir: Path) -> dict[str, float]:
-    """Read every area's global prior from the integration database.
+    """Read every area's global prior from the learned-state Store (#721).
+
+    The analysis saves it there at the end of every run; nothing writes a
+    database any more.
 
     Args:
         config_dir: The instance's configuration directory.
 
     Returns:
-        Mapping of area name to prior value, empty if there is no database.
+        Mapping of area name to prior value, empty if nothing is saved.
     """
-    db_path = config_dir / ".storage" / DB_NAME
-    if not db_path.is_file():
-        return {}
-    engine = sa.create_engine(f"sqlite:///{db_path}")
-    try:
-        with engine.connect() as connection:
-            rows = connection.execute(
-                sa.select(GlobalPriors.area_name, GlobalPriors.prior_value)
-            ).all()
-    finally:
-        engine.dispose()
-    return {str(name): float(value) for name, value in rows}
+    areas = _read_store(config_dir, LEARNED_STATE_STORE_KEY_PREFIX).get("areas")
+    priors: dict[str, float] = {}
+    for saved in (areas or {}).values():
+        prior = (saved.get("prior") or {}).get("global_prior")
+        if isinstance(saved.get("name"), str) and isinstance(prior, int | float):
+            priors[saved["name"]] = float(prior)
+    return priors
 
 
 def check_export_config(instance: Instance, client: Client) -> Result:
@@ -741,14 +748,14 @@ def check_subentry_linkage(instance: Instance) -> Result:
 
 #: Checks that run against a live instance.
 def check_transitions(instance: Instance) -> Result:
-    """Adjacency is keyed by area name and learns transitions from history.
+    """Transitions are keyed by area name and learned from history.
 
     Configured adjacency holds Home Assistant area ids, but everything that
     reads it keys areas by name. When the two were mixed up, every neighbour
     lookup missed: transition learning recorded nothing and the decay
-    modifier read each neighbour as permanently empty. Both halves are held
-    here -- the relationship rows name real areas, and the analysis run
-    learned at least one transition from the seeded history.
+    modifier read each neighbour as permanently empty. Held here through
+    the live learner's Store (#721): it was seeded from the history, and
+    every chain names real areas.
 
     Args:
         instance: The stopped instance.
@@ -762,36 +769,23 @@ def check_transitions(instance: Instance) -> Result:
     if int(instance.meta["days"]) <= 0:
         return _ok("transitions", "instance has no seeded history, skipped")
 
-    db_path = instance.path / ".storage" / DB_NAME
-    if not db_path.is_file():
-        return _fail("transitions", "no integration database")
-    engine = sa.create_engine(f"sqlite:///{db_path}")
-    try:
-        with engine.connect() as connection:
-            neighbours = {
-                str(row[0])
-                for row in connection.execute(
-                    sa.select(AreaRelationships.related_area_name).where(
-                        AreaRelationships.relationship_type == "adjacent"
-                    )
-                )
-            }
-            learned = connection.execute(
-                sa.select(sa.func.count()).select_from(AreaTransitions)
-            ).scalar_one()
-    finally:
-        engine.dispose()
-
+    stored = _read_store(instance.path, TRANSITION_SHADOW_STORE_KEY_PREFIX)
+    if not stored:
+        return _fail("transitions", "no transition Store was saved")
+    counts = stored.get("counts") or {}
+    chain_areas = {part for chain in counts for part in str(chain).split("|") if part}
     names = {area.name for area in instance.profile.areas}
     problems: list[str] = []
-    if unknown := sorted(neighbours - names):
-        problems.append(f"relationships name unknown areas {unknown}")
-    if not learned:
+    if not stored.get("seeded"):
+        problems.append("the transitions were never seeded")
+    if unknown := sorted(chain_areas - names):
+        problems.append(f"transitions name unknown areas {unknown}")
+    if not counts:
         problems.append("no transitions were learned from the seeded history")
-    notes = [f"{len(neighbours)} neighbours by name, {learned} transition rows"]
+    notes = [f"{len(counts)} chains through {len(chain_areas)} areas"]
     if problems:
         return _fail("transitions", "; ".join(problems), notes)
-    return _ok("transitions", f"{learned} transition rows learned", notes)
+    return _ok("transitions", f"{len(counts)} transition chains learned", notes)
 
 
 LIVE_CHECKS = (

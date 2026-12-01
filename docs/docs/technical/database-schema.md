@@ -1,5 +1,12 @@
 # Database Schema Documentation
 
+!!! warning "Legacy since 2026.12.1"
+    AOD no longer writes or analyses this database. It is read once, from a
+    copy, to seed the statistics on the upgrade, and is left on disk as it
+    was until a later release removes it. See
+    [Where learning is kept](learning-storage.md). This page describes the
+    schema the seed reads.
+
 ## Overview
 
 The Area Occupancy Detection integration uses a SQLite database to store sensor data, occupancy intervals, priors, and analytical data. The database is designed to support a single integration instance with multiple areas, enabling efficient cross-area analysis and long-term trend analysis.

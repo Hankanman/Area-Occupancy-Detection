@@ -1,5 +1,12 @@
 # Time Prior Feature - Complete Code Flow Documentation
 
+!!! warning "Since 2026.12.1, from statistics"
+    The weekly slots are computed from the hourly statistics (built from
+    half-hours, local wall clock) and published straight into the cache by
+    the analysis; between restarts they are kept in the learned-state Store.
+    `load_time_priors()` and the `Priors` table are no longer used. See
+    [Where learning is kept](learning-storage.md).
+
 ## Overview
 
 The time prior feature provides time-of-day and day-of-week specific occupancy probabilities. This document provides a comprehensive deep dive into how time priors work, including data sources, calculation, storage, retrieval, and usage in probability calculations.

@@ -628,9 +628,25 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         return self._seed_source
 
-    async def async_seed_database(self) -> Any:
-        """The throwaway database, caught up to now (for a seed callable)."""
-        return await self.seed_source().async_database()
+    async def async_seed_database(self, *area_names: str) -> Any:
+        """The throwaway database, caught up to now (for a seed callable).
+
+        Args:
+            area_names: The areas the seed reads; only their sensors'
+                history is fetched into a database that started empty.
+                None given: every sensor (the transitions need them all).
+        """
+        entity_ids: list[str] | None = None
+        if area_names:
+            entity_ids = sorted(
+                {
+                    entity_id
+                    for name in area_names
+                    if (area := self.areas.get(name)) is not None
+                    for entity_id in area.entities.entity_ids
+                }
+            )
+        return await self.seed_source().async_database(entity_ids)
 
     async def async_close_seed_source(self) -> None:
         """Delete the throwaway database, if one was made."""
@@ -1713,7 +1729,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async def seed(
                 at: datetime, name: str = area_name
             ) -> tuple[HourlyTotals, HourTotals]:
-                db = await self.async_seed_database()
+                db = await self.async_seed_database(name)
                 return await database_seed.async_prior_seed(self, db, name, at)
 
             try:
@@ -1731,7 +1747,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async def zone_seed(
                 at: datetime, members: list[str] = names
             ) -> tuple[HourlyTotals, HourTotals]:
-                db = await self.async_seed_database()
+                db = await self.async_seed_database(*members)
                 return await database_seed.async_zone_seed(self, db, members, at)
 
             try:
@@ -1759,7 +1775,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async def seed(
                 at: datetime, learn: LearnableSensors, name: str = area_name
             ) -> tuple[dict[datetime, SensorHours], SensorHours]:
-                db = await self.async_seed_database()
+                db = await self.async_seed_database(name)
                 return await database_seed.async_sensor_seed(
                     self, db, name, learn.binary, learn.numeric, at
                 )

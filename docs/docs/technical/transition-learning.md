@@ -1,5 +1,12 @@
 # Transition Learning
 
+!!! warning "Since 2026.12.1"
+    Transitions are counted live from each area's ground-truth label (the
+    rule below) and kept in a Store; the database's counts only seed them
+    on the upgrade. The adjacency index comes from the areas' configured
+    neighbours, resolved to area names. See
+    [Where learning is kept](learning-storage.md).
+
 Technical reference for the adjacent-areas feature (discussion [#431](https://github.com/Hankanman/Area-Occupancy-Detection/discussions/431), PR [#454](https://github.com/Hankanman/Area-Occupancy-Detection/pull/454)). Covers how transitions between adjacent areas are detected, stored, and looked up, and how the result feeds into the probability and decay calculations. For the user-facing behaviour, see [Adjacent Areas](../features/adjacent-areas.md).
 
 ## Storage: the `AreaTransitions` table

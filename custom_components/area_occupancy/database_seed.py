@@ -133,6 +133,8 @@ class SeedSource:
     forget_areas: frozenset[str] = frozenset()
     _db: AreaOccupancyDB | None = field(default=None, init=False)
     _caught_up: bool = field(default=False, init=False)
+    # Started empty: the sensors whose history has been read so far.
+    _synced: set[str] = field(default_factory=set, init=False)
     copied: bool = field(default=False, init=False)
 
     @property
@@ -169,28 +171,44 @@ class SeedSource:
         )
         return db
 
-    async def async_database(self) -> AreaOccupancyDB:
+    async def async_database(
+        self, entity_ids: Sequence[str] | None = None
+    ) -> AreaOccupancyDB:
         """The throwaway database, caught up from the recorder to now.
 
         Catching up is what the old database's hourly analysis did before
         it computed anything: record the areas and sensors, read the
         recorder's history since its last sync (ten days for a sensor it
         has never seen), and learn the area transitions since.
+
+        Args:
+            entity_ids: The sensors the seed needs. Started empty, only
+                their history is read (a sensor added to one area doesn't
+                read the whole house's); ``None`` reads every sensor and
+                learns the transitions. A copy of the old database is
+                always caught up in full, as the old hourly sync was.
         """
         db = await self.async_open()
         if self._caught_up:
             return db
         hass = self.coordinator.hass
-        if self.copied:
-            for area_name in sorted(self.forget_areas):
-                await hass.async_add_executor_job(db.delete_area_data, area_name)
-        await hass.async_add_executor_job(db.save_data)
-        await db.sync_states()
-        if self.coordinator.config_entry is not None:
-            await hass.async_add_executor_job(
-                record_transitions_for_entry, db, self.coordinator.entry_id
-            )
-        self._caught_up = True
+        if not self._synced:
+            if self.copied:
+                for area_name in sorted(self.forget_areas):
+                    await hass.async_add_executor_job(db.delete_area_data, area_name)
+            await hass.async_add_executor_job(db.save_data)
+        if self.copied or entity_ids is None:
+            await db.sync_states()
+            if self.coordinator.config_entry is not None:
+                await hass.async_add_executor_job(
+                    record_transitions_for_entry, db, self.coordinator.entry_id
+                )
+            self._caught_up = True
+            return db
+        needed = set(entity_ids) - self._synced
+        if needed:
+            await db.sync_states(only=needed)
+            self._synced |= needed
         return db
 
     async def async_close(self) -> None:
