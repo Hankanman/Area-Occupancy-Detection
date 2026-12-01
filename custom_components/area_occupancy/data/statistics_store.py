@@ -185,7 +185,9 @@ def clear_series(hass: HomeAssistant, statistic_ids: Iterable[str]) -> None:
         get_instance(hass).async_clear_statistics(ids)
 
 
-async def async_move_series(hass: HomeAssistant, moves: Mapping[str, Series]) -> int:
+async def async_move_series(
+    hass: HomeAssistant, moves: Mapping[str, Series]
+) -> set[str]:
     """Move series to new statistic ids, rows and running sums unchanged.
 
     For a sensor whose entity id changed. The recorder's own rename
@@ -205,11 +207,11 @@ async def async_move_series(hass: HomeAssistant, moves: Mapping[str, Series]) ->
         moves: Old statistic id to the series it becomes.
 
     Returns:
-        How many series had rows to move.
+        The old ids whose rows weren't seen under the new id, so were kept.
     """
     moves = {old: new for old, new in moves.items() if new.statistic_id != old}
     if not moves:
-        return 0
+        return set()
     result = await get_instance(hass).async_add_executor_job(
         statistics_during_period,
         hass,
@@ -260,7 +262,7 @@ async def async_move_series(hass: HomeAssistant, moves: Mapping[str, Series]) ->
         )
     # Series with no rows have nothing to lose; the rest only once moved.
     clear_series(hass, [old for old in moves if old not in missing])
-    return len(confirmed)
+    return missing
 
 
 # --- The prior's series (#500) ---

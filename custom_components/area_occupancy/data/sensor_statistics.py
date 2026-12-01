@@ -583,14 +583,20 @@ class SensorStatistics:
             for (entity, kind), spec in old_series.items()
             if entity == old
         }
-        moved = await async_move_series(self.hass, moves)
-        _LOGGER.debug(
-            "Moved %d statistic series of %s to %s in area %s",
-            moved,
-            old,
-            new,
-            area_name,
-        )
+        if await async_move_series(self.hass, moves):
+            # Part of the history is still under the old id. What did land
+            # under the new one is cleared, so the new id is seeded whole
+            # from the recorder rather than taken as having its history.
+            clear_series(self.hass, [spec.statistic_id for spec in moves.values()])
+            await get_instance(self.hass).async_block_till_done()
+            _LOGGER.warning(
+                "Statistics of %s not all moved to %s in area %s; "
+                "it will be seeded again",
+                old,
+                new,
+                area_name,
+            )
+            return
         state = self._areas.get(area_name)
         if state is not None:
             state.accumulator.rename(old, new)

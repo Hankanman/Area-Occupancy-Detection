@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
+from custom_components.area_occupancy.data import statistics_store as store
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.data.likelihood_statistics import (
     BinaryHour,
@@ -406,6 +407,52 @@ async def test_a_sensor_rename_moves_its_series(
     assert sums == {}
 
 
+async def test_a_partial_move_leaves_the_sensor_to_be_reseeded(
+    recorder_mock: Recorder, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A series that doesn't land under the new id stops the rename.
+
+    The unmoved series stays under the old id, what did land is cleared,
+    and the area still holds the old id, so the new one is seeded whole
+    rather than taken as having its history.
+    """
+    stats, _ = await _seeded(hass)
+    new_id = "sensor.co2_lounge"
+    new_series = {
+        key: spec
+        for key, spec in series_for("lounge", "Lounge", [], [new_id]).items()
+        if key[0] == new_id
+    }
+    stuck = next(iter(new_series.values())).statistic_id
+    real = store.get_last_statistics
+
+    def never_lands(*args: object, **kwargs: object) -> dict[str, list[object]]:
+        rows = real(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+        rows.pop(stuck, None)
+        return rows
+
+    monkeypatch.setattr(store, "get_last_statistics", never_lands)
+    await stats.async_rename_entity("Lounge", "lounge", CO2, new_id)
+    monkeypatch.undo()
+    await async_wait_recording_done(hass)
+
+    area = stats.area("Lounge")
+    assert area is not None
+    assert area.sensors is not None
+    assert CO2 in area.sensors
+    assert new_id not in area.sensors
+    last, sums = await async_last_series(hass, new_series)
+    assert last is None
+    assert sums == {}
+    old_series = {
+        key: spec
+        for key, spec in series_for("lounge", "Lounge", [], [CO2]).items()
+        if key[0] == CO2
+    }
+    _, kept = await async_last_series(hass, old_series)
+    assert kept
+
+
 async def test_a_move_onto_the_same_statistic_id_is_skipped(
     recorder_mock: Recorder, hass: HomeAssistant
 ) -> None:
@@ -421,7 +468,7 @@ async def test_a_move_onto_the_same_statistic_id_is_skipped(
         if key[0] == CO2
     }
     moves = {spec.statistic_id: spec for spec in series.values()}
-    assert await async_move_series(hass, moves) == 0
+    assert await async_move_series(hass, moves) == set()
     await async_wait_recording_done(hass)
     last, sums = await async_last_series(hass, series)
     assert last is not None
