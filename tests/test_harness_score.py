@@ -109,6 +109,21 @@ class TestTruth:
         assert truth.covered == [_span(0, 50), _span(200, 300)]
         assert truth.occupied["Kitchen"] == [_span(10, 20), _span(210, 220)]
 
+    def test_a_gap_drops_the_plans_spans_for_good(self, tmp_path) -> None:
+        # Planned occupied 60-90, but the run stopped at 50; a later run over
+        # 60-100 found the kitchen empty. The stale plan mustn't come back.
+        path = tmp_path / score.TRUTH_FILE
+        log = score.TruthLog(path, reset=True)
+        log.window(_at(0), _at(100))
+        log("Kitchen", _at(10), _at(20))
+        log("Kitchen", _at(60), _at(90))
+        log.gap(_at(50), _at(10_000))
+        log.window(_at(60), _at(100))
+
+        truth = score.read_truth(path)
+        assert truth.covered == [_span(0, 50), _span(60, 100)]
+        assert truth.occupied["Kitchen"] == [_span(10, 20)]
+
     def test_a_new_backfill_starts_afresh(self, tmp_path) -> None:
         path = tmp_path / score.TRUTH_FILE
         score.TruthLog(path).window(_at(0), _at(10))

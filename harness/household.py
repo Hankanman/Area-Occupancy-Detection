@@ -1280,7 +1280,12 @@ def _with_transits(
 
 
 def _merged(timeline: Iterable[Segment]) -> list[Segment]:
-    """Join neighbouring segments that are the same place and state."""
+    """Join neighbouring segments that are the same place, state and label.
+
+    Labels must match even at home: cooking running straight into dinner
+    stays two segments, so what keys on a label (an oven, a meal's
+    smells) still finds each one.
+    """
     result: list[Segment] = []
     for segment in timeline:
         if segment.end <= segment.start:
@@ -1289,7 +1294,7 @@ def _merged(timeline: Iterable[Segment]) -> list[Segment]:
             result[-1].place == segment.place
             and result[-1].asleep == segment.asleep
             and result[-1].end == segment.start
-            and (result[-1].label == segment.label or segment.place != OUT)
+            and result[-1].label == segment.label
         ):
             result[-1] = replace(result[-1], end=segment.end)
             continue

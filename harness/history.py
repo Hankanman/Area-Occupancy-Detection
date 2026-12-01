@@ -1030,10 +1030,13 @@ def _wifi_samples(history: AreaHistory) -> list[tuple[datetime, float]]:
     """An access point's client count: the phones within its reach."""
     if history.residents is None:
         # No people to carry phones: one client while occupied.
-        samples = [(history.start, 0.0)]
+        # One sample per moment: a room occupied from the start opens on
+        # 1.0, never 0.0 then 1.0 (the seed's samples are unique per time).
+        samples = {history.start: 0.0}
         for run in history.occupied:
-            samples += [(run.start, 1.0), (run.end, 0.0)]
-        return [(at, value) for at, value in samples if at < history.end]
+            samples[run.start] = 1.0
+            samples.setdefault(run.end, 0.0)
+        return sorted((at, value) for at, value in samples.items() if at < history.end)
     places = history.area.wifi_covers or (history.area.slug,)
     return [
         (at, float(count))

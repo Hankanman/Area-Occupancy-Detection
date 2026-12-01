@@ -76,6 +76,22 @@ class TestTimelines:
         assert _window(3, "a")[2] == _window(3, "a")[2]
         assert _window(3, "a")[2] != _window(3, "b")[2]
 
+    def test_back_to_back_activities_keep_their_labels(self) -> None:
+        # Cooking runs straight into dinner in the kitchen; both must stay
+        # findable by label (the oven keys on one, the meal on the other).
+        _, _, people = _window(7)
+        handovers = [
+            (before.label, after.label)
+            for timeline in people.values()
+            for before, after in pairwise(timeline)
+            if before.place == after.place == "kitchen"
+        ]
+        assert ("cooking", "dinner") in handovers
+        for timeline in people.values():
+            for before, after in pairwise(timeline):
+                if before.place == after.place and before.asleep == after.asleep:
+                    assert before.label != after.label
+
     def test_windows_agree_on_their_overlap(self) -> None:
         # The simulation and the backfill generate one window at a time;
         # people must carry on across the seams.

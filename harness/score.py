@@ -148,9 +148,13 @@ def read_truth(path: Path) -> Truth:
             )
         elif "gap" in record:
             a, b = record["gap"]
-            covered = _subtract(
-                covered, [(datetime.fromisoformat(a), datetime.fromisoformat(b))]
-            )
+            hole = [(datetime.fromisoformat(a), datetime.fromisoformat(b))]
+            covered = _subtract(covered, hole)
+            # The plan's spans for the hole weren't driven either, so a
+            # later window over the same time mustn't bring them back.
+            occupied = {
+                area: _subtract(_merge(spans), hole) for area, spans in occupied.items()
+            }
         else:
             a, b = record["span"]
             occupied.setdefault(record["area"], []).append(

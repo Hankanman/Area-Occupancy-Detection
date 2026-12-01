@@ -41,6 +41,7 @@ from harness import (
     history,
     instance as instance_module,
     mock_config,
+    score,
     simulate,
     snapshots,
     storage,
@@ -472,6 +473,29 @@ def _capture(**overrides: object) -> dict:
         "log_problems": [],
     }
     return base | overrides
+
+
+class TestWifiSamples:
+    def test_a_room_occupied_from_the_start_opens_on_one_sample(self) -> None:
+        # The direct seed stores one value per entity and moment, so an
+        # occupied start must not emit 0.0 and 1.0 together.
+        start = FIXED_END - timedelta(hours=2)
+        end = FIXED_END
+        stub = Mock()
+        stub.residents = None
+        stub.start, stub.end = start, end
+        stub.occupied = [
+            history.Run(True, start, start + timedelta(minutes=30)),
+            history.Run(True, start + timedelta(hours=1), end),
+        ]
+
+        samples = history._wifi_samples(stub)  # noqa: SLF001
+
+        assert samples == [
+            (start, 1.0),
+            (start + timedelta(minutes=30), 0.0),
+            (start + timedelta(hours=1), 1.0),
+        ]
 
 
 class TestFaults:
@@ -1066,6 +1090,45 @@ class TestSimulate:
         assert applied == 0
         assert any("unreachable" in line for line in lines)
         assert clock.now >= simulate.GIVE_UP_SECONDS
+
+    def test_a_failed_write_is_kept_out_of_the_truth_until_it_lands(
+        self, tmp_path
+    ) -> None:
+        clock = FakeClock()
+
+        class FailsOnce(FakeClient):
+            def set_state(self, entity_id: str, state: str) -> None:
+                if not self.calls and not getattr(self, "failed", False):
+                    self.failed = True
+                    raise OSError("connection reset")
+                super().set_state(entity_id, state)
+
+        client = FailsOnce()
+        instance = self._minimal()
+        instance.path = tmp_path
+        instance.client = lambda: client
+
+        simulate.run(
+            instance,
+            hours=1,
+            speed=1,
+            seed="f",
+            log=lambda _line: None,
+            sleep=clock.sleep,
+            clock=clock,
+        )
+
+        records = [
+            json.loads(line)
+            for line in (tmp_path / score.TRUTH_FILE).read_text().splitlines()
+        ]
+        (window,) = [r["window"] for r in records if "window" in r]
+        gaps = [r["gap"] for r in records if "gap" in r]
+        # The first write (at the window's start) failed: no truth from
+        # then until the next write to the same helper landed.
+        assert gaps[0][0] == window[0]
+        assert gaps[0][1] < window[1]
+        assert client.calls
 
     def test_a_second_replay_beside_the_companion_is_refused(
         self, tmp_path, monkeypatch: pytest.MonkeyPatch

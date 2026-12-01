@@ -422,6 +422,9 @@ def run(
     paused = False
     paused_at: datetime | None = None
     failing_since: float | None = None
+    # Helpers whose last write failed, and since when (sim time): the
+    # truth isn't what they show until a later write to them lands.
+    failed: dict[str, datetime] = {}
     wall_start = clock()
     try:
         for change in _windows(
@@ -461,8 +464,12 @@ def run(
                 client.set_state(change.knob, change.state)
                 applied += 1
                 failing_since = None
+                since = failed.pop(change.knob, None)
+                if truth is not None and since is not None:
+                    truth.gap(since, change.at)
             except (ApiError, OSError) as err:
                 log(f"could not set {change.knob}: {err}")
+                failed.setdefault(change.knob, change.at)
                 failing_since = failing_since if failing_since is not None else clock()
                 if clock() - failing_since >= GIVE_UP_SECONDS:
                     log(
@@ -476,6 +483,9 @@ def run(
         if truth is not None:
             # The plan ran ahead of the clock; what wasn't driven isn't truth.
             stopped = paused_at if paused else dt_util.utcnow()
+            if failed:
+                # A helper still wrong when playback ended: no truth since.
+                stopped = min(stopped, *failed.values())
             truth.gap(stopped, stopped + timedelta(days=3650))
     log(f"applied {applied} sensor changes")
     return applied
