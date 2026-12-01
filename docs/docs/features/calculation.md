@@ -79,7 +79,7 @@ strength = hold
 ```
 
 - **Floor:** while active, one such sensor at full weight reads at least 75%.
-- **Motion timeout:** a PIR-style motion sensor (one whose "on" stretches are typically under two minutes) keeps counting in full for the area's motion timeout (default 90 s) after it turns off. Only then does it start to decay. Sensors that hold "on" while someone is there, such as most mmWave sensors, start decaying at once.
+- **Motion timeout:** a PIR-style motion sensor (one whose "on" stretches are typically under two minutes) keeps counting in full for the area's motion timeout (default 90 s) after it turns off. Only then does it start to decay. Sensors that hold "on" while someone is there, such as most mmWave sensors, start decaying at once, and quickly: their evidence halves every 60 s (or the area's half-life, if that is shorter). A presence sensor turning off is itself the room emptying, so its last reading shouldn't hold the room for the full half-life.
 - **Hold:** once it decays, its strength is exactly the hold, and decay halves it every half-life, so the area stays at or above its threshold for **one half-life** of the area's purpose and then releases, whatever its prior. A 2.5%-prior bathroom with a 450 s half-life stays occupied for 450 s after decay starts, rather than the ~170 s the floor alone gave. A 42%-prior bedroom (threshold 50%) also releases after one half-life, where fading from motion's fixed 2.85 took 3.1 half-lives (about 48 minutes).
 
 So a room releases at **motion timeout + one half-life** after the last PIR detection: a hallway with a 45 s half-life after about 2¼ minutes.

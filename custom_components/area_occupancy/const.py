@@ -189,6 +189,11 @@ DEFAULT_NAME: Final = "Area Occupancy"
 # 90 s bridges the gaps between a PIR's pulses during one visit (live PIR
 # medians 65-112 s); 300 s mostly added phantom time after people left.
 DEFAULT_MOTION_TIMEOUT: Final = 90
+# Half-life of a presence sensor's (mmWave's) evidence once it turns off:
+# it held "on" while someone was there, so off is the room emptying (#697).
+# First-pass value, chosen and measured on the dev harness only (bathroom
+# clear lag 18 -> 10 min, no lost recall); retune from real homes.
+PRESENCE_RELEASE_HALF_LIFE: Final = 60.0
 # The default before CONF_VERSION 20, migrated to the new one (#604).
 LEGACY_DEFAULT_MOTION_TIMEOUT: Final = 300
 DEFAULT_MOTION_PROB_GIVEN_TRUE: Final = 0.95  # Matches DEFAULT_TYPES[InputType.MOTION]

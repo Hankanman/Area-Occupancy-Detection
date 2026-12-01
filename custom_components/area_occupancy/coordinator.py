@@ -63,6 +63,7 @@ from .const import (
     OBSERVED_GAP_TOLERANCE_SECONDS,
     ONLINE_PRIOR_STORE_KEY_PREFIX,
     ONLINE_PRIOR_STORE_VERSION,
+    PRESENCE_RELEASE_HALF_LIFE,
     SAVE_INTERVAL,
     SHOWER_SHADOW_STORE_KEY_PREFIX,
     SHOWER_SHADOW_STORE_VERSION,
@@ -1161,8 +1162,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # it counts in full for the motion timeout after it turns off, then
         # decays. Sensors that hold "on" while someone is there don't.
         for entity_id in motion:
-            area.entities.entities[entity_id].decay_delay = (
-                float(timeout) if labeler.state.pulse.get(entity_id, True) else 0.0
+            entity = area.entities.entities[entity_id]
+            pulse = labeler.state.pulse.get(entity_id, True)
+            entity.decay_delay = float(timeout) if pulse else 0.0
+            # A presence sensor turning off is the room emptying (#697).
+            entity.decay.release_half_life = (
+                None if pulse else PRESENCE_RELEASE_HALF_LIFE
             )
         return label
 
