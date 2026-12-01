@@ -406,6 +406,8 @@ def analyze_binary_likelihoods(
                 period_start_utc = max(period_start_utc, first_hour)
                 period_start = period_start_utc
                 period_start_db = to_db_utc(period_start_utc)
+                # Report the window the figures were worked out over.
+                base_result["analysis_period_start"] = period_start
 
             # Get occupied intervals for the area
             occupied_intervals = get_occupied_intervals_for_analysis(

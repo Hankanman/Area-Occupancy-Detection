@@ -2141,8 +2141,12 @@ class TestCorrelationBugFixes:
         lead = (on_start - on_start.replace(minute=0, second=0, microsecond=0)).seconds
         expected = min(0.95, 3600 / (3600 + lead))
         assert result["prob_given_false"] == pytest.approx(expected, abs=0.01)
-        # Either way far above the 0.053 the day's clock time gave.
-        assert result["prob_given_false"] > 0.5
+        # At worst (history starting just before the hour turns) the lead-in
+        # is nearly an hour and this is just over 0.5: either way far above
+        # the 0.053 the day's clock time gave.
+        assert result["prob_given_false"] >= 0.5
+        assert result["analysis_period_start"] <= on_start
+        assert result["analysis_period_start"] > on_start - timedelta(hours=1)
 
     def test_unoccupied_overlap_validation(self, coordinator: AreaOccupancyCoordinator):
         """Test that unoccupied_overlap calculation handles edge cases correctly."""
