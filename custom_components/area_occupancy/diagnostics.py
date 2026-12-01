@@ -414,6 +414,9 @@ def _area_snapshot(
         continuity = coordinator.continuity_for(area_name)
         if continuity is not None and (summary := continuity.summary()):
             current["continuity"] = summary
+        sojourn = coordinator.sojourn_for(area_name)
+        if sojourn is not None and (summary := sojourn.summary()):
+            current["sojourn"] = summary
         shower = coordinator.shower_shadow_for(area_name)
         if shower is not None and (summary := shower.summary()):
             current["shower_stretch"] = summary

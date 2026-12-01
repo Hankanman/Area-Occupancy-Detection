@@ -57,6 +57,8 @@ from .const import (
     PLATFORMS,
     SHOWER_SHADOW_STORE_KEY_PREFIX,
     SHOWER_SHADOW_STORE_VERSION,
+    SOJOURN_STORE_KEY_PREFIX,
+    SOJOURN_STORE_VERSION,
     TIME_PRIORS_CARD_FILENAME,
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
     TRANSITION_SHADOW_STORE_VERSION,
@@ -509,6 +511,30 @@ async def _async_remove_prior_statistics(
         )
 
 
+#: The per-entry HA Stores removed with an entry: (label, version, key prefix).
+_ENTRY_STORES: tuple[tuple[str, int, str], ...] = (
+    ("online-prior", ONLINE_PRIOR_STORE_VERSION, ONLINE_PRIOR_STORE_KEY_PREFIX),
+    ("accuracy-history", ACCURACY_STORE_VERSION, ACCURACY_STORE_KEY_PREFIX),
+    (
+        "live transition",
+        TRANSITION_SHADOW_STORE_VERSION,
+        TRANSITION_SHADOW_STORE_KEY_PREFIX,
+    ),
+    (
+        "shadow likelihood",
+        LIKELIHOOD_SHADOW_STORE_VERSION,
+        LIKELIHOOD_SHADOW_STORE_KEY_PREFIX,
+    ),
+    ("ground-truth", GROUND_TRUTH_STORE_VERSION, GROUND_TRUTH_STORE_KEY_PREFIX),
+    ("continuity", CONTINUITY_STORE_VERSION, CONTINUITY_STORE_KEY_PREFIX),
+    ("sojourn", SOJOURN_STORE_VERSION, SOJOURN_STORE_KEY_PREFIX),
+    ("shower shadow", SHOWER_SHADOW_STORE_VERSION, SHOWER_SHADOW_STORE_KEY_PREFIX),
+    ("closed-door hold", DOOR_HOLD_STORE_VERSION, DOOR_HOLD_STORE_KEY_PREFIX),
+    ("away-mode shadow", AWAY_SHADOW_STORE_VERSION, AWAY_SHADOW_STORE_KEY_PREFIX),
+    ("learned-fusion", FUSION_STORE_VERSION, FUSION_STORE_KEY_PREFIX),
+)
+
+
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Handle removal of a config entry and clean up learned history.
 
@@ -590,136 +616,20 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
                     entry.entry_id,
                 )
 
-        # Drop the shadow-mode online-prior Store (#500) — it's keyed by
-        # entry_id and DB purging above doesn't touch HA's storage helper
-        # files, so a stale one would otherwise survive removal forever.
-        try:
-            await Store(
-                hass,
-                ONLINE_PRIOR_STORE_VERSION,
-                f"{ONLINE_PRIOR_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove online-prior storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        # Same for the accuracy-history Store (#499).
-        try:
-            await Store(
-                hass,
-                ACCURACY_STORE_VERSION,
-                f"{ACCURACY_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove accuracy-history storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        # Same for the live transitions Store (#603).
-        try:
-            await Store(
-                hass,
-                TRANSITION_SHADOW_STORE_VERSION,
-                f"{TRANSITION_SHADOW_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove live transition storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        # Same for the shadow likelihoods Store (#603).
-        try:
-            await Store(
-                hass,
-                LIKELIHOOD_SHADOW_STORE_VERSION,
-                f"{LIKELIHOOD_SHADOW_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove shadow likelihood storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        # Same for the live ground-truth Store (#603).
-        try:
-            await Store(
-                hass,
-                GROUND_TRUTH_STORE_VERSION,
-                f"{GROUND_TRUTH_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove ground-truth storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        try:
-            await Store(
-                hass,
-                CONTINUITY_STORE_VERSION,
-                f"{CONTINUITY_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove continuity storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        try:
-            await Store(
-                hass,
-                SHOWER_SHADOW_STORE_VERSION,
-                f"{SHOWER_SHADOW_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove shower shadow storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        try:
-            await Store(
-                hass,
-                DOOR_HOLD_STORE_VERSION,
-                f"{DOOR_HOLD_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove closed-door hold storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        # Same for the away-mode shadow Store (#584).
-        try:
-            await Store(
-                hass,
-                AWAY_SHADOW_STORE_VERSION,
-                f"{AWAY_SHADOW_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove away-mode shadow storage during entry removal %s",
-                entry.entry_id,
-            )
+        # Drop the learned state kept in HA Stores: it's keyed by entry_id
+        # and the DB purge above doesn't touch HA's storage helper files,
+        # so a stale one would otherwise survive removal forever.
+        for label, version, prefix in _ENTRY_STORES:
+            try:
+                await Store(hass, version, f"{prefix}.{entry.entry_id}").async_remove()
+            except Exception:
+                _LOGGER.exception(
+                    "Failed to remove %s storage during entry removal %s",
+                    label,
+                    entry.entry_id,
+                )
 
         await _async_remove_prior_statistics(hass, entry, area_configs)
-
-        # Same for the learned-fusion Store (#501).
-        try:
-            await Store(
-                hass,
-                FUSION_STORE_VERSION,
-                f"{FUSION_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove learned-fusion storage during entry removal %s",
-                entry.entry_id,
-            )
 
         # When no other entries remain, drop the whole database so a re-install
         # starts clean.
