@@ -69,6 +69,7 @@ from .profiles import (
     FAULT_FLAPPING,
     FAULT_SILENT,
     FAULT_STUCK,
+    FAULT_TIMER,
     MODEL_APPLIANCE,
     MODEL_BUTTON,
     MODEL_CHAIN,
@@ -82,6 +83,7 @@ from .profiles import (
     MODEL_WIFI,
     PULSE_CROSSING,
     PULSE_ENTRY,
+    TIMER_SPANS,
     AreaSpec,
     ChannelSpec,
     Profile,
@@ -885,6 +887,20 @@ def _episodes(
     return spans
 
 
+def _timer_spans(history: AreaHistory) -> list[tuple[datetime, datetime]]:
+    """Each day's ``TIMER_SPANS`` over the window, in local time, as UTC."""
+    tz = ZoneInfo(history.time_zone)
+    spans = []
+    day = history.start.astimezone(tz).date() - timedelta(days=1)
+    while day <= history.end.astimezone(tz).date():
+        for on_h, on_m, off_h, off_m in TIMER_SPANS:
+            on = datetime(day.year, day.month, day.day, on_h, on_m, tzinfo=tz)
+            off = datetime(day.year, day.month, day.day, off_h, off_m, tzinfo=tz)
+            spans.append((on.astimezone(UTC), off.astimezone(UTC)))
+        day += timedelta(days=1)
+    return spans
+
+
 def _flapping(runs: list[Run], history: AreaHistory, rng: random.Random) -> list[Run]:
     """Bursts of rapid on/off, a couple a day, over whatever it was reporting."""
     bursts = _episodes(history, rng, per_day=2.0, minutes=(3.0, 15.0))
@@ -1177,6 +1193,12 @@ def _generate_sensor(
         sensor.states = []
     elif fault == FAULT_FLAPPING:
         sensor.runs = _flapping(sensor.runs, history, fault_rng)
+        sensor.states = []
+    elif fault == FAULT_TIMER:
+        active = [(r.start, r.end) for r in sensor.runs if r.active]
+        sensor.runs = _alternating(
+            [*active, *_timer_spans(history)], history.start, history.end
+        )
         sensor.states = []
     if fault == FAULT_SILENT:
         # Walked anyway, so the random stream (and every sensor after this

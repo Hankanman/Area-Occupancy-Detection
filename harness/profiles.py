@@ -554,6 +554,15 @@ FAULT_STUCK = "stuck"
 #: a day (interference, a failing contact).
 FAULT_FLAPPING = "flapping"
 
+#: Also comes on by itself at fixed times every day, whoever is home (a TV
+#: or radio on a timer): on top of its own use, for ``TIMER_SPANS``. What
+#: away mode (#584) is meant to see through in an empty house.
+FAULT_TIMER = "timer"
+#: The local times a ``FAULT_TIMER`` sensor is on each day, as
+#: ``(hour, minute, hour, minute)``: mid-morning and early afternoon, when
+#: the family's house is often empty on weekdays.
+TIMER_SPANS: tuple[tuple[int, int, int, int], ...] = ((9, 30, 11, 0), (13, 30, 15, 0))
+
 #: Faults whose sensor needs an availability switch.
 FAULTS_WITH_ONLINE = frozenset({FAULT_OFFLINE, FAULT_DROPOUTS})
 
@@ -965,9 +974,18 @@ PROFILES: dict[str, Profile] = {
             "on the household's vacation switch."
         ),
         areas=(
-            _LIVING_ROOM,
-            # Every real home has a Zigbee sensor that drops out.
-            replace(_KITCHEN, faults=(Fault("motion", 2, FAULT_DROPOUTS),)),
+            # The TV comes on by itself twice a day, home or not, so away
+            # mode (#584) has an empty house to see through.
+            replace(_LIVING_ROOM, faults=(Fault("media", 1, FAULT_TIMER),)),
+            # Every real home has a Zigbee sensor that drops out, and an
+            # appliance that sticks on now and then (the dishwasher).
+            replace(
+                _KITCHEN,
+                faults=(
+                    Fault("motion", 2, FAULT_DROPOUTS),
+                    Fault("appliance", 3, FAULT_STUCK),
+                ),
+            ),
             _BATHROOM,
             _BEDROOM,
             _FAMILY_HALLWAY,

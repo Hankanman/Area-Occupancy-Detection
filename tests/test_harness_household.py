@@ -706,6 +706,29 @@ class TestRealHomeEdges:
         short = [r for r in sensor.runs if r.seconds <= 10]
         assert len(short) > 50
 
+    def test_a_timed_tv_comes_on_whoever_is_home(self) -> None:
+        """The family's TV: on 09:30-11:00 and 13:30-15:00 local every day."""
+        start = TERM_MONDAY.astimezone(UTC)
+        result = history.generate(
+            get_profile("family"),
+            days=2,
+            time_zone=TZ_NAME,
+            seed="timer",
+            end=start + timedelta(days=2),
+        )
+        sensor = next(
+            s for s in result["living_room"].sensors if s.entity_id.endswith("media_1")
+        )
+        tz = ZoneInfo(TZ_NAME)
+        for day in range(2):
+            for hour, minute in ((9, 45), (14, 0)):
+                moment = (TERM_MONDAY + timedelta(days=day)).replace(
+                    hour=hour, minute=minute, tzinfo=tz
+                )
+                assert any(
+                    r.active and r.start <= moment < r.end for r in sensor.runs
+                ), moment
+
     def test_room_trackers_follow_phones_late(self) -> None:
         start = TERM_MONDAY.astimezone(UTC) + timedelta(hours=6)
         changes = simulate.plan(
