@@ -52,6 +52,23 @@ class TestPresenceRelease:
             assert decay.half_life == 60.0
             assert decay.decay_factor == pytest.approx(0.5)
 
+    def test_setting_it_mid_decay_keeps_the_decay_so_far(self) -> None:
+        """225 s into a 450 s decay the factor is 0.5 ** 0.5 = 0.707.
+
+        Classifying the sensor as presence then must not jump it to
+        0.5 ** (225 / 60) = 0.074: it stays at 0.707 and halves over the
+        next 60 s, to 0.354.
+        """
+        with freeze_time(T0):
+            decay = Decay(half_life=450.0)
+            decay.start_decay()
+        with freeze_time(T0 + timedelta(seconds=225)):
+            assert decay.decay_factor == pytest.approx(0.5**0.5)
+            decay.release_half_life = 60.0
+            assert decay.decay_factor == pytest.approx(0.5**0.5)
+        with freeze_time(T0 + timedelta(seconds=285)):
+            assert decay.decay_factor == pytest.approx(0.5**1.5)
+
     def test_the_release_never_slows_a_faster_room(self) -> None:
         """A hallway's 45 s half-life is already quicker than the release."""
         decay = Decay(half_life=45.0)

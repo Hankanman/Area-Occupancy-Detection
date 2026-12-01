@@ -68,12 +68,45 @@ class Decay:
         # is there, so its turning off is itself the room emptying: its
         # evidence fades over this half-life instead of the room's, when
         # the coordinator sets it (#697). None leaves the room's.
-        self.release_half_life: float | None = None
+        self._release_half_life: float | None = None
 
     @property
     def purpose(self) -> Purpose | None:
         """Return the resolved Purpose instance, or None."""
         return self._purpose
+
+    def _keep_progress(self, old_half_life: float) -> None:
+        """Keep the decay made so far across a half-life change.
+
+        ``decay_factor`` divides the whole elapsed time by the current
+        half-life, so while decaying, ``decay_start`` is moved to keep the
+        decay made so far (in half-lives) unchanged; the new half-life
+        applies from now on. Otherwise a change would re-scale the entire
+        decay retroactively and the factor would jump.
+        """
+        new_half_life = self.half_life
+        if not self.is_decaying or old_half_life <= 0 or new_half_life == old_half_life:
+            return
+        now = dt_util.utcnow()
+        elapsed = (now - self.decay_start).total_seconds()
+        if elapsed > 0:
+            self.decay_start = now - timedelta(
+                seconds=elapsed * new_half_life / old_half_life
+            )
+
+    @property
+    def release_half_life(self) -> float | None:
+        """The presence sensor's release half-life, if it has one (#697)."""
+        return self._release_half_life
+
+    @release_half_life.setter
+    def release_half_life(self, value: float | None) -> None:
+        """Set it from now on, keeping any decay made so far."""
+        if value == self._release_half_life:
+            return
+        old_half_life = self.half_life
+        self._release_half_life = value
+        self._keep_progress(old_half_life)
 
     def set_modifier_factor(self, factor: float) -> None:
         """Set the adjacent-areas decay-stretch factor.
@@ -83,29 +116,16 @@ class Decay:
         modifier is only ever a slowdown — a factor < 1 would speed
         decay and is never the desired behaviour.
 
-        A change applies from now on. ``decay_factor`` divides the whole
-        elapsed time by the current half-life, so while decaying,
-        ``decay_start`` is moved to keep the decay made so far (in
-        half-lives) unchanged. Otherwise every change would re-scale the
-        entire decay retroactively, and the factor would jump up or down
-        on every tick the neighbours' probabilities moved.
+        A change applies from now on, keeping the decay made so far
+        (``_keep_progress``); otherwise the factor would jump up or down on
+        every tick the neighbours' probabilities moved.
         """
         new_factor = max(1.0, float(factor))
         if new_factor == self._modifier_factor:
             return
-        if not self.is_decaying:
-            self._modifier_factor = new_factor
-            return
-        now = dt_util.utcnow()
-        elapsed = (now - self.decay_start).total_seconds()
-        old_factor = self._modifier_factor
+        old_half_life = self.half_life
         self._modifier_factor = new_factor
-        if elapsed > 0:
-            # half_life scales linearly with the modifier, so the elapsed
-            # time scales by the same ratio.
-            self.decay_start = now - timedelta(
-                seconds=elapsed * new_factor / old_factor
-            )
+        self._keep_progress(old_half_life)
 
     @property
     def modifier_factor(self) -> float:
@@ -116,8 +136,8 @@ class Decay:
     def half_life(self) -> float:
         """Return the effective half-life based on purpose, sleep window, and modifier."""
         base = self._resolve_purpose_half_life() * self._modifier_factor
-        if self.release_half_life is not None:
-            return min(base, self.release_half_life)
+        if self._release_half_life is not None:
+            return min(base, self._release_half_life)
         return base
 
     def _resolve_purpose_half_life(self) -> float:
