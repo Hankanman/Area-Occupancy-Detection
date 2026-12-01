@@ -15,7 +15,7 @@ reading, this module records what it *would* do, per area:
   real person.
 
 Shadow-mode contract: nothing here is read by the probability path.
-Like ``online_prior.py`` it accumulates per tick, crediting the time
+It accumulates per tick, crediting the time
 since the previous tick to that tick's state, ignores gaps longer than
 ``MAX_TICK_GAP_SECONDS`` (restarts, stalls), and persists via the HA
 storage helper.
@@ -27,9 +27,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from ..const import AWAY_PRIOR
+from ..const import AWAY_PRIOR, MAX_TICK_GAP_SECONDS
 from ..time_utils import ensure_utc_datetime
-from .online_prior import MAX_TICK_GAP_SECONDS
 
 # Away time needed before the learned away prior is reported: an hour of
 # being out is one errand, not a pattern.

@@ -444,31 +444,25 @@ ACCURACY_TICK_BUFFER_MAXLEN: Final = 8640
 # Hours of tick history scored against ground truth each analysis cycle.
 ACCURACY_WINDOW_HOURS: Final = 24
 
-# --- Online prior (#500, shadow mode) ---
-# Store version and key prefix for the per-entry online-prior estimator
-# state. Shared between the coordinator (persistence) and __init__.py
-# (removal cleanup) so the two never drift apart.
-# v1->v2 (2026.9.1): added the 168 weekly slot accumulators and the
-# divergence history. The migration is a passthrough (OnlinePriorState.
-# from_dict tolerates a v1 payload, preserving the scalar accumulators) —
-# see OnlinePriorStore in coordinator.py.
-ONLINE_PRIOR_STORE_VERSION: Final = 2
-ONLINE_PRIOR_STORE_KEY_PREFIX: Final = f"{DOMAIN}.online_prior"
-# The scalar shadow diff a day must stay within to count toward the #500
-# promotion gate's "30 days within tolerance". First-pass value: wider
-# than the issue's ~1e-3 aspiration because the online estimator samples
-# ticks rather than reading exact intervals, which bounds the expected diff
-# well above that on real homes. Tune from the
-# collected history before the gate is ever evaluated.
-ONLINE_PRIOR_DIFF_TOLERANCE: Final = 0.02
-# How many daily divergence summaries the store retains per area.
-ONLINE_PRIOR_DIFF_HISTORY_DAYS: Final = 90
+# Longest gap between two ticks that the per-tick learners still credit
+# to the earlier tick's state. Ticks come every DECAY_INTERVAL seconds, so
+# a longer gap means Home Assistant was stopped or stalled, and nothing is
+# known about that time.
+MAX_TICK_GAP_SECONDS: Final = 60.0
+
+# --- Stores retired in 2026.12.1 (#745) ---
+# The online prior (#500) and the shadow likelihoods (#603) duplicated what
+# the statistics learn live. Their Stores are deleted at startup and on
+# entry removal: (version, key prefix).
+RETIRED_STORES: Final[tuple[tuple[int, str], ...]] = (
+    (2, f"{DOMAIN}.online_prior"),
+    (1, f"{DOMAIN}.likelihood_shadow"),
+)
 
 # --- Accuracy history (#499, shadow mode) ---
 # The tick window is in memory and restarts with Home Assistant, so each
 # hour's ticks are folded into a per-day tally of seconds that is persisted
-# and can be pooled over a month. Same Store lifecycle as the online-prior
-# pair above. v2 (2026.11.1-pre3): tallies replace the daily rate snapshots.
+# and can be pooled over a month. v2 (2026.11.1-pre3): tallies replace the daily rate snapshots.
 ACCURACY_STORE_VERSION: Final = 2
 ACCURACY_STORE_KEY_PREFIX: Final = f"{DOMAIN}.accuracy"
 ACCURACY_HISTORY_DAYS: Final = 90
@@ -482,13 +476,6 @@ GROUND_TRUTH_STORE_KEY_PREFIX: Final = f"{DOMAIN}.ground_truth"
 # --- Closed-door hold (#558) ---
 DOOR_HOLD_STORE_VERSION: Final = 1
 DOOR_HOLD_STORE_KEY_PREFIX: Final = f"{DOMAIN}.door_hold"
-
-# --- Shadow sensor likelihoods without the database (#603) ---
-LIKELIHOOD_SHADOW_STORE_VERSION: Final = 1
-LIKELIHOOD_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.likelihood_shadow"
-# Largest gap to the database's values (probabilities, correlations) that
-# counts as agreeing for the switch-over streak.
-LIKELIHOOD_DIFF_TOLERANCE: Final = 0.05
 
 # --- Shadow area transitions without the database (#603) ---
 TRANSITION_SHADOW_STORE_VERSION: Final = 1

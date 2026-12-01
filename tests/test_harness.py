@@ -32,6 +32,7 @@ from custom_components.area_occupancy.const import (
     DB_NAME,
     DB_SCHEMA_VERSION,
     DOMAIN,
+    RETIRED_STORES,
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.db.schema import Entities
@@ -1298,6 +1299,48 @@ class TestUpgrade:
         assert "service run_analysis removed" in flags
         assert "lost k" in flags
         assert "diagnostics download failed" in flags
+
+    def test_a_retired_store_removed_is_not_flagged(self) -> None:
+        """The online prior's Store is deleted on purpose in 2026.12.1 (#745)."""
+        after = _capture()
+        after["code"] = {
+            **after["code"],
+            "retired_stores": ["area_occupancy.online_prior"],
+        }
+        after["stores"] = {}
+
+        report = upgrade.diff(_capture(), after)
+
+        assert report.flags == []
+        assert "area_occupancy.online_prior.x: retired" in report.markdown
+
+    def test_a_target_that_keeps_the_store_still_flags_its_loss(self) -> None:
+        """Retirement is the target's own: one without RETIRED_STORES retires nothing."""
+        after = _capture()
+        after["stores"] = {}
+
+        flags = upgrade.diff(_capture(), after).flags
+
+        assert "store area_occupancy.online_prior.x removed" in flags
+
+    def test_retired_stores_are_read_from_the_ref(self, monkeypatch) -> None:
+        assert upgrade.retired_stores("working") == [
+            prefix for _version, prefix in RETIRED_STORES
+        ]
+        monkeypatch.setattr(
+            upgrade, "_const_source", lambda _ref: "CONF_VERSION = 21\n"
+        )
+        assert upgrade.retired_stores("2026.11.1") == []
+
+    def test_another_store_removed_is_flagged(self) -> None:
+        before = _capture()
+        before["stores"] = {"area_occupancy.fusion.x": {"version": 1, "data": {}}}
+        after = _capture()
+        after["stores"] = {}
+
+        flags = upgrade.diff(before, after).flags
+
+        assert "store area_occupancy.fusion.x removed" in flags
 
     def test_rekeyed_entity_is_named_as_such(self) -> None:
         after = _capture()

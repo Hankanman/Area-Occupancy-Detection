@@ -82,7 +82,7 @@ reviews:
         Helper classes and functions used throughout the codebase, following
         the pattern of one module per concern (config, entity, entity_type,
         prior, decay, purpose, analysis, adjacency, trajectory, metrics,
-        online_prior, activity, door_hold, health, ground_truth and the
+        activity, door_hold, health, ground_truth and the
         shadow-mode modules). Should not import from area/ or coordinator.py.
 
     - path: "custom_components/area_occupancy/{utils,area/area,area/all_areas,data/prior,data/decay,data/entity,data/activity,data/adjacency,db/correlation}.py"

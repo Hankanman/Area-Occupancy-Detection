@@ -96,9 +96,8 @@ from datetime import datetime, time, timedelta, timezone
 import math
 from typing import Any, cast
 
-from ..const import ADJACENCY_TRANSITION_WINDOW_S
+from ..const import ADJACENCY_TRANSITION_WINDOW_S, MAX_TICK_GAP_SECONDS
 from ..time_utils import ensure_utc_datetime, to_local
-from .online_prior import MAX_TICK_GAP_SECONDS
 
 
 # Silence-duration bins (upper edges, seconds), geometric from just above

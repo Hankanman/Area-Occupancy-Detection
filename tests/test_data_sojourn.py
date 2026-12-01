@@ -5,7 +5,7 @@ from itertools import pairwise
 
 import pytest
 
-from custom_components.area_occupancy.data.online_prior import MAX_TICK_GAP_SECONDS
+from custom_components.area_occupancy.const import MAX_TICK_GAP_SECONDS
 from custom_components.area_occupancy.data.sojourn import (
     SOJOURN_EPISODE_MAX_SECONDS,
     SOJOURN_EPISODES_KEPT,
