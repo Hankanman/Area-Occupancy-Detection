@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from pathlib import Path
 import random
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
@@ -44,11 +45,13 @@ from custom_components.area_occupancy.database_seed import (
 )
 from custom_components.area_occupancy.db.core import AreaOccupancyDB
 from custom_components.area_occupancy.db.operations import (
+    convert_correlation_to_dict,
     save_area_data,
     save_entity_data,
     save_global_prior,
     save_time_priors,
 )
+from custom_components.area_occupancy.service import async_purge_area_data
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -301,6 +304,68 @@ def test_motion_keeps_its_configured_likelihoods(
     data["prob_given_true"] = 0.2
     restore_entity(motion, data)
     assert motion.prob_given_true == configured
+
+
+def test_a_changed_sensor_definition_is_not_restored(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """Learned for other active states: it starts fresh, as a live edit does."""
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    entity = area.entities.get_entity(_a_learnable_binary_sensor(area))
+    entity.prob_given_true = 0.66
+    data = entity_snapshot(entity)
+    entity.prob_given_true = 0.2
+
+    changed = {**data, "definition": [*data["definition"][:1], ["off"], None]}
+    restore_entity(entity, changed)
+    assert entity.prob_given_true == pytest.approx(0.2)
+
+    restore_entity(entity, data)
+    assert entity.prob_given_true == pytest.approx(0.66)
+
+
+def test_an_upgraded_numeric_correlation_keeps_its_sample_count() -> None:
+    """The old database's row carries the sample count the multiplier needs."""
+    row = SimpleNamespace(
+        correlation_coefficient=0.6,
+        correlation_type="occupancy_positive",
+        confidence=0.9,
+        mean_value_when_occupied=700.0,
+        mean_value_when_unoccupied=450.0,
+        std_dev_when_occupied=10.0,
+        std_dev_when_unoccupied=10.0,
+        threshold_active=None,
+        threshold_inactive=None,
+        analysis_error=None,
+        calculation_date=None,
+        sample_count=MIN_CORRELATION_SAMPLES,
+    )
+    result = convert_correlation_to_dict(row)
+    assert correlation_strength(False, result) == pytest.approx(0.6)
+
+
+async def test_a_purge_forgets_the_live_likelihoods_too(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """Reset learning: the sensors forget, and the save can't bring it back."""
+    area_name = coordinator.get_area_names()[0]
+    area = coordinator.get_area(area_name)
+    sensor = _a_learnable_binary_sensor(area)
+    entity = area.entities.get_entity(sensor)
+    default = entity.prob_given_true
+    entity.prob_given_true = 0.93
+    entity.likelihood_source = "statistics"
+    coordinator.set_correlations(area_name, {sensor: 0.93})
+
+    with patch.object(coordinator, "async_request_refresh", AsyncMock()):
+        await async_purge_area_data(coordinator.hass, coordinator, area_name, area)
+
+    fresh = area.entities.get_entity(sensor)
+    assert fresh.prob_given_true == pytest.approx(default)
+    assert fresh.likelihood_source == "none"
+    assert coordinator.get_cached_correlations(area_name) == {}
+    saved = coordinator.learned_state.areas[area.statistics_key]
+    assert saved["entities"][sensor]["prob_given_true"] == pytest.approx(default)
 
 
 def test_an_open_ended_active_range_round_trips(

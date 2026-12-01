@@ -420,24 +420,38 @@ class SensorStatistics:
         seed: SensorSeed,
     ) -> None:
         """Seed sensors new to a seeded area, each into its own series."""
-        subset = LearnableSensors(
-            binary={e: s for e, s in sensors.binary.items() if e in new},
-            numeric=[e for e in sensors.numeric if e in new],
-        )
-        series = {
-            key: spec
-            for key, spec in series_for(
-                stat_key, area_name, list(subset.binary), subset.numeric
-            ).items()
-            if key != _AREA_KEY
-        }
+
+        def subset_of(ids: set[str]) -> LearnableSensors:
+            return LearnableSensors(
+                binary={e: s for e, s in sensors.binary.items() if e in ids},
+                numeric=[e for e in sensors.numeric if e in ids],
+            )
+
+        def sensor_series(ids: set[str]) -> dict[Key, Series]:
+            subset = subset_of(ids)
+            return {
+                key: spec
+                for key, spec in series_for(
+                    stat_key, area_name, list(subset.binary), subset.numeric
+                ).items()
+                if key != _AREA_KEY
+            }
+
         # A sensor that was here before (removed, then added back) already
         # has its history: carry on from it rather than write it again.
-        last, sums = await async_last_series(self.hass, series)
-        if last is not None:
+        # Checked sensor by sensor (any one of its series with rows counts,
+        # as zero hours aren't written), so a sensor with history doesn't
+        # stop another added alongside it from being seeded.
+        _, sums = await async_last_series(self.hass, sensor_series(new))
+        if sums:
             state.sums = {**(state.sums or {}), **sums}
-            state.sensors = (state.sensors or set()) | new
-            return
+            existing = {entity for entity, _kind in sums}
+            state.sensors = (state.sensors or set()) | existing
+            new = new - existing
+            if not new:
+                return
+        subset = subset_of(new)
+        series = sensor_series(new)
         current_hour = hour_start(now)
         hours, current = await seed(now, subset)
         if self._areas.get(area_name) is not state:
@@ -519,7 +533,31 @@ class SensorStatistics:
     async def async_rename_entity(
         self, area_name: str, stat_key: str, old: str, new: str
     ) -> None:
-        """Move a sensor's statistics and hour in progress to its new entity id."""
+        """Move a sensor's statistics and hour in progress to its new entity id.
+
+        The series are moved first. If the recorder isn't ready or the move
+        fails, nothing here follows the rename: the old id then leaves the
+        area at the next analysis and the new one is seeded from the
+        recorder's history (which the recorder renamed itself), rather than
+        being taken as seeded with no history behind it.
+        """
+        if not recorder_ready(self.hass):
+            return
+        old_series = series_for(stat_key, area_name, [old], [old])
+        new_series = series_for(stat_key, area_name, [new], [new])
+        moves = {
+            spec.statistic_id: new_series[(new, kind)]
+            for (entity, kind), spec in old_series.items()
+            if entity == old
+        }
+        moved = await async_move_series(self.hass, moves)
+        _LOGGER.debug(
+            "Moved %d statistic series of %s to %s in area %s",
+            moved,
+            old,
+            new,
+            area_name,
+        )
         state = self._areas.get(area_name)
         if state is not None:
             state.accumulator.rename(old, new)
@@ -538,23 +576,6 @@ class SensorStatistics:
                 if old in numeric:
                     numeric[new] = numeric.pop(old)
                 state.pending[hour] = SensorHours(row.occupied, binary, numeric)
-        if not recorder_ready(self.hass):
-            return
-        old_series = series_for(stat_key, area_name, [old], [old])
-        new_series = series_for(stat_key, area_name, [new], [new])
-        moves = {
-            spec.statistic_id: new_series[(new, kind)]
-            for (entity, kind), spec in old_series.items()
-            if entity == old
-        }
-        moved = await async_move_series(self.hass, moves)
-        _LOGGER.debug(
-            "Moved %d statistic series of %s to %s in area %s",
-            moved,
-            old,
-            new,
-            area_name,
-        )
 
     def remove(self, area_name: str, stat_key: str, entity_ids: Sequence[str]) -> None:
         """Forget an area and delete its sensor statistics."""

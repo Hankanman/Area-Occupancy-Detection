@@ -354,12 +354,23 @@ async def async_purge_area_data(
     # Reset in-memory prior state so next calculation rebuilds cleanly.
     with contextlib.suppress(AttributeError):
         area.prior.clear_cache()
+        area.prior.source = "none"
     entity_ids = list(area.entities.entities)
     coordinator.prior_statistics.remove(area_name, area.statistics_key)
     coordinator.sensor_statistics.remove(area_name, area.statistics_key, entity_ids)
     coordinator.transition_shadow.forget_area(area_name)
+    # The live sensors forget too, or the next save would write their
+    # learned likelihoods straight back into the learned state.
+    area.entities.forget_learned()
+    coordinator.forget_correlations(area_name)
     coordinator.learned_state.forget(area.statistics_key)
     await coordinator.async_forget_seed_history(area_name)
+    # Saved now, so a crash before the next periodic save can't bring the
+    # purged history back. The area is saved again as it now is: unlearned.
+    try:
+        await coordinator.async_save_stores()
+    except Exception:  # noqa: BLE001
+        _LOGGER.warning("Saving the Stores after purge failed", exc_info=True)
 
     try:
         await coordinator.async_load_adjacency_snapshot()

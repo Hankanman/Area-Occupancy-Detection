@@ -682,6 +682,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Replace an area's correlation multipliers (from the statistics)."""
         self._cached_correlations[area_name] = correlations
 
+    def forget_correlations(self, area_name: str) -> None:
+        """Drop an area's correlation multipliers (its history was purged)."""
+        _ = self._cached_correlations.pop(area_name, None)
+
     def get_cached_correlations(self, area_name: str) -> dict[str, float]:
         """Return cached correlation strengths for the given area.
 

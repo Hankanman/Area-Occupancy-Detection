@@ -1423,7 +1423,16 @@ class EntityManager:
         self._entities[new] = entity
         return True
 
-    def refresh_from_config(self) -> None:
+    def forget_learned(self) -> None:
+        """Drop every sensor's learned likelihoods, keeping its live state.
+
+        For a purge: the sensors go back to their type defaults until the
+        next analysis learns them again, but an occupied area doesn't blink
+        empty (decay and evidence are carried, as a settings edit does).
+        """
+        self.refresh_from_config(keep_learned=False)
+
+    def refresh_from_config(self, *, keep_learned: bool = True) -> None:
         """Rebuild the entities from config, keeping what is still true.
 
         A settings edit (a threshold, a weight, one sensor added or removed)
@@ -1438,6 +1447,10 @@ class EntityManager:
         media player whose active states changed has learned what the old
         states meant. Motion and sleep likelihoods come from config and are
         never carried. Weights always come from config.
+
+        Args:
+            keep_learned: Carry the learned likelihoods too (``False`` for a
+                purge, which keeps only the live state).
         """
         previous = self._entities
         self._entities = self._factory.create_all_from_config()
@@ -1450,7 +1463,10 @@ class EntityManager:
                 or old.type.active_range != new.type.active_range
             ):
                 continue
-            if new.type.input_type not in (InputType.MOTION, InputType.SLEEP):
+            if keep_learned and new.type.input_type not in (
+                InputType.MOTION,
+                InputType.SLEEP,
+            ):
                 new.prob_given_true = old.prob_given_true
                 new.prob_given_false = old.prob_given_false
                 new.analysis_error = old.analysis_error

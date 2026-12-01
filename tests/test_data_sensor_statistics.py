@@ -14,6 +14,7 @@ from custom_components.area_occupancy.data.likelihood_statistics import (
 )
 from custom_components.area_occupancy.data.occupancy_statistics import hour_start, utc
 from custom_components.area_occupancy.data.sensor_statistics import (
+    AreaSensors,
     LearnableSensors,
     SensorStatistics,
     learnable_sensors,
@@ -21,7 +22,10 @@ from custom_components.area_occupancy.data.sensor_statistics import (
     series_for,
     statistic_ids,
 )
-from custom_components.area_occupancy.data.statistics_store import async_last_series
+from custom_components.area_occupancy.data.statistics_store import (
+    async_last_series,
+    async_move_series,
+)
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
 
@@ -213,6 +217,59 @@ async def test_a_sensor_added_later_is_seeded_on_its_own(
     )
 
 
+async def test_a_returning_sensor_does_not_stop_a_new_one_being_seeded(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """The door comes back with a CO2 sensor added in the same edit.
+
+    The door's series still hold its history, so it carries on from them;
+    the CO2 sensor has none, so it is seeded on its own. History is checked
+    sensor by sensor, not for the batch.
+    """
+    door_only = LearnableSensors(binary={DOOR: ["on"]}, numeric=[])
+    hours, current = _history()
+    asked: list[set[str]] = []
+
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
+        asked.append(set(sensors.binary) | set(sensors.numeric))
+        return hours, current
+
+    stats = SensorStatistics(hass, "entry")
+    await stats.async_prepare("Lounge", "lounge", door_only, NOW, seed)
+    await async_wait_recording_done(hass)
+    # The door leaves the area...
+    none = LearnableSensors(binary={}, numeric=[])
+    await stats.async_prepare("Lounge", "lounge", none, NOW, seed)
+    # ...and comes back alongside a new CO2 sensor.
+    await stats.async_prepare("Lounge", "lounge", SENSORS, NOW, seed)
+    await async_wait_recording_done(hass)
+
+    assert asked == [{DOOR}, {CO2}]
+    area = stats.area("Lounge")
+    assert area is not None
+    assert area.sensors == {DOOR, CO2}
+    results = await stats.async_likelihoods("Lounge", "lounge", SENSORS, NOW)
+    expected = likelihoods_from_hours(hours, current, SENSORS, NOW)
+    assert results is not None
+    assert results[CO2]["sample_count"] == expected[CO2]["sample_count"]
+
+
+async def test_a_rename_without_the_recorder_leaves_the_sensor_to_be_reseeded(
+    hass: HomeAssistant,
+) -> None:
+    """Nothing follows a rename whose series couldn't move.
+
+    The old id then leaves the area and the new one is seeded from the
+    recorder's (renamed) history, instead of being taken as seeded.
+    """
+    stats = SensorStatistics(hass, "entry")
+    stats._areas["Lounge"] = AreaSensors(seeded=True, sensors={DOOR, CO2})  # noqa: SLF001
+    await stats.async_rename_entity("Lounge", "lounge", CO2, "sensor.co2_lounge")
+    area = stats.area("Lounge")
+    assert area is not None
+    assert area.sensors == {DOOR, CO2}
+
+
 async def test_an_unseeded_sensor_keeps_what_it_has(
     recorder_mock: Recorder, hass: HomeAssistant
 ) -> None:
@@ -257,6 +314,28 @@ async def test_a_sensor_rename_moves_its_series(
     last, sums = await async_last_series(hass, old_series)
     assert last is None
     assert sums == {}
+
+
+async def test_a_move_onto_the_same_statistic_id_is_skipped(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Two entity ids that slug to one statistic id: nothing moves or clears.
+
+    Moving onto itself would import the rows into their own series and then
+    clear it, deleting the history.
+    """
+    await _seeded(hass)
+    series = {
+        key: spec
+        for key, spec in series_for("lounge", "Lounge", [], [CO2]).items()
+        if key[0] == CO2
+    }
+    moves = {spec.statistic_id: spec for spec in series.values()}
+    assert await async_move_series(hass, moves) == 0
+    await async_wait_recording_done(hass)
+    last, sums = await async_last_series(hass, series)
+    assert last is not None
+    assert sums
 
 
 async def test_nothing_without_the_recorder(hass: HomeAssistant) -> None:

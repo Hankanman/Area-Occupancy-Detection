@@ -20,7 +20,6 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any, Final, cast
 
-from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -30,6 +29,8 @@ from .entity_type import CorrelationType, InputType
 from .types import GaussianParams
 
 if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
     from ..area.area import Area
     from .entity import Entity
     from .prior import Prior
@@ -100,6 +101,24 @@ def correlation_strength(
 # --- Entities ---
 
 
+def _definition(entity: Entity) -> list[Any]:
+    """What a sensor's learned state means, JSON-safe.
+
+    Its input type, active states and active range: the comparison
+    ``refresh_from_config`` makes.
+    """
+    entity_type = entity.type
+    states = entity_type.active_states
+    active_range = entity_type.active_range
+    return [
+        str(entity_type.input_type),
+        sorted(str(s) for s in states) if states is not None else None,
+        [_bound(active_range[0]), _bound(active_range[1])]
+        if active_range is not None
+        else None,
+    ]
+
+
 def entity_snapshot(entity: Entity) -> dict[str, Any]:
     """An entity's learned and decay state, JSON-safe."""
     params = entity.learned_gaussian_params
@@ -108,6 +127,7 @@ def entity_snapshot(entity: Entity) -> dict[str, Any]:
     if evidence is None:
         evidence = entity.evidence
     return {
+        "definition": _definition(entity),
         "prob_given_true": _number(entity.prob_given_true),
         "prob_given_false": _number(entity.prob_given_false),
         "gaussian": [
@@ -138,7 +158,15 @@ def restore_entity(entity: Entity, data: Mapping[str, Any]) -> None:
     Motion and sleep sensors keep their configured likelihoods. The weight
     is never restored: it is configuration, and the area's config is the
     only place it is set.
+
+    A sensor whose definition changed since it was saved (its input type,
+    active states or range, edited while Home Assistant was down or before
+    the next save) starts fresh, as ``refresh_from_config`` does live: what
+    it learned meant something else.
     """
+    saved_definition = data.get("definition")
+    if saved_definition is not None and saved_definition != _definition(entity):
+        return
     if "is_decaying" in data:
         entity.update_decay(_when(data.get("decay_start")), bool(data["is_decaying"]))
     if "last_updated" in data:

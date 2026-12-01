@@ -94,6 +94,9 @@ def convert_correlation_to_dict(corr: Any) -> dict[str, Any]:
         "threshold_inactive": corr.threshold_inactive,
         "analysis_error": corr.analysis_error,
         "calculation_date": corr.calculation_date,
+        # The live multiplier needs it: an under-sampled numeric result has
+        # none (data.learned_state.correlation_strength).
+        "sample_count": getattr(corr, "sample_count", None),
     }
 
 
