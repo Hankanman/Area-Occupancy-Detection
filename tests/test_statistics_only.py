@@ -37,6 +37,7 @@ from custom_components.area_occupancy.data.occupancy_statistics import (
 )
 from custom_components.area_occupancy.database_seed import (
     SEED_DB_NAME,
+    SeedSource,
     copy_database,
     remove_seed_files,
     zone_hours,
@@ -89,6 +90,36 @@ def test_no_old_database_no_copy(tmp_path: Path) -> None:
     target.write_bytes(b"leftover")
     assert not copy_database(tmp_path / DB_NAME, target)
     assert not _exists(target)
+
+
+async def test_an_empty_seed_reads_only_what_each_seed_needs(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """A sensor added to one area doesn't read the whole house's history.
+
+    The old database backfilled only a sensor it hadn't seen; the empty
+    seed database reads each requested sensor once, and everything (with
+    the transitions) only when asked for all.
+    """
+    source = SeedSource(coordinator, from_file=False)
+    db = AsyncMock()
+    db.save_data = lambda: None
+    source._db = db
+
+    with patch(
+        "custom_components.area_occupancy.database_seed.record_transitions_for_entry"
+    ) as transitions:
+        await source.async_database(["binary_sensor.a"])
+        await source.async_database(["binary_sensor.a", "binary_sensor.b"])
+        assert [c.kwargs for c in db.sync_states.await_args_list] == [
+            {"only": {"binary_sensor.a"}},
+            {"only": {"binary_sensor.b"}},
+        ]
+        transitions.assert_not_called()
+
+        await source.async_database(None)
+        assert db.sync_states.await_args_list[-1].kwargs == {}
+        transitions.assert_called_once()
 
 
 # --- The upgrade ---
