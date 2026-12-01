@@ -584,9 +584,10 @@ class SensorStatistics:
             if entity == old
         }
         if await async_move_series(self.hass, moves):
-            # Part of the history is still under the old id. What did land
-            # under the new one is cleared, so the new id is seeded whole
-            # from the recorder rather than taken as having its history.
+            # Not all of it moved, so all of it is still under the old id.
+            # What did land under the new one is cleared, so the new id is
+            # seeded whole from the recorder rather than taken as having
+            # its history.
             clear_series(self.hass, [spec.statistic_id for spec in moves.values()])
             await get_instance(self.hass).async_block_till_done()
             _LOGGER.warning(

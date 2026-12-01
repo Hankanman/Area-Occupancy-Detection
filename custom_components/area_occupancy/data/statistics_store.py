@@ -193,10 +193,11 @@ async def async_move_series(
     For a sensor whose entity id changed. The recorder's own rename
     (``async_update_statistics_metadata``) only renames statistics recorded
     from entities, not external ones like these, so each series is read
-    back whole and imported under its new id. An old series is cleared
-    only once its new one is seen to hold the last row: a failed import is
-    queued again behind anything queued after it, so queue order alone
-    can't protect the old rows.
+    back whole and imported under its new id. The old series are cleared
+    only once every new one is seen to hold its last row: a failed import
+    is queued again behind anything queued after it, so queue order alone
+    can't protect the old rows. If any hasn't landed, every old series is
+    kept, so the caller can clear the new ones without losing a row.
 
     Two entity ids can give the same statistic id (the slug folds them
     together); such a move is skipped, as clearing it would delete the
@@ -260,8 +261,8 @@ async def async_move_series(
             "Statistics not yet under their new ids, so kept under the old: %s",
             ", ".join(sorted(missing)),
         )
-    # Series with no rows have nothing to lose; the rest only once moved.
-    clear_series(hass, [old for old in moves if old not in missing])
+    if not missing:
+        clear_series(hass, list(moves))
     return missing
 
 

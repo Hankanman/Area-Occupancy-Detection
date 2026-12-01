@@ -412,11 +412,20 @@ async def test_a_partial_move_leaves_the_sensor_to_be_reseeded(
 ) -> None:
     """A series that doesn't land under the new id stops the rename.
 
-    The unmoved series stays under the old id, what did land is cleared,
-    and the area still holds the old id, so the new one is seeded whole
-    rather than taken as having its history.
+    Every old series is kept, including those that did land (so no row
+    ends up under neither id), what did land is cleared, and the area
+    still holds the old id, so the new one is seeded whole rather than
+    taken as having its history.
     """
     stats, _ = await _seeded(hass)
+    old_series = {
+        key: spec
+        for key, spec in series_for("lounge", "Lounge", [], [CO2]).items()
+        if key[0] == CO2
+    }
+    _, before = await async_last_series(hass, old_series)
+    # More than one series, so some land and one doesn't.
+    assert len(before) > 1
     new_id = "sensor.co2_lounge"
     new_series = {
         key: spec
@@ -444,13 +453,8 @@ async def test_a_partial_move_leaves_the_sensor_to_be_reseeded(
     last, sums = await async_last_series(hass, new_series)
     assert last is None
     assert sums == {}
-    old_series = {
-        key: spec
-        for key, spec in series_for("lounge", "Lounge", [], [CO2]).items()
-        if key[0] == CO2
-    }
     _, kept = await async_last_series(hass, old_series)
-    assert kept
+    assert kept == before
 
 
 async def test_a_move_onto_the_same_statistic_id_is_skipped(
