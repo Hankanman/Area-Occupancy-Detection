@@ -110,6 +110,7 @@ class Instance:
         frontend: bool = True,
         with_priors: bool = True,
         force: bool = False,
+        backfill: bool = False,
     ) -> Instance:
         """Build a new instance directory, seeded and ready to start.
 
@@ -123,8 +124,13 @@ class Instance:
             time_zone: IANA time zone for the instance.
             port: Port to listen on, or 0 to pick a free one.
             frontend: Whether to load the frontend.
-            with_priors: Whether to seed the priors the history implies.
+            with_priors: Whether to seed the priors the history implies
+                (database seeding only).
             force: Replace an existing harness instance at this path.
+            backfill: Live the days through Home Assistant on a fast clock
+                (``harness.backfill``) instead of writing the integration's
+                database directly. Slower, but everything the integration
+                computes comes from its own code.
 
         Returns:
             The created instance.
@@ -149,7 +155,11 @@ class Instance:
         (path / MARKER).write_text(json.dumps({"building": True}), encoding="utf-8")
         (path / "configuration.yaml").write_text(
             mock_config.render(
-                profile, time_zone=time_zone, frontend=frontend, port=port
+                profile,
+                time_zone=time_zone,
+                frontend=frontend,
+                port=port,
+                history_days=days,
             ),
             encoding="utf-8",
         )
@@ -166,7 +176,7 @@ class Instance:
         )
 
         counts: dict[str, int] = {}
-        if days > 0:
+        if days > 0 and not backfill:
             histories = history.generate(
                 profile, days=days, time_zone=time_zone, seed=seed
             )
@@ -184,6 +194,7 @@ class Instance:
             "entry_version": entry_version,
             "days": days,
             "seed": seed,
+            "seeding": "backfill" if backfill and days > 0 else "database",
             "time_zone": time_zone,
             "port": port,
             "frontend": frontend,
@@ -194,6 +205,11 @@ class Instance:
         }
         instance = cls(path=path, meta=meta)
         instance.save()
+        if backfill and days > 0:
+            # Needs the finished instance on disk: it boots from it.
+            from . import backfill as backfill_module  # noqa: PLC0415
+
+            backfill_module.run(path, days=days, seed=str(seed))
         return instance
 
     @classmethod
@@ -461,24 +477,90 @@ class Instance:
             f"config entry did not finish setting up (state: {state}):\n{self.log_tail()}"
         )
 
+    # -- the live simulation companion -----------------------------------
+
+    @property
+    def simulator_log_path(self) -> Path:
+        """Where the companion simulation writes its progress."""
+        return self.path / "simulator.log"
+
+    def simulator_running(self) -> bool:
+        """Whether the companion simulation's process is alive."""
+        pid = self.meta.get("simulator_pid")
+        try:
+            return bool(pid) and _alive(int(pid))
+        except ValueError:
+            return False
+
+    def start_simulator(self) -> int:
+        """Run the live simulation alongside the instance until it stops.
+
+        ``scripts/harness simulate --endless`` in its own session, so it
+        keeps going after the command that started it returns; ``stop``
+        ends it. Turning ``input_boolean.harness_pause_simulation`` on in
+        Home Assistant pauses it.
+
+        Returns:
+            Its pid.
+        """
+        if self.simulator_running():
+            return int(self.meta["simulator_pid"])
+        log = self.simulator_log_path.open("a", encoding="utf-8")
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "harness",
+                "simulate",
+                "--dir",
+                str(self.path),
+                "--endless",
+            ],
+            cwd=REPO_ROOT,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            start_new_session=True,
+        )
+        self.meta["simulator_pid"] = process.pid
+        self.save()
+        return process.pid
+
+    def stop_simulator(self, *, timeout: float = 10.0) -> None:
+        """End the companion simulation, if one is running."""
+        pid = self.meta.get("simulator_pid")
+        if pid:
+            with contextlib.suppress(OSError, ValueError):
+                os.kill(int(pid), signal.SIGTERM)
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline and _alive(int(pid)):
+                    time.sleep(0.2)
+                if _alive(int(pid)):
+                    os.kill(int(pid), signal.SIGKILL)
+        if "simulator_pid" in self.meta:
+            self.meta["simulator_pid"] = None
+            self.save()
+
     def stop(self, *, timeout: float = 90.0) -> None:
         """Stop the instance, waiting for a clean shutdown.
 
         Waiting matters: Home Assistant defers registry and store writes
         while it is still starting, so a killed instance can leave ``.storage``
         showing pre-migration state even though the migration ran. A clean
-        shutdown flushes everything.
+        shutdown flushes everything. The companion simulation, if any, is
+        stopped first.
 
         Args:
             timeout: Seconds to wait before escalating to SIGKILL.
         """
+        self.stop_simulator()
         pid = self.meta.get("pid")
         if not pid:
             return
         pid = int(pid)
         try:
             os.kill(pid, signal.SIGTERM)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             self.meta["pid"] = None
             self.save()
             return

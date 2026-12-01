@@ -11,7 +11,7 @@ prevent the rest of the diagnostic from being produced.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -31,10 +31,10 @@ from .const import (
 )
 from .data.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
-    AccuracyTally,
     accuracy_summary,
     metrics_from_tally,
     metrics_to_diagnostics,
+    pool_days,
 )
 from .db import queries
 
@@ -76,6 +76,7 @@ def _entity_snapshot(entity: Entity, correlation: float | None) -> dict[str, Any
         "previous_evidence": entity.previous_evidence,
         "last_updated": _isoformat(entity.last_updated),
         "analysis_error": entity.analysis_error,
+        "likelihood_source": entity.likelihood_source,
         "correlation_type": entity.correlation_type,
         "correlation_strength": correlation,
         "learned_active_range": (
@@ -138,10 +139,7 @@ def _area_config_snapshot(area: Area) -> dict[str, Any]:
         "decay": {"enabled": decay.enabled, "half_life": decay.half_life},
         "wasp_in_box": {
             "enabled": wasp.enabled,
-            "motion_timeout": wasp.motion_timeout,
-            "weight": wasp.weight,
             "max_duration": wasp.max_duration,
-            "verification_delay": wasp.verification_delay,
         },
         "weights": {
             "motion": weights.motion,
@@ -157,7 +155,6 @@ def _area_config_snapshot(area: Area) -> dict[str, Any]:
             "wifi_clients": weights.wifi_clients,
             "custom_binary": weights.custom_binary,
             "custom_numeric": weights.custom_numeric,
-            "wasp": weights.wasp,
         },
         "min_prior_override": getattr(config, "min_prior_override", None),
         "motion_timeout": sensors.motion_timeout,
@@ -193,6 +190,33 @@ def _health_snapshot(area: Area) -> dict[str, Any]:
     }
 
 
+def _prior_statistics(
+    coordinator: AreaOccupancyCoordinator, area_name: str, area: Area
+) -> dict[str, Any]:
+    """Where the prior comes from, and the database's value beside it (#500)."""
+    prior = area.prior
+    series = coordinator.prior_statistics.series(area_name)
+    occupied, observed, *_ = series.accumulator.current if series else (0.0, 0.0)
+    return {
+        "source": prior.source,
+        "global_prior": round(prior.global_prior, 4)
+        if prior.global_prior is not None
+        else None,
+        "database_global_prior": round(prior.database_global_prior, 4)
+        if prior.database_global_prior is not None
+        else None,
+        "statistics_key": area.statistics_key,
+        "seeded": series.seeded if series else False,
+        "ready": series.ready if series else False,
+        "last_hour_written": series.last_written.isoformat()
+        if series and series.last_written
+        else None,
+        "pending_hours": len(series.pending) if series else 0,
+        "current_hour_occupied_seconds": round(occupied, 1),
+        "current_hour_observed_seconds": round(observed, 1),
+    }
+
+
 def _accuracy_days(
     coordinator: AreaOccupancyCoordinator, area_name: str
 ) -> dict[str, Any]:
@@ -212,15 +236,15 @@ def _accuracy_days(
         }
         for day, tally in list(days.items())[-14:]
     ]
-    recent = list(days.items())[-ACCURACY_SUMMARY_DAYS:]
-    pooled = AccuracyTally()
-    for _day, tally in recent:
-        pooled.add(tally)
+    recent, pooled = pool_days(
+        days,
+        (dt_util.now().date() - timedelta(days=ACCURACY_SUMMARY_DAYS - 1)).isoformat(),
+    )
     return {
         "history": history,
         "last_30_days": {
             "days": len(recent),
-            "first_day": recent[0][0] if recent else None,
+            "first_day": recent[0] if recent else None,
             **accuracy_summary(
                 metrics_from_tally(pooled, min_class_seconds=ACCURACY_MIN_CLASS_SECONDS)
             ),
@@ -317,12 +341,29 @@ def _area_snapshot(
         if accuracy is not None:
             current["accuracy"] = metrics_to_diagnostics(accuracy)
             current["accuracy"].update(_accuracy_days(coordinator, area_name))
+        current["prior_statistics"] = _prior_statistics(coordinator, area_name, area)
+        sensors = coordinator.sensor_statistics.area(area_name)
+        current["sensor_statistics"] = {
+            "seeded": sensors.seeded if sensors else False,
+            "ready": sensors.ready if sensors else False,
+            "last_hour_written": sensors.last_written.isoformat()
+            if sensors and sensors.last_written
+            else None,
+            "pending_hours": len(sensors.pending) if sensors else 0,
+            "from_statistics": sorted(
+                entity_id
+                for entity_id, entity in area.entities.entities.items()
+                if entity.likelihood_source == "statistics"
+            ),
+        }
         estimator = coordinator.online_prior_for(area_name)
         if estimator is not None:
             now = dt_util.utcnow()
             online_value = estimator.prior(now)
             if online_value is not None:
-                db_prior = area.prior.global_prior
+                db_prior = area.prior.database_global_prior
+                if db_prior is None:
+                    db_prior = area.prior.global_prior
                 current["online_prior"] = {
                     "shadow_mode": True,
                     "value": round(online_value, 4),
@@ -353,7 +394,9 @@ def _area_snapshot(
         if likelihood_shadow is not None:
             from .data.analysis import db_likelihoods  # noqa: PLC0415
 
-            comparison = likelihood_shadow.compare(db_likelihoods(area))
+            comparison = likelihood_shadow.compare(
+                coordinator.database_likelihoods.get(area_name) or db_likelihoods(area)
+            )
             current["likelihood_shadow"] = {
                 "shadow_mode": True,
                 "engaged": False,
@@ -374,6 +417,9 @@ def _area_snapshot(
         sojourn = coordinator.sojourn_for(area_name)
         if sojourn is not None and (summary := sojourn.summary()):
             current["sojourn"] = summary
+        shower = coordinator.shower_shadow_for(area_name)
+        if shower is not None and (summary := shower.summary()):
+            current["shower_stretch"] = summary
         door_hold = coordinator.door_hold_for(area_name)
         current["door_hold"] = {
             "enabled": area.config.closed_door_hold,
@@ -544,8 +590,9 @@ async def async_get_config_entry_diagnostics(
         "database": database_section,
         # Area transitions learned live, beside the database's (#603).
         "transition_shadow": {
-            "shadow_mode": True,
-            "engaged": False,
+            # Seeded: these counts drive the adjacency boost (#500).
+            "shadow_mode": not transitions.state.seeded,
+            "engaged": transitions.state.seeded,
             "max_diff": comparison["max_diff"],
             "diff_tolerance": TRANSITION_DIFF_TOLERANCE,
             "days_within_tolerance": transitions.days_within_tolerance(

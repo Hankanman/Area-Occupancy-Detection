@@ -4,11 +4,14 @@ from __future__ import annotations
 
 # Standard library imports
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 import contextlib
 from datetime import datetime, timedelta
 import logging
+import math
 from typing import Any, cast
+
+from sqlalchemy.exc import SQLAlchemyError
 
 # Home Assistant imports
 from homeassistant.config_entries import ConfigEntry
@@ -29,6 +32,8 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
+
+from . import database_seed
 
 # Local imports
 from .area import AllAreas, Area, AreaDeviceHandle, FloorAreas
@@ -55,14 +60,18 @@ from .const import (
     GROUND_TRUTH_STORE_VERSION,
     LIKELIHOOD_SHADOW_STORE_KEY_PREFIX,
     LIKELIHOOD_SHADOW_STORE_VERSION,
+    OBSERVED_GAP_TOLERANCE_SECONDS,
     ONLINE_PRIOR_STORE_KEY_PREFIX,
     ONLINE_PRIOR_STORE_VERSION,
     SAVE_INTERVAL,
+    SHOWER_SHADOW_STORE_KEY_PREFIX,
+    SHOWER_SHADOW_STORE_VERSION,
     SOJOURN_STORE_KEY_PREFIX,
     SOJOURN_STORE_VERSION,
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
     TRANSITION_SHADOW_STORE_VERSION,
 )
+from .data.activity import ActivityId
 from .data.adjacency import (
     BoostContribution,
     DecayModifierContribution,
@@ -86,8 +95,17 @@ from .data.fusion import FusionLearner, FusionState, FusionTick
 from .data.ground_truth import LabelerState, LiveLabeler
 from .data.health import SensorHealthRepairs
 from .data.likelihood_shadow import LikelihoodShadow, LikelihoodShadowState
+from .data.likelihood_statistics import SensorHours
 from .data.metrics import AccuracyMetrics, AccuracyTally, TickSample
+from .data.occupancy_statistics import HourlyTotals, HourTotals
 from .data.online_prior import OnlinePriorEstimator, OnlinePriorState
+from .data.prior_statistics import PriorStatistics
+from .data.sensor_statistics import (
+    LearnableSensors,
+    SensorStatistics,
+    learnable_sensors,
+)
+from .data.shower_shadow import ShowerShadow, ShowerState
 from .data.sojourn import (
     SOJOURN_START_MIN_THRESHOLD_FRAC,
     SojournShadow,
@@ -102,6 +120,19 @@ from .time_utils import to_local
 from .utils import clamp_probability, evidence_value, format_area_names, logit
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _max_reading(entities: list[Any]) -> float | None:
+    """The highest finite numeric state among ``entities``, or None."""
+    readings: list[float] = []
+    for entity in entities:
+        try:
+            value = float(entity.state)
+        except TypeError, ValueError:
+            continue
+        if math.isfinite(value):
+            readings.append(value)
+    return max(readings) if readings else None
 
 
 def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
@@ -152,6 +183,11 @@ def _doors_open(states: Iterable[str]) -> bool | None:
         if state not in _DOOR_CLOSED_STATES:
             seen_unknown = True
     return None if seen_unknown else False
+
+
+def _door_reading(state: Any) -> bool | None:
+    """One door's state as the hold reads it: open, closed or unreadable."""
+    return _doors_open([str(state.state)] if state is not None else ["unavailable"])
 
 
 def _area_is_fading(area: Area) -> bool:
@@ -338,6 +374,19 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ONLINE_PRIOR_STORE_VERSION,
             f"{ONLINE_PRIOR_STORE_KEY_PREFIX}.{self.entry_id}",
         )
+        # The prior's hourly statistics (#500): occupied and observed time,
+        # accumulated each tick and kept in the recorder's long-term
+        # statistics; the hourly analysis computes the prior from them.
+        self.prior_statistics: PriorStatistics = PriorStatistics(hass, self.entry_id)
+        # The likelihoods' hourly statistics (#500), per learnable sensor.
+        self.sensor_statistics: SensorStatistics = SensorStatistics(hass, self.entry_id)
+        # What the database taught each sensor, captured before statistics
+        # replace it, so the likelihood shadow still compares with the
+        # database (#500 transition release).
+        self.database_likelihoods: dict[str, dict[str, dict[str, float]]] = {}
+        # When each area last had a motion sensor reporting, for observed
+        # time (gaps up to OBSERVED_GAP_TOLERANCE_SECONDS are bridged).
+        self._motion_reported_at: dict[str, datetime] = {}
         # Live ground-truth labellers (#603): label each tick by the same
         # rule the database applies after the fact, so learners don't need
         # the database to know the truth.
@@ -364,8 +413,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             SOJOURN_STORE_VERSION,
             f"{SOJOURN_STORE_KEY_PREFIX}.{self.entry_id}",
         )
+        # Showering decay-stretch shadow (#676).
+        self._shower_shadows: dict[str, ShowerShadow] = {}
+        self._shower_shadow_store: Store[dict[str, dict[str, Any]]] = Store(
+            hass,
+            SHOWER_SHADOW_STORE_VERSION,
+            f"{SHOWER_SHADOW_STORE_KEY_PREFIX}.{self.entry_id}",
+        )
         # Closed-door holds (#558), persisted so a restart keeps a hold.
         self._door_holds: dict[str, DoorHold] = {}
+        # Areas whose Wasp in Box sensor the platform created; when the
+        # setting changes, the entry reloads to add or remove it (#705).
+        self.wasp_sensor_areas: set[str] = set()
         self._door_hold_store: Store[dict[str, dict[str, Any]]] = Store(
             hass,
             DOOR_HOLD_STORE_VERSION,
@@ -382,6 +441,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Live transition counts (#603), fed every area's latest label.
         self._latest_labels: dict[str, bool] = {}
         self._transition_shadow = TransitionShadow()
+        # The database's counts as last loaded, for the comparison (#500).
+        self._database_transition_counts: dict[str, dict[int, dict[str, float]]] = {}
         self._transition_shadow_store: Store[dict[str, Any]] = Store(
             hass,
             TRANSITION_SHADOW_STORE_VERSION,
@@ -452,7 +513,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     exc_info=True,
                 )
                 self._cached_correlations[area_name] = {}
-            except (AttributeError, ValueError, OSError, RuntimeError):
+            except AttributeError, ValueError, OSError, RuntimeError:
                 _LOGGER.debug(
                     "Failed to load entity correlations for area %s",
                     area_name,
@@ -560,24 +621,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Get list of all configured area names."""
         return list(self.areas.keys())
 
-    def find_area_for_entity(self, entity_id: str) -> str | None:
-        """Find which area contains a specific entity.
-
-        Args:
-            entity_id: The entity ID to search for
-
-        Returns:
-            Area name if entity is found, None otherwise
-        """
-        for area_name, area in self.areas.items():
-            try:
-                area.entities.get_entity(entity_id)
-            except ValueError:
-                continue
-            else:
-                return area_name
-        return None
-
     def get_all_areas(self) -> AllAreas:
         """Get or create the AllAreas aggregator instance.
 
@@ -644,7 +687,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         return self._stop_requested
 
-    def _on_homeassistant_stop(self, _event: Event) -> None:
+    async def _on_homeassistant_stop(self, _event: Event) -> None:
         """Handle HA's ``EVENT_HOMEASSISTANT_STOP``.
 
         Setting the flag is enough for the analysis pipeline (which polls
@@ -671,6 +714,20 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._save_timer is not None:
             self._save_timer()
             self._save_timer = None
+        # HA does not unload config entries when it stops, so this is the
+        # only chance to keep what was learned since the last periodic save.
+        try:
+            await self.hass.async_add_executor_job(self.db.save_data)
+        except (HomeAssistantError, OSError, RuntimeError, SQLAlchemyError) as err:
+            # Whatever the database does, the Stores are still saved below.
+            _LOGGER.error(
+                "Failed to save the database before Home Assistant stopped: %s", err
+            )
+        await self.async_save_stores()
+        _LOGGER.info(
+            "Saved learned state before Home Assistant stopped, for areas: %s",
+            format_area_names(self),
+        )
 
     # --- Public Methods ---
     def _validate_areas_configured(self) -> None:
@@ -713,7 +770,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # area_id (e.g. historical rows left behind by reconfiguration).
             try:
                 await self._prune_fully_orphaned_db_areas()
-            except (HomeAssistantError, OSError, RuntimeError):
+            except HomeAssistantError, OSError, RuntimeError:
                 _LOGGER.debug(
                     "Pruning fully-orphaned DB areas failed at startup",
                     exc_info=True,
@@ -730,6 +787,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._online_priors[area_name] = OnlinePriorEstimator(
                         OnlinePriorState.from_dict(stored_priors[area_name])
                     )
+
+            # Restore the prior statistics' hours in progress (#500)
+            await self.prior_statistics.async_load(list(self.areas))
+            await self.sensor_statistics.async_load(list(self.areas))
 
             # Restore the daily accuracy tallies (#499) for known areas
             stored_accuracy = await self._accuracy_store.async_load() or {}
@@ -973,6 +1034,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._observe_continuity(area_name, area, now, is_occupied)
         self._observe_sojourn(area_name, area, now, probability, is_occupied)
+        self._observe_shower_shadow(area_name, area, now, is_occupied)
         self._accuracy_ticks.setdefault(
             area_name, deque(maxlen=ACCURACY_TICK_BUFFER_MAXLEN)
         ).append(
@@ -992,9 +1054,21 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._online_priors.setdefault(area_name, OnlinePriorEstimator()).observe(
             motion_active=truth, now=now
         )
+        away = self.household_away()
+        # Every tick, so the last-reported time stays fresh while occupied.
+        reporting = self._motion_reporting(area_name, area, now)
+        # The prior's statistics (#500), counted as the database counts
+        # them: away time is neither occupied nor observed.
+        self.prior_statistics.observe(
+            area_name,
+            area.statistics_key,
+            now,
+            occupied=truth and not away,
+            observed=(truth or reporting) and not away,
+            max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
+        )
         # Away mode (#584, shadow): what the away prior would have decided.
         # The extra probability calculation only runs while away.
-        away = self.household_away()
         away_shadow = (
             self._away_shadow.setdefault(area_name, AwayShadow())
             if away
@@ -1107,10 +1181,26 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     continue
                 try:
                     numeric[entity_id] = float(entity.state)
-                except (TypeError, ValueError):
+                except TypeError, ValueError:
                     continue
         self._likelihood_shadow.setdefault(area_name, LikelihoodShadow()).observe(
             now=now, label=truth, binary=binary, numeric=numeric
+        )
+        # The likelihoods' statistics (#500): the learnable sensors only,
+        # labelled as the database labels them (away time included).
+        learnable = learnable_sensors(area.entities.entities)
+        entities = area.entities.entities
+        self.sensor_statistics.observe(
+            area_name,
+            area.statistics_key,
+            now,
+            occupied=truth,
+            binary={
+                entity_id: (binary.get(entity_id, False), entities[entity_id].available)
+                for entity_id in learnable.binary
+            },
+            numeric={k: v for k, v in numeric.items() if k in learnable.numeric},
+            max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
         )
 
     @property
@@ -1119,14 +1209,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._transition_shadow
 
     def db_transition_counts(self) -> dict[str, dict[int, dict[str, float]]]:
-        """The database's transition counts, keyed like the live shadow."""
-        return {
-            f"{from_area}|{mid_area}": by_hour
-            for (
-                from_area,
-                mid_area,
-            ), by_hour in self._adjacency_snapshot.counts.items()
-        }
+        """The database's transition counts, keyed like the live learner."""
+        return self._database_transition_counts
 
     async def async_save_transition_shadow(self) -> None:
         """Persist the live transition counts via the HA storage helper."""
@@ -1187,14 +1271,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             motion_on=any(
                 entity.evidence is True
                 and entity.type.input_type == InputType.MOTION
-                and entity.entity_id != area.wasp_entity_id
                 and getattr(entity, "is_stuck", False) is not True
                 for entity in area.entities.entities.values()
             ),
             presence_on=any(
                 entity.evidence is True
                 and getattr(entity, "is_stuck", False) is not True
-                and entity.entity_id != area.wasp_entity_id
                 and (
                     entity.type.input_type in DOOR_HOLD_CONFIRMING_TYPES
                     or (
@@ -1216,6 +1298,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stored_holds = await self._door_hold_store.async_load() or {}
         stored_continuity = await self._continuity_store.async_load() or {}
         stored_sojourn = await self._sojourn_store.async_load() or {}
+        stored_showers = await self._shower_shadow_store.async_load() or {}
         for area_name in self.areas:
             if area_name in stored_holds:
                 self._door_holds[area_name] = DoorHold(
@@ -1228,6 +1311,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if area_name in stored_sojourn:
                 self._sojourn[area_name] = SojournShadow(
                     SojournState.from_dict(stored_sojourn[area_name])
+                )
+            if area_name in stored_showers:
+                self._shower_shadows[area_name] = ShowerShadow(
+                    ShowerState.from_dict(stored_showers[area_name])
                 )
 
     def continuity_for(self, area_name: str) -> ContinuityShadow | None:
@@ -1348,6 +1435,41 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             {name: s.state.to_dict() for name, s in self._sojourn.items()}
         )
 
+    def shower_shadow_for(self, area_name: str) -> ShowerShadow | None:
+        """The area's showering decay-stretch shadow, if it has one (#676)."""
+        return self._shower_shadows.get(area_name)
+
+    def _observe_shower_shadow(
+        self, area_name: str, area: Area, now: datetime, is_occupied: bool
+    ) -> None:
+        """Record one tick of the showering decay-stretch shadow (#676).
+
+        Only areas with a humidity sensor and decay: showering is detected
+        from humidity, and a room that never decays never clears.
+        """
+        sensors = [
+            entity
+            for entity in area.entities.entities.values()
+            if entity.type.input_type == InputType.HUMIDITY
+        ]
+        if not sensors or not area.config.decay.enabled:
+            _ = self._shower_shadows.pop(area_name, None)
+            return
+        self._shower_shadows.setdefault(area_name, ShowerShadow()).observe(
+            now,
+            present=_ground_truth_present(area),
+            occupied=is_occupied,
+            showering=area.detected_activity().activity_id
+            in (ActivityId.SHOWERING, ActivityId.BATHING),
+            humidity=_max_reading(sensors),
+        )
+
+    async def async_save_shower_shadow(self) -> None:
+        """Persist the showering decay-stretch shadow via the HA storage helper."""
+        await self._shower_shadow_store.async_save(
+            {name: s.state.to_dict() for name, s in self._shower_shadows.items()}
+        )
+
     async def async_save_continuity(self) -> None:
         """Persist the presence-continuity shadow via the HA storage helper."""
         await self._continuity_store.async_save(
@@ -1386,6 +1508,104 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> DecayModifierContribution | None:
         """Return the cached decay modifier for ``area_name`` this tick."""
         return self._adjacency_decay_modifiers.get(area_name)
+
+    def _motion_reporting(self, area_name: str, area: Area, now: datetime) -> bool:
+        """Whether the area is watched: a motion sensor reporting (#574).
+
+        Any state but ``unknown``/``unavailable`` counts, as it does for the
+        database's observed intervals, and a gap of up to
+        ``OBSERVED_GAP_TOLERANCE_SECONDS`` since one last reported is
+        bridged, as the database merges its intervals.
+        """
+        if any(
+            entity.type.input_type is InputType.MOTION and entity.available
+            for entity in area.entities.entities.values()
+        ):
+            self._motion_reported_at[area_name] = now
+            return True
+        last = self._motion_reported_at.get(area_name)
+        return (
+            last is not None
+            and (now - last).total_seconds() <= OBSERVED_GAP_TOLERANCE_SECONDS
+        )
+
+    async def async_prepare_prior_statistics(self) -> None:
+        """Ready each area's prior statistics before the priors are computed.
+
+        Reads the running sums back from the recorder after a restart and,
+        the first time, replays the database's history into statistics
+        (#500). Runs after the away spans are refreshed, so the replay
+        leaves out away time exactly as the database's prior does.
+        """
+        now = dt_util.utcnow()
+        for area_name, area in self.areas.items():
+
+            async def seed(
+                at: datetime, name: str = area_name
+            ) -> tuple[HourlyTotals, HourTotals]:
+                return await database_seed.async_prior_seed(self, name, at)
+
+            try:
+                await self.prior_statistics.async_prepare(
+                    area_name, area.statistics_key, now, seed
+                )
+            except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
+                _LOGGER.warning(
+                    "Could not prepare the prior statistics for area %s: %s",
+                    area_name,
+                    err,
+                )
+
+    async def async_apply_sensor_statistics(self) -> None:
+        """Put the statistics' likelihoods in use, once they're ready (#500).
+
+        Runs after the database's correlation analysis, whose values stay in
+        use for any area whose statistics aren't ready, and are kept for the
+        likelihood shadow's comparison. The first run copies each area's
+        history from the database once.
+        """
+        from .data.analysis import db_likelihoods  # noqa: PLC0415
+
+        now = dt_util.utcnow()
+        for area_name, area in self.areas.items():
+            self.database_likelihoods[area_name] = db_likelihoods(area)
+            for entity in area.entities.entities.values():
+                entity.likelihood_source = "database"
+            sensors = learnable_sensors(area.entities.entities)
+
+            async def seed(
+                at: datetime, name: str = area_name, learn: LearnableSensors = sensors
+            ) -> tuple[dict[datetime, SensorHours], SensorHours]:
+                return await database_seed.async_sensor_seed(
+                    self, name, learn.binary, learn.numeric, at
+                )
+
+            try:
+                await self.sensor_statistics.async_prepare(
+                    area_name, area.statistics_key, sensors, now, seed
+                )
+                results = await self.sensor_statistics.async_likelihoods(
+                    area_name, area.statistics_key, sensors, now
+                )
+            except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
+                _LOGGER.warning(
+                    "Could not use the sensor statistics for area %s; keeping "
+                    "the database's likelihoods: %s",
+                    area_name,
+                    err,
+                )
+                continue
+            if results is None:
+                continue
+            for entity_id, result in results.items():
+                entity = area.entities.entities.get(entity_id)
+                if entity is None:
+                    continue
+                if entity_id in sensors.binary:
+                    entity.update_binary_likelihoods(result)
+                else:
+                    entity.update_correlation(result)
+                entity.likelihood_source = "statistics"
 
     def household_away(self) -> bool:
         """Whether the away-mode entity says the household is away (#584).
@@ -1618,8 +1838,38 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         snapshot = await self.hass.async_add_executor_job(
             load_adjacency_snapshot, self.db, self.entry_id
         )
-        if snapshot is not None:
-            self._adjacency_snapshot = snapshot
+        if snapshot is None:
+            return
+        self._database_transition_counts = {
+            f"{from_area}|{mid_area}": by_hour
+            for (from_area, mid_area), by_hour in snapshot.counts.items()
+        }
+        if self._transition_shadow.state.seeded:
+            # The live counts drive the boost once seeded (#500); the
+            # database's are kept above for the comparison.
+            snapshot = AdjacencySnapshot(
+                adjacency_index=snapshot.adjacency_index,
+                counts=self._transition_shadow.snapshot_counts(),
+            )
+        self._adjacency_snapshot = snapshot
+
+    async def async_seed_transitions(self) -> None:
+        """Copy the database's transition counts into the live learner, once (#500).
+
+        Runs straight after the database's own transition step, so the
+        copied counts are decayed to now. The snapshot picks them up on its
+        next reload, at the end of the same analysis.
+        """
+        if self._transition_shadow.state.seeded:
+            return
+        counts = await database_seed.async_transition_seed(self)
+        if counts is None:
+            return
+        self._transition_shadow.seed(counts, dt_util.utcnow())
+        await self.async_save_transition_shadow()
+        _LOGGER.info(
+            "Area transitions seeded from the database: %d chains", len(counts)
+        )
 
     def trajectory_for(self, target_area: str, *, now: datetime) -> Trajectory:
         """Return the trajectory describing recent ends excluding target.
@@ -1633,6 +1883,42 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._trajectory_tracker.trajectory_for(
             target_area, hour_of_week=hour_of_week, now=now
         )
+
+    async def async_save_stores(self) -> None:
+        """Save every learned state kept in Home Assistant Stores.
+
+        Runs on Home Assistant's stop event, on the periodic save timer and
+        on unload. HA does not unload config entries when it stops, so
+        ``async_shutdown`` alone never ran on a restart and everything
+        learned since the last hourly save was lost (the shadow likelihoods,
+        saved nowhere else, were never kept at all). Each Store is saved on
+        its own, so one failure doesn't stop the rest.
+        """
+        saves: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = (
+            ("prior statistics", self.prior_statistics.async_save),
+            ("sensor statistics", self.sensor_statistics.async_save),
+            ("online-prior shadow state", self.async_save_online_priors),
+            ("live transition counts", self.async_save_transition_shadow),
+            ("shadow likelihoods", self.async_save_likelihood_shadow),
+            ("ground-truth labellers", self.async_save_ground_truth),
+            ("continuity shadow", self.async_save_continuity),
+            ("shower shadow", self.async_save_shower_shadow),
+            ("sojourn shadow", self.async_save_sojourn),
+            ("closed-door holds", self.async_save_door_holds),
+            ("away-mode shadow state", self.async_save_away_shadow),
+            ("accuracy history", self.async_save_accuracy_history),
+            ("learned-fusion shadow state", self.async_save_fusion_state),
+        )
+        for what, save in saves:
+            try:
+                await save()
+            except (HomeAssistantError, OSError, RuntimeError) as err:
+                _LOGGER.warning(
+                    "Failed to save the %s for areas: %s: %s",
+                    what,
+                    format_area_names(self),
+                    err,
+                )
 
     async def async_shutdown(self) -> None:
         """Shutdown the coordinator.
@@ -1683,87 +1969,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 err,
             )
 
-        # Step 2b: Persist online-prior shadow state so a restart doesn't
-        # silently drop the occupied-seconds numerator while the period
-        # denominator (anchored at first_observation) keeps growing —
-        # previously this was only saved once per hour by the analysis
-        # pipeline, biasing the online prior low across every restart.
-        try:
-            await self.async_save_online_priors()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save online-prior shadow state for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_transition_shadow()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning("Failed to save live transition counts: %s", err)
-        try:
-            await self.async_save_likelihood_shadow()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save shadow likelihoods for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_ground_truth()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save ground-truth labellers for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_continuity()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save the continuity shadow for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_sojourn()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save the sojourn shadow for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_door_holds()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save closed-door holds for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_away_shadow()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save away-mode shadow state for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_accuracy_history()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save accuracy history for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
-        try:
-            await self.async_save_fusion_state()
-        except (HomeAssistantError, OSError, RuntimeError) as err:
-            _LOGGER.warning(
-                "Failed to save learned-fusion shadow state for areas: %s: %s",
-                format_area_names(self),
-                err,
-            )
+        # Step 2b: Persist the learned state kept in HA Stores.
+        await self.async_save_stores()
 
         # Step 3: Cancel all area state listeners
         for listener in self._area_state_listeners.values():
@@ -1793,7 +2000,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except (HomeAssistantError, OSError, RuntimeError) as err:
             _LOGGER.warning("Failed to save sensor health Ignore choices: %s", err)
         for area in list(self.areas.values()):
-            await area.async_cleanup()
+            await area.async_cleanup(removed=False)
 
         # Step 8: Reset AllAreas and floor aggregators to release references to old areas
         # This must be done after areas are cleaned up to break circular references
@@ -1899,6 +2106,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 area.config.area_id,
             )
 
+        self.prior_statistics.remove(area_name, area.statistics_key)
+        self.sensor_statistics.remove(
+            area_name, area.statistics_key, list(area.entities.entities)
+        )
+        self._transition_shadow.forget_area(area_name)
+
         # Delete all database records for this area
         try:
             deleted_count = await self.hass.async_add_executor_job(
@@ -1979,6 +2192,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         err,
                     )
 
+            self.prior_statistics.remove(area_name or area_id, area_id)
+            orphan = self.areas.get(area_name) if area_name else None
+            self.sensor_statistics.remove(
+                area_name or area_id,
+                area_id,
+                list(orphan.entities.entities) if orphan else [],
+            )
+
             # Clean up database records if we found the area_name
             if area_name:
                 try:
@@ -2044,7 +2265,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     .first()
                 )
                 return result[0] if result else None
-        except (OSError, RuntimeError, HomeAssistantError):
+        except OSError, RuntimeError, HomeAssistantError:
             _LOGGER.exception(
                 "Failed to look up area_name for area_id '%s' from DB", area_id
             )
@@ -2064,7 +2285,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     .all()
                 )
                 return [(row[0], row[1]) for row in rows]
-        except (OSError, RuntimeError, HomeAssistantError):
+        except OSError, RuntimeError, HomeAssistantError:
             _LOGGER.exception(
                 "Failed to list DB areas for entry '%s' during orphan prune",
                 self.entry_id,
@@ -2121,96 +2342,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "Failed to prune orphaned DB area '%s': %s", area_name, err
                 )
 
-    async def async_update_options(self, options: dict[str, Any]) -> None:
-        """Update coordinator options.
-
-        Args:
-            options: Updated options dict (may contain CONF_AREAS for multi-area updates)
-        """
-        if self.config_entry is None:
-            raise HomeAssistantError("Cannot update options: config_entry is None")
-
-        # Load new areas into a temporary dict first to avoid race condition
-        # where self.areas is empty while platform entities are still active
-        new_areas: dict[str, Area] = {}
-        self._load_areas_from_config(
-            target_dict=new_areas
-        )  # orphans already cleaned at setup
-
-        # Identify areas that will be removed by comparing old and new area names
-        removed_area_names = set(self.areas.keys()) - set(new_areas.keys())
-        if removed_area_names:
-            _LOGGER.info(
-                "Cleaning up %d removed area(s): %s",
-                len(removed_area_names),
-                ", ".join(removed_area_names),
-            )
-
-            for area_name in removed_area_names:
-                area = self.areas.get(area_name)
-                if area:
-                    await self._cleanup_removed_area(area_name, area)
-
-        # Cancel existing entity state listeners (will be recreated with new entity lists)
-        for listener in self._area_state_listeners.values():
-            listener()
-        self._area_state_listeners.clear()
-
-        # Reset AllAreas aggregator to release references to old areas
-        self._all_areas = None
-        _LOGGER.debug("Reset AllAreas aggregator after area update")
-
-        # Atomically replace self.areas with new_areas
-        # This ensures self.areas is never empty when platform entities can access it
-        self.areas = new_areas
-
-        # Update area handles to point to new Area objects
-        # This ensures platform entities can access the updated areas
-        for area_name, area in self.areas.items():
-            self.get_area_handle(area_name).attach(area)
-
-        # Update each area's configuration
-        # Clean up and recreate entities from new config first
-        for area_name, area in self.areas.items():
-            _LOGGER.info(
-                "Configuration updated, re-initializing entities for area: %s",
-                area_name,
-            )
-
-            # Clean up existing entity tracking and recreate from new config
-            # This ensures entities match the updated configuration
-            await area.entities.cleanup()
-
-            # Area components are now initialized synchronously in __init__
-
-        # Reload database data for new areas (restores priors, entity states)
-        # This must happen AFTER entities are recreated from config so database
-        # state can be applied to the correctly configured entities
-        # This is critical to restore state after config changes without requiring a full reload
-        await self.db.load_data()
-
-        # Refresh cached correlations for new areas
-        await self.async_refresh_correlations()
-
-        # Reconcile restored entity state with current HA reality
-        self._reconcile_entity_state()
-
-        # Re-establish entity state tracking with new entity lists
-        await self.async_track_area_entities()
-
-        # Rebuild floor-based aggregators for updated areas
-        self._build_floor_aggregators()
-
-        # Force immediate save after configuration changes
-        await self.hass.async_add_executor_job(self.db.save_data)
-
-        # Neighbour lists may have changed; save_data has just re-synced them.
-        await self.async_load_adjacency_snapshot()
-
-        # Only request refresh if setup is complete to avoid debouncer conflicts
-        if self.setup_complete:
-            await self.async_request_refresh()
-
     # --- Entity State Tracking ---
     async def async_track_area_entities(self) -> None:
         """Track state changes for every area's current inputs."""
@@ -2253,12 +2384,23 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         and area.probability() >= area.threshold()
                     )
                     changed = entity.has_new_evidence(count_button_press)
+                    # Wasp in Box (#705): a door going open, closed or
+                    # unreadable matters to the hold even when its evidence
+                    # doesn't change (unavailable -> open is None -> False
+                    # for a door whose active state is closed).
+                    if (
+                        area.config.closed_door_hold
+                        and entity.type.input_type is InputType.DOOR
+                        and _door_reading(event.data.get("old_state"))
+                        != _door_reading(event.data.get("new_state"))
+                    ):
+                        changed = True
                     # Take down repairs the change resolved (sensor back
                     # online, no longer stuck) now, not at the next hourly
                     # check. The virtual sensors are never checked.
                     if (
                         health_enabled
-                        and entity_id not in (area.wasp_entity_id, area.sleep_entity_id)
+                        and entity_id != area.sleep_entity_id
                         and area.health_monitor.entity_changed(entity)
                     ):
                         changed = True
@@ -2295,8 +2437,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Bail before kicking off executor work if shutdown has been
         # signalled. ``db.save_data`` runs in the executor pool and
         # would otherwise reproduce the "Thread is still running at
-        # shutdown" warning. ``async_shutdown`` does its own final
-        # save, so skipping this tick is safe.
+        # shutdown" warning. The stop handler and ``async_shutdown`` do
+        # their own final save, so skipping this tick is safe.
         if self._stop_requested:
             return
 
@@ -2306,12 +2448,19 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "Periodic database save completed for areas: %s",
                 format_area_names(self),
             )
-        except (HomeAssistantError, OSError, RuntimeError) as err:
+        except (HomeAssistantError, OSError, RuntimeError, SQLAlchemyError) as err:
             _LOGGER.error(
                 "Failed periodic save for areas: %s: %s",
                 format_area_names(self),
                 err,
             )
+        # Shutdown may have started while the database saved: the stop
+        # handler saves the Stores itself, and after an entry is removed a
+        # late save would recreate files it just deleted.
+        if self._stop_requested:
+            return
+        # A power cut skips the stop event: this bounds what it can lose.
+        await self.async_save_stores()
 
         # Reschedule the timer — but not if shutdown was signalled
         # while ``save_data`` was running in the executor. Otherwise we
@@ -2354,7 +2503,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Refresh the coordinator if decay is enabled for any area
         decay_enabled = any(area.config.decay.enabled for area in self.areas.values())
-        if decay_enabled:
+        # A Wasp in Box hold must expire and fade on time even where no
+        # area decays (#705): nothing else refreshes a quiet closed room.
+        hold_running = any(
+            hold.state.held_from is not None or hold.state.fade_from is not None
+            for hold in self._door_holds.values()
+        )
+        if decay_enabled or hold_running:
             await self.async_refresh()
         else:
             button_expired = False

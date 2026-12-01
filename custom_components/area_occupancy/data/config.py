@@ -72,10 +72,8 @@ from ..const import (
     CONF_VOC_SENSORS,
     CONF_WASP_ENABLED,
     CONF_WASP_MAX_DURATION,
-    CONF_WASP_MOTION_TIMEOUT,
-    CONF_WASP_VERIFICATION_DELAY,
-    CONF_WASP_WEIGHT,
     CONF_WEIGHT_APPLIANCE,
+    CONF_WEIGHT_BUTTON,
     CONF_WEIGHT_COVER,
     CONF_WEIGHT_CUSTOM_BINARY,
     CONF_WEIGHT_CUSTOM_NUMERIC,
@@ -115,9 +113,6 @@ from ..const import (
     DEFAULT_SLEEP_START,
     DEFAULT_THRESHOLD,
     DEFAULT_WASP_MAX_DURATION,
-    DEFAULT_WASP_MOTION_TIMEOUT,
-    DEFAULT_WASP_VERIFICATION_DELAY,
-    DEFAULT_WASP_WEIGHT,
     DEFAULT_WEIGHT_APPLIANCE,
     DEFAULT_WEIGHT_BUTTON,
     DEFAULT_WEIGHT_COVER,
@@ -247,7 +242,7 @@ class IntegrationConfig:
                     CONF_SENSOR_PRECISION, DEFAULT_SENSOR_PRECISION
                 )
             )
-        except (ValueError, TypeError, OverflowError):
+        except ValueError, TypeError, OverflowError:
             return DEFAULT_SENSOR_PRECISION
         return max(0, min(2, precision))
 
@@ -287,7 +282,7 @@ class IntegrationConfig:
                         DEFAULT_SLEEP_CONFIDENCE_THRESHOLD,
                     )
                 )
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 _LOGGER.warning(
                     "Invalid confidence threshold for %s, using default",
                     person_entity,
@@ -346,52 +341,6 @@ class Sensors:
     window: list[str] = field(default_factory=list)
     cover: list[str] = field(default_factory=list)
     _parent_config: AreaConfig | None = field(default=None, repr=False, compare=False)
-
-    def get_motion_sensors(self, coordinator: AreaOccupancyCoordinator) -> list[str]:
-        """Get motion sensors including wasp sensor if enabled and available.
-
-        Args:
-            coordinator: The coordinator instance to get wasp entity_id from
-
-        Returns:
-            list[str]: List of motion sensor entity_ids including wasp if applicable
-
-        """
-
-        motion_sensors = self.motion.copy()
-
-        # Add wasp sensor if enabled and entity_id is available
-        # Use parent config if available, otherwise fall back to checking coordinator
-        if self._parent_config and hasattr(self._parent_config, "wasp_in_box"):
-            wasp_enabled = self._parent_config.wasp_in_box.enabled
-        else:
-            # Fallback for cases where parent config isn't set
-            wasp_enabled = False
-
-        # With the closed-door hold on, the hold replaces Wasp in Box's
-        # entity: counting it as motion too would double the hold and learn
-        # every held hour as real occupancy (#558).
-        if wasp_enabled and not getattr(self._parent_config, "closed_door_hold", False):
-            # In multi-area architecture, wasp_entity_id is stored per area
-            wasp_id = None
-            if (
-                self._parent_config
-                and hasattr(self._parent_config, "area_name")
-                and self._parent_config.area_name
-                and self._parent_config.area_name in coordinator.areas
-            ):
-                # Get wasp_entity_id from the area's data
-                area_data = coordinator.areas[self._parent_config.area_name]
-                wasp_id = getattr(area_data, "wasp_entity_id", None)
-
-            if wasp_id is not None:
-                motion_sensors.append(wasp_id)
-                _LOGGER.debug(
-                    "Adding wasp sensor %s to motion sensors list",
-                    wasp_id,
-                )
-
-        return motion_sensors
 
     def get_sleep_sensors(self, coordinator: AreaOccupancyCoordinator) -> list[str]:
         """Get sleep presence sensors assigned to this area.
@@ -455,7 +404,6 @@ class Weights:
     environmental: float = DEFAULT_WEIGHT_ENVIRONMENTAL
     power: float = DEFAULT_WEIGHT_POWER
     wifi_clients: float = DEFAULT_WEIGHT_WIFI_CLIENTS
-    wasp: float = DEFAULT_WASP_WEIGHT
 
 
 @dataclass
@@ -468,13 +416,15 @@ class DecayConfig:
 
 @dataclass
 class WaspInBox:
-    """Wasp in box configuration."""
+    """Wasp in Box: the closed-door hold (#558, #705).
+
+    On, the area stays occupied while its doors stay closed after someone
+    arrived; ``max_duration`` is how long the hold lasts after the last
+    motion (0: no limit) before it fades.
+    """
 
     enabled: bool = False
-    motion_timeout: int = DEFAULT_WASP_MOTION_TIMEOUT
-    weight: float = DEFAULT_WASP_WEIGHT
     max_duration: int = DEFAULT_WASP_MAX_DURATION
-    verification_delay: int = DEFAULT_WASP_VERIFICATION_DELAY
 
 
 class AreaConfig:
@@ -648,7 +598,7 @@ class AreaConfig:
             custom_numeric=data.get(
                 CONF_WEIGHT_CUSTOM_NUMERIC, DEFAULT_WEIGHT_CUSTOM_NUMERIC
             ),
-            wasp=data.get(CONF_WASP_WEIGHT, DEFAULT_WASP_WEIGHT),
+            button=data.get(CONF_WEIGHT_BUTTON, DEFAULT_WEIGHT_BUTTON),
         )
 
         # Generic per-InputType active_range override hook (see
@@ -678,17 +628,16 @@ class AreaConfig:
             enabled=bool(data.get(CONF_DECAY_ENABLED, DEFAULT_DECAY_ENABLED)),
         )
 
+        # Wasp in Box 2.0 (#705): the closed-door hold is Wasp in Box. An
+        # area saved before v21 without the hold set follows wasp_enabled,
+        # as the v21 migration writes it.
+        self.closed_door_hold: bool = bool(
+            data.get(CONF_CLOSED_DOOR_HOLD, data.get(CONF_WASP_ENABLED, False))
+        )
         self.wasp_in_box = WaspInBox(
-            enabled=bool(data.get(CONF_WASP_ENABLED, False)),
-            motion_timeout=int(
-                data.get(CONF_WASP_MOTION_TIMEOUT, DEFAULT_WASP_MOTION_TIMEOUT)
-            ),
-            weight=float(data.get(CONF_WASP_WEIGHT, DEFAULT_WASP_WEIGHT)),
+            enabled=self.closed_door_hold,
             max_duration=int(
                 data.get(CONF_WASP_MAX_DURATION, DEFAULT_WASP_MAX_DURATION)
-            ),
-            verification_delay=int(
-                data.get(CONF_WASP_VERIFICATION_DELAY, DEFAULT_WASP_VERIFICATION_DELAY)
             ),
         )
 
@@ -698,12 +647,6 @@ class AreaConfig:
 
         self.exclude_from_all_areas = bool(
             data.get(CONF_EXCLUDE_FROM_ALL_AREAS, DEFAULT_EXCLUDE_FROM_ALL_AREAS)
-        )
-
-        # Closed-door hold (#558). Unset, it follows Wasp in Box, which it
-        # replaces: areas using Wasp keep their hold, no one else gains one.
-        self.closed_door_hold = bool(
-            data.get(CONF_CLOSED_DOOR_HOLD, self.wasp_in_box.enabled)
         )
 
     @property
@@ -744,68 +687,6 @@ class AreaConfig:
             *self.sensors.custom_binary,
             *self.sensors.custom_numeric,
         ]
-
-    def validate_entity_configuration(self) -> list[str]:
-        """Validate entity configuration and return any issues found.
-
-        Returns:
-            List of validation error messages (empty if valid)
-
-        """
-        errors = []
-
-        # Check for duplicate entity IDs
-        all_entity_ids = self.entity_ids
-        duplicates = {eid for eid in all_entity_ids if all_entity_ids.count(eid) > 1}
-        if duplicates:
-            errors.append(f"Duplicate entity IDs found: {duplicates}")
-
-        # Check for empty entity lists
-        if (
-            not self.sensors.motion
-            and not self.sensors.media
-            and not self.sensors.appliance
-        ):
-            errors.append("No motion, media, or appliance sensors configured")
-
-        # Validate individual sensor lists
-        for sensor_type, entity_list in [
-            ("motion", self.sensors.motion),
-            ("media", self.sensors.media),
-            ("appliance", self.sensors.appliance),
-            ("button", self.sensors.button),
-            ("door", self.sensors.door),
-            ("lock", self.sensors.lock),
-            ("window", self.sensors.window),
-            ("illuminance", self.sensors.illuminance),
-            ("humidity", self.sensors.humidity),
-            ("temperature", self.sensors.temperature),
-            ("co2", self.sensors.co2),
-            ("co", self.sensors.co),
-            ("sound_pressure", self.sensors.sound_pressure),
-            ("pressure", self.sensors.pressure),
-            ("air_quality", self.sensors.air_quality),
-            ("voc", self.sensors.voc),
-            ("pm25", self.sensors.pm25),
-            ("pm10", self.sensors.pm10),
-            ("power", self.sensors.power),
-            ("wifi_clients", self.sensors.wifi_clients),
-            ("custom_binary", self.sensors.custom_binary),
-            ("custom_numeric", self.sensors.custom_numeric),
-        ]:
-            if entity_list and not all(
-                isinstance(eid, str) and eid.strip() for eid in entity_list
-            ):
-                errors.append(f"Invalid {sensor_type} sensor entity IDs: {entity_list}")
-
-        return errors
-
-    @staticmethod
-    def _merge_entry(config_entry: ConfigEntry) -> dict[str, Any]:
-        """Merge the config entry data and options."""
-        merged = dict(config_entry.data)
-        merged.update(config_entry.options)
-        return merged
 
     def _find_area_subentry(
         self, config_entry: ConfigEntry, area_name: str | None

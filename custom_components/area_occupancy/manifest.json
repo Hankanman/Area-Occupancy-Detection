@@ -11,6 +11,7 @@
     "binary_sensor",
     "number",
     "frontend",
+    "panel_custom",
     "http"
   ],
   "documentation": "https://hankanman.github.io/Area-Occupancy-Detection",
@@ -19,5 +20,5 @@
   "issue_tracker": "https://github.com/Hankanman/Area-Occupancy-Detection/issues",
   "quality_scale": "silver",
   "requirements": [],
-  "version": "2026.11.1"
+  "version": "2026.12.1-pre1"
 }

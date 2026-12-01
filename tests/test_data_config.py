@@ -43,8 +43,8 @@ from custom_components.area_occupancy.const import (
     CONF_THRESHOLD,
     CONF_VOC_SENSORS,
     CONF_WASP_ENABLED,
-    CONF_WASP_WEIGHT,
     CONF_WEIGHT_APPLIANCE,
+    CONF_WEIGHT_BUTTON,
     CONF_WEIGHT_DOOR,
     CONF_WEIGHT_ENVIRONMENTAL,
     CONF_WEIGHT_LOCK,
@@ -66,11 +66,7 @@ from custom_components.area_occupancy.const import (
     HA_RECORDER_DAYS,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.config import (
-    AreaConfig,
-    IntegrationConfig,
-    Sensors,
-)
+from custom_components.area_occupancy.data.config import AreaConfig, IntegrationConfig
 from custom_components.area_occupancy.data.purpose import get_default_decay_half_life
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -97,106 +93,6 @@ def _setup_area_config(
     coordinator.config_entry.options = {}
     coordinator.config_entry.subentries = make_area_subentries([area_data])
     coordinator._load_areas_from_config()
-
-
-class TestSensorsGetMotionSensors:
-    """Test Sensors.get_motion_sensors business logic.
-
-    This tests the important logic of including wasp sensors in motion sensor lists.
-    """
-
-    @pytest.mark.parametrize(
-        ("wasp_enabled", "wasp_entity_id", "expected_result"),
-        [
-            (False, None, ["binary_sensor.motion1"]),
-            (
-                True,
-                "binary_sensor.wasp",
-                ["binary_sensor.motion1", "binary_sensor.wasp"],
-            ),
-            (True, None, ["binary_sensor.motion1"]),
-        ],
-    )
-    def test_get_motion_sensors_with_wasp_config(
-        self, wasp_enabled: bool, wasp_entity_id: str | None, expected_result: list[str]
-    ) -> None:
-        """Test get_motion_sensors includes wasp sensor when enabled and available."""
-        mock_parent_config = Mock()
-        mock_parent_config.wasp_in_box = Mock()
-        mock_parent_config.wasp_in_box.enabled = wasp_enabled
-        mock_parent_config.closed_door_hold = False
-        mock_parent_config.area_name = "Test Area"
-
-        sensors = Sensors(
-            motion=["binary_sensor.motion1"], _parent_config=mock_parent_config
-        )
-
-        mock_coordinator = Mock()
-        mock_area_data = Mock()
-        mock_area_data.wasp_entity_id = wasp_entity_id
-        mock_coordinator.areas = {"Test Area": mock_area_data}
-
-        result = sensors.get_motion_sensors(mock_coordinator)
-        assert result == expected_result
-
-    def test_closed_door_hold_replaces_the_wasp_entity(self) -> None:
-        """With the hold on, Wasp in Box's entity is not counted as motion (#558)."""
-        mock_parent_config = Mock()
-        mock_parent_config.wasp_in_box = Mock()
-        mock_parent_config.wasp_in_box.enabled = True
-        mock_parent_config.closed_door_hold = True
-        mock_parent_config.area_name = "Test Area"
-        sensors = Sensors(
-            motion=["binary_sensor.motion1"], _parent_config=mock_parent_config
-        )
-        mock_coordinator = Mock()
-        mock_coordinator.areas = {
-            "Test Area": Mock(wasp_entity_id="binary_sensor.wasp")
-        }
-
-        assert sensors.get_motion_sensors(mock_coordinator) == ["binary_sensor.motion1"]
-
-    def test_get_motion_sensors_with_none_coordinator(self) -> None:
-        """Test get_motion_sensors handles None coordinator gracefully."""
-        sensors = Sensors(motion=["binary_sensor.motion1"])
-        result = sensors.get_motion_sensors(None)
-        assert result == ["binary_sensor.motion1"]
-
-    def test_get_motion_sensors_with_empty_motion_list(self) -> None:
-        """Test get_motion_sensors returns wasp sensor when motion list is empty."""
-        mock_parent_config = Mock()
-        mock_parent_config.wasp_in_box = Mock()
-        mock_parent_config.wasp_in_box.enabled = True
-        mock_parent_config.closed_door_hold = False
-        mock_parent_config.area_name = "Test Area"
-
-        sensors = Sensors(motion=[], _parent_config=mock_parent_config)
-        mock_coordinator = Mock()
-        mock_area_data = Mock()
-        mock_area_data.wasp_entity_id = "binary_sensor.wasp"
-        mock_coordinator.areas = {"Test Area": mock_area_data}
-
-        result = sensors.get_motion_sensors(mock_coordinator)
-        assert result == ["binary_sensor.wasp"]
-
-    def test_get_motion_sensors_multi_area_mode(self) -> None:
-        """Test get_motion_sensors works correctly in multi-area architecture."""
-        mock_parent_config = Mock()
-        mock_parent_config.wasp_in_box = Mock()
-        mock_parent_config.wasp_in_box.enabled = True
-        mock_parent_config.closed_door_hold = False
-        mock_parent_config.area_name = "Living Room"
-
-        sensors = Sensors(
-            motion=["binary_sensor.motion1"], _parent_config=mock_parent_config
-        )
-        mock_coordinator = Mock()
-        mock_area_data = Mock()
-        mock_area_data.wasp_entity_id = "binary_sensor.living_room_wasp"
-        mock_coordinator.areas = {"Living Room": mock_area_data}
-
-        result = sensors.get_motion_sensors(mock_coordinator)
-        assert result == ["binary_sensor.motion1", "binary_sensor.living_room_wasp"]
 
 
 class TestAreaConfigInitialization:
@@ -242,7 +138,6 @@ class TestAreaConfigInitialization:
                 CONF_WEIGHT_DOOR: 0.5,
                 CONF_WEIGHT_WINDOW: 0.4,
                 CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
             },
         )
 
@@ -286,7 +181,6 @@ class TestAreaConfigInitialization:
                 CONF_WEIGHT_DOOR: 0.5,
                 CONF_WEIGHT_WINDOW: 0.4,
                 CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
             },
         )
 
@@ -404,7 +298,6 @@ class TestAreaConfigInitialization:
                 CONF_WEIGHT_DOOR: 0.5,
                 CONF_WEIGHT_WINDOW: 0.4,
                 CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
             },
         )
 
@@ -444,6 +337,7 @@ class TestAreaConfigInitialization:
             CONF_WEIGHT_MOTION: 0.85,
             CONF_WEIGHT_MEDIA: 0.7,
             CONF_WEIGHT_APPLIANCE: 0.5,
+            CONF_WEIGHT_BUTTON: 0.4,
             CONF_PURPOSE: "social",
             CONF_DECAY_HALF_LIFE: 300,
         }
@@ -464,6 +358,7 @@ class TestAreaConfigInitialization:
         assert config.weights.motion == 0.85
         assert config.weights.media == 0.7
         assert config.weights.appliance == 0.5
+        assert config.weights.button == 0.4
         assert config.purpose == "social"
         assert config.decay.half_life == 300
 
@@ -578,7 +473,6 @@ class TestAreaConfigProperties:
                 CONF_WEIGHT_WINDOW: 0.4,
                 CONF_WEIGHT_ENVIRONMENTAL: 0.3,
                 CONF_WEIGHT_WIFI_CLIENTS: 0.35,
-                CONF_WASP_WEIGHT: 0.8,
             },
         )
 
@@ -629,238 +523,43 @@ class TestAreaConfigProperties:
                 CONF_WEIGHT_DOOR: 0.5,
                 CONF_WEIGHT_WINDOW: 0.4,
                 CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
             },
         )
 
         config = AreaConfig(coordinator, area_name=area_name)
         assert config.entity_ids == []
 
-    def test_entity_ids_excludes_wasp_sensor(
-        self, coordinator: AreaOccupancyCoordinator, setup_area_registry: dict[str, str]
-    ) -> None:
-        """Test entity_ids property does not include wasp sensor (it's virtual).
-
-        Note: Wasp sensor is added dynamically via get_motion_sensors(), not in entity_ids.
-        """
-        area_name = coordinator.get_area_names()[0]
-        area_id = setup_area_registry.get(area_name, "test_area")
-
-        _setup_area_config(
-            coordinator,
-            area_id,
-            {
-                CONF_MOTION_SENSORS: ["binary_sensor.motion1"],
-                CONF_WASP_ENABLED: True,
-                CONF_WEIGHT_MOTION: 0.9,
-                CONF_WEIGHT_MEDIA: 0.7,
-                CONF_WEIGHT_APPLIANCE: 0.6,
-                CONF_WEIGHT_DOOR: 0.5,
-                CONF_WEIGHT_WINDOW: 0.4,
-                CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
-            },
-        )
-
-        config = AreaConfig(coordinator, area_name=area_name)
-        # entity_ids should only include configured sensors, not wasp
-        assert "binary_sensor.motion1" in config.entity_ids
-        # Wasp sensor is added via get_motion_sensors(), not entity_ids
-        assert config.wasp_in_box.enabled is True
-
-
-class TestAreaConfigValidation:
-    """Test AreaConfig entity configuration validation."""
-
-    def test_validate_entity_configuration_valid_config(
-        self, coordinator: AreaOccupancyCoordinator, setup_area_registry: dict[str, str]
-    ) -> None:
-        """Test validate_entity_configuration returns no errors for valid config."""
-        area_name = coordinator.get_area_names()[0]
-        area_id = setup_area_registry.get(area_name, "test_area")
-
-        _setup_area_config(
-            coordinator,
-            area_id,
-            {
-                CONF_MOTION_SENSORS: ["binary_sensor.motion1"],
-                CONF_WEIGHT_MOTION: 0.9,
-                CONF_WEIGHT_MEDIA: 0.7,
-                CONF_WEIGHT_APPLIANCE: 0.6,
-                CONF_WEIGHT_DOOR: 0.5,
-                CONF_WEIGHT_WINDOW: 0.4,
-                CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
-            },
-        )
-
-        config = AreaConfig(coordinator, area_name=area_name)
-        errors = config.validate_entity_configuration()
-
-        assert errors == []
-
-    def test_validate_entity_configuration_duplicate_entities(
-        self, coordinator: AreaOccupancyCoordinator, setup_area_registry: dict[str, str]
-    ) -> None:
-        """Test validate_entity_configuration detects duplicate entity IDs."""
-        area_name = coordinator.get_area_names()[0]
-        area_id = setup_area_registry.get(area_name, "test_area")
-
-        _setup_area_config(
-            coordinator,
-            area_id,
-            {
-                CONF_MOTION_SENSORS: ["binary_sensor.sensor1"],
-                CONF_MEDIA_DEVICES: ["binary_sensor.sensor1"],  # Duplicate
-                CONF_WEIGHT_MOTION: 0.9,
-                CONF_WEIGHT_MEDIA: 0.7,
-                CONF_WEIGHT_APPLIANCE: 0.6,
-                CONF_WEIGHT_DOOR: 0.5,
-                CONF_WEIGHT_WINDOW: 0.4,
-                CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
-            },
-        )
-
-        config = AreaConfig(coordinator, area_name=area_name)
-        errors = config.validate_entity_configuration()
-
-        assert len(errors) == 1
-        assert "Duplicate entity IDs found" in errors[0]
-        assert "binary_sensor.sensor1" in errors[0]
-
-    def test_validate_entity_configuration_no_primary_sensors(
-        self, coordinator: AreaOccupancyCoordinator, setup_area_registry: dict[str, str]
-    ) -> None:
-        """Test validate_entity_configuration requires at least one primary sensor."""
-        area_name = coordinator.get_area_names()[0]
-        area_id = setup_area_registry.get(area_name, "test_area")
-
-        _setup_area_config(
-            coordinator,
-            area_id,
-            {
-                CONF_DOOR_SENSORS: ["binary_sensor.door1"],  # Only door sensors
-                CONF_WEIGHT_MOTION: 0.9,
-                CONF_WEIGHT_MEDIA: 0.7,
-                CONF_WEIGHT_APPLIANCE: 0.6,
-                CONF_WEIGHT_DOOR: 0.5,
-                CONF_WEIGHT_WINDOW: 0.4,
-                CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
-            },
-        )
-
-        config = AreaConfig(coordinator, area_name=area_name)
-        errors = config.validate_entity_configuration()
-
-        assert len(errors) == 1
-        assert "No motion, media, or appliance sensors configured" in errors[0]
-
     @pytest.mark.parametrize(
-        ("sensor_type", "invalid_ids"),
+        ("stored", "expected"),
         [
-            ("motion", ["binary_sensor.motion1", "", "   "]),
-            ("motion", ["binary_sensor.motion1", 123, None]),
-            ("co2", ["sensor.co2_1", "", None]),
-            ("co", ["sensor.co_1", "", None]),
-            ("sound_pressure", ["sensor.sound1", 456]),
-            ("pressure", ["sensor.pressure1", "   "]),
-            ("voc", ["sensor.voc1", None]),
-            ("pm25", ["sensor.pm25_1", ""]),
-            ("pm10", ["sensor.pm10_1", "   "]),
-            ("power", ["sensor.power1", "   "]),
-            ("wifi_clients", ["sensor.wifi_clients1", "   "]),
+            ({CONF_WASP_ENABLED: True}, True),
+            ({CONF_WASP_ENABLED: False}, False),
+            ({}, False),
+            ({CONF_WASP_ENABLED: True, "closed_door_hold": False}, False),
+            ({CONF_WASP_ENABLED: False, "closed_door_hold": True}, True),
         ],
     )
-    def test_validate_entity_configuration_invalid_entity_ids(
+    def test_wasp_in_box_is_the_closed_door_hold(
         self,
         coordinator: AreaOccupancyCoordinator,
         setup_area_registry: dict[str, str],
-        sensor_type: str,
-        invalid_ids: list,
+        stored: dict[str, bool],
+        expected: bool,
     ) -> None:
-        """Test validate_entity_configuration detects invalid entity IDs for all sensor types."""
+        """Wasp in Box 2.0 (#705): one switch, the hold's; unset, wasp_enabled."""
         area_name = coordinator.get_area_names()[0]
         area_id = setup_area_registry.get(area_name, "test_area")
-
-        # Build config with invalid IDs for the specified sensor type
-        config_key = {
-            "motion": CONF_MOTION_SENSORS,
-            "co2": CONF_CO2_SENSORS,
-            "co": CONF_CO_SENSORS,
-            "sound_pressure": CONF_SOUND_PRESSURE_SENSORS,
-            "pressure": CONF_PRESSURE_SENSORS,
-            "voc": CONF_VOC_SENSORS,
-            "pm25": CONF_PM25_SENSORS,
-            "pm10": CONF_PM10_SENSORS,
-            "power": CONF_POWER_SENSORS,
-            "wifi_clients": CONF_WIFI_CLIENTS_SENSORS,
-        }[sensor_type]
-
-        # Build test data - for motion sensors, use invalid_ids directly
-        # For other sensor types, add invalid_ids and ensure we have valid primary sensors
-        test_data_dict = {
-            CONF_AREA_ID: area_id,
-            CONF_WEIGHT_MOTION: 0.9,
-            CONF_WEIGHT_MEDIA: 0.7,
-            CONF_WEIGHT_APPLIANCE: 0.6,
-            CONF_WEIGHT_DOOR: 0.5,
-            CONF_WEIGHT_WINDOW: 0.4,
-            CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-            CONF_WASP_WEIGHT: 0.8,
-        }
-
-        # Add invalid IDs for the sensor type being tested
-        test_data_dict[config_key] = invalid_ids
-
-        # Ensure we have at least one valid primary sensor to avoid "no sensors" error
-        if sensor_type == "motion":
-            # For motion, invalid_ids already contains at least one valid ID
-            pass
-        else:
-            # For other sensor types, add valid motion sensor
-            test_data_dict[CONF_MOTION_SENSORS] = ["binary_sensor.motion1"]
-
-        _setup_area_config(coordinator, area_id, test_data_dict)
-
-        config = AreaConfig(coordinator, area_name=area_name)
-        errors = config.validate_entity_configuration()
-
-        assert len(errors) >= 1
-        # Check if error message contains the sensor type (could be in any error)
-        error_messages = " ".join(errors)
-        assert f"Invalid {sensor_type} sensor entity IDs" in error_messages
-
-    def test_validate_entity_configuration_multiple_errors(
-        self, coordinator: AreaOccupancyCoordinator, setup_area_registry: dict[str, str]
-    ) -> None:
-        """Test validate_entity_configuration returns all validation errors."""
-        area_name = coordinator.get_area_names()[0]
-        area_id = setup_area_registry.get(area_name, "test_area")
-
         _setup_area_config(
             coordinator,
             area_id,
-            {
-                CONF_MOTION_SENSORS: ["binary_sensor.sensor1", ""],  # Invalid ID
-                CONF_MEDIA_DEVICES: ["binary_sensor.sensor1"],  # Duplicate
-                CONF_WEIGHT_MOTION: 0.9,
-                CONF_WEIGHT_MEDIA: 0.7,
-                CONF_WEIGHT_APPLIANCE: 0.6,
-                CONF_WEIGHT_DOOR: 0.5,
-                CONF_WEIGHT_WINDOW: 0.4,
-                CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
-            },
+            {CONF_MOTION_SENSORS: ["binary_sensor.motion1"], **stored},
         )
 
         config = AreaConfig(coordinator, area_name=area_name)
-        errors = config.validate_entity_configuration()
-
-        assert len(errors) == 2
-        assert any("Duplicate entity IDs found" in error for error in errors)
-        assert any("Invalid motion sensor entity IDs" in error for error in errors)
+        assert config.closed_door_hold is expected
+        assert config.wasp_in_box.enabled is expected
+        # The virtual sensor is never one of the area's inputs.
+        assert config.entity_ids == ["binary_sensor.motion1"]
 
 
 class TestAreaConfigUpdate:
@@ -996,7 +695,6 @@ class TestAreaConfigUpdate:
                     CONF_WEIGHT_DOOR: 0.5,
                     CONF_WEIGHT_WINDOW: 0.4,
                     CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                    CONF_WASP_WEIGHT: 0.8,
                 }
             ]
         )
@@ -1126,41 +824,6 @@ class TestAreaConfigFindAreaSubentry:
         assert self._config(coordinator)._find_area_subentry(entry, "Testing") is None
 
 
-class TestAreaConfigMergeEntry:
-    """Test AreaConfig._merge_entry static method."""
-
-    @pytest.mark.parametrize(
-        ("data", "options", "expected"),
-        [
-            (
-                {"key1": "value1", "key2": "value2"},
-                {"key2": "new_value2", "key3": "value3"},
-                {"key1": "value1", "key2": "new_value2", "key3": "value3"},
-            ),
-            (
-                {"key1": "value1", "key2": "value2"},
-                {},
-                {"key1": "value1", "key2": "value2"},
-            ),
-            (
-                {},
-                {"key1": "value1", "key2": "value2"},
-                {"key1": "value1", "key2": "value2"},
-            ),
-            ({}, {}, {}),
-        ],
-    )
-    def test_merge_entry(self, data: dict, options: dict, expected: dict) -> None:
-        """Test _merge_entry merges config entry data and options correctly."""
-        config_entry = Mock()
-        config_entry.data = data
-        config_entry.options = options
-
-        merged = AreaConfig._merge_entry(config_entry)
-
-        assert merged == expected
-
-
 class TestAreaConfigReload:
     """Test AreaConfig reload behavior."""
 
@@ -1184,7 +847,6 @@ class TestAreaConfigReload:
                 CONF_WEIGHT_DOOR: 0.5,
                 CONF_WEIGHT_WINDOW: 0.4,
                 CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
             },
         )
 

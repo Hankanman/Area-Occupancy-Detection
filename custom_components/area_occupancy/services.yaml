@@ -94,11 +94,13 @@ set_area_option:
           step: 0.01
     wasp_enabled:
       name: Enable Wasp in Box
-      description: Whether the Wasp in Box virtual sensor runs for this area.
+      description: >-
+        Whether the area stays occupied while its doors stay closed after
+        someone arrives (Wasp in Box).
       selector:
         boolean:
     closed_door_hold:
-      name: Closed door means still occupied
-      description: Whether the area stays occupied while its doors stay closed after motion.
+      name: Enable Wasp in Box (closed_door_hold)
+      description: The same switch as wasp_enabled, under its configuration key.
       selector:
         boolean:

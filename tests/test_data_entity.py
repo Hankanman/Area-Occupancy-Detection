@@ -541,6 +541,27 @@ class TestEntityPropertiesAndMethods:
         assert entity.has_new_evidence(count_button_press=False) is False
         assert entity.evidence is False
 
+    def test_ignored_button_press_keeps_the_recorded_press_fade(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A press ignored mid-pulse must not cancel the recorded press's fade."""
+        entity = create_test_entity(
+            entity_type=EntityType(InputType.BUTTON),
+            coordinator=coordinator,
+        )
+        first = dt_util.utcnow()
+        _set_states_get(coordinator.hass, lambda _: Mock(state=first.isoformat()))
+        assert entity.has_new_evidence() is True
+        fade_start = entity.decay.decay_start
+
+        second = first + timedelta(seconds=1)
+        _set_states_get(coordinator.hass, lambda _: Mock(state=second.isoformat()))
+        entity.has_new_evidence(count_button_press=False)
+
+        assert entity.evidence is True
+        assert entity.decay.is_decaying is True
+        assert entity.decay.decay_start == fade_start
+
     def test_stale_button_state_change_does_not_start_decay(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
@@ -1173,69 +1194,6 @@ class TestEntityPropertiesAndMethods:
 
         with pytest.raises(exception_type, match=error_message):
             factory.create_from_db(mock_db_entity)
-
-    @pytest.mark.parametrize(
-        "creation_method", ["create_from_db", "create_from_config_spec"]
-    )
-    def test_wasp_entity_sets_half_life(
-        self,
-        coordinator: AreaOccupancyCoordinator,
-        creation_method: str,
-    ) -> None:
-        """Test WASP entity sets half_life to 0.1 regardless of creation method."""
-        with (
-            patch(
-                "custom_components.area_occupancy.data.entity.EntityType"
-            ) as mock_entity_type_class,
-            patch(
-                "custom_components.area_occupancy.data.entity.Decay"
-            ) as mock_decay_class,
-        ):
-            mock_entity_type = Mock()
-            mock_entity_type_class.return_value = mock_entity_type
-            mock_decay = Mock()
-            mock_decay_class.return_value = mock_decay
-
-            area_name = coordinator.get_area_names()[0]
-            area = coordinator.get_area(area_name)
-            # Set WASP entity ID
-            area.wasp_entity_id = "binary_sensor.wasp"
-
-            factory = EntityFactory(coordinator, area_name=area_name)
-            area.config.decay.half_life = 300.0
-
-            if creation_method == "create_from_db":
-                mock_db_entity = Mock()
-                mock_db_entity.entity_id = "binary_sensor.wasp"
-                mock_db_entity.entity_type = "motion"
-                mock_db_entity.prob_given_true = 0.8
-                mock_db_entity.prob_given_false = 0.1
-                mock_db_entity.decay_start = dt_util.utcnow()
-                mock_db_entity.is_decaying = False
-                mock_db_entity.last_updated = dt_util.utcnow()
-                mock_db_entity.evidence = True
-
-                def mock_to_dict():
-                    return {
-                        "entity_id": "binary_sensor.wasp",
-                        "entity_type": "motion",
-                        "prob_given_true": 0.8,
-                        "prob_given_false": 0.1,
-                        "decay_start": mock_db_entity.decay_start,
-                        "is_decaying": False,
-                        "last_updated": mock_db_entity.last_updated,
-                        "evidence": True,
-                        "weight": 0.5,
-                    }
-
-                mock_db_entity.to_dict = mock_to_dict
-                factory.create_from_db(mock_db_entity)
-            else:  # create_from_config_spec
-                factory.create_from_config_spec("binary_sensor.wasp", "motion")
-
-            # Verify Decay was created with half_life=0.1 for WASP entity
-            decay_call_args = mock_decay_class.call_args
-            assert decay_call_args.kwargs.get("half_life") == 0.1
 
     def test_entity_manager_get_entities_by_input_type(
         self, coordinator: AreaOccupancyCoordinator
@@ -2224,6 +2182,52 @@ class TestMediaIsTvSource:
         )
 
         assert entity.media_is_tv_source is True
+
+
+class TestMediaContentKind:
+    """Test Entity.media_content_kind property (#696)."""
+
+    @pytest.fixture
+    def test_entity(self, coordinator: AreaOccupancyCoordinator) -> Entity:
+        """Create a test entity for property testing."""
+        return create_test_entity(coordinator=coordinator)
+
+    @pytest.mark.parametrize(
+        ("content_type", "expected"),
+        [
+            ("movie", "tv"),
+            ("tvshow", "tv"),
+            ("episode", "tv"),
+            ("video", "tv"),
+            ("channel", "tv"),
+            ("MUSIC", "music"),
+            ("track", "music"),
+            ("podcast", "music"),
+            ("app", None),
+            ("url", None),
+            ("playlist", None),
+            (None, None),
+        ],
+    )
+    def test_maps_media_content_type(
+        self,
+        test_entity: Entity,
+        coordinator: AreaOccupancyCoordinator,
+        content_type: str | None,
+        expected: str | None,
+    ) -> None:
+        """Content types that name TV or music map; the rest say nothing."""
+        mock_state = Mock()
+        mock_state.attributes = {"media_content_type": content_type}
+        _set_states_get(coordinator.hass, lambda _: mock_state)
+        assert test_entity.media_content_kind == expected
+
+    def test_none_when_no_state(
+        self, test_entity: Entity, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """No HA state: nothing to read."""
+        _set_states_get(coordinator.hass, lambda _: None)
+        assert test_entity.media_content_kind is None
 
 
 class TestEntityFactory:
@@ -3495,9 +3499,7 @@ class TestEntityDeviceId:
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         """Two channels of one device resolve to the same device id."""
-        from pytest_homeassistant_custom_component.common import (  # noqa: PLC0415
-            MockConfigEntry,
-        )
+        from pytest_homeassistant.common import MockConfigEntry  # noqa: PLC0415
 
         from homeassistant.helpers import (  # noqa: PLC0415
             device_registry as dr,

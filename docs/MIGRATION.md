@@ -3,7 +3,7 @@
 ## Current stack
 
 - **MkDocs 1.x** + **Material for MkDocs 9.x** (pinned in [`pyproject.toml`](./pyproject.toml))
-- Plugins: `mkdocs-minify-plugin`, `mkdocs-include-markdown-plugin`
+- Plugin: `mkdocs-minify-plugin`
 - Deployed via `mkdocs gh-deploy` in [`.github/workflows/docs.yml`](../.github/workflows/docs.yml)
 
 ## Why this page exists
@@ -24,7 +24,6 @@ We are **staying on Material for MkDocs** for now. MkDocs 2.0 cannot accidentall
 Tracked so we know when to revisit:
 
 - `mkdocs-minify-plugin` — not yet in Zensical's committed plugin list.
-- `mkdocs-include-markdown-plugin` — not yet in Zensical's committed plugin list.
 - `mkdocs gh-deploy` equivalent — not documented in Zensical CLI (`build`, `serve`, `new` only).
 - Zensical version is `0.0.x` (pre-1.0); public Material→Zensical migration guide does not yet exist.
 - Navigation feature parity (`navigation.tabs`, `navigation.instant`, `navigation.footer`, etc.) is not confirmed.
@@ -34,7 +33,7 @@ Tracked so we know when to revisit:
 Re-evaluate when **all** of the following hold:
 
 - Zensical ships a `gh-deploy` equivalent (or a documented GitHub Pages workflow).
-- Both `mkdocs-minify-plugin` and `mkdocs-include-markdown-plugin` are supported, or acceptable replacements exist.
+- `mkdocs-minify-plugin` is supported, or an acceptable replacement exists.
 - Zensical reaches a `1.0` or otherwise stable release.
 - A community migration guide from Material for MkDocs exists.
 

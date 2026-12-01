@@ -184,7 +184,7 @@ def _parse_hhmmss(value: str | None) -> time | None:
         return None
     try:
         return datetime.strptime(value, "%H:%M:%S").time()
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -380,7 +380,7 @@ class SojournState:
                     continue
                 try:
                     episodes.append(SojournEpisode.from_dict(cast(dict[str, Any], raw)))
-                except (KeyError, TypeError, ValueError):
+                except KeyError, TypeError, ValueError:
                     continue
             exit_candidate = None
             cand = cast(Any, candidate)
@@ -392,7 +392,7 @@ class SojournState:
                         float(seq[1]),
                         float(seq[2]),
                     )
-                except (TypeError, ValueError):
+                except TypeError, ValueError:
                     exit_candidate = None
             return cls(
                 episode_start=ensure_utc_datetime(datetime.fromisoformat(start))
@@ -422,7 +422,7 @@ class SojournState:
                     if isinstance(counters, dict)
                 },
             )
-        except (AttributeError, KeyError, TypeError, ValueError):
+        except AttributeError, KeyError, TypeError, ValueError:
             return cls()
 
 

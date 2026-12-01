@@ -14,7 +14,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 import sqlalchemy as sa
 from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -54,14 +54,11 @@ from custom_components.area_occupancy.const import (
     CONF_VERSION_MINOR,
     CONF_WASP_ENABLED,
     CONF_WASP_MAX_DURATION,
-    CONF_WASP_MOTION_TIMEOUT,
-    CONF_WASP_WEIGHT,
     CONF_WEIGHT_APPLIANCE,
     CONF_WEIGHT_DOOR,
     CONF_WEIGHT_ENVIRONMENTAL,
     CONF_WEIGHT_MEDIA,
     CONF_WEIGHT_MOTION,
-    CONF_WEIGHT_WASP,
     CONF_WEIGHT_WINDOW,
     CONF_WINDOW_ACTIVE_STATE,
     CONF_WINDOW_SENSORS,
@@ -73,8 +70,6 @@ from custom_components.area_occupancy.const import (
     DEFAULT_PURPOSE,
     DEFAULT_THRESHOLD,
     DEFAULT_WASP_MAX_DURATION,
-    DEFAULT_WASP_MOTION_TIMEOUT,
-    DEFAULT_WASP_WEIGHT,
     DEFAULT_WEIGHT_APPLIANCE,
     DEFAULT_WEIGHT_DOOR,
     DEFAULT_WEIGHT_ENVIRONMENTAL,
@@ -120,12 +115,23 @@ from homeassistant.util import dt as dt_util
 # creation and cleanup automatically.
 
 
+@pytest.fixture
+def hass_config_dir(hass_tmp_config_dir: str) -> str:
+    """Give each test its own writable config directory.
+
+    pytest-homeassistant's ``hass`` uses a shared, uncreated
+    ``tests/testing_config`` by default; the integration writes its
+    database and Stores under ``.storage``, so it needs a real directory.
+    """
+    return hass_tmp_config_dir
+
+
 # Ensure all config entries have state attribute for hass fixture teardown
 @pytest.fixture(autouse=True)
 def ensure_config_entries_have_state(hass: HomeAssistant) -> Generator[None]:
     """Ensure all config entries returned by async_entries() have state attribute.
 
-    The hass fixture from pytest-homeassistant-custom-component checks entry.state
+    The hass fixture from pytest-homeassistant checks entry.state
     during teardown. This fixture ensures all entries have state set to prevent
     AttributeError during teardown.
     """
@@ -206,7 +212,7 @@ def mock_config_entry() -> MockConfigEntry:
     # Set state attribute explicitly in constructor kwargs is not supported by MockConfigEntry
     # We need to set it before it's frozen or use a workaround if it's already frozen
     # MockConfigEntry inherits from ConfigEntry which freezes state.
-    # However, pytest-homeassistant-custom-component's MockConfigEntry might behave differently.
+    # However, pytest-homeassistant's MockConfigEntry might behave differently.
     # Let's try to set it via __init__ if possible, or use the property mock.
 
     entry = MockConfigEntry(
@@ -238,10 +244,7 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_WEIGHT_DOOR: DEFAULT_WEIGHT_DOOR,
             CONF_WEIGHT_WINDOW: DEFAULT_WEIGHT_WINDOW,
             CONF_WEIGHT_ENVIRONMENTAL: DEFAULT_WEIGHT_ENVIRONMENTAL,
-            CONF_WEIGHT_WASP: DEFAULT_WASP_WEIGHT,
             CONF_WASP_ENABLED: False,
-            CONF_WASP_MOTION_TIMEOUT: DEFAULT_WASP_MOTION_TIMEOUT,
-            CONF_WASP_WEIGHT: DEFAULT_WASP_WEIGHT,
             CONF_WASP_MAX_DURATION: DEFAULT_WASP_MAX_DURATION,
             CONF_DOOR_ACTIVE_STATE: DEFAULT_DOOR_ACTIVE_STATE,
             CONF_WINDOW_ACTIVE_STATE: DEFAULT_WINDOW_ACTIVE_STATE,
@@ -834,30 +837,6 @@ def create_test_area(
     return area
 
 
-@contextmanager
-def patch_area_method(area_class: type, method_name: str, return_value: Any):
-    """Patch an area method at class level so it works after area reloads.
-
-    This context manager patches an area method at the class level, making
-    it persist even when areas are cleared and reloaded (e.g., in async_update_options).
-
-    Args:
-        area_class: The Area class to patch
-        method_name: Name of the method to patch
-        return_value: Value to return from the patched method
-
-    Example:
-        with patch_area_method(Area, "async_cleanup", AsyncMock()) as mock_cleanup:
-            await coordinator.async_update_options(options)
-            mock_cleanup.assert_called()
-    """
-
-    with patch.object(
-        area_class, method_name, return_value=return_value
-    ) as mock_method:
-        yield mock_method
-
-
 @pytest.fixture
 def mock_area(mock_config: AreaConfig, mock_entity_manager: Mock) -> Mock:
     """Create a mock area with standard attributes.
@@ -1284,16 +1263,13 @@ def mock_config() -> Mock:
         door=0.5,
         window=0.4,
         environmental=0.3,
-        wasp=0.8,
     )
 
     # Create decay configuration
     config.decay = DecayConfig(half_life=300, enabled=True)
 
     # Create wasp configuration
-    config.wasp_in_box = WaspInBox(
-        enabled=False, motion_timeout=60, weight=0.8, max_duration=600
-    )
+    config.wasp_in_box = WaspInBox(enabled=False, max_duration=600)
 
     # Add properties that might be accessed
     config.start_time = dt_util.utcnow() - timedelta(days=HA_RECORDER_DAYS)

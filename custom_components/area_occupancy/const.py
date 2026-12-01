@@ -38,15 +38,16 @@ FRONTEND_REGISTERED_KEY: Final = f"{DOMAIN}_frontend_registered"
 # Device information
 DEVICE_MANUFACTURER: Final = "Hankanman"
 DEVICE_MODEL: Final = "Area Occupancy Detector"
-DEVICE_SW_VERSION: Final = "2026.11.1"
+DEVICE_SW_VERSION: Final = "2026.12.1-pre1"
 # Oldest Home Assistant this release runs on; keep in step with hacs.json.
-# HACS doesn't always enforce that file, so the migration checks it too.
-MIN_HA_VERSION: Final = "2026.9.0"
+# The Marketplace enforces that file, but a manual install doesn't, so the
+# package checks it on import (_ha_version.py) and the migration checks too.
+MIN_HA_VERSION: Final = "2026.11.0"
 # Config entry format. v19 moves each area out of the legacy CONF_AREAS list
 # into its own config subentry (see migrations.py). Bumping this no longer
 # costs anyone their learned history -- that is what DB_SCHEMA_VERSION below
 # is for.
-CONF_VERSION: Final = 20
+CONF_VERSION: Final = 21
 CONF_VERSION_MINOR: Final = 0
 # Version stamp of the SQLite schema, stored in the ``metadata`` table as
 # ``db_version``. Deliberately independent of ``CONF_VERSION`` (the config
@@ -169,7 +170,6 @@ CONF_WEIGHT_POWER: Final = "weight_power"
 CONF_WEIGHT_WIFI_CLIENTS: Final = "weight_wifi_clients"
 CONF_WEIGHT_CUSTOM_BINARY: Final = "weight_custom_binary"
 CONF_WEIGHT_CUSTOM_NUMERIC: Final = "weight_custom_numeric"
-CONF_WEIGHT_WASP: Final = "weight_wasp"
 
 # Default values
 DEFAULT_THRESHOLD: Final = 50.0
@@ -274,9 +274,8 @@ GROUND_TRUTH_ACTIVE_FLOOR: Final[float] = 0.75
 # 30%-prior room does (~1.75 half-lives), are unchanged.
 GROUND_TRUTH_HOLD_HALF_LIVES: Final[float] = 1.0
 
-# Wasp in Box is deprecated in favour of the built-in presence-continuity
-# model (#558), which takes over wasp_enabled automatically; it is removed one
-# release after that ships. Until then a repair lists the areas using it.
+# 2026.11.1's repair announcing Wasp in Box's removal. Wasp in Box 2.0
+# (#705) made it an upgrade instead, so setup clears any left behind.
 WASP_IN_BOX_DEPRECATION_ISSUE: Final = "wasp_in_box_deprecated"
 # Home Assistant's Home zone: its state counts the person entities at home
 # (#485, inactivity alerts pause while it is 0).
@@ -289,9 +288,6 @@ AWAY_MODE_ENTITY_DOMAINS: Final[tuple[str, ...]] = (
     "switch",
 )
 
-WASP_IN_BOX_DOCS_URL: Final = (
-    "https://hankanman.github.io/Area-Occupancy-Detection/features/wasp-in-box/"
-)
 MIN_PRIOR: Final[float] = 0.01
 MAX_PRIOR: Final[float] = 0.99
 MIN_WEIGHT: Final[float] = 0.01
@@ -493,6 +489,9 @@ TRANSITION_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.transition_shadow"
 # --- Shadow presence continuity for open-plan rooms (#558) ---
 CONTINUITY_STORE_VERSION: Final = 1
 CONTINUITY_STORE_KEY_PREFIX: Final = f"{DOMAIN}.continuity"
+# --- Shadow showering decay stretch (#676) ---
+SHOWER_SHADOW_STORE_VERSION: Final = 1
+SHOWER_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.shower_shadow"
 # Largest gap in any next-room share that counts as agreeing.
 TRANSITION_DIFF_TOLERANCE: Final = 0.1
 
@@ -558,21 +557,24 @@ SAVE_INTERVAL: Final = 600  # seconds (10 minutes) - periodic database save inte
 NAME_WASP_IN_BOX: Final = "Wasp in Box"
 NAME_SLEEP_PRESENCE: Final = "Sleeping"
 
-# Configuration keys
+# Configuration keys. Wasp in Box 2.0 (#705): ``closed_door_hold`` is the
+# switch (shown as Wasp in Box) and ``wasp_max_duration`` the hold's limit.
+# ``wasp_enabled`` survives only as the set_area_option alias and as the
+# value the v21 migration copies; the retired keys are dropped by it.
 CONF_WASP_ENABLED: Final = "wasp_enabled"
-CONF_WASP_MOTION_TIMEOUT: Final = "wasp_motion_timeout"
-CONF_WASP_WEIGHT: Final = "wasp_weight"
 CONF_WASP_MAX_DURATION: Final = "wasp_max_duration"
-CONF_WASP_VERIFICATION_DELAY: Final = "wasp_verification_delay"
+RETIRED_WASP_KEYS: Final[tuple[str, ...]] = (
+    "wasp_motion_timeout",
+    "wasp_weight",
+    "wasp_verification_delay",
+)
 
 # Default values
-DEFAULT_WASP_MOTION_TIMEOUT: Final = 300  # 5 minutes in seconds
-DEFAULT_WASP_WEIGHT: Final = 0.8
 DEFAULT_WASP_MAX_DURATION: Final = 3600  # 1 hour in seconds
-DEFAULT_WASP_VERIFICATION_DELAY: Final = 0  # Disabled by default (0 = no verification)
 
 # Attributes
 ATTR_DOOR_STATE: Final = "door_state"
+ATTR_HELD_SINCE: Final = "held_since"
 ATTR_MOTION_STATE: Final = "motion_state"
 ATTR_LAST_MOTION_TIME: Final = "last_motion_time"
 ATTR_LAST_DOOR_TIME: Final = "last_door_time"
@@ -727,15 +729,6 @@ def get_state_options(platform_type: str) -> PlatformStates:
     return platform_map.get(platform_type, MOTION_STATES)
 
 
-def get_friendly_state_name(platform_type: str, state: str) -> str:
-    """Get the friendly name for a state in a given platform type."""
-    states = get_state_options(platform_type)
-    for option in states["options"]:
-        if option.value == state:
-            return option.name
-    return state
-
-
 def get_state_icon(platform_type: str, state: str) -> str | None:
     """Get the icon for a state in a given platform type."""
     states = get_state_options(platform_type)
@@ -796,7 +789,5 @@ DURATION_FIELDS: Final[set[str]] = {
     CONF_DECAY_HALF_LIFE,
     CONF_MOTION_TIMEOUT,
     CONF_WASP_MAX_DURATION,
-    CONF_WASP_MOTION_TIMEOUT,
-    CONF_WASP_VERIFICATION_DELAY,
     CONF_BUTTON_PULSE_DURATION,
 }

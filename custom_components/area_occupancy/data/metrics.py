@@ -39,7 +39,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 DEFAULT_CALIBRATION_BINS = 10
 
@@ -213,11 +213,25 @@ class AccuracyTally:
             value = data.get(name)
             if isinstance(value, int | float):
                 setattr(tally, name, type(getattr(tally, name))(value))
+        # The bin arrays describe the same time as the totals (agreement
+        # divides the totals by the bin weights), so a day whose bins can't
+        # be restored is dropped whole: keeping its totals against empty
+        # bins would report an agreement above 1.
+        bins: dict[str, list[Any]] = {}
         for name in cls._BINS:
-            values = data.get(name)
-            if isinstance(values, list) and len(values) == DEFAULT_CALIBRATION_BINS:
-                kind = type(getattr(tally, name)[0])
-                setattr(tally, name, [kind(v) for v in values])
+            raw = data.get(name)
+            if not isinstance(raw, list):
+                return cls()
+            values = cast("list[Any]", raw)
+            if len(values) != DEFAULT_CALIBRATION_BINS:
+                return cls()
+            kind = int if isinstance(getattr(tally, name)[0], int) else float
+            try:
+                bins[name] = [kind(v) for v in values]
+            except TypeError, ValueError:
+                return cls()
+        for name, converted in bins.items():
+            setattr(tally, name, converted)
         return tally
 
 
@@ -296,6 +310,27 @@ def tally_by_day(
         else:
             tally.true_off += weight
     return tallies
+
+
+def pool_days(
+    days: dict[str, AccuracyTally], first_day: str
+) -> tuple[list[str], AccuracyTally]:
+    """Pool the daily tallies from ``first_day`` (an ISO date) onwards.
+
+    By calendar date, not the last N stored days: after a gap in the
+    history those would reach back further than meant. Seconds are
+    pooled, not daily rates.
+
+    Returns:
+        The days pooled, oldest first, and their combined tally.
+    """
+    pooled = AccuracyTally()
+    used: list[str] = []
+    for day in sorted(days):
+        if day >= first_day:
+            pooled.add(days[day])
+            used.append(day)
+    return used, pooled
 
 
 def metrics_from_tally(
@@ -498,6 +533,7 @@ def metrics_to_diagnostics(metrics: AccuracyMetrics) -> dict[str, Any]:
         if metrics.window_start
         else None,
         "window_end": metrics.window_end.isoformat() if metrics.window_end else None,
+        "fade_seconds": round(metrics.fade_seconds),
         "expected_calibration_error": metrics.expected_calibration_error,
         "suggested_threshold": suggest_threshold(metrics),
         "truth_agreement_with_db": metrics.truth_agreement_with_db,

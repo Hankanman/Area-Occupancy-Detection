@@ -57,7 +57,7 @@ uv run pytest tests/test_area_area.py
 uv run pytest -v
 
 # Run specific test within a file
-uv run pytest tests/test_area_area.py::test_area_initialization -v
+uv run pytest tests/test_area_area.py::TestAreaMethods::test_probability_with_entities -v
 ```
 
 ### Throwaway Home Assistant instances
@@ -71,8 +71,15 @@ persist, or learned values coming out pinned.
 
 ```bash
 scripts/harness profiles                      # what can be built
-scripts/harness new                           # five areas, 14 days of history, started
+scripts/harness new                           # five areas, 14 days lived through HA (backfill), started
+scripts/harness new --seed-db                 # the same in seconds: history written straight into the DB
 scripts/harness new --entry-version 18        # seed a pre-subentry entry so startup migrates
+scripts/harness new --name showcase --profile showcase --days 30 --detach  # faulty sensors + a month, for the Occupancy page
+#   new/start/restore keep the sensors moving through the routine while it runs
+#   (input_boolean.harness_pause_simulation pauses; --no-simulate opts out)
+scripts/harness simulate --name showcase --speed 30   # foreground replay at speed (start it --no-simulate)
+scripts/harness snapshot --name showcase --label month   # keep a long backfill (one file, instances/snapshots/)
+scripts/harness restore month --name showcase --force --detach   # replace it from the snapshot, backfilling only the gap since
 scripts/harness verify                        # build, run every check, report, delete
 scripts/harness upgrade-base --from 2026.8.1  # live on a real release (its own config flow)
 scripts/harness upgrade --to next             # restore that, upgrade, diff; run before every release
@@ -185,7 +192,7 @@ The integration uses Home Assistant's config flow with a **subentry-per-area arc
 
 ### Testing Architecture
 
-Tests use `pytest-homeassistant-custom-component` with extensive mocking:
+Tests use `pytest-homeassistant`, Home Assistant's official test package (its version must match the `homeassistant` pin), with extensive mocking:
 - `tests/conftest.py`: Shared fixtures for Home Assistant, coordinator, database
 - Coverage: 85% enforced in CI (`fail_under` in pyproject.toml); aim for 90%+ on core calculation modules
 - Tests organized by component: area, coordinator, db, entities, config flow, etc.
@@ -245,8 +252,9 @@ The integration uses timezone-aware datetimes throughout:
 
 ### Branch and Release Strategy
 
-- Two-line model since 2026-07: `main` is the stable/hotfix line for the current release family; `next` is the integration branch for roadmap epics (#499-#503)
-- Hotfixes PR to `main` (and `main` merges into `next` regularly); roadmap feature branches PR to `next`; `next` merges to `main` at a release window
+- Two-line model since 2026-07: `main` holds the current stable release only; `next` is the integration branch
+- Feature and fix branches PR to `next` and are squash-merged; `next` merges to `main` with a merge commit when a stable release is cut
+- Pre-releases are tagged from `next`, never from `main`
 - A repository ruleset requires PRs to `main`; the historical `dev`/`preview` flow is retired
 - Versioning is CalVer: `YYYY.M.N` (e.g. `2026.7.1`), with `-preN` suffixes for pre-releases
 - Version stored in three files that must always match: `pyproject.toml`, `const.py` (`DEVICE_SW_VERSION`), and `manifest.json` — the release workflow hard-fails if `manifest.json` doesn't equal the release tag
@@ -265,7 +273,7 @@ Pre-commit runs ruff formatting and linting automatically. If it fails:
 - Use ruff for formatting and linting (matches Home Assistant core standards)
 - basedpyright type-checks `custom_components/area_occupancy` (config in `pyproject.toml`, recommended mode, `db/` excluded because it goes in 2026.12.1). Findings that existed when it was added are in `.basedpyright/baseline.json`, so only new ones fail. Fix some and shrink the baseline with `uv run basedpyright --writebaseline`; don't add suppressions to hide new findings. `Any` is allowed, as in Home Assistant's own APIs.
 - Full type annotations required
-- The dev/test environment runs Python 3.14 (`.python-version`, required by the pinned `homeassistant` test dependency), but shipped integration code must stay importable on Python 3.13 — the runtime of older supported HA installs. `[tool.ruff] target-version = "py313"` guards this; do not raise it without raising the minimum supported HA version
+- The dev/test environment runs Python 3.14 (`.python-version`, required by the pinned `homeassistant` test dependency). Shipped code must import on the Python of the oldest supported HA: `hacs.json`'s minimum, HA 2026.11.0, needs 3.14, so `[tool.ruff] target-version = "py314"` (and PEP 758's unparenthesised `except`) is safe. Lowering the HA minimum below a 3.14-only release means lowering the target too
 - Google-style docstrings for public APIs
 - Log at appropriate levels: debug for internals, info for user-visible events, warning/error for issues
 - Use `_LOGGER` from module-level `logging.getLogger(__name__)`

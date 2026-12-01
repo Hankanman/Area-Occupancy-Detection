@@ -19,7 +19,7 @@ Selecting a purpose automatically sets the **Decay Half Life** – the time it t
 | Media Room  | Lounges or reading nooks.                                                           | Long (~10 minutes)       |
 | Bedroom     | Bedrooms and similar spaces.                                                        | Very long (~20 min)      |
 
-The chosen purpose does not directly alter the probability calculation beyond this decay timing. A shorter half life causes the probability to drop faster after activity stops; a longer half life keeps the area marked as occupied for longer.
+Beyond this decay timing, two purposes also set a floor under the learned prior: **Passageway** at 10% and **Driveway** at 5% (each capped below the area's threshold). Changing to or from one of them can therefore change a low learned prior. The purpose also decides which [activities](activity-detection.md) the area can detect (a shower only in a bathroom, for example), and a detected activity adds its own boost. The boost only applies while the sensors alone put the area at or above its threshold, fading in just above it, so an activity can raise the probability of an occupied area but can't keep an area occupied on its own. Otherwise the purpose does not alter the probability calculation. A shorter half life causes the probability to drop faster after activity stops; a longer half life keeps the area marked as occupied for longer.
 
 ## Purpose Justifications
 
@@ -37,7 +37,7 @@ Each purpose's half-life is tuned to match typical usage patterns:
 
 - **Garden (360s / 6 min):** Outdoor activities like gardening, relaxing, or yard work can involve periods of stillness where motion sensors may not detect activity. A moderate-long half-life accounts for sparse motion detection while maintaining occupancy during active outdoor use.
 
-- **Bathroom (450s / 7.5 min):** Showers typically last 5-15 minutes, but motion sensors may not detect much movement during showers. A moderate-long half-life ensures the area stays marked as occupied throughout a typical shower, preventing lights from turning off.
+- **Bathroom (450s / 7.5 min):** Showers typically last 5-15 minutes, but motion sensors may not detect much movement during showers. A moderate-long half-life rides out short still spells. With motion alone the room can still clear 10-13 minutes after the last movement, so see [Bathrooms and Showers](bathrooms.md) for sensors that hold it through a whole shower.
 
 - **Dining Room (480s / 8 min):** Meals typically last 10-20 minutes, but people sit relatively still while eating. A moderate-long half-life matches typical meal duration, accounting for periods of stillness between bites.
 

@@ -112,8 +112,8 @@ Nothing today, however, measures *false transition rate* — this is unbuilt.
    — it is the single most falsifiable choice in this whole skill.
 2. Build a comparator harness as an offline script (see
    **aod-math-reference** for where existing analysis scripts
-   like `scripts/visualize_distributions.py` and the `simulator/` web app
-   already replay analysis output — extend one of those rather than
+   like `scripts/visualize_distributions.py` already replay analysis
+   output — extend one of those rather than
    starting cold) that replays recorder history through both "raw motion
    sensor" and "AOD `probability()`" and counts flips for each.
 3. Run it against at least one real, already-configured area's history

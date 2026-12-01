@@ -8,14 +8,23 @@ takes ``--help`` of its own.
 from __future__ import annotations
 
 import argparse
+from datetime import UTC, datetime, timedelta
+import math
 from pathlib import Path
+import socket
 import sys
 import time
 
 from custom_components.area_occupancy.const import CONF_VERSION
 
-from . import screenshots, upgrade, verify
-from .instance import DEFAULT_PASSWORD, DEFAULT_USERNAME, Instance, InstanceError
+from . import backfill, screenshots, simulate, snapshots, storage, upgrade, verify
+from .instance import (
+    DEFAULT_PASSWORD,
+    DEFAULT_USERNAME,
+    Instance,
+    InstanceError,
+    free_port,
+)
 from .profiles import DEFAULT_PROFILE, PROFILES
 from .storage import LEGACY_ENTRY_VERSION, SUPPORTED_ENTRY_VERSIONS
 
@@ -76,6 +85,33 @@ def _add_target_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_simulate_argument(parser: argparse.ArgumentParser) -> None:
+    """Add ``--no-simulate`` to a command that starts an instance."""
+    parser.add_argument(
+        "--no-simulate",
+        action="store_true",
+        help=(
+            "don't run the live simulation alongside it (by default the mock "
+            "sensors follow the profile's routine for as long as it runs)"
+        ),
+    )
+
+
+def _positive_float(text: str) -> float:
+    """An argparse type: a finite number above zero.
+
+    Raises:
+        argparse.ArgumentTypeError: If the text isn't one.
+    """
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"must be a finite number above 0, not {text}")
+    return value
+
+
 def _add_build_arguments(parser: argparse.ArgumentParser) -> None:
     """Add the arguments describing how to build an instance.
 
@@ -130,7 +166,7 @@ def _add_build_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--no-priors",
         action="store_true",
-        help="seed intervals but not the priors they imply",
+        help="seed intervals but not the priors they imply (database seeding)",
     )
     parser.add_argument(
         "--force", action="store_true", help="replace an existing instance"
@@ -158,13 +194,16 @@ def _build(args: argparse.Namespace) -> Instance:
         frontend=not args.no_frontend,
         with_priors=not args.no_priors,
         force=args.force,
+        backfill=not getattr(args, "seed_db", True),
     )
     rows = instance.meta["rows"]
     print(f"{_colour('created', GREEN)} {path}")
     print(f"  profile       {args.profile} ({len(instance.profile.areas)} areas)")
     print(f"  entry version {args.entry_version}")
     print(f"  time zone     {args.time_zone}")
-    if rows:
+    if instance.meta.get("seeding") == "backfill":
+        print(f"  backfilled    {args.days} days, lived through Home Assistant")
+    elif rows:
         summary = ", ".join(
             f"{count} {table}" for table, count in rows.items() if count
         )
@@ -187,7 +226,7 @@ def cmd_new(args: argparse.Namespace) -> int:
     if args.no_start:
         print(f"\nstart it with: scripts/harness start --dir {instance.path}")
         return 0
-    return _start(instance, follow=not args.detach)
+    return _start(instance, follow=not args.detach, simulating=not args.no_simulate)
 
 
 def cmd_start(args: argparse.Namespace) -> int:
@@ -200,15 +239,17 @@ def cmd_start(args: argparse.Namespace) -> int:
         Process exit code.
     """
     instance = Instance.load(_instance_path(args))
-    return _start(instance, follow=not args.detach)
+    return _start(instance, follow=not args.detach, simulating=not args.no_simulate)
 
 
-def _start(instance: Instance, *, follow: bool) -> int:
+def _start(instance: Instance, *, follow: bool, simulating: bool = True) -> int:
     """Start an instance and report how to reach it.
 
     Args:
         instance: The instance to start.
         follow: Stay in the foreground and stop the instance on Ctrl-C.
+        simulating: Run the live simulation alongside it, moving the mock
+            sensors through the profile's routine until it stops.
 
     Returns:
         Process exit code.
@@ -222,6 +263,12 @@ def _start(instance: Instance, *, follow: bool) -> int:
     print(f"  token         {instance.meta['token']}")
     print(f"  config entry  {entry.get('state')}")
     print(f"  log           {instance.path / 'home-assistant.log'}")
+    if simulating:
+        pid = instance.start_simulator()
+        print(
+            f"  simulating    pid {pid}, log {instance.simulator_log_path}; "
+            f"{simulate.PAUSE_SWITCH} on pauses it"
+        )
 
     if not follow:
         print(f"\nstop it with:  scripts/harness stop --dir {instance.path}")
@@ -266,6 +313,146 @@ def cmd_destroy(args: argparse.Namespace) -> int:
     path = instance.path
     instance.destroy()
     print(f"destroyed {path}")
+    return 0
+
+
+def _port_free(port: int) -> bool:
+    """Whether a localhost port can be listened on now."""
+    with socket.socket() as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def cmd_snapshot(args: argparse.Namespace) -> int:
+    """Snapshot an instance, stopping it for the copy if it is running.
+
+    Args:
+        args: Parsed arguments.
+
+    Returns:
+        Process exit code.
+    """
+    instance = Instance.load(_instance_path(args))
+    was_running = instance.is_running()
+    was_simulating = instance.simulator_running()
+    if was_running:
+        print(f"stopping {instance.path} for the snapshot ...")
+        instance.stop()
+    label = args.label or instance.path.name
+    # A running instance is started again whatever happens to the copy (a
+    # full disk, say), simulating if it was; the copy's own error still
+    # carries on.
+    try:
+        snapshot = snapshots.create(instance, label)
+    finally:
+        if was_running:
+            _start(instance, follow=False, simulating=was_simulating)
+    size = snapshot.path.stat().st_size / 1e6
+    until = snapshot.lived_until
+    print(f"{_colour('saved', GREEN)} {snapshot.path} ({size:.0f} MB)")
+    if until:
+        print(f"  lived until   {until.astimezone():%a %d %b %Y %H:%M}")
+    print(f"  restore with: scripts/harness restore {label} --name <instance>")
+    return 0
+
+
+def cmd_snapshots(_args: argparse.Namespace) -> int:
+    """List the snapshots.
+
+    Returns:
+        Process exit code.
+    """
+    found = snapshots.all_snapshots()
+    if not found:
+        print(f"no snapshots in {snapshots.SNAPSHOT_DIR}")
+        return 0
+    for snapshot in found:
+        until = snapshot.lived_until
+        manifest = snapshot.manifest
+        lived = (
+            f"lived until {until.astimezone():%a %d %b %H:%M}"
+            if until
+            else "no recorder history"
+        )
+        print(
+            f"{snapshot.label:20s} {manifest.get('profile') or '?':10s} {lived}  "
+            f"{snapshot.path.stat().st_size / 1e6:6.0f} MB  "
+            f"from {manifest.get('source')} at {manifest.get('commit')}"
+        )
+    return 0
+
+
+def cmd_restore(args: argparse.Namespace) -> int:
+    """Restore a snapshot, backfill the time since it last lived, and start it.
+
+    Args:
+        args: Parsed arguments.
+
+    Returns:
+        Process exit code.
+    """
+    try:
+        snapshot = snapshots.find(args.snapshot)
+        path = _instance_path(args)
+        instance = snapshots.unpack(snapshot, path, force=args.force)
+    except snapshots.SnapshotError as err:
+        print(err, file=sys.stderr)
+        return 1
+    print(f"{_colour('restored', GREEN)} {snapshot.label} into {path}")
+
+    port = args.port if args.port is not None else instance.port
+    if not port or not _port_free(port):
+        port = free_port()
+    if port != instance.port:
+        storage.write_http_config(path, port)
+        instance.meta["port"] = port
+        instance.save()
+        print(f"  port          {port} (the snapshot's was taken)")
+
+    until = snapshot.lived_until
+    if until is not None and not args.no_catch_up:
+        gap = datetime.now(UTC) - until
+        if gap > timedelta(minutes=1):
+            print(f"  catching up   {gap} since it last lived")
+            backfill.run(path, days=0, seed=datetime.now(UTC).isoformat(), since=until)
+    if args.no_start:
+        print(f"\nstart it with: scripts/harness start --dir {path}")
+        return 0
+    return _start(instance, follow=not args.detach, simulating=not args.no_simulate)
+
+
+def cmd_simulate(args: argparse.Namespace) -> int:
+    """Drive a running instance's sensors in real time.
+
+    Args:
+        args: Parsed arguments.
+
+    Returns:
+        Process exit code.
+    """
+    instance = Instance.load(_instance_path(args))
+    if not instance.is_running():
+        print(f"{instance.path} is not running; start it first", file=sys.stderr)
+        return 1
+    # --endless is the companion itself; a second replay beside it would
+    # fight it for the same helpers.
+    if not args.endless and instance.simulator_running():
+        print(
+            f"{instance.path} already simulates (pid {instance.meta['simulator_pid']}); "
+            "restart it with --no-simulate to drive it from here, or turn "
+            f"{simulate.PAUSE_SWITCH} on to pause it",
+            file=sys.stderr,
+        )
+        return 1
+    simulate.run(
+        instance,
+        hours=None if args.endless else args.hours,
+        speed=args.speed,
+        seed=args.seed,
+    )
     return 0
 
 
@@ -510,6 +697,15 @@ def build_parser() -> argparse.ArgumentParser:
     new.add_argument(
         "--detach", action="store_true", help="leave it running in the background"
     )
+    new.add_argument(
+        "--seed-db",
+        action="store_true",
+        help=(
+            "write the history straight into the integration's database (fast) "
+            "instead of living it through Home Assistant (the default, minutes)"
+        ),
+    )
+    _add_simulate_argument(new)
     new.set_defaults(func=cmd_new)
 
     start = subparsers.add_parser("start", help="start an existing instance")
@@ -517,6 +713,7 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument(
         "--detach", action="store_true", help="leave it running in the background"
     )
+    _add_simulate_argument(start)
     start.set_defaults(func=cmd_start)
 
     stop = subparsers.add_parser("stop", help="stop a running instance")
@@ -526,6 +723,72 @@ def build_parser() -> argparse.ArgumentParser:
     destroy = subparsers.add_parser("destroy", help="stop and delete an instance")
     _add_target_arguments(destroy)
     destroy.set_defaults(func=cmd_destroy)
+
+    sim = subparsers.add_parser(
+        "simulate",
+        help="drive a running instance's sensors in real time, following each "
+        "area's routine",
+    )
+    _add_target_arguments(sim)
+    sim.add_argument(
+        "--hours", type=float, default=24.0, help="simulated hours (default 24)"
+    )
+    sim.add_argument(
+        "--endless",
+        action="store_true",
+        help="run until stopped (what start launches alongside an instance)",
+    )
+    sim.add_argument(
+        "--speed",
+        type=_positive_float,
+        default=1.0,
+        help="simulated seconds per real second (default 1, real time)",
+    )
+    sim.add_argument("--seed", default=None, help="random seed (default: fresh)")
+    sim.set_defaults(func=cmd_simulate)
+
+    snap = subparsers.add_parser(
+        "snapshot",
+        help="save an instance's lived history to instances/snapshots/ "
+        "(stops it for the copy, then starts it again)",
+    )
+    _add_target_arguments(snap)
+    snap.add_argument(
+        "--label", default=None, help="the snapshot's name (default: the instance's)"
+    )
+    snap.set_defaults(func=cmd_snapshot)
+
+    snaps = subparsers.add_parser("snapshots", help="list the saved snapshots")
+    snaps.set_defaults(func=cmd_snapshots)
+
+    restore = subparsers.add_parser(
+        "restore",
+        help="restore a snapshot, backfill the time since it last lived, and start it",
+    )
+    restore.add_argument("snapshot", help="snapshot label, or path to its archive")
+    _add_target_arguments(restore)
+    restore.add_argument(
+        "--force", action="store_true", help="replace an existing instance"
+    )
+    restore.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="port to listen on (default: the snapshot's, or a free one if taken)",
+    )
+    restore.add_argument(
+        "--no-catch-up",
+        action="store_true",
+        help="start from the snapshot as it was, without backfilling the gap",
+    )
+    restore.add_argument(
+        "--no-start", action="store_true", help="restore it but do not start"
+    )
+    restore.add_argument(
+        "--detach", action="store_true", help="leave it running in the background"
+    )
+    _add_simulate_argument(restore)
+    restore.set_defaults(func=cmd_restore)
 
     info = subparsers.add_parser("info", help="describe an instance")
     _add_target_arguments(info)

@@ -109,6 +109,10 @@ AOD is extensively documented [here](https://hankanman.github.io/Area-Occupancy-
 
 ## Planned Features
 
+What's planned for each release is on the [public roadmap](https://github.com/users/Hankanman/projects/5).
+
+- **No Separate Database** (2026.12.1): Learning moves from AOD's own SQLite file to running statistics in Home Assistant's storage.
+- **House-Wide Context** (2026.12.1, in shadow): Learn how a room's occupancy depends on the rest of the home, with an opt-in, anonymised export to help train it.
 - **Learned Sensor Weights**: Learn how much each sensor should count from your own history, instead of fixed per-type weights. Being tested in shadow mode.
 - **Auto-Adjusting Threshold**: Based on history and predictions, automatically adjust the threshold so the user doesn't need to. A suggested threshold is being tested in shadow mode.
 - **Location Aware**: Leveraging BLE, WiFi, GPS.
@@ -119,9 +123,9 @@ AOD is extensively documented [here](https://hankanman.github.io/Area-Occupancy-
 
 ## Installation
 
-### Home Assistant 2026.11 and newer: Marketplace
+### Marketplace
 
-HACS is built into Home Assistant 2026.11 as the **Marketplace**.
+Area Occupancy Detection needs **Home Assistant 2026.11 or newer**, which has HACS built in as the **Marketplace**.
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Hankanman&repository=Area-Occupancy-Detection&category=integration)
 
@@ -129,16 +133,6 @@ HACS is built into Home Assistant 2026.11 as the **Marketplace**.
 2. If a repair asks you to restart Home Assistant, accept it.
 
 If you already had it installed through HACS, there's nothing to do: the Marketplace takes it over on the first start after upgrading and keeps it updated.
-
-### Home Assistant 2026.10 and older: HACS
-
-The button above opens Area Occupancy Detection in HACS too.
-
-
-1. **Ensure HACS is installed:** If you don't have the [Home Assistant Community Store (HACS)](https://hacs.xyz/) installed, follow their instructions to set it up first.
-2. **Navigate to HACS:** Open your Home Assistant frontend and go to HACS in the sidebar.
-3. **Search for Area Occupancy Detection:** Search for "Area Occupancy Detection" and select then **Download**.
-4. **Restart Home Assistant:** After the download is complete, restart your Home Assistant instance.
 
 When you first create the integration you will be taken straight to configuring the first area.
 

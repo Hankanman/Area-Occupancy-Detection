@@ -12,7 +12,6 @@ from sqlalchemy.orm import sessionmaker
 
 from custom_components.area_occupancy import (
     _async_entry_updated,
-    _async_sync_wasp_deprecation_issue,
     _purge_entry_database_data,
     async_remove_entry,
     async_setup_entry,
@@ -109,6 +108,15 @@ class TestAsyncSetupEntry:
     ) -> None:
         """Test successful setup flow with real database initialization."""
         self._ensure_domain_not_in_hass_data(hass)
+        # A repair left by 2026.11.1's Wasp in Box deprecation (#705).
+        ir.async_create_issue(
+            hass,
+            DOMAIN_CONST,
+            WASP_IN_BOX_DEPRECATION_ISSUE,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=WASP_IN_BOX_DEPRECATION_ISSUE,
+        )
 
         # Use real coordinator to test actual database initialization
         coordinator = AreaOccupancyCoordinator(hass, mock_config_entry)
@@ -141,6 +149,13 @@ class TestAsyncSetupEntry:
 
         assert result is True
         mock_coord.assert_called_once_with(hass, mock_config_entry)
+        # Wasp in Box became an upgrade, so the old repair is cleared.
+        assert (
+            ir.async_get(hass).async_get_issue(
+                DOMAIN_CONST, WASP_IN_BOX_DEPRECATION_ISSUE
+            )
+            is None
+        )
 
         # Verify database initialization was called
         mock_init_db.assert_awaited_once()
@@ -597,8 +612,10 @@ class TestEntryUpdated:
             mock_area.entities.cleanup = AsyncMock()
             mock_area.entities.refresh_from_config = Mock()
             mock_area.entities.entity_ids = [f"binary_sensor.{aid}_motion"]
+            mock_area.config.closed_door_hold = False
             areas[f"Area {aid}"] = mock_area
         mock_coordinator.areas = areas
+        mock_coordinator.wasp_sensor_areas = set()
 
         return mock_coordinator
 
@@ -611,6 +628,42 @@ class TestEntryUpdated:
 
         # Should return without error
         await _async_entry_updated(hass, mock_config_entry)
+
+    @pytest.mark.parametrize(
+        ("hold_on", "sensor_exists", "reloads"),
+        [(True, False, True), (False, True, True), (True, True, False)],
+        ids=["turned-on", "turned-off", "unchanged"],
+    )
+    async def test_wasp_in_box_toggle_reloads_for_its_sensor(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: Mock,
+        hold_on: bool,
+        sensor_exists: bool,
+        reloads: bool,
+    ) -> None:
+        """Turning Wasp in Box on or off adds or removes its sensor (#705)."""
+        area_data = {CONF_AREA_ID: "test_area"}
+        object.__setattr__(mock_config_entry, "data", {})
+        object.__setattr__(
+            mock_config_entry, "subentries", make_area_subentries([area_data])
+        )
+        object.__setattr__(mock_config_entry, "options", {})
+        mock_coordinator = self._setup_coordinator_mock(
+            hass, mock_config_entry, area_ids=["test_area"]
+        )
+        mock_coordinator.areas["Area test_area"].config.closed_door_hold = hold_on
+        mock_coordinator.wasp_sensor_areas = (
+            {"Area test_area"} if sensor_exists else set()
+        )
+        hass.data[DOMAIN_CONST] = mock_coordinator
+
+        with patch.object(
+            hass.config_entries, "async_reload", new=AsyncMock()
+        ) as mock_reload:
+            await _async_entry_updated(hass, mock_config_entry)
+
+        assert mock_reload.await_count == (1 if reloads else 0)
 
     async def test_settings_change_lightweight_update(
         self, hass: HomeAssistant, mock_config_entry: Mock
@@ -701,6 +754,47 @@ class TestEntryUpdated:
 
         mock_reload.assert_called_once_with(mock_config_entry.entry_id)
 
+    async def test_area_removed_deletes_only_its_pipeline_repairs(
+        self, hass: HomeAssistant, mock_config_entry: Mock
+    ) -> None:
+        """A removed area's repairs go before the reload; the others stay (#683)."""
+        object.__setattr__(mock_config_entry, "data", {})
+        object.__setattr__(
+            mock_config_entry,
+            "subentries",
+            make_area_subentries([{CONF_AREA_ID: "area_1"}]),
+        )
+        object.__setattr__(mock_config_entry, "options", {})
+        hass.data[DOMAIN_CONST] = self._setup_coordinator_mock(
+            hass, mock_config_entry, area_ids=["area_1", "area_2"]
+        )
+        for area_id in ("area_1", "area_2"):
+            ir.async_create_issue(
+                hass,
+                DOMAIN_CONST,
+                f"pipeline_health_{area_id}_prior_above_threshold",
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="pipeline_health_prior_above_threshold",
+            )
+
+        with patch.object(hass.config_entries, "async_reload", new=AsyncMock()):
+            await _async_entry_updated(hass, mock_config_entry)
+
+        registry = ir.async_get(hass)
+        assert (
+            registry.async_get_issue(
+                DOMAIN_CONST, "pipeline_health_area_2_prior_above_threshold"
+            )
+            is None
+        )
+        assert (
+            registry.async_get_issue(
+                DOMAIN_CONST, "pipeline_health_area_1_prior_above_threshold"
+            )
+            is not None
+        )
+
 
 def _path_exists(path: Path) -> bool:
     """Sync wrapper around Path.exists for use in async tests.
@@ -755,7 +849,7 @@ class TestAsyncRemoveEntry:
     def isolated_db(self, tmp_path: Path, hass: HomeAssistant) -> Path:
         """Route hass's .storage to a temporary directory."""
         storage_dir = tmp_path / ".storage"
-        storage_dir.mkdir()
+        storage_dir.mkdir(exist_ok=True)
         db_path = storage_dir / DB_NAME
         # Redirect hass.config.config_dir so _resolve_db_path finds tmp_path
         object.__setattr__(hass.config, "config_dir", str(tmp_path))
@@ -971,42 +1065,3 @@ class TestAsyncRemoveEntry:
                 session.close()
         finally:
             engine.dispose()
-
-
-class TestWaspDeprecationIssue:
-    """The Wasp in Box deprecation repair tracks which areas still use it."""
-
-    @staticmethod
-    def _coordinator(enabled: dict[str, bool]) -> Mock:
-        coordinator = Mock()
-        coordinator.areas = {}
-        for name, on in enabled.items():
-            area = Mock()
-            area.config.wasp_in_box.enabled = on
-            coordinator.areas[name] = area
-        return coordinator
-
-    async def test_issue_lists_areas_with_wasp_enabled(
-        self, hass: HomeAssistant
-    ) -> None:
-        _async_sync_wasp_deprecation_issue(
-            hass, self._coordinator({"Kitchen": False, "Bathroom": True, "Attic": True})
-        )
-
-        issue = ir.async_get(hass).async_get_issue(
-            DOMAIN_CONST, WASP_IN_BOX_DEPRECATION_ISSUE
-        )
-        assert issue is not None
-        assert issue.severity == ir.IssueSeverity.WARNING
-        assert issue.translation_placeholders == {"areas": "Attic, Bathroom"}
-
-    async def test_issue_clears_when_no_area_uses_it(self, hass: HomeAssistant) -> None:
-        _async_sync_wasp_deprecation_issue(hass, self._coordinator({"Bathroom": True}))
-        _async_sync_wasp_deprecation_issue(hass, self._coordinator({"Bathroom": False}))
-
-        assert (
-            ir.async_get(hass).async_get_issue(
-                DOMAIN_CONST, WASP_IN_BOX_DEPRECATION_ISSUE
-            )
-            is None
-        )

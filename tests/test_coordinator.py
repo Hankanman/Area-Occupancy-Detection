@@ -1,10 +1,11 @@
 """Tests for coordinator module."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from custom_components.area_occupancy.area.area import Area
 from custom_components.area_occupancy.const import (
@@ -20,7 +21,9 @@ from custom_components.area_occupancy.coordinator import (
     _area_is_fading,
 )
 from custom_components.area_occupancy.data.config import Sensors
+from custom_components.area_occupancy.data.door_hold import DoorHold
 from custom_components.area_occupancy.data.entity_type import InputType
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import area_registry as ar
@@ -533,6 +536,32 @@ class TestAreaOccupancyCoordinator:
         assert len(coordinator.accuracy_samples_for(area_name)) == 1
         assert coordinator.online_prior_for(area_name) is not None
 
+    async def test_decay_timer_refreshes_while_a_hold_runs_without_decay(
+        self,
+        hass: HomeAssistant,
+        mock_realistic_config_entry: Mock,
+    ) -> None:
+        """A Wasp in Box hold expires on time even with decay off (#705)."""
+        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+        coordinator._global_decay_timer = Mock()
+        area = create_test_area(coordinator, area_name="Test Area")
+        coordinator.get_area = Mock(return_value=area)
+        area.config.decay.enabled = False
+        hold = DoorHold()
+        hold.state.held_from = dt_util.utcnow()
+        coordinator._door_holds["Test Area"] = hold
+
+        with (
+            patch.object(coordinator, "async_refresh", new=AsyncMock()) as mock_refresh,
+            patch(
+                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                return_value=None,
+            ),
+        ):
+            await coordinator._handle_decay_timer(dt_util.utcnow())
+
+        mock_refresh.assert_awaited_once()
+
     async def test_handle_decay_timer_checks_all_buttons_without_bypassing_occupied(
         self,
         hass: HomeAssistant,
@@ -801,7 +830,11 @@ class TestAreaOccupancyCoordinator:
         coordinator._global_decay_timer = decay_cancel
         coordinator._save_timer = save_cancel
 
-        coordinator._on_homeassistant_stop(Mock())
+        with (
+            patch.object(coordinator.hass, "async_add_executor_job", new=AsyncMock()),
+            patch.object(coordinator, "async_save_stores", new=AsyncMock()),
+        ):
+            await coordinator._on_homeassistant_stop(Mock())
 
         assert coordinator.stop_requested is True
         analysis_cancel.assert_called_once()
@@ -810,6 +843,107 @@ class TestAreaOccupancyCoordinator:
         assert coordinator._analysis_timer is None
         assert coordinator._global_decay_timer is None
         assert coordinator._save_timer is None
+
+    async def test_stop_event_saves_the_database_and_every_store(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """HA's stop event keeps what was learned (#500).
+
+        HA does not unload config entries when it stops, so before this
+        only the hourly saves survived a restart, and the shadow
+        likelihoods (saved nowhere else) were never kept at all.
+        """
+        hass = coordinator.hass
+        save_names = [
+            "async_save_online_priors",
+            "async_save_transition_shadow",
+            "async_save_likelihood_shadow",
+            "async_save_ground_truth",
+            "async_save_continuity",
+            "async_save_shower_shadow",
+            "async_save_door_holds",
+            "async_save_away_shadow",
+            "async_save_accuracy_history",
+            "async_save_fusion_state",
+        ]
+        mocks = {name: AsyncMock() for name in save_names}
+        coordinator._stop_listener_remove = hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STOP, coordinator._on_homeassistant_stop
+        )
+        with (
+            patch.object(
+                coordinator.hass, "async_add_executor_job", new=AsyncMock()
+            ) as executor,
+            patch.multiple(coordinator, **mocks),
+            patch.object(coordinator.db, "save_data") as save_data,
+        ):
+            hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+            await hass.async_block_till_done()
+
+        executor.assert_awaited_once_with(save_data)
+        for name, mock in mocks.items():
+            assert mock.await_count == 1, name
+
+    async def test_one_failed_store_save_does_not_stop_the_rest(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        with (
+            patch.object(
+                coordinator,
+                "async_save_online_priors",
+                new=AsyncMock(side_effect=OSError("disk full")),
+            ),
+            patch.object(
+                coordinator, "async_save_likelihood_shadow", new=AsyncMock()
+            ) as likelihoods,
+        ):
+            await coordinator.async_save_stores()
+        likelihoods.assert_awaited_once()
+
+    async def test_a_locked_database_still_saves_the_stores_on_stop(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        with (
+            patch.object(
+                coordinator.hass,
+                "async_add_executor_job",
+                new=AsyncMock(side_effect=OperationalError("save", {}, Exception())),
+            ),
+            patch.object(coordinator, "async_save_stores", new=AsyncMock()) as stores,
+        ):
+            await coordinator._on_homeassistant_stop(Mock())
+        stores.assert_awaited_once()
+
+    async def test_periodic_save_skips_the_stores_once_stopping(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Shutdown starting during the database save: no late Store writes."""
+
+        async def stop_during_save(*_args: object) -> None:
+            coordinator._stop_requested = True
+
+        with (
+            patch.object(
+                coordinator.hass,
+                "async_add_executor_job",
+                new=AsyncMock(side_effect=stop_during_save),
+            ),
+            patch.object(coordinator, "async_save_stores", new=AsyncMock()) as stores,
+        ):
+            await coordinator._handle_save_timer(dt_util.utcnow())
+        stores.assert_not_awaited()
+
+    async def test_periodic_save_also_saves_the_stores(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A power cut skips the stop event; the 10-minute save bounds the loss."""
+        with (
+            patch.object(coordinator.hass, "async_add_executor_job", new=AsyncMock()),
+            patch.object(coordinator, "async_save_stores", new=AsyncMock()) as stores,
+            patch.object(coordinator, "_start_save_timer"),
+        ):
+            await coordinator._handle_save_timer(dt_util.utcnow())
+        stores.assert_awaited_once()
 
     async def test_handle_save_timer_skips_executor_work_when_stopped(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
@@ -1305,95 +1439,6 @@ class TestAreaOccupancyCoordinator:
             await coordinator.setup()
 
         assert calls == ["save_data", "load_snapshot"]
-
-    async def test_async_update_options_reloads_adjacency_snapshot(
-        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
-    ) -> None:
-        """Test an options update reloads adjacency after re-syncing it."""
-        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
-        coordinator._load_areas_from_config()
-        calls: list[str] = []
-
-        with (
-            patch.object(coordinator, "track_entity_state_changes", new=AsyncMock()),
-            patch.object(coordinator.db, "load_data", new=AsyncMock()),
-            patch.object(
-                coordinator.db,
-                "save_data",
-                side_effect=lambda: calls.append("save_data"),
-            ),
-            patch.object(
-                coordinator,
-                "async_load_adjacency_snapshot",
-                new=AsyncMock(side_effect=lambda: calls.append("load_snapshot")),
-            ),
-            patch(
-                "custom_components.area_occupancy.data.entity.EntityManager.cleanup",
-                new=AsyncMock(),
-            ),
-        ):
-            await coordinator.async_update_options({})
-
-        assert calls == ["save_data", "load_snapshot"]
-
-    async def test_async_update_options(
-        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
-    ) -> None:
-        """Test async_update_options method."""
-        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
-
-        # Load areas from config (normally done during setup)
-        coordinator._load_areas_from_config()
-
-        # Verify areas exist before update
-        initial_area_count = len(coordinator.areas)
-        assert initial_area_count > 0, "Areas should exist before update"
-
-        # Update config entry options (simulating what config flow does)
-        mock_realistic_config_entry.options = {"threshold": 0.7}
-
-        with (
-            patch.object(
-                coordinator, "track_entity_state_changes", new=AsyncMock()
-            ) as mock_track,
-            patch.object(coordinator.db, "load_data", new=AsyncMock()) as mock_load,
-            patch.object(coordinator.db, "save_data") as mock_save,
-            patch(
-                "homeassistant.helpers.update_coordinator.DataUpdateCoordinator.async_shutdown",
-                new=AsyncMock(),
-            ),
-            patch(
-                "homeassistant.helpers.entity_registry.async_get", return_value=Mock()
-            ),
-            # Patch Area.entities.cleanup on the class level so it works after reload
-            patch(
-                "custom_components.area_occupancy.data.entity.EntityManager.cleanup",
-                new=AsyncMock(),
-            ) as mock_cleanup,
-        ):
-            # async_update_options expects options dict but reads from config_entry
-            # The options parameter is for compatibility but not used
-            options = {"threshold": 0.7}
-            await coordinator.async_update_options(options)
-
-            # Verify areas are never empty during/after update
-            # The root cause fix ensures self.areas is never cleared before new areas are loaded
-            # Instead, new areas are loaded into a temporary dict first, then atomically replaced
-            assert len(coordinator.areas) > 0, (
-                "Areas should never be empty after update"
-            )
-
-            # cleanup is called on area.entities for each area (before database reload)
-            mock_cleanup.assert_called()
-            # load_data is called to restore priors and entity states from database
-            mock_load.assert_called_once()
-            # track_entity_state_changes is called with new entity lists
-            mock_track.assert_called_once()
-            # save_data is called to persist changes
-            mock_save.assert_called_once()
-
-            # Clean up timers
-            await coordinator.async_shutdown()
 
     async def test_shutdown_with_all_timers(
         self, coordinator: AreaOccupancyCoordinator
@@ -1922,88 +1967,6 @@ class TestCoordinatorTimerCallbacks:
             await coordinator.run_analysis(datetime.now())
 
 
-class TestCoordinatorAreaRemoval:
-    """Test coordinator area removal scenarios."""
-
-    async def test_async_update_options_remove_area(
-        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test async_update_options when removing an area."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-
-        # Remove all areas from CONF_AREAS to simulate area removal.
-        original_data = coordinator.config_entry.data
-        coordinator.config_entry.data = {}
-        coordinator.config_entry.subentries = make_area_subentries([])
-
-        try:
-            with (
-                patch.object(area, "async_cleanup", new=AsyncMock()) as mock_cleanup,
-                patch.object(coordinator.db, "delete_area_data") as mock_delete,
-                patch.object(
-                    coordinator, "track_entity_state_changes", new=AsyncMock()
-                ),
-            ):
-                # Mock entity registry
-                entity_registry = Mock()
-                entity_registry.entities = {}
-                with patch(
-                    "custom_components.area_occupancy.coordinator.er.async_get",
-                    return_value=entity_registry,
-                ):
-                    await coordinator.async_update_options(
-                        coordinator.config_entry.options
-                    )
-
-                # Verify cleanup was called
-                mock_cleanup.assert_called_once()
-                # Verify database deletion was attempted
-                mock_delete.assert_called_once_with(area_name)
-        finally:
-            # Restore original data
-            coordinator.config_entry.data = original_data
-
-    async def test_async_update_options_remove_area_db_error(
-        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test async_update_options when database deletion fails."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-
-        # Remove all areas from CONF_AREAS to simulate area removal.
-        original_data = coordinator.config_entry.data
-        coordinator.config_entry.data = {}
-        coordinator.config_entry.subentries = make_area_subentries([])
-
-        try:
-            with (
-                patch.object(area, "async_cleanup", new=AsyncMock()),
-                patch.object(
-                    coordinator.db,
-                    "delete_area_data",
-                    side_effect=OSError("DB deletion failed"),
-                ),
-                patch.object(
-                    coordinator, "track_entity_state_changes", new=AsyncMock()
-                ),
-            ):
-                # Mock entity registry
-                entity_registry = Mock()
-                entity_registry.entities = {}
-                with patch(
-                    "custom_components.area_occupancy.coordinator.er.async_get",
-                    return_value=entity_registry,
-                ):
-                    # Should handle error gracefully
-                    await coordinator.async_update_options(
-                        coordinator.config_entry.options
-                    )
-        finally:
-            # Restore original data
-            coordinator.config_entry.data = original_data
-
-
 class TestCoordinatorOrphanedAreaCleanup:
     """Test cleanup of areas whose HA area was deleted."""
 
@@ -2236,37 +2199,6 @@ class TestCoordinatorOrphanedAreaCleanup:
         assert rename_stale_name in after
 
 
-class TestCoordinatorFindAreaForEntity:
-    """Test coordinator find_area_for_entity edge cases."""
-
-    @pytest.mark.parametrize(
-        ("scenario", "entity_id", "expected_result"),
-        [
-            ("not_found", "binary_sensor.nonexistent", None),
-            ("multiple_areas", "binary_sensor.kitchen_motion", "Kitchen"),
-            ("empty_entity_id", "", None),
-        ],
-    )
-    def test_find_area_for_entity(
-        self,
-        coordinator: AreaOccupancyCoordinator,
-        scenario: str,
-        entity_id: str,
-        expected_result: str | None,
-    ) -> None:
-        """Test find_area_for_entity with various scenarios."""
-        if scenario == "multiple_areas":
-            # Create additional area for this scenario
-            create_test_area(
-                coordinator,
-                area_name="Kitchen",
-                entity_ids=["binary_sensor.kitchen_motion"],
-            )
-
-        result = coordinator.find_area_for_entity(entity_id)
-        assert result == expected_result
-
-
 class TestAreaIsFading:
     """The decay tail after motion is "fading" whatever else sits active (#642).
 
@@ -2326,3 +2258,164 @@ class TestAreaIsFading:
         """No decaying sensor: nothing is fading, whatever is active."""
         area = self._area(self._entity(InputType.TEMPERATURE, active=True))
         assert _area_is_fading(area) is False
+
+
+class TestPriorStatisticsTicks:
+    """Each tick feeds the prior's statistics as the database counts time (#500)."""
+
+    @staticmethod
+    def _motion(available: bool) -> Mock:
+        entity = Mock()
+        entity.type.input_type = InputType.MOTION
+        entity.available = available
+        return entity
+
+    def test_a_reporting_motion_sensor_means_observed(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        area = Mock()
+        area.entities.entities = {"binary_sensor.m": self._motion(True)}
+        t0 = dt_util.utcnow()
+        assert coordinator._motion_reporting(area_name, area, t0) is True
+
+        # Unavailable: bridged for up to ten minutes, as the database does.
+        area.entities.entities = {"binary_sensor.m": self._motion(False)}
+        assert coordinator._motion_reporting(area_name, area, t0) is True
+        later = t0 + timedelta(seconds=600)
+        assert coordinator._motion_reporting(area_name, area, later) is True
+        gone = t0 + timedelta(seconds=601)
+        assert coordinator._motion_reporting(area_name, area, gone) is False
+
+    @pytest.mark.parametrize(
+        ("truth", "reporting", "away", "expected"),
+        [
+            (True, False, False, (True, True)),
+            (False, True, False, (False, True)),
+            (False, False, False, (False, False)),
+            (True, True, True, (False, False)),
+        ],
+        ids=["occupied", "watched-empty", "unwatched", "away"],
+    )
+    def test_tick_counts_occupied_and_observed(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        truth: bool,
+        reporting: bool,
+        away: bool,
+        expected: tuple[bool, bool],
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        now = dt_util.utcnow()
+        with (
+            patch.object(coordinator, "_label_ground_truth", return_value=truth),
+            patch.object(
+                coordinator, "_motion_reporting", return_value=reporting
+            ) as motion_reporting,
+            patch.object(coordinator, "household_away", return_value=away),
+            patch.object(coordinator.prior_statistics, "observe") as observe,
+        ):
+            coordinator._record_shadow_tick(
+                area_name, area, now, probability=0.5, is_occupied=truth
+            )
+        observe.assert_called_once()
+        kwargs = observe.call_args.kwargs
+        assert (kwargs["occupied"], kwargs["observed"]) == expected
+        assert kwargs["max_gap_seconds"] == 600
+        assert observe.call_args.args[1] == area.statistics_key
+        # Asked every tick, so the last report stays fresh while occupied.
+        motion_reporting.assert_called_once()
+
+
+class TestApplySensorStatistics:
+    """The statistics' likelihoods replace the database's once ready (#500)."""
+
+    async def test_results_reach_the_entities(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        binary = next(
+            (
+                e
+                for e in area.entities.entities.values()
+                if e.type.input_type
+                in (
+                    InputType.DOOR,
+                    InputType.MEDIA,
+                    InputType.APPLIANCE,
+                    InputType.WINDOW,
+                )
+                and e.type.active_states
+            ),
+            None,
+        )
+        if binary is None:
+            pytest.skip("the test area has no learnable binary sensor")
+        results = {
+            binary.entity_id: {
+                "prob_given_true": 0.7,
+                "prob_given_false": 0.1,
+                "analysis_error": None,
+            }
+        }
+        with (
+            patch.object(coordinator.sensor_statistics, "async_prepare", AsyncMock()),
+            patch.object(
+                coordinator.sensor_statistics,
+                "async_likelihoods",
+                AsyncMock(return_value=results),
+            ),
+        ):
+            await coordinator.async_apply_sensor_statistics()
+
+        assert binary.prob_given_true == pytest.approx(0.7)
+        assert binary.prob_given_false == pytest.approx(0.1)
+        assert binary.likelihood_source == "statistics"
+        assert area_name in coordinator.database_likelihoods
+
+    @pytest.mark.parametrize(
+        "likelihoods",
+        [AsyncMock(return_value=None), AsyncMock(side_effect=HomeAssistantError("x"))],
+        ids=["not-ready", "failed"],
+    )
+    async def test_database_values_kept_without_statistics(
+        self, coordinator: AreaOccupancyCoordinator, likelihoods: AsyncMock
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        before = {
+            e.entity_id: (e.prob_given_true, e.prob_given_false)
+            for e in area.entities.entities.values()
+        }
+        with (
+            patch.object(coordinator.sensor_statistics, "async_prepare", AsyncMock()),
+            patch.object(
+                coordinator.sensor_statistics, "async_likelihoods", likelihoods
+            ),
+        ):
+            await coordinator.async_apply_sensor_statistics()
+        after = {
+            e.entity_id: (e.prob_given_true, e.prob_given_false)
+            for e in area.entities.entities.values()
+        }
+        assert after == before
+        assert all(
+            e.likelihood_source == "database" for e in area.entities.entities.values()
+        )
+
+
+class TestDoorReading:
+    """A door's open/closed/unreadable reading, for the hold's refreshes (#705)."""
+
+    @pytest.mark.parametrize(
+        ("state", "expected"),
+        [("on", True), ("off", False), ("unavailable", None), (None, None)],
+    )
+    def test_reading(self, state: str | None, expected: bool | None) -> None:
+        from custom_components.area_occupancy.coordinator import (  # noqa: PLC0415
+            _door_reading,
+        )
+
+        assert _door_reading(Mock(state=state) if state else None) is expected

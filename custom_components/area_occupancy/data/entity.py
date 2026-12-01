@@ -44,6 +44,15 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# HA ``media_content_type`` values that say what is playing (#696). The
+# rest (app, url, game, image, playlist...) say nothing about TV or music.
+MEDIA_CONTENT_TYPES_TV: frozenset[str] = frozenset(
+    {"movie", "tvshow", "episode", "season", "video", "channel"}
+)
+MEDIA_CONTENT_TYPES_MUSIC: frozenset[str] = frozenset(
+    {"music", "track", "album", "artist", "podcast"}
+)
+
 
 class SleepOverrideProvider:
     """Live reader of an area's own Sleep Presence sensor for decay switching.
@@ -148,6 +157,9 @@ class Entity:
     analysis_error: str | None = None
     correlation_type: str | None = None
     correlation_coefficient: float | None = None
+    # Where the learned likelihoods came from in the last analysis:
+    # "database" or "statistics" (#500 transition release).
+    likelihood_source: str = "database"
     # Set by the health check when this sensor is flagged stuck active and
     # the user hasn't ignored the repair: the start of the stuck stretch.
     # While set, the sensor contributes no evidence (see ``is_stuck``).
@@ -438,6 +450,33 @@ class Entity:
         return "htastream" in content_id
 
     @property
+    def media_content_kind(self) -> str | None:
+        """What a media_player says it is playing: ``"tv"``, ``"music"`` or None.
+
+        Read from HA's ``media_content_type`` attribute, which describes the
+        content rather than the hardware: a film on an Apple TV reports
+        ``movie`` whatever device class the player has (#696). Types that
+        say nothing either way (an app, a URL, a game, a playlist of
+        unknown content) give None.
+        """
+        if self.state_provider:
+            state_obj = self.state_provider(self.entity_id)
+            attrs = getattr(state_obj, "attributes", None) if state_obj else None
+        elif self.hass is not None:
+            ha_state = self.hass.states.get(self.entity_id)
+            attrs = ha_state.attributes if ha_state is not None else None
+        else:
+            attrs = None
+        if not attrs:
+            return None
+        content_type = str(attrs.get("media_content_type") or "").strip().lower()
+        if content_type in MEDIA_CONTENT_TYPES_TV:
+            return "tv"
+        if content_type in MEDIA_CONTENT_TYPES_MUSIC:
+            return "music"
+        return None
+
+    @property
     def available(self) -> bool:
         """Get the entity availability."""
         return self.state is not None
@@ -542,7 +581,7 @@ class Entity:
             min_val, max_val = self.active_range
             try:
                 return min_val <= float(self.state) <= max_val
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 return False
 
         return None
@@ -764,9 +803,10 @@ class Entity:
                 ):
                     self.record_press(pressed_at)
                     press_recorded = True
-                else:
-                    self.previous_evidence = False
-            elif state_changed:
+            # An ignored press leaves the evidence as it was: resetting it
+            # here would read a recorded press's running pulse as a new
+            # FALSE→TRUE transition and cancel the fade it scheduled.
+            if self.previous_evidence is None:
                 self.previous_evidence = False
 
         # Pure calculation from current HA state
@@ -806,7 +846,13 @@ class Entity:
             return bool(current_evidence)
 
         # Fix inconsistent state: if evidence is True but decay is running, stop decay
-        if current_evidence and self.decay.is_decaying and not press_recorded:
+        # A button's decay is scheduled by record_press to begin when its
+        # pulse ends, so it is not inconsistent while the pulse runs.
+        if (
+            current_evidence
+            and self.decay.is_decaying
+            and self.type.input_type != InputType.BUTTON
+        ):
             self.decay.stop_decay()
 
         # Check for evidence transitions
@@ -1006,7 +1052,7 @@ class EntityFactory:
         try:
             if MIN_WEIGHT <= db_weight <= MAX_WEIGHT:
                 entity_type.weight = db_weight
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             # Weight is invalid, keep the default from EntityType initialization
             pass
 
@@ -1034,7 +1080,6 @@ class EntityFactory:
             )
 
         # Create decay object
-        # Wasp-in-Box sensors should not have decay (immediate vacancy)
         # Sleep sensors use a very long half-life (persistent presence)
         half_life = self.config.decay.half_life
         # If half_life is 0, resolve from purpose
@@ -1042,16 +1087,13 @@ class EntityFactory:
             half_life = get_default_decay_half_life(self.config.purpose)
 
         area = self.coordinator.areas.get(self.area_name)
-        is_wasp = area and area.wasp_entity_id == entity_id
         is_sleep = area and area.sleep_entity_id == entity_id
-        if is_wasp:
-            half_life = 0.1  # Effectively zero decay (clears in <0.5s)
-        elif is_sleep:
+        if is_sleep:
             half_life = SLEEP_PRESENCE_HALF_LIFE
 
         # Get sleep settings from integration config
-        # For WASP/SLEEP entities, bypass sleeping semantics
-        if is_wasp or is_sleep:
+        # For SLEEP entities, bypass sleeping semantics
+        if is_sleep:
             purpose_for_decay = None
             sleep_start = None
             sleep_end = None
@@ -1144,7 +1186,6 @@ class EntityFactory:
             active_range=active_range,
         )
 
-        # Wasp-in-Box sensors should not have decay (immediate vacancy)
         # Sleep sensors use a very long half-life (persistent presence)
         half_life = self.config.decay.half_life
         # If half_life is 0, resolve from purpose
@@ -1152,16 +1193,13 @@ class EntityFactory:
             half_life = get_default_decay_half_life(self.config.purpose)
 
         area = self.coordinator.areas.get(self.area_name)
-        is_wasp = area and area.wasp_entity_id == entity_id
         is_sleep = area and area.sleep_entity_id == entity_id
-        if is_wasp:
-            half_life = 0.1  # Effectively zero decay (clears in <0.5s)
-        elif is_sleep:
+        if is_sleep:
             half_life = SLEEP_PRESENCE_HALF_LIFE
 
         # Get sleep settings from integration config
-        # For WASP/SLEEP entities, bypass sleeping semantics
-        if is_wasp or is_sleep:
+        # For SLEEP entities, bypass sleeping semantics
+        if is_sleep:
             purpose_for_decay = None
             sleep_start = None
             sleep_end = None
@@ -1255,15 +1293,11 @@ class EntityFactory:
 
         # Process each sensor type using the mapping
         for sensor_type, input_type in get_sensor_type_mapping().items():
-            # Skip sleep — handled separately below (virtual sensor like wasp)
+            # Skip sleep — handled separately below (a virtual sensor)
             if sensor_type == "sleep":
                 continue
 
             sensor_list = getattr(self.config.sensors, sensor_type, [])
-
-            # Special handling for motion sensors (includes wasp)
-            if sensor_type == "motion":
-                sensor_list = self.config.sensors.get_motion_sensors(self.coordinator)
 
             for entity_id in sensor_list:
                 specs[entity_id] = input_type.value

@@ -180,6 +180,16 @@ DOOR_SEQUENCES = [
         [(0, 0, 1), (10, 1, 1), (20, 0, 1), (25, "?", 1), (30, 0, 1), (40, 0, 1)],
         "H-----",
     ),
+    (
+        "stronger signal behind an already-closed door arms without motion",
+        [(0, 0, 0), (10, 0, 0, 1), (20, 0, 0, 0)],
+        "-HH",
+    ),
+    (
+        "a stronger signal left on arms once: the hold still runs out",
+        [(0, 0, 0), (10, 0, 0, 1), (3000, 0, 0, 1), (3700, 0, 0, 1)],
+        "-HH-",
+    ),
 ]
 
 
@@ -271,6 +281,23 @@ class TestArming:
 
 
 class TestExpiry:
+    def test_held_since_stays_through_renewals(self) -> None:
+        hold = DoorHold()
+        _observe(hold, 0, doors_open=False, motion_on=True)
+        _observe(hold, 60, doors_open=False, motion_on=False)
+        _observe(hold, 120, doors_open=False, motion_on=True)
+        assert hold.state.held_since == T0
+
+    def test_motion_after_an_unobserved_deadline_starts_a_new_hold(self) -> None:
+        """A restart past the deadline: the next hold has its own start (#705)."""
+        hold = DoorHold()
+        _observe(hold, 0, doors_open=False, motion_on=True, max_hold=60)
+        _observe(hold, 10, doors_open=False, motion_on=False, max_hold=60)
+        # Nothing observed until well after the 60 s deadline.
+        _observe(hold, 80, doors_open=False, motion_on=True, max_hold=60)
+        assert hold.held
+        assert hold.state.held_since == T0 + timedelta(seconds=80)
+
     def test_hold_counts_from_the_last_motion(self) -> None:
         hold = DoorHold()
         _observe(hold, 0, doors_open=False, motion_on=True)

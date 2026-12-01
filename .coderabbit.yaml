@@ -89,7 +89,7 @@ reviews:
       instructions: |
         Probability maths. A change to a prior, likelihood, decay or boost
         must state the expected numbers in the PR description, worked by
-        hand or with the simulator, before tests. Flag a math change that
+        hand or by replaying real data, before tests. Flag a math change that
         has none, and flag a test whose expected value was copied from the
         new output rather than derived independently.
 
@@ -141,10 +141,10 @@ reviews:
           area reloads.
         - Use `create_test_area(coordinator, area_name=..., entity_ids=...,
           **config_overrides)` for standardized test-area creation.
-        - Use the `hass` fixture from `pytest-homeassistant-custom-component`
-          directly; import `HomeAssistant` from `homeassistant.core`.
+        - Use the `hass` fixture from `pytest-homeassistant` directly;
+          import `HomeAssistant` from `homeassistant.core`.
         - Use the `device_registry`/`entity_registry` fixtures from
-          `pytest-homeassistant-custom-component` for registry interactions
+          `pytest-homeassistant` for registry interactions
           instead of manual mocking.
 
         Database testing:

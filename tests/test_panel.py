@@ -1,0 +1,507 @@
+"""Tests for the Occupancy page: its registration and its data (#712)."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
+
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+
+from custom_components.area_occupancy.const import DOMAIN
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.health import HealthIssue, HealthIssueType
+from custom_components.area_occupancy.data.metrics import AccuracyTally
+from custom_components.area_occupancy.panel import (
+    PANEL_COMPONENT,
+    PANEL_TITLE,
+    PANEL_URL_PATH,
+    _probability_entity_id,
+    area_accuracy,
+    area_detail,
+    area_health,
+    area_overview,
+    async_register_panel,
+    async_unregister_panel,
+    home,
+    overview,
+)
+from homeassistant.components import frontend
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+
+OVERVIEW_KEYS = {
+    "area_name",
+    "area_id",
+    "purpose",
+    "probability",
+    "threshold",
+    "occupied",
+    "prior",
+    "decay",
+    "held",
+    "occupancy_entity_id",
+    "drivers",
+}
+
+
+def test_area_overview_lists_what_drives_the_area(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    entities = list(area.entities.entities.values())
+    assert len(entities) >= 2
+    on, fading = entities[0], entities[1]
+    with (
+        patch(
+            "custom_components.area_occupancy.panel.evidence_value",
+            side_effect=lambda e: 1.0 if e is on else (0.4 if e is fading else 0.0),
+        ),
+    ):
+        data = area_overview(hass, area)
+
+    assert set(data) == OVERVIEW_KEYS
+    assert data["area_name"] == area.area_name
+    assert 0.0 <= data["probability"] <= 1.0
+    assert [d["entity_id"] for d in data["drivers"]] == [on.entity_id, fading.entity_id]
+    assert data["drivers"][0]["decaying"] is False
+    assert data["drivers"][1]["decaying"] is True
+    assert data["drivers"][1]["evidence"] == 0.4
+
+
+def test_overview_covers_every_area(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    data = overview(hass, coordinator)
+    assert [a["area_name"] for a in data["areas"]] == list(coordinator.areas)
+
+
+async def test_overview_subscription_sends_now_and_on_refresh(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(
+            hass.http, "async_register_static_paths", AsyncMock(), create=True
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/overview"})
+    result = await client.receive_json()
+    assert result["success"] is True
+    first = await client.receive_json()
+    assert first["type"] == "event"
+    assert [a["area_name"] for a in first["event"]["areas"]] == list(coordinator.areas)
+
+    coordinator.async_update_listeners()
+    second = await client.receive_json()
+    assert second["type"] == "event"
+    assert second["event"]["areas"]
+
+
+async def test_overview_without_the_integration_is_an_error(
+    hass: HomeAssistant, hass_ws_client: Any
+) -> None:
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data.pop(DOMAIN, None)
+    with (
+        patch.object(
+            hass.http, "async_register_static_paths", AsyncMock(), create=True
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/overview"})
+    result = await client.receive_json()
+    assert result["success"] is False
+    assert result["error"]["code"] == "not_loaded"
+
+
+async def test_register_adds_the_sidebar_page(hass: HomeAssistant) -> None:
+    register = AsyncMock()
+    static = AsyncMock()
+    with (
+        patch.object(hass, "http", Mock(async_register_static_paths=static)),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            register,
+        ),
+    ):
+        await async_register_panel(hass)
+
+    static.assert_awaited_once()
+    kwargs = register.await_args.kwargs
+    assert kwargs["frontend_url_path"] == PANEL_URL_PATH
+    assert kwargs["webcomponent_name"] == PANEL_COMPONENT
+    assert kwargs["sidebar_title"] == PANEL_TITLE
+    assert kwargs["require_admin"] is False
+    assert (
+        "/area_occupancy/frontend/panel/area-occupancy-panel.js?v="
+        in (kwargs["module_url"])
+    )
+
+
+async def test_a_missing_page_is_skipped(hass: HomeAssistant) -> None:
+    register = AsyncMock()
+    with (
+        patch(
+            "custom_components.area_occupancy.panel.Path.is_file", return_value=False
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            register,
+        ),
+    ):
+        await async_register_panel(hass)
+    register.assert_not_awaited()
+
+
+def test_unregister_removes_only_a_registered_page(hass: HomeAssistant) -> None:
+    with patch.object(frontend, "async_remove_panel") as remove:
+        async_unregister_panel(hass)
+        remove.assert_not_called()
+        hass.data.setdefault(frontend.DATA_PANELS, {})[PANEL_URL_PATH] = Mock()
+        async_unregister_panel(hass)
+        remove.assert_called_once_with(hass, PANEL_URL_PATH)
+
+
+def test_area_detail_has_the_week_sensors_and_neighbours(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    data = area_detail(hass, area)
+
+    assert set(data) >= OVERVIEW_KEYS
+    weekly = data["weekly"]
+    assert len(weekly["slots"]) == 7 * 24
+    assert weekly["current_slot"] in weekly["slots"]
+    assert {s["entity_id"] for s in data["sensors"]} == set(area.entities.entities)
+    sensor = data["sensors"][0]
+    for key in (
+        "weight",
+        "prob_given_true",
+        "prob_given_false",
+        "analysis_error",
+        "available",
+        "gaussian",
+        "active_states",
+        "active_range",
+    ):
+        assert key in sensor
+    # The timeline shades a sensor by exactly one of the two.
+    for s in data["sensors"]:
+        assert (s["active_states"] is None) != (s["active_range"] is None)
+    assert data["adjacency"]["decay_modifier"] >= 1.0
+
+
+def test_probability_sensor_is_found_beside_the_occupancy_sensor(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    mock_config_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "panel-test")},
+    )
+    occupancy = registry.async_get_or_create(
+        "binary_sensor", DOMAIN, "panel-occ", device_id=device.id
+    )
+    registry.async_get_or_create(
+        "sensor", DOMAIN, "panel-other", device_id=device.id, translation_key="evidence"
+    )
+    probability = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "panel-prob",
+        device_id=device.id,
+        translation_key="occupancy_probability",
+    )
+
+    area.occupancy_entity_id = None
+    assert _probability_entity_id(hass, area) is None
+    area.occupancy_entity_id = occupancy.entity_id
+    assert _probability_entity_id(hass, area) == probability.entity_id
+
+
+def test_home_finds_the_all_areas_entities_and_lists_its_areas(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    # The All Areas device is looked up within the coordinator's own entry.
+    MockConfigEntry(domain=DOMAIN, entry_id=coordinator.entry_id).add_to_hass(hass)
+    # Nothing registered yet: no entities, but every included area listed.
+    data = home(hass, coordinator)
+    assert data["probability_entity_id"] is None
+    assert data["occupancy_entity_id"] is None
+    assert [a["area_name"] for a in data["areas"]] == [
+        a.area_name for a in coordinator.get_all_areas().areas()
+    ]
+    assert all(0.0 <= a["threshold"] <= 1.0 for a in data["areas"])
+
+    # The All Areas device belongs to the coordinator's own entry.
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=coordinator.entry_id,
+        identifiers=coordinator.get_all_areas().device_info()["identifiers"],
+    )
+    registry = er.async_get(hass)
+    probability = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "home-prob",
+        device_id=device.id,
+        translation_key="occupancy_probability",
+    )
+    occupancy = registry.async_get_or_create(
+        "binary_sensor",
+        DOMAIN,
+        "home-occ",
+        device_id=device.id,
+        translation_key="occupancy_status",
+    )
+    data = home(hass, coordinator)
+    assert data["probability_entity_id"] == probability.entity_id
+    assert data["occupancy_entity_id"] == occupancy.entity_id
+
+
+async def test_home_command(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(
+            hass.http, "async_register_static_paths", AsyncMock(), create=True
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/home"})
+    reply = await client.receive_json()
+    assert reply["success"] is True
+    assert {"probability_entity_id", "occupancy_entity_id", "areas"} <= set(
+        reply["result"]
+    )
+
+
+async def test_area_command(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(
+            hass.http, "async_register_static_paths", AsyncMock(), create=True
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    name = coordinator.get_area_names()[0]
+
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/area", "area_name": name})
+    reply = await client.receive_json()
+    assert reply["success"] is True
+    assert reply["result"]["area_name"] == name
+    assert "probability_entity_id" in reply["result"]
+
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/area", "area_name": "Nope"})
+    reply = await client.receive_json()
+    assert reply["success"] is False
+    assert reply["error"]["code"] == "not_found"
+
+
+def test_area_accuracy_pools_the_month_and_lists_each_day(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    name = coordinator.get_area_names()[0]
+    area = coordinator.areas[name]
+    today = dt_util.now().date()
+    old = (today - timedelta(days=40)).isoformat()
+    recent = (today - timedelta(days=1)).isoformat()
+    # An hour each of right-on, right-off, occupied-while-empty and missed.
+    tally = AccuracyTally(
+        samples=400, true_on=3600, true_off=3600, false_on=1800, false_off=600
+    )
+    tally.bin_weight[0] = 4200.0  # off decisions: true_off + false_off
+    tally.bin_hit[0] = 600.0
+    tally.bin_count[0] = 200
+    tally.bin_weight[9] = 5400.0  # on decisions: true_on + false_on
+    tally.bin_prob[9] = 0.95 * 5400
+    tally.bin_hit[9] = 3600.0
+    tally.bin_count[9] = 200
+    coordinator.add_accuracy_tallies(
+        name,
+        {old: AccuracyTally.from_dict(tally.to_dict()), recent: tally},
+        dt_util.utcnow(),
+    )
+
+    data = area_accuracy(area)
+
+    month = data["last_month"]
+    # The 40-day-old day is outside the month: only one day pooled.
+    assert month["days"] == 1
+    assert month["false_on_seconds"] == 1800.0
+    assert month["false_off_seconds"] == 600.0
+    # 1800 of 5400 empty seconds, 600 of 4200 occupied seconds.
+    assert month["false_on_rate"] == pytest.approx(1800 / 5400)
+    assert month["false_off_rate"] == pytest.approx(600 / 4200)
+    assert month["agreement"] == pytest.approx(7200 / 9600)
+    assert [d["date"] for d in data["days"]] == [old, recent]
+    assert data["days"][1]["scored_seconds"] == 9600.0
+    assert data["days"][1]["right_all_day"] is False
+
+
+def test_a_few_seconds_wrong_is_not_right_all_day(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    name = coordinator.get_area_names()[0]
+    area = coordinator.areas[name]
+    today = dt_util.now().date()
+    clean = (today - timedelta(days=2)).isoformat()
+    slip = (today - timedelta(days=1)).isoformat()
+    coordinator.add_accuracy_tallies(
+        name,
+        {
+            clean: AccuracyTally(samples=10, true_on=600, true_off=600),
+            # 12 seconds occupied while empty: 0.2 minutes once rounded.
+            slip: AccuracyTally(samples=10, true_on=600, true_off=588, false_on=12),
+        },
+        dt_util.utcnow(),
+    )
+
+    days = {d["date"]: d for d in area_accuracy(area)["days"]}
+
+    assert days[clean]["right_all_day"] is True
+    assert days[slip]["right_all_day"] is False
+    assert days[slip]["false_on_seconds"] == 12.0
+
+
+def test_part_of_a_second_wrong_survives_to_the_page(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    name = coordinator.get_area_names()[0]
+    day = (dt_util.now().date() - timedelta(days=1)).isoformat()
+    # Two state-change ticks 20 ms apart can score this little.
+    coordinator.add_accuracy_tallies(
+        name,
+        {day: AccuracyTally(samples=5, true_on=300, true_off=299.98, false_on=0.02)},
+        dt_util.utcnow(),
+    )
+
+    (entry,) = [
+        d for d in area_accuracy(coordinator.areas[name])["days"] if d["date"] == day
+    ]
+
+    # Exact, so the label, the chart and the day flag agree it was wrong.
+    assert entry["false_on_seconds"] == 0.02
+    assert entry["right_all_day"] is False
+
+
+def test_area_health_lists_issues_and_learning(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    area = coordinator.areas[coordinator.get_area_names()[0]]
+    entity_id = next(iter(area.entities.entities))
+    issue = HealthIssue(
+        entity_id=entity_id,
+        issue_type=HealthIssueType.UNAVAILABLE,
+        input_type=area.entities.entities[entity_id].type.input_type,
+        since=dt_util.utcnow() - timedelta(hours=5),
+        duration_hours=5.04,
+        details="Sensor has been unavailable for 5h",
+    )
+    pipeline = HealthIssue(
+        entity_id=None,
+        issue_type=HealthIssueType.SLOW_ANALYSIS,
+        input_type=None,
+        since=dt_util.utcnow(),
+        duration_hours=0.0,
+        details="Last analysis cycle took 200.0s",
+    )
+    with patch.object(
+        type(area.health_monitor),
+        "issues",
+        new_callable=PropertyMock,
+        return_value=[issue, pipeline],
+    ):
+        data = area_health(hass, area)
+
+    assert [i["issue_type"] for i in data["issues"]] == ["unavailable", "slow_analysis"]
+    assert data["issues"][0]["entity_id"] == entity_id
+    assert data["issues"][0]["duration_hours"] == 5.0
+    assert data["issues"][1]["entity_id"] is None
+    learning = data["learning"]
+    assert learning["prior_source"] in {"database", "statistics"}
+    # Motion and sleep sensors are the ground truth, not counted as learnable.
+    assert learning["learnable"] == sum(
+        1
+        for e in area.entities.entities.values()
+        if e.type.input_type.value not in {"motion", "sleep"}
+    )
+
+
+async def test_accuracy_and_health_commands(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(
+            hass.http, "async_register_static_paths", AsyncMock(), create=True
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    names = list(coordinator.areas)
+
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/accuracy"})
+    reply = await client.receive_json()
+    assert reply["success"] is True
+    assert reply["result"]["today"] == dt_util.now().date().isoformat()
+    assert [a["area_name"] for a in reply["result"]["areas"]] == names
+
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/health"})
+    reply = await client.receive_json()
+    assert reply["success"] is True
+    assert reply["result"]["enabled"] is coordinator.integration_config.health_enabled
+    assert [a["area_name"] for a in reply["result"]["areas"]] == names
+
+    hass.data.pop(DOMAIN)
+    await client.send_json({"id": 3, "type": f"{DOMAIN}/health"})
+    reply = await client.receive_json()
+    assert reply["error"]["code"] == "not_loaded"

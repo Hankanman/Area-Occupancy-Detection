@@ -18,9 +18,9 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import math
-from typing import Any
+from typing import Any, cast
 
 from ..const import (
     ADJACENCY_RECENCY_HALF_LIFE_DAYS,
@@ -32,6 +32,12 @@ from ..time_utils import ensure_utc_datetime, to_local
 # A conditional next-room share needs this much decayed count behind it
 # before it is compared (a single walk-through is not a distribution).
 TRANSITION_MIN_COUNT = 5.0
+# Decayed counts below this are dropped so dead chains do not pile up in
+# storage (far below TRANSITION_MIN_COUNT, so shares are unaffected in practice).
+MIN_KEPT_COUNT = 1e-4
+MAX_RECENT_ENDS = 8
+MAX_DIFF_HISTORY_DAYS = 90
+HOURS_PER_WEEK = 7 * 24
 
 Counts = dict[str, dict[int, dict[str, float]]]  # "from|mid" -> hour -> to -> n
 
@@ -41,12 +47,119 @@ def _hour_of_week(ts: datetime) -> int:
     return local.weekday() * 24 + local.hour
 
 
+def _as_count(value: object) -> float | None:
+    """Return ``value`` as a finite, non-negative float, else ``None``."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(cast("str | float", value))
+    except TypeError, ValueError, OverflowError:
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
+
+
+def _parse_datetime(raw: object) -> datetime | None:
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        return ensure_utc_datetime(datetime.fromisoformat(raw))
+    except ValueError, OverflowError:
+        return None
+
+
+def _parse_day(raw: object) -> date | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def _mapping(raw: object) -> dict[object, object] | None:
+    """``raw`` as a mapping of unknown keys and values, or None."""
+    return cast("dict[object, object]", raw) if isinstance(raw, dict) else None
+
+
+def _sequence(raw: object) -> list[object] | tuple[object, ...] | None:
+    """``raw`` as a list or tuple of unknown items, or None."""
+    if isinstance(raw, list):
+        return cast("list[object]", raw)
+    if isinstance(raw, tuple):
+        return cast("tuple[object, ...]", raw)
+    return None
+
+
+def _parse_counts(raw: object) -> Counts:
+    chains = _mapping(raw)
+    if chains is None:
+        return {}
+    counts: Counts = {}
+    for chain, raw_by_hour in chains.items():
+        by_hour = _mapping(raw_by_hour)
+        if not isinstance(chain, str) or by_hour is None:
+            continue
+        hours: dict[int, dict[str, float]] = {}
+        for raw_hour, raw_tos in by_hour.items():
+            tos = _mapping(raw_tos)
+            if isinstance(raw_hour, bool) or tos is None:
+                continue
+            try:
+                hour = int(cast("str | int", raw_hour))
+            except TypeError, ValueError, OverflowError:
+                continue
+            if not 0 <= hour < HOURS_PER_WEEK:
+                continue
+            valid = {
+                to: n
+                for to, raw_n in tos.items()
+                if isinstance(to, str) and (n := _as_count(raw_n)) is not None
+            }
+            if valid:
+                hours[hour] = valid
+        if hours:
+            counts[chain] = hours
+    return counts
+
+
+def _parse_recent_ends(raw: object) -> list[tuple[str, datetime]]:
+    if not isinstance(raw, list):
+        return []
+    ends: list[tuple[str, datetime]] = []
+    for raw_item in cast("list[object]", raw):
+        item = _sequence(raw_item)
+        if item is None or len(item) != 2:
+            continue
+        area, raw_time = item
+        if isinstance(area, str) and (ts := _parse_datetime(raw_time)) is not None:
+            ends.append((area, ts))
+    return ends[-MAX_RECENT_ENDS:]
+
+
+def _parse_diff_history(raw: object) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    history: list[dict[str, Any]] = []
+    for raw_item in cast("list[object]", raw):
+        item = _mapping(raw_item)
+        if item is None:
+            continue
+        day = item.get("date")
+        diff = _as_count(item.get("max_diff"))
+        if _parse_day(day) is not None and diff is not None:
+            history.append({"date": day, "max_diff": diff})
+    return history[-MAX_DIFF_HISTORY_DAYS:]
+
+
 @dataclass
 class TransitionShadowState:
     """Live transition counts and the detector's short memory (persisted)."""
 
     counts: Counts = field(default_factory=dict)
     last_decay: datetime | None = None
+    # Set once the database's counts have been copied in (#500); from then
+    # on these counts drive the adjacency boost instead of the database's.
+    seeded: bool = False
     # Areas currently labelled occupied, and recent "end" events.
     occupied: dict[str, bool] = field(default_factory=dict)
     recent_ends: list[tuple[str, datetime]] = field(default_factory=list)
@@ -61,43 +174,27 @@ class TransitionShadowState:
                 for chain, by_hour in self.counts.items()
             },
             "last_decay": self.last_decay.isoformat() if self.last_decay else None,
+            "seeded": self.seeded,
             "occupied": dict(self.occupied),
             "recent_ends": [(a, t.isoformat()) for a, t in self.recent_ends],
-            "diff_history": list(self.diff_history),
+            "diff_history": [dict(e) for e in self.diff_history],
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> TransitionShadowState:
-        """Restore from storage; malformed payloads fall back to empty."""
-        try:
-            return cls(
-                counts={
-                    str(chain): {
-                        int(h): {str(t): float(n) for t, n in tos.items()}
-                        for h, tos in by_hour.items()
-                    }
-                    for chain, by_hour in (data.get("counts") or {}).items()
-                },
-                last_decay=(
-                    ensure_utc_datetime(datetime.fromisoformat(raw))
-                    if (raw := data.get("last_decay"))
-                    else None
-                ),
-                occupied={
-                    str(k): bool(v) for k, v in (data.get("occupied") or {}).items()
-                },
-                recent_ends=[
-                    (str(a), ensure_utc_datetime(datetime.fromisoformat(t)))
-                    for a, t in (data.get("recent_ends") or [])
-                ],
-                diff_history=[
-                    dict(e)
-                    for e in (data.get("diff_history") or [])
-                    if isinstance(e, dict)
-                ],
-            )
-        except (AttributeError, TypeError, ValueError):
+    def from_dict(cls, data: object) -> TransitionShadowState:
+        """Restore from storage; malformed parts are dropped individually."""
+        raw = _mapping(data)
+        if raw is None:
             return cls()
+        occupied = _mapping(raw.get("occupied")) or {}
+        return cls(
+            counts=_parse_counts(raw.get("counts")),
+            last_decay=_parse_datetime(raw.get("last_decay")),
+            seeded=raw.get("seeded") is True,
+            occupied={k: bool(v) for k, v in occupied.items() if isinstance(k, str)},
+            recent_ends=_parse_recent_ends(raw.get("recent_ends")),
+            diff_history=_parse_diff_history(raw.get("diff_history")),
+        )
 
 
 class TransitionShadow:
@@ -105,19 +202,69 @@ class TransitionShadow:
 
     def __init__(self, state: TransitionShadowState | None = None) -> None:
         """Initialize from persisted state (or empty)."""
-        self.state = state or TransitionShadowState()
+        self.state = state if state is not None else TransitionShadowState()
 
     def _decay(self, now: datetime) -> None:
         state = self.state
+        if state.last_decay is not None and now <= state.last_decay:
+            # Never move the decay anchor backwards on an out-of-order tick.
+            return
         if state.last_decay is not None:
             hours = (now - state.last_decay).total_seconds() / 3600
-            if hours > 0:
-                factor = 0.5 ** (hours / (24 * ADJACENCY_RECENCY_HALF_LIFE_DAYS))
-                for by_hour in state.counts.values():
-                    for tos in by_hour.values():
-                        for to_area in tos:
-                            tos[to_area] *= factor
+            factor = 0.5 ** (hours / (24 * ADJACENCY_RECENCY_HALF_LIFE_DAYS))
+            for chain in list(state.counts):
+                by_hour = state.counts[chain]
+                for hour in list(by_hour):
+                    tos = by_hour[hour]
+                    for to_area in list(tos):
+                        tos[to_area] *= factor
+                        if tos[to_area] < MIN_KEPT_COUNT:
+                            del tos[to_area]
+                    if not tos:
+                        del by_hour[hour]
+                if not by_hour:
+                    del state.counts[chain]
         state.last_decay = now
+
+    def seed(self, counts: Counts, now: datetime) -> None:
+        """Replace the counts with ones learned elsewhere (the database), once.
+
+        ``counts`` must be decayed up to ``now``; decay carries on from there.
+        """
+        self.state.counts = {
+            chain: {hour: dict(tos) for hour, tos in by_hour.items()}
+            for chain, by_hour in counts.items()
+        }
+        self.state.last_decay = ensure_utc_datetime(now)
+        self.state.seeded = True
+
+    def forget_area(self, area_name: str) -> None:
+        """Drop every chain through a removed area, as its database rows go."""
+        state = self.state
+        for chain in list(state.counts):
+            from_area, _, mid_area = chain.partition("|")
+            if area_name in (from_area, mid_area):
+                del state.counts[chain]
+                continue
+            by_hour = state.counts[chain]
+            for hour in list(by_hour):
+                _ = by_hour[hour].pop(area_name, None)
+                if not by_hour[hour]:
+                    del by_hour[hour]
+            if not by_hour:
+                del state.counts[chain]
+        _ = state.occupied.pop(area_name, None)
+        state.recent_ends = [(a, t) for a, t in state.recent_ends if a != area_name]
+
+    def snapshot_counts(self) -> dict[tuple[str, str], dict[int, dict[str, float]]]:
+        """A copy of the counts, keyed as ``AdjacencySnapshot.counts`` is."""
+        counts: dict[tuple[str, str], dict[int, dict[str, float]]] = {}
+        for chain, by_hour in self.state.counts.items():
+            from_area, _, mid_area = chain.partition("|")
+            counts[(from_area, mid_area)] = {
+                hour: dict(tos) for hour, tos in by_hour.items()
+            }
+        return counts
 
     def _count(self, from_area: str, mid_area: str, to_area: str, hour: int) -> None:
         tos = self.state.counts.setdefault(f"{from_area}|{mid_area}", {}).setdefault(
@@ -136,49 +283,57 @@ class TransitionShadow:
 
         Args:
             now: The tick time.
-            labels: area name -> live ground-truth label.
+            labels: area name -> live ground-truth label (full snapshot).
             adjacency: area name -> its configured adjacent areas.
         """
         now = ensure_utc_datetime(now)
         state = self.state
         self._decay(now)
+
         transition_window = timedelta(seconds=ADJACENCY_TRANSITION_WINDOW_S)
         trajectory_window = timedelta(seconds=ADJACENCY_TRAJECTORY_WINDOW_S)
-        ends: deque[tuple[str, datetime]] = deque(state.recent_ends, maxlen=8)
+        ends: deque[tuple[str, datetime]] = deque(
+            state.recent_ends, maxlen=MAX_RECENT_ENDS
+        )
 
         # Ends first, so an area emptying in the same tick another fills
         # is a candidate "from" for it (the database orders by timestamp).
         for area_name, label in labels.items():
-            if state.occupied.get(area_name) and not label:
+            if state.occupied.get(area_name, False) and not label:
                 if ends and ends[-1][0] == area_name:
                     ends[-1] = (area_name, now)
                 else:
                     ends.append((area_name, now))
+
         for area_name, label in labels.items():
-            if label and not state.occupied.get(area_name, False):
-                while ends and now - ends[0][1] > trajectory_window:
-                    ends.popleft()
-                if ends:
-                    x_area, x_end = ends[-1]
-                    if (
-                        x_area != area_name
-                        and now - x_end <= transition_window
-                        and area_name in adjacency.get(x_area, set())
-                    ):
-                        hour = _hour_of_week(now)
-                        self._count(x_area, "", area_name, hour)
-                        if len(ends) >= 2:
-                            w_area, w_end = ends[-2]
-                            if x_end - w_end <= trajectory_window and x_area in (
-                                adjacency.get(w_area, set())
-                            ):
-                                self._count(w_area, x_area, area_name, hour)
+            if not label or state.occupied.get(area_name, False):
+                continue
+            while ends and now - ends[0][1] > trajectory_window:
+                _ = ends.popleft()
+            if not ends:
+                continue
+            x_area, x_end = ends[-1]
+            if (
+                x_area == area_name
+                or now - x_end > transition_window
+                or area_name not in adjacency.get(x_area, set())
+            ):
+                continue
+            hour = _hour_of_week(now)
+            self._count(x_area, "", area_name, hour)
+            if len(ends) >= 2:
+                w_area, w_end = ends[-2]
+                if x_end - w_end <= trajectory_window and x_area in adjacency.get(
+                    w_area, set()
+                ):
+                    self._count(w_area, x_area, area_name, hour)
+
         state.occupied = dict(labels)
         state.recent_ends = list(ends)
 
     @staticmethod
     def _shares(counts: Counts) -> dict[str, dict[str, float]]:
-        """Next-room shares per chain, over the whole week."""
+        """Next-room shares per chain, pooled over all hours of the week."""
         shares: dict[str, dict[str, float]] = {}
         for chain, by_hour in counts.items():
             totals: dict[str, float] = {}
@@ -205,30 +360,48 @@ class TransitionShadow:
             row: dict[str, Any] = {"live": live.get(chain), "db": db.get(chain)}
             if chain in live and chain in db:
                 gap = max(
-                    abs(live[chain].get(t, 0.0) - db[chain].get(t, 0.0))
-                    for t in set(live[chain]) | set(db[chain])
+                    (
+                        abs(live[chain].get(t, 0.0) - db[chain].get(t, 0.0))
+                        for t in set(live[chain]) | set(db[chain])
+                    ),
+                    default=0.0,
                 )
                 row["diff"] = round(gap, 4)
                 diffs.append(gap)
             chains[chain] = row
-        return {"chains": chains, "max_diff": max(diffs) if diffs else None}
+        return {"chains": chains, "max_diff": max(diffs, default=None)}
 
     def record_divergence(self, day: str, max_diff: float | None) -> None:
-        """Fold today's worst gap into the daily history (kept 90 days)."""
-        if max_diff is None:
+        """Fold a day's worst gap into the daily history (last 90 entries)."""
+        diff = _as_count(max_diff)
+        new_day = _parse_day(day)
+        if diff is None or new_day is None:
             return
         history = self.state.diff_history
-        if history and history[-1].get("date") == day:
-            history[-1]["max_diff"] = max(history[-1]["max_diff"], max_diff)
-        else:
-            history.append({"date": day, "max_diff": max_diff})
-        del history[:-90]
+        last_day = _parse_day(history[-1]["date"]) if history else None
+        if last_day == new_day:
+            history[-1]["max_diff"] = max(history[-1]["max_diff"], diff)
+            return
+        if last_day is not None and new_day < last_day:
+            return  # Out-of-order day; keep the history sorted.
+        history.append({"date": day, "max_diff": diff})
+        del history[:-MAX_DIFF_HISTORY_DAYS]
 
     def days_within_tolerance(self, tolerance: float) -> int:
-        """Consecutive most-recent days whose worst gap stayed in tolerance."""
+        """Consecutive most-recent days whose worst gap stayed in tolerance.
+
+        A missing day (no comparison recorded) ends the streak.
+        """
         streak = 0
+        expected: date | None = None
         for entry in reversed(self.state.diff_history):
+            day = _parse_day(entry.get("date"))
+            if day is None or (expected is not None and day != expected):
+                break
             if entry.get("max_diff", math.inf) > tolerance:
                 break
             streak += 1
+            if day == date.min:
+                break
+            expected = day - timedelta(days=1)
         return streak

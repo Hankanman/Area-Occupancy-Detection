@@ -11,6 +11,7 @@ from custom_components.area_occupancy.const import (
     ACTIVITY_BOOST_HIGH,
     ACTIVITY_BOOST_STRONG,
 )
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import activity as activity_module
 from custom_components.area_occupancy.data.activity import (
     ACTIVITY_DEFINITIONS,
@@ -21,8 +22,10 @@ from custom_components.area_occupancy.data.activity import (
     _environmental_signal_strength,
     detect_activity,
 )
-from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.data.purpose import AreaPurpose
+from custom_components.area_occupancy.data.decay import Decay
+from custom_components.area_occupancy.data.entity import Entity
+from custom_components.area_occupancy.data.entity_type import EntityType, InputType
+from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
 from custom_components.area_occupancy.data.types import GaussianParams
 
 # ruff: noqa: SLF001
@@ -42,6 +45,7 @@ def _make_entity(
     gaussian_params: GaussianParams | None = None,
     ha_device_class: str | None = None,
     media_is_tv_source: bool = False,
+    media_content_kind: str | None = None,
 ) -> Mock:
     """Build a lightweight mock entity for scoring tests."""
     entity = Mock()
@@ -56,6 +60,7 @@ def _make_entity(
     entity.learned_gaussian_params = gaussian_params
     entity.ha_device_class = ha_device_class
     entity.media_is_tv_source = media_is_tv_source
+    entity.media_content_kind = media_content_kind
     entity.active = evidence is True or is_decaying
     return entity
 
@@ -524,7 +529,7 @@ class TestAreaDetectedActivityCache:
         assert result1.activity_id == ActivityId.UNOCCUPIED
 
         # Now set up a cached result.
-        cache_key = (frozenset(), round(0.3, 4))
+        cache_key = (frozenset(), round(0.3, 4), frozenset())
         area._activity_cache_key = cache_key
         area._activity_cache = result1
 
@@ -552,7 +557,7 @@ class TestAreaDetectedActivityCache:
 
         # Save cache state.
         area._activity_cache = result1
-        area._activity_cache_key = (frozenset(), round(0.3, 4))
+        area._activity_cache_key = (frozenset(), round(0.3, 4), frozenset())
 
         # Change state: add an active entity.
         mock_entity = Mock()
@@ -564,6 +569,47 @@ class TestAreaDetectedActivityCache:
         result2 = Area.detected_activity(area)
         # Cache key changed, so result should be recomputed.
         assert result2 is not result1
+
+    def test_cache_invalidated_when_media_content_changes(
+        self, coordinator: AreaOccupancyCoordinator, default_area: Area
+    ) -> None:
+        """A playing player switching from music to a film is re-detected (#696).
+
+        Runs on the real area, entity and HA state, so the content type is
+        read the way production reads it.
+        """
+        hass = coordinator.hass
+        entity_id = "media_player.lounge"
+        hass.states.async_set(entity_id, "playing", {"media_content_type": "music"})
+        player = Entity(
+            entity_id=entity_id,
+            type=EntityType(InputType.MEDIA, active_states=["playing"]),
+            prob_given_true=0.9,
+            prob_given_false=0.05,
+            decay=Decay(half_life=600.0),
+            hass=hass,
+        )
+        # Someone is in the room, so activity detection runs.
+        hass.states.async_set("binary_sensor.lounge_motion", "on")
+        motion = Entity(
+            entity_id="binary_sensor.lounge_motion",
+            type=EntityType(InputType.MOTION, active_states=["on"]),
+            prob_given_true=0.95,
+            prob_given_false=0.02,
+            decay=Decay(half_life=600.0),
+            hass=hass,
+        )
+        default_area.entities._entities = {entity_id: player, motion.entity_id: motion}
+        default_area._purpose = Purpose(purpose=AreaPurpose.SOCIAL)
+        default_area._activity_cache = None
+        default_area._activity_cache_key = None
+
+        first = default_area.detected_activity()
+        assert first.activity_id == ActivityId.LISTENING_TO_MUSIC
+
+        hass.states.async_set(entity_id, "playing", {"media_content_type": "movie"})
+        second = default_area.detected_activity()
+        assert second.activity_id == ActivityId.WATCHING_TV
 
 
 # ─── Edge Cases ──────────────────────────────────────────────────────
@@ -864,16 +910,34 @@ class TestDeviceClassFiltering:
             ActivityId.LISTENING_TO_MUSIC,
         )
 
-    def test_media_without_device_class_matches_no_filtered_activity(self) -> None:
-        """Media entity with no device_class should not match filtered indicators."""
+    @pytest.mark.parametrize(
+        ("device_class", "content_kind", "expected"),
+        [
+            # No device class: the content decides (#696).
+            (None, "tv", ActivityId.WATCHING_TV),
+            (None, "music", ActivityId.LISTENING_TO_MUSIC),
+            # A speaker playing a film (a soundbar) is TV.
+            ("speaker", "tv", ActivityId.WATCHING_TV),
+            ("speaker", "music", ActivityId.LISTENING_TO_MUSIC),
+            # A TV's class is trusted even when it streams music.
+            ("tv", "music", ActivityId.WATCHING_TV),
+        ],
+    )
+    def test_media_content_type_decides_when_class_is_missing_or_speaker(
+        self,
+        device_class: str | None,
+        content_kind: str | None,
+        expected: ActivityId,
+    ) -> None:
+        """What the player says it is playing settles TV vs music (#696)."""
         media = _make_entity(
-            "media_player.unknown",
+            "media_player.lounge",
             InputType.MEDIA,
             evidence=True,
-            ha_device_class=None,
+            ha_device_class=device_class,
+            media_content_kind=content_kind,
         )
-        motion = _make_entity("binary_sensor.m1", InputType.MOTION, evidence=True)
-
+        motion = _make_entity("binary_sensor.m1", InputType.MOTION, evidence=False)
         area = _make_area(
             purpose=AreaPurpose.SOCIAL,
             entities_by_type={
@@ -881,10 +945,26 @@ class TestDeviceClassFiltering:
                 InputType.MOTION: [motion],
             },
         )
-        result = detect_activity(area)
-        # None device_class doesn't match {"tv","receiver"} or {"speaker","receiver"}.
-        # Neither watching_tv nor listening_to_music should trigger.
-        assert result.activity_id not in (
+        assert detect_activity(area).activity_id == expected
+
+    def test_unclassed_media_with_unknown_content_matches_neither(self) -> None:
+        """No class and no telling content type: no TV or music evidence."""
+        media = _make_entity(
+            "media_player.apple_tv",
+            InputType.MEDIA,
+            evidence=True,
+            ha_device_class=None,
+            media_content_kind=None,
+        )
+        motion = _make_entity("binary_sensor.m1", InputType.MOTION, evidence=False)
+        area = _make_area(
+            purpose=AreaPurpose.SOCIAL,
+            entities_by_type={
+                InputType.MEDIA: [media],
+                InputType.MOTION: [motion],
+            },
+        )
+        assert detect_activity(area).activity_id not in (
             ActivityId.WATCHING_TV,
             ActivityId.LISTENING_TO_MUSIC,
         )

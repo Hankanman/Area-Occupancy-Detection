@@ -5,6 +5,7 @@ from __future__ import annotations
 import bisect
 from collections.abc import Collection, Iterable, Iterator
 from datetime import datetime, timedelta
+from itertools import accumulate
 import logging
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -507,6 +508,53 @@ def is_timestamp_in_prepared_intervals(
     if idx < 0:
         return False
     return ts < ends[idx]
+
+
+def occupied_reach(ends: list[datetime]) -> list[datetime]:
+    """The latest end so far at each position of a prepared interval index.
+
+    Pair with ``prepare_occupied_intervals`` and ``overlap_seconds``. It is
+    non-decreasing even when intervals overlap, so a bisect on it finds the
+    first interval that can still reach a given time.
+    """
+    return list(accumulate(ends, max))
+
+
+def overlap_seconds(
+    start: datetime,
+    end: datetime,
+    starts: list[datetime],
+    ends: list[datetime],
+    reach: list[datetime],
+) -> float:
+    """Seconds of ``[start, end)`` covered by a prepared interval index.
+
+    The sum of the overlap with every interval, as a scan of all of them
+    gives, but visiting only those that can overlap: from the first whose
+    running latest end (``reach``) passes ``start`` to the last that starts
+    before ``end``. Exact for overlapping intervals too (each overlap is
+    counted, as the scan counts it). ``start`` and ``end`` must be aware
+    UTC, as the index is.
+
+    Args:
+        start: Start of the span, aware UTC.
+        end: End of the span, aware UTC.
+        starts: Interval starts, sorted (``prepare_occupied_intervals``).
+        ends: The matching ends.
+        reach: ``occupied_reach(ends)``.
+
+    Returns:
+        The covered seconds.
+    """
+    first = bisect.bisect_right(reach, start)
+    last = bisect.bisect_left(starts, end)
+    seconds = 0.0
+    for index in range(first, last):
+        overlap_start = max(start, starts[index])
+        overlap_end = min(end, ends[index])
+        if overlap_start < overlap_end:
+            seconds += (overlap_end - overlap_start).total_seconds()
+    return seconds
 
 
 def validate_sample_count(

@@ -1,0 +1,417 @@
+"""Hourly sensor statistics: the likelihoods' inputs without the database (#500).
+
+The database learns each sensor's likelihoods by replaying 30 days of its
+history against the area's occupied intervals every hour
+(``db.correlation``). Every figure it produces is a ratio of sums, so the
+sums can be kept per hour instead, as long-term statistics, and the same
+figures computed from any window:
+
+* a binary sensor: seconds it was active while the area was occupied and
+  while it was empty, and seconds it reported any state at all. With the
+  area's occupied seconds and the window's length these give
+  ``p(active | occupied)`` and ``p(active | empty)``.
+* a numeric sensor: the count, sum and sum of squares of its samples (one
+  per value change) while occupied and while empty. These give each
+  class's mean and standard deviation and the Pearson correlation of the
+  value with occupancy.
+
+Occupied here is the live label including time the household was away:
+unlike the prior, the database's likelihoods don't leave away time out.
+
+This file holds the pure arithmetic, checked against the database's own
+functions; reading and writing the recorder lives beside it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+import math
+from typing import Any, NamedTuple, cast
+
+from ..const import (
+    CORRELATION_MODERATE_THRESHOLD,
+    CORRELATION_WEAK_THRESHOLD,
+    MIN_CORRELATION_SAMPLES,
+)
+from ..time_utils import ensure_utc_datetime
+from .entity_type import CorrelationType
+from .occupancy_statistics import HOUR, hour_start
+
+# The database's clamp on binary likelihoods.
+BINARY_MIN = 0.05
+BINARY_MAX = 0.95
+# The database's learning window for likelihoods.
+LIKELIHOOD_WINDOW_DAYS = 30
+
+
+class BinaryHour(NamedTuple):
+    """One hour of a binary sensor, in seconds."""
+
+    active_occupied: float = 0.0
+    active_empty: float = 0.0
+    reported: float = 0.0
+
+
+class NumericHour(NamedTuple):
+    """One hour of a numeric sensor's samples, split by occupancy."""
+
+    occupied_count: float = 0.0
+    occupied_sum: float = 0.0
+    occupied_squares: float = 0.0
+    empty_count: float = 0.0
+    empty_sum: float = 0.0
+    empty_squares: float = 0.0
+
+
+def window_totals[T: tuple[float, ...]](
+    hours: Mapping[datetime, T],
+    window_start: datetime,
+    now: datetime,
+    current: T | None = None,
+) -> tuple[float, ...] | None:
+    """Sum hourly tuples over ``[window_start, now]``.
+
+    The hour ``window_start`` falls in counts for the part of it inside the
+    window, pro rata; ``current`` is the hour in progress.
+
+    Returns:
+        The field-wise sums, or ``None`` if nothing fell in the window.
+    """
+    start = ensure_utc_datetime(window_start)
+    current_hour = hour_start(now)
+    totals: list[float] | None = None
+
+    def add(bucket: datetime, values: tuple[float, ...]) -> None:
+        nonlocal totals
+        if bucket + HOUR <= start:
+            return
+        share = (bucket + HOUR - start) / HOUR if bucket < start else 1.0
+        if totals is None:
+            totals = [0.0] * len(values)
+        for index, value in enumerate(values):
+            totals[index] += value * share
+
+    for raw_bucket, values in hours.items():
+        bucket = ensure_utc_datetime(raw_bucket)
+        if bucket < current_hour:
+            add(bucket, values)
+    if current is not None:
+        add(current_hour, current)
+    return tuple(totals) if totals is not None else None
+
+
+@dataclass(frozen=True)
+class BinaryLikelihood:
+    """What a binary sensor's statistics say, as the database reports it."""
+
+    prob_given_true: float | None
+    prob_given_false: float | None
+    analysis_error: str | None
+
+
+def binary_likelihood(
+    sensor: BinaryHour | None, occupied_seconds: float, window_seconds: float
+) -> BinaryLikelihood:
+    """``p(active | occupied)`` and ``p(active | empty)`` for one sensor.
+
+    Mirrors ``db.correlation.analyze_binary_likelihoods``: empty time is
+    the window's clock time less the occupied time, and the result is
+    clamped to ``[BINARY_MIN, BINARY_MAX]``.
+
+    Args:
+        sensor: The sensor's sums over the window, or ``None`` if it has
+            none.
+        occupied_seconds: The area's occupied seconds over the window.
+        window_seconds: The window's length in seconds.
+    """
+    if occupied_seconds <= 0:
+        return BinaryLikelihood(None, None, "no_occupied_intervals")
+    empty_seconds = window_seconds - occupied_seconds
+    if empty_seconds <= 0:
+        return BinaryLikelihood(None, None, "no_unoccupied_time")
+    if sensor is None or sensor.reported <= 0:
+        return BinaryLikelihood(None, None, "no_sensor_data")
+    if sensor.active_occupied + sensor.active_empty <= 0:
+        return BinaryLikelihood(None, None, "no_active_intervals")
+    if sensor.active_occupied <= 0:
+        return BinaryLikelihood(None, None, "no_active_during_occupied")
+
+    def clamp(value: float) -> float:
+        return max(BINARY_MIN, min(BINARY_MAX, value))
+
+    return BinaryLikelihood(
+        clamp(sensor.active_occupied / occupied_seconds),
+        clamp(sensor.active_empty / empty_seconds),
+        None,
+    )
+
+
+def numeric_likelihood(sums: NumericHour | None) -> dict[str, Any]:
+    """Class means, deviations and correlation for one numeric sensor.
+
+    Mirrors ``db.correlation.analyze_correlation`` for numeric sensors:
+    population standard deviations, the Pearson correlation of the value
+    with an occupied flag, the same strength bands, confidence and
+    thresholds, and the same errors.
+
+    Returns:
+        The database's result fields (``correlation_coefficient``,
+        ``correlation_type``, ``analysis_error``, ``sample_count``,
+        ``confidence``, the class means and deviations, the thresholds).
+    """
+    n1, s1, q1, n0, s0, q0 = sums or NumericHour()
+    n = n1 + n0
+    if n < MIN_CORRELATION_SAMPLES:
+        return {"sample_count": round(n), "analysis_error": "too_few_samples"}
+    correlation = _pearson(n, s1 + s0, q1 + q0, n1, s1)
+    if n1 <= 0:
+        return {"sample_count": round(n), "analysis_error": "no_occupied_samples"}
+    if n0 <= 0:
+        return {"sample_count": round(n), "analysis_error": "no_unoccupied_samples"}
+    mean_occupied = s1 / n1
+    mean_empty = s0 / n0
+    std_occupied = math.sqrt(max(0.0, q1 / n1 - mean_occupied**2))
+    std_empty = math.sqrt(max(0.0, q0 / n0 - mean_empty**2))
+
+    strength = abs(correlation)
+    analysis_error: str | None = None
+    if strength >= CORRELATION_MODERATE_THRESHOLD:
+        correlation_type = (
+            CorrelationType.STRONG_POSITIVE
+            if correlation > 0
+            else CorrelationType.STRONG_NEGATIVE
+        )
+    elif strength >= CORRELATION_WEAK_THRESHOLD:
+        correlation_type = (
+            CorrelationType.POSITIVE if correlation > 0 else CorrelationType.NEGATIVE
+        )
+    else:
+        correlation_type = CorrelationType.NONE
+        analysis_error = "no_correlation"
+    return {
+        "correlation_coefficient": correlation,
+        "correlation_type": correlation_type,
+        "analysis_error": analysis_error,
+        "sample_count": round(n),
+        "confidence": min(1.0, strength * (1.0 - MIN_CORRELATION_SAMPLES / n)),
+        "mean_value_when_occupied": mean_occupied,
+        "mean_value_when_unoccupied": mean_empty,
+        "std_dev_when_occupied": std_occupied,
+        "std_dev_when_unoccupied": std_empty,
+        "threshold_active": mean_occupied + std_occupied,
+        "threshold_inactive": mean_empty - std_empty,
+    }
+
+
+def _pearson(n: float, total: float, squares: float, n1: float, s1: float) -> float:
+    """Pearson's r between the values and a 0/1 occupied flag, from sums.
+
+    With ``y`` in {0, 1}: ``Σy = Σy² = n1`` and ``Σxy`` is the occupied
+    values' sum. A zero variance on either side gives 0, as the database's
+    NaN handling does.
+    """
+    numerator = n * s1 - total * n1
+    var_x = n * squares - total**2
+    var_y = n * n1 - n1**2
+    if var_x <= 0 or var_y <= 0:
+        return 0.0
+    value = numerator / math.sqrt(var_x * var_y)
+    return value if math.isfinite(value) else 0.0
+
+
+@dataclass
+class SensorHourAccumulator:
+    """One area's sensor totals for the hour in progress (persisted as JSON).
+
+    Each tick credits the time since the previous tick to the previous
+    tick's states, split at hour boundaries; a gap longer than
+    ``max_gap_seconds`` credits nothing. A numeric sensor adds a sample
+    when its value changes, to the class of the area's state at that tick.
+    """
+
+    hour: datetime | None = None
+    occupied: float = 0.0
+    binary: dict[str, list[float]] = field(default_factory=dict)
+    numeric: dict[str, list[float]] = field(default_factory=dict)
+    last_tick: datetime | None = None
+    last_occupied: bool = False
+    last_binary: dict[str, tuple[bool, bool]] = field(default_factory=dict)
+    last_values: dict[str, float] = field(default_factory=dict)
+
+    def observe(
+        self,
+        now: datetime,
+        *,
+        occupied: bool,
+        binary: Mapping[str, tuple[bool, bool]],
+        numeric: Mapping[str, float],
+        max_gap_seconds: float,
+    ) -> dict[datetime, SensorHours]:
+        """Record one tick and return any hours it completed.
+
+        Args:
+            now: The tick time.
+            occupied: The area's live label (away time included).
+            binary: Each binary sensor's ``(active, reported)``.
+            numeric: Each numeric sensor's value, when it has one.
+            max_gap_seconds: Longest gap still credited.
+
+        Returns:
+            Completed hours, oldest first.
+        """
+        now = ensure_utc_datetime(now)
+        completed: dict[datetime, SensorHours] = {}
+        last = self.last_tick
+        if last is not None and now > last:
+            if (now - last).total_seconds() <= max_gap_seconds:
+                current = last
+                while current < now:
+                    bucket = hour_start(current)
+                    step_end = min(now, bucket + HOUR)
+                    self._roll(bucket, completed)
+                    self._credit((step_end - current).total_seconds())
+                    current = step_end
+        self._roll(hour_start(now), completed)
+        for entity_id, value in numeric.items():
+            if self.last_values.get(entity_id) != value:
+                sums = self.numeric.setdefault(entity_id, [0.0] * 6)
+                offset = 0 if occupied else 3
+                sums[offset] += 1
+                sums[offset + 1] += value
+                sums[offset + 2] += value * value
+                self.last_values[entity_id] = value
+        if last is None or now > last:
+            self.last_tick = now
+        self.last_occupied = occupied
+        self.last_binary = dict(binary)
+        return completed
+
+    def _credit(self, seconds: float) -> None:
+        if self.last_occupied:
+            self.occupied += seconds
+        for entity_id, (active, reported) in self.last_binary.items():
+            row = self.binary.setdefault(entity_id, [0.0, 0.0, 0.0])
+            if reported:
+                row[2] += seconds
+            if active:
+                row[0 if self.last_occupied else 1] += seconds
+
+    def _roll(self, bucket: datetime, completed: dict[datetime, SensorHours]) -> None:
+        if self.hour is None:
+            self.hour = bucket
+            return
+        if bucket <= self.hour:
+            return
+        completed[self.hour] = self.current
+        self.hour = bucket
+        self.occupied = 0.0
+        self.binary = {}
+        self.numeric = {}
+
+    def start_hour(self, hour: datetime, totals: SensorHours) -> None:
+        """Continue ``hour`` from totals gathered elsewhere (the database)."""
+        self.hour = hour
+        self.occupied = totals.occupied
+        self.binary = {k: list(v) for k, v in totals.binary.items()}
+        self.numeric = {k: list(v) for k, v in totals.numeric.items()}
+
+    @property
+    def current(self) -> SensorHours:
+        """The hour in progress so far."""
+        return SensorHours(
+            occupied=self.occupied,
+            binary={k: BinaryHour(*v) for k, v in self.binary.items()},
+            numeric={k: NumericHour(*v) for k, v in self.numeric.items()},
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize for the HA storage helper (JSON-safe)."""
+        return {
+            "hour": self.hour.isoformat() if self.hour else None,
+            "occupied": self.occupied,
+            "binary": self.binary,
+            "numeric": self.numeric,
+            "last_tick": self.last_tick.isoformat() if self.last_tick else None,
+            "last_occupied": self.last_occupied,
+            "last_binary": {k: list(v) for k, v in self.last_binary.items()},
+            "last_values": self.last_values,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, object]) -> SensorHourAccumulator:
+        """Restore from storage; a malformed payload starts afresh."""
+        try:
+            occupied = data.get("occupied")
+            return cls(
+                hour=_when(data.get("hour")),
+                occupied=float(occupied) if isinstance(occupied, int | float) else 0.0,
+                binary=_rows(data.get("binary"), 3),
+                numeric=_rows(data.get("numeric"), 6),
+                last_tick=_when(data.get("last_tick")),
+                last_occupied=data.get("last_occupied") is True,
+                last_binary={
+                    k: (v[0] > 0, v[1] > 0)
+                    for k, v in _rows(data.get("last_binary"), 2).items()
+                },
+                last_values={
+                    k: v[0]
+                    for k, v in _rows(
+                        {
+                            str(k): [v]
+                            for k, v in _mapping(data.get("last_values")).items()
+                        },
+                        1,
+                    ).items()
+                },
+            )
+        except ValueError, OverflowError:
+            return cls()
+
+
+def _mapping(raw: object) -> dict[str, object]:
+    return (
+        {str(k): v for k, v in cast(dict[object, object], raw).items()}
+        if isinstance(raw, dict)
+        else {}
+    )
+
+
+def _when(raw: object) -> datetime | None:
+    return (
+        ensure_utc_datetime(datetime.fromisoformat(raw))
+        if isinstance(raw, str)
+        else None
+    )
+
+
+def _rows(raw: object, width: int) -> dict[str, list[float]]:
+    """``{key: [numbers]}`` rows of ``width`` finite numbers (bools as 0/1)."""
+    rows: dict[str, list[float]] = {}
+    for key, value in _mapping(raw).items():
+        if not isinstance(value, list | tuple):
+            continue
+        items = list(cast(list[object], value))
+        if len(items) != width or not all(
+            isinstance(x, int | float) and math.isfinite(x) for x in items
+        ):
+            continue
+        rows[key] = [float(cast(float, x)) for x in items]
+    return rows
+
+
+@dataclass(frozen=True)
+class SensorHours:
+    """One hour (or the hour in progress) of an area's sensor statistics."""
+
+    occupied: float
+    binary: dict[str, BinaryHour]
+    numeric: dict[str, NumericHour]
+
+
+def window_seconds(window_start: datetime, now: datetime) -> float:
+    """The window's length, as the database's empty time is counted."""
+    return (ensure_utc_datetime(now) - ensure_utc_datetime(window_start)) / timedelta(
+        seconds=1
+    )

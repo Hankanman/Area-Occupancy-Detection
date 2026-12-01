@@ -37,6 +37,8 @@ from ..utils import clamp_probability, map_binary_state_to_semantic
 from .utils import (
     get_occupied_intervals_for_analysis,
     is_timestamp_in_prepared_intervals,
+    occupied_reach,
+    overlap_seconds,
     prepare_occupied_intervals,
     validate_sample_count,
 )
@@ -461,11 +463,20 @@ def analyze_binary_likelihoods(
             found_active_intervals = False
             unique_states = set()
 
+            # Indexed once: each active interval then visits only the
+            # occupied intervals that can overlap it, not all of them. A
+            # month of a busy house has thousands of each, and the full
+            # scan (two UTC conversions per pair) grew with the square of
+            # the history.
+            occupied_starts, occupied_ends = prepare_occupied_intervals(
+                occupied_intervals
+            )
+            reach = occupied_reach(occupied_ends)
+
             for interval in binary_intervals:
-                # Coarse cancellation check on the outer loop. The inner
-                # overlap loop is bounded by the number of occupied
-                # intervals (typically tens to low hundreds) so per-interval
-                # granularity is enough to keep shutdown latency bounded.
+                # Coarse cancellation check on the outer loop; the indexed
+                # overlap below is short, so per-interval granularity keeps
+                # shutdown latency bounded.
                 if db.coordinator.stop_requested:
                     raise AnalysisCancelled  # noqa: TRY301
                 interval_start = from_db_utc(interval.start_time)
@@ -496,18 +507,9 @@ def analyze_binary_likelihoods(
                 found_active_intervals = True
 
                 # Calculate overlap with occupied periods
-                # occupied_intervals are already timezone-aware UTC from get_occupied_intervals_for_analysis
-                occupied_overlap = 0.0
-                for occ_start, occ_end in occupied_intervals:
-                    occ_start_utc = to_utc(occ_start)
-                    occ_end_utc = to_utc(occ_end)
-                    # Calculate overlap
-                    overlap_start = max(clamped_start, occ_start_utc)
-                    overlap_end = min(clamped_end, occ_end_utc)
-                    if overlap_start < overlap_end:
-                        occupied_overlap += (
-                            overlap_end - overlap_start
-                        ).total_seconds()
+                occupied_overlap = overlap_seconds(
+                    clamped_start, clamped_end, occupied_starts, occupied_ends, reach
+                )
 
                 # Calculate unoccupied overlap: remainder of interval duration after occupied overlap
                 # The entire clamped interval duration is either occupied or unoccupied (no gaps)

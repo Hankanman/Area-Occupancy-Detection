@@ -8,7 +8,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
+import probatio as vol
 
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -276,7 +276,7 @@ async def _export_config(hass: HomeAssistant, call: ServiceCall) -> dict[str, An
     The areas are read from their config subentries, which is where they have
     lived since CONF_VERSION 19; an entry that still carries the legacy list
     (one that has not been migrated yet) is read from that instead. The
-    export is what users paste into bug reports and the simulator, so it has
+    export is what users paste into bug reports, so it has
     to describe the whole instance either way.
     """
     try:
@@ -358,6 +358,13 @@ async def async_purge_area_data(
     # Reset in-memory prior state so next calculation rebuilds cleanly.
     with contextlib.suppress(AttributeError):
         area.prior.clear_cache()
+    # The prior statistics (#500) go too; the next analysis seeds them
+    # afresh from the (now empty) database.
+    coordinator.prior_statistics.remove(area_name, area.statistics_key)
+    coordinator.sensor_statistics.remove(
+        area_name, area.statistics_key, list(area.entities.entities)
+    )
+    coordinator.transition_shadow.forget_area(area_name)
 
     # Re-persist the area shell so subsequent operations still find it.
     # A failure here does not invalidate the purge itself (the user-visible
@@ -557,6 +564,11 @@ async def _set_area_option(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
         for option in SETTABLE_AREA_OPTIONS
         if option in call.data
     }
+    # Wasp in Box 2.0 (#705): wasp_enabled is the closed-door hold's switch
+    # under its old name, kept so automations using it keep working.
+    if CONF_WASP_ENABLED in requested:
+        wasp = requested.pop(CONF_WASP_ENABLED)
+        requested.setdefault(CONF_CLOSED_DOOR_HOLD, wasp)
 
     subentry_id = area.config.subentry_id
     subentry = (

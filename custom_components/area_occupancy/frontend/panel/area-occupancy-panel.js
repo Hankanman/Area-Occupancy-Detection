@@ -1,0 +1,1365 @@
+/*!
+ * Area Occupancy — the Occupancy page (#712)
+ * ------------------------------------------
+ * A sidebar panel registered by the integration (panel.py). Plain ES
+ * modules: no build step, no dependencies. It reuses Home Assistant's own
+ * elements (app bar, tabs, cards, labels, icons) and theme variables, and
+ * styles only what HA has no element for (see STYLE_GUIDE.md).
+ *
+ * Tabs:
+ *   Overview  every area, live (`area_occupancy/overview` subscription:
+ *             a snapshot now, then one on every coordinator refresh).
+ *   Area      one area in detail (`area_occupancy/area`): its typical week,
+ *             each sensor's learned figures, decay and neighbours. Fetched
+ *             when shown, then again on overview updates, at most every
+ *             AREA_REFRESH_MS.
+ *   Accuracy  each area's last month against the ground truth, and its
+ *             wrong minutes per day (`area_occupancy/accuracy`).
+ *   Health    open sensor and learning issues, and where each area's
+ *             learned figures come from (`area_occupancy/health`).
+ *             Both are fetched when shown, then on overview updates at
+ *             most every INSIGHT_REFRESH_MS.
+ */
+
+import { panelStyles } from "./styles.js";
+import {
+  DEFAULT_RANGE,
+  RANGES,
+  addDays,
+  buildModel,
+  historyRequest,
+  stepWindow,
+  timelineHtml,
+  timelineStyle,
+  tooltipHtml,
+} from "./timeline.js";
+
+const OVERVIEW = "area_occupancy/overview";
+const AREA = "area_occupancy/area";
+const HOME = "area_occupancy/home";
+const AREA_REFRESH_MS = 15000;
+const TIMELINE_REFRESH_MS = 30000;
+const RANGE_STORAGE_KEY = "area-occupancy-timeline-range";
+const SERIES_STORAGE_KEY = "area-occupancy-timeline-series";
+const INSIGHTS = { accuracy: "area_occupancy/accuracy", health: "area_occupancy/health" };
+const INSIGHT_REFRESH_MS = 60000;
+const CHART_DAYS = 30;
+
+// Short names for the health checks (data/health.py HealthIssueType).
+const ISSUE_LABELS = {
+  stuck_active: "Stuck on",
+  stuck_inactive: "Not changing",
+  unavailable: "Unavailable",
+  never_triggered: "Never triggered",
+  insufficient_priors: "No learned baseline yet",
+  stale_intervals_cache: "Occupancy history not refreshing",
+  slow_analysis: "Learning is slow",
+  correlation_failures: "Sensors not learning",
+  prior_above_threshold: "Baseline above the threshold",
+};
+const LEARNING_ICONS = {
+  insufficient_priors: "mdi:chart-bell-curve",
+  stale_intervals_cache: "mdi:history",
+  slow_analysis: "mdi:timer-sand",
+  correlation_failures: "mdi:school-outline",
+  prior_above_threshold: "mdi:arrow-collapse-up",
+};
+
+// Icons for sensors whose entity isn't in hass.states (yet).
+const TYPE_ICONS = {
+  motion: "mdi:motion-sensor",
+  media: "mdi:television",
+  appliance: "mdi:power-plug",
+  door: "mdi:door",
+  window: "mdi:window-closed-variant",
+  cover: "mdi:window-shutter",
+  lock: "mdi:lock",
+  sleep: "mdi:bed",
+  button: "mdi:gesture-tap-button",
+  power: "mdi:flash",
+  wifi_clients: "mdi:wifi",
+};
+
+// Localised short weekday names, Monday first (AOD's day 0 is Monday).
+const DAYS = (() => {
+  const format = new Intl.DateTimeFormat(navigator.language || "en", {
+    weekday: "short",
+  });
+  return Array.from({ length: 7 }, (_, d) =>
+    format.format(new Date(Date.UTC(2024, 0, 1 + d)))
+  );
+})();
+
+const escape = (text) =>
+  String(text ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
+  );
+
+const percent = (value) => Math.round((Number(value) || 0) * 100);
+
+const typeLabel = (inputType) =>
+  String(inputType || "sensor")
+    .replace(/_/g, " ")
+    .replace(/^./, (c) => c.toUpperCase());
+
+const duration = (seconds) => {
+  const s = Math.round(Number(seconds) || 0);
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  const rest = s % 60;
+  return rest ? `${m} min ${rest} s` : `${m} min`;
+};
+
+const number = (value) => {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "–";
+  return Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(1);
+};
+
+/** A rate as a whole percentage, or a dash when there is none. */
+const rate = (value) =>
+  value === null || value === undefined || !Number.isFinite(Number(value))
+    ? "–"
+    : `${percent(value)}<span class="unit">%</span>`;
+
+const minutesText = (minutes) => {
+  const raw = Number(minutes) || 0;
+  // Seconds of error shouldn't read as none.
+  if (raw > 0 && raw < 0.5) return "under 1 min";
+  const m = Math.round(raw);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+};
+
+const hoursText = (hours) => {
+  const h = Number(hours) || 0;
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))} min`;
+  if (h < 48) return `${Math.round(h)} h`;
+  return `${Math.round(h / 24)} days`;
+};
+
+const agoText = (iso) => {
+  const then = Date.parse(iso);
+  if (!Number.isFinite(then)) return "never";
+  const minutes = Math.round((Date.now() - then) / 60000);
+  if (minutes < 1) return "just now";
+  return `${hoursText(minutes / 60)} ago`;
+};
+
+/** The ISO date `back` days before `iso` (both plain dates). */
+const daysBefore = (iso, back) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - back);
+  return d.toISOString().slice(0, 10);
+};
+
+const shortDate = (iso) =>
+  new Intl.DateTimeFormat(navigator.language || "en", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(new Date(`${iso}T00:00:00Z`));
+
+class AreaOccupancyPanel extends HTMLElement {
+  constructor() {
+    super();
+    // The timeline's sheet before the fallback, which stays last.
+    this.attachShadow({ mode: "open" }).adoptedStyleSheets = [
+      ...panelStyles.slice(0, -1),
+      timelineStyle,
+      ...panelStyles.slice(-1),
+    ];
+    this._hass = null;
+    this._narrow = false;
+    this._tab = "overview";
+    this._data = null;
+    this._error = null;
+    this._unsubscribe = null;
+    this._subscribing = false;
+    this._areaName = null;
+    this._detail = null;
+    this._detailError = null;
+    this._detailFetchedAt = 0;
+    this._detailLoading = false;
+    this._insights = {
+      accuracy: { data: null, error: null, at: 0, tried: 0, loading: false },
+      health: { data: null, error: null, at: 0, tried: 0, loading: false },
+    };
+    this._range = DEFAULT_RANGE;
+    try {
+      const saved = localStorage.getItem(RANGE_STORAGE_KEY);
+      if (RANGES.some((r) => r.key === saved)) this._range = saved;
+    } catch { /* storage blocked: the default range */ }
+    // History for the area tab's timeline: `key` is "<area>|<range>".
+    this._timeline = { key: null, history: null, error: null, tried: 0, loading: false };
+    this._home = { data: null, error: null, tried: 0, loading: false };
+    // Where the timeline's window ends (epoch ms), or null for live (now).
+    this._timelineEnd = null;
+    this._timelineModel = null;
+    this._hoverAt = null;
+    // Series turned on or off in the timeline's key, by entity id.
+    this._seriesChoices = {};
+    try {
+      const saved = JSON.parse(localStorage.getItem(SERIES_STORAGE_KEY) || "{}");
+      if (saved && typeof saved === "object") this._seriesChoices = saved;
+    } catch { /* storage blocked or unreadable: the defaults */ }
+    this._renderFrame();
+  }
+
+  // --- Properties Home Assistant sets ---
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this.isConnected) this._subscribe();
+    this._updateLiveProperties();
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  set narrow(value) {
+    const changed = this._narrow !== Boolean(value);
+    this._narrow = Boolean(value);
+    this.toggleAttribute("narrow", this._narrow);
+    this._appBar?.toggleAttribute("narrow", this._narrow);
+    // The timeline's time axis spaces its labels by width.
+    if (changed && this._tab === "area") this._renderContent();
+  }
+
+  get narrow() {
+    return this._narrow;
+  }
+
+  set panel(_value) {}
+
+  set route(_value) {}
+
+  connectedCallback() {
+    this._subscribe();
+  }
+
+  disconnectedCallback() {
+    const unsubscribe = this._unsubscribe;
+    this._unsubscribe = null;
+    if (unsubscribe) {
+      Promise.resolve(unsubscribe()).catch(() => {});
+    }
+  }
+
+  // --- Data ---
+
+  async _subscribe() {
+    if (!this._hass || this._unsubscribe || this._subscribing) return;
+    this._subscribing = true;
+    try {
+      this._unsubscribe = await this._hass.connection.subscribeMessage(
+        (data) => this._onOverview(data),
+        { type: OVERVIEW }
+      );
+    } catch (err) {
+      this._error = err?.message || err?.code || String(err);
+      this._renderContent();
+    } finally {
+      this._subscribing = false;
+    }
+  }
+
+  _onOverview(data) {
+    this._data = data;
+    this._error = data.error || null;
+    const names = (data.areas || []).map((a) => a.area_name);
+    if (!names.includes(this._areaName)) this._areaName = names[0] ?? null;
+    this._renderContent();
+    if (this._tab === "overview") {
+      this._fetchHome();
+      this._fetchTimeline();
+    }
+    if (this._tab === "area") this._fetchArea();
+    if (this._tab in INSIGHTS) this._fetchInsight(this._tab);
+  }
+
+  async _fetchInsight(name, force = false) {
+    const state = this._insights[name];
+    if (!this._hass || state.loading) return;
+    // Throttled on the last attempt, not the last success, so a failing
+    // command isn't retried on every overview update. Opening the tab
+    // (force) always tries.
+    if (!force && Date.now() - state.tried < INSIGHT_REFRESH_MS) return;
+    state.loading = true;
+    state.tried = Date.now();
+    try {
+      state.data = await this._hass.callWS({ type: INSIGHTS[name] });
+      state.error = null;
+      state.at = Date.now();
+    } catch (err) {
+      state.error = err?.message || err?.code || String(err);
+    } finally {
+      state.loading = false;
+    }
+    if (this._tab === name) this._renderContent();
+  }
+
+  async _fetchArea(force = false) {
+    if (!this._hass || !this._areaName || this._detailLoading) return;
+    const fresh = Date.now() - this._detailFetchedAt < AREA_REFRESH_MS;
+    if (!force && fresh && this._detail?.area_name === this._areaName) return;
+    this._detailLoading = true;
+    const requested = this._areaName;
+    try {
+      const detail = await this._hass.callWS({ type: AREA, area_name: requested });
+      if (requested !== this._areaName) return;
+      this._detail = detail;
+      this._detailError = null;
+      this._detailFetchedAt = Date.now();
+    } catch (err) {
+      if (requested !== this._areaName) return;
+      this._detailError = err?.message || err?.code || String(err);
+    } finally {
+      this._detailLoading = false;
+    }
+    if (this._tab === "area") this._renderContent();
+    this._fetchTimeline();
+  }
+
+  /** The home's entities and its areas' (`area_occupancy/home`), for the overview's timeline. */
+  async _fetchHome(force = false) {
+    const state = this._home;
+    if (!this._hass || state.loading) return;
+    if (!force && state.data && Date.now() - state.tried < INSIGHT_REFRESH_MS) return;
+    state.loading = true;
+    state.tried = Date.now();
+    try {
+      state.data = await this._hass.callWS({ type: HOME });
+      state.error = null;
+    } catch (err) {
+      state.error = err?.message || err?.code || String(err);
+    } finally {
+      state.loading = false;
+    }
+    if (this._tab === "overview") this._renderContent();
+    this._fetchTimeline();
+  }
+
+  /**
+   * What the current tab's timeline draws, as the timeline module's "detail":
+   * on the area tab the area's sensors; on the overview the whole home, with
+   * one band per room while it was occupied and, hidden until chosen, one
+   * line per room's probability in the same colour. Null while loading.
+   */
+  _timelineSource() {
+    if (this._tab === "area") {
+      const detail = this._detail?.area_name === this._areaName ? this._detail : null;
+      return detail && { name: detail.area_name, detail };
+    }
+    if (this._tab !== "overview" || !this._home.data) return null;
+    const home = this._home.data;
+    const rooms = (home.areas || []).filter((a) => a.occupancy_entity_id);
+    const sensors = [
+      ...rooms.map((a, i) => ({
+        entity_id: a.occupancy_entity_id,
+        name: a.area_name,
+        input_type: "occupancy",
+        active_states: ["on"],
+        active_label: "occupied",
+        idle_label: "clear",
+        colour: i,
+      })),
+      ...rooms
+        .map((a, i) => ({ a, i }))
+        .filter(({ a }) => a.probability_entity_id)
+        .map(({ a, i }) => ({
+          entity_id: a.probability_entity_id,
+          name: `${a.area_name} probability`,
+          input_type: "probability",
+          active_range: [0, 100],
+          percent: true,
+          colour: i,
+        })),
+    ];
+    return {
+      name: "@home",
+      detail: {
+        area_name: "@home",
+        probability_entity_id: home.probability_entity_id,
+        sensors,
+        keep_order: true,
+      },
+    };
+  }
+
+  /**
+   * Which history the timeline shows: its source, range, window end ("live"
+   * for now) and the entities asked for. The entities are part of it so a
+   * renamed or re-added entity fetches afresh instead of reading the old
+   * id's history (and a response asked for under the old ids is dropped).
+   */
+  _timelineKey(source = this._timelineSource()) {
+    if (!source) return null;
+    const { detail } = source;
+    const ids = [detail.probability_entity_id, ...(detail.sensors || []).map((s) => s.entity_id)]
+      .filter(Boolean)
+      .sort()
+      .join(",");
+    return `${source.name}|${this._range}|${this._timelineEnd ?? "live"}|${ids}`;
+  }
+
+  /** The recorder history behind the current tab's timeline. */
+  async _fetchTimeline(force = false) {
+    const source = this._timelineSource();
+    const detail = source?.detail;
+    if (!this._hass || !detail) return;
+    const state = this._timeline;
+    const key = this._timelineKey(source);
+    if (state.loading) return;
+    if (!force && state.key === key) {
+      // A past window doesn't change: fetched once (retried only after an error).
+      if (this._timelineEnd !== null && !state.error) return;
+      if (Date.now() - state.tried < TIMELINE_REFRESH_MS) return;
+    }
+    state.loading = true;
+    state.tried = Date.now();
+    let result;
+    // The end the history is asked up to: what a success covers, which may
+    // be a few seconds before the response arrives.
+    const requestedEnd = this._timelineEnd ?? Date.now();
+    try {
+      const request = historyRequest(detail, this._range, requestedEnd);
+      result = { history: await this._hass.callWS(request), error: null, at: requestedEnd };
+    } catch (err) {
+      result = { error: err?.message || err?.code || String(err) };
+    } finally {
+      state.loading = false;
+    }
+    // The area, range or window changed while this was in flight: fetch that instead.
+    if (key !== this._timelineKey()) {
+      this._fetchTimeline(true);
+      return;
+    }
+    if (result.error && state.key !== key) state.history = null;
+    // `at` (set on success): the end the held history covers, where a graph
+    // frozen by a failed refresh stops, and the time its notice names.
+    Object.assign(state, { key, ...result });
+    if (this._timelineSource()) this._renderContent();
+  }
+
+  // --- Rendering ---
+
+  _renderFrame() {
+    this.shadowRoot.innerHTML = `
+      <ha-top-app-bar-fixed>
+        <div slot="title">Occupancy</div>
+        <ha-tab-group slot="subRow" class="page-tabs">
+          <ha-tab-group-tab slot="nav" panel="overview" active>Overview</ha-tab-group-tab>
+          <ha-tab-group-tab slot="nav" panel="area">Area</ha-tab-group-tab>
+          <ha-tab-group-tab slot="nav" panel="accuracy">Accuracy</ha-tab-group-tab>
+          <ha-tab-group-tab slot="nav" panel="health">Health</ha-tab-group-tab>
+        </ha-tab-group>
+        <div class="content"></div>
+      </ha-top-app-bar-fixed>`;
+    this._appBar = this.shadowRoot.querySelector("ha-top-app-bar-fixed");
+    this._pageTabs = this.shadowRoot.querySelector(".page-tabs");
+    this._content = this.shadowRoot.querySelector(".content");
+    this._pageTabs.addEventListener("wa-tab-show", (event) =>
+      this._showTab(event.detail?.name)
+    );
+    this._content.addEventListener("click", (event) => this._onClick(event));
+    // The timeline's date field sits outside the content, so the refreshes
+    // that redraw the content never close its picker.
+    this._dateProxy = document.createElement("input");
+    this._dateProxy.type = "date";
+    this._dateProxy.className = "date-proxy";
+    this._dateProxy.tabIndex = -1;
+    this._dateProxy.setAttribute("aria-label", "Show a day");
+    this._dateProxy.addEventListener("change", () => {
+      this._dateProxy.classList.remove("typed");
+      this._pickDate(this._dateProxy.value);
+    });
+    this._dateProxy.addEventListener("blur", () => this._dateProxy.classList.remove("typed"));
+    this.shadowRoot.append(this._dateProxy);
+    this._content.addEventListener("pointermove", (event) => this._onPointer(event));
+    this._content.addEventListener("pointerleave", (event) => this._onPointer(event));
+    // Hovering (or focusing) a key entry picks its series out of the graph.
+    const keyFocus = (event) => {
+      const key = event.target.closest?.("button[data-series-toggle][aria-pressed='true']");
+      this._focusSeries(key ? key.dataset.seriesIndex : null);
+    };
+    this._content.addEventListener("pointerover", keyFocus);
+    this._content.addEventListener("focusin", keyFocus);
+    this._content.addEventListener("focusout", () => this._focusSeries(null));
+    this._content.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") this._onClick(event);
+    });
+    this._content.addEventListener("wa-tab-show", (event) => {
+      if (!event.target.classList.contains("area-picker")) return;
+      this._selectArea(event.detail?.name);
+    });
+    this._renderContent();
+  }
+
+  _showTab(name) {
+    if (!name || name === this._tab) return;
+    this._tab = name;
+    for (const tab of this._pageTabs.querySelectorAll("ha-tab-group-tab")) {
+      tab.toggleAttribute("active", tab.getAttribute("panel") === name);
+    }
+    this._hoverAt = null;
+    this._renderContent();
+    if (name === "overview") this._fetchHome();
+    if (name === "area") this._fetchArea(true);
+    if (name in INSIGHTS) this._fetchInsight(name, true);
+    // Each tab's timeline has its own history; fetch it if it is ready to.
+    if (name === "overview" || name === "area") this._fetchTimeline();
+  }
+
+  _selectArea(name) {
+    if (!name || name === this._areaName) return;
+    this._areaName = name;
+    this._detail = null;
+    this._detailError = null;
+    this._renderContent();
+    this._fetchArea(true);
+  }
+
+  _renderContent() {
+    const content = this._content;
+    if (!content) return;
+    const render = {
+      area: () => this._renderArea(),
+      accuracy: () => this._renderAccuracy(),
+      health: () => this._renderHealth(),
+    }[this._tab] ?? (() => this._renderOverview());
+    // Redrawing replaces every control, so keyboard focus would fall back to
+    // the page: note which control had it and give it to its replacement.
+    const focused = this._focusedControl();
+    content.innerHTML = this._renderNotice() ?? render();
+    this._updateLiveProperties();
+    // The timeline's SVG mirrors in a right-to-left layout (see timelineCss).
+    // Read from the content, which is always rendered: a chart inside a
+    // just-created ha-card has no style until the card renders its slot.
+    const rtl = getComputedStyle(content).direction === "rtl";
+    for (const chart of content.querySelectorAll(".timeline")) chart.toggleAttribute("rtl", rtl);
+    if (focused) {
+      // Next frame: a new ha-card renders its slot asynchronously, and its
+      // children can't take focus until they are rendered.
+      requestAnimationFrame(() => {
+        if (this.shadowRoot.activeElement) return; // focus moved on meanwhile
+        let target = content.querySelector(focused);
+        // A control the redraw disabled (› or Now on reaching the live
+        // window) can't take focus: keep it in the same group instead.
+        if (target?.disabled) {
+          target = target.closest(".window-nav, .range-picker")?.querySelector("button:not(:disabled)");
+        }
+        target?.focus({ preventScroll: true });
+      });
+    }
+    // A re-render (every refresh) keeps the reading under the pointer.
+    if (this._tab === "area" || this._tab === "overview") {
+      this._applyHover();
+      this._focusSeries(this._focusIndex ?? null);
+    }
+  }
+
+  /** A selector for the content's focused control (by what it does), or null. */
+  _focusedControl() {
+    const el = this.shadowRoot.activeElement;
+    if (!el || !this._content?.contains(el)) return null;
+    for (const attr of ["data-series-toggle", "data-range", "data-nav", "data-pick-date", "data-area"]) {
+      if (el.hasAttribute(attr)) {
+        const value = el.getAttribute(attr);
+        return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
+      }
+    }
+    return null;
+  }
+
+  /** An insight tab's loading or error state, else null. */
+  _insightNotice(name, title) {
+    const state = this._insights[name];
+    if (state.data) return null;
+    if (state.error) {
+      return `<ha-alert alert-type="error" title="${escape(title)}">${escape(state.error)}</ha-alert>`;
+    }
+    return `<div class="loading"><ha-spinner size="medium"></ha-spinner><span>Loading…</span></div>`;
+  }
+
+  /** A warning above cached results when the latest refresh failed, else "". */
+  _staleNotice(name) {
+    const state = this._insights[name];
+    if (!state.data || !state.error) return "";
+    const when = new Date(state.at).toLocaleTimeString(navigator.language || "en", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    return `
+      <ha-alert alert-type="warning" title="Showing results from ${escape(when)}">
+        The latest refresh failed: ${escape(state.error)}
+      </ha-alert>`;
+  }
+
+  /** Error, loading or empty states shared by every tab, else null. */
+  _renderNotice() {
+    if (this._error && !this._data?.areas?.length) {
+      return `
+        <ha-alert alert-type="error" title="Could not load occupancy">
+          ${escape(this._error)}
+        </ha-alert>`;
+    }
+    if (!this._data) {
+      return `<div class="loading"><ha-spinner size="medium"></ha-spinner><span>Loading…</span></div>`;
+    }
+    if (!(this._data.areas || []).length) {
+      return `
+        <div class="empty">
+          <ha-icon icon="mdi:home-search-outline"></ha-icon>
+          <h3 class="empty-title">No areas yet</h3>
+          <p>Add an area in the integration's settings to see it here.</p>
+        </div>`;
+    }
+    return null;
+  }
+
+  // --- Overview tab ---
+
+  _renderOverview() {
+    const areas = this._data.areas;
+    const source = this._timelineSource();
+    let timeline;
+    if (source) {
+      timeline = this._timelineCard(source, {
+        title: "Home timeline",
+        threshold: null,
+        probabilityLabel: "Home",
+        description:
+          "Whether anyone is home, with every room in one graph. The line is the most likely room's chance of being occupied; each room has its own strip, shaded while it was occupied. Hover to read a moment.",
+        help: "Select a room in the key to show or hide it. Each room's probability line is off until you choose it, and reads on the same 0–100% scale.",
+      });
+    } else {
+      const error = this._home.error;
+      timeline = `
+        <ha-card class="span-all timeline-card">
+          <h1 class="card-header"><span>Home timeline</span></h1>
+          <div class="card-content">${
+            error
+              ? `<ha-alert alert-type="error" title="Could not load the home">${escape(error)}</ha-alert>`
+              : `<div class="loading"><ha-spinner size="small"></ha-spinner><span>Loading…</span></div>`
+          }</div>
+        </ha-card>`;
+    }
+    return `
+      <div class="cards home-timeline">${timeline}</div>
+      <section class="section">
+        <h2 class="section-title">Areas</h2>
+        <p class="section-intro">How likely each area is to be occupied right now, and what is driving it. Select an area's name for its details.</p>
+        <div class="cards">${areas.map((area) => this._areaCard(area, true)).join("")}</div>
+      </section>`;
+  }
+
+  _areaCard(area, linkToDetail, extraClass = "") {
+    const probability = percent(area.probability);
+    const threshold = percent(area.threshold);
+    const occupied = Boolean(area.occupied);
+    const status = occupied
+      ? `<ha-label class="status occupied" dense><ha-icon slot="icon" icon="mdi:account"></ha-icon>Occupied</ha-label>`
+      : `<ha-label class="status" dense><ha-icon slot="icon" icon="mdi:account-off-outline"></ha-icon>Clear</ha-label>`;
+    const held = area.held
+      ? `<ha-label class="status" dense><ha-icon slot="icon" icon="mdi:door-closed-lock"></ha-icon>Wasp in Box</ha-label>`
+      : "";
+    const drivers = (area.drivers || []).length
+      ? `<ul class="drivers">${area.drivers.map((d) => this._driverRow(d)).join("")}</ul>`
+      : `<p class="caption">Nothing is reporting presence right now.</p>`;
+    const header = linkToDetail
+      ? `<h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h1>`
+      : `<h1 class="card-header">${escape(area.area_name)}</h1>`;
+    return `
+      <ha-card class="${extraClass}">
+        ${header}
+        <div class="card-content">
+          <div class="summary">
+            <div class="probability-value">${probability}<span class="unit">%</span></div>
+            <span>${held}${status}</span>
+          </div>
+          <div class="meter${occupied ? " occupied" : ""}" role="meter"
+               aria-label="Occupancy probability" aria-valuemin="0" aria-valuemax="100"
+               aria-valuenow="${probability}"
+               style="--value: ${Number(area.probability) || 0}; --threshold: ${Number(area.threshold) || 0}">
+            <div class="meter-fill"></div>
+            <div class="meter-threshold"></div>
+          </div>
+          <div class="meter-scale"><span>0%</span><span>Threshold ${threshold}%</span><span>100%</span></div>
+          <p class="caption">Learned baseline ${percent(area.prior)}% for this time of week.</p>
+          ${drivers}
+        </div>
+      </ha-card>`;
+  }
+
+  _driverRow(driver) {
+    const evidence = Number(driver.evidence) || 0;
+    const state = driver.decaying ? `fading, ${percent(evidence)}%` : "active";
+    return `
+      <li class="driver${driver.decaying ? "" : " active"}" data-entity="${escape(driver.entity_id)}">
+        ${this._icon(driver)}
+        <div class="driver-text">
+          <div class="driver-name">${escape(driver.name)}</div>
+          <div class="driver-type">${escape(typeLabel(driver.input_type))} · ${state}</div>
+        </div>
+        <div class="driver-evidence">
+          <div class="meter" style="--value: ${evidence}"><div class="meter-fill"></div></div>
+        </div>
+      </li>`;
+  }
+
+  _icon(sensor) {
+    return `<ha-state-icon class="driver-icon" data-entity="${escape(sensor.entity_id)}"
+      data-fallback="${TYPE_ICONS[sensor.input_type] || "mdi:eye"}"></ha-state-icon>`;
+  }
+
+  // --- Area tab ---
+
+  _renderArea() {
+    const areas = this._data.areas;
+    const picker = `
+      <ha-tab-group class="area-picker">
+        ${areas
+          .map(
+            (a) => `<ha-tab-group-tab slot="nav" panel="${escape(a.area_name)}"${
+              a.area_name === this._areaName ? " active" : ""
+            }>${escape(a.area_name)}</ha-tab-group-tab>`
+          )
+          .join("")}
+      </ha-tab-group>`;
+    const detail = this._detail?.area_name === this._areaName ? this._detail : null;
+    if (!detail) {
+      const body = this._detailError
+        ? `<ha-alert alert-type="error" title="Could not load ${escape(this._areaName)}">${escape(this._detailError)}</ha-alert>`
+        : `<div class="loading"><ha-spinner size="medium"></ha-spinner><span>Loading…</span></div>`;
+      return `${picker}${body}`;
+    }
+    // The live figures come from the overview, which updates more often.
+    const live = areas.find((a) => a.area_name === detail.area_name) || detail;
+    return `
+      ${picker}
+      <div class="cards">
+        ${this._timelineCard({ name: detail.area_name, detail }, { threshold: live.threshold })}
+        <div class="span-all card-row">
+          ${this._areaCard(live, false)}
+          ${this._behaviourCard(detail, live)}
+        </div>
+        ${this._weekCard(detail)}
+        ${this._sensorsCard(detail)}
+      </div>`;
+  }
+
+  /**
+   * The timeline card for a source (see _timelineSource), with options:
+   * threshold (null for none), title, description, probabilityLabel, help.
+   */
+  _timelineCard(source, options = {}) {
+    const { detail } = source;
+    const {
+      threshold = null,
+      title = "Timeline",
+      description = "The occupancy probability and every sensor that feeds it, in one graph. Each on/off sensor has its own strip, shaded while it was active as AOD reads it; hover to read a moment.",
+      probabilityLabel,
+      help,
+    } = options;
+    const state = this._timeline;
+    const current = state.key === this._timelineKey(source);
+    const now = Date.now();
+    const end = this._timelineEnd;
+    // A live window whose latest refresh failed stops at the last good fetch,
+    // rather than carrying its last states on to now as if they were current.
+    const stale = Boolean(current && state.history && state.error && state.at);
+    const drawnEnd = end ?? (stale ? state.at : now);
+    this._timelineModel =
+      current && state.history ? buildModel(state.history, detail, this._range, drawnEnd) : null;
+    if (this._timelineModel) this._timelineModel.live = end === null;
+    // The tooltip reads these on hover, between renders.
+    this._timelineOptions = {
+      areaName: source.name.startsWith("@") ? "" : source.name,
+      probabilityLabel: probabilityLabel ?? "Probability",
+    };
+    const { picker, nav, body } = timelineHtml(this._timelineModel, {
+      threshold,
+      rangeKey: this._range,
+      hidden: this._hiddenSeries(),
+      areaName: this._timelineOptions.areaName,
+      narrow: this._narrow,
+      end,
+      now,
+      probabilityLabel: this._timelineOptions.probabilityLabel,
+      ...(help ? { help } : {}),
+    });
+    let content = body;
+    if (!this._timelineModel) {
+      content = current && state.error
+        ? `<ha-alert alert-type="error" title="Could not load the history">${escape(state.error)}</ha-alert>`
+        : `<div class="loading"><ha-spinner size="small"></ha-spinner><span>Loading history…</span></div>`;
+    } else if (!detail.probability_entity_id) {
+      content = `<p class="caption">The probability sensor isn't registered, so only the sensors are shown.</p>${body}`;
+    }
+    if (this._timelineModel && stale) {
+      const when = new Date(state.at).toLocaleTimeString(navigator.language || "en", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      content = `
+        <ha-alert alert-type="warning" title="Showing history up to ${escape(when)}">
+          The latest refresh failed: ${escape(state.error)}
+        </ha-alert>${content}`;
+    }
+    return `
+      <ha-card class="span-all timeline-card">
+        <h1 class="card-header"><span>${escape(title)}</span>${picker}</h1>
+        <div class="card-content">
+          <p class="secondary">${escape(description)}</p>
+          <div class="timeline-controls">${nav}</div>
+          ${content}
+        </div>
+      </ha-card>`;
+  }
+
+  /** Move the timeline's window (null: live) and fetch its history. */
+  _setTimelineEnd(end) {
+    if (end === this._timelineEnd) return;
+    this._timelineEnd = end;
+    this._hoverAt = null;
+    this._renderContent();
+    this._fetchTimeline(true);
+  }
+
+  /** A date chosen in the picker: show that whole day. */
+  _pickDate(value) {
+    const [y, m, d] = String(value || "").split("-").map(Number);
+    if (!y || !m || !d) return;
+    const end = addDays(new Date(y, m - 1, d).getTime(), 1);
+    // Today (or later) is the live window; any other day, midnight to midnight.
+    const target = end > Date.now() ? null : end;
+    const rangeChanged = this._range !== "24h";
+    if (rangeChanged) {
+      this._range = "24h";
+      try {
+        localStorage.setItem(RANGE_STORAGE_KEY, this._range);
+      } catch { /* not remembered */ }
+    }
+    if (!rangeChanged && target === this._timelineEnd) return;
+    this._timelineEnd = target;
+    this._hoverAt = null;
+    this._renderContent();
+    this._fetchTimeline(true);
+  }
+
+  /** Entity ids hidden from the timeline: numeric sensors unless shown, plus any turned off. */
+  _hiddenSeries() {
+    const hidden = new Set();
+    for (const s of this._timelineModel?.series || []) {
+      const choice = this._seriesChoices[s.sensor.entity_id];
+      if (choice === false || (choice === undefined && s.numeric)) hidden.add(s.sensor.entity_id);
+    }
+    return hidden;
+  }
+
+  _toggleSeries(entityId) {
+    const hidden = this._hiddenSeries();
+    this._seriesChoices[entityId] = hidden.has(entityId);
+    try {
+      localStorage.setItem(SERIES_STORAGE_KEY, JSON.stringify(this._seriesChoices));
+    } catch { /* not remembered */ }
+    this._renderContent();
+  }
+
+  /** Pick one series out of the graph (its key is hovered), or none. */
+  _focusSeries(index) {
+    this._focusIndex = index;
+    const chart = this._content?.querySelector(".timeline");
+    if (!chart) return;
+    chart.classList.toggle("focusing", index !== null);
+    for (const el of chart.querySelectorAll("[data-series]")) {
+      el.classList.toggle("focus", el.dataset.series === index);
+    }
+  }
+
+  /** Show the cursor and tooltip at `this._hoverAt` (epoch ms), or hide them. */
+  _applyHover() {
+    const chart = this._content?.querySelector(".timeline");
+    const model = this._timelineModel;
+    if (!chart || !model) return;
+    const t = this._hoverAt;
+    const hovering = t !== null && t >= model.start && t <= model.end;
+    chart.classList.toggle("hovering", hovering);
+    if (!hovering) return;
+    const x = ((t - model.start) / (model.end - model.start)) * 100;
+    chart.querySelector(".cursor").style.insetInlineStart = `${x}%`;
+    const tooltip = chart.querySelector(".tooltip");
+    tooltip.innerHTML = tooltipHtml(model, t, {
+      hidden: this._hiddenSeries(),
+      hass: this._hass,
+      ...this._timelineOptions,
+    });
+    // Beside the cursor, on whichever side has room.
+    tooltip.style.insetInlineStart = x < 55 ? `calc(${x}% + 12px)` : "auto";
+    tooltip.style.insetInlineEnd = x < 55 ? "auto" : `calc(${100 - x}% + 12px)`;
+  }
+
+  _onPointer(event) {
+    const layer = event.target.closest?.(".timeline .plot");
+    const model = this._timelineModel;
+    if (!layer || !model || event.type === "pointerleave") {
+      if (this._hoverAt !== null) {
+        this._hoverAt = null;
+        this._applyHover();
+      }
+      return;
+    }
+    const box = layer.getBoundingClientRect();
+    let frac = (event.clientX - box.left) / box.width;
+    if (getComputedStyle(layer).direction === "rtl") frac = 1 - frac;
+    this._hoverAt = model.start + Math.min(1, Math.max(0, frac)) * (model.end - model.start);
+    this._applyHover();
+  }
+
+  _behaviourCard(detail, live) {
+    const adjacency = detail.adjacency || {};
+    const neighbours = (adjacency.neighbours || []).length
+      ? adjacency.neighbours.map(escape).join(", ")
+      : "None set";
+    const modifier = Number(adjacency.decay_modifier) || 1;
+    const rows = [
+      ["Purpose", escape(typeLabel(detail.purpose))],
+      ["Threshold", `${percent(live.threshold)}%`],
+      [
+        "Decay",
+        detail.decay_enabled
+          ? `Half-life ${duration(detail.half_life)}${modifier > 1 ? `, slowed ×${number(modifier)} by quiet neighbours` : ""}`
+          : "Off",
+      ],
+      ["Wasp in Box", live.held ? "Holding: the door has been closed since someone arrived" : "Not holding"],
+      ["Neighbours", neighbours],
+    ];
+    if (adjacency.boost_from) {
+      rows.push(["Boost", `Raised because someone just left ${escape(adjacency.boost_from)}`]);
+    }
+    return `
+      <ha-card>
+        <h1 class="card-header">Behaviour</h1>
+        <div class="card-content">
+          <dl class="facts">
+            ${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}
+          </dl>
+        </div>
+      </ha-card>`;
+  }
+
+  _weekCard(detail) {
+    const weekly = detail.weekly || {};
+    const slots = weekly.slots || {};
+    const points = weekly.data_points || {};
+    const perDay = Math.max(1, Math.round(1440 / (Number(weekly.slot_minutes) || 60)));
+    const values = Object.values(slots).map(Number).filter(Number.isFinite);
+    const lo = values.length ? Math.min(...values) : 0;
+    const hi = values.length ? Math.max(...values) : 1;
+    const span = hi - lo || 1;
+    const hourLabels = Array.from({ length: perDay }, (_, i) => {
+      const hour = Math.floor((i * 24) / perDay);
+      const label = (i * 24) % perDay === 0 && hour % 3 === 0 ? String(hour).padStart(2, "0") : "";
+      return `<div class="hour">${label}</div>`;
+    }).join("");
+    const rows = DAYS.map((day, d) => {
+      const cells = Array.from({ length: perDay }, (_, s) => {
+        const key = `${d},${s}`;
+        const value = Number(slots[key]);
+        const weeks = Number(points[key]) || 0;
+        const hour = String(Math.floor((s * 24) / perDay)).padStart(2, "0");
+        const title = weeks
+          ? `${day} ${hour}:00 · ${percent(value)}% · ${weeks} week${weeks === 1 ? "" : "s"} of data`
+          : `${day} ${hour}:00 · not learned yet`;
+        const classes = ["cell"];
+        if (!weeks) classes.push("unlearned");
+        if (key === weekly.current_slot) classes.push("now");
+        const v = Number.isFinite(value) ? (value - lo) / span : 0;
+        return `<div class="${classes.join(" ")}" style="--v: ${v.toFixed(3)}" title="${escape(title)}"></div>`;
+      }).join("");
+      return `<div class="day">${escape(day)}</div>${cells}`;
+    }).join("");
+    return `
+      <ha-card class="span-all">
+        <h1 class="card-header">Typical week</h1>
+        <div class="card-content">
+          <p class="secondary">How likely the area is to be occupied at each hour of the week, from what it has learned. The outlined cell is now.</p>
+          <div class="heatmap" role="img" aria-label="Typical week" style="grid-template-columns: auto repeat(${perDay}, minmax(0, 1fr))">
+            <div></div>${hourLabels}${rows}
+          </div>
+          <div class="heatmap-legend">
+            <span>${percent(lo)}%</span><span class="ramp"></span><span>${percent(hi)}%</span>
+            <span>· empty outline: not learned yet</span>
+          </div>
+        </div>
+      </ha-card>`;
+  }
+
+  _sensorsCard(detail) {
+    const sensors = detail.sensors || [];
+    const rows = sensors.map((sensor) => this._sensorRow(sensor)).join("");
+    return `
+      <ha-card class="span-all">
+        <h1 class="card-header">Sensors</h1>
+        <div class="card-content">
+          <p class="secondary">What each sensor reads now, and what AOD has learned about it: how often it is on when the area is occupied and when it is empty, or its typical value in each.</p>
+          ${rows ? `<ul class="drivers sensor-columns">${rows}</ul>` : `<p class="caption">No sensors.</p>`}
+        </div>
+      </ha-card>`;
+  }
+
+  _sensorRow(sensor) {
+    const state = !sensor.available
+      ? "unavailable"
+      : sensor.active
+        ? "active"
+        : sensor.decaying
+          ? `fading, ${percent(sensor.evidence)}%`
+          : "idle";
+    let figures;
+    if (sensor.gaussian) {
+      const g = sensor.gaussian;
+      figures = `
+        <span class="primary-figure">Occupied ${number(g.mean_occupied)} ± ${number(g.std_occupied)}</span>
+        <span>Empty ${number(g.mean_unoccupied)} ± ${number(g.std_unoccupied)}</span>`;
+    } else {
+      figures = `
+        <span class="primary-figure">On ${percent(sensor.prob_given_true)}% when occupied</span>
+        <span>${percent(sensor.prob_given_false)}% when empty</span>`;
+    }
+    // Motion and sleep sensors are the ground truth the rest learn from,
+    // so they keep their fixed figures by design.
+    const groundTruth = ["motion", "sleep"].includes(sensor.input_type);
+    const learned = groundTruth
+      ? "ground truth"
+      : sensor.analysis_error
+        ? `defaults until learned (${escape(String(sensor.analysis_error).replace(/_/g, " "))})`
+        : sensor.likelihood_source === "statistics"
+          ? "learned from statistics"
+          : "learned";
+    const classes = ["driver"];
+    if (sensor.active) classes.push("active");
+    if (!sensor.available) classes.push("unavailable");
+    return `
+      <li class="${classes.join(" ")}" data-entity="${escape(sensor.entity_id)}">
+        ${this._icon(sensor)}
+        <div class="driver-text">
+          <div class="driver-name">${escape(sensor.name)}</div>
+          <div class="driver-type">${escape(typeLabel(sensor.input_type))} · ${state} · weight ${number(sensor.weight)} · ${learned}</div>
+        </div>
+        <div class="sensor-figures">${figures}</div>
+      </li>`;
+  }
+
+  // --- Accuracy tab ---
+
+  _renderAccuracy() {
+    const notice = this._insightNotice("accuracy", "Could not load accuracy");
+    if (notice) return notice;
+    const data = this._insights.accuracy.data;
+    return `
+      <section class="section">
+        <h2 class="section-title">Accuracy</h2>
+        <p class="section-intro">How often each area's occupied state matched whether someone was really there, judged by its motion and sleep sensors. Nothing acts on these figures yet; they show whether an area's settings suit it.</p>
+        ${this._staleNotice("accuracy")}
+        <div class="cards">${(data.areas || []).map((a) => this._accuracyCard(a, data.today)).join("")}</div>
+      </section>`;
+  }
+
+  _accuracyCard(area, today) {
+    const month = area.last_month || {};
+    const header = `<h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h1>`;
+    if (!month.days) {
+      return `
+        <ha-card>
+          ${header}
+          <div class="card-content">
+            <p class="caption">No accuracy yet. It builds up hour by hour once the area has a motion or sleep sensor.</p>
+          </div>
+        </ha-card>`;
+    }
+    const suggested = month.suggested_threshold;
+    const threshold = percent(area.threshold);
+    const suggestion =
+      suggested === null || suggested === undefined
+        ? ""
+        : `
+          <div class="figure">
+            <div class="value">${percent(suggested)}<span class="unit">%</span></div>
+            <div class="label">Threshold that fits best (now ${threshold}%)</div>
+          </div>`;
+    const days = Number(month.days);
+    const unrated = (value, what) =>
+      value === null || value === undefined
+        ? ` title="Needs an hour of ${what} time before it is rated"`
+        : "";
+    return `
+      <ha-card>
+        ${header}
+        <div class="card-content">
+          <div class="figures">
+            <div class="figure">
+              <div class="value">${rate(month.agreement)}</div>
+              <div class="label">Right, over ${days} day${days === 1 ? "" : "s"}</div>
+            </div>
+            <div class="figure"${unrated(month.false_on_rate, "empty")}>
+              <div class="value">${rate(month.false_on_rate)}</div>
+              <div class="label"><span class="swatch false-on"></span>Occupied while empty</div>
+            </div>
+            <div class="figure"${unrated(month.false_off_rate, "occupied")}>
+              <div class="value">${rate(month.false_off_rate)}</div>
+              <div class="label"><span class="swatch false-off"></span>Clear while someone was there</div>
+            </div>
+            ${suggestion}
+          </div>
+          ${this._dayChart(area, today)}
+        </div>
+      </ha-card>`;
+  }
+
+  /** Wrong minutes per day over the last CHART_DAYS days, oldest first. */
+  _dayChart(area, today) {
+    const byDate = new Map((area.days || []).map((d) => [d.date, d]));
+    const dates = Array.from({ length: CHART_DAYS }, (_, i) =>
+      daysBefore(today, CHART_DAYS - 1 - i)
+    );
+    // Days arrive in exact seconds; shown in minutes.
+    const minutesOf = (seconds) => (Number(seconds) || 0) / 60;
+    const wrong = (d) =>
+      minutesOf(d?.false_on_seconds) + minutesOf(d?.false_off_seconds);
+    // The axis top, rounded up to a tidy label: 10 min steps, then half hours.
+    const most = Math.max(10, ...dates.map((date) => wrong(byDate.get(date))));
+    const step = most <= 60 ? 10 : 30;
+    const top = Math.ceil(most / step) * step;
+    // A segment's height; any error at all stays visible, at least 1px.
+    const segment = (minutes) =>
+      minutes > 0 ? `max(1px, ${((minutes / top) * 100).toFixed(2)}%)` : "0";
+    const bars = dates
+      .map((date) => {
+        const day = byDate.get(date);
+        if (!day || !Number(day.scored_seconds)) {
+          return `<div class="bar unscored" title="${escape(shortDate(date))} · no data"></div>`;
+        }
+        // Label, segment and tick all from the same exact seconds, so any
+        // error at all shows: "under 1 min" and at least a pixel of bar.
+        const on = minutesOf(day.false_on_seconds);
+        const off = minutesOf(day.false_off_seconds);
+        if (day.right_all_day) {
+          return `<div class="bar right" title="${escape(shortDate(date))} · right all day"><div></div></div>`;
+        }
+        const title = `${shortDate(date)} · occupied while empty ${minutesText(on)} · clear while someone was there ${minutesText(off)}`;
+        return `
+          <div class="bar" title="${escape(title)}">
+            <div class="false-off" style="height: ${segment(off)}"></div>
+            <div class="false-on" style="height: ${segment(on)}"></div>
+          </div>`;
+      })
+      .join("");
+    const month = area.last_month || {};
+    return `
+      <div class="day-chart" role="img" aria-label="Wrong minutes per day">
+        <div class="y-axis"><span>${escape(minutesText(top))}</span><span>0</span></div>
+        <div class="day-bars">${bars}</div>
+        <div class="x-axis"><span>${escape(shortDate(dates[0]))}</span><span>Today</span></div>
+      </div>
+      <div class="chart-legend">
+        <span><span class="swatch false-on"></span>Occupied while empty: ${escape(minutesText(minutesOf(month.false_on_seconds)))}</span>
+        <span><span class="swatch false-off"></span>Clear while someone was there: ${escape(minutesText(minutesOf(month.false_off_seconds)))}</span>
+        <span><span class="swatch right"></span>Right all day</span>
+        <span><span class="swatch unscored"></span>No data</span>
+      </div>`;
+  }
+
+  // --- Health tab ---
+
+  _renderHealth() {
+    const notice = this._insightNotice("health", "Could not load health");
+    if (notice) return notice;
+    const data = this._insights.health.data;
+    const areas = data.areas || [];
+    const withIssues = areas.filter((a) => (a.issues || []).length);
+    let status;
+    if (!data.enabled) {
+      status = `<ha-alert alert-type="info" title="Health checks are off">Turn on sensor health monitoring in the integration's options to be told about stuck, missing or silent sensors.</ha-alert>`;
+    } else if (!withIssues.length) {
+      status = `<ha-alert alert-type="success" title="No problems found">Every sensor is reporting and learning is running.</ha-alert>`;
+    } else {
+      status = "";
+    }
+    return `
+      <section class="section">
+        <h2 class="section-title">Health</h2>
+        <p class="section-intro">Sensors that look stuck, missing or silent, and problems with learning. These are the same issues Home Assistant lists under <a href="/config/repairs" data-navigate>Repairs</a>.</p>
+        ${this._staleNotice("health")}
+        <div class="cards">
+          ${status}
+          ${withIssues.map((a) => this._healthCard(a)).join("")}
+          ${this._learningCard(areas)}
+        </div>
+      </section>`;
+  }
+
+  _healthCard(area) {
+    return `
+      <ha-card>
+        <h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h1>
+        <div class="card-content">
+          <ul class="drivers">${area.issues.map((issue) => this._issueRow(issue)).join("")}</ul>
+        </div>
+      </ha-card>`;
+  }
+
+  _issueRow(issue) {
+    const label = ISSUE_LABELS[issue.issue_type] || typeLabel(issue.issue_type);
+    const sensor = Boolean(issue.entity_id);
+    const icon = sensor
+      ? this._icon(issue)
+      : `<ha-icon class="driver-icon" icon="${LEARNING_ICONS[issue.issue_type] || "mdi:alert-circle-outline"}"></ha-icon>`;
+    const name = sensor ? issue.name : label;
+    const kind = sensor ? `${typeLabel(issue.input_type)} · ${label}` : "Learning";
+    return `
+      <li class="driver"${sensor ? ` data-entity="${escape(issue.entity_id)}"` : ""}>
+        ${icon}
+        <div class="driver-text">
+          <div class="driver-name">${escape(name)}</div>
+          <div class="driver-type">${escape(kind)}</div>
+          <div class="issue-details">${escape(issue.details)}</div>
+        </div>
+        <div class="issue-since">${Number(issue.duration_hours) > 0 ? `for ${escape(hoursText(issue.duration_hours))}` : ""}</div>
+      </li>`;
+  }
+
+  _learningCard(areas) {
+    const rows = areas
+      .map((a) => {
+        const l = a.learning || {};
+        const learnable = Number(l.learnable) || 0;
+        const learned = learnable - (Number(l.not_learned) || 0);
+        const sensors = learnable
+          ? `${learned} of ${learnable}${l.from_statistics ? ` (${Number(l.from_statistics)} from statistics)` : ""}`
+          : "Motion only";
+        const baseline =
+          l.prior_source === "statistics" ? "Long-term statistics" : "Database";
+        return `
+          <tr>
+            <td>${escape(a.area_name)}</td>
+            <td>${escape(baseline)}</td>
+            <td>${escape(sensors)}</td>
+            <td class="wide">${escape(agoText(a.last_check))}</td>
+          </tr>`;
+      })
+      .join("");
+    return `
+      <ha-card class="span-all">
+        <h1 class="card-header">Learning</h1>
+        <div class="card-content">
+          <p class="secondary">Where each area's learned baseline comes from, and how many of its other sensors have learned figures (motion and sleep sensors are the ground truth, so they are not counted).</p>
+          <table class="data-table">
+            <thead><tr><th>Area</th><th>Baseline</th><th>Sensors learned</th><th class="wide">Last checked</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </ha-card>`;
+  }
+
+  /** Set the object properties HA's elements read (never attributes). */
+  _updateLiveProperties() {
+    if (!this._hass || !this._content) return;
+    for (const icon of this._content.querySelectorAll("ha-state-icon[data-entity]")) {
+      const stateObj = this._hass.states[icon.dataset.entity];
+      if (stateObj) {
+        // The entity's own icon (domain, device class, state); an icon
+        // attribute would override it.
+        icon.removeAttribute("icon");
+        icon.stateObj = stateObj;
+      } else {
+        icon.setAttribute("icon", icon.dataset.fallback);
+      }
+    }
+  }
+
+  // --- Interaction ---
+
+  _onClick(event) {
+    const link = event.target.closest("a[data-navigate]");
+    if (link) {
+      // HA's own navigation: no reload, the sidebar follows.
+      event.preventDefault();
+      history.pushState(null, "", link.getAttribute("href"));
+      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+      return;
+    }
+    const rangeButton = event.target.closest("button[data-range]");
+    if (rangeButton) {
+      // Buttons fire click for Enter and Space themselves.
+      if (event.type !== "click") return;
+      this._range = rangeButton.dataset.range;
+      try {
+        localStorage.setItem(RANGE_STORAGE_KEY, this._range);
+      } catch { /* not remembered */ }
+      this._renderContent();
+      this._fetchTimeline(true);
+      return;
+    }
+    const navButton = event.target.closest("button[data-nav]");
+    if (navButton) {
+      if (event.type !== "click" || navButton.disabled) return;
+      const step = navButton.dataset.nav;
+      this._setTimelineEnd(
+        step === "now" ? null : stepWindow(this._timelineEnd, this._range, step === "prev" ? -1 : 1)
+      );
+      return;
+    }
+    const pickDate = event.target.closest("button[data-pick-date]");
+    if (pickDate) {
+      if (event.type !== "click") return;
+      const input = this._dateProxy;
+      const box = pickDate.getBoundingClientRect();
+      input.style.left = `${box.left}px`;
+      input.style.top = `${box.bottom}px`;
+      input.max = pickDate.dataset.max;
+      input.value = pickDate.dataset.value;
+      try {
+        input.showPicker();
+      } catch {
+        // No showPicker (older browsers): show the field so it can be typed into.
+        input.classList.add("typed");
+        input.focus();
+      }
+      return;
+    }
+    const seriesToggle = event.target.closest("button[data-series-toggle]");
+    if (seriesToggle) {
+      if (event.type === "click") this._toggleSeries(seriesToggle.dataset.seriesToggle);
+      return;
+    }
+    const areaLink = event.target.closest("[data-area]");
+    if (areaLink) {
+      event.preventDefault();
+      this._areaName = areaLink.dataset.area;
+      this._detail = null;
+      this._showTab("area");
+      return;
+    }
+    const row = event.target.closest("li[data-entity]");
+    if (row && event.type === "click") this._moreInfo(row.dataset.entity);
+  }
+
+  _moreInfo(entityId) {
+    this.dispatchEvent(
+      new CustomEvent("hass-more-info", {
+        detail: { entityId },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+}
+
+if (!customElements.get("area-occupancy-panel")) {
+  customElements.define("area-occupancy-panel", AreaOccupancyPanel);
+}

@@ -10,10 +10,10 @@ import voluptuous as vol
 from custom_components.area_occupancy.const import (
     CONF_AREA_ID,
     CONF_AREAS,
+    CONF_CLOSED_DOOR_HOLD,
     CONF_DECAY_HALF_LIFE,
     CONF_MOTION_SENSORS,
     CONF_THRESHOLD,
-    CONF_WASP_ENABLED,
     DEVICE_SW_VERSION,
     DOMAIN,
 )
@@ -753,7 +753,7 @@ class TestPurgeAreaHistory:
 
 
 class TestExportConfig:
-    """The export users paste into bug reports and the simulator."""
+    """The export users paste into bug reports."""
 
     async def test_areas_come_from_their_subentries(
         self,
@@ -865,7 +865,10 @@ class TestSetAreaOption:
             _create_service_call(area_id=area.config.area_id, wasp_enabled=True),
         )
 
-        assert area.config.update_config.await_args[0][0] == {CONF_WASP_ENABLED: True}
+        # wasp_enabled is the hold's switch under its old name (#705).
+        assert area.config.update_config.await_args[0][0] == {
+            CONF_CLOSED_DOOR_HOLD: True
+        }
 
     async def test_invalid_value_is_rejected_before_it_is_stored(
         self,
@@ -1066,8 +1069,12 @@ class TestGetTimePriors:
             assert data["global_prior"] == 0.5
             assert data["slot_minutes"] == DEFAULT_SLOT_MINUTES
             # Slots keyed "day,slot"; the response wires through prior_for().
-            assert data["slots"]["0,0"] == round(area.prior.prior_for(0, 0), 4)
-            assert data["slots"]["6,23"] == round(area.prior.prior_for(6, 23), 4)
+            # The baseline, not "slots": those blend in the live probability
+            # for the slots just ahead of now, so they'd depend on the clock.
+            assert data["slots_baseline"]["0,0"] == round(area.prior.prior_for(0, 0), 4)
+            assert data["slots_baseline"]["6,23"] == round(
+                area.prior.prior_for(6, 23), 4
+            )
 
     async def test_get_time_priors_single_area(
         self,
@@ -1135,9 +1142,10 @@ class TestGetTimePriors:
         agg = result["areas"]["All Areas"]
         assert agg["area_id"] == "all_areas"
         assert agg["aggregate"] is True
-        # Single member → the aggregate equals that member's forecast.
+        # Single member → the aggregate equals that member's forecast
+        # (the baseline: "slots" near now depend on the clock).
         area = coordinator.get_area(coordinator.get_area_names()[0])
-        assert agg["slots"]["0,0"] == round(area.prior.prior_for(0, 0), 4)
+        assert agg["slots_baseline"]["0,0"] == round(area.prior.prior_for(0, 0), 4)
 
     async def test_get_time_priors_filter_selects_aggregate(
         self,

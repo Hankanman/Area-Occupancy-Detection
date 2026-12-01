@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -578,7 +578,7 @@ def extract_device_identifier_from_device_info(
     Returns:
         Device identifier string (second element of tuple) or None if not found
     """
-    identifiers = device_info.get("identifiers")
+    identifiers = cast("set[tuple[str, str]] | None", device_info.get("identifiers"))
     if not identifiers:
         return None
     # Identifiers is a set of tuples like {(DOMAIN, device_identifier)}
@@ -586,7 +586,7 @@ def extract_device_identifier_from_device_info(
         identifier_tuple = next(iter(identifiers))
         if isinstance(identifier_tuple, tuple) and len(identifier_tuple) >= 2:
             return str(identifier_tuple[1])
-    except (StopIteration, TypeError):
+    except StopIteration, TypeError:
         pass
     return None
 

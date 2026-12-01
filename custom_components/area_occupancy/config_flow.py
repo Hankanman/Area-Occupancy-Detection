@@ -13,7 +13,7 @@ import logging
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
-import voluptuous as vol
+import probatio as vol
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass
@@ -146,9 +146,6 @@ from .const import (
     CONF_VOC_SENSORS,
     CONF_WASP_ENABLED,
     CONF_WASP_MAX_DURATION,
-    CONF_WASP_MOTION_TIMEOUT,
-    CONF_WASP_VERIFICATION_DELAY,
-    CONF_WASP_WEIGHT,
     CONF_WEIGHT_APPLIANCE,
     CONF_WEIGHT_BUTTON,
     CONF_WEIGHT_COVER,
@@ -187,9 +184,6 @@ from .const import (
     DEFAULT_SLEEP_START,
     DEFAULT_THRESHOLD,
     DEFAULT_WASP_MAX_DURATION,
-    DEFAULT_WASP_MOTION_TIMEOUT,
-    DEFAULT_WASP_VERIFICATION_DELAY,
-    DEFAULT_WASP_WEIGHT,
     DEFAULT_WEIGHT_APPLIANCE,
     DEFAULT_WEIGHT_BUTTON,
     DEFAULT_WEIGHT_COVER,
@@ -1146,44 +1140,23 @@ def _create_custom_section_schema(
 
 
 def _create_wasp_in_box_section_schema(defaults: dict[str, Any]) -> vol.Schema:
-    """Create schema for the wasp in box section."""
+    """Create schema for the Wasp in Box section (#705).
+
+    The switch is the closed-door hold's: Wasp in Box is the hold since
+    2026.12.1. The maximum duration is how long the hold lasts after the
+    last motion (0: no limit).
+    """
     return vol.Schema(
         {
             vol.Optional(
-                CONF_WASP_ENABLED, default=defaults.get(CONF_WASP_ENABLED, False)
+                CONF_CLOSED_DOOR_HOLD, default=_closed_door_hold_default(defaults)
             ): BooleanSelector(),
-            vol.Optional(
-                CONF_WASP_MOTION_TIMEOUT,
-                default=seconds_to_duration(
-                    defaults.get(CONF_WASP_MOTION_TIMEOUT, DEFAULT_WASP_MOTION_TIMEOUT)
-                ),
-            ): DurationSelector(DurationSelectorConfig(enable_day=False)),
-            vol.Optional(
-                CONF_WASP_WEIGHT,
-                default=defaults.get(CONF_WASP_WEIGHT, DEFAULT_WASP_WEIGHT),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=0.0,
-                    max=1.0,
-                    step=0.05,
-                    mode=NumberSelectorMode.SLIDER,
-                    unit_of_measurement="weight",
-                )
-            ),
             vol.Optional(
                 CONF_WASP_MAX_DURATION,
                 default=seconds_to_duration(
                     defaults.get(CONF_WASP_MAX_DURATION, DEFAULT_WASP_MAX_DURATION)
                 ),
             ): DurationSelector(DurationSelectorConfig(enable_day=True)),
-            vol.Optional(
-                CONF_WASP_VERIFICATION_DELAY,
-                default=seconds_to_duration(
-                    defaults.get(
-                        CONF_WASP_VERIFICATION_DELAY, DEFAULT_WASP_VERIFICATION_DELAY
-                    )
-                ),
-            ): DurationSelector(DurationSelectorConfig(enable_day=False)),
         }
     )
 
@@ -1399,9 +1372,6 @@ def _create_behavior_step_schema(
             CONF_EXCLUDE_FROM_ALL_AREAS, default=DEFAULT_EXCLUDE_FROM_ALL_AREAS
         ): BooleanSelector(),
         vol.Optional(
-            CONF_CLOSED_DOOR_HOLD, default=_closed_door_hold_default(defaults)
-        ): BooleanSelector(),
-        vol.Optional(
             CONF_DECAY_HALF_LIFE,
             default=seconds_to_duration(DEFAULT_DECAY_HALF_LIFE),
         ): DurationSelector(DurationSelectorConfig(enable_day=False)),
@@ -1501,7 +1471,10 @@ def _nest_config_for_sections(flat_config: dict[str, Any]) -> dict[str, Any]:  #
         CONF_WEIGHT_BUTTON,
     ):
         if key in flat_config:
-            appliances[key] = flat_config[key]
+            val = flat_config[key]
+            if key in DURATION_FIELDS:
+                val = seconds_to_duration(val)
+            appliances[key] = val
     if appliances:
         nested["appliances"] = appliances
 
@@ -1560,13 +1533,7 @@ def _nest_config_for_sections(flat_config: dict[str, Any]) -> dict[str, Any]:  #
 
     # Wasp in box section
     wasp: dict[str, Any] = {}
-    for key in (
-        CONF_WASP_ENABLED,
-        CONF_WASP_MOTION_TIMEOUT,
-        CONF_WASP_WEIGHT,
-        CONF_WASP_MAX_DURATION,
-        CONF_WASP_VERIFICATION_DELAY,
-    ):
+    for key in (CONF_CLOSED_DOOR_HOLD, CONF_WASP_MAX_DURATION):
         if key in flat_config:
             val = flat_config[key]
             if key in DURATION_FIELDS:
@@ -1743,7 +1710,7 @@ def _build_area_description_placeholders(
             int(threshold) if float(threshold).is_integer() else threshold
         ),
         "decay": decay,
-        "wasp": "on" if area_config.get(CONF_WASP_ENABLED, False) else "off",
+        "wasp": "on" if _closed_door_hold_default(area_config) else "off",
     }
 
 
@@ -2538,7 +2505,6 @@ class BaseOccupancyFlow(_FlowBase):
             CONF_DECAY_HALF_LIFE,
             CONF_MIN_PRIOR_OVERRIDE,
             CONF_EXCLUDE_FROM_ALL_AREAS,
-            CONF_CLOSED_DOOR_HOLD,
         }
         if user_input is not None:
             data_schema = self.add_suggested_values_to_schema(base_schema, user_input)
@@ -2611,12 +2577,30 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow, BaseOccupancyFlow):
         """Write the area, mirroring adjacency onto its neighbours."""
         entry = self._get_entry()
         editing = self._area_being_edited
+        section = self._area_edit_section
+        sensor_group = self._sensor_group_being_edited
         # Neighbours are written here; this area's own row is written by the
         # create/update call below, which is what ends the flow.
         self._persist_area_subentry(entry, config, editing, create_missing=False)
         area_id = str(config.get(CONF_AREA_ID) or "")
         title = self._area_title(area_id)
         self._reset_wizard_state()
+
+        if editing and section is not None:
+            # A single-page spoke: save now, then go back to the menu so the
+            # user can edit another page without the dialog closing. Saving
+            # here means closing the dialog later (e.g. Android Back) loses
+            # nothing.
+            _ = self.hass.config_entries.async_update_subentry(
+                entry, self._get_reconfigure_subentry(), data=config, title=title
+            )
+            if sensor_group is not None:
+                self._area_being_edited = editing
+                return cast(
+                    "SubentryFlowResult",
+                    cast("object", await self.async_step_area_sensors_menu()),
+                )
+            return await self.async_step_area_action()
 
         if editing:
             return self.async_update_and_abort(
@@ -2693,11 +2677,17 @@ class AreaSubentryFlowHandler(ConfigSubentryFlow, BaseOccupancyFlow):
         self._area_being_edited = str(area_id)
         return self.async_show_menu(
             step_id="area_action",
-            menu_options=[*AREA_EDIT_SPOKES, "edit_area"],
+            menu_options=[*AREA_EDIT_SPOKES, "edit_area", "finish_reconfigure"],
             description_placeholders=_build_area_description_placeholders(
                 area_data, str(area_id), self.hass
             ),
         )
+
+    async def async_step_finish_reconfigure(
+        self, _user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Close the hub. Each spoke has already saved its own page."""
+        return self.async_abort(reason="reconfigure_successful")
 
     async def async_step_edit_area(
         self, user_input: dict[str, Any] | None = None
@@ -3362,7 +3352,7 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
             if selected.startswith("person_"):
                 try:
                     idx = int(selected.replace("person_", ""))
-                except (ValueError, TypeError):
+                except ValueError, TypeError:
                     idx = -1
                 if 0 <= idx < len(people):
                     self._person_being_edited = idx

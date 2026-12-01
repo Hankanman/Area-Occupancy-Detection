@@ -1,0 +1,208 @@
+"""Tests for the live sensor statistics in the recorder (#500)."""
+
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
+
+from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.data.likelihood_statistics import (
+    BinaryHour,
+    NumericHour,
+    SensorHours,
+)
+from custom_components.area_occupancy.data.occupancy_statistics import hour_start, utc
+from custom_components.area_occupancy.data.sensor_statistics import (
+    LearnableSensors,
+    SensorStatistics,
+    learnable_sensors,
+    likelihoods_from_hours,
+    statistic_ids,
+)
+from homeassistant.components.recorder import Recorder
+from homeassistant.core import HomeAssistant
+
+# The recorder must be set up before ``hass``; see test_data_statistics_store.
+
+
+@pytest.fixture
+def coordinator() -> None:
+    """Not needed: these tests use the recorder only."""
+
+
+@pytest.fixture
+def ensure_config_entries_have_state() -> None:
+    """Not needed: these tests create no config entries."""
+
+
+@pytest.fixture
+def mock_frame_helper() -> None:
+    """Not needed: these tests use the recorder only."""
+
+
+NOW = utc(2026, 11, 29, 14, 37)
+DOOR = "binary_sensor.door"
+CO2 = "sensor.co2"
+SENSORS = LearnableSensors(binary={DOOR: ["on"]}, numeric=[CO2])
+Seeded = tuple[dict[datetime, SensorHours], SensorHours]
+
+
+def _history() -> Seeded:
+    """Ten days: the door open an hour each evening while occupied, CO2 rising."""
+    hours: dict[datetime, SensorHours] = {}
+    first = hour_start(NOW - timedelta(days=10))
+    hour = first
+    while hour < hour_start(NOW):
+        evening = hour.hour in (18, 19)
+        hours[hour] = SensorHours(
+            occupied=3600.0 if evening else 0.0,
+            binary={DOOR: BinaryHour(1800.0 if evening else 0.0, 60.0, 3600.0)},
+            numeric={
+                CO2: NumericHour(6, 6 * 700, 6 * 700**2 + 600, 0, 0, 0)
+                if evening
+                else NumericHour(0, 0, 0, 3, 3 * 450, 3 * 450**2 + 300)
+            },
+        )
+        hour += timedelta(hours=1)
+    current = SensorHours(0.0, {DOOR: BinaryHour(0.0, 0.0, 2220.0)}, {})
+    return hours, current
+
+
+async def _seeded(hass: HomeAssistant) -> tuple[SensorStatistics, int]:
+    calls = 0
+
+    async def seed(now: datetime) -> Seeded:
+        nonlocal calls
+        calls += 1
+        return _history()
+
+    stats = SensorStatistics(hass, "entry")
+    await stats.async_prepare("Lounge", "lounge", SENSORS, NOW, seed)
+    await async_wait_recording_done(hass)
+    return stats, calls
+
+
+async def _no_seed(now: datetime) -> Seeded:
+    raise AssertionError("seeded twice")
+
+
+async def test_seeded_likelihoods_equal_the_seed(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    stats, calls = await _seeded(hass)
+    assert calls == 1
+    hours, current = _history()
+    expected = likelihoods_from_hours(hours, current, SENSORS, NOW)
+
+    results = await stats.async_likelihoods("Lounge", "lounge", SENSORS, NOW)
+    assert results is not None
+    assert results[DOOR]["prob_given_true"] == pytest.approx(
+        expected[DOOR]["prob_given_true"]
+    )
+    assert results[DOOR]["prob_given_false"] == pytest.approx(
+        expected[DOOR]["prob_given_false"]
+    )
+    for key in ("correlation_coefficient", "mean_value_when_occupied", "sample_count"):
+        assert results[CO2][key] == pytest.approx(expected[CO2][key]), key
+    assert results[CO2]["analysis_error"] is None
+
+
+async def test_live_ticks_are_written_and_counted(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    stats, _ = await _seeded(hass)
+    t = NOW
+    end = NOW.replace(minute=0) + timedelta(hours=1, minutes=5)
+    while t <= end:
+        stats.observe(
+            "Lounge",
+            "lounge",
+            t,
+            occupied=True,
+            binary={DOOR: (True, True)},
+            numeric={CO2: 800.0 if t.minute % 2 else 810.0},
+            max_gap_seconds=600,
+        )
+        t += timedelta(seconds=60)
+    await async_wait_recording_done(hass)
+    area = stats.area("Lounge")
+    assert area is not None
+    assert area.last_written == hour_start(NOW)
+
+    hours, current = _history()
+    later = await stats.async_likelihoods("Lounge", "lounge", SENSORS, end)
+    before = likelihoods_from_hours(hours, current, SENSORS, NOW)
+    assert later is not None
+    # An hour of the door open while occupied raises p(open | occupied).
+    assert later[DOOR]["prob_given_true"] > before[DOOR]["prob_given_true"]
+    assert later[CO2]["sample_count"] > before[CO2]["sample_count"]
+
+
+async def test_a_restart_reads_the_sums_back_and_never_reseeds(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    stats, _ = await _seeded(hass)
+    await stats.async_save()
+    sums = stats.area("Lounge").sums  # type: ignore[union-attr]
+
+    restarted = SensorStatistics(hass, "entry")
+    await restarted.async_load(["Lounge"])
+    await restarted.async_prepare("Lounge", "lounge", SENSORS, NOW, _no_seed)
+    area = restarted.area("Lounge")
+    assert area is not None
+    assert area.ready
+    assert area.sums == pytest.approx(sums)
+
+
+async def test_remove_clears_the_area(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    stats, _ = await _seeded(hass)
+    stats.remove("Lounge", "lounge", [DOOR, CO2])
+    await async_wait_recording_done(hass)
+    assert stats.area("Lounge") is None
+    fresh = SensorStatistics(hass, "entry")
+    calls = 0
+
+    async def seed(now: datetime) -> Seeded:
+        nonlocal calls
+        calls += 1
+        return {}, SensorHours(0.0, {}, {})
+
+    await fresh.async_prepare("Lounge", "lounge", SENSORS, NOW, seed)
+    assert calls == 1
+
+
+async def test_nothing_without_the_recorder(hass: HomeAssistant) -> None:
+    stats = SensorStatistics(hass, "entry")
+    await stats.async_prepare("Lounge", "lounge", SENSORS, NOW, _no_seed)
+    assert await stats.async_likelihoods("Lounge", "lounge", SENSORS, NOW) is None
+
+
+def test_learnable_sensors_skip_ground_truth() -> None:
+    def entity(input_type: InputType, states: list[str] | None = None) -> object:
+        return SimpleNamespace(
+            type=SimpleNamespace(input_type=input_type, active_states=states)
+        )
+
+    sensors = learnable_sensors(
+        {
+            "binary_sensor.motion": entity(InputType.MOTION, ["on"]),
+            "binary_sensor.door": entity(InputType.DOOR, ["open"]),
+            "media_player.tv": entity(InputType.MEDIA, ["playing"]),
+            "sensor.co2": entity(InputType.CO2),
+        }
+    )
+    assert dict(sensors.binary) == {
+        "binary_sensor.door": ["open"],
+        "media_player.tv": ["playing"],
+    }
+    assert list(sensors.numeric) == ["sensor.co2"]
+
+
+def test_statistic_ids_are_valid() -> None:
+    ids = statistic_ids("living_room", ["binary_sensor.front_door"])
+    assert "area_occupancy:living_room_occupied_time_with_away" in ids
+    assert "area_occupancy:living_room_binary_sensor_front_door_active_occupied" in ids
+    assert all(":" in i and "__" not in i for i in ids)

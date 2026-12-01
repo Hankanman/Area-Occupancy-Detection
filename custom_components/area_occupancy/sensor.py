@@ -168,13 +168,18 @@ class PriorsSensor(AreaOccupancySensorBase):
                     "day_of_week": area.prior.day_of_week if area else None,
                     "time_slot": area.prior.time_slot if area else None,
                 }
-        except (TypeError, AttributeError, KeyError):
+        except TypeError, AttributeError, KeyError:
             return {}
         return attrs
 
 
 class ProbabilitySensor(AreaOccupancySensorBase):
     """Probability sensor for current area occupancy."""
+
+    # Each decay factor moves on every 10-second refresh, so recording it
+    # gave the recorder a new attribute row for nearly every state (~70,000
+    # a week for one room). Still on the entity; not kept in history.
+    _unrecorded_attributes: frozenset[str] = frozenset({"decaying_entities"})
 
     def __init__(
         self,
@@ -203,7 +208,7 @@ class ProbabilitySensor(AreaOccupancySensorBase):
         area = self._get_area()
         if area is None:
             return None
-        return format_float(area.probability() * 100, precision)
+        return format_float(area.tick_probability() * 100, precision)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -226,7 +231,7 @@ class ProbabilitySensor(AreaOccupancySensorBase):
                 {"entity_id": e.entity_id, "decay_factor": e.decay.decay_factor}
                 for e in area.entities.decaying_entities
             ]
-        except (AttributeError, KeyError, TypeError):
+        except AttributeError, KeyError, TypeError:
             return {}
         return {
             **snapshot,
@@ -285,9 +290,9 @@ class EvidenceSensor(AreaOccupancySensorBase):
                 ]
             )
             health_monitor = area.health_monitor
-            excluded_ids = {
-                eid for eid in (area.wasp_entity_id, area.sleep_entity_id) if eid
-            }
+            excluded_ids: set[str] = (
+                {area.sleep_entity_id} if area.sleep_entity_id else set()
+            )
 
             def _health_status(entity_id: str, input_type: InputType) -> str:
                 if entity_id in excluded_ids or input_type == InputType.SLEEP:
@@ -320,7 +325,7 @@ class EvidenceSensor(AreaOccupancySensorBase):
                     )
                 ],
             }
-        except (TypeError, AttributeError, KeyError):
+        except TypeError, AttributeError, KeyError:
             return {}
 
 
@@ -393,7 +398,7 @@ class DecaySensor(AreaOccupancySensorBase):
                     for entity in area.entities.decaying_entities
                 ]
             }
-        except (TypeError, AttributeError, KeyError):
+        except TypeError, AttributeError, KeyError:
             return {}
 
 
@@ -475,7 +480,12 @@ class EnvironmentalConfidenceSensor(AreaOccupancySensorBase):
 class DetectedActivitySensor(AreaOccupancySensorBase):
     """Enum sensor reporting the detected activity in an area."""
 
-    _unrecorded_attributes = frozenset({"all_scores"})
+    # "confidence" steps on every refresh while an activity holds, giving
+    # the recorder a new attribute row each time. Still on the entity; its
+    # history is the Activity Confidence sensor's state (a diagnostic,
+    # disabled by default, enable it to keep that history).
+    # "all_scores" is no longer an attribute and so has no effect.
+    _unrecorded_attributes: frozenset[str] = frozenset({"all_scores", "confidence"})
 
     def __init__(
         self,
@@ -512,7 +522,7 @@ class DetectedActivitySensor(AreaOccupancySensorBase):
                 "confidence": round(result.confidence * 100, 1),
                 "matching_indicators": result.matching_indicators,
             }
-        except (TypeError, AttributeError, KeyError):
+        except TypeError, AttributeError, KeyError:
             return {}
 
 
@@ -611,7 +621,7 @@ class SensorHealthSensor(AreaOccupancySensorBase):
                     monitor.last_check.isoformat() if monitor.last_check else None
                 ),
             }
-        except (TypeError, AttributeError, KeyError):
+        except TypeError, AttributeError, KeyError:
             return {}
 
 
@@ -705,7 +715,7 @@ class AccuracySensor(AreaOccupancySensorBase):
                     if b.count
                 ],
             }
-        except (TypeError, AttributeError, KeyError):
+        except TypeError, AttributeError, KeyError:
             return {}
 
 

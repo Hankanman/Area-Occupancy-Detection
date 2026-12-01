@@ -8,7 +8,7 @@ This represents a single device area in the multi-area architecture.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.util import dt as dt_util
@@ -25,7 +25,8 @@ from ..data.activity import ActivityId, DetectedActivity, detect_activity
 from ..data.adjacency import apply_logit_boost
 from ..data.analysis import start_prior_analysis
 from ..data.door_hold import DoorHold
-from ..data.health import HealthMonitor
+from ..data.entity_type import InputType
+from ..data.health import HealthMonitor, delete_pipeline_repairs
 from ..utils import (
     activity_boost_fade,
     apply_activity_boost,
@@ -142,12 +143,13 @@ class Area:
 
         # Entity IDs for platform entities (set by platform modules)
         self.occupancy_entity_id: str | None = None
-        self.wasp_entity_id: str | None = None
         self.sleep_entity_id: str | None = None
 
         # Activity detection cache
         self._activity_cache: DetectedActivity | None = None
-        self._activity_cache_key: tuple[frozenset[str], float] | None = None
+        self._activity_cache_key: (
+            tuple[frozenset[str], float, frozenset[tuple[str, str | None, bool]]] | None
+        ) = None
 
     @property
     def factory(self) -> EntityFactory:
@@ -194,28 +196,38 @@ class Area:
             )
         return self._health_monitor
 
+    @property
+    def statistics_key(self) -> str:
+        """The key of the area's long-term statistics: its id, which survives a rename."""
+        return self.config.area_id or self.area_name
+
     async def run_prior_analysis(self) -> None:
         """Run prior analysis for this area."""
         await start_prior_analysis(self.coordinator, self.area_name, self.prior)
 
-    async def async_cleanup(self) -> None:
+    async def async_cleanup(self, *, removed: bool = True) -> None:
         """Clean up the area's resources.
 
         This should be called when the area is being removed or the
-        integration is shutting down.
+        integration is shutting down. Pass ``removed=False`` on an unload or
+        shutdown so the area's pipeline repairs, and their age, survive the
+        reload (#683).
         """
         # Clear prior cache first to release cached data
         if self._prior is not None:
             self._prior.clear_cache()
         # Clean up health monitor repair issues to prevent orphans
         if self._health_monitor is not None:
-            self._health_monitor.cleanup()
+            self._health_monitor.cleanup(delete_repairs=removed)
         else:
             # Options updates can replace an Area before its lazy monitor is
             # accessed. Withdraw any findings its previous instance reported.
-            self.coordinator.sensor_health_repairs.remove_area(
-                self.config.area_id or self.area_name
-            )
+            area_key = self.config.area_id or self.area_name
+            self.coordinator.sensor_health_repairs.remove_area(area_key)
+            if removed:
+                # Repairs kept from an earlier unload (#683) have no monitor
+                # in memory to delete them.
+                delete_pipeline_repairs(self.coordinator.hass, area_key)
         await self.entities.cleanup()
         self.purpose.cleanup()
 
@@ -430,19 +442,60 @@ class Area:
         """
         return self.probability() >= self.config.threshold
 
+    def _tick_entry(self) -> dict[str, Any] | None:
+        """This area's figures from the coordinator's latest refresh, if any."""
+        # None until the first refresh, whatever the coordinator's type says.
+        data: dict[str, Any] | None = self.coordinator.data
+        if not data:
+            return None
+        entry = data.get(self.area_name)
+        return cast("dict[str, Any]", entry) if isinstance(entry, dict) else None
+
+    def tick_probability(self) -> float:
+        """The probability the coordinator's latest refresh worked out.
+
+        For what shows a refresh's result (the entities, the All Areas and
+        floor figures, the Occupancy page): read from the refresh instead
+        of recalculated by every reader, which cost several full
+        recalculations per area per refresh. Before the first refresh it
+        is ``probability()``. The integration's own logic keeps calling
+        ``probability()``, as it needs the value at that moment.
+        """
+        entry = self._tick_entry()
+        if entry is None:
+            return self.probability()
+        return float(entry["probability"])
+
+    def tick_occupied(self) -> bool:
+        """Whether the coordinator's latest refresh found the area occupied.
+
+        The counterpart of :meth:`tick_probability` for :meth:`occupied`.
+        """
+        entry = self._tick_entry()
+        if entry is None:
+            return self.occupied()
+        return bool(entry["occupied"])
+
     def detected_activity(self) -> DetectedActivity:
         """Detect the current activity in this area.
 
         Results are cached and recomputed only when the set of active
-        entity IDs or the base probability changes.
+        entity IDs, the base probability or what an active media player
+        says it is playing (which decides TV or music) changes.
 
         Returns:
             DetectedActivity with activity_id, confidence, and matching indicators.
         """
-        active_ids = frozenset(e.entity_id for e in self.entities.active_entities)
+        active = self.entities.active_entities
+        active_ids = frozenset(e.entity_id for e in active)
+        media = frozenset(
+            (e.entity_id, e.media_content_kind, e.media_is_tv_source)
+            for e in active
+            if e.type.input_type == InputType.MEDIA
+        )
         base = self._base_probability()
         prob = round(base, 4)
-        cache_key = (active_ids, prob)
+        cache_key = (active_ids, prob, media)
 
         if self._activity_cache_key == cache_key and self._activity_cache is not None:
             return self._activity_cache

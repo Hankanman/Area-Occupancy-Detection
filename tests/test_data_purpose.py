@@ -40,16 +40,6 @@ class TestPurpose:
         assert purpose.description == definition.description
         assert purpose.half_life == definition.half_life
 
-    @pytest.mark.parametrize("purpose_enum", ALL_PURPOSES)
-    def test_get_purpose(self, purpose_enum):
-        """Test getting specific purpose."""
-        purpose = Purpose.get_purpose(purpose_enum)
-        definition = PURPOSE_DEFINITIONS[purpose_enum]
-        assert purpose.purpose == purpose_enum
-        assert purpose.name == definition.name
-        assert purpose.description == definition.description
-        assert purpose.half_life == definition.half_life
-
 
 class TestPurposeDefinitions:
     """Test purpose definitions."""

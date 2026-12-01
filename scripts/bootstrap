@@ -52,9 +52,6 @@ fi
 echo "==> Installing root project dependencies..."
 uv sync --extra dev --extra test --extra viz
 
-echo "==> Installing simulator dependencies..."
-(cd simulator && unset VIRTUAL_ENV && uv sync --python ../.venv/bin/python)
-
 echo "==> Installing docs dependencies..."
 (cd docs && unset VIRTUAL_ENV && uv sync --python ../.venv/bin/python)
 

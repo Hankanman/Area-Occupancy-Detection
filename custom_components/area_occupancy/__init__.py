@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import contextmanager
 import logging
 from pathlib import Path
@@ -26,6 +27,8 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
+# Imported first: refuses to load on a Home Assistant older than the minimum.
+from ._ha_version import ensure_supported as ensure_supported
 from .config_helpers import iter_area_subentries
 from .const import (
     ACCURACY_STORE_KEY_PREFIX,
@@ -52,16 +55,28 @@ from .const import (
     ONLINE_PRIOR_STORE_KEY_PREFIX,
     ONLINE_PRIOR_STORE_VERSION,
     PLATFORMS,
+    SHOWER_SHADOW_STORE_KEY_PREFIX,
+    SHOWER_SHADOW_STORE_VERSION,
     SOJOURN_STORE_KEY_PREFIX,
     SOJOURN_STORE_VERSION,
     TIME_PRIORS_CARD_FILENAME,
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
     TRANSITION_SHADOW_STORE_VERSION,
     WASP_IN_BOX_DEPRECATION_ISSUE,
-    WASP_IN_BOX_DOCS_URL,
 )
 from .coordinator import AreaOccupancyCoordinator
-from .data.health import SensorHealthRepairs
+from .data.health import SensorHealthRepairs, delete_pipeline_repairs
+from .data.prior_statistics import (
+    STORE_KEY_PREFIX as PRIOR_STATISTICS_STORE_KEY_PREFIX,
+    STORE_VERSION as PRIOR_STATISTICS_STORE_VERSION,
+    recorder_ready,
+)
+from .data.sensor_statistics import (
+    STORE_KEY_PREFIX as SENSOR_STATISTICS_STORE_KEY_PREFIX,
+    STORE_VERSION as SENSOR_STATISTICS_STORE_VERSION,
+    statistic_ids as sensor_statistic_ids,
+)
+from .data.statistics_store import clear as clear_area_statistics, clear_series
 from .db.operations import delete_area_data as _delete_area_data
 from .db.schema import (
     AreaRelationships,
@@ -79,6 +94,7 @@ from .db.schema import (
     Priors,
 )
 from .migrations import async_migrate_entry
+from .panel import async_register_panel, async_unregister_panel
 from .service import async_setup_services, async_unload_services
 
 if TYPE_CHECKING:
@@ -220,6 +236,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.data["_services_setup"] = {}
         hass.data["_services_setup"][DOMAIN] = True
 
+    # The Occupancy page in the sidebar (#712); a companion, so a failure
+    # here is logged and never fails the setup.
+    try:
+        await async_register_panel(hass)
+    except Exception:
+        _LOGGER.exception("Could not add the Occupancy page to the sidebar")
+
     # Add update listener
     entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
 
@@ -238,7 +261,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
         hass.config_entries.async_schedule_reload(entry.entry_id)
 
-    _async_sync_wasp_deprecation_issue(hass, coordinator)
+    # 2026.11.1 announced Wasp in Box's removal; it became an upgrade
+    # instead (#705), so clear any repair left from then.
+    ir.async_delete_issue(hass, DOMAIN, WASP_IN_BOX_DEPRECATION_ISSUE)
 
     # Log setup completion
     area_count = len(coordinator.get_area_names())
@@ -426,6 +451,90 @@ def _delete_db_file(db_path: Path) -> bool:
     return deleted_any
 
 
+def _delete_entry_pipeline_repairs(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the entry's pipeline repairs, which an unload keeps (#683)."""
+    for _, data in iter_area_subentries(entry):
+        if data.get(CONF_AREA_ID):
+            delete_pipeline_repairs(hass, str(data[CONF_AREA_ID]))
+
+
+def _entity_ids(area_data: Mapping[str, Any]) -> list[str]:
+    """Every entity id an area's stored config names, at any depth."""
+    found: list[str] = []
+
+    def walk(value: object) -> None:
+        if isinstance(value, str):
+            if "." in value and " " not in value:
+                found.append(value)
+        elif isinstance(value, Mapping):
+            for item in cast(Mapping[object, object], value).values():
+                walk(item)
+        elif isinstance(value, list | tuple):
+            for item in cast(list[object], value):
+                walk(item)
+
+    walk(area_data)
+    return sorted(set(found))
+
+
+async def _async_remove_prior_statistics(
+    hass: HomeAssistant, entry: ConfigEntry, area_configs: list[dict[str, Any]]
+) -> None:
+    """Remove the statistics (#500) of a removed entry.
+
+    The hour-in-progress Stores, and each area's prior and sensor
+    long-term statistics in the recorder. Never raises, like the rest of
+    the entry removal.
+    """
+    try:
+        await Store(
+            hass,
+            PRIOR_STATISTICS_STORE_VERSION,
+            f"{PRIOR_STATISTICS_STORE_KEY_PREFIX}.{entry.entry_id}",
+        ).async_remove()
+        await Store(
+            hass,
+            SENSOR_STATISTICS_STORE_VERSION,
+            f"{SENSOR_STATISTICS_STORE_KEY_PREFIX}.{entry.entry_id}",
+        ).async_remove()
+        if recorder_ready(hass):
+            for area_data in area_configs:
+                if area_id := area_data.get(CONF_AREA_ID):
+                    clear_area_statistics(hass, area_id)
+                    clear_series(
+                        hass, sensor_statistic_ids(area_id, _entity_ids(area_data))
+                    )
+    except Exception:
+        _LOGGER.exception(
+            "Failed to remove prior statistics during entry removal %s",
+            entry.entry_id,
+        )
+
+
+#: The per-entry HA Stores removed with an entry: (label, version, key prefix).
+_ENTRY_STORES: tuple[tuple[str, int, str], ...] = (
+    ("online-prior", ONLINE_PRIOR_STORE_VERSION, ONLINE_PRIOR_STORE_KEY_PREFIX),
+    ("accuracy-history", ACCURACY_STORE_VERSION, ACCURACY_STORE_KEY_PREFIX),
+    (
+        "live transition",
+        TRANSITION_SHADOW_STORE_VERSION,
+        TRANSITION_SHADOW_STORE_KEY_PREFIX,
+    ),
+    (
+        "shadow likelihood",
+        LIKELIHOOD_SHADOW_STORE_VERSION,
+        LIKELIHOOD_SHADOW_STORE_KEY_PREFIX,
+    ),
+    ("ground-truth", GROUND_TRUTH_STORE_VERSION, GROUND_TRUTH_STORE_KEY_PREFIX),
+    ("continuity", CONTINUITY_STORE_VERSION, CONTINUITY_STORE_KEY_PREFIX),
+    ("sojourn", SOJOURN_STORE_VERSION, SOJOURN_STORE_KEY_PREFIX),
+    ("shower shadow", SHOWER_SHADOW_STORE_VERSION, SHOWER_SHADOW_STORE_KEY_PREFIX),
+    ("closed-door hold", DOOR_HOLD_STORE_VERSION, DOOR_HOLD_STORE_KEY_PREFIX),
+    ("away-mode shadow", AWAY_SHADOW_STORE_VERSION, AWAY_SHADOW_STORE_KEY_PREFIX),
+    ("learned-fusion", FUSION_STORE_VERSION, FUSION_STORE_KEY_PREFIX),
+)
+
+
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Handle removal of a config entry and clean up learned history.
 
@@ -437,6 +546,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     Home Assistant from completing the entry removal.
     """
     ir.async_delete_issue(hass, DOMAIN, WASP_IN_BOX_DEPRECATION_ISSUE)
+    _delete_entry_pipeline_repairs(hass, entry)
     _LOGGER.info(
         "Removing Area Occupancy config entry %s (cleaning up learned history)",
         entry.entry_id,
@@ -506,135 +616,20 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
                     entry.entry_id,
                 )
 
-        # Drop the shadow-mode online-prior Store (#500) — it's keyed by
-        # entry_id and DB purging above doesn't touch HA's storage helper
-        # files, so a stale one would otherwise survive removal forever.
-        try:
-            await Store(
-                hass,
-                ONLINE_PRIOR_STORE_VERSION,
-                f"{ONLINE_PRIOR_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove online-prior storage during entry removal %s",
-                entry.entry_id,
-            )
+        # Drop the learned state kept in HA Stores: it's keyed by entry_id
+        # and the DB purge above doesn't touch HA's storage helper files,
+        # so a stale one would otherwise survive removal forever.
+        for label, version, prefix in _ENTRY_STORES:
+            try:
+                await Store(hass, version, f"{prefix}.{entry.entry_id}").async_remove()
+            except Exception:
+                _LOGGER.exception(
+                    "Failed to remove %s storage during entry removal %s",
+                    label,
+                    entry.entry_id,
+                )
 
-        # Same for the accuracy-history Store (#499).
-        try:
-            await Store(
-                hass,
-                ACCURACY_STORE_VERSION,
-                f"{ACCURACY_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove accuracy-history storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        # Same for the live transitions Store (#603).
-        try:
-            await Store(
-                hass,
-                TRANSITION_SHADOW_STORE_VERSION,
-                f"{TRANSITION_SHADOW_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove live transition storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        # Same for the shadow likelihoods Store (#603).
-        try:
-            await Store(
-                hass,
-                LIKELIHOOD_SHADOW_STORE_VERSION,
-                f"{LIKELIHOOD_SHADOW_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove shadow likelihood storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        # Same for the live ground-truth Store (#603).
-        try:
-            await Store(
-                hass,
-                GROUND_TRUTH_STORE_VERSION,
-                f"{GROUND_TRUTH_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove ground-truth storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        try:
-            await Store(
-                hass,
-                CONTINUITY_STORE_VERSION,
-                f"{CONTINUITY_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove continuity storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        # Same for the sojourn-time survival shadow.
-        try:
-            await Store(
-                hass,
-                SOJOURN_STORE_VERSION,
-                f"{SOJOURN_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove sojourn storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        try:
-            await Store(
-                hass,
-                DOOR_HOLD_STORE_VERSION,
-                f"{DOOR_HOLD_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove closed-door hold storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        # Same for the away-mode shadow Store (#584).
-        try:
-            await Store(
-                hass,
-                AWAY_SHADOW_STORE_VERSION,
-                f"{AWAY_SHADOW_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove away-mode shadow storage during entry removal %s",
-                entry.entry_id,
-            )
-
-        # Same for the learned-fusion Store (#501).
-        try:
-            await Store(
-                hass,
-                FUSION_STORE_VERSION,
-                f"{FUSION_STORE_KEY_PREFIX}.{entry.entry_id}",
-            ).async_remove()
-        except Exception:
-            _LOGGER.exception(
-                "Failed to remove learned-fusion storage during entry removal %s",
-                entry.entry_id,
-            )
+        await _async_remove_prior_statistics(hass, entry, area_configs)
 
         # When no other entries remain, drop the whole database so a re-install
         # starts clean.
@@ -686,6 +681,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
             # Remove services and clean up the setup flag
             async_unload_services(hass)
+            async_unregister_panel(hass)
             if (
                 "_services_setup" in hass.data
                 and DOMAIN in hass.data["_services_setup"]
@@ -701,37 +697,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.runtime_data = None
 
     return unload_ok
-
-
-def _async_sync_wasp_deprecation_issue(hass: HomeAssistant, coordinator: Any) -> None:
-    """Raise, update or clear the Wasp in Box deprecation repair issue.
-
-    One issue lists every area that still has Wasp in Box enabled, so users
-    can repoint automations that use its sensor before the built-in
-    replacement takes over. It clears itself once no area uses it.
-
-    Args:
-        hass: Home Assistant instance.
-        coordinator: The running coordinator.
-    """
-    areas = sorted(
-        name
-        for name, area in coordinator.areas.items()
-        if area.config.wasp_in_box.enabled
-    )
-    if not areas:
-        ir.async_delete_issue(hass, DOMAIN, WASP_IN_BOX_DEPRECATION_ISSUE)
-        return
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        WASP_IN_BOX_DEPRECATION_ISSUE,
-        is_fixable=False,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key=WASP_IN_BOX_DEPRECATION_ISSUE,
-        translation_placeholders={"areas": ", ".join(areas)},
-        learn_more_url=WASP_IN_BOX_DOCS_URL,
-    )
 
 
 def _configured_and_loaded_area_ids(
@@ -789,6 +754,9 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
         if removed_area_ids:
             dev_reg = dr.async_get(hass)
             for area_id in removed_area_ids:
+                # The reload unloads with removed=False, which keeps repairs,
+                # and nothing loads this area again to clear them.
+                delete_pipeline_repairs(hass, area_id)
                 device = dev_reg.async_get_device_by_identifier(
                     (DOMAIN, area_id), entry.entry_id
                 )
@@ -806,6 +774,19 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 area.entities.refresh_from_config()
             except Exception:
                 _LOGGER.exception("Failed to update config for area %s", area_name)
+        # Wasp in Box turned on or off: its sensor is added or removed by
+        # the platform, so reload (#705). Duration-only edits stay here.
+        wanted = {
+            name
+            for name, area in coordinator.areas.items()
+            if area.config.closed_door_hold
+        }
+        if wanted != coordinator.wasp_sensor_areas:
+            _LOGGER.info(
+                "Wasp in Box turned on or off, reloading to update its sensors"
+            )
+            _ = await hass.config_entries.async_reload(entry.entry_id)
+            return
         # A newly added sensor starts with no recorded evidence: reconcile it
         # with its live state so its first change is a real transition (an
         # active sensor that goes quiet then decays instead of dropping).
@@ -822,4 +803,3 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
             )
         )
         await coordinator.async_request_refresh()
-        _async_sync_wasp_deprecation_issue(hass, coordinator)

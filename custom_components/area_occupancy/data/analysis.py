@@ -42,6 +42,7 @@ from ..time_utils import ensure_utc_datetime, to_local, to_utc
 from ..utils import format_area_names
 from .entity import entity_signature, ground_truth_signature
 from .entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES
+from .occupancy_statistics import half_hour_offsets
 from .online_prior import OnlinePriorEstimator, is_stale
 from .prior import DEFAULT_SLOT_MINUTES, Prior
 from .types import ZonePriors
@@ -135,6 +136,7 @@ async def run_full_analysis(
 
     async def _recalculate_priors() -> None:
         await coordinator.async_refresh_away_spans()
+        await coordinator.async_prepare_prior_statistics()
         for area in coordinator.areas.values():
             await area.run_prior_analysis()
         await _recalculate_zone_priors(coordinator)
@@ -142,6 +144,7 @@ async def run_full_analysis(
     async def _run_correlations() -> None:
         await run_correlation_analysis(coordinator)
         await coordinator.async_refresh_correlations()
+        await coordinator.async_apply_sensor_statistics()
 
     async def _pipeline_health_check() -> None:
         await _run_pipeline_health_check(coordinator)
@@ -271,8 +274,6 @@ async def _run_sensor_health_check(coordinator: AreaOccupancyCoordinator) -> Non
         )
     for area in coordinator.areas.values():
         excluded = set()
-        if area.wasp_entity_id:
-            excluded.add(area.wasp_entity_id)
         if area.sleep_entity_id:
             excluded.add(area.sleep_entity_id)
         issues = area.health_monitor.check_health(
@@ -317,6 +318,7 @@ async def _run_transition_learning(coordinator: AreaOccupancyCoordinator) -> Non
         coordinator.db,
         coordinator.config_entry.entry_id,
     )
+    await coordinator.async_seed_transitions()
 
 
 def _db_occupied_seconds(
@@ -509,7 +511,9 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
         online = estimator.prior(now)
         if online is None:
             continue
-        stored = area.prior.global_prior
+        stored = area.prior.database_global_prior
+        if stored is None:
+            stored = area.prior.global_prior
         if stored is None:
             _LOGGER.debug(
                 "Online prior (shadow) for area %s: online=%.4f db=<not yet "
@@ -529,8 +533,8 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
         # (their cache value is a fill, not an observation).
         bucket_diff: float | None = None
         buckets_compared = 0
-        db_slots = area.prior._cached_time_priors  # noqa: SLF001
-        db_points = getattr(area.prior, "_cached_time_prior_points", None)
+        db_slots = area.prior.database_time_priors
+        db_points = area.prior.database_time_prior_points
         if db_slots:
             diffs: list[float] = []
             for (day_of_week, time_slot), db_value in db_slots.items():
@@ -571,13 +575,16 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
         if shadow is None:
             continue
         shadow.forget_others(set(area.entities.entities))
-        result = shadow.compare(db_likelihoods(area))
+        result = shadow.compare(
+            coordinator.database_likelihoods.get(area_name) or db_likelihoods(area)
+        )
         shadow.record_divergence(today, result["max_diff"])
     transitions = coordinator.transition_shadow
     transitions.record_divergence(
         today, transitions.compare(coordinator.db_transition_counts())["max_diff"]
     )
     await coordinator.async_save_transition_shadow()
+    await coordinator.async_save_likelihood_shadow()
     await coordinator.async_save_online_priors()
     await coordinator.async_save_accuracy_history()
     await coordinator.async_save_away_shadow()
@@ -585,6 +592,7 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
     await coordinator.async_save_door_holds()
     await coordinator.async_save_continuity()
     await coordinator.async_save_sojourn()
+    await coordinator.async_save_shower_shadow()
     await coordinator.async_save_fusion_state()
 
 
@@ -680,6 +688,7 @@ async def start_prior_analysis(
     analysis_period_days: int = DEFAULT_LOOKBACK_DAYS,
 ) -> None:
     """Start prior analysis for an area (wrapper for PriorAnalyzer)."""
+    calculated_before = prior.last_calculation_at
     try:
         analyzer = PriorAnalyzer(coordinator, area_name)
         await coordinator.hass.async_add_executor_job(
@@ -690,7 +699,72 @@ async def start_prior_analysis(
 
     # Publish the time priors this run saved. Refreshes keep using the
     # previous snapshot until this completes; time_prior never reads SQLite.
-    await coordinator.hass.async_add_executor_job(prior.load_time_priors)
+    # When the database deferred, the live global prior may be the
+    # statistics', so unlearned slots are filled from the database's own.
+    global_calculated = prior.last_calculation_at != calculated_before
+    loaded = await coordinator.hass.async_add_executor_job(
+        prior.load_time_priors,
+        None if global_calculated else prior.database_global_prior,
+    )
+    prior.remember_database_priors(
+        global_calculated=global_calculated, slots_loaded=loaded is not None
+    )
+
+    # The same priors from the hourly statistics (#500), which take over
+    # once they're seeded and past the warm-up. The database's values stay
+    # in use otherwise, and in diagnostics for comparison.
+    if not await _apply_statistics_prior(
+        coordinator, area_name, prior, analysis_period_days
+    ):
+        prior.restore_database_priors()
+
+
+async def _apply_statistics_prior(
+    coordinator: AreaOccupancyCoordinator,
+    area_name: str,
+    prior: Prior,
+    analysis_period_days: int,
+) -> bool:
+    """Put the statistics' priors in use, if they're ready (#500).
+
+    Returns:
+        Whether the statistics' priors are now in use.
+    """
+    area = coordinator.areas.get(area_name)
+    if area is None:
+        return False
+    now = dt_util.utcnow()
+    try:
+        result = await coordinator.prior_statistics.async_priors(
+            area_name, area.statistics_key, now, analysis_period_days
+        )
+    except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
+        _LOGGER.warning(
+            "Could not read the prior statistics for area %s; using the "
+            "database's prior: %s",
+            area_name,
+            err,
+        )
+        return False
+    if result is None or result.global_prior is None:
+        return False
+    # Half-hours can't be split between two local hours, so where the clock
+    # is offset by a quarter-hour (Nepal, the Chatham Islands) the weekly
+    # slots stay the database's; the global prior doesn't depend on them.
+    prior.apply_statistics(
+        result.global_prior,
+        result.time_priors if half_hour_offsets(now) else None,
+        result.data_points,
+    )
+    _LOGGER.debug(
+        "Prior for area %s from statistics: %.4f (database: %s)",
+        area_name,
+        result.global_prior,
+        f"{prior.database_global_prior:.4f}"
+        if prior.database_global_prior is not None
+        else "none",
+    )
+    return True
 
 
 def db_likelihoods(area: Area) -> dict[str, dict[str, float]]:

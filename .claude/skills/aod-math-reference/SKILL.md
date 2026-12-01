@@ -973,7 +973,7 @@ derived state) for self-reinforcement**:
       one tick of your new formula using "tick 0" values for both, then run "tick 1" using the
       lagged "tick 0" outputs. Confirm the values move toward a fixed point, not away from one. If
       you're not sure how to compute a fixed point analytically, at least confirm empirically
-      (in a quick Python script or the `simulator/` Flask app) that 10+ synthetic ticks converge
+      (in a quick Python script) that 10+ synthetic ticks converge
       rather than diverge or oscillate with growing amplitude.
 - [ ] **Check the recency-decay term for transition counts** if the coupling learns from history:
       `ADJACENCY_RECENCY_HALF_LIFE_DAYS = 30` (`const.py:198`) exponentially decays old transition
