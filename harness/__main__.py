@@ -17,7 +17,16 @@ import time
 
 from custom_components.area_occupancy.const import CONF_VERSION
 
-from . import backfill, screenshots, simulate, snapshots, storage, upgrade, verify
+from . import (
+    backfill,
+    score,
+    screenshots,
+    simulate,
+    snapshots,
+    storage,
+    upgrade,
+    verify,
+)
 from .instance import (
     DEFAULT_PASSWORD,
     DEFAULT_USERNAME,
@@ -145,6 +154,15 @@ def _add_build_arguments(parser: argparse.ArgumentParser) -> None:
         "--seed", type=int, default=1234, help="random seed for history (default: 1234)"
     )
     parser.add_argument(
+        "--until",
+        type=backfill.aware_time,
+        default=None,
+        help=(
+            "end the history here (ISO time with offset) instead of now; builds "
+            "with the same --until and --seed live identical histories, for A/B"
+        ),
+    )
+    parser.add_argument(
         "--time-zone",
         default="Europe/London",
         help=(
@@ -195,6 +213,7 @@ def _build(args: argparse.Namespace) -> Instance:
         with_priors=not args.no_priors,
         force=args.force,
         backfill=not getattr(args, "seed_db", True),
+        until=args.until,
     )
     rows = instance.meta["rows"]
     print(f"{_colour('created', GREEN)} {path}")
@@ -422,6 +441,35 @@ def cmd_restore(args: argparse.Namespace) -> int:
         print(f"\nstart it with: scripts/harness start --dir {path}")
         return 0
     return _start(instance, follow=not args.detach, simulating=not args.no_simulate)
+
+
+def cmd_score(args: argparse.Namespace) -> int:
+    """Grade an instance's occupancy against the truth it was driven with.
+
+    Args:
+        args: Parsed arguments.
+
+    Returns:
+        Process exit code.
+    """
+    instance = Instance.load(_instance_path(args))
+    since = datetime.now(UTC) - timedelta(hours=args.hours) if args.hours else None
+    try:
+        scores = score.score_instance(
+            instance.path,
+            [(area.slug, area.name) for area in instance.profile.areas],
+            since=since,
+        )
+    except FileNotFoundError as err:
+        print(
+            f"nothing to score in {instance.path}: no {err.filename}. Scoring "
+            "needs an instance that lived through backfill or the real-time "
+            "simulation (not --seed-db).",
+            file=sys.stderr,
+        )
+        return 1
+    print(score.scores_json(scores) if args.json else score.format_scores(scores))
+    return 0
 
 
 def cmd_simulate(args: argparse.Namespace) -> int:
@@ -746,6 +794,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sim.add_argument("--seed", default=None, help="random seed (default: fresh)")
     sim.set_defaults(func=cmd_simulate)
+
+    grade = subparsers.add_parser(
+        "score",
+        help="grade each area's occupancy against the truth the harness drove",
+    )
+    _add_target_arguments(grade)
+    grade.add_argument(
+        "--hours",
+        type=_positive_float,
+        default=None,
+        help="score only the last N hours (default: everything covered)",
+    )
+    grade.add_argument("--json", action="store_true", help="print JSON")
+    grade.set_defaults(func=cmd_score)
 
     snap = subparsers.add_parser(
         "snapshot",

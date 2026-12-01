@@ -22,8 +22,14 @@ from custom_components.area_occupancy.const import (
     CONF_ADJACENT_AREAS,
     CONF_AREA_ID,
     CONF_AREAS,
+    CONF_AWAY_MODE_ENTITY,
     CONF_DECAY_ENABLED,
     CONF_DECAY_HALF_LIFE,
+    CONF_PEOPLE,
+    CONF_PERSON_CONFIDENCE_THRESHOLD,
+    CONF_PERSON_ENTITY,
+    CONF_PERSON_SLEEP_AREA,
+    CONF_PERSON_SLEEP_SENSORS,
     CONF_PURPOSE,
     CONF_THRESHOLD,
     CONF_VERSION,
@@ -31,15 +37,21 @@ from custom_components.area_occupancy.const import (
     CONF_WASP_ENABLED,
     DEFAULT_DECAY_ENABLED,
     DEFAULT_DECAY_HALF_LIFE,
+    DEFAULT_SLEEP_CONFIDENCE_THRESHOLD,
     DOMAIN,
     SUBENTRY_TYPE_AREA,
 )
 from homeassistant import config_entries as ha_config_entries
 from homeassistant.components.http import config as ha_http_config
-from homeassistant.helpers import area_registry as ha_area_registry
+from homeassistant.helpers import (
+    area_registry as ha_area_registry,
+    floor_registry as ha_floor_registry,
+)
 from homeassistant.util import dt as dt_util, ulid as ulid_util
 
-from .profiles import CHANNELS, AreaSpec, Profile, area_entities
+from . import mock_config
+from .household import VACATION_SENSOR
+from .profiles import CHANNELS, FLOORS, AreaSpec, Profile, area_entities
 
 #: Entry version whose areas still live in the legacy ``CONF_AREAS`` list.
 LEGACY_ENTRY_VERSION = 18
@@ -113,12 +125,49 @@ def area_config(area: AreaSpec, profile: Profile) -> dict[str, Any]:
         config[CONF_ADJACENT_AREAS] = adjacent
 
     for channel, entities in area_entities(area).items():
-        config[CHANNELS[channel].conf_key] = entities
+        # Several channels can share a section (PIR and mmWave are both
+        # motion sensors).
+        config.setdefault(CHANNELS[channel].conf_key, []).extend(entities)
 
     if area.wasp_enabled:
         config[CONF_WASP_ENABLED] = True
 
     return config
+
+
+def entry_options(profile: Profile) -> dict[str, Any]:
+    """The entry's integration-wide options a profile decides.
+
+    A household's people are configured for sleep detection, each with
+    their person entity, their sleep sensor and the area they sleep in --
+    for everyone whose bedroom the profile has an area for. A profile
+    with ``away_mode`` hands away mode the vacation switch.
+
+    Args:
+        profile: The profile being seeded.
+
+    Returns:
+        The options mapping, empty for a profile without a household.
+    """
+    options: dict[str, Any] = {}
+    if profile.household is None:
+        return options
+    areas = {area.slug for area in profile.areas}
+    people = [
+        {
+            CONF_PERSON_ENTITY: mock_config.person_entity(person),
+            CONF_PERSON_SLEEP_SENSORS: [mock_config.sleep_entity(person)],
+            CONF_PERSON_SLEEP_AREA: person.bedroom,
+            CONF_PERSON_CONFIDENCE_THRESHOLD: DEFAULT_SLEEP_CONFIDENCE_THRESHOLD,
+        }
+        for person in profile.household.people
+        if person.sleep_sensor is not None and person.bedroom in areas
+    ]
+    if people:
+        options[CONF_PEOPLE] = people
+    if profile.away_mode:
+        options[CONF_AWAY_MODE_ENTITY] = VACATION_SENSOR
+    return options
 
 
 def write_area_registry(config_dir: Path, profile: Profile) -> None:
@@ -133,10 +182,36 @@ def write_area_registry(config_dir: Path, profile: Profile) -> None:
         profile: The profile being seeded.
     """
     timestamp = _now()
+    floors = sorted({area.floor for area in profile.areas if area.floor})
+    if floors:
+        # The integration builds floor-wide sensors from these.
+        _write(
+            config_dir / ".storage" / ha_floor_registry.STORAGE_KEY,
+            _store(
+                ha_floor_registry.STORAGE_KEY,
+                ha_floor_registry.STORAGE_VERSION_MAJOR,
+                ha_floor_registry.STORAGE_VERSION_MINOR,
+                {
+                    "floors": [
+                        {
+                            "aliases": [],
+                            "floor_id": floor,
+                            "icon": None,
+                            "labels": [],
+                            "level": FLOORS[floor][1],
+                            "name": FLOORS[floor][0],
+                            "created_at": timestamp,
+                            "modified_at": timestamp,
+                        }
+                        for floor in floors
+                    ]
+                },
+            ),
+        )
     areas = [
         {
             "aliases": [],
-            "floor_id": None,
+            "floor_id": area.floor,
             "humidity_entity_id": None,
             "icon": None,
             "id": area.slug,
@@ -223,7 +298,7 @@ def write_config_entry(
         if entry_version == LEGACY_ENTRY_VERSION
         else CONF_VERSION_MINOR,
         "modified_at": timestamp,
-        "options": {},
+        "options": entry_options(profile),
         "pref_disable_new_entities": False,
         "pref_disable_polling": False,
         "source": "user",
@@ -232,6 +307,18 @@ def write_config_entry(
         "unique_id": None,
         "version": entry_version,
     }
+    # The mock devices, which the integration's sensors live on.
+    devices_entry = {
+        **entry,
+        "data": mock_config.device_spec(profile),
+        "domain": mock_config.DEVICES_DOMAIN,
+        "entry_id": ulid_util.ulid_now(),
+        "minor_version": 1,
+        "options": {},
+        "subentries": [],
+        "title": "Harness devices",
+        "version": 1,
+    }
 
     _write(
         config_dir / ".storage" / ha_config_entries.STORAGE_KEY,
@@ -239,7 +326,7 @@ def write_config_entry(
             ha_config_entries.STORAGE_KEY,
             ha_config_entries.STORAGE_VERSION,
             ha_config_entries.STORAGE_VERSION_MINOR,
-            {"entries": [entry]},
+            {"entries": [entry, devices_entry]},
         ),
     )
     return entry_id

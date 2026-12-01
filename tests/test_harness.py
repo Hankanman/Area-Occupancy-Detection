@@ -125,28 +125,19 @@ class TestMockConfig:
     def test_every_configured_sensor_has_a_backing_entity(
         self, profile: Profile
     ) -> None:
-        # The point of the generated YAML: nothing an area points at may be
-        # missing, or the instance loads with dead sensors.
-        document = yaml.safe_load(
-            mock_config.render(
-                profile, time_zone="Europe/London", frontend=True, port=8123
-            )
-        )
-        defined: set[str] = set()
-        for block in document["template"]:
-            for domain, entities in block.items():
-                for entity in entities:
-                    defined.add(f"{domain}.{entity['unique_id']}")
-        for player in document.get("media_player", []):
-            defined.add(f"media_player.{player['unique_id']}")
+        # Nothing an area points at may be missing, or the instance loads
+        # with dead sensors: every one is a mock device's entity.
+        spec = mock_config.device_spec(profile)
+        defined = {entity["entity_id"] for entity in spec["entities"]}
+        for entity in spec["entities"]:
+            assert entity["device"] in spec["devices"]
 
         for area in profile.areas:
             for entities in area_entities(area).values():
                 for entity_id in entities:
-                    domain, object_id = entity_id.split(".", 1)
-                    assert f"{domain}.{object_id}" in defined
+                    assert entity_id in defined
 
-    def test_knobs_exist_for_every_template_entity(self, profile: Profile) -> None:
+    def test_knobs_exist_for_every_mock_entity(self, profile: Profile) -> None:
         document = yaml.safe_load(
             mock_config.render(
                 profile, time_zone="Europe/London", frontend=True, port=8123
@@ -156,13 +147,17 @@ class TestMockConfig:
             {f"input_boolean.{key}" for key in document.get("input_boolean", {})}
             | {f"input_select.{key}" for key in document.get("input_select", {})}
             | {f"input_number.{key}" for key in document.get("input_number", {})}
+            | {f"input_button.{key}" for key in document.get("input_button", {})}
         )
-        rendered = yaml.safe_dump(document)
+        knobs = {
+            entity["knob"] for entity in mock_config.device_spec(profile)["entities"]
+        }
+        # Every entity's helper exists, and every helper drives something.
         # The live simulation's pause switch drives no sensor: the simulator
         # reads it over the API.
+        assert knobs <= helpers
         assert simulate.PAUSE_SWITCH in helpers
-        for helper in helpers - {simulate.PAUSE_SWITCH}:
-            assert helper in rendered, f"{helper} is defined but never referenced"
+        assert helpers - knobs == {simulate.PAUSE_SWITCH}
 
     def test_no_http_block_is_rendered(self, profile: Profile) -> None:
         document = yaml.safe_load(
@@ -391,6 +386,38 @@ class TestHistory:
         assert counts["global_priors"] == 0
         assert counts["intervals"] > 0
 
+    def test_until_pairs_two_builds(self, tmp_path) -> None:
+        """Two builds ending at the same moment hold the same history: an A/B."""
+        rows = []
+        for name in ("a", "b"):
+            made = instance_module.Instance.create(
+                tmp_path / name,
+                profile_name="house",
+                entry_version=CONF_VERSION,
+                days=1,
+                seed=7,
+                time_zone="UTC",
+                port=8123,
+                frontend=False,
+                until=FIXED_END,
+            )
+            assert made.meta["until"] == FIXED_END.isoformat()
+            engine = sa.create_engine(f"sqlite:///{made.path / '.storage' / DB_NAME}")
+            try:
+                with engine.connect() as connection:
+                    rows.append(
+                        connection.execute(
+                            sa.text(
+                                "SELECT entity_id, state, start_time, end_time"
+                                " FROM intervals ORDER BY entity_id, start_time"
+                            )
+                        ).all()
+                    )
+            finally:
+                engine.dispose()
+        assert rows[0] == rows[1]
+        assert rows[0][-1][3].startswith(FIXED_END.strftime("%Y-%m-%d %H:%M"))
+
     def test_intervals_are_stored_as_naive_utc(
         self, tmp_path, profile: Profile, generated: dict[str, history.AreaHistory]
     ) -> None:
@@ -460,11 +487,10 @@ class TestFaults:
         assert rendered["input_boolean"][online]["initial"] == "off"
         window = next(
             entity
-            for block in rendered["template"]
-            for entity in block.get("binary_sensor", [])
+            for entity in mock_config.device_spec(showcase)["entities"]
             if entity["unique_id"] == "bedroom_window_1"
         )
-        assert online in window["availability"]
+        assert window["online"] == f"input_boolean.{online}"
 
     def test_silent_sensor_is_idle_and_last_changed_at_the_start(
         self, tmp_path
@@ -641,7 +667,9 @@ class TestBackfill:
     ) -> None:
         calls: list[tuple[Path, float, str]] = []
 
-        def fake_run(path: Path, *, days: float, seed: str) -> None:
+        def fake_run(
+            path: Path, *, days: float, seed: str, until: datetime | None = None
+        ) -> None:
             # The instance must be complete on disk when the backfill boots it.
             assert json.loads((path / instance_module.MARKER).read_text())[
                 "seeding"
@@ -740,9 +768,13 @@ class TestSnapshots:
         restored = snapshots.unpack(saved, target)
 
         assert (target / snapshots.RECORDER_DB).is_file()
-        link = target / "custom_components"
-        assert link.is_symlink()
-        assert link.resolve() == (instance_module.REPO_ROOT / "custom_components")
+        code = target / "custom_components"
+        assert (code / DOMAIN).resolve() == (
+            instance_module.REPO_ROOT / "custom_components" / DOMAIN
+        )
+        assert (code / mock_config.DEVICES_DOMAIN).resolve() == (
+            instance_module.DEVICES_INTEGRATION
+        )
         assert restored.meta["restored_from"] == "month"
         assert restored.meta["pid"] is None
         assert snapshots.lived_until(target) == self.LIVED
