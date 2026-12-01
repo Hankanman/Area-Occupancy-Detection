@@ -9,7 +9,7 @@
 
 ## Overview
 
-The Area Occupancy Detection integration uses a SQLite database to store sensor data, occupancy intervals, priors, and analytical data. The database is designed to support a single integration instance with multiple areas, enabling efficient cross-area analysis and long-term trend analysis.
+Up to 2026.11, Area Occupancy Detection kept its sensor data, occupancy intervals, priors and analytical data in this SQLite database. Since 2026.12.1 it is legacy storage: AOD learns from Home Assistant's long-term statistics and keeps its learned state in Stores, and reads this database only from a copy, once, to seed them on the upgrade. The schema below is what that seed reads. The database supported a single integration instance with multiple areas.
 
 **Database Version:** 5
 **Database File:** `area_occupancy.db` (stored in `.storage/` directory)

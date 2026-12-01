@@ -4,7 +4,7 @@ from __future__ import annotations
 
 # Standard library imports
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 import contextlib
 from datetime import datetime, timedelta
 import logging
@@ -113,7 +113,11 @@ from .data.likelihood_statistics import SensorHours, rekey
 from .data.metrics import AccuracyMetrics, AccuracyTally, TickSample
 from .data.occupancy_statistics import HourlyTotals, HourTotals
 from .data.online_prior import OnlinePriorEstimator, OnlinePriorState
-from .data.prior_statistics import ZONE_STORE_KEY_PREFIX, PriorStatistics
+from .data.prior_statistics import (
+    ZONE_STORE_KEY_PREFIX,
+    PriorStatistics,
+    zone_statistics_key,
+)
 from .data.sensor_statistics import (
     LearnableSensors,
     SensorStatistics,
@@ -633,13 +637,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         return self._seed_source
 
-    async def async_seed_database(self, *area_names: str) -> Any:
+    async def async_seed_database(
+        self, *area_names: str, skip: Collection[str] = ()
+    ) -> Any:
         """The throwaway database, caught up to now (for a seed callable).
 
         Args:
             area_names: The areas the seed reads; only their sensors'
                 history is fetched into a database that started empty.
                 None given: every sensor (the transitions need them all).
+            skip: Sensors of those areas the seed doesn't read (a seed for
+                one sensor added later skips the area's other learnable
+                sensors; the occupancy sensors are still read).
         """
         entity_ids: list[str] | None = None
         if area_names:
@@ -649,6 +658,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     for name in area_names
                     if (area := self.areas.get(name)) is not None
                     for entity_id in area.entities.entity_ids
+                    if entity_id not in skip
                 }
             )
         return await self.seed_source().async_database(entity_ids)
@@ -844,10 +854,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             zones[f"floor_{floor_id}"] = (floor, [a.area_name for a in floor.areas()])
         return {key: zone for key, zone in zones.items() if zone[1]}
 
-    @staticmethod
-    def zone_statistics_key(zone_key: str) -> str:
-        """The statistics key of a zone's series."""
-        return f"zone_{zone_key}"
+    def zone_statistics_key(self, zone_key: str) -> str:
+        """The statistics key of a zone's series, clear of every area's."""
+        return zone_statistics_key(
+            zone_key, {area.statistics_key for area in self.areas.values()}
+        )
 
     def _prune_learned_state(self) -> None:
         """Forget saved state of areas no longer configured.
@@ -1782,9 +1793,24 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             sensors = learnable_sensors(area.entities.entities)
 
             async def seed(
-                at: datetime, learn: LearnableSensors, name: str = area_name
+                at: datetime,
+                learn: LearnableSensors,
+                name: str = area_name,
+                every: LearnableSensors = sensors,
             ) -> tuple[dict[datetime, SensorHours], SensorHours]:
-                db = await self.async_seed_database(name)
+                # Only the sensors being seeded, and what tells occupancy
+                # (motion, sleep and media: a media player is both learned
+                # and ground truth): a sensor added later doesn't read the
+                # rest of the area.
+                wanted = {*learn.binary, *learn.numeric}
+                entities = self.areas[name].entities.entities
+                skip = {
+                    entity_id
+                    for entity_id in {*every.binary, *every.numeric} - wanted
+                    if (entity := entities.get(entity_id)) is None
+                    or entity.type.input_type is not InputType.MEDIA
+                }
+                db = await self.async_seed_database(name, skip=skip)
                 return await database_seed.async_sensor_seed(
                     self, db, name, learn.binary, learn.numeric, at
                 )
@@ -1856,7 +1882,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and self.statistics_seeded()
         ):
             self.learned_state.migrated = True
-            await self.learned_state.async_save()
+            try:
+                await self.learned_state.async_save()
+            except (HomeAssistantError, OSError) as err:
+                # Still migrated in memory: the periodic save keeps it. The
+                # copy is deleted all the same.
+                _LOGGER.warning("Could not save the learned state: %s", err)
             _LOGGER.info(
                 "Statistics seeded from the old database for areas: %s. "
                 "Learning now runs on statistics alone; the database file "
@@ -2630,8 +2661,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "Could not move the statistics of %s to %s: %s", old, new, err
                 )
         self.learned_state.rename_entity(old, new)
-        await self.async_save_stores()
+        # The config first: if Home Assistant stops before the Stores are
+        # saved, the learned state saved under the old id is still found
+        # for the new one by its registry entry (LearnedState.restore).
         self._rewrite_config_entity_id(old, new)
+        await self.async_save_stores()
 
     def _rewrite_config_entity_id(self, old: str, new: str) -> None:
         """Replace an entity id everywhere the entry's config names it."""

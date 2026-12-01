@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from pathlib import Path
 import random
+import re
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -21,6 +22,7 @@ from custom_components.area_occupancy.const import (
     DB_NAME,
     MAX_PRIOR,
     MIN_CORRELATION_SAMPLES,
+    SEED_DB_NAME,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.analysis import compute_zone_priors
@@ -32,12 +34,13 @@ from custom_components.area_occupancy.data.learned_state import (
     restore_entity,
 )
 from custom_components.area_occupancy.data.occupancy_statistics import (
+    HourAccumulator,
     HourTotals,
     priors_from_hours,
     utc,
 )
+from custom_components.area_occupancy.data.prior_statistics import zone_statistics_key
 from custom_components.area_occupancy.database_seed import (
-    SEED_DB_NAME,
     SeedSource,
     copy_database,
     remove_seed_files,
@@ -53,6 +56,7 @@ from custom_components.area_occupancy.db.operations import (
 )
 from custom_components.area_occupancy.service import async_purge_area_data
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 # ruff: noqa: SLF001
@@ -186,11 +190,14 @@ async def test_the_upgrade_carries_the_old_state_over_and_never_writes_the_file(
     area_name = coordinator.get_area_names()[0]
     area = coordinator.get_area(area_name)
     sensor = _a_learnable_binary_sensor(area)
-    path = _write_old_database(coordinator, area_name, sensor)
+    path = await coordinator.hass.async_add_executor_job(
+        _write_old_database, coordinator, area_name, sensor
+    )
     before = _read(path)
-    # Fresh values, as a new start has them.
+    # Fresh values, as a new start has them, so each restored one shows.
     entity = area.entities.get_entity(sensor)
     entity.prob_given_true = entity.type.prob_given_true
+    entity.prob_given_false = 0.31
     entity.decay.is_decaying = False
     area.prior.clear_cache()
     coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
@@ -240,7 +247,9 @@ async def test_finishing_the_seed_marks_the_upgrade_done(
     """Once everything is seeded from the copy, the old file is done with."""
     area_name = coordinator.get_area_names()[0]
     sensor = _a_learnable_binary_sensor(coordinator.get_area(area_name))
-    path = _write_old_database(coordinator, area_name, sensor)
+    path = await coordinator.hass.async_add_executor_job(
+        _write_old_database, coordinator, area_name, sensor
+    )
     coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
     await coordinator._async_restore_learned_state()
     seed = path.with_name(SEED_DB_NAME)
@@ -260,6 +269,26 @@ async def test_finishing_the_seed_marks_the_upgrade_done(
     assert _exists(path)
 
 
+def test_the_runtime_never_reads_a_coordinator_database() -> None:
+    """Only ``db/`` and the seed may touch a database.
+
+    The shared test fixture gives every coordinator a ``db`` for the legacy
+    and seeding tests, so a stray ``coordinator.db`` in the runtime would
+    pass every other test and fail in production. This catches it.
+    """
+    package = Path(__file__).parent.parent / "custom_components" / "area_occupancy"
+    pattern = re.compile(r"\b(?:coordinator|self)\.db\b")
+    offenders = [
+        f"{path.relative_to(package)}:{number}"
+        for path in sorted(package.rglob("*.py"))
+        if "db" not in path.relative_to(package).parts[:-1]
+        and path.name != "database_seed.py"
+        for number, line in enumerate(path.read_text().splitlines(), 1)
+        if pattern.search(line)
+    ]
+    assert offenders == []
+
+
 # --- The learned-state Store ---
 
 
@@ -277,9 +306,14 @@ async def test_saved_state_round_trips(coordinator: AreaOccupancyCoordinator) ->
 
     restored = LearnedState(coordinator.hass, coordinator.entry_id)
     await restored.async_load()
+    # Every field asserted below is changed first, so each restore shows.
     entity.prob_given_true = 0.1
+    entity.prob_given_false = 0.3
+    entity.likelihood_source = "none"
     area.prior.clear_cache()
+    area.prior.source = "none"
     assert restored.restore(area)
+    assert entity.prob_given_false == pytest.approx(0.04)
 
     assert entity.prob_given_true == pytest.approx(0.66)
     assert entity.likelihood_source == "statistics"
@@ -450,6 +484,80 @@ def test_zone_statistics_equal_the_old_zone_prior(seed: int) -> None:
     assert new.data_points == old.data_points
 
 
+def test_a_room_with_a_zone_like_id_never_shares_its_series() -> None:
+    """A room named "Zone All Areas" has the id ``zone_all_areas``."""
+    assert zone_statistics_key("all_areas", {"kitchen"}) == "zone_all_areas"
+    assert zone_statistics_key("all_areas", {"zone_all_areas"}) == "zone_all_areas_zone"
+    assert (
+        zone_statistics_key("all_areas", {"zone_all_areas", "zone_all_areas_zone"})
+        == "zone_all_areas_zone_zone"
+    )
+
+
+# --- The seed's hand-over ---
+
+
+def test_ticks_counted_while_the_seed_loads_are_kept() -> None:
+    """Live time after the seed's cut-off is added to the seed's, once."""
+    hour = utc(2026, 11, 20, 10)
+    acc = HourAccumulator()
+    acc.observe(
+        hour + timedelta(minutes=5), occupied=True, observed=True, max_gap_seconds=900
+    )
+    acc.observe(
+        hour + timedelta(minutes=10), occupied=True, observed=True, max_gap_seconds=900
+    )
+    before = acc.snapshot()  # 300 s live before the cut-off, which the seed covers
+    acc.observe(
+        hour + timedelta(minutes=12), occupied=True, observed=True, max_gap_seconds=900
+    )
+    seed = HourTotals(600.0, 600.0, 600.0, 600.0)
+
+    assert acc.hand_over(hour, seed, before, {}) == {}
+    # The seed's 600 s plus the 120 s counted after the cut-off.
+    assert acc.current.observed == pytest.approx(720.0)
+    assert acc.current.occupied == pytest.approx(720.0)
+
+
+def test_an_hour_that_ends_while_the_seed_loads_is_written_whole() -> None:
+    hour = utc(2026, 11, 20, 10)
+    acc = HourAccumulator()
+    acc.observe(
+        hour + timedelta(minutes=58), occupied=True, observed=True, max_gap_seconds=900
+    )
+    before = acc.snapshot()
+    rolled = acc.observe(
+        hour + timedelta(minutes=61), occupied=True, observed=True, max_gap_seconds=900
+    )
+    seed = HourTotals(1800.0, 3480.0, 1800.0, 1800.0)
+
+    done = acc.hand_over(hour, seed, before, rolled)
+    # The two minutes to 11:00 counted live join the seed's 10:00 hour.
+    assert done[hour].observed == pytest.approx(3600.0)
+    assert acc.hour == hour + timedelta(hours=1)
+    assert acc.current.observed == pytest.approx(60.0)
+
+
+def test_a_window_start_inside_a_quarter_hour_zone_half_hour() -> None:
+    """Kathmandu (+5:45), window from 00:15 UTC: all of 00:15-00:30 is 06:00 local."""
+    previous = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(ZoneInfo("Asia/Kathmandu"))
+    try:
+        start = utc(2026, 11, 2, 0, 15)
+        bucket = utc(2026, 11, 2)
+        hours = {bucket: HourTotals(1800.0, 1800.0, 1800.0, 1800.0)}
+        result = priors_from_hours(hours, start, utc(2026, 11, 2, 3))
+        local = bucket.astimezone(ZoneInfo("Asia/Kathmandu"))
+        day = local.weekday()
+        # 05:45-06:00 local lies before the window: no time, no week.
+        assert result.data_points.get((day, 5), 0) == 0
+        assert result.data_points[(day, 6)] == 1
+        # Fully occupied: at the slots' upper clamp.
+        assert result.time_priors[(day, 6)] > 0.5
+    finally:
+        dt_util.set_default_time_zone(previous)
+
+
 # --- The prior's slots ---
 
 
@@ -525,6 +633,51 @@ async def test_a_renamed_sensor_keeps_what_it_learned(
     assert coordinator.get_cached_correlations(area_name) == {new: 0.71}
     moved.assert_awaited_once_with(area_name, area.statistics_key, old, new)
     rewrite.assert_called_once_with(old, new)
+
+
+async def test_learned_state_saved_under_the_old_id_is_found_for_the_new_one(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """A restart between the config and the Store saves loses nothing.
+
+    The Store still has the old id, the config the new one: the registry
+    entry, whose id survives renames, joins them up.
+    """
+    area_name = coordinator.get_area_names()[0]
+    area = coordinator.get_area(area_name)
+    old = _a_learnable_binary_sensor(area)
+    domain, object_id = old.split(".", 1)
+    registry = er.async_get(coordinator.hass)
+    registry.async_get_or_create(
+        domain, "test", f"uid-{object_id}", suggested_object_id=object_id
+    )
+    entity = area.entities.get_entity(old)
+    entity.prob_given_true = 0.77
+    coordinator.learned_state.capture(area, {})
+
+    new = f"{old}_renamed"
+    registry.async_update_entity(old, new_entity_id=new)
+    assert area.entities.rename_entity(old, new)
+    renamed = area.entities.get_entity(new)
+    renamed.prob_given_true = 0.1
+
+    assert coordinator.learned_state.restore(area)
+    assert renamed.prob_given_true == pytest.approx(0.77)
+
+
+async def test_a_failed_catch_up_starts_the_next_seed_from_a_fresh_copy(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """A part-done catch-up could leave a gap a retry wouldn't fill."""
+    source = SeedSource(coordinator, from_file=False)
+    db = await source.async_open()
+    with (
+        patch.object(db, "sync_states", AsyncMock(side_effect=RuntimeError("boom"))),
+        pytest.raises(RuntimeError),
+    ):
+        await source.async_database(["binary_sensor.anything"])
+    assert not source.opened
+    assert not _exists(source.path)
 
 
 def test_the_config_is_rewritten_with_the_new_id(

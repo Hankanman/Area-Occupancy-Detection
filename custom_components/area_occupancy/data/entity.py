@@ -1471,6 +1471,8 @@ class EntityManager:
                 new.prob_given_false = old.prob_given_false
                 new.analysis_error = old.analysis_error
                 new.correlation_type = old.correlation_type
+                new.correlation_coefficient = old.correlation_coefficient
+                new.likelihood_source = old.likelihood_source
                 new.learned_gaussian_params = old.learned_gaussian_params
                 new.learned_active_range = old.learned_active_range
             new.update_decay(old.decay.decay_start, old.decay.is_decaying)

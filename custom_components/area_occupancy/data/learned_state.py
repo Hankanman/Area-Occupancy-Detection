@@ -20,6 +20,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any, Final, cast
 
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -314,6 +315,7 @@ class LearnedState:
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         """Set up the Store; nothing is read until :meth:`async_load`."""
+        self._hass: HomeAssistant = hass
         self._store: Store[dict[str, Any]] = Store(
             hass, STORE_VERSION, f"{STORE_KEY_PREFIX}.{entry_id}"
         )
@@ -372,9 +374,30 @@ class LearnedState:
         if isinstance(entities, dict):
             for entity_id, data in cast("dict[str, object]", entities).items():
                 entity = area.entities.entities.get(entity_id)
+                if entity is None:
+                    entity = area.entities.entities.get(
+                        self._renamed_to(saved, entity_id) or ""
+                    )
                 if entity is not None and isinstance(data, dict):
                     restore_entity(entity, cast("dict[str, Any]", data))
         return True
+
+    def _renamed_to(self, saved: Mapping[str, Any], entity_id: str) -> str | None:
+        """The entity id a saved sensor has now, by its registry entry.
+
+        A rename saved here under one id while the config was saved under
+        the other (a restart in between: both are written on a delay)
+        still finds its learned state: the registry entry's id survives
+        renames.
+        """
+        registry_ids = saved.get("registry_ids")
+        if not isinstance(registry_ids, dict):
+            return None
+        registry_id = cast("dict[str, object]", registry_ids).get(entity_id)
+        if not isinstance(registry_id, str):
+            return None
+        entry = er.async_get(self._hass).async_get(registry_id)
+        return entry.entity_id if entry is not None else None
 
     def capture(
         self,
@@ -394,6 +417,12 @@ class LearnedState:
             entity_id: entity_snapshot(entity)
             for entity_id, entity in area.entities.entities.items()
         }
+        registry = er.async_get(self._hass)
+        saved["registry_ids"] = {
+            entity_id: entry.id
+            for entity_id in area.entities.entities
+            if (entry := registry.async_get(entity_id)) is not None
+        }
         saved["correlations"] = dict(correlations)
 
     def forget(self, key: str) -> None:
@@ -403,7 +432,7 @@ class LearnedState:
     def rename_entity(self, old: str, new: str) -> None:
         """Move a sensor's saved state to its new entity id."""
         for saved in self.areas.values():
-            for field_name in ("entities", "correlations"):
+            for field_name in ("entities", "correlations", "registry_ids"):
                 mapping = saved.get(field_name)
                 if isinstance(mapping, dict):
                     keyed = cast("dict[str, object]", mapping)

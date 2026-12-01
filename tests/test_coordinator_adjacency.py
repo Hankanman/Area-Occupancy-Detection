@@ -13,7 +13,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-import sqlalchemy as sa
 
 from custom_components.area_occupancy.const import (
     ADJACENCY_BOOST_GAIN,
@@ -380,17 +379,19 @@ class TestTrajectoryBookkeeping:
 class TestAdjacencySnapshot:
     """The refresh path reads adjacency data from memory, never SQLite."""
 
-    async def test_update_issues_no_sql_and_no_executor_jobs(
+    async def test_update_runs_no_executor_jobs(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        """Test a refresh stays off the database and the executor pool.
+        """Test a refresh stays off the executor pool.
 
         ``update`` runs on every sensor state change. It used to open a
         SQLite connection per fallback level per adjacency lookup inside
         an executor job, which delayed occupancy updates by seconds on
         slow hosts. With adjacency configured, a 2-hop trajectory (so
         every lookup level can be walked) and a learned prior, the whole
-        refresh must now complete without a single SQL statement.
+        refresh must now complete without a single executor job. (The
+        runtime has no database at all since #721; the static check in
+        test_statistics_only keeps it that way.)
         """
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
@@ -423,24 +424,13 @@ class TestAdjacencySnapshot:
         # boost (and every lookup level behind it) is computed.
         _motion_on(coordinator, area_name)
 
-        statements: list[str] = []
+        with patch.object(
+            coordinator.hass,
+            "async_add_executor_job",
+            side_effect=AssertionError("refresh used the executor"),
+        ):
+            await coordinator.update()
 
-        def _record(_conn, _cursor, statement, *_args) -> None:
-            statements.append(statement)
-
-        engine = coordinator.db.engine
-        sa.event.listen(engine, "before_cursor_execute", _record)
-        try:
-            with patch.object(
-                coordinator.hass,
-                "async_add_executor_job",
-                side_effect=AssertionError("refresh used the executor"),
-            ):
-                await coordinator.update()
-        finally:
-            sa.event.remove(engine, "before_cursor_execute", _record)
-
-        assert statements == []
         boost = coordinator.adjacency_boost_for(area_name)
         assert boost is not None
         assert boost.trajectory_prev_prev == "kitchen"

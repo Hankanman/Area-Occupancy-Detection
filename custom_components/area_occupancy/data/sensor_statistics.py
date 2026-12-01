@@ -254,6 +254,11 @@ class AreaSensors:
     # before this was kept (every sensor counts as seeded then). A sensor
     # new to a seeded area isn't written until it is seeded on its own.
     sensors: set[str] | None = None
+    # While new sensors are seeded (not saved): the sensors in flight, less
+    # any renamed meanwhile, and the hours the live totals completed, whose
+    # new sensors' share the seed then writes.
+    seeding: set[str] = field(default_factory=set)
+    rolled: dict[datetime, SensorHours] | None = None
 
     @property
     def ready(self) -> bool:
@@ -332,6 +337,8 @@ class SensorStatistics:
         )
         if not done:
             return
+        if state.rolled is not None:
+            state.rolled.update(done)
         if state.ready and recorder_ready(self.hass):
             self._write(state, stat_key, area_name, done)
             return
@@ -450,20 +457,35 @@ class SensorStatistics:
             new = new - existing
             if not new:
                 return
-        subset = subset_of(new)
-        series = sensor_series(new)
         current_hour = hour_start(now)
-        hours, current = await seed(now, subset)
+        # The live totals at the seed's cut-off, and the hours they complete
+        # while it loads: the area writes those without the new sensors.
+        before = state.accumulator.snapshot()
+        state.seeding = set(new)
+        state.rolled = {}
+        try:
+            hours, current = await seed(now, subset_of(new))
+        finally:
+            seeding, state.seeding = state.seeding, set()
+            rolled, state.rolled = state.rolled or {}, None
         if self._areas.get(area_name) is not state:
             return
+        # A sensor renamed while its history loaded is left out: its new id
+        # is seeded on its own at the next analysis.
+        new &= seeding
+        if not new:
+            return
+        series = sensor_series(new)
+        merged = {h: v for h, v in hours.items() if h < current_hour}
+        merged.update(
+            state.accumulator.hand_over(current_hour, current, before, rolled, new)
+        )
         values = {
             hour: {k: v for k, v in _values(_only(row, new)).items() if k != _AREA_KEY}
-            for hour, row in hours.items()
-            if hour < current_hour
+            for hour, row in merged.items()
         }
         written = write_series(self.hass, series, values, {}, skip_zero=True)
         state.sums = {**(state.sums or {}), **written}
-        state.accumulator.replace_sensors(current_hour, current, new)
         state.sensors = (state.sensors or set()) | new
         await get_instance(self.hass).async_block_till_done()
         _LOGGER.info(
@@ -483,14 +505,22 @@ class SensorStatistics:
         seed: SensorSeed,
     ) -> None:
         current_hour = hour_start(now)
+        # The live totals at the seed's cut-off: ticks counted while it
+        # loads are kept on top of it, not lost.
+        before = state.accumulator.snapshot()
         hours, current = await seed(now, sensors)
         if self._areas.get(area_name) is not state:
             return
         completed = {h: v for h, v in hours.items() if h < current_hour}
+        # Hours held while not seeded: those up to the cut-off are the
+        # seed's; any completed since are live, after it.
+        rolled = {h: v for h, v in state.pending.items() if h >= current_hour}
+        completed.update(
+            state.accumulator.hand_over(current_hour, current, before, rolled)
+        )
         state.sums = state.sums or {}
         state.sensors = {*sensors.binary, *sensors.numeric}
         self._write(state, stat_key, area_name, completed)
-        state.accumulator.start_hour(current_hour, current)
         state.pending = {}
         state.seeded = True
         await get_instance(self.hass).async_block_till_done()
@@ -541,6 +571,9 @@ class SensorStatistics:
         recorder's history (which the recorder renamed itself), rather than
         being taken as seeded with no history behind it.
         """
+        if (pending := self._areas.get(area_name)) is not None:
+            # A seed in flight for the old id writes nothing for it.
+            pending.seeding.discard(old)
         if not recorder_ready(self.hass):
             return
         old_series = series_for(stat_key, area_name, [old], [old])

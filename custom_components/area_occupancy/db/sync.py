@@ -595,7 +595,8 @@ async def sync_states(db: AreaOccupancyDB, only: Iterable[str] | None = None) ->
     """
     hass = db.coordinator.hass
     recorder = get_instance(hass)
-    start_time = queries.get_latest_interval(db)
+    # A SQLite query: off the event loop.
+    start_time = await hass.async_add_executor_job(queries.get_latest_interval, db)
     end_time = dt_util.utcnow()
 
     # Collect all entity IDs from all areas

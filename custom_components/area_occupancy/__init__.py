@@ -50,6 +50,7 @@ from .const import (
     ONLINE_PRIOR_STORE_KEY_PREFIX,
     ONLINE_PRIOR_STORE_VERSION,
     PLATFORMS,
+    SEED_DB_NAME,
     SHOWER_SHADOW_STORE_KEY_PREFIX,
     SHOWER_SHADOW_STORE_VERSION,
     SOJOURN_STORE_KEY_PREFIX,
@@ -70,6 +71,7 @@ from .data.prior_statistics import (
     STORE_VERSION as PRIOR_STATISTICS_STORE_VERSION,
     ZONE_STORE_KEY_PREFIX,
     recorder_ready,
+    zone_statistics_key,
 )
 from .data.sensor_statistics import (
     STORE_KEY_PREFIX as SENSOR_STATISTICS_STORE_KEY_PREFIX,
@@ -77,7 +79,6 @@ from .data.sensor_statistics import (
     statistic_ids as sensor_statistic_ids,
 )
 from .data.statistics_store import clear as clear_area_statistics, clear_series
-from .database_seed import SEED_DB_NAME
 from .migrations import async_migrate_entry
 from .panel import async_register_panel, async_unregister_panel
 from .service import async_setup_services, async_unload_services
@@ -382,8 +383,13 @@ async def _async_remove_prior_statistics(
                 )
                 if area_entry is not None and area_entry.floor_id:
                     floors.add(f"floor_{area_entry.floor_id}")
+            area_keys = {
+                str(area_id)
+                for area_data in area_configs
+                if (area_id := area_data.get(CONF_AREA_ID))
+            }
             for zone in floors:
-                clear_area_statistics(hass, f"zone_{zone}")
+                clear_area_statistics(hass, zone_statistics_key(zone, area_keys))
     except Exception:
         _LOGGER.exception(
             "Failed to remove prior statistics during entry removal %s",

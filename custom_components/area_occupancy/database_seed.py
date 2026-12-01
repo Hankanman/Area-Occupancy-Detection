@@ -24,15 +24,21 @@ functions, so it can be tested without a database.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
 from pathlib import Path
 import shutil
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any
 
-from .const import DB_NAME, DEFAULT_LOOKBACK_DAYS, RETENTION_RAW_NUMERIC_SAMPLES_DAYS
+from .const import (
+    DB_NAME,
+    DEFAULT_LOOKBACK_DAYS,
+    RETENTION_RAW_NUMERIC_SAMPLES_DAYS,
+    SEED_DB_NAME,
+)
 from .data.analysis import observed_coverage
 from .data.entity_type import CorrelationType
 from .data.likelihood_statistics import (
@@ -69,9 +75,6 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 Span = tuple[datetime, datetime]
-
-# The throwaway database, beside the real one in ``.storage``.
-SEED_DB_NAME: Final = "area_occupancy.seed.db"
 
 
 def _sidecars(path: Path) -> list[Path]:
@@ -136,6 +139,9 @@ class SeedSource:
     # Started empty: the sensors whose history has been read so far.
     _synced: set[str] = field(default_factory=set, init=False)
     copied: bool = field(default=False, init=False)
+    # Opening and closing take turns: a purge closing the source while it is
+    # being copied would otherwise delete the copy under the open.
+    _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
 
     @property
     def path(self) -> Path:
@@ -149,27 +155,35 @@ class SeedSource:
 
     async def async_open(self) -> AreaOccupancyDB:
         """Create the throwaway database (a copy, or empty), not yet caught up."""
-        if self._db is not None:
-            return self._db
-        # Imported here: only seeding needs the database code.
-        from .db.core import AreaOccupancyDB  # noqa: PLC0415
+        async with self._lock:
+            if self._db is not None:
+                return self._db
+            # Imported here: only seeding needs the database code.
+            from .db.core import AreaOccupancyDB  # noqa: PLC0415
 
-        hass = self.coordinator.hass
-        source = real_database_path(self.coordinator)
-        if self.from_file:
-            self.copied = await hass.async_add_executor_job(
-                copy_database, source, self.path
+            coordinator = self.coordinator
+            source = real_database_path(coordinator)
+            path = self.path
+            from_file = self.from_file
+
+            def build() -> tuple[AreaOccupancyDB, bool]:
+                # All of it blocks (copying, mkdir, opening SQLite).
+                copied = False
+                if from_file:
+                    copied = copy_database(source, path)
+                else:
+                    remove_seed_files(path)
+                db = AreaOccupancyDB(coordinator, db_path=path)
+                db.initialize_database()
+                return db, copied
+
+            db, self.copied = await coordinator.hass.async_add_executor_job(build)
+            self._db = db
+            _LOGGER.debug(
+                "Seed database opened (%s)",
+                "a copy of the old database" if self.copied else "empty",
             )
-        else:
-            await hass.async_add_executor_job(remove_seed_files, self.path)
-        db = AreaOccupancyDB(self.coordinator, db_path=self.path)
-        await hass.async_add_executor_job(db.initialize_database)
-        self._db = db
-        _LOGGER.debug(
-            "Seed database opened (%s)",
-            "a copy of the old database" if self.copied else "empty",
-        )
-        return db
+            return db
 
     async def async_database(
         self, entity_ids: Sequence[str] | None = None
@@ -191,6 +205,19 @@ class SeedSource:
         db = await self.async_open()
         if self._caught_up:
             return db
+        try:
+            return await self._async_catch_up(db, entity_ids)
+        except BaseException:
+            # A catch-up that failed part way can leave the copy with a gap
+            # a retry wouldn't fill (intervals committed, numeric samples
+            # not, and the next sync starts after them). Start the next seed
+            # from a fresh copy instead.
+            await self.async_close()
+            raise
+
+    async def _async_catch_up(
+        self, db: AreaOccupancyDB, entity_ids: Sequence[str] | None
+    ) -> AreaOccupancyDB:
         hass = self.coordinator.hass
         if not self._synced:
             if self.copied:
@@ -212,13 +239,21 @@ class SeedSource:
 
     async def async_close(self) -> None:
         """Close and delete the throwaway database."""
-        db, self._db = self._db, None
-        self._caught_up = False
-        if db is not None:
-            engine = getattr(db, "engine", None)
-            if engine is not None:
-                engine.dispose(close=True)
-        await self.coordinator.hass.async_add_executor_job(remove_seed_files, self.path)
+        async with self._lock:
+            db, self._db = self._db, None
+            self._caught_up = False
+            self._synced = set()
+            self.copied = False
+            path = self.path
+
+            def close() -> None:
+                if db is not None:
+                    engine = getattr(db, "engine", None)
+                    if engine is not None:
+                        engine.dispose(close=True)
+                remove_seed_files(path)
+
+            await self.coordinator.hass.async_add_executor_job(close)
 
 
 # --- Saved state (the upgrade only) ---

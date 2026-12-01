@@ -846,8 +846,10 @@ async def _recalculate_zone_priors(
 
     From each zone's own statistics (anyone in the zone, while every member
     is watched), with the rooms' arithmetic. Runs after the rooms' own
-    priors. A zone whose statistics aren't ready keeps its previous values
-    (or the max-of-rooms fallback); a failure never fails the step.
+    priors. A zone whose statistics aren't ready (the recorder isn't up)
+    keeps its previous values; one with too little observed time for a
+    prior goes back to the max-of-rooms fallback, as the database's zone
+    prior did. A failure never fails the step.
     """
     now = dt_util.utcnow()
     for key, (zone, names) in coordinator.zone_members().items():
