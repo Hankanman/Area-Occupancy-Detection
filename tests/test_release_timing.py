@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from freezegun import freeze_time
 import pytest
 
+from custom_components.area_occupancy.const import PRESENCE_RELEASE_HALF_LIFE
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity_type import InputType
@@ -35,6 +36,33 @@ class TestDecayDelay:
             assert decay.decay_factor == pytest.approx(0.5)
 
 
+class TestPresenceRelease:
+    def test_a_presence_sensor_releases_on_its_own_half_life(self) -> None:
+        """Bathroom: 450 s half-life, 60 s release.
+
+        A minute after an mmWave turns off its factor is 0.5, not the
+        0.5 ** (60 / 450) = 0.91 the room's half-life gives: it held on
+        while someone was there, so off is the room emptying.
+        """
+        with freeze_time(T0):
+            decay = Decay(half_life=450.0)
+            decay.release_half_life = 60.0
+            decay.start_decay()
+        with freeze_time(T0 + timedelta(seconds=60)):
+            assert decay.half_life == 60.0
+            assert decay.decay_factor == pytest.approx(0.5)
+
+    def test_the_release_never_slows_a_faster_room(self) -> None:
+        """A hallway's 45 s half-life is already quicker than the release."""
+        decay = Decay(half_life=45.0)
+        decay.release_half_life = 60.0
+        assert decay.half_life == 45.0
+
+    def test_no_release_keeps_the_rooms_half_life(self) -> None:
+        decay = Decay(half_life=450.0)
+        assert decay.half_life == 450.0
+
+
 class TestCoordinatorSetsTheDelay:
     async def test_pir_gets_the_timeout_and_presence_does_not(
         self, coordinator: AreaOccupancyCoordinator
@@ -50,16 +78,21 @@ class TestCoordinatorSetsTheDelay:
         area.config.sensors.motion_timeout = 90
         now = datetime.now(UTC)
 
-        # Too little history to judge: treated as PIR.
+        # Too little history to judge: treated as PIR, at the room's pace.
         coordinator._label_ground_truth(area_name, area, now)  # noqa: SLF001
         assert all(e.decay_delay == 90.0 for e in motion)
+        assert all(e.decay.release_half_life is None for e in motion)
 
-        # Classified as a presence sensor (holds "on"): no timeout.
+        # Classified as a presence sensor (holds "on"): no timeout, and
+        # it releases quickly.
         labeler = coordinator._labelers[area_name]  # noqa: SLF001
         for e in motion:
             labeler.state.pulse[e.entity_id] = False
         coordinator._label_ground_truth(area_name, area, now)  # noqa: SLF001
         assert all(e.decay_delay == 0.0 for e in motion)
+        assert all(
+            e.decay.release_half_life == PRESENCE_RELEASE_HALF_LIFE for e in motion
+        )
 
     async def test_turning_off_starts_the_delayed_decay(
         self, coordinator: AreaOccupancyCoordinator

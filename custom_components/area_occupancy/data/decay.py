@@ -64,6 +64,11 @@ class Decay:
         # area has silent adjacent neighbours. Defaults to 1.0 (no
         # change). Multiplies the purpose/sleep-resolved half-life.
         self._modifier_factor: float = 1.0
+        # A presence sensor (mmWave and the like) holds "on" while someone
+        # is there, so its turning off is itself the room emptying: its
+        # evidence fades over this half-life instead of the room's, when
+        # the coordinator sets it (#697). None leaves the room's.
+        self.release_half_life: float | None = None
 
     @property
     def purpose(self) -> Purpose | None:
@@ -110,8 +115,10 @@ class Decay:
     @property
     def half_life(self) -> float:
         """Return the effective half-life based on purpose, sleep window, and modifier."""
-        base = self._resolve_purpose_half_life()
-        return base * self._modifier_factor
+        base = self._resolve_purpose_half_life() * self._modifier_factor
+        if self.release_half_life is not None:
+            return min(base, self.release_half_life)
+        return base
 
     def _resolve_purpose_half_life(self) -> float:
         """Return the half-life before the adjacency modifier is applied."""
