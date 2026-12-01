@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import dataclass
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,40 @@ DEFAULT_USERNAME = "dev"
 DEFAULT_PASSWORD = "devpassword"
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+#: The harness's own integration, which provides the mock devices.
+DEVICES_INTEGRATION = REPO_ROOT / "harness" / "integration" / mock_config.DEVICES_DOMAIN
+
+
+def link_code(path: Path, *, integration: bool = True) -> None:
+    """Give an instance its custom integrations, linked to this checkout.
+
+    ``custom_components`` is a real directory holding a link to each:
+    the integration under test (unless ``integration`` is false, when the
+    upgrade test has put a release's copy there) and the harness's mock
+    devices. Linked rather than copied, so edits show up on the next
+    restart without rebuilding the instance. An instance from before the
+    devices integration, whose ``custom_components`` was one link to the
+    repo's, is converted.
+
+    Args:
+        path: The instance directory.
+        integration: Also link the integration under test.
+    """
+    target = path / "custom_components"
+    if target.is_symlink() or target.is_file():
+        target.unlink()
+    target.mkdir(exist_ok=True)
+    links = {mock_config.DEVICES_DOMAIN: DEVICES_INTEGRATION}
+    if integration:
+        links[DOMAIN] = REPO_ROOT / "custom_components" / DOMAIN
+    for name, source in links.items():
+        link = target / name
+        if link.is_symlink() or link.is_file():
+            link.unlink()
+        elif link.exists():
+            shutil.rmtree(link)
+        link.symlink_to(source, target_is_directory=True)
 
 
 class InstanceError(RuntimeError):
@@ -111,6 +146,7 @@ class Instance:
         with_priors: bool = True,
         force: bool = False,
         backfill: bool = False,
+        until: datetime | None = None,
     ) -> Instance:
         """Build a new instance directory, seeded and ready to start.
 
@@ -131,6 +167,10 @@ class Instance:
                 (``harness.backfill``) instead of writing the integration's
                 database directly. Slower, but everything the integration
                 computes comes from its own code.
+            until: End the history here instead of now. Two instances built
+                with the same ``until`` and ``seed`` live identical histories,
+                which is what pairs an A/B comparison; without it each build's
+                window starts a little later and its sensors differ.
 
         Returns:
             The created instance.
@@ -163,11 +203,7 @@ class Instance:
             ),
             encoding="utf-8",
         )
-        # Symlinked rather than copied so edits to the integration show up on
-        # the next restart without rebuilding the instance.
-        (path / "custom_components").symlink_to(
-            REPO_ROOT / "custom_components", target_is_directory=True
-        )
+        link_code(path)
 
         storage.write_http_config(path, port)
         storage.write_area_registry(path, profile)
@@ -178,7 +214,7 @@ class Instance:
         counts: dict[str, int] = {}
         if days > 0 and not backfill:
             histories = history.generate(
-                profile, days=days, time_zone=time_zone, seed=seed
+                profile, days=days, time_zone=time_zone, seed=seed, end=until
             )
             counts = history.write(
                 path,
@@ -202,6 +238,7 @@ class Instance:
             "token": None,
             "refresh_token": None,
             "pid": None,
+            "until": until.isoformat() if until is not None else None,
         }
         instance = cls(path=path, meta=meta)
         instance.save()
@@ -209,7 +246,7 @@ class Instance:
             # Needs the finished instance on disk: it boots from it.
             from . import backfill as backfill_module  # noqa: PLC0415
 
-            backfill_module.run(path, days=days, seed=str(seed))
+            backfill_module.run(path, days=days, seed=str(seed), until=until)
         return instance
 
     @classmethod

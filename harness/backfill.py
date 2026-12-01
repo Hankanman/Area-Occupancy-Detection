@@ -64,6 +64,32 @@ def _batched_commits(config_dir: Path) -> Iterator[None]:
         path.write_text(original, encoding="utf-8")
 
 
+def _use_instance_code(config_dir: Path) -> None:
+    """Load integrations from the instance, as its own Home Assistant would.
+
+    This process imported the repo's ``custom_components`` package (the
+    harness reads the integration's constants), and it is a regular
+    package, so Home Assistant's loader would only look in the repo's
+    copy: the harness's mock devices, which live in the instance's
+    ``custom_components``, would never load, and an instance running
+    another release (``harness upgrade-base``) would silently run the
+    working tree instead. So the instance's directory goes first on the
+    package's path, and the integration the harness imported is dropped,
+    for Home Assistant to import afresh from there. The harness has
+    planned everything it needs by now.
+
+    Args:
+        config_dir: The instance directory.
+    """
+    import custom_components  # noqa: PLC0415
+
+    instance_code = str((config_dir / "custom_components").absolute())
+    if instance_code not in custom_components.__path__:
+        custom_components.__path__.insert(0, instance_code)
+    for name in [m for m in sys.modules if m.startswith("custom_components.")]:
+        del sys.modules[name]
+
+
 def _patch_freezegun() -> None:
     """Apply Home Assistant's freezegun adjustments, as its test plugin does."""
     from pytest_homeassistant import patch_time  # noqa: PLC0415
@@ -145,6 +171,8 @@ async def _apply(hass: Any, knob: str, state: str) -> None:
         data: dict[str, Any] = {}
     elif domain == "input_select":
         service, data = "select_option", {"option": state}
+    elif domain == "input_button":
+        service, data = "press", {}
     else:
         service, data = "set_value", {"value": float(state)}
     await hass.services.async_call(
@@ -183,6 +211,7 @@ async def replay(
 
     from . import simulate  # noqa: PLC0415
     from .instance import Instance  # noqa: PLC0415
+    from .score import TRUTH_FILE, TruthLog  # noqa: PLC0415
 
     instance = Instance.load(config_dir)
     end = (until or dt_util.utcnow()).replace(microsecond=0)
@@ -193,6 +222,9 @@ async def replay(
             f"at or before it starts ({start.isoformat()})"
         )
     hours = (end - start).total_seconds() / 3600
+    # What really happened, for ``harness score``: afresh for a new past,
+    # added to when catching a restored snapshot up.
+    truth = TruthLog(config_dir / TRUTH_FILE, reset=since is None)
     changes = [
         change
         for change in simulate.plan(
@@ -201,6 +233,7 @@ async def replay(
             hours=hours,
             time_zone=str(instance.meta["time_zone"]),
             seed=seed,
+            truth=truth,
         )
         if change.knob
     ]
@@ -211,6 +244,7 @@ async def replay(
 
     wall = _real_seconds()
     stops = 0
+    _use_instance_code(config_dir)
     with (
         _batched_commits(config_dir),
         freezegun.freeze_time(start, tick=True) as frozen,
@@ -262,12 +296,18 @@ async def replay(
 
 
 def run(
-    config_dir: Path, *, days: float, seed: str, since: datetime | None = None
+    config_dir: Path,
+    *,
+    days: float,
+    seed: str,
+    since: datetime | None = None,
+    until: datetime | None = None,
 ) -> None:
     """Backfill an instance in a separate process.
 
     ``since`` begins there instead of ``days`` ago (catching a restored
-    snapshot up to now).
+    snapshot up to now). ``until`` ends there instead of now (``days``
+    before it), so builds given the same one are paired.
 
     Progress lines reach the terminal. Everything the process writes to
     stderr -- Home Assistant's console output and any traceback, including
@@ -301,6 +341,7 @@ def run(
                     "--seed",
                     seed,
                     *(["--since", since.isoformat()] if since is not None else []),
+                    *(["--until", until.isoformat()] if until is not None else []),
                 ],
                 stderr=stderr,
             )

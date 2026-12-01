@@ -26,7 +26,7 @@ import subprocess
 import tarfile
 from typing import Any
 
-from .instance import MARKER, REPO_ROOT, Instance
+from .instance import MARKER, REPO_ROOT, Instance, link_code
 
 #: Where snapshots are kept (gitignored with the instances).
 SNAPSHOT_DIR = REPO_ROOT / "instances" / "snapshots"
@@ -262,9 +262,7 @@ def unpack(snapshot: Snapshot, path: Path, *, force: bool = False) -> Instance:
         Instance.load(path).stop()
         Instance._remove_tree(path)  # noqa: SLF001
     staging.rename(path)
-    (path / "custom_components").symlink_to(
-        REPO_ROOT / "custom_components", target_is_directory=True
-    )
+    link_code(path)
     instance = Instance.load(path)
     instance.meta["pid"] = None
     instance.meta["restored_from"] = snapshot.label

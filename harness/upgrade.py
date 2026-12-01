@@ -46,7 +46,7 @@ from homeassistant.helpers import floor_registry as ha_floor_registry
 
 from . import history, mock_config, storage
 from .client import ApiError, Client
-from .instance import MARKER, REPO_ROOT, Instance, InstanceError, free_port
+from .instance import MARKER, REPO_ROOT, Instance, InstanceError, free_port, link_code
 from .profiles import CHANNELS, Profile, get_profile
 
 #: Snapshot the baseline is stored under, next to the instance directory.
@@ -177,7 +177,8 @@ def install_code(instance: Instance, ref: str) -> str:
 
     ``working`` restores the harness's usual symlink to the working tree; any
     other ref is extracted as a real copy, so later edits to the checkout
-    cannot leak into it.
+    cannot leak into it. Either way the harness's mock devices stay linked
+    to this checkout: they are the test bench, not the code under test.
 
     Args:
         instance: The (stopped) instance.
@@ -194,8 +195,9 @@ def install_code(instance: Instance, ref: str) -> str:
         shutil.rmtree(target)
 
     if ref == "working":
-        target.symlink_to(REPO_ROOT / "custom_components", target_is_directory=True)
+        link_code(instance.path)
     else:
+        target.mkdir()
         archive = subprocess.run(
             [
                 "git",
@@ -213,6 +215,7 @@ def install_code(instance: Instance, ref: str) -> str:
             input=archive,
             check=True,
         )
+        link_code(instance.path, integration=False)
 
     instance.meta["code"] = {"ref": ref, "sha": sha, "version": version}
     instance.save()
