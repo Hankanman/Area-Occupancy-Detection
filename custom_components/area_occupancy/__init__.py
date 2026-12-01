@@ -45,11 +45,8 @@ from .const import (
     FUSION_STORE_VERSION,
     GROUND_TRUTH_STORE_KEY_PREFIX,
     GROUND_TRUTH_STORE_VERSION,
-    LIKELIHOOD_SHADOW_STORE_KEY_PREFIX,
-    LIKELIHOOD_SHADOW_STORE_VERSION,
-    ONLINE_PRIOR_STORE_KEY_PREFIX,
-    ONLINE_PRIOR_STORE_VERSION,
     PLATFORMS,
+    RETIRED_STORES,
     SEED_DB_NAME,
     SHOWER_SHADOW_STORE_KEY_PREFIX,
     SHOWER_SHADOW_STORE_VERSION,
@@ -399,17 +396,14 @@ async def _async_remove_prior_statistics(
 
 #: The per-entry HA Stores removed with an entry: (label, version, key prefix).
 _ENTRY_STORES: tuple[tuple[str, int, str], ...] = (
-    ("online-prior", ONLINE_PRIOR_STORE_VERSION, ONLINE_PRIOR_STORE_KEY_PREFIX),
+    # Retired in 2026.12.1, but still on disk for an entry that hasn't
+    # started since.
+    *(("retired", version, prefix) for version, prefix in RETIRED_STORES),
     ("accuracy-history", ACCURACY_STORE_VERSION, ACCURACY_STORE_KEY_PREFIX),
     (
         "live transition",
         TRANSITION_SHADOW_STORE_VERSION,
         TRANSITION_SHADOW_STORE_KEY_PREFIX,
-    ),
-    (
-        "shadow likelihood",
-        LIKELIHOOD_SHADOW_STORE_VERSION,
-        LIKELIHOOD_SHADOW_STORE_KEY_PREFIX,
     ),
     ("ground-truth", GROUND_TRUTH_STORE_VERSION, GROUND_TRUTH_STORE_KEY_PREFIX),
     ("continuity", CONTINUITY_STORE_VERSION, CONTINUITY_STORE_KEY_PREFIX),

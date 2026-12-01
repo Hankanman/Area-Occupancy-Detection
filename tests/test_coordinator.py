@@ -14,6 +14,7 @@ from custom_components.area_occupancy.const import (
     DEVICE_MODEL,
     DEVICE_SW_VERSION,
     DOMAIN,
+    RETIRED_STORES,
 )
 from custom_components.area_occupancy.coordinator import (
     AreaOccupancyCoordinator,
@@ -26,6 +27,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 # Import helper functions from conftest
@@ -493,12 +495,11 @@ class TestAreaOccupancyCoordinator:
         hass: HomeAssistant,
         mock_realistic_config_entry: Mock,
     ) -> None:
-        """With decay disabled everywhere, shadow estimators must still tick.
+        """With decay disabled everywhere, the per-tick learners still tick.
 
-        Regression test: previously the timer only recorded accuracy/
-        online-prior samples as a side effect of ``async_refresh``, which
-        this path skips entirely when no area has decay enabled — starving
-        the online-prior numerator on any home that disables decay.
+        Regression test: previously the timer only recorded accuracy
+        samples as a side effect of ``async_refresh``, which this path
+        skips entirely when no area has decay enabled.
         """
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
         coordinator._global_decay_timer = Mock()
@@ -519,7 +520,6 @@ class TestAreaOccupancyCoordinator:
 
         mock_refresh.assert_not_called()
         assert len(coordinator.accuracy_samples_for(area_name)) == 1
-        assert coordinator.online_prior_for(area_name) is not None
 
     async def test_decay_timer_refreshes_while_a_hold_runs_without_decay(
         self,
@@ -810,16 +810,13 @@ class TestAreaOccupancyCoordinator:
         """HA's stop event keeps what was learned (#500, #721).
 
         HA does not unload config entries when it stops, so before this
-        only the hourly saves survived a restart, and the shadow
-        likelihoods (saved nowhere else) were never kept at all. Nothing is
-        written to a database.
+        only the hourly saves survived a restart. Nothing is written to a
+        database.
         """
         hass = coordinator.hass
         save_names = [
             "async_save_learned_state",
-            "async_save_online_priors",
             "async_save_transition_shadow",
-            "async_save_likelihood_shadow",
             "async_save_ground_truth",
             "async_save_continuity",
             "async_save_shower_shadow",
@@ -851,15 +848,31 @@ class TestAreaOccupancyCoordinator:
         with (
             patch.object(
                 coordinator,
-                "async_save_online_priors",
+                "async_save_transition_shadow",
                 new=AsyncMock(side_effect=OSError("disk full")),
             ),
             patch.object(
-                coordinator, "async_save_likelihood_shadow", new=AsyncMock()
-            ) as likelihoods,
+                coordinator, "async_save_ground_truth", new=AsyncMock()
+            ) as labellers,
         ):
             await coordinator.async_save_stores()
-        likelihoods.assert_awaited_once()
+        labellers.assert_awaited_once()
+
+    async def test_retired_stores_are_deleted_at_startup(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """The online prior and shadow likelihoods are gone in 2026.12.1 (#745)."""
+        hass = coordinator.hass
+        for version, prefix in RETIRED_STORES:
+            await Store(hass, version, f"{prefix}.{coordinator.entry_id}").async_save(
+                {"Kitchen": {"k": 1}}
+            )
+
+        await coordinator._async_remove_retired_stores()
+
+        for version, prefix in RETIRED_STORES:
+            store = Store(hass, version, f"{prefix}.{coordinator.entry_id}")
+            assert await store.async_load() is None, prefix
 
     async def test_periodic_save_skips_the_stores_once_stopping(
         self, coordinator: AreaOccupancyCoordinator

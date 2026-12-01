@@ -34,9 +34,7 @@ from ..db.utils import (
     subtract_intervals,
 )
 from ..time_utils import ensure_utc_datetime, to_local, to_utc
-from .entity import entity_signature, ground_truth_signature
-from .entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES
-from .online_prior import is_stale
+from .entity import entity_signature
 from .prior import DEFAULT_SLOT_MINUTES, Prior
 from .types import ZonePriors
 
@@ -385,89 +383,7 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
             metrics.truth_transitions,
         )
 
-    # Online-prior shadow diff (#500): compare the incremental estimator
-    # against the live prior step 2 just computed from the statistics, fold
-    # the result into the persisted daily divergence history, and do the
-    # same per weekly slot where both sides have data.
-    for area_name, area in coordinator.areas.items():
-        estimator = coordinator.online_prior_for(area_name)
-        if estimator is None:
-            continue
-        # Statistics gathered under another sensor set would never line up
-        # with the live prior again: start them over.
-        signature = ground_truth_signature(
-            area.entities.entities, area.config.sensors.motion_timeout
-        )
-        if is_stale(estimator.state, signature, None):
-            _LOGGER.info(
-                "Online prior (shadow) for area %s restarted: its sensors or "
-                "history changed since it began",
-                area_name,
-            )
-            coordinator.reset_online_prior(area_name, signature)
-            continue
-        estimator.state.config_signature = signature
-        online = estimator.prior(now)
-        if online is None:
-            continue
-        stored = area.prior.global_prior
-        if stored is None:
-            _LOGGER.debug(
-                "Online prior (shadow) for area %s: online=%.4f db=<not yet "
-                "calculated> observed_days=%.2f",
-                area_name,
-                online,
-                estimator.observed_days(now),
-            )
-            continue
-
-        # Per-slot comparison against the live time priors: only slots the
-        # statistics learned (the rest are fills, not observations), and
-        # only those the online estimator has observed past its floor.
-        bucket_diff: float | None = None
-        buckets_compared = 0
-        live_slots, _weeks = area.prior.learned_slots()
-        if live_slots:
-            diffs: list[float] = []
-            for (day_of_week, time_slot), db_value in live_slots.items():
-                online_slot = estimator.time_prior(day_of_week * 24 + time_slot)
-                if online_slot is None:
-                    continue
-                diffs.append(abs(online_slot - db_value))
-            if diffs:
-                buckets_compared = len(diffs)
-                bucket_diff = sum(diffs) / buckets_compared
-
-        estimator.record_divergence(
-            now=now,
-            scalar_diff=online - stored,
-            bucket_diff=bucket_diff,
-            buckets_compared=buckets_compared,
-        )
-        _LOGGER.debug(
-            "Online prior (shadow) for area %s: online=%.4f db=%.4f diff=%+.4f "
-            "bucket_diff=%s buckets=%d observed_days=%.2f",
-            area_name,
-            online,
-            stored,
-            online - stored,
-            f"{bucket_diff:.4f}" if bucket_diff is not None else "n/a",
-            buckets_compared,
-            estimator.observed_days(now),
-        )
-    # Shadow likelihoods (#603): compare with what the statistics taught each
-    # sensor, and fold the day's worst gap into the divergence history.
-    today = to_local(now).date().isoformat()
-    for area_name, area in coordinator.areas.items():
-        shadow = coordinator.likelihood_shadow_for(area_name)
-        if shadow is None:
-            continue
-        shadow.forget_others(set(area.entities.entities))
-        result = shadow.compare(live_likelihoods(area))
-        shadow.record_divergence(today, result["max_diff"])
     await coordinator.async_save_transition_shadow()
-    await coordinator.async_save_likelihood_shadow()
-    await coordinator.async_save_online_priors()
     await coordinator.async_save_accuracy_history()
     await coordinator.async_save_away_priors()
     await coordinator.async_save_ground_truth()
@@ -590,36 +506,6 @@ async def start_prior_analysis(
     _LOGGER.debug(
         "Prior for area %s from statistics: %.4f", area_name, result.global_prior
     )
-
-
-def live_likelihoods(area: Area) -> dict[str, dict[str, float]]:
-    """What the hourly analysis has taught each sensor (#603).
-
-    Binary sensors: ``p_true``/``p_false`` once analysed without error.
-    Numeric sensors: the Gaussian means and deviations and the Pearson
-    coefficient. The baseline the shadow likelihoods are compared against.
-    """
-    values: dict[str, dict[str, float]] = {}
-    for entity_id, entity in area.entities.entities.items():
-        input_type = entity.type.input_type
-        if input_type in BINARY_INPUT_TYPES:
-            if entity.analysis_error is None:
-                values[entity_id] = {
-                    "p_true": entity.prob_given_true,
-                    "p_false": entity.prob_given_false,
-                }
-        elif input_type in NUMERIC_INPUT_TYPES:
-            params = entity.learned_gaussian_params
-            coefficient = entity.correlation_coefficient
-            if params is not None and coefficient is not None:
-                values[entity_id] = {
-                    "mean_occupied": params.mean_occupied,
-                    "std_occupied": params.std_occupied,
-                    "mean_unoccupied": params.mean_unoccupied,
-                    "std_unoccupied": params.std_unoccupied,
-                    "correlation": coefficient,
-                }
-    return values
 
 
 def observed_coverage(

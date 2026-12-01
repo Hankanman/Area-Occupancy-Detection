@@ -65,12 +65,9 @@ from .const import (
     FUSION_STORE_VERSION,
     GROUND_TRUTH_STORE_KEY_PREFIX,
     GROUND_TRUTH_STORE_VERSION,
-    LIKELIHOOD_SHADOW_STORE_KEY_PREFIX,
-    LIKELIHOOD_SHADOW_STORE_VERSION,
     OBSERVED_GAP_TOLERANCE_SECONDS,
-    ONLINE_PRIOR_STORE_KEY_PREFIX,
-    ONLINE_PRIOR_STORE_VERSION,
     PRESENCE_RELEASE_HALF_LIFE,
+    RETIRED_STORES,
     SAVE_INTERVAL,
     SHOWER_SHADOW_STORE_KEY_PREFIX,
     SHOWER_SHADOW_STORE_VERSION,
@@ -108,11 +105,9 @@ from .data.learned_state import (
     database_correlations,
     restore_entity_from_database,
 )
-from .data.likelihood_shadow import LikelihoodShadow, LikelihoodShadowState
 from .data.likelihood_statistics import SensorHours, rekey
 from .data.metrics import AccuracyMetrics, AccuracyTally, TickSample
 from .data.occupancy_statistics import HourlyTotals, HourTotals
-from .data.online_prior import OnlinePriorEstimator, OnlinePriorState
 from .data.prior_statistics import (
     ZONE_STORE_KEY_PREFIX,
     PriorStatistics,
@@ -286,27 +281,6 @@ def _arrived_after(area: Area, departed_at: datetime | None) -> bool:
     )
 
 
-class OnlinePriorStore(Store[dict[str, dict[str, Any]]]):
-    """Store for the online-prior shadow state, with v1->v2 passthrough.
-
-    v2 (2026.9.1) added the weekly slot accumulators and divergence
-    history to ``OnlinePriorState``. Nothing needs rewriting on upgrade:
-    ``OnlinePriorState.from_dict`` tolerates a v1 payload (new fields
-    default to empty), so the migration just hands the old data through —
-    but the hook must exist, or ``Store.async_load`` raises
-    ``NotImplementedError`` on the version mismatch and every user's
-    scalar accumulators silently reset.
-    """
-
-    async def _async_migrate_func(
-        self,
-        old_major_version: int,
-        old_minor_version: int,
-        old_data: dict[str, dict[str, Any]],
-    ) -> dict[str, dict[str, Any]]:
-        return old_data
-
-
 class AccuracyStore(Store[dict[str, dict[str, Any]]]):
     """Store for the daily accuracy tallies.
 
@@ -429,16 +403,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ACCURACY_STORE_VERSION,
             f"{ACCURACY_STORE_KEY_PREFIX}.{self.entry_id}",
         )
-        # DB-retirement epic (#500), shadow mode: per-area online prior
-        # estimators fed from live motion evidence each tick, persisted
-        # via the HA storage helper, and diffed against the DB-computed
-        # prior each analysis cycle. Never read by the probability path.
-        self._online_priors: dict[str, OnlinePriorEstimator] = {}
-        self._online_prior_store: Store[dict[str, dict[str, Any]]] = OnlinePriorStore(
-            hass,
-            ONLINE_PRIOR_STORE_VERSION,
-            f"{ONLINE_PRIOR_STORE_KEY_PREFIX}.{self.entry_id}",
-        )
         # The prior's hourly statistics (#500): occupied and observed time,
         # accumulated each tick and kept in the recorder's long-term
         # statistics; the hourly analysis computes the prior from them.
@@ -495,14 +459,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             hass,
             DOOR_HOLD_STORE_VERSION,
             f"{DOOR_HOLD_STORE_KEY_PREFIX}.{self.entry_id}",
-        )
-        # Shadow sensor likelihoods (#603): learned tick by tick against the
-        # live label, compared daily with the database's values.
-        self._likelihood_shadow: dict[str, LikelihoodShadow] = {}
-        self._likelihood_shadow_store: Store[dict[str, dict[str, Any]]] = Store(
-            hass,
-            LIKELIHOOD_SHADOW_STORE_VERSION,
-            f"{LIKELIHOOD_SHADOW_STORE_KEY_PREFIX}.{self.entry_id}",
         )
         # Live transition counts (#603), fed every area's latest label.
         self._latest_labels: dict[str, bool] = {}
@@ -991,13 +947,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             await self.sensor_health_repairs.async_load()
 
-            # Restore online-prior shadow state (#500) for known areas
-            stored_priors = await self._online_prior_store.async_load() or {}
-            for area_name in self.areas:
-                if area_name in stored_priors:
-                    self._online_priors[area_name] = OnlinePriorEstimator(
-                        OnlinePriorState.from_dict(stored_priors[area_name])
-                    )
+            # The online prior and shadow likelihoods were removed in
+            # 2026.12.1 (#745): statistics are the only source. Delete
+            # their Stores.
+            await self._async_remove_retired_stores()
 
             # Restore the prior statistics' hours in progress (#500)
             await self.prior_statistics.async_load(list(self.areas))
@@ -1031,14 +984,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
 
             await self._restore_door_state()
-
-            # Restore the shadow likelihoods (#603) for known areas
-            stored_likelihoods = await self._likelihood_shadow_store.async_load() or {}
-            for area_name in self.areas:
-                if area_name in stored_likelihoods:
-                    self._likelihood_shadow[area_name] = LikelihoodShadow(
-                        LikelihoodShadowState.from_dict(stored_likelihoods[area_name])
-                    )
 
             # Restore the live transition counts (#603)
             stored_transitions = await self._transition_shadow_store.async_load()
@@ -1267,13 +1212,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 fading=_area_is_fading(area),
             )
         )
-        # The live label matches db.queries.get_occupied_intervals' ground
-        # truth (motion ∪ media ∪ sleep, PIR gaps bridged by the motion
-        # timeout), so the online numerator and the DB-computed prior it's
-        # diffed against measure the same thing.
-        self._online_priors.setdefault(area_name, OnlinePriorEstimator()).observe(
-            motion_active=truth, now=now
-        )
         away = self.household_away(now)
         # Every tick, so the last-reported time stays fresh while occupied.
         reporting = self._motion_reporting(area_name, area, now)
@@ -1391,7 +1329,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _observe_likelihoods(
         self, area_name: str, area: Area, now: datetime, truth: bool
     ) -> None:
-        """Feed this tick into the area's shadow likelihoods (#603)."""
+        """Feed this tick into the area's likelihood statistics (#500)."""
         binary: dict[str, bool] = {}
         numeric: dict[str, float] = {}
         for entity_id, entity in area.entities.entities.items():
@@ -1405,10 +1343,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     numeric[entity_id] = float(entity.state)
                 except TypeError, ValueError:
                     continue
-        self._likelihood_shadow.setdefault(area_name, LikelihoodShadow()).observe(
-            now=now, label=truth, binary=binary, numeric=numeric
-        )
-        # The likelihoods' statistics (#500): the learnable sensors only,
+        # The learnable sensors only,
         # labelled as the database labels them (away time included).
         learnable = learnable_sensors(area.entities.entities)
         entities = area.entities.entities
@@ -1434,19 +1369,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Persist the live transition counts via the HA storage helper."""
         await self._transition_shadow_store.async_save(
             self._transition_shadow.state.to_dict()
-        )
-
-    def likelihood_shadow_for(self, area_name: str) -> LikelihoodShadow | None:
-        """Return the area's shadow likelihoods, if any were recorded."""
-        return self._likelihood_shadow.get(area_name)
-
-    async def async_save_likelihood_shadow(self) -> None:
-        """Persist the shadow likelihoods via the HA storage helper."""
-        await self._likelihood_shadow_store.async_save(
-            {
-                name: shadow.state.to_dict()
-                for name, shadow in self._likelihood_shadow.items()
-            }
         )
 
     def pulse_classification(self, area_name: str) -> dict[str, bool]:
@@ -2064,28 +1986,20 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
         )
 
-    # --- Online prior (#500, shadow mode) accessors ---
-    def online_prior_for(self, area_name: str) -> OnlinePriorEstimator | None:
-        """Return the area's shadow online-prior estimator, if any ticks seen."""
-        return self._online_priors.get(area_name)
+    async def _async_remove_retired_stores(self) -> None:
+        """Delete the Stores of learning removed in 2026.12.1 (#745).
 
-    def reset_online_prior(self, area_name: str, signature: str) -> None:
-        """Discard an area's online-prior statistics and start again.
-
-        Args:
-            area_name: The area.
-            signature: Its current ground-truth fingerprint, recorded on
-                the fresh statistics.
+        The online prior and the shadow likelihoods duplicated what the
+        statistics (#500) learn live. A missing file is fine; a failure is
+        logged and tried again at the next start.
         """
-        self._online_priors[area_name] = OnlinePriorEstimator(
-            OnlinePriorState(config_signature=signature)
-        )
-
-    async def async_save_online_priors(self) -> None:
-        """Persist online-prior shadow state via the HA storage helper."""
-        await self._online_prior_store.async_save(
-            {name: est.state.to_dict() for name, est in self._online_priors.items()}
-        )
+        for version, prefix in RETIRED_STORES:
+            try:
+                await Store(
+                    self.hass, version, f"{prefix}.{self.entry_id}"
+                ).async_remove()
+            except (HomeAssistantError, OSError) as err:
+                _LOGGER.debug("Could not remove the retired Store %s: %s", prefix, err)
 
     def away_prior_for(self, area_name: str) -> AwayPrior | None:
         """The area's away-prior learner, if it has ticked."""
@@ -2276,9 +2190,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("prior statistics", self.prior_statistics.async_save),
             ("sensor statistics", self.sensor_statistics.async_save),
             ("zone statistics", self.zone_statistics.async_save),
-            ("online-prior shadow state", self.async_save_online_priors),
             ("live transition counts", self.async_save_transition_shadow),
-            ("shadow likelihoods", self.async_save_likelihood_shadow),
             ("ground-truth labellers", self.async_save_ground_truth),
             ("continuity shadow", self.async_save_continuity),
             ("shower shadow", self.async_save_shower_shadow),

@@ -118,8 +118,8 @@ def _tick_weights(samples: list[TickSample]) -> list[float]:
     every evidence-triggered refresh, on top of the decay timer — so a
     busy period (frequent evidence changes) contributes disproportionately
     many samples relative to the wall-clock time it spans. Weighting each
-    sample by the gap to the next tick (piecewise-constant, matching
-    ``OnlinePriorEstimator.observe``'s assumption) makes every metric
+    sample by the gap to the next tick (piecewise-constant, as the other
+    per-tick learners assume) makes every metric
     below a time-weighted average instead of a sample-weighted one.
 
     The last sample has no "next tick" to measure a gap to; it reuses the

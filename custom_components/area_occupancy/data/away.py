@@ -42,10 +42,10 @@ from ..const import (
     AWAY_MOTION_PAIR_SECONDS,
     AWAY_PRIOR,
     AWAY_PRIOR_PSEUDO_SECONDS,
+    MAX_TICK_GAP_SECONDS,
     MIN_PRIOR,
 )
 from ..time_utils import ensure_utc_datetime
-from .online_prior import MAX_TICK_GAP_SECONDS
 
 Home = Literal["home", "away", "unknown"]
 
