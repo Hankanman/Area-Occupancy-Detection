@@ -329,12 +329,15 @@ async def async_purge_area_data(
     area_name: str,
     area: Area,
 ) -> dict[str, Any]:
-    """Purge DB rows + in-memory state for a single configured area.
+    """Purge the learned history and in-memory state of one configured area.
 
-    Deletes all database rows for the area (intervals, priors, correlations,
-    caches, etc.) without removing the area from configuration. The area's
-    in-memory prior cache is cleared and a coordinator refresh is requested so
-    the UI immediately reflects the purge.
+    Deletes the area's long-term statistics (prior and sensors), its saved
+    learned state and its transition counts, without removing the area
+    from configuration. The area's in-memory prior is cleared and a
+    coordinator refresh is requested so the UI immediately reflects the
+    purge. The next analysis seeds the area again from the recorder's
+    history (ten days by default), as the old database re-read a purged
+    area's sensors.
 
     Shared by the public ``purge_area_history`` service and the options-flow
     "Reset learning" action — both want the same effect (data wiped, area
@@ -344,66 +347,24 @@ async def async_purge_area_data(
 
     Returns the same result dict the service handler exposes:
     ``{"area_id", "area_name", "entities_deleted", "shell_repersisted",
-    "purged_at"}``. Raises ``HomeAssistantError`` on hard DB failure.
+    "purged_at"}``; ``entities_deleted`` counts the sensors whose learned
+    history was cleared.
     """
-    try:
-        deleted = await hass.async_add_executor_job(
-            coordinator.db.delete_area_data, area_name
-        )
-    except Exception as err:
-        error_msg = f"Failed to purge database records for area '{area_name}': {err}"
-        _LOGGER.exception(error_msg)
-        raise HomeAssistantError(error_msg) from err
-
     # Reset in-memory prior state so next calculation rebuilds cleanly.
     with contextlib.suppress(AttributeError):
         area.prior.clear_cache()
-    # The prior statistics (#500) go too; the next analysis seeds them
-    # afresh from the (now empty) database.
+    entity_ids = list(area.entities.entities)
     coordinator.prior_statistics.remove(area_name, area.statistics_key)
-    coordinator.sensor_statistics.remove(
-        area_name, area.statistics_key, list(area.entities.entities)
-    )
+    coordinator.sensor_statistics.remove(area_name, area.statistics_key, entity_ids)
     coordinator.transition_shadow.forget_area(area_name)
+    coordinator.learned_state.forget(area.statistics_key)
+    await coordinator.async_forget_seed_history(area_name)
 
-    # Re-persist the area shell so subsequent operations still find it.
-    # A failure here does not invalidate the purge itself (the user-visible
-    # history has been deleted) — the shell is re-created on the next save
-    # cycle. Surfaced via the response and at warning level so callers can
-    # see partial failures without the service raising.
-    shell_repersisted = True
-    try:
-        await hass.async_add_executor_job(coordinator.db.save_area_data, area_name)
-    except Exception:  # noqa: BLE001
-        shell_repersisted = False
-        _LOGGER.warning(
-            "Failed to re-persist area shell for '%s' after purge; "
-            "it will be recreated on the next save cycle",
-            area_name,
-            exc_info=True,
-        )
-
-    # Reload priors/correlations/entity state from DB (now empty for this area).
-    try:
-        await coordinator.db.load_data()
-    except Exception:  # noqa: BLE001
-        _LOGGER.warning("db.load_data() after purge raised; continuing", exc_info=True)
-
-    # The purge deleted this area's AreaRelationships rows (and the shell
-    # re-persist above re-synced them), so refresh the in-memory copy.
     try:
         await coordinator.async_load_adjacency_snapshot()
     except Exception:  # noqa: BLE001
         _LOGGER.warning(
             "async_load_adjacency_snapshot() after purge raised; continuing",
-            exc_info=True,
-        )
-
-    try:
-        await coordinator.async_refresh_correlations()
-    except Exception:  # noqa: BLE001
-        _LOGGER.warning(
-            "async_refresh_correlations() after purge raised; continuing",
             exc_info=True,
         )
 
@@ -417,8 +378,8 @@ async def async_purge_area_data(
     return {
         "area_id": area.config.area_id,
         "area_name": area_name,
-        "entities_deleted": int(deleted),
-        "shell_repersisted": shell_repersisted,
+        "entities_deleted": len(entity_ids),
+        "shell_repersisted": True,
         "purged_at": dt_util.utcnow().isoformat(),
     }
 

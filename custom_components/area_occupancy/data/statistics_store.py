@@ -182,6 +182,54 @@ def clear_series(hass: HomeAssistant, statistic_ids: Iterable[str]) -> None:
         get_instance(hass).async_clear_statistics(ids)
 
 
+async def async_move_series(hass: HomeAssistant, moves: Mapping[str, Series]) -> int:
+    """Move series to new statistic ids, rows and running sums unchanged.
+
+    For a sensor whose entity id changed. The recorder's own rename
+    (``async_update_statistics_metadata``) only renames statistics recorded
+    from entities, not external ones like these, so each series is read
+    back whole, imported under its new id, and the old one is cleared. The
+    recorder runs the import before the clear, as they were queued.
+
+    Args:
+        hass: Home Assistant.
+        moves: Old statistic id to the series it becomes.
+
+    Returns:
+        How many series had rows to move.
+    """
+    if not moves:
+        return 0
+    result = await get_instance(hass).async_add_executor_job(
+        statistics_during_period,
+        hass,
+        datetime.fromtimestamp(0, tz=UTC),
+        None,
+        set(moves),
+        "hour",
+        None,
+        {"state", "sum"},
+    )
+    moved = 0
+    for old_id, rows in result.items():
+        data = [
+            StatisticData(
+                start=datetime.fromtimestamp(started, tz=UTC),
+                state=state,
+                sum=total,
+            )
+            for row in rows
+            if (started := row.get("start")) is not None
+            and (state := row.get("state")) is not None
+            and (total := row.get("sum")) is not None
+        ]
+        if data:
+            async_add_external_statistics(hass, moves[old_id].metadata, data)
+            moved += 1
+    clear_series(hass, moves)
+    return moved
+
+
 # --- The prior's series (#500) ---
 
 

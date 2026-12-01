@@ -3,14 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import contextmanager
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
-
-import sqlalchemy as sa
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker as create_sessionmaker
+from typing import Any, cast
 
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
@@ -66,9 +61,14 @@ from .const import (
 )
 from .coordinator import AreaOccupancyCoordinator
 from .data.health import SensorHealthRepairs, delete_pipeline_repairs
+from .data.learned_state import (
+    STORE_KEY_PREFIX as LEARNED_STATE_STORE_KEY_PREFIX,
+    STORE_VERSION as LEARNED_STATE_STORE_VERSION,
+)
 from .data.prior_statistics import (
     STORE_KEY_PREFIX as PRIOR_STATISTICS_STORE_KEY_PREFIX,
     STORE_VERSION as PRIOR_STATISTICS_STORE_VERSION,
+    ZONE_STORE_KEY_PREFIX,
     recorder_ready,
 )
 from .data.sensor_statistics import (
@@ -77,28 +77,10 @@ from .data.sensor_statistics import (
     statistic_ids as sensor_statistic_ids,
 )
 from .data.statistics_store import clear as clear_area_statistics, clear_series
-from .db.operations import delete_area_data as _delete_area_data
-from .db.schema import (
-    AreaRelationships,
-    Areas as AreasTable,
-    Correlations,
-    CrossAreaStats,
-    Entities,
-    EntityStatistics,
-    GlobalPriors,
-    IntervalAggregates,
-    Intervals,
-    NumericAggregates,
-    NumericSamples,
-    OccupiedIntervalsCache,
-    Priors,
-)
+from .database_seed import SEED_DB_NAME
 from .migrations import async_migrate_entry
 from .panel import async_register_panel, async_unregister_panel
 from .service import async_setup_services, async_unload_services
-
-if TYPE_CHECKING:
-    from .db.core import AreaOccupancyDB
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -196,15 +178,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             _LOGGER.error("Failed to create coordinator: %s", err)
             raise ConfigEntryNotReady(f"Failed to create coordinator: {err}") from err
 
-        # Initialize database asynchronously (fast validation only, no integrity checks)
-        try:
-            _LOGGER.debug("Initializing database (quick validation mode)")
-            await coordinator.async_init_database()
-            _LOGGER.info("Database initialization completed")
-        except Exception as err:
-            _LOGGER.error("Failed to initialize database: %s", err)
-            raise ConfigEntryNotReady(f"Failed to initialize database: {err}") from err
-
         # Use modern coordinator setup pattern
         try:
             await coordinator.async_config_entry_first_refresh()
@@ -224,10 +197,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Setup platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-
-    # Only now has each area's sleep sensor joined it, so only now can the
-    # database tell a removed sensor from one that isn't set up yet.
-    await coordinator.db.delete_stale_entities()
 
     # Setup services (idempotent - only needs to run once)
     if DOMAIN not in hass.data.get("_services_setup", {}):
@@ -324,123 +293,23 @@ def _resolve_db_path(hass: HomeAssistant) -> Path | None:
     return Path(config_dir) / ".storage" / DB_NAME
 
 
-def _read_area_names_by_area_id(db_path: Path) -> dict[str, list[str]]:
-    """Read every (area_id -> [area_name, ...]) mapping from the Areas table.
-
-    Multiple ``area_name`` rows can exist for a single ``area_id`` because
-    ``area_name`` is the Areas PK and renames leave historical rows behind.
-    All names are returned so removal can clean up historical rows too.
-
-    Runs synchronously and is expected to be invoked via
-    ``hass.async_add_executor_job`` — it performs blocking SQLAlchemy I/O.
-    """
-    if not db_path.exists():
-        return {}
-    by_area_id: dict[str, list[str]] = {}
-    engine = create_engine(
-        f"sqlite:///{db_path}",
-        echo=False,
-        pool_pre_ping=True,
-        poolclass=sa.pool.NullPool,
-        connect_args={"check_same_thread": False, "timeout": 10},
-    )
-    try:
-        with engine.connect() as conn:
-            rows = conn.execute(
-                sa.select(AreasTable.area_id, AreasTable.area_name)
-            ).all()
-        for area_id, area_name in rows:
-            if not area_id or not area_name:
-                continue
-            by_area_id.setdefault(area_id, []).append(area_name)
-    finally:
-        engine.dispose()
-    return by_area_id
-
-
-def _purge_entry_database_data(
-    db_path: Path, area_names: list[str], entry_id: str
-) -> dict[str, int]:
-    """Delete all database rows for the given areas using a temporary offline session.
-
-    Runs in an executor because it performs blocking SQLAlchemy I/O.
-    """
-    result = {"areas_attempted": len(area_names), "areas_deleted": 0, "rows_deleted": 0}
-    if not area_names or not db_path.exists():
-        return result
-
-    engine = create_engine(
-        f"sqlite:///{db_path}",
-        echo=False,
-        pool_pre_ping=True,
-        poolclass=sa.pool.NullPool,
-        connect_args={"check_same_thread": False, "timeout": 10},
-    )
-    try:
-        session_maker = create_sessionmaker(bind=engine)
-
-        class _OfflineDB:
-            """Lightweight DB adapter matching delete_area_data's interface."""
-
-            def __init__(self) -> None:
-                self.Areas = AreasTable
-                self.Entities = Entities
-                self.Intervals = Intervals
-                self.Priors = Priors
-                self.GlobalPriors = GlobalPriors
-                self.OccupiedIntervalsCache = OccupiedIntervalsCache
-                self.IntervalAggregates = IntervalAggregates
-                self.NumericSamples = NumericSamples
-                self.NumericAggregates = NumericAggregates
-                self.Correlations = Correlations
-                self.EntityStatistics = EntityStatistics
-                self.AreaRelationships = AreaRelationships
-                self.CrossAreaStats = CrossAreaStats
-
-            @contextmanager
-            def get_session(self) -> Any:
-                session = session_maker()
-                try:
-                    yield session
-                except Exception:
-                    session.rollback()
-                    raise
-                finally:
-                    session.close()
-
-        offline_db = _OfflineDB()
-        for area_name in area_names:
-            try:
-                # The adapter provides just the tables ``delete_area_data`` uses,
-                # so it is not an ``AreaOccupancyDB`` as far as the checker goes.
-                deleted = _delete_area_data(
-                    cast("AreaOccupancyDB", cast("object", offline_db)), area_name
-                )
-            except Exception:
-                _LOGGER.exception(
-                    "Failed to purge database data for area '%s' during entry removal",
-                    area_name,
-                )
-                continue
-            if deleted:
-                result["areas_deleted"] += 1
-                result["rows_deleted"] += deleted
-            _LOGGER.info(
-                "Purged database rows for area '%s' during entry removal (entry_id=%s, rows=%d)",
-                area_name,
-                entry_id,
-                deleted,
-            )
-    finally:
-        engine.dispose()
-    return result
-
-
 def _delete_db_file(db_path: Path) -> bool:
-    """Delete the SQLite database file and its WAL/SHM siblings if present."""
+    """Delete the old SQLite database, its WAL/SHM siblings and any seed copy.
+
+    Only when the last entry is removed (the integration is uninstalled):
+    while AOD is installed the old file is left untouched, as a way back.
+    """
     deleted_any = False
-    for suffix in ("", "-wal", "-shm", "-journal"):
-        target = db_path.with_name(db_path.name + suffix) if suffix else db_path
+    targets = [
+        db_path.with_name(db_path.name + suffix) if suffix else db_path
+        for suffix in ("", "-wal", "-shm", "-journal")
+    ]
+    seed = db_path.with_name(SEED_DB_NAME)
+    targets += [
+        seed.with_name(seed.name + suffix) if suffix else seed
+        for suffix in ("", "-wal", "-shm", "-journal", ".backup")
+    ]
+    for target in targets:
         try:
             if target.exists():
                 target.unlink()
@@ -504,6 +373,17 @@ async def _async_remove_prior_statistics(
                     clear_series(
                         hass, sensor_statistic_ids(area_id, _entity_ids(area_data))
                     )
+            # The zones' series: All Areas, and each floor any area was on.
+            floors = {"all_areas"}
+            area_registry = ar.async_get(hass)
+            for area_data in area_configs:
+                area_entry = area_registry.async_get_area(
+                    str(area_data.get(CONF_AREA_ID) or "")
+                )
+                if area_entry is not None and area_entry.floor_id:
+                    floors.add(f"floor_{area_entry.floor_id}")
+            for zone in floors:
+                clear_area_statistics(hass, f"zone_{zone}")
     except Exception:
         _LOGGER.exception(
             "Failed to remove prior statistics during entry removal %s",
@@ -532,15 +412,18 @@ _ENTRY_STORES: tuple[tuple[str, int, str], ...] = (
     ("closed-door hold", DOOR_HOLD_STORE_VERSION, DOOR_HOLD_STORE_KEY_PREFIX),
     ("away-mode shadow", AWAY_SHADOW_STORE_VERSION, AWAY_SHADOW_STORE_KEY_PREFIX),
     ("learned-fusion", FUSION_STORE_VERSION, FUSION_STORE_KEY_PREFIX),
+    ("learned state", LEARNED_STATE_STORE_VERSION, LEARNED_STATE_STORE_KEY_PREFIX),
+    ("zone statistics", PRIOR_STATISTICS_STORE_VERSION, ZONE_STORE_KEY_PREFIX),
 )
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Handle removal of a config entry and clean up learned history.
 
-    Deletes all database rows for every area in the removed entry. When this
-    is the last config entry for the domain, the SQLite database file itself
-    is removed so a fresh install starts with a clean slate.
+    Deletes the entry's Stores and long-term statistics. When this is the
+    last config entry for the domain (AOD is being uninstalled), the old
+    SQLite database file is removed too, so a fresh install starts with a
+    clean slate; until then it is never touched.
 
     Idempotent and never raises: failures are logged but must not prevent
     Home Assistant from completing the entry removal.
@@ -557,67 +440,13 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
         db_path = _resolve_db_path(hass)
 
-        # Resolve area_name(s) per area. Prefer names stored in the DB by
-        # area_id (survives renames and captures historical rows from prior
-        # renames); otherwise fall back to the HA area registry. Blocking DB
-        # I/O runs in an executor.
-        by_area_id: dict[str, list[str]] = {}
-        if db_path is not None and db_path.exists():
-            try:
-                by_area_id = await hass.async_add_executor_job(
-                    _read_area_names_by_area_id, db_path
-                )
-            except Exception:
-                _LOGGER.exception(
-                    "Failed to read area names from database during removal"
-                )
-                by_area_id = {}
-
-        area_names: list[str] = []
-        seen: set[str] = set()
-        for area_data in area_configs:
-            area_id = area_data.get(CONF_AREA_ID)
-            if not area_id:
-                continue
-            candidates: list[str] = list(by_area_id.get(area_id, []))
-            try:
-                area_entry = ar.async_get(hass).async_get_area(area_id)
-            except Exception:  # noqa: BLE001
-                area_entry = None
-            if area_entry is not None and area_entry.name:
-                candidates.append(area_entry.name)
-            for name in candidates:
-                if name and name not in seen:
-                    seen.add(name)
-                    area_names.append(name)
-
         other_entries = [
             e
             for e in hass.config_entries.async_entries(DOMAIN)
             if e.entry_id != entry.entry_id
         ]
 
-        if db_path is not None and db_path.exists() and area_names:
-            try:
-                stats = await hass.async_add_executor_job(
-                    _purge_entry_database_data, db_path, area_names, entry.entry_id
-                )
-                _LOGGER.info(
-                    "Cleaned learned history for %d/%d area(s) (rows deleted=%d) during "
-                    "entry removal %s",
-                    stats["areas_deleted"],
-                    stats["areas_attempted"],
-                    stats["rows_deleted"],
-                    entry.entry_id,
-                )
-            except Exception:
-                _LOGGER.exception(
-                    "Failed to purge learned history during entry removal %s",
-                    entry.entry_id,
-                )
-
-        # Drop the learned state kept in HA Stores: it's keyed by entry_id
-        # and the DB purge above doesn't touch HA's storage helper files,
+        # Drop the learned state kept in HA Stores: it's keyed by entry_id,
         # so a stale one would otherwise survive removal forever.
         for label, version, prefix in _ENTRY_STORES:
             try:

@@ -24,7 +24,7 @@ functions; reading and writing the recorder lives beside it.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import math
@@ -221,6 +221,12 @@ def _pearson(n: float, total: float, squares: float, n1: float, s1: float) -> fl
     return value if math.isfinite(value) else 0.0
 
 
+def rekey[V](table: dict[str, V], old: str, new: str) -> None:
+    """Move ``table[old]`` to ``table[new]``, if there is one."""
+    if old in table:
+        table[new] = table.pop(old)
+
+
 @dataclass
 class SensorHourAccumulator:
     """One area's sensor totals for the hour in progress (persisted as JSON).
@@ -309,6 +315,32 @@ class SensorHourAccumulator:
         self.occupied = 0.0
         self.binary = {}
         self.numeric = {}
+
+    def rename(self, old: str, new: str) -> None:
+        """Carry a sensor's totals over to its new entity id."""
+        rekey(self.binary, old, new)
+        rekey(self.numeric, old, new)
+        rekey(self.last_binary, old, new)
+        rekey(self.last_values, old, new)
+
+    def replace_sensors(
+        self, hour: datetime, totals: SensorHours, entity_ids: Iterable[str]
+    ) -> None:
+        """Take some sensors' totals for the hour in progress from elsewhere.
+
+        A sensor new to a seeded area is seeded on its own: its share of
+        the hour so far comes from the seed, the rest of the hour stays as
+        counted live. Nothing changes if ``hour`` isn't the hour in progress.
+        """
+        if self.hour != hour:
+            return
+        for entity_id in entity_ids:
+            self.binary.pop(entity_id, None)
+            self.numeric.pop(entity_id, None)
+            if entity_id in totals.binary:
+                self.binary[entity_id] = list(totals.binary[entity_id])
+            if entity_id in totals.numeric:
+                self.numeric[entity_id] = list(totals.numeric[entity_id])
 
     def start_hour(self, hour: datetime, totals: SensorHours) -> None:
         """Continue ``hour`` from totals gathered elsewhere (the database)."""

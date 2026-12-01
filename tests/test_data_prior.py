@@ -35,7 +35,8 @@ def test_initialization(coordinator: AreaOccupancyCoordinator):
     assert prior.media_sensor_ids == area.config.sensors.media
     assert prior.appliance_sensor_ids == area.config.sensors.appliance
     assert prior.hass == coordinator.hass
-    assert prior.db == coordinator.db
+    assert not hasattr(prior, "db")
+    assert prior.source == "none"
     assert prior.config == area.config
     assert prior.area_name == area_name
     assert prior.coordinator == coordinator
@@ -381,14 +382,14 @@ def test_set_global_prior(coordinator: AreaOccupancyCoordinator):
         # Populate the time-prior cache so the assertion below proves
         # set_global_prior keeps it, rather than just confirming it was
         # never populated.
-        cached = prior.load_time_priors()
+        cached = prior.publish_time_priors({(0, 0): (0.4, 2)})
 
         prior.set_global_prior(0.75)
         assert prior.global_prior == 0.75
         assert prior._last_updated == now
         assert prior.last_calculation_at == now
-        # The previous time-prior snapshot stays in use until the prior
-        # analysis reloads it, so no refresh has to read SQLite meanwhile.
+        # The previous time-prior snapshot stays in use until the analysis
+        # publishes new slots.
         assert prior._cached_time_priors is cached
 
 
@@ -481,25 +482,12 @@ def test_time_prior_property(coordinator: AreaOccupancyCoordinator):
             ((current_day + 2) % 7, (current_slot + 5) % 24): (0.3, 2),
         }
 
-        with patch.object(
-            prior.db,
-            "get_stored_time_priors",
-            return_value=test_cache.copy(),
-        ) as mock_get_all:
-            # Before the cache is loaded, reads fall back without
-            # touching the database (they run on the event loop).
-            assert prior.time_prior == prior.unlearned_slot_prior
-            mock_get_all.assert_not_called()
+        # Before anything is published, reads fall back.
+        assert prior.time_prior == prior.unlearned_slot_prior
 
-            prior.load_time_priors()
-            mock_get_all.assert_called_once_with(area_name=area_name)
-            assert prior._cached_time_priors is not None
-
-            # Reads come from the cache (no additional database call)
-            mock_get_all.reset_mock()
-            result = prior.time_prior
-            mock_get_all.assert_not_called()
-            assert result == 0.6  # Should return value for current slot
+        prior.publish_time_priors(test_cache.copy())
+        assert prior._cached_time_priors is not None
+        assert prior.time_prior == 0.6  # Should return value for current slot
 
         # Test accessing a different slot by patching dt_util.utcnow()
         from datetime import datetime
@@ -534,8 +522,8 @@ def test_time_prior_property(coordinator: AreaOccupancyCoordinator):
         dt_util.set_default_time_zone(original_tz)
 
 
-def test_load_time_priors_bounds_checking(coordinator: AreaOccupancyCoordinator):
-    """Test load_time_priors applies bounds checking correctly."""
+def test_publish_time_priors_bounds_checking(coordinator: AreaOccupancyCoordinator):
+    """Test publish_time_priors applies bounds checking correctly."""
     area_name = coordinator.get_area_names()[0]
     prior = Prior(coordinator, area_name=area_name)
 
@@ -548,33 +536,22 @@ def test_load_time_priors_bounds_checking(coordinator: AreaOccupancyCoordinator)
         (1, 1): (TIME_PRIOR_MAX_BOUND, 4),  # At maximum bound.
     }
 
-    with patch.object(
-        prior.db,
-        "get_stored_time_priors",
-        return_value=test_data.copy(),
-    ):
-        # Trigger load_time_priors directly
-        prior.load_time_priors()
+    prior.publish_time_priors(test_data.copy())
 
-        # Verify bounds are applied
-        assert prior._cached_time_priors[(0, 0)] == TIME_PRIOR_MIN_BOUND
-        assert prior._cached_time_priors[(0, 1)] == TIME_PRIOR_MAX_BOUND
-        assert prior._cached_time_priors[(0, 2)] == 0.5
-        assert prior._cached_time_priors[(1, 0)] == TIME_PRIOR_MIN_BOUND
-        assert prior._cached_time_priors[(1, 1)] == TIME_PRIOR_MAX_BOUND
+    # Verify bounds are applied
+    assert prior._cached_time_priors[(0, 0)] == TIME_PRIOR_MIN_BOUND
+    assert prior._cached_time_priors[(0, 1)] == TIME_PRIOR_MAX_BOUND
+    assert prior._cached_time_priors[(0, 2)] == 0.5
+    assert prior._cached_time_priors[(1, 0)] == TIME_PRIOR_MIN_BOUND
+    assert prior._cached_time_priors[(1, 1)] == TIME_PRIOR_MAX_BOUND
 
-    # Test default fallback when nothing is stored: the grid is still fully
+    # Test default fallback when nothing is learned: the grid is still fully
     # populated, every slot carrying the unlearned fallback and zero data points.
-    with patch.object(
-        prior.db,
-        "get_stored_time_priors",
-        return_value={},  # Empty dict - no data in database
-    ):
-        prior.load_time_priors()
-        assert len(prior._cached_time_priors) == 168
-        assert set(prior._cached_time_priors.values()) == {DEFAULT_TIME_PRIOR}
-        assert set(prior._cached_time_prior_points.values()) == {0}
-        assert prior.time_prior == DEFAULT_TIME_PRIOR
+    prior.publish_time_priors({})
+    assert len(prior._cached_time_priors) == 168
+    assert set(prior._cached_time_priors.values()) == {DEFAULT_TIME_PRIOR}
+    assert set(prior._cached_time_prior_points.values()) == {0}
+    assert prior.time_prior == DEFAULT_TIME_PRIOR
 
 
 def test_time_prior_cache_invalidation(coordinator: AreaOccupancyCoordinator):
@@ -586,38 +563,20 @@ def test_time_prior_cache_invalidation(coordinator: AreaOccupancyCoordinator):
     current_slot = prior.time_slot
     slot_key = (current_day, current_slot)
 
-    # First cache load
-    cache1 = {slot_key: (0.6, 4)}
-    with patch.object(
-        prior.db,
-        "get_stored_time_priors",
-        return_value=cache1.copy(),
-    ) as mock_get_all:
-        prior.load_time_priors()
-        assert prior.time_prior == 0.6
-        assert mock_get_all.call_count == 1
+    # First publish
+    prior.publish_time_priors({slot_key: (0.6, 4)})
+    assert prior.time_prior == 0.6
 
-    # An invalidated cache reads as the default until reloaded, with no
-    # database call
+    # An invalidated cache reads as the default until published again
     prior._invalidate_time_prior_cache()
     assert prior._cached_time_priors is None
-    with patch.object(
-        prior.db,
-        "get_all_time_priors",
-        side_effect=AssertionError("time_prior read the database"),
-    ):
-        assert prior.time_prior == DEFAULT_TIME_PRIOR
+    assert prior.learned_slots() == ({}, {})
+    assert prior.time_prior == DEFAULT_TIME_PRIOR
 
-    # Reloading publishes the new values
-    cache2 = {slot_key: (0.7, 4)}
-    with patch.object(
-        prior.db,
-        "get_stored_time_priors",
-        return_value=cache2.copy(),
-    ) as mock_get_all2:
-        prior.load_time_priors()
-        assert prior.time_prior == 0.7
-        assert mock_get_all2.call_count == 1
+    # Publishing again puts the new values in use
+    prior.publish_time_priors({slot_key: (0.7, 4)})
+    assert prior.time_prior == 0.7
+    assert prior.learned_slots() == ({slot_key: 0.7}, {slot_key: 4})
 
     # set_global_prior keeps the current snapshot; the prior analysis
     # reloads it after saving new time priors
@@ -854,36 +813,26 @@ def test_diagnostic_snapshot_reports_no_floor_when_learned_dominates(
     assert snapshot["prior_value"] == pytest.approx(0.7)
 
 
-def test_all_time_priors_loads_and_returns_copy(
+def test_all_time_priors_returns_a_copy(
     coordinator: AreaOccupancyCoordinator,
 ):
-    """all_time_priors loads the cache once and returns an independent copy."""
+    """all_time_priors returns the published week as an independent copy."""
     area_name = coordinator.get_area_names()[0]
     prior = Prior(coordinator, area_name=area_name)
 
     stored = {(0, 0): (0.4, 4), (1, 5): (0.6, 3), (6, 23): (0.5, 1)}
-    with patch.object(
-        prior.db,
-        "get_stored_time_priors",
-        return_value=stored.copy(),
-    ) as mock_get_all:
-        result = prior.all_time_priors()
-        mock_get_all.assert_called_once_with(area_name=area_name)
-        # The full weekly grid is returned, stored slots carrying their values.
-        assert len(result) == 168
-        for key, (value, _points) in stored.items():
-            assert result[key] == value
-        # Unstored slots carry the neutral fallback and zero data points.
-        points = prior.all_time_prior_points()
-        assert points[(0, 0)] == 4
-        assert points[(3, 12)] == 0
-        assert result[(3, 12)] == prior.unlearned_slot_prior
-
-        # Second access uses the warm cache (no additional DB call).
-        mock_get_all.reset_mock()
-        result2 = prior.all_time_priors()
-        mock_get_all.assert_not_called()
-        assert result2 == result
+    prior.publish_time_priors(stored.copy())
+    result = prior.all_time_priors()
+    # The full weekly grid is returned, learned slots carrying their values.
+    assert len(result) == 168
+    for key, (value, _points) in stored.items():
+        assert result[key] == value
+    # Unlearned slots carry the neutral fallback and zero data points.
+    points = prior.all_time_prior_points()
+    assert points[(0, 0)] == 4
+    assert points[(3, 12)] == 0
+    assert result[(3, 12)] == prior.unlearned_slot_prior
+    assert prior.all_time_priors() == result
 
     # Returned dict is a copy: mutating it must not corrupt the internal cache.
     result[(0, 0)] = 0.99
@@ -1053,57 +1002,28 @@ class TestUnlearnedPrior:
         assert applied == "override"
 
 
-class TestFailedTimePriorLoad:
-    """A failed DB read must not poison the time-prior caches (#536 review).
+class TestNothingPublishedYet:
+    """Before any slots are published, consumers get a full fallback week."""
 
-    ``get_stored_time_priors`` returning ``None`` (a read error) used to be
-    indistinguishable from an empty table: all 168 slots were filled with
-    the fallback, cached, and every consumer then reported unlearned slots
-    until the next invalidation. Now nothing is cached and the next access
-    retries.
-    """
-
-    def test_failure_leaves_caches_unset_and_retries(
+    def test_fallbacks_are_served_but_not_cached(
         self, coordinator: AreaOccupancyCoordinator
     ):
         area_name = coordinator.get_area_names()[0]
         prior = Prior(coordinator, area_name=area_name)
         slot_key = (prior.day_of_week, prior.time_slot)
 
-        with patch.object(
-            prior.db, "get_stored_time_priors", return_value=None
-        ) as mock_get:
-            # An explicit executor load fails: nothing is cached, and
-            # time_prior (which never loads on its own — it runs on the
-            # event loop) serves the per-call fallback.
-            assert prior.load_time_priors() is None
-            assert prior.time_prior == prior.unlearned_slot_prior
-            assert prior._cached_time_priors is None
-            assert prior._cached_time_prior_points is None
+        assert prior.time_prior == prior.unlearned_slot_prior
+        grid = prior.all_time_priors()
+        assert len(grid) == 168
+        assert all(v == prior.unlearned_slot_prior for v in grid.values())
+        points = prior.all_time_prior_points()
+        assert len(points) == 168
+        assert all(v == 0 for v in points.values())
+        assert prior._cached_time_priors is None
 
-            # Full-grid consumers still get a correctly-shaped week.
-            grid = prior.all_time_priors()
-            assert len(grid) == 168
-            assert all(v == prior.unlearned_slot_prior for v in grid.values())
-            points = prior.all_time_prior_points()
-            assert len(points) == 168
-            assert all(v == 0 for v in points.values())
-            assert prior._cached_time_priors is None
-
-            # Every loading access retried rather than trusting a cache
-            # (the explicit load plus the two grid accessors).
-            assert mock_get.call_count >= 3
-
-        # Once the DB read succeeds, the cache populates normally.
-        with patch.object(
-            prior.db,
-            "get_stored_time_priors",
-            return_value={slot_key: (0.6, 4)},
-        ):
-            assert prior.load_time_priors() is not None
-            assert prior.time_prior == pytest.approx(0.6)
-            assert prior._cached_time_priors is not None
-            assert prior._cached_time_prior_points[slot_key] == 4
+        prior.publish_time_priors({slot_key: (0.6, 4)})
+        assert prior.time_prior == pytest.approx(0.6)
+        assert prior._cached_time_prior_points[slot_key] == 4
 
 
 class TestAwayPriorIsShadow:

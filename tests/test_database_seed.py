@@ -128,9 +128,7 @@ def test_seeded_likelihoods_equal_the_databases(
     assert db_binary["analysis_error"] is None
 
     sensors = LearnableSensors(binary={DOOR: ["on"]}, numeric=[CO2])
-    history = read_sensor_history(
-        coordinator, area_name, sensors.binary, sensors.numeric, NOW
-    )
+    history = read_sensor_history(db, area_name, sensors.binary, sensors.numeric, NOW)
     hours, current = sensor_hours(history, NOW)
     mine = likelihoods_from_hours(hours, current, sensors, NOW)
 

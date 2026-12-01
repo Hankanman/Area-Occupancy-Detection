@@ -42,12 +42,13 @@ class TestDiagnosticsExport:
         coordinator: AreaOccupancyCoordinator,
         entry_with_runtime_data,
     ) -> None:
-        """Happy path: snapshot has integration, areas, database sections."""
+        """Happy path: snapshot has integration, areas and storage sections."""
         result = await async_get_config_entry_diagnostics(hass, entry_with_runtime_data)
 
         assert "integration" in result
         assert "areas" in result
-        assert "database" in result
+        assert "storage" in result
+        assert "database" not in result
 
         integration = result["integration"]
         assert integration["entry_id"] == entry_with_runtime_data.entry_id
@@ -193,26 +194,23 @@ class TestDiagnosticsExport:
             assert pipeline[0]["entity_id"] is None
 
     @pytest.mark.asyncio
-    async def test_database_section_includes_counts(
+    async def test_storage_section_reports_the_seeding(
         self,
         hass: HomeAssistant,
         coordinator: AreaOccupancyCoordinator,
         entry_with_runtime_data,
     ) -> None:
-        """Database section reports row counts and per-area cache freshness."""
-        coordinator.db.init_db()
+        """The storage section says where learning lives and how seeding went."""
+        coordinator.learned_state.migrated = True
 
         result = await async_get_config_entry_diagnostics(hass, entry_with_runtime_data)
 
-        database = result["database"]
-        assert "interval_count" in database
-        assert "prior_count" in database
-        assert "correlation_count" in database
-        assert "occupied_intervals_cache" in database
-
-        cache = database["occupied_intervals_cache"]
-        for area_name in coordinator.areas:
-            assert area_name in cache
+        storage = result["storage"]
+        assert storage["backend"] == "statistics"
+        assert storage["migrated_from_database"] is True
+        assert storage["all_seeded"] is False
+        assert "all_areas" in storage["zones"]
+        assert result["transitions"] == {"seeded": False, "chains": 0}
 
     @pytest.mark.asyncio
     async def test_resilient_to_per_area_failure(

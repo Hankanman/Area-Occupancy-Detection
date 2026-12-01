@@ -157,9 +157,10 @@ class Entity:
     analysis_error: str | None = None
     correlation_type: str | None = None
     correlation_coefficient: float | None = None
-    # Where the learned likelihoods came from in the last analysis:
-    # "database" or "statistics" (#500 transition release).
-    likelihood_source: str = "database"
+    # Where the learned likelihoods came from: "statistics" once an analysis
+    # has learned them, "database" while they are still the old database's
+    # carried over by the upgrade (#721), "none" before anything.
+    likelihood_source: str = "none"
     # Set by the health check when this sensor is flagged stuck active and
     # the user hasn't ignored the repair: the start of the stuck stretch.
     # While set, the sensor contributes no evidence (see ``is_stuck``).
@@ -1404,6 +1405,23 @@ class EntityManager:
     def deregister_entity(self, entity_id: str) -> None:
         """Remove an entity from the manager if it exists."""
         self._entities.pop(entity_id, None)
+
+    def rename_entity(self, old: str, new: str) -> bool:
+        """Re-key a sensor whose entity id changed, keeping all it knows.
+
+        The config is rewritten with the new id right after, and
+        :meth:`refresh_from_config` carries state over by id, so the sensor
+        keeps its learned likelihoods, decay and evidence.
+
+        Returns:
+            Whether the area had the sensor.
+        """
+        entity = self._entities.pop(old, None)
+        if entity is None:
+            return False
+        entity.entity_id = new
+        self._entities[new] = entity
+        return True
 
     def refresh_from_config(self) -> None:
         """Rebuild the entities from config, keeping what is still true.

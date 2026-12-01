@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from freezegun.api import FrozenDateTimeFactory
 import pytest
 
 from custom_components.area_occupancy.const import (
@@ -19,10 +18,7 @@ from custom_components.area_occupancy.coordinator import (
     AreaOccupancyCoordinator,
     OnlinePriorStore,
 )
-from custom_components.area_occupancy.data.analysis import (
-    _db_occupied_seconds,
-    _run_shadow_metrics,
-)
+from custom_components.area_occupancy.data.analysis import _run_shadow_metrics
 from custom_components.area_occupancy.data.entity import ground_truth_signature
 from custom_components.area_occupancy.data.entity_type import (
     GROUND_TRUTH_RULE_VERSION,
@@ -449,29 +445,29 @@ class TestIsStale:
 class TestShadowStepResetsStaleState:
     """The hourly shadow step restarts stale online-prior statistics."""
 
-    async def test_legacy_state_older_than_the_database_restarts(
+    async def test_legacy_state_adopts_the_fingerprint(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
+        """No fingerprint and no database to judge its age by: it is kept.
+
+        State from before fingerprints (2026.10) was judged by age against
+        the database's first row; with the database gone, it simply takes
+        the current fingerprint and carries on.
+        """
         area_name = coordinator.get_area_names()[0]
         await coordinator.update()
         now = dt_util.utcnow()
-        stale = coordinator.online_prior_for(area_name)
-        stale.state.first_observation = now - timedelta(days=30)
-        stale.state.config_signature = None
+        legacy = coordinator.online_prior_for(area_name)
+        legacy.state.first_observation = now - timedelta(days=30)
+        legacy.state.config_signature = None
         area = coordinator.get_area(area_name)
         area.prior.global_prior = 0.2
 
-        with patch.object(
-            coordinator.db,
-            "get_first_interval_timestamp",
-            return_value=now - timedelta(days=10),
-        ):
-            await _run_shadow_metrics(coordinator)
+        await _run_shadow_metrics(coordinator)
 
-        fresh = coordinator.online_prior_for(area_name)
-        assert fresh is not stale
-        assert fresh.state.first_observation is None
-        assert fresh.state.config_signature == ground_truth_signature(
+        kept = coordinator.online_prior_for(area_name)
+        assert kept is legacy
+        assert kept.state.config_signature == ground_truth_signature(
             area.entities.entities, area.config.sensors.motion_timeout
         )
 
@@ -632,73 +628,3 @@ class TestDailyParity:
         assert restored.day_occupied_seconds == est.state.day_occupied_seconds
         assert restored.day_observed_seconds == est.state.day_observed_seconds
         assert restored.day_diff_history == est.state.day_diff_history
-
-    def test_db_side_clips_and_merges(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Overlaps count once; time outside the day doesn't count.
-
-        23:00 the day before to 01:00 gives 1 h; 06:00-08:00 and 07:00-09:00
-        merge to 3 h; 23:30-00:30 the next day gives 0.5 h. Total 4.5 h.
-        """
-        area_name = coordinator.get_area_names()[0]
-        h = timedelta(hours=1)
-        intervals = [
-            (DAY - h, DAY + h),
-            (DAY + 6 * h, DAY + 8 * h),
-            (DAY + 7 * h, DAY + 9 * h),
-            (DAY + 23.5 * h, DAY + 24.5 * h),
-        ]
-        with patch.object(
-            coordinator.db, "get_occupied_intervals", return_value=intervals
-        ):
-            occupied, length = _db_occupied_seconds(
-                coordinator, area_name, "2026-07-06"
-            )
-        assert occupied == pytest.approx(4.5 * 3600)
-        assert length == 86400
-
-
-def test_db_day_length_follows_dst(coordinator: AreaOccupancyCoordinator) -> None:
-    """Clocks go back on 2026-10-25 in London: that day is 25 h long."""
-    original_tz = dt_util.DEFAULT_TIME_ZONE
-    dt_util.set_default_time_zone(ZoneInfo("Europe/London"))
-    try:
-        with patch.object(coordinator.db, "get_occupied_intervals", return_value=[]):
-            _, length = _db_occupied_seconds(
-                coordinator, coordinator.get_area_names()[0], "2026-10-25"
-            )
-        assert length == 25 * 3600
-    finally:
-        dt_util.set_default_time_zone(original_tz)
-
-
-async def test_shadow_step_records_completed_days(
-    coordinator: AreaOccupancyCoordinator, freezer: FrozenDateTimeFactory
-) -> None:
-    """The hourly step compares yesterday once, through the DB helper."""
-    # Midday local: before 01:00 yesterday is not yet a completed day.
-    freezer.move_to(dt_util.start_of_local_day() + timedelta(hours=12))
-    area_name = coordinator.get_area_names()[0]
-    await coordinator.update()
-    area = coordinator.get_area(area_name)
-    area.prior.global_prior = 0.2
-    estimator = coordinator.online_prior_for(area_name)
-    estimator.state.config_signature = ground_truth_signature(
-        area.entities.entities, area.config.sensors.motion_timeout
-    )
-    yesterday = (dt_util.now() - timedelta(days=1)).date().isoformat()
-    estimator.state.day_observed_seconds[yesterday] = 86400.0
-    estimator.state.day_occupied_seconds[yesterday] = 3600.0
-
-    with patch(
-        "custom_components.area_occupancy.data.analysis._db_occupied_seconds",
-        return_value=(3600.0 + 864.0, 86400.0),
-    ) as db_side:
-        await _run_shadow_metrics(coordinator)
-        await _run_shadow_metrics(coordinator)
-
-    assert db_side.call_count == 1
-    entry = estimator.state.day_diff_history[-1]
-    assert entry["date"] == yesterday
-    assert entry["diff"] == pytest.approx(-0.01)

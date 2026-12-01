@@ -1242,8 +1242,12 @@ class AreaOccupancyPanel extends HTMLElement {
         const sensors = learnable
           ? `${learned} of ${learnable}${l.from_statistics ? ` (${Number(l.from_statistics)} from statistics)` : ""}`
           : "Motion only";
+        // "database": carried over by the upgrade, until the first analysis.
         const baseline =
-          l.prior_source === "statistics" ? "Long-term statistics" : "Database";
+          {
+            statistics: "Long-term statistics",
+            database: "Carried over from the old database",
+          }[l.prior_source] || "Not learned yet";
         return `
           <tr>
             <td>${escape(a.area_name)}</td>

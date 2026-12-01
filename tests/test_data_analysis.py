@@ -16,19 +16,17 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.analysis import (
-    PriorAnalyzer,
     _run_pipeline_health_check,
     _run_sensor_health_check,
     compute_slot_priors,
     compute_zone_priors,
-    ensure_occupied_intervals_cache,
     observed_coverage,
     run_full_analysis,
-    run_interval_aggregation,
-    run_numeric_aggregation,
     start_prior_analysis,
+    truth_intervals,
 )
 from custom_components.area_occupancy.data.health import HealthIssueType
+from custom_components.area_occupancy.data.metrics import TickSample
 from custom_components.area_occupancy.data.occupancy_statistics import PriorsFromHours
 from custom_components.area_occupancy.db.utils import (
     apply_motion_timeout,
@@ -63,19 +61,6 @@ def _get_next_monday_at_hour(now: datetime, hour: int, minute: int = 0) -> datet
     )
 
 
-class TestPriorAnalyzerParameterValidation:
-    """Test PriorAnalyzer parameter validation."""
-
-    def test_prior_analyzer_init(self, coordinator: Mock) -> None:
-        """Test PriorAnalyzer initialization."""
-        area_name = coordinator.get_area_names()[0]
-        analyzer = PriorAnalyzer(coordinator, area_name)
-        assert analyzer.coordinator == coordinator
-        assert analyzer.db == coordinator.db
-        assert analyzer.area_name == area_name
-        assert analyzer.config == coordinator.areas[area_name].config
-
-
 class TestTimePriorsDST:
     """DST regression tests for local-time bucketing."""
 
@@ -97,9 +82,6 @@ class TestTimePriorsDST:
         On 2025-11-02 in America/New_York, 01:00 occurs twice. We occupy only the
         first 01:00 hour, so the prior for (Sunday, 01:00) should be ~0.5.
         """
-        area_name = coordinator.get_area_names()[0]
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
         period_start = datetime(2025, 11, 2, 4, 0, 0, tzinfo=dt_util.UTC)
         period_end = datetime(2025, 11, 2, 8, 0, 0, tzinfo=dt_util.UTC)
 
@@ -111,620 +93,16 @@ class TestTimePriorsDST:
             )
         ]
 
-        time_priors, _data_points = analyzer.calculate_time_priors(
+        time_priors, _data_points = compute_slot_priors(
             occupied_intervals, period_start, period_end
         )
 
         # 2025-11-02 is Sunday (weekday=6). Slot=1 for 01:00 local time.
         assert time_priors[(6, 1)] == pytest.approx(0.5, abs=1e-6)
 
-    def test_prior_analyzer_init_invalid_area(self, coordinator: Mock) -> None:
-        """Test PriorAnalyzer initialization with invalid area."""
-        with pytest.raises(ValueError, match="Area 'Invalid Area' not found"):
-            PriorAnalyzer(coordinator, "Invalid Area")
 
-
-class TestPriorAnalyzerWithRealDB:
-    """Integration tests for PriorAnalyzer with real database."""
-
-    def test_get_occupied_intervals_with_real_data(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test get_occupied_intervals with real database data."""
-        db = coordinator.db
-        area_name = coordinator.get_area_names()[0]
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
-        # Ensure area exists first (foreign key requirement)
-        db.save_area_data(area_name)
-
-        # Create test entity and interval
-        end = dt_util.utcnow()
-        start = end - timedelta(hours=1)
-
-        with db.get_session() as session:
-            entity = db.Entities(
-                entry_id=coordinator.entry_id,
-                area_name=area_name,
-                entity_id="binary_sensor.motion",
-                entity_type="motion",
-            )
-            session.add(entity)
-            session.commit()
-
-        with db.get_session() as session:
-            interval = db.Intervals(
-                entry_id=coordinator.entry_id,
-                area_name=area_name,
-                entity_id="binary_sensor.motion",
-                state="on",
-                start_time=start,
-                end_time=end,
-                duration_seconds=3600.0,
-                aggregation_level="raw",
-            )
-            session.add(interval)
-            session.commit()
-
-        # Get occupied intervals
-        # Note: Using raw calculation path since cache might not be populated
-        intervals = analyzer.get_occupied_intervals()
-        assert len(intervals) > 0
-
-
-class TestPriorAnalyzerCalculateAndUpdatePrior:
-    """Test PriorAnalyzer.calculate_and_update_prior method."""
-
-    @pytest.fixture(autouse=True)
-    def _fully_observed(self):
-        """Treat every moment as observed.
-
-        These tests predate observed time (#574); a fully observed window
-        is exactly the old whole-period denominator.
-        """
-        always = [(datetime(2000, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo=UTC))]
-        with patch(
-            "custom_components.area_occupancy.db.core.AreaOccupancyDB.get_observed_intervals",
-            return_value=always,
-        ):
-            yield
-
-    def test_no_data_at_all_logs_warning_and_preserves_prior(
-        self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
-    ) -> None:
-        """Test #520 Bug A Case 1: no interval data of any kind for this area.
-
-        Regression test for the silent freeze: when
-        ``get_first_interval_timestamp`` finds zero rows at all (not just
-        zero occupied rows) for the area's current ground-truth sensors,
-        the old code's ``_LOGGER.debug(...); return`` silently no-op'd with
-        no trace. This must now be visible: at minimum, a WARNING-level log
-        line, not DEBUG. The pre-existing prior (if any) is left untouched
-        this cycle (not reset to a default) -- but crucially,
-        ``last_calculation_at`` is NOT advanced, which is what lets
-        ``HealthMonitor``'s staleness check eventually flag a freeze that
-        persists across many cycles (see test_data_health.py's
-        test_stale_prior_recalculation_flagged).
-        """
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
-        original_prior = area.prior.global_prior
-        original_calc_at = area.prior.last_calculation_at
-
-        with (
-            patch.object(analyzer, "get_occupied_intervals", return_value=[]),
-            patch.object(
-                analyzer.db, "get_first_interval_timestamp", return_value=None
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis._LOGGER"
-            ) as mock_logger,
-        ):
-            analyzer.calculate_and_update_prior()
-
-        # Prior value and calculation timestamp are both untouched.
-        assert area.prior.global_prior == original_prior
-        assert area.prior.last_calculation_at == original_calc_at
-        # Must be visible at WARNING, not silently swallowed at DEBUG.
-        assert mock_logger.warning.called
-        warning_text = str(mock_logger.warning.call_args_list).lower()
-        assert "no interval data" in warning_text
-
-    def test_data_exists_zero_occupied_computes_low_prior(
-        self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
-    ) -> None:
-        """Test #520 Bug A Case 2: data exists but none of it is occupied.
-
-        This is a genuinely different situation from "no data at all" and
-        must NOT be treated the same way: the area has been observed for
-        long enough (clears the warm-up guard) and is legitimately quiet,
-        so the prior should move toward MIN_PRIOR rather than staying
-        frozen or being skipped.
-        """
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
-        now = freeze_time
-        first_seen = now - timedelta(hours=48)  # data exists for 48h
-
-        with (
-            patch.object(analyzer, "get_occupied_intervals", return_value=[]),
-            patch.object(
-                analyzer.db, "get_first_interval_timestamp", return_value=first_seen
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.dt_util.utcnow",
-                return_value=now,
-            ),
-        ):
-            analyzer.calculate_and_update_prior()
-
-        # occupied_duration=0 over a 48h span -> clamps to MIN_PRIOR (0.01),
-        # and last_calculation_at IS advanced (this was a real calculation,
-        # not a skip).
-        assert area.prior.global_prior == 0.01
-        assert area.prior.last_calculation_at is not None
-
-    def test_warmup_guard_defers_instead_of_clamping_to_max(
-        self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
-    ) -> None:
-        """Test #520 Bug B: a near-empty dataset must not clamp to MAX_PRIOR.
-
-        Before the fix, a single occupied interval starting minutes after a
-        sensor swap/reset computed occupied/elapsed ~= 1.0, which clamped
-        straight to 0.99 (MAX_PRIOR) every time. With the warm-up guard,
-        an observation span below PRIOR_WARMUP_MIN_SPAN_HOURS (25h) defers
-        the update entirely rather than trusting the noisy ratio.
-        """
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
-        now = freeze_time
-        # Sensor first seen only 10 minutes ago; its one interval so far is
-        # almost entirely occupied -- the exact shape that used to clamp to
-        # 0.99.
-        first_seen = now - timedelta(minutes=10)
-        occupied_start = first_seen
-        occupied_end = now - timedelta(minutes=1)
-        intervals = [(occupied_start, occupied_end)]
-
-        original_prior = area.prior.global_prior
-
-        with (
-            patch.object(analyzer, "get_occupied_intervals", return_value=intervals),
-            patch.object(
-                analyzer.db, "get_first_interval_timestamp", return_value=first_seen
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.dt_util.utcnow",
-                return_value=now,
-            ),
-        ):
-            analyzer.calculate_and_update_prior()
-
-        # Must NOT be clamped to 0.99 -- the update is deferred entirely.
-        assert area.prior.global_prior != 0.99
-        assert area.prior.global_prior == original_prior
-
-    def test_invalid_period_duration_sets_fallback_prior(
-        self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
-    ) -> None:
-        """Test the clock-skew defensive fallback: observation start after 'now'.
-
-        ``get_first_interval_timestamp`` returning a timestamp *after* now
-        can only happen from severe clock skew or a timezone bug -- the
-        defensive branch sets the safe MIN_PRIOR fallback rather than
-        computing a nonsensical negative-duration ratio.
-        """
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
-        now = freeze_time
-        future_first_seen = now + timedelta(hours=1)
-
-        with (
-            patch.object(analyzer, "get_occupied_intervals", return_value=[]),
-            patch.object(
-                analyzer.db,
-                "get_first_interval_timestamp",
-                return_value=future_first_seen,
-            ),
-        ):
-            analyzer.calculate_and_update_prior()
-
-        # Should set fallback prior of 0.01 (MIN_PRIOR)
-        assert area.prior.global_prior == 0.01
-
-    def test_valid_calculation_sets_correct_prior(
-        self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
-    ) -> None:
-        """Test that valid calculation produces correct prior value."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
-        # Create intervals: 4 hours occupied, sensor first seen 32h ago
-        # (clears the 25h warm-up-guard minimum from #520 Bug B).
-        now = freeze_time
-        first_seen = now - timedelta(hours=32)
-        occupied_start = now - timedelta(hours=32)
-        occupied_end = now - timedelta(hours=28)
-        intervals = [(occupied_start, occupied_end)]
-
-        with (
-            patch.object(analyzer, "get_occupied_intervals", return_value=intervals),
-            patch.object(
-                analyzer.db, "get_first_interval_timestamp", return_value=first_seen
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.dt_util.utcnow",
-                return_value=now,
-            ),
-        ):
-            # Mock dt_util.utcnow to return 'now' for period calculation
-            analyzer.calculate_and_update_prior()
-
-        # Period calculation:
-        # - period_start = max(lookback_start, first_seen) = first_seen (now - 32h)
-        # - period_end = now (quiet tail stays in the denominator, #483)
-        # - observation_span = 32 hours
-        # - occupied_duration = 4 hours
-        # - prior = 4h / 32h = 0.125
-        assert area.prior.global_prior == pytest.approx(0.125)
-
-    def test_quiet_tail_included_in_denominator(
-        self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
-    ) -> None:
-        """Test that a long quiet tail does not inflate the prior (#483).
-
-        Regression test: the period previously ended at last_interval_end
-        whenever the area had been quiet for >1h, which dropped the
-        known-unoccupied tail from the denominator and inflated the prior
-        on every overnight recalculation. The observation span here (30h)
-        also clears the #520 warm-up-guard minimum (25h).
-        """
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
-        # 6 hours occupied, ending 24 hours ago (long overnight quiet tail);
-        # sensor first seen 30 hours ago.
-        now = freeze_time
-        first_seen = now - timedelta(hours=30)
-        occupied_start = now - timedelta(hours=30)
-        occupied_end = now - timedelta(hours=24)
-        intervals = [(occupied_start, occupied_end)]
-
-        with (
-            patch.object(analyzer, "get_occupied_intervals", return_value=intervals),
-            patch.object(
-                analyzer.db, "get_first_interval_timestamp", return_value=first_seen
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.dt_util.utcnow",
-                return_value=now,
-            ),
-        ):
-            analyzer.calculate_and_update_prior()
-
-        # prior = 6h occupied / 30h period = 0.2, NOT 6h / 6h = 0.99
-        assert area.prior.global_prior == pytest.approx(0.2)
-
-    def test_prior_bounds_clamping_min(
-        self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
-    ) -> None:
-        """Test that prior values < 0.01 are clamped to 0.01."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
-        # Create intervals: very small occupancy (1 minute) in large period (50 hours)
-        now = freeze_time
-        occupied_start = now - timedelta(hours=50)
-        occupied_end = now - timedelta(hours=50, minutes=1)
-        intervals = [(occupied_start, occupied_end)]
-
-        with (
-            patch.object(analyzer, "get_occupied_intervals", return_value=intervals),
-            patch.object(
-                analyzer.db,
-                "get_first_interval_timestamp",
-                return_value=occupied_start,
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.dt_util.utcnow",
-                return_value=now,
-            ),
-        ):
-            analyzer.calculate_and_update_prior()
-
-        # Should be clamped to 0.01 minimum
-        assert area.prior.global_prior == 0.01
-
-    def test_invalid_intervals_filtered_out(
-        self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
-    ) -> None:
-        """Test that intervals with start > end are filtered out."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
-        # Create intervals with one invalid interval (start > end). First
-        # seen 26h ago to clear the #520 warm-up-guard minimum (25h).
-        now = freeze_time
-        first_seen = now - timedelta(hours=26)
-        valid_start = now - timedelta(hours=2)
-        valid_end = now - timedelta(hours=1)
-        invalid_start = now - timedelta(hours=1)
-        invalid_end = now - timedelta(hours=2)  # End before start
-
-        intervals = [
-            (valid_start, valid_end),  # Valid interval
-            (invalid_start, invalid_end),  # Invalid interval (start > end)
-        ]
-
-        with (
-            patch.object(analyzer, "get_occupied_intervals", return_value=intervals),
-            patch.object(
-                analyzer.db, "get_first_interval_timestamp", return_value=first_seen
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.dt_util.utcnow",
-                return_value=now,
-            ),
-        ):
-            analyzer.calculate_and_update_prior()
-
-        # Should filter out invalid interval and calculate based on valid one
-        # The invalid interval should be removed, so calculation proceeds normally
-        assert area.prior.global_prior is not None
-        assert area.prior.global_prior >= 0.01
-
-    def test_all_invalid_intervals_use_fallback(
-        self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
-    ) -> None:
-        """Test that when all intervals are invalid, fallback prior is used."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
-        # Create only invalid intervals (start > end). First seen 30h ago
-        # to clear the #520 warm-up-guard minimum (25h).
-        now = freeze_time
-        first_seen = now - timedelta(hours=30)
-        invalid_intervals = [
-            (now - timedelta(hours=1), now - timedelta(hours=2)),  # start > end
-            (now - timedelta(hours=3), now - timedelta(hours=4)),  # start > end
-        ]
-
-        with (
-            patch.object(
-                analyzer, "get_occupied_intervals", return_value=invalid_intervals
-            ),
-            patch.object(
-                analyzer.db, "get_first_interval_timestamp", return_value=first_seen
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.dt_util.utcnow",
-                return_value=now,
-            ),
-        ):
-            analyzer.calculate_and_update_prior()
-
-        # All intervals filtered out -> zero occupied duration -> fallback 0.01
-        assert area.prior.global_prior == 0.01
-
-    def test_period_end_before_first_interval_start_uses_now(
-        self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
-    ) -> None:
-        """Test normal calculation with multiple valid intervals."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
-        # Create valid intervals; first seen 30h ago to clear the #520
-        # warm-up-guard minimum (25h).
-        now = freeze_time
-        first_seen = now - timedelta(hours=30)
-        start1 = now - timedelta(hours=8)
-        end1 = now - timedelta(hours=7)
-        start2 = now - timedelta(hours=6)
-        end2 = now - timedelta(hours=5)
-        intervals = [(start1, end1), (start2, end2)]
-
-        with (
-            patch.object(analyzer, "get_occupied_intervals", return_value=intervals),
-            patch.object(
-                analyzer.db, "get_first_interval_timestamp", return_value=first_seen
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.dt_util.utcnow",
-                return_value=now,
-            ),
-        ):
-            analyzer.calculate_and_update_prior()
-
-        # Should calculate normally since intervals are valid
-        assert area.prior.global_prior is not None
-        assert area.prior.global_prior >= 0.01
-
-    def test_timezone_aware_intervals_converted_to_utc(
-        self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
-    ) -> None:
-        """Test that intervals with different timezones are converted to UTC."""
-        from datetime import timezone as tz
-
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
-        # Create intervals with EST timezone (UTC-5)
-        est = tz(timedelta(hours=-5))
-        now_utc = freeze_time
-        now_est = now_utc.astimezone(est)
-        first_seen = now_utc - timedelta(hours=26)
-
-        # Create intervals in EST
-        start_est = (now_est - timedelta(hours=2)).replace(tzinfo=est)
-        end_est = (now_est - timedelta(hours=1)).replace(tzinfo=est)
-        intervals = [(start_est, end_est)]
-
-        with (
-            patch.object(analyzer, "get_occupied_intervals", return_value=intervals),
-            patch.object(
-                analyzer.db, "get_first_interval_timestamp", return_value=first_seen
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.dt_util.utcnow",
-                return_value=now_utc,
-            ),
-        ):
-            analyzer.calculate_and_update_prior()
-
-        # Should convert to UTC and calculate normally
-        assert area.prior.global_prior is not None
-        assert area.prior.global_prior >= 0.01
-
-    def test_prior_bounds_clamping_max(
-        self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
-    ) -> None:
-        """Test that prior values > 0.99 are clamped to 0.99."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
-        # Create intervals: almost full occupancy (99.5 hours) in 100 hour period
-        now = freeze_time
-        start = now - timedelta(hours=100)
-        occupied_start = start
-        occupied_end = now - timedelta(hours=0.5)
-        intervals = [(occupied_start, occupied_end)]
-
-        with (
-            patch.object(analyzer, "get_occupied_intervals", return_value=intervals),
-            patch.object(
-                analyzer.db, "get_first_interval_timestamp", return_value=start
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.dt_util.utcnow",
-                return_value=now,
-            ),
-        ):
-            analyzer.calculate_and_update_prior()
-
-        # Should be clamped to 0.99 maximum
-        assert area.prior.global_prior == 0.99
-
-    @pytest.mark.parametrize(
-        ("save_return_value", "save_side_effect", "expected_log_level", "should_log"),
-        [
-            (True, None, None, False),  # Success: no logging
-            (False, None, "warning", True),  # Failure: logs warning
-            (
-                None,
-                RuntimeError("DB error"),
-                "warning",
-                True,
-            ),  # Exception: logs warning
-        ],
-    )
-    def test_database_save_handling(
-        self,
-        coordinator: AreaOccupancyCoordinator,
-        freeze_time: datetime,
-        save_return_value: bool | None,
-        save_side_effect: Exception | None,
-        expected_log_level: str | None,
-        should_log: bool,
-    ) -> None:
-        """Test database save handling for success, failure, and exception cases."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        analyzer = PriorAnalyzer(coordinator, area_name)
-
-        now = freeze_time
-        first_seen = now - timedelta(hours=30)
-        start = now - timedelta(hours=10)
-        intervals = [(start, now - timedelta(hours=8))]
-
-        with (
-            patch.object(analyzer, "get_occupied_intervals", return_value=intervals),
-            patch.object(
-                analyzer.db, "get_first_interval_timestamp", return_value=first_seen
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.dt_util.utcnow",
-                return_value=now,
-            ),
-        ):
-            patch_kwargs = {}
-            if save_side_effect is not None:
-                patch_kwargs["side_effect"] = save_side_effect
-            else:
-                patch_kwargs["return_value"] = save_return_value
-
-            with (
-                patch.object(
-                    analyzer.db, "save_global_prior", **patch_kwargs
-                ) as mock_save,
-                patch.object(analyzer.db, "save_time_priors", return_value=True),
-                patch(
-                    "custom_components.area_occupancy.data.analysis._LOGGER"
-                ) as mock_logger,
-            ):
-                analyzer.calculate_and_update_prior()
-
-                # Should have called save_global_prior
-                assert mock_save.called
-                # Prior should still be set regardless of save result
-                assert area.prior.global_prior is not None
-
-                # Check logging if expected (only for save_global_prior failures)
-                if should_log:
-                    # Verify warning was logged for save_global_prior failure
-                    warning_calls = [
-                        call
-                        for call in mock_logger.warning.call_args_list
-                        if "global prior" in str(call).lower()
-                    ]
-                    assert len(warning_calls) > 0
-
-    def test_error_handling_logs_error(
-        self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
-    ) -> None:
-        """Test that errors during calculation are logged but don't crash."""
-        area_name = coordinator.get_area_names()[0]
-        analyzer = PriorAnalyzer(coordinator, area_name)
-        now = dt_util.utcnow()
-        first_seen = now - timedelta(hours=30)
-
-        # Cause an error by making get_occupied_intervals raise ValueError.
-        # first_seen must clear the warm-up guard so execution actually
-        # reaches the get_occupied_intervals call.
-        with (
-            patch.object(
-                analyzer, "get_occupied_intervals", side_effect=ValueError("Test error")
-            ),
-            patch.object(
-                analyzer.db, "get_first_interval_timestamp", return_value=first_seen
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis._LOGGER"
-            ) as mock_logger,
-        ):
-            analyzer.calculate_and_update_prior()
-
-        # Should have logged error
-        mock_logger.error.assert_called()
-
-
-class TestPriorAnalyzerCalculateTimePriors:
-    """Test PriorAnalyzer.calculate_time_priors method."""
+class TestSlotPriors:
+    """``compute_slot_priors``: the weekly slots' arithmetic."""
 
     @pytest.fixture(autouse=True)
     def _set_default_tz_utc(self):
@@ -740,8 +118,6 @@ class TestPriorAnalyzerCalculateTimePriors:
         self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
     ) -> None:
         """Test time prior calculation with single interval in one slot."""
-        area_name = coordinator.get_area_names()[0]
-        analyzer = PriorAnalyzer(coordinator, area_name)
 
         # Create interval: Monday 10:00-10:30 (30 minutes in slot 10)
         now = freeze_time
@@ -753,7 +129,7 @@ class TestPriorAnalyzerCalculateTimePriors:
         period_start = monday - timedelta(days=1)
         period_end = monday + timedelta(days=1)
 
-        time_priors, data_points = analyzer.calculate_time_priors(
+        time_priors, data_points = compute_slot_priors(
             intervals, period_start, period_end
         )
 
@@ -769,8 +145,6 @@ class TestPriorAnalyzerCalculateTimePriors:
         self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
     ) -> None:
         """Test time prior calculation with interval spanning multiple slots."""
-        area_name = coordinator.get_area_names()[0]
-        analyzer = PriorAnalyzer(coordinator, area_name)
 
         # Create interval: Monday 10:30-11:30 (spans slots 10 and 11)
         now = freeze_time
@@ -782,9 +156,7 @@ class TestPriorAnalyzerCalculateTimePriors:
         period_start = monday - timedelta(days=1)
         period_end = monday + timedelta(days=1)
 
-        time_priors, _ = analyzer.calculate_time_priors(
-            intervals, period_start, period_end
-        )
+        time_priors, _ = compute_slot_priors(intervals, period_start, period_end)
 
         # Should have two slots
         slot_10 = (0, 10)
@@ -799,8 +171,6 @@ class TestPriorAnalyzerCalculateTimePriors:
         self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
     ) -> None:
         """Test that multiple weeks of data are tracked correctly."""
-        area_name = coordinator.get_area_names()[0]
-        analyzer = PriorAnalyzer(coordinator, area_name)
 
         # Create intervals on same day/time across 3 weeks
         now = freeze_time
@@ -814,7 +184,7 @@ class TestPriorAnalyzerCalculateTimePriors:
         period_start = monday_week1 - timedelta(days=1)
         period_end = monday_week1 + timedelta(days=21)
 
-        time_priors, data_points = analyzer.calculate_time_priors(
+        time_priors, data_points = compute_slot_priors(
             intervals, period_start, period_end
         )
 
@@ -831,8 +201,6 @@ class TestPriorAnalyzerCalculateTimePriors:
         self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
     ) -> None:
         """Test that time priors are clamped to [0.03, 0.9] bounds."""
-        area_name = coordinator.get_area_names()[0]
-        analyzer = PriorAnalyzer(coordinator, area_name)
 
         # Create interval that would result in very high prior (>0.9)
         now = freeze_time
@@ -845,9 +213,7 @@ class TestPriorAnalyzerCalculateTimePriors:
         period_start = monday - timedelta(days=1)
         period_end = monday + timedelta(days=1)
 
-        time_priors, _ = analyzer.calculate_time_priors(
-            intervals, period_start, period_end
-        )
+        time_priors, _ = compute_slot_priors(intervals, period_start, period_end)
 
         slot_key = (0, 10)
         assert slot_key in time_priors
@@ -861,9 +227,7 @@ class TestPriorAnalyzerCalculateTimePriors:
         )  # 1 minute = 0.017, should clamp to 0.03.
         intervals2 = [(interval_start2, interval_end2)]
 
-        time_priors2, _ = analyzer.calculate_time_priors(
-            intervals2, period_start, period_end
-        )
+        time_priors2, _ = compute_slot_priors(intervals2, period_start, period_end)
 
         assert slot_key in time_priors2
         # Should be clamped to 0.03.
@@ -879,8 +243,6 @@ class TestPriorAnalyzerCalculateTimePriors:
         read back as the unlearned fallback, which outranks genuinely
         low-occupancy slots.
         """
-        area_name = coordinator.get_area_names()[0]
-        analyzer = PriorAnalyzer(coordinator, area_name)
 
         # Create interval only in one slot
         now = freeze_time
@@ -890,9 +252,7 @@ class TestPriorAnalyzerCalculateTimePriors:
         period_start = monday - timedelta(days=1)
         period_end = monday + timedelta(days=1)
 
-        time_priors, _ = analyzer.calculate_time_priors(
-            intervals, period_start, period_end
-        )
+        time_priors, _ = compute_slot_priors(intervals, period_start, period_end)
 
         # The period spans two days, so all 48 covered slots are written.
         assert len(time_priors) == 48
@@ -906,8 +266,6 @@ class TestPriorAnalyzerCalculateTimePriors:
         self, coordinator: AreaOccupancyCoordinator, freeze_time: datetime
     ) -> None:
         """Test interval exactly at slot boundary."""
-        area_name = coordinator.get_area_names()[0]
-        analyzer = PriorAnalyzer(coordinator, area_name)
 
         # Create interval starting exactly at hour boundary
         now = freeze_time
@@ -917,9 +275,7 @@ class TestPriorAnalyzerCalculateTimePriors:
         period_start = monday - timedelta(days=1)
         period_end = monday + timedelta(days=1)
 
-        time_priors, _ = analyzer.calculate_time_priors(
-            intervals, period_start, period_end
-        )
+        time_priors, _ = compute_slot_priors(intervals, period_start, period_end)
 
         # Occupancy lands in slot 10 only — the end is exclusive at 11:00 — so
         # slot 11 is written as covered-but-empty rather than omitted.
@@ -930,204 +286,12 @@ class TestPriorAnalyzerCalculateTimePriors:
 class TestOrchestrationFunctions:
     """Test orchestration functions in analysis module."""
 
-    async def test_ensure_occupied_intervals_cache_valid(
+    async def test_the_prior_comes_from_the_statistics(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        """Test ensure_occupied_intervals_cache when cache is valid."""
-
-        with patch(
-            "custom_components.area_occupancy.data.analysis.is_occupied_intervals_cache_valid",
-            return_value=True,
-        ):
-            # Should not populate cache if valid
-            await ensure_occupied_intervals_cache(coordinator)
-
-    async def test_ensure_occupied_intervals_cache_invalid_populates(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test ensure_occupied_intervals_cache populates cache when invalid."""
-
-        with (
-            patch(
-                "custom_components.area_occupancy.data.analysis.is_occupied_intervals_cache_valid",
-                return_value=False,
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
-            ) as mock_analyzer_class,
-            patch.object(
-                coordinator.db, "save_occupied_intervals_cache", return_value=True
-            ) as mock_save,
-        ):
-            # Mock analyzer instance
-            mock_analyzer = Mock()
-            mock_analyzer.get_occupied_intervals.return_value = [
-                (dt_util.utcnow() - timedelta(hours=1), dt_util.utcnow())
-            ]
-            mock_analyzer_class.return_value = mock_analyzer
-
-            await ensure_occupied_intervals_cache(coordinator)
-
-            # Should have called save_occupied_intervals_cache
-            assert mock_save.called
-
-    async def test_ensure_occupied_intervals_cache_no_intervals_warns(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test ensure_occupied_intervals_cache logs warning when no intervals found."""
-        with (
-            patch(
-                "custom_components.area_occupancy.data.analysis.is_occupied_intervals_cache_valid",
-                return_value=False,
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
-            ) as mock_analyzer_class,
-            patch(
-                "custom_components.area_occupancy.data.analysis._LOGGER"
-            ) as mock_logger,
-        ):
-            # Mock analyzer instance returning empty intervals
-            mock_analyzer = Mock()
-            mock_analyzer.get_occupied_intervals.return_value = []
-            mock_analyzer_class.return_value = mock_analyzer
-
-            await ensure_occupied_intervals_cache(coordinator)
-
-            # Should have logged warning
-            mock_logger.warning.assert_called()
-
-    @pytest.mark.parametrize(
-        ("function_name", "success", "expected_results"),
-        [
-            (
-                "run_interval_aggregation",
-                True,
-                {"daily": 10, "weekly": 5, "monthly": 2},
-            ),
-            ("run_interval_aggregation", False, None),
-            ("run_numeric_aggregation", True, {"hourly": 100, "weekly": 20}),
-            ("run_numeric_aggregation", False, None),
-        ],
-    )
-    async def test_aggregation_function(
-        self,
-        coordinator: AreaOccupancyCoordinator,
-        function_name: str,
-        success: bool,
-        expected_results: dict[str, int] | None,
-    ) -> None:
-        """Test aggregation functions (interval/numeric) for success and failure cases."""
-        if function_name == "run_interval_aggregation":
-            function = run_interval_aggregation
-            db_method = "run_interval_aggregation"
-        else:
-            function = run_numeric_aggregation
-            db_method = "run_numeric_aggregation"
-
-        if success:
-            with patch.object(coordinator.db, db_method, return_value=expected_results):
-                result = await function(coordinator, return_results=True)
-                assert result == expected_results
-        else:
-            with (
-                patch.object(
-                    coordinator.db,
-                    db_method,
-                    side_effect=RuntimeError("DB error"),
-                ),
-                patch(
-                    "custom_components.area_occupancy.data.analysis._LOGGER"
-                ) as mock_logger,
-            ):
-                result = await function(coordinator, return_results=True)
-                assert result is None
-                mock_logger.error.assert_called()
-
-    async def test_start_prior_analysis_success(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test start_prior_analysis calls calculate_and_update_prior."""
+        """The global prior and every weekly slot come from the statistics."""
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
-
-        with patch(
-            "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
-        ) as mock_analyzer_class:
-            mock_analyzer = Mock()
-            mock_analyzer.calculate_and_update_prior = Mock()
-            mock_analyzer_class.return_value = mock_analyzer
-
-            await start_prior_analysis(coordinator, area_name, area.prior)
-
-            # Should have called calculate_and_update_prior
-            mock_analyzer.calculate_and_update_prior.assert_called_once()
-
-    async def test_start_prior_analysis_error_logs(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test start_prior_analysis logs error but doesn't raise."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-
-        with (
-            patch(
-                "custom_components.area_occupancy.data.analysis.PriorAnalyzer",
-                side_effect=ValueError("Test error"),
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis._LOGGER"
-            ) as mock_logger,
-        ):
-            # Should not raise
-            await start_prior_analysis(coordinator, area_name, area.prior)
-            mock_logger.error.assert_called()
-
-    async def test_start_prior_analysis_reloads_time_priors_after_save(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test the time-prior cache holds this run's saved values afterwards.
-
-        ``time_prior`` never reads SQLite, so refreshes during the analysis
-        keep using the previous snapshot; the executor reload once the save
-        is done is what publishes this run's values.
-        """
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        coordinator.db.save_area_data(area_name)
-        now = dt_util.utcnow()
-        slot = (2, 9)
-
-        def _analyze(_days: int) -> None:
-            area.prior.set_global_prior(0.3)
-            # A refresh during the analysis reads the cache, not SQLite.
-            _ = area.prior.time_prior
-            assert coordinator.db.save_time_priors(
-                area_name=area_name,
-                time_priors={slot: 0.42},
-                data_period_start=now - timedelta(days=7),
-                data_period_end=now,
-                data_points_per_slot={slot: 5},
-            )
-
-        with patch(
-            "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
-        ) as mock_analyzer_class:
-            mock_analyzer_class.return_value.calculate_and_update_prior = Mock(
-                side_effect=_analyze
-            )
-            await start_prior_analysis(coordinator, area_name, area.prior)
-
-        assert area.prior._cached_time_priors is not None
-        assert area.prior._cached_time_priors[slot] == pytest.approx(0.42)
-
-    async def test_statistics_take_over_once_ready(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """The prior from statistics replaces the database's; both are kept."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        coordinator.db.save_area_data(area_name)
         result = PriorsFromHours(
             global_prior=0.2,
             time_priors={(2, 9): 0.6},
@@ -1136,23 +300,15 @@ class TestOrchestrationFunctions:
             occupied_seconds=18000.0,
         )
 
-        with (
-            patch(
-                "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
-            ) as mock_analyzer_class,
-            patch.object(
-                coordinator.prior_statistics,
-                "async_priors",
-                AsyncMock(return_value=result),
-            ),
+        with patch.object(
+            coordinator.prior_statistics,
+            "async_priors",
+            AsyncMock(return_value=result),
         ):
-            mock_analyzer_class.return_value.calculate_and_update_prior = Mock(
-                side_effect=lambda _days: area.prior.set_global_prior(0.3)
-            )
             await start_prior_analysis(coordinator, area_name, area.prior)
 
         assert area.prior.global_prior == pytest.approx(0.2)
-        assert area.prior.database_global_prior == pytest.approx(0.3)
+        assert area.prior.last_calculation_at is not None
         assert area.prior.source == "statistics"
         assert area.prior._cached_time_priors is not None
         assert area.prior._cached_time_priors[(2, 9)] == pytest.approx(0.6)
@@ -1176,96 +332,39 @@ class TestOrchestrationFunctions:
         ],
         ids=["not-ready", "warming-up"],
     )
-    async def test_database_prior_kept_without_statistics(
+    async def test_the_last_prior_is_kept_until_the_statistics_have_one(
         self,
         coordinator: AreaOccupancyCoordinator,
         statistics: PriorsFromHours | None,
     ) -> None:
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        coordinator.db.save_area_data(area_name)
+        """Not ready, or still warming up: the restored prior stays, unchanged.
 
-        with (
-            patch(
-                "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
-            ) as mock_analyzer_class,
-            patch.object(
-                coordinator.prior_statistics,
-                "async_priors",
-                AsyncMock(return_value=statistics),
-            ),
-        ):
-            mock_analyzer_class.return_value.calculate_and_update_prior = Mock(
-                side_effect=lambda _days: area.prior.set_global_prior(0.3)
-            )
-            await start_prior_analysis(coordinator, area_name, area.prior)
-
-        assert area.prior.global_prior == pytest.approx(0.3)
-        assert area.prior.source == "database"
-
-    async def test_deferred_database_run_keeps_the_database_values(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """A database run that defers must not adopt the statistics' prior.
-
-        Hour 1: database 0.3, statistics 0.2 in use. Hour 2: the database
-        defers (sensor-change warm-up) and statistics fail: the database's
-        0.3 and its slots come back, labelled "database".
+        ``last_calculation_at`` doesn't move either, so the health check can
+        still flag a prior that never updates (#520).
         """
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
-        coordinator.db.save_area_data(area_name)
-        statistics = PriorsFromHours(
-            global_prior=0.2,
-            time_priors={(2, 9): 0.6},
-            data_points={(2, 9): 4},
-            observed_seconds=90000.0,
-            occupied_seconds=18000.0,
-        )
-        analyzer = "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
-        with (
-            patch(analyzer) as mock_analyzer_class,
-            patch.object(
-                coordinator.prior_statistics,
-                "async_priors",
-                AsyncMock(return_value=statistics),
-            ),
-        ):
-            mock_analyzer_class.return_value.calculate_and_update_prior = Mock(
-                side_effect=lambda _days: area.prior.set_global_prior(0.3)
-            )
-            await start_prior_analysis(coordinator, area_name, area.prior)
-        assert area.prior.global_prior == pytest.approx(0.2)
-        database_slots = area.prior.database_time_priors
-        assert database_slots is not None
-        assert database_slots[(2, 9)] != pytest.approx(0.6)
+        calculated = dt_util.utcnow() - timedelta(hours=5)
+        area.prior.set_global_prior(0.3, calculation_date=calculated)
+        area.prior.source = "database"
 
-        with (
-            patch(analyzer) as mock_analyzer_class,
-            patch.object(
-                coordinator.prior_statistics,
-                "async_priors",
-                AsyncMock(side_effect=HomeAssistantError("recorder gone")),
-            ),
+        with patch.object(
+            coordinator.prior_statistics,
+            "async_priors",
+            AsyncMock(return_value=statistics),
         ):
-            mock_analyzer_class.return_value.calculate_and_update_prior = Mock()
             await start_prior_analysis(coordinator, area_name, area.prior)
 
-        assert area.prior.database_global_prior == pytest.approx(0.3)
         assert area.prior.global_prior == pytest.approx(0.3)
+        assert area.prior.last_calculation_at == calculated
         assert area.prior.source == "database"
-        assert area.prior._cached_time_priors is not None
-        assert area.prior._cached_time_priors[(2, 9)] == pytest.approx(
-            database_slots[(2, 9)]
-        )
 
-    async def test_quarter_hour_zones_keep_the_database_slots(
+    async def test_quarter_hour_zones_use_the_statistics_slots(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        """Where the clock is a quarter-hour off, only the global prior switches."""
+        """Nepal's slots come from the statistics too, now nothing else has them."""
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
-        coordinator.db.save_area_data(area_name)
         statistics = PriorsFromHours(
             global_prior=0.2,
             time_priors={(2, 9): 0.6},
@@ -1276,72 +375,37 @@ class TestOrchestrationFunctions:
         previous = dt_util.get_default_time_zone()
         dt_util.set_default_time_zone(ZoneInfo("Asia/Kathmandu"))
         try:
-            with (
-                patch(
-                    "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
-                ) as mock_analyzer_class,
-                patch.object(
-                    coordinator.prior_statistics,
-                    "async_priors",
-                    AsyncMock(return_value=statistics),
-                ),
+            with patch.object(
+                coordinator.prior_statistics,
+                "async_priors",
+                AsyncMock(return_value=statistics),
             ):
-                mock_analyzer_class.return_value.calculate_and_update_prior = Mock(
-                    side_effect=lambda _days: area.prior.set_global_prior(0.3)
-                )
                 await start_prior_analysis(coordinator, area_name, area.prior)
         finally:
             dt_util.set_default_time_zone(previous)
 
-        assert area.prior.global_prior == pytest.approx(0.2)
         assert area.prior.source == "statistics"
-        assert area.prior._cached_time_priors is area.prior.database_time_priors
+        assert area.prior._cached_time_priors is not None
+        assert area.prior._cached_time_priors[(2, 9)] == pytest.approx(0.6)
 
-    async def test_a_statistics_failure_keeps_the_database_prior(
+    async def test_a_statistics_failure_keeps_the_last_prior(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
-        coordinator.db.save_area_data(area_name)
+        area.prior.set_global_prior(0.3)
+        area.prior.publish_time_priors({(2, 9): (0.5, 3)})
 
-        with (
-            patch(
-                "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
-            ) as mock_analyzer_class,
-            patch.object(
-                coordinator.prior_statistics,
-                "async_priors",
-                AsyncMock(side_effect=HomeAssistantError("recorder gone")),
-            ),
+        with patch.object(
+            coordinator.prior_statistics,
+            "async_priors",
+            AsyncMock(side_effect=HomeAssistantError("recorder gone")),
         ):
-            mock_analyzer_class.return_value.calculate_and_update_prior = Mock(
-                side_effect=lambda _days: area.prior.set_global_prior(0.3)
-            )
             await start_prior_analysis(coordinator, area_name, area.prior)
 
         assert area.prior.global_prior == pytest.approx(0.3)
-        assert area.prior.source == "database"
-
-    async def test_start_prior_analysis_reloads_time_priors_on_error(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test a failed analysis still leaves the time-prior cache warm."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-
-        def _fail(_days: int) -> None:
-            area.prior.set_global_prior(0.3)
-            raise RuntimeError("analysis failed after invalidating the cache")
-
-        with patch(
-            "custom_components.area_occupancy.data.analysis.PriorAnalyzer"
-        ) as mock_analyzer_class:
-            mock_analyzer_class.return_value.calculate_and_update_prior = Mock(
-                side_effect=_fail
-            )
-            await start_prior_analysis(coordinator, area_name, area.prior)
-
         assert area.prior._cached_time_priors is not None
+        assert area.prior._cached_time_priors[(2, 9)] == pytest.approx(0.5)
 
     async def test_refresh_step_reloads_adjacency_snapshot_first(
         self, coordinator: AreaOccupancyCoordinator
@@ -1350,7 +414,6 @@ class TestOrchestrationFunctions:
         calls: list[str] = []
 
         with (
-            patch.object(coordinator.db, "sync_states", new=AsyncMock()),
             patch.object(coordinator.hass, "async_add_executor_job", new=AsyncMock()),
             patch.object(
                 coordinator,
@@ -1374,7 +437,6 @@ class TestOrchestrationFunctions:
     ) -> None:
         """Test a failed reload still publishes the refresh, then fails the step."""
         with (
-            patch.object(coordinator.db, "sync_states", new=AsyncMock()),
             patch.object(coordinator.hass, "async_add_executor_job", new=AsyncMock()),
             patch.object(
                 coordinator,
@@ -1404,14 +466,19 @@ class TestRunFullAnalysisCancellation:
     ) -> None:
         """Stop requested before the pipeline starts → nothing runs.
 
-        Patches the per-step DB calls so we can assert *none* of them
-        were invoked. ``run_full_analysis`` must also not raise — clean
-        cancellation isn't a failure that should trigger backoff.
+        Patches the steps' work so we can assert *none* of it was invoked.
+        ``run_full_analysis`` must also not raise — clean cancellation
+        isn't a failure that should trigger backoff.
         """
         coordinator._stop_requested = True
 
         with (
-            patch.object(coordinator.db, "sync_states", new=AsyncMock()) as mock_sync,
+            patch.object(
+                coordinator, "async_prepare_prior_statistics", new=AsyncMock()
+            ) as mock_prepare,
+            patch.object(
+                coordinator, "async_apply_sensor_statistics", new=AsyncMock()
+            ) as mock_likelihoods,
             patch.object(
                 coordinator.hass,
                 "async_add_executor_job",
@@ -1422,10 +489,10 @@ class TestRunFullAnalysisCancellation:
             # is silent. Just await and verify no work happened.
             await run_full_analysis(coordinator)
 
-        # Step 1 (``sync_states``) and step 2 (``periodic_health_check`` via
-        # executor) both gate behind ``_run_step``'s stop-requested check.
-        # If either fired, ``_run_step`` failed to honour the flag.
-        mock_sync.assert_not_called()
+        # Every step gates behind ``_run_step``'s stop-requested check. If
+        # any fired, ``_run_step`` failed to honour the flag.
+        mock_prepare.assert_not_called()
+        mock_likelihoods.assert_not_called()
         mock_executor.assert_not_called()
 
     async def test_cancelled_run_does_not_pollute_last_analysis_duration(
@@ -1443,13 +510,10 @@ class TestRunFullAnalysisCancellation:
         coordinator._last_analysis_duration_ms = 250_000.0
         coordinator._stop_requested = True
 
-        with (
-            patch.object(coordinator.db, "sync_states", new=AsyncMock()),
-            patch.object(
-                coordinator.hass,
-                "async_add_executor_job",
-                new=AsyncMock(),
-            ),
+        with patch.object(
+            coordinator.hass,
+            "async_add_executor_job",
+            new=AsyncMock(),
         ):
             await run_full_analysis(coordinator)
 
@@ -1470,7 +534,6 @@ class TestRunFullAnalysisCancellation:
         coordinator._stop_requested = True
 
         with (
-            patch.object(coordinator.db, "sync_states", new=AsyncMock()),
             patch.object(
                 coordinator.hass,
                 "async_add_executor_job",
@@ -1518,21 +581,18 @@ class TestHealthEnabledToggle:
     async def test_pipeline_health_check_runs_when_enabled(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        """With the toggle on, ``check_pipeline_health`` is invoked normally."""
-        with (
-            patch.object(
-                type(coordinator.integration_config),
-                "health_enabled",
-                new=True,
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.get_area_created_at",
-                return_value=dt_util.utcnow() - timedelta(days=30),
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.get_occupied_intervals_cache_age_hours",
-                return_value=1.0,
-            ),
+        """With the toggle on, ``check_pipeline_health`` is invoked normally.
+
+        The area's age comes from when AOD first saw it (the learned-state
+        Store); the occupied-intervals cache went with the database.
+        """
+        created = dt_util.utcnow() - timedelta(days=30)
+        for area in coordinator.areas.values():
+            coordinator.learned_state.capture(area, {}, created_at=created)
+        with patch.object(
+            type(coordinator.integration_config),
+            "health_enabled",
+            new=True,
         ):
             for area in coordinator.areas.values():
                 area._health_monitor = Mock()
@@ -1542,6 +602,9 @@ class TestHealthEnabledToggle:
             for area in coordinator.areas.values():
                 area.health_monitor.check_pipeline_health.assert_called_once()
                 area.health_monitor.clear_all_issues.assert_not_called()
+                kwargs = area.health_monitor.check_pipeline_health.call_args.kwargs
+                assert kwargs["area_age_hours"] == pytest.approx(30 * 24, abs=0.1)
+                assert kwargs["cache_age_hours"] is None
 
 
 class TestSensorHealthAwayMode:
@@ -2251,7 +1314,7 @@ class TestObservedCoverage:
 
 
 class TestPriorUsesObservedTime:
-    """End to end through the DB: the motion sensor's rows define observed time."""
+    """Through the seed: the motion sensor's rows define observed time."""
 
     def test_global_prior_over_observed_time(
         self, coordinator: AreaOccupancyCoordinator
@@ -2259,9 +1322,15 @@ class TestPriorUsesObservedTime:
         """Motion rows 0-10h and 24-48h (offline between), occupied 3 h.
 
         Expected 3/34 = 0.0882; the whole-window denominator gave 0.0625.
+        The seed reads the database's observed spans and turns them into the
+        hours the statistics keep; the prior from those hours is the answer.
         """
+        from custom_components.area_occupancy.data.occupancy_statistics import (
+            priors_from_hours,
+        )
+        from custom_components.area_occupancy.database_seed import prior_hours
+
         area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
         db = coordinator.db
         db.save_area_data(area_name)
         with db.get_session() as session:
@@ -2294,29 +1363,18 @@ class TestPriorUsesObservedTime:
                     )
                 )
             session.commit()
-        analyzer = PriorAnalyzer(coordinator, area_name)
 
-        with (
-            patch.object(
-                analyzer,
-                "get_occupied_intervals",
-                return_value=[(_h(5), _h(7)), (_h(40), _h(41))],
-            ),
-            patch.object(
-                analyzer.db, "get_first_interval_timestamp", return_value=_h(0)
-            ),
-            patch(
-                "custom_components.area_occupancy.data.analysis.dt_util.utcnow",
-                return_value=_h(48),
-            ),
-            patch(
-                "custom_components.area_occupancy.db.queries.dt_util.utcnow",
-                return_value=_h(48),
-            ),
+        with patch(
+            "custom_components.area_occupancy.db.queries.dt_util.utcnow",
+            return_value=_h(48),
         ):
-            analyzer.calculate_and_update_prior()
+            observed = db.get_observed_intervals(area_name, start_time=_h(0))
+        hours, current = prior_hours(
+            [(_h(5), _h(7)), (_h(40), _h(41))], observed, [], _h(0), _h(48)
+        )
+        result = priors_from_hours(hours, _h(0), _h(48), current)
 
-        assert area.prior.global_prior == pytest.approx(3 / 34)
+        assert result.global_prior == pytest.approx(3 / 34)
 
 
 class TestZoneObservedTime:
@@ -2392,3 +1450,30 @@ class TestAwaySpans:
         ):
             await coordinator.async_refresh_away_spans()
         assert coordinator.away_spans == []
+
+
+class TestTruthIntervals:
+    """The accuracy scores' ground truth, from the ticks' live labels (#721)."""
+
+    @staticmethod
+    def _tick(hours: float, truth: bool | None) -> TickSample:
+        return TickSample(
+            timestamp=_h(hours), probability=0.5, occupied=False, truth=truth
+        )
+
+    def test_each_label_holds_until_the_next_tick(self) -> None:
+        ticks = [
+            self._tick(0, False),
+            self._tick(1, True),
+            self._tick(2, True),
+            self._tick(3, False),
+            self._tick(5, True),
+        ]
+        assert truth_intervals(ticks, _h(6)) == [(_h(1), _h(3)), (_h(5), _h(6))]
+
+    def test_an_unknown_label_is_not_occupied(self) -> None:
+        ticks = [self._tick(0, None), self._tick(1, True), self._tick(2, None)]
+        assert truth_intervals(ticks, _h(3)) == [(_h(1), _h(2))]
+
+    def test_no_ticks_no_truth(self) -> None:
+        assert truth_intervals([], _h(1)) == []

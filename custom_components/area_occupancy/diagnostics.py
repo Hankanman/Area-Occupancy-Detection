@@ -27,7 +27,6 @@ from .const import (
     DEVICE_SW_VERSION,
     LIKELIHOOD_DIFF_TOLERANCE,
     ONLINE_PRIOR_DIFF_TOLERANCE,
-    TRANSITION_DIFF_TOLERANCE,
 )
 from .data.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
@@ -36,7 +35,6 @@ from .data.metrics import (
     metrics_to_diagnostics,
     pool_days,
 )
-from .db import queries
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -193,7 +191,7 @@ def _health_snapshot(area: Area) -> dict[str, Any]:
 def _prior_statistics(
     coordinator: AreaOccupancyCoordinator, area_name: str, area: Area
 ) -> dict[str, Any]:
-    """Where the prior comes from, and the database's value beside it (#500)."""
+    """Where the prior comes from, and its statistics' state (#500)."""
     prior = area.prior
     series = coordinator.prior_statistics.series(area_name)
     occupied, observed, *_ = series.accumulator.current if series else (0.0, 0.0)
@@ -201,9 +199,6 @@ def _prior_statistics(
         "source": prior.source,
         "global_prior": round(prior.global_prior, 4)
         if prior.global_prior is not None
-        else None,
-        "database_global_prior": round(prior.database_global_prior, 4)
-        if prior.database_global_prior is not None
         else None,
         "statistics_key": area.statistics_key,
         "seeded": series.seeded if series else False,
@@ -361,15 +356,15 @@ def _area_snapshot(
             now = dt_util.utcnow()
             online_value = estimator.prior(now)
             if online_value is not None:
-                db_prior = area.prior.database_global_prior
-                if db_prior is None:
-                    db_prior = area.prior.global_prior
+                live_prior = area.prior.global_prior
                 current["online_prior"] = {
                     "shadow_mode": True,
                     "value": round(online_value, 4),
-                    "db_prior": round(db_prior, 4) if db_prior is not None else None,
-                    "diff": round(online_value - db_prior, 4)
-                    if db_prior is not None
+                    "live_prior": round(live_prior, 4)
+                    if live_prior is not None
+                    else None,
+                    "diff": round(online_value - live_prior, 4)
+                    if live_prior is not None
                     else None,
                     "observed_days": round(estimator.observed_days(now), 2),
                     # Weekly-bucket extension (#500 phase 2)
@@ -392,11 +387,9 @@ def _area_snapshot(
                 }
         likelihood_shadow = coordinator.likelihood_shadow_for(area_name)
         if likelihood_shadow is not None:
-            from .data.analysis import db_likelihoods  # noqa: PLC0415
+            from .data.analysis import live_likelihoods  # noqa: PLC0415
 
-            comparison = likelihood_shadow.compare(
-                coordinator.database_likelihoods.get(area_name) or db_likelihoods(area)
-            )
+            comparison = likelihood_shadow.compare(live_likelihoods(area))
             current["likelihood_shadow"] = {
                 "shadow_mode": True,
                 "engaged": False,
@@ -493,44 +486,23 @@ def _area_snapshot(
     return snapshot
 
 
-def _collect_db_stats(coordinator: AreaOccupancyCoordinator) -> dict[str, Any]:
-    """Collect database row counts and per-area cache freshness.
-
-    Runs on the executor pool — caller must wrap with async_add_executor_job.
-    """
-    db = coordinator.db
-    stats: dict[str, Any] = {}
-
-    try:
-        with db.get_session() as session:
-            stats["interval_count"] = session.query(db.Intervals).count()
-            stats["prior_count"] = session.query(db.Priors).count()
-            stats["correlation_count"] = session.query(db.Correlations).count()
-            stats["entity_count"] = session.query(db.Entities).count()
-            stats["area_count"] = session.query(db.Areas).count()
-    except _DB_EXCEPTIONS as err:
-        _LOGGER.warning(
-            "Diagnostics: failed to read DB row counts: %s", err, exc_info=True
-        )
-        stats["counts_error"] = repr(err)
-
-    cache_status: dict[str, dict[str, Any]] = {}
-    for area_name in coordinator.areas:
-        try:
-            cache_status[area_name] = {
-                "valid": queries.is_occupied_intervals_cache_valid(db, area_name),
-            }
-        except _DB_EXCEPTIONS as err:
-            _LOGGER.warning(
-                "Diagnostics: failed to check cache validity for '%s': %s",
-                area_name,
-                err,
-                exc_info=True,
-            )
-            cache_status[area_name] = {"error": repr(err)}
-    stats["occupied_intervals_cache"] = cache_status
-
-    return stats
+def _storage_section(coordinator: AreaOccupancyCoordinator) -> dict[str, Any]:
+    """Where learning is kept, and how far the upgrade's seeding has got (#721)."""
+    zones: dict[str, Any] = {}
+    for key in coordinator.zone_members():
+        series = coordinator.zone_statistics.series(key)
+        zones[key] = {
+            "seeded": series.seeded if series else False,
+            "ready": series.ready if series else False,
+        }
+    return {
+        # Long-term statistics and Stores; the old database is only read
+        # to seed them, from a copy, until migrated is true.
+        "backend": "statistics",
+        "migrated_from_database": coordinator.learned_state.migrated,
+        "all_seeded": coordinator.statistics_seeded(),
+        "zones": zones,
+    }
 
 
 async def async_get_config_entry_diagnostics(
@@ -571,34 +543,22 @@ async def async_get_config_entry_diagnostics(
     ]
 
     try:
-        database_section = await hass.async_add_executor_job(
-            _collect_db_stats, coordinator
-        )
-    except Exception as err:  # noqa: BLE001 — executor failure is opaque
+        storage_section = _storage_section(coordinator)
+    except Exception as err:  # noqa: BLE001
         _LOGGER.warning(
-            "Diagnostics: failed to dispatch DB stats collection: %s",
-            err,
-            exc_info=True,
+            "Diagnostics: failed to describe storage: %s", err, exc_info=True
         )
-        database_section = {"error": repr(err)}
+        storage_section = {"error": repr(err)}
 
     transitions = coordinator.transition_shadow
-    comparison = transitions.compare(coordinator.db_transition_counts())
     return {
         "integration": integration_section,
         "areas": areas_section,
-        "database": database_section,
-        # Area transitions learned live, beside the database's (#603).
-        "transition_shadow": {
-            # Seeded: these counts drive the adjacency boost (#500).
-            "shadow_mode": not transitions.state.seeded,
-            "engaged": transitions.state.seeded,
-            "max_diff": comparison["max_diff"],
-            "diff_tolerance": TRANSITION_DIFF_TOLERANCE,
-            "days_within_tolerance": transitions.days_within_tolerance(
-                TRANSITION_DIFF_TOLERANCE
-            ),
-            "diff_history": transitions.state.diff_history[-14:],
-            "chains": comparison["chains"],
+        "storage": storage_section,
+        # Area transitions, learned live (#603); once seeded they drive the
+        # adjacency boost (#500).
+        "transitions": {
+            "seeded": transitions.state.seeded,
+            "chains": len(transitions.snapshot_counts()),
         },
     }

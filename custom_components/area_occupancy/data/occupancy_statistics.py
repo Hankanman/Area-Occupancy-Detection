@@ -21,8 +21,8 @@ half-hours, each counted in the local hour it starts in. That is exact
 wherever local time is a whole number of half-hours from UTC, which covers
 India, Iran, Newfoundland and central Australia as well as whole-hour
 zones. Where it isn't (Nepal, the Chatham Islands), a half-hour spans two
-local hours, so callers keep the database's weekly slots there
-(:func:`half_hour_offsets`).
+local hours and is shared between them equally: close to the database's
+minute-exact slots, though not identical (:func:`half_hour_offsets`).
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ from ..time_utils import ensure_utc_datetime, to_local
 
 HOUR = timedelta(hours=1)
 HALF_HOUR = timedelta(minutes=30)
+QUARTER_HOUR = timedelta(minutes=15)
 
 Span = tuple[datetime, datetime]
 SlotKey = tuple[int, int]  # (weekday, hour) in local time
@@ -212,14 +213,23 @@ def priors_from_hours(
             observed *= share
         occupied_total += occupied
         observed_total += observed
-        if bucket >= slot_cutoff:
-            return
-        local = to_local(bucket)
-        key = (local.weekday(), local.hour)
-        slot_occupied[key] = slot_occupied.get(key, 0.0) + occupied
-        slot_observed[key] = slot_observed.get(key, 0.0) + observed
-        year, week, _ = local.isocalendar()
-        slot_weeks.setdefault(key, set()).add((year, week))
+        # A half-hour lies in one local hour wherever the clock is a whole
+        # number of half-hours from UTC. Where it isn't (Nepal, the Chatham
+        # Islands), it straddles two, and each gets half of it.
+        parts = (
+            ((bucket, 1.0),)
+            if to_local(bucket).minute % 30 == 0
+            else ((bucket, 0.5), (bucket + QUARTER_HOUR, 0.5))
+        )
+        for part_start, share in parts:
+            if part_start >= slot_cutoff:
+                continue
+            local = to_local(part_start)
+            key = (local.weekday(), local.hour)
+            slot_occupied[key] = slot_occupied.get(key, 0.0) + occupied * share
+            slot_observed[key] = slot_observed.get(key, 0.0) + observed * share
+            year, week, _ = local.isocalendar()
+            slot_weeks.setdefault(key, set()).add((year, week))
 
     for raw_bucket, totals in hours.items():
         bucket = ensure_utc_datetime(raw_bucket)

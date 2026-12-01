@@ -1,0 +1,457 @@
+"""AOD runs on statistics and Stores; the old database only seeds them (#721).
+
+The upgrade reads the old database once, from a copy, and never writes the
+real file. These tests hold that path to what the database restored, and
+the rest of the database-free runtime to what the database did.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from pathlib import Path
+import random
+from typing import Any
+from unittest.mock import AsyncMock, patch
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.area_occupancy.const import (
+    DB_NAME,
+    MAX_PRIOR,
+    MIN_CORRELATION_SAMPLES,
+)
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.analysis import compute_zone_priors
+from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.data.learned_state import (
+    LearnedState,
+    correlation_strength,
+    entity_snapshot,
+    restore_entity,
+)
+from custom_components.area_occupancy.data.occupancy_statistics import (
+    HourTotals,
+    priors_from_hours,
+    utc,
+)
+from custom_components.area_occupancy.database_seed import (
+    SEED_DB_NAME,
+    copy_database,
+    remove_seed_files,
+    zone_hours,
+)
+from custom_components.area_occupancy.db.core import AreaOccupancyDB
+from custom_components.area_occupancy.db.operations import (
+    save_area_data,
+    save_entity_data,
+    save_global_prior,
+    save_time_priors,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+
+# ruff: noqa: SLF001
+
+
+def _read(path: Path) -> bytes:
+    """Sync helper for async tests (ASYNC240)."""
+    return path.read_bytes()
+
+
+def _exists(path: Path) -> bool:
+    return path.exists()
+
+
+# --- The throwaway copy ---
+
+
+def test_the_copy_carries_the_write_ahead_log(tmp_path: Path) -> None:
+    source = tmp_path / DB_NAME
+    source.write_bytes(b"main")
+    source.with_name(f"{DB_NAME}-wal").write_bytes(b"log")
+    target = tmp_path / SEED_DB_NAME
+
+    assert copy_database(source, target)
+
+    assert _read(target) == b"main"
+    assert _read(target.with_name(f"{SEED_DB_NAME}-wal")) == b"log"
+    # The source is only read.
+    assert _read(source) == b"main"
+
+    remove_seed_files(target)
+    assert not _exists(target)
+    assert not _exists(target.with_name(f"{SEED_DB_NAME}-wal"))
+
+
+def test_no_old_database_no_copy(tmp_path: Path) -> None:
+    target = tmp_path / SEED_DB_NAME
+    target.write_bytes(b"leftover")
+    assert not copy_database(tmp_path / DB_NAME, target)
+    assert not _exists(target)
+
+
+# --- The upgrade ---
+
+
+@pytest.fixture
+def config_dir(hass: HomeAssistant, tmp_path: Path) -> Path:
+    """Route the old database's path to a temporary config directory."""
+    (tmp_path / ".storage").mkdir(exist_ok=True)
+    object.__setattr__(hass.config, "config_dir", str(tmp_path))
+    return tmp_path
+
+
+def _write_old_database(
+    coordinator: AreaOccupancyCoordinator, area_name: str, sensor: str
+) -> Path:
+    """An old database on disk with a prior, slots and a learned sensor."""
+    path = Path(coordinator.hass.config.config_dir) / ".storage" / DB_NAME
+    db = AreaOccupancyDB(coordinator, db_path=path)
+    db.initialize_database()
+    area = coordinator.get_area(area_name)
+    save_area_data(db, area_name)
+    entity = area.entities.get_entity(sensor)
+    entity.prob_given_true = 0.6
+    entity.prob_given_false = 0.08
+    entity.decay.is_decaying = True
+    entity.decay.decay_start = dt_util.utcnow() - timedelta(minutes=3)
+    entity.previous_evidence = False
+    save_entity_data(db)
+    now = dt_util.utcnow()
+    save_global_prior(
+        db, area_name, 0.27, now - timedelta(days=30), now, 1000.0, 3700.0, 12
+    )
+    save_time_priors(
+        db,
+        area_name,
+        {(1, 9): 0.44},
+        now - timedelta(days=30),
+        now,
+        {(1, 9): 3},
+    )
+    db.engine.dispose()
+    return path
+
+
+def _a_learnable_binary_sensor(area: Any) -> str:
+    for entity_id, entity in area.entities.entities.items():
+        if (
+            entity.type.input_type in (InputType.APPLIANCE, InputType.DOOR)
+            and entity.type.active_states
+        ):
+            return entity_id
+    pytest.skip("the test area has no learnable binary sensor")
+    return ""
+
+
+async def test_the_upgrade_carries_the_old_state_over_and_never_writes_the_file(
+    coordinator: AreaOccupancyCoordinator, config_dir: Path
+) -> None:
+    """Prior, slots, likelihoods and decay come back; the file is untouched."""
+    area_name = coordinator.get_area_names()[0]
+    area = coordinator.get_area(area_name)
+    sensor = _a_learnable_binary_sensor(area)
+    path = _write_old_database(coordinator, area_name, sensor)
+    before = _read(path)
+    # Fresh values, as a new start has them.
+    entity = area.entities.get_entity(sensor)
+    entity.prob_given_true = entity.type.prob_given_true
+    entity.decay.is_decaying = False
+    area.prior.clear_cache()
+    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
+
+    await coordinator._async_restore_learned_state()
+
+    assert area.prior.global_prior == pytest.approx(0.27)
+    assert area.prior.source == "database"
+    assert area.prior._cached_time_priors[(1, 9)] == pytest.approx(0.44)
+    assert entity.prob_given_true == pytest.approx(0.6)
+    assert entity.prob_given_false == pytest.approx(0.08)
+    assert entity.decay.is_decaying is True
+    assert entity.likelihood_source == "database"
+    # Recorded for the next start, but not migrated until seeded.
+    assert area.statistics_key in coordinator.learned_state.areas
+    assert coordinator.learned_state.migrated is False
+    # The copy waits for the first analysis; the real file is unchanged.
+    seed = path.with_name(SEED_DB_NAME)
+    assert _exists(seed)
+    assert _read(path) == before
+
+    await coordinator.async_close_seed_source()
+    assert not _exists(seed)
+    assert _read(path) == before
+
+
+async def test_a_new_install_has_nothing_to_migrate(
+    coordinator: AreaOccupancyCoordinator, config_dir: Path
+) -> None:
+    """No old database: migrated at once, and nothing is created on disk."""
+    # The shared fixture's own test database is auto-created here; a new
+    # install has none.
+    remove_seed_files(config_dir / ".storage" / DB_NAME)
+    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
+
+    await coordinator._async_restore_learned_state()
+
+    assert coordinator.learned_state.migrated is True
+    assert not _exists(config_dir / ".storage" / DB_NAME)
+    assert not _exists(config_dir / ".storage" / SEED_DB_NAME)
+    assert coordinator.seed_source().from_file is False
+
+
+async def test_finishing_the_seed_marks_the_upgrade_done(
+    coordinator: AreaOccupancyCoordinator, config_dir: Path
+) -> None:
+    """Once everything is seeded from the copy, the old file is done with."""
+    area_name = coordinator.get_area_names()[0]
+    sensor = _a_learnable_binary_sensor(coordinator.get_area(area_name))
+    path = _write_old_database(coordinator, area_name, sensor)
+    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
+    await coordinator._async_restore_learned_state()
+    seed = path.with_name(SEED_DB_NAME)
+    assert _exists(seed)
+
+    with patch.object(coordinator, "statistics_seeded", return_value=False):
+        await coordinator.async_finish_seeding()
+    # Not all seeded: the copy goes, the next analysis copies afresh.
+    assert coordinator.learned_state.migrated is False
+    assert not _exists(seed)
+
+    coordinator.seed_source()
+    with patch.object(coordinator, "statistics_seeded", return_value=True):
+        await coordinator.async_finish_seeding()
+    assert coordinator.learned_state.migrated is True
+    assert coordinator.seed_source().from_file is False
+    assert _exists(path)
+
+
+# --- The learned-state Store ---
+
+
+async def test_saved_state_round_trips(coordinator: AreaOccupancyCoordinator) -> None:
+    area_name = coordinator.get_area_names()[0]
+    area = coordinator.get_area(area_name)
+    sensor = _a_learnable_binary_sensor(area)
+    entity = area.entities.get_entity(sensor)
+    entity.prob_given_true = 0.66
+    entity.prob_given_false = 0.04
+    entity.likelihood_source = "statistics"
+    area.prior.apply_statistics(0.31, {(2, 14): 0.5}, {(2, 14): 4})
+    coordinator.set_correlations(area_name, {sensor: 0.66})
+    await coordinator.async_save_learned_state()
+
+    restored = LearnedState(coordinator.hass, coordinator.entry_id)
+    await restored.async_load()
+    entity.prob_given_true = 0.1
+    area.prior.clear_cache()
+    assert restored.restore(area)
+
+    assert entity.prob_given_true == pytest.approx(0.66)
+    assert entity.likelihood_source == "statistics"
+    assert area.prior.global_prior == pytest.approx(0.31)
+    assert area.prior.source == "statistics"
+    assert area.prior._cached_time_priors[(2, 14)] == pytest.approx(0.5)
+    assert area.prior._cached_time_prior_points[(2, 14)] == 4
+    assert restored.correlations(area.statistics_key) == {sensor: 0.66}
+
+
+def test_motion_keeps_its_configured_likelihoods(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    motion = next(
+        e
+        for e in area.entities.entities.values()
+        if e.type.input_type is InputType.MOTION
+    )
+    configured = motion.prob_given_true
+    data = entity_snapshot(motion)
+    data["prob_given_true"] = 0.2
+    restore_entity(motion, data)
+    assert motion.prob_given_true == configured
+
+
+def test_an_open_ended_active_range_round_trips(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    entity = next(iter(area.entities.entities.values()))
+    entity.learned_active_range = (420.0, float("inf"))
+    data = entity_snapshot(entity)
+    assert data["active_range"] == [420.0, None]
+    entity.learned_active_range = None
+    restore_entity(entity, data)
+    assert entity.learned_active_range == (420.0, float("inf"))
+
+
+@pytest.mark.parametrize(
+    ("is_binary", "result", "expected"),
+    [
+        (True, {"prob_given_true": 0.7}, 0.7),
+        (True, {"prob_given_true": None}, None),
+        (True, {"prob_given_true": 0.0}, None),
+        (
+            False,
+            {"correlation_coefficient": 0.5, "sample_count": MIN_CORRELATION_SAMPLES},
+            0.5,
+        ),
+        (
+            False,
+            {
+                "correlation_coefficient": 0.5,
+                "sample_count": MIN_CORRELATION_SAMPLES - 1,
+            },
+            None,
+        ),
+        (False, {"correlation_coefficient": -0.4, "sample_count": 500}, None),
+        (False, {"sample_count": 500, "analysis_error": "too_few_samples"}, None),
+    ],
+)
+def test_correlation_strength_follows_the_databases_rule(
+    is_binary: bool, result: dict[str, Any], expected: float | None
+) -> None:
+    """``db.correlation.get_entity_correlations``' rule, from a result."""
+    strength = correlation_strength(is_binary, result)
+    if expected is None:
+        assert strength is None
+    else:
+        assert strength == pytest.approx(expected)
+
+
+# --- Zones ---
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_zone_statistics_equal_the_old_zone_prior(seed: int) -> None:
+    """The zone's hours give the old union/intersection prior exactly."""
+    rng = random.Random(seed)
+    start = utc(2026, 11, 1)
+    now = utc(2026, 11, 20, 13, 20)
+
+    def spans(count: int, longest: int) -> list[tuple[datetime, datetime]]:
+        out = []
+        for _ in range(count):
+            s = start + timedelta(seconds=rng.uniform(0, (now - start).total_seconds()))
+            out.append((s, min(now, s + timedelta(minutes=rng.uniform(5, longest)))))
+        return sorted(out)
+
+    occupied = [spans(80, 120), spans(60, 90)]
+    observed = [spans(40, 900), spans(40, 900)]
+    away = spans(3, 600)
+
+    old = compute_zone_priors(
+        occupied, start, now, member_observed=observed, excluded=away
+    )
+    hours, current = zone_hours(occupied, observed, away, start, now)
+    new = priors_from_hours(hours, start, now, current)
+
+    assert old is not None
+    assert new.global_prior == pytest.approx(old.global_prior, abs=1e-12)
+    assert new.time_priors.keys() == old.time_priors.keys()
+    for key, value in old.time_priors.items():
+        assert new.time_priors[key] == pytest.approx(value, abs=1e-12), key
+    assert new.data_points == old.data_points
+
+
+# --- The prior's slots ---
+
+
+def test_a_fully_occupied_area_clamps_to_the_maximum() -> None:
+    start = utc(2026, 11, 2)
+    hours = {
+        start + timedelta(hours=h): HourTotals(3600.0, 3600.0, 1800.0, 1800.0)
+        for h in range(30)
+    }
+    result = priors_from_hours(hours, start, start + timedelta(hours=31))
+    assert result.global_prior == MAX_PRIOR
+
+
+def test_quarter_hour_zones_share_each_half_hour_between_two_slots() -> None:
+    """Nepal (+5:45): each UTC half-hour is half in one local hour, half in the next.
+
+    UTC 00:00-00:30 is 05:45-06:15 local: 15 minutes in hour 5, 15 in 6.
+    """
+    previous = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(ZoneInfo("Asia/Kathmandu"))
+    try:
+        start = utc(2026, 11, 2)
+        # Occupied only in the first half of UTC 00:00 on each of 30 days.
+        hours = {
+            start + timedelta(days=d, hours=h): (
+                HourTotals(1800.0, 3600.0, 1800.0, 1800.0)
+                if h == 0
+                else HourTotals(0.0, 3600.0, 0.0, 1800.0)
+            )
+            for d in range(2)
+            for h in range(24)
+        }
+        result = priors_from_hours(hours, start, start + timedelta(days=2))
+        # The second day: local 05:00 and 06:00 are both fully observed
+        # (the first day's 05:00 starts at 05:45, when the window opens).
+        tuesday = (start + timedelta(days=1)).astimezone(ZoneInfo("Asia/Kathmandu"))
+        day = tuesday.weekday()
+        # 900 s occupied of 3600 s observed in each of local 05:00 and 06:00.
+        assert result.time_priors[(day, 5)] == pytest.approx(0.25)
+        assert result.time_priors[(day, 6)] == pytest.approx(0.25)
+    finally:
+        dt_util.set_default_time_zone(previous)
+
+
+# --- Following an entity id change ---
+
+
+async def test_a_renamed_sensor_keeps_what_it_learned(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """HA regenerated the id: AOD follows, config included (#721)."""
+    area_name = coordinator.get_area_names()[0]
+    area = coordinator.get_area(area_name)
+    old = _a_learnable_binary_sensor(area)
+    new = f"{old}_renamed"
+    entity = area.entities.get_entity(old)
+    entity.prob_given_true = 0.71
+    coordinator.set_correlations(area_name, {old: 0.71})
+
+    with (
+        patch.object(
+            coordinator.sensor_statistics, "async_rename_entity", AsyncMock()
+        ) as moved,
+        patch.object(coordinator, "_rewrite_config_entity_id") as rewrite,
+        patch.object(coordinator, "async_save_stores", AsyncMock()),
+    ):
+        await coordinator.async_rename_source_entity(old, new)
+
+    assert new in area.entities.entities
+    assert old not in area.entities.entities
+    assert area.entities.get_entity(new).prob_given_true == pytest.approx(0.71)
+    assert area.entities.get_entity(new).entity_id == new
+    assert coordinator.get_cached_correlations(area_name) == {new: 0.71}
+    moved.assert_awaited_once_with(area_name, area.statistics_key, old, new)
+    rewrite.assert_called_once_with(old, new)
+
+
+def test_the_config_is_rewritten_with_the_new_id(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """Every exact mention of the old id in the entry and subentries."""
+    entry = coordinator.config_entry
+    subentry = next(iter(entry.subentries.values()))
+    old = next(iter(coordinator._config_entity_ids()))
+    with (
+        patch.object(
+            coordinator.hass.config_entries, "async_update_subentry"
+        ) as update_subentry,
+        patch.object(coordinator.hass.config_entries, "async_update_entry"),
+    ):
+        coordinator._rewrite_config_entity_id(old, "sensor.brand_new_id")
+
+    rewritten = [
+        call.kwargs["data"]
+        for call in update_subentry.call_args_list
+        if call.args[1] is subentry
+    ]
+    assert rewritten
+    flat = str(rewritten[0])
+    assert old not in flat.replace("sensor.brand_new_id", "")
+    assert "sensor.brand_new_id" in flat
