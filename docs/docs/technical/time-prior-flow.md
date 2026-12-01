@@ -144,7 +144,10 @@ The calculation follows these steps:
    - Counts **observed time only** (#574): a slot's denominator is the time
      the area was observed: any motion sensor with a recorded state (gaps
      under `OBSERVED_GAP_TOLERANCE_SECONDS` = 600 s bridged) or occupied,
-     minus the spans the away-mode entity was on. The global prior uses the
+     minus the spans the away-mode entity was on (a holiday). Everyday
+     outings, when the phones say away, stay in: away mode lowers the prior
+     in force while the house is away (#584) rather than reshaping what is
+     learned. The global prior uses the
      same observed time. Unobserved hours count as neither occupied nor
      empty, and a slot never observed is left unwritten. Floors and All
      Areas count a moment as observed only while every member room was.

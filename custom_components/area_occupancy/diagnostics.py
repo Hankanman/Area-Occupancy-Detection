@@ -401,9 +401,11 @@ def _area_snapshot(
                 "diff_history": likelihood_shadow.state.diff_history[-14:],
                 "sensors": comparison["sensors"],
             }
-        away_shadow = coordinator.away_shadow_for(area_name)
-        if away_shadow is not None:
-            current["away"] = away_shadow.snapshot()
+        away_prior = coordinator.away_prior_for(area_name)
+        if away_prior is not None:
+            current["away"] = away_prior.snapshot(
+                area.prior.value, engaged=coordinator.household_away()
+            )
         continuity = coordinator.continuity_for(area_name)
         if continuity is not None and (summary := continuity.summary()):
             current["continuity"] = summary
@@ -562,4 +564,7 @@ async def async_get_config_entry_diagnostics(
             "seeded": transitions.state.seeded,
             "chains": len(transitions.snapshot_counts()),
         },
+        # Away mode (#584): what the phones say, and whether motion has
+        # overridden them.
+        "household": coordinator.household_snapshot(),
     }

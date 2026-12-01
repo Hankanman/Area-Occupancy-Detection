@@ -1738,16 +1738,6 @@
                 }
             }
         ],
-        "./custom_components/area_occupancy/data/away_shadow.py": [
-            {
-                "code": "reportUnannotatedClassAttribute",
-                "range": {
-                    "startColumn": 13,
-                    "endColumn": 18,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./custom_components/area_occupancy/data/config.py": [
             {
                 "code": "reportUnannotatedClassAttribute",

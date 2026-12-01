@@ -824,7 +824,7 @@ class TestAreaOccupancyCoordinator:
             "async_save_continuity",
             "async_save_shower_shadow",
             "async_save_door_holds",
-            "async_save_away_shadow",
+            "async_save_away_priors",
             "async_save_accuracy_history",
             "async_save_fusion_state",
         ]
@@ -2001,7 +2001,8 @@ class TestPriorStatisticsTicks:
             patch.object(
                 coordinator, "_motion_reporting", return_value=reporting
             ) as motion_reporting,
-            patch.object(coordinator, "household_away", return_value=away),
+            # The away-mode entity (a holiday) is what learning leaves out.
+            patch.object(coordinator, "away_entity_on", return_value=away),
             patch.object(coordinator.prior_statistics, "observe") as observe,
         ):
             coordinator._record_shadow_tick(
