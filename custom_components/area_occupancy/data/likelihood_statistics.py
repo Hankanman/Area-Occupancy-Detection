@@ -335,8 +335,8 @@ class SensorHourAccumulator:
         if self.hour != hour:
             return
         for entity_id in entity_ids:
-            self.binary.pop(entity_id, None)
-            self.numeric.pop(entity_id, None)
+            _ = self.binary.pop(entity_id, None)
+            _ = self.numeric.pop(entity_id, None)
             if entity_id in totals.binary:
                 self.binary[entity_id] = list(totals.binary[entity_id])
             if entity_id in totals.numeric:

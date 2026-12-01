@@ -292,7 +292,7 @@ class SensorStatistics:
                 if isinstance(accumulator, dict)
                 else SensorHourAccumulator(),
                 seeded=data.get("seeded") is True,
-                sensors={s for s in sensors if isinstance(s, str)}
+                sensors={s for s in cast(list[object], sensors) if isinstance(s, str)}
                 if isinstance(sensors, list)
                 else None,
             )

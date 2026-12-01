@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from datetime import datetime
 import logging
 import math
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
@@ -60,6 +60,14 @@ def _number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return float(value) if math.isfinite(value) else None
+
+
+def _items(value: object, length: int) -> list[object] | None:
+    """``value`` if it is a list of ``length`` items, else None."""
+    if not isinstance(value, list):
+        return None
+    items = cast("list[object]", value)
+    return items if len(items) == length else None
 
 
 def _bound(value: float) -> float | None:
@@ -151,8 +159,8 @@ def restore_entity(entity: Entity, data: Mapping[str, Any]) -> None:
         entity.correlation_type = data.get("correlation_type")
     if "correlation_coefficient" in data:
         entity.correlation_coefficient = _number(data.get("correlation_coefficient"))
-    gaussian = data.get("gaussian")
-    if isinstance(gaussian, list) and len(gaussian) == 4:
+    gaussian = _items(data.get("gaussian"), 4)
+    if gaussian is not None:
         values = [_number(v) for v in gaussian]
         numbers = [v for v in values if v is not None]
         entity.learned_gaussian_params = (
@@ -160,8 +168,8 @@ def restore_entity(entity: Entity, data: Mapping[str, Any]) -> None:
         )
     elif "gaussian" in data:
         entity.learned_gaussian_params = None
-    active_range = data.get("active_range")
-    if isinstance(active_range, list) and len(active_range) == 2:
+    active_range = _items(data.get("active_range"), 2)
+    if active_range is not None:
         low = _number(active_range[0])
         high = _number(active_range[1])
         entity.learned_active_range = (
@@ -256,17 +264,18 @@ def restore_prior(prior: Prior, data: Mapping[str, Any]) -> None:
     rows = data.get("time_priors")
     if isinstance(rows, list):
         slots: dict[tuple[int, int], tuple[float, int]] = {}
-        for row in rows:
-            if not (isinstance(row, list) and len(row) == 4):
+        for row in cast("list[object]", rows):
+            cells = _items(row, 4)
+            if cells is None:
                 continue
-            day, hour, slot_value, weeks = row
+            day, hour, slot_value, weeks = cells
             number = _number(slot_value)
             if isinstance(day, int) and isinstance(hour, int) and number is not None:
                 slots[(day, hour)] = (
                     number,
                     int(weeks) if isinstance(weeks, int) else 0,
                 )
-        prior.publish_time_priors(slots)
+        _ = prior.publish_time_priors(slots)
 
 
 # --- The Store ---
@@ -291,7 +300,11 @@ class LearnedState:
         self.migrated = stored.get("migrated") is True
         areas = stored.get("areas")
         self.areas = (
-            {k: v for k, v in areas.items() if isinstance(v, dict)}
+            {
+                str(k): cast("dict[str, Any]", v)
+                for k, v in cast("dict[object, object]", areas).items()
+                if isinstance(v, dict)
+            }
             if isinstance(areas, dict)
             else {}
         )
@@ -314,11 +327,10 @@ class LearnedState:
         saved = self.areas.get(key, {}).get("correlations")
         if not isinstance(saved, dict):
             return {}
-        return {
-            k: v
-            for k, v in ((k, _number(v)) for k, v in saved.items())
-            if v is not None
+        numbers = {
+            str(k): _number(v) for k, v in cast("dict[object, object]", saved).items()
         }
+        return {k: v for k, v in numbers.items() if v is not None}
 
     def restore(self, area: Area) -> bool:
         """Put an area's saved state back; whether there was any."""
@@ -327,13 +339,13 @@ class LearnedState:
             return False
         prior = saved.get("prior")
         if isinstance(prior, dict):
-            restore_prior(area.prior, prior)
+            restore_prior(area.prior, cast("dict[str, Any]", prior))
         entities = saved.get("entities")
         if isinstance(entities, dict):
-            for entity_id, data in entities.items():
+            for entity_id, data in cast("dict[str, object]", entities).items():
                 entity = area.entities.entities.get(entity_id)
                 if entity is not None and isinstance(data, dict):
-                    restore_entity(entity, data)
+                    restore_entity(entity, cast("dict[str, Any]", data))
         return True
 
     def capture(
@@ -358,17 +370,21 @@ class LearnedState:
 
     def forget(self, key: str) -> None:
         """Drop an area (removed or purged)."""
-        self.areas.pop(key, None)
+        _ = self.areas.pop(key, None)
 
     def rename_entity(self, old: str, new: str) -> None:
         """Move a sensor's saved state to its new entity id."""
         for saved in self.areas.values():
-            entities = saved.get("entities")
-            if isinstance(entities, dict) and old in entities:
-                entities[new] = entities.pop(old)
-            correlations = saved.get("correlations")
-            if isinstance(correlations, dict) and old in correlations:
-                correlations[new] = correlations.pop(old)
+            for field_name in ("entities", "correlations"):
+                mapping = saved.get(field_name)
+                if isinstance(mapping, dict):
+                    keyed = cast("dict[str, object]", mapping)
+                    if old in keyed:
+                        keyed[new] = keyed.pop(old)
             ids = saved.get("entity_ids")
-            if isinstance(ids, list) and old in ids:
-                saved["entity_ids"] = sorted({*(i for i in ids if i != old), new})
+            if isinstance(ids, list):
+                listed = [i for i in cast("list[object]", ids) if isinstance(i, str)]
+                if old in listed:
+                    saved["entity_ids"] = sorted(
+                        {*(i for i in listed if i != old), new}
+                    )

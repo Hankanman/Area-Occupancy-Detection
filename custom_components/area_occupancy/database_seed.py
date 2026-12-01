@@ -104,10 +104,10 @@ def copy_database(source: Path, target: Path) -> bool:
     remove_seed_files(target)
     if not source.is_file():
         return False
-    shutil.copyfile(source, target)
+    _ = shutil.copyfile(source, target)
     wal = source.with_name(f"{source.name}-wal")
     if wal.is_file():
-        shutil.copyfile(wal, target.with_name(f"{target.name}-wal"))
+        _ = shutil.copyfile(wal, target.with_name(f"{target.name}-wal"))
     return True
 
 
@@ -199,10 +199,9 @@ class SeedSource:
             await hass.async_add_executor_job(db.save_data)
         if self.copied or entity_ids is None:
             await db.sync_states()
-            if self.coordinator.config_entry is not None:
-                await hass.async_add_executor_job(
-                    record_transitions_for_entry, db, self.coordinator.entry_id
-                )
+            _ = await hass.async_add_executor_job(
+                record_transitions_for_entry, db, self.coordinator.entry_id
+            )
             self._caught_up = True
             return db
         needed = set(entity_ids) - self._synced
@@ -233,7 +232,7 @@ def read_saved_state(db: AreaOccupancyDB) -> dict[str, dict[str, Any]]:
     newest correlation (a binary likelihood preferred).
     """
     # Imported here: only the upgrade reads saved state.
-    from .db.operations import _convert_correlation_to_dict  # noqa: PLC0415
+    from .db.operations import convert_correlation_to_dict  # noqa: PLC0415
     from .db.queries import (  # noqa: PLC0415
         get_area_created_at,
         get_global_prior,
@@ -276,7 +275,7 @@ def read_saved_state(db: AreaOccupancyDB) -> dict[str, dict[str, Any]]:
                     and kept.get("correlation_type")
                     != CorrelationType.BINARY_LIKELIHOOD
                 ):
-                    correlations[corr.entity_id] = _convert_correlation_to_dict(corr)
+                    correlations[corr.entity_id] = convert_correlation_to_dict(corr)
         result[area_name] = {
             "created_at": get_area_created_at(db, area_name),
             "global_prior": get_global_prior(db, area_name),

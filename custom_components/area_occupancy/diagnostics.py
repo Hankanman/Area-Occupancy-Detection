@@ -509,6 +509,7 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
     """Return a diagnostic snapshot of integration runtime state."""
+    del hass  # The platform's signature; everything comes from the entry.
     coordinator: AreaOccupancyCoordinator | None = getattr(entry, "runtime_data", None)
     if coordinator is None:
         return {

@@ -533,7 +533,7 @@ async def _run_pipeline_health_check(
             else None
         )
 
-        area.health_monitor.check_pipeline_health(
+        _ = area.health_monitor.check_pipeline_health(
             area_age_hours=area_age_hours,
             has_global_prior=area.prior.global_prior is not None,
             last_prior_calculation_hours_ago=last_prior_calculation_hours_ago,

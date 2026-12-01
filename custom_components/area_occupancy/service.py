@@ -350,6 +350,7 @@ async def async_purge_area_data(
     "purged_at"}``; ``entities_deleted`` counts the sensors whose learned
     history was cleared.
     """
+    del hass  # Kept for the callers; everything goes through the coordinator.
     # Reset in-memory prior state so next calculation rebuilds cleanly.
     with contextlib.suppress(AttributeError):
         area.prior.clear_cache()

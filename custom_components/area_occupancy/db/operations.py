@@ -79,7 +79,7 @@ def _validate_area_data(
     return failures
 
 
-def _convert_correlation_to_dict(corr: Any) -> dict[str, Any]:
+def convert_correlation_to_dict(corr: Any) -> dict[str, Any]:
     """Convert correlation ORM object to dictionary."""
     return {
         "correlation_coefficient": corr.correlation_coefficient,

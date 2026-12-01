@@ -128,7 +128,7 @@ from .data.sojourn import (
 )
 from .data.trajectory import TrajectoryTracker
 from .data.transition_shadow import TransitionShadow, TransitionShadowState
-from .db.transitions import AdjacencySnapshot
+from .db.transitions import AdjacencySnapshot, load_adjacency_snapshot
 from .time_utils import to_local
 from .utils import clamp_probability, evidence_value, format_area_names, logit
 
@@ -138,7 +138,7 @@ _LOGGER = logging.getLogger(__name__)
 def _walk_strings(value: object, found: Callable[[str], object]) -> None:
     """Call ``found`` with every string in a config structure, at any depth."""
     if isinstance(value, str):
-        found(value)
+        _ = found(value)
     elif isinstance(value, Mapping):
         for item in cast("Mapping[object, object]", value).values():
             _walk_strings(item, found)
@@ -157,9 +157,11 @@ def _replace_strings(value: Any, old: str, new: str) -> Any:
             for key, item in cast("Mapping[Any, Any]", value).items()
         }
     if isinstance(value, list):
-        return [_replace_strings(item, old, new) for item in value]
+        return [_replace_strings(item, old, new) for item in cast("list[Any]", value)]
     if isinstance(value, tuple):
-        return tuple(_replace_strings(item, old, new) for item in value)
+        return tuple(
+            _replace_strings(item, old, new) for item in cast("tuple[Any, ...]", value)
+        )
     return value
 
 
@@ -325,7 +327,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry_id = config_entry.entry_id
         # What was learned, restored at startup until the analysis has run
         # (#721). The old database is only ever read to fill it, once.
-        self.learned_state = LearnedState(hass, self.entry_id)
+        self.learned_state: LearnedState = LearnedState(hass, self.entry_id)
         # The throwaway database seeds are computed in, opened on demand
         # (database_seed). None when nothing needs seeding.
         self._seed_source: database_seed.SeedSource | None = None
@@ -562,7 +564,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 database_seed.read_saved_state, db
             )
             snapshot = await self.hass.async_add_executor_job(
-                database_seed.load_adjacency_snapshot, db, self.entry_id
+                load_adjacency_snapshot, db, self.entry_id
             )
             if snapshot is not None:
                 self._upgrade_counts = snapshot.counts
@@ -594,11 +596,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     calculation_date=prior_row.get("calculation_date"),
                 )
                 area.prior.source = "database"
-            slots = state.get("time_priors")
+            slots: dict[tuple[int, int], tuple[float, int]] | None = state.get(
+                "time_priors"
+            )
             if slots is not None:
-                area.prior.publish_time_priors(slots)
-            correlations = state.get("correlations") or {}
-            for entity_id, row in (state.get("entities") or {}).items():
+                _ = area.prior.publish_time_priors(slots)
+            correlations: dict[str, dict[str, Any]] = state.get("correlations") or {}
+            rows: dict[str, dict[str, Any]] = state.get("entities") or {}
+            for entity_id, row in rows.items():
                 entity = area.entities.entities.get(entity_id)
                 if entity is not None:
                     restore_entity_from_database(
@@ -2092,7 +2097,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         index: dict[str, set[str]] = {}
         for name, area in self.areas.items():
             neighbours: set[str] = set()
-            for value in getattr(area.config, "adjacent_areas", None) or []:
+            adjacent: list[object] = getattr(area.config, "adjacent_areas", None) or []
+            for value in adjacent:
                 key = str(value) if value else ""
                 if key in name_by_id:
                     neighbours.add(name_by_id[key])
@@ -2373,7 +2379,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._transition_shadow.forget_area(area_name)
         self.learned_state.forget(area.statistics_key)
-        self._cached_correlations.pop(area_name, None)
+        _ = self._cached_correlations.pop(area_name, None)
 
         _LOGGER.info("Cleaned up removed area: %s", area_name)
 
@@ -2406,7 +2412,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             area_name: str | None = saved_name if isinstance(saved_name, str) else None
             saved_ids = saved.get("entity_ids")
             entity_ids = (
-                [e for e in saved_ids if isinstance(e, str)]
+                [e for e in cast("list[object]", saved_ids) if isinstance(e, str)]
                 if isinstance(saved_ids, list)
                 else []
             )
@@ -2568,8 +2574,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Every entity id the entry's config names (areas, people, away)."""
         found: set[str] = set()
         entry = self.config_entry
-        if entry is None:
-            return found
         stores: list[Any] = [entry.data, entry.options]
         stores += [subentry.data for subentry in entry.subentries.values()]
         for store in stores:
@@ -2628,17 +2632,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _rewrite_config_entity_id(self, old: str, new: str) -> None:
         """Replace an entity id everywhere the entry's config names it."""
         entry = self.config_entry
-        if entry is None:
-            return
         entries = self.hass.config_entries
         for subentry in list(entry.subentries.values()):
             data = _replace_strings(subentry.data, old, new)
             if data != subentry.data:
-                entries.async_update_subentry(entry, subentry, data=data)
+                _ = entries.async_update_subentry(entry, subentry, data=data)
         data = _replace_strings(entry.data, old, new)
         options = _replace_strings(entry.options, old, new)
         if data != entry.data or options != entry.options:
-            entries.async_update_entry(entry, data=data, options=options)
+            _ = entries.async_update_entry(entry, data=data, options=options)
 
     # --- Save Timer Handling ---
     def _start_save_timer(self) -> None:
