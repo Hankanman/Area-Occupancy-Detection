@@ -470,6 +470,14 @@ def cmd_score(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+    if (lost := score.missing_history(instance.path)) is not None:
+        print(
+            f"warning: the recorder holds nothing for the last "
+            f"{lost.total_seconds() / 3600:.1f} h of the truth. Its last writes "
+            "were lost, so each area is scored at its last recorded state for "
+            "that stretch. Rebuild the instance.",
+            file=sys.stderr,
+        )
     print(score.scores_json(scores) if args.json else score.format_scores(scores))
     if audit is not None:
         print()

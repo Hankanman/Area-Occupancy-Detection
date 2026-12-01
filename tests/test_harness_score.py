@@ -182,6 +182,22 @@ class TestInstance:
         assert result.clear_lag_median == 180.0
         assert "Kitchen" in score.format_scores([result])
 
+    def test_lost_recorder_writes_are_reported(self, tmp_path) -> None:
+        """Truth to 10 h, newest recorder row at 2 h: 8 h lost."""
+        log = score.TruthLog(tmp_path / score.TRUTH_FILE, reset=True)
+        log.window(_at(0), _at(600))
+        entity = score.status_entity("kitchen")
+        db = tmp_path / "home-assistant_v2.db"
+        _recorder(db, [(entity, "off", _at(0)), (entity, "on", _at(120))])
+        assert score.missing_history(tmp_path) == timedelta(hours=8)
+
+    def test_an_hour_or_less_is_not_lost(self, tmp_path) -> None:
+        log = score.TruthLog(tmp_path / score.TRUTH_FILE, reset=True)
+        log.window(_at(0), _at(600))
+        entity = score.status_entity("kitchen")
+        _recorder(tmp_path / "home-assistant_v2.db", [(entity, "off", _at(540))])
+        assert score.missing_history(tmp_path) is None
+
     def test_no_truth_is_an_error(self, tmp_path) -> None:
         with pytest.raises(FileNotFoundError):
             score.score_instance(tmp_path, [("kitchen", "Kitchen")])

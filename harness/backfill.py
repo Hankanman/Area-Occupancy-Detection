@@ -43,6 +43,16 @@ _HOUSEKEEPING_SECONDS = 5.0
 #: Seconds of real time between progress lines.
 _REPORT_EVERY = 15.0
 
+#: Simulated time between waits for the recorder to write everything
+#: queued. The clock runs far faster than the recorder can write, so
+#: without them its queue grows for the whole backfill, and Home
+#: Assistant's stop gives up on the final write with days of rows (and the
+#: integration's long-term statistics behind them) still queued. How much
+#: was lost depended on how busy the machine was, so two builds of one
+#: history scored differently. Waiting at fixed simulated times keeps every
+#: build's writes complete.
+DRAIN_EVERY = timedelta(hours=6)
+
 #: The recorder's commit interval while backfilling. The instance commits
 #: every second so live changes show at once; over a backfill that is a
 #: commit at nearly every clock stop, and committing is much of the
@@ -163,6 +173,13 @@ async def _advance_to(hass: Any, frozen: Any, target: datetime) -> int:
     return stops
 
 
+async def _drain_recorder(hass: Any) -> None:
+    """Wait until the recorder has written everything queued so far."""
+    from homeassistant.components.recorder import get_instance  # noqa: PLC0415
+
+    await get_instance(hass).async_block_till_done()
+
+
 async def _apply(hass: Any, knob: str, state: str) -> None:
     """Move one helper through Home Assistant's own service."""
     domain = knob.split(".", 1)[0]
@@ -270,8 +287,12 @@ async def replay(
             await _settle(hass)
 
             reported = _real_seconds()
+            next_drain = start + DRAIN_EVERY
             for index, change in enumerate(changes):
                 stops += await _advance_to(hass, frozen, change.at)
+                if change.at >= next_drain:
+                    await _drain_recorder(hass)
+                    next_drain = change.at + DRAIN_EVERY
                 await _apply(hass, change.knob, change.state)
                 if _real_seconds() - reported >= _REPORT_EVERY:
                     reported = _real_seconds()
@@ -289,6 +310,9 @@ async def replay(
                 stops += await _advance_to(hass, frozen, now)
             if until is not None:
                 stops += await _advance_to(hass, frozen, end)
+            # Everything written before the stop, whose final write has a
+            # time limit.
+            await _drain_recorder(hass)
         finally:
             await hass.async_stop()
     log(f"backfill: done in {_real_seconds() - wall:.0f}s ({stops} clock stops)")
