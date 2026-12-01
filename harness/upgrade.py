@@ -41,7 +41,7 @@ from typing import Any
 
 import aiohttp
 
-from custom_components.area_occupancy.const import DOMAIN, RETIRED_STORES
+from custom_components.area_occupancy.const import DOMAIN
 from homeassistant.helpers import floor_registry as ha_floor_registry
 
 from . import history, mock_config, storage
@@ -139,16 +139,42 @@ def conf_version(ref: str) -> int:
     Raises:
         UpgradeError: If it cannot be found.
     """
-    path = f"custom_components/{DOMAIN}/const.py"
-    source = (
-        (REPO_ROOT / path).read_text(encoding="utf-8")
-        if ref == "working"
-        else _git("show", f"{ref}:{path}")
-    )
+    source = _const_source(ref)
     match = re.search(r"^CONF_VERSION(?::\s*\w+)?\s*=\s*(\d+)", source, re.MULTILINE)
     if match is None:
-        raise UpgradeError(f"no CONF_VERSION in {ref}:{path}")
+        raise UpgradeError(f"no CONF_VERSION in {ref}'s const.py")
     return int(match.group(1))
+
+
+def _const_source(ref: str) -> str:
+    """A ref's ``const.py``, or the working tree's for ``working``."""
+    path = f"custom_components/{DOMAIN}/const.py"
+    if ref == "working":
+        return (REPO_ROOT / path).read_text(encoding="utf-8")
+    return _git("show", f"{ref}:{path}")
+
+
+def retired_stores(ref: str) -> list[str]:
+    """The Store key prefixes a ref's code deletes on purpose (``RETIRED_STORES``).
+
+    Read from that ref, not from the harness's own checkout: an upgrade to
+    a ref that still keeps those Stores must flag their loss. A ref without
+    the constant retires nothing.
+
+    Args:
+        ref: A git ref, or ``working``.
+
+    Returns:
+        Prefixes such as ``area_occupancy.online_prior``.
+    """
+    source = _const_source(ref)
+    block = re.search(r"^RETIRED_STORES\b.*?^\)", source, re.MULTILINE | re.DOTALL)
+    if block is None:
+        return []
+    return [
+        f"{DOMAIN}.{name}"
+        for name in re.findall(r'f"\{DOMAIN\}\.([a-z0-9_]+)"', block.group(0))
+    ]
 
 
 def _stored_entry_version(instance: Instance, timeout: float = 60.0) -> int | None:
@@ -218,7 +244,13 @@ def install_code(instance: Instance, ref: str) -> str:
         )
         link_code(instance.path, integration=False)
 
-    instance.meta["code"] = {"ref": ref, "sha": sha, "version": version}
+    instance.meta["code"] = {
+        "ref": ref,
+        "sha": sha,
+        "version": version,
+        # Stores this code deletes on purpose, for the diff (#745).
+        "retired_stores": retired_stores(ref),
+    }
     instance.save()
     return f"{ref} ({sha}, manifest {version})"
 
@@ -966,13 +998,11 @@ def _diff_registry(
     return lines
 
 
-def _retired(name: str) -> bool:
-    """Whether a store file is one the integration deletes on purpose."""
-    return any(name.startswith(f"{prefix}.") for _version, prefix in RETIRED_STORES)
-
-
 def _diff_stores(
-    old: dict[str, Any], new: dict[str, Any], flags: list[str]
+    old: dict[str, Any],
+    new: dict[str, Any],
+    flags: list[str],
+    retired: list[str] | None = None,
 ) -> list[str]:
     """Report persisted store differences: versions and lost fields.
 
@@ -980,14 +1010,17 @@ def _diff_stores(
         old: Baseline stores by file name.
         new: Post-upgrade stores by file name.
         flags: Red flags to append to.
+        retired: Store key prefixes the upgraded code deletes on purpose,
+            from that code's own ``RETIRED_STORES`` (:func:`retired_stores`).
 
     Returns:
         Report lines.
     """
     lines = []
+    prefixes = tuple(f"{prefix}." for prefix in retired or ())
     for name in sorted(set(old) | set(new)):
         old_store, new_store = old.get(name), new.get(name)
-        if new_store is None and _retired(name):
+        if new_store is None and prefixes and name.startswith(prefixes):
             # Deleted on purpose by the new code (#745), not lost.
             lines.append(f"- {name}: retired")
         elif new_store is None:
@@ -1077,7 +1110,11 @@ def diff(before: dict[str, Any], after: dict[str, Any]) -> Report:
         "Services", [f"- removed {n}" for n in gone] + [f"- added {n}" for n in fresh]
     )
 
-    section("Persisted stores", _diff_stores(before["stores"], after["stores"], flags))
+    retired = (after.get("code") or {}).get("retired_stores") or []
+    section(
+        "Persisted stores",
+        _diff_stores(before["stores"], after["stores"], flags, retired),
+    )
 
     old_db, new_db = before["db"], after["db"]
     lines = [f"- metadata {old_db.get('metadata')} -> {new_db.get('metadata')}"]
