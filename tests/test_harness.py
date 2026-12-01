@@ -611,6 +611,49 @@ class TestBackfill:
         assert backfill.next_stop(loop) == pytest.approx(5.0)  # type: ignore[arg-type]
         assert backfill.next_stop(Loop([commit])) is None  # type: ignore[arg-type]
 
+    async def test_a_drain_keeps_simulated_time_still(self, monkeypatch) -> None:
+        """A recorder taking 0.3 real seconds moves the replay clock by none."""
+        import asyncio  # noqa: PLC0415
+        import time  # noqa: PLC0415
+
+        import freezegun  # noqa: PLC0415
+
+        from homeassistant.components import recorder  # noqa: PLC0415
+        from homeassistant.util import dt as dt_util  # noqa: PLC0415
+
+        class SlowRecorder:
+            async def async_block_till_done(self) -> None:
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(None, time.sleep, 0.3)
+
+        monkeypatch.setattr(recorder, "get_instance", lambda _hass: SlowRecorder())
+        with freezegun.freeze_time("2026-12-01 12:00:00", tick=True) as frozen:
+            before = dt_util.utcnow()
+            await backfill._drain_recorder(None, frozen)  # noqa: SLF001
+            moved = dt_util.utcnow() - before
+        assert moved < timedelta(seconds=0.1)
+
+    async def test_a_stuck_recorder_ends_the_drain(self, monkeypatch) -> None:
+        """A recorder that never answers fails the backfill instead of hanging."""
+        import asyncio  # noqa: PLC0415
+
+        import freezegun  # noqa: PLC0415
+
+        from homeassistant.components import recorder  # noqa: PLC0415
+
+        class StuckRecorder:
+            async def async_block_till_done(self) -> None:
+                await asyncio.Event().wait()
+
+        monkeypatch.setattr(recorder, "get_instance", lambda _hass: StuckRecorder())
+        monkeypatch.setattr(backfill, "DRAIN_TIMEOUT_SECONDS", 0.2)
+        monkeypatch.setattr(backfill, "_DRAIN_POLL_SECONDS", 0.05)
+        with (
+            freezegun.freeze_time("2026-12-01 12:00:00", tick=True) as frozen,
+            pytest.raises(RuntimeError, match="did not catch up"),
+        ):
+            await backfill._drain_recorder(None, frozen)  # noqa: SLF001
+
     def test_a_failed_backfill_keeps_its_traceback(self, tmp_path) -> None:
         # Not an instance: the process fails before Home Assistant's own
         # logging starts, which is the traceback that used to be lost.
