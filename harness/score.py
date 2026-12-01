@@ -260,7 +260,12 @@ def _lag(
 
 
 def score_area(
-    area: str, truth: Sequence[Span], status: Sequence[Span], scored: Sequence[Span]
+    area: str,
+    truth: Sequence[Span],
+    status: Sequence[Span],
+    scored: Sequence[Span],
+    *,
+    min_visit_seconds: float = 0.0,
 ) -> AreaScore:
     """Grade one area over the scored time.
 
@@ -269,8 +274,16 @@ def score_area(
         truth: When it was really occupied.
         status: When its Occupancy Status was on.
         scored: The time to grade (covered by both sides).
+        min_visit_seconds: Visits shorter than this (a walk through) are
+            left out: their time is neither credited nor penalised, and
+            they time no lag. What follows them is still scored, with the
+            usual grace for clearing.
     """
-    truth = _intersect(_merge(truth), scored)
+    merged = _merge(truth)
+    brief = [(a, b) for a, b in merged if (b - a).total_seconds() < min_visit_seconds]
+    scored = _subtract(scored, brief)
+    lag_zone = _merge((b, b + timedelta(minutes=10)) for _, b in merged)
+    truth = _intersect(merged, scored)
     status = _intersect(_merge(status), scored)
     total = _seconds(scored)
     occupied = _seconds(truth)
@@ -288,8 +301,6 @@ def score_area(
         for a, b in _intersect(truth, status_off)
         if a not in arrivals and (b - a).total_seconds() >= CLEAR_MIN_SECONDS
     ]
-    grace = timedelta(minutes=10)
-    lag_zone = _merge((b, b + grace) for _, b in truth)
     phantom = _subtract(_intersect(status, empty), lag_zone)
 
     limit = timedelta(hours=2)
@@ -342,6 +353,8 @@ def score_instance(
     areas: Sequence[tuple[str, str]],
     *,
     since: datetime | None = None,
+    last_hours: float | None = None,
+    min_visit_seconds: float = 0.0,
 ) -> list[AreaScore]:
     """Grade every area of an instance.
 
@@ -349,11 +362,16 @@ def score_instance(
         config_dir: The instance directory.
         areas: ``(slug, name)`` per area.
         since: Score only from here on.
+        last_hours: Score only the last this-many hours of the truth (from
+            where it ends, not from now: a ``--until`` build ended earlier).
+        min_visit_seconds: Leave out visits shorter than this.
 
     Raises:
         FileNotFoundError: If it has no truth file or no recorder.
     """
     truth = read_truth(config_dir / TRUTH_FILE)
+    if last_hours and truth.covered:
+        since = truth.covered[-1][1] - timedelta(hours=last_hours)
     recorder = config_dir / "home-assistant_v2.db"
     if not recorder.is_file():
         raise FileNotFoundError(recorder)
@@ -364,8 +382,124 @@ def score_instance(
         scored = _intersect(truth.covered, known)
         if since is not None:
             scored = _intersect(scored, [(since, datetime.max.replace(tzinfo=UTC))])
-        scores.append(score_area(name, truth.occupied.get(name, []), on, scored))
+        scores.append(
+            score_area(
+                name,
+                truth.occupied.get(name, []),
+                on,
+                scored,
+                min_visit_seconds=min_visit_seconds,
+            )
+        )
     return scores
+
+
+#: How close to a labelled exit the room must really have emptied for the
+#: label to count as right.
+EXIT_TOLERANCE = timedelta(minutes=3)
+
+
+@dataclass(slots=True)
+class SojournAudit:
+    """How the sojourn learner's episode labels compare with the truth.
+
+    Each episode is a silence that ended ``exits`` (it saw the room empty),
+    ``resumed`` (evidence came back), or was censored. Against the truth:
+
+    Attributes:
+        area: The area's name.
+        exits: Episodes labelled exits.
+        exits_right: ... where the room really was empty within
+            ``EXIT_TOLERANCE`` of the labelled exit.
+        resumed: Episodes labelled resumed.
+        resumed_emptied: ... where the room really emptied during the
+            silence: a missed exit, counted as "still occupied".
+        other: Censored or unexplained episodes.
+    """
+
+    area: str
+    exits: int = 0
+    exits_right: int = 0
+    resumed: int = 0
+    resumed_emptied: int = 0
+    other: int = 0
+
+    @property
+    def exit_precision(self) -> float | None:
+        """Share of labelled exits that were real."""
+        return self.exits_right / self.exits if self.exits else None
+
+    @property
+    def exit_recall(self) -> float | None:
+        """Share of real exits (seen or missed) the learner labelled."""
+        seen = self.exits_right + self.resumed_emptied
+        return self.exits_right / seen if seen else None
+
+
+def audit_sojourn(
+    config_dir: Path, areas: Sequence[tuple[str, str]]
+) -> list[SojournAudit]:
+    """Check each area's sojourn episodes against the truth.
+
+    Reads the learner's stored state (``.storage/area_occupancy.sojourn.*``)
+    with the integration's own loader.
+
+    Raises:
+        FileNotFoundError: If the instance has no truth or no sojourn store.
+    """
+    from custom_components.area_occupancy.data.sojourn import (  # noqa: PLC0415
+        SojournState,
+    )
+
+    truth = read_truth(config_dir / TRUTH_FILE)
+    stores = sorted((config_dir / ".storage").glob("area_occupancy.sojourn.*"))
+    if not stores:
+        raise FileNotFoundError(config_dir / ".storage" / "area_occupancy.sojourn.*")
+    data = json.loads(stores[-1].read_text(encoding="utf-8"))["data"]
+    audits: list[SojournAudit] = []
+    for _, name in areas:
+        audit = SojournAudit(area=name)
+        occupied = _intersect(truth.occupied.get(name, []), truth.covered)
+        empty = _subtract(truth.covered, occupied)
+        state = SojournState.from_dict(data[name]) if name in data else SojournState()
+        for episode in state.episodes:
+            start = episode.start
+            ended = start + timedelta(seconds=episode.silence_seconds)
+            if not any(a <= start and ended <= b for a, b in truth.covered):
+                continue
+            if episode.outcome == "exits":
+                audit.exits += 1
+                near = [(ended - EXIT_TOLERANCE, ended + EXIT_TOLERANCE)]
+                if _intersect(empty, near):
+                    audit.exits_right += 1
+            elif episode.outcome == "resumed":
+                audit.resumed += 1
+                if _intersect(empty, [(start, ended)]):
+                    audit.resumed_emptied += 1
+            else:
+                audit.other += 1
+        audits.append(audit)
+    return audits
+
+
+def format_audit(audits: Sequence[SojournAudit]) -> str:
+    """A table of the sojourn label audit."""
+
+    def pct(value: float | None) -> str:
+        return "-" if value is None else f"{value:.0%}"
+
+    header = (
+        f"{'sojourn labels':<16}{'exits':>7}{'right':>7}{'resumed':>9}"
+        f"{'emptied':>9}{'other':>7}{'exit prec':>11}{'exit recall':>13}"
+    )
+    lines = [header, "-" * len(header)]
+    lines.extend(
+        f"{a.area:<16}{a.exits:>7}{a.exits_right:>7}{a.resumed:>9}"
+        f"{a.resumed_emptied:>9}{a.other:>7}{pct(a.exit_precision):>11}"
+        f"{pct(a.exit_recall):>13}"
+        for a in audits
+    )
+    return "\n".join(lines)
 
 
 def format_scores(scores: Sequence[AreaScore]) -> str:

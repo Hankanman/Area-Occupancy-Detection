@@ -494,10 +494,19 @@ class TestSensors:
         area = generated["kitchen"]
         sensor = next(s for s in area.sensors if s.channel == "motion")
         active = [r for r in sensor.runs if r.active]
+        # Within a few seconds of walking in (a PIR reports a moment later),
+        # not on the step through the door.
+        late = timedelta(seconds=history.PIR_ENTRY_LATENCY_SECONDS[1])
         caught = sum(
-            any(r.start <= moment < r.end for r in active) for moment in area.entries
+            any(r.start <= moment + late and moment < r.end for r in active)
+            for moment in area.entries
         )
         assert caught >= 0.9 * len(area.entries)
+        instant = sum(
+            any(r.start <= moment < r.end and r.start != moment for r in active)
+            for moment in area.entries
+        )
+        assert instant < len(area.entries)
 
     def test_the_front_door_opens_for_comings_and_goings(self, generated) -> None:
         hallway = generated["hallway"]

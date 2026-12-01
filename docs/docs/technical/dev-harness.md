@@ -486,7 +486,16 @@ generated it. `score` grades the integration against that:
 scripts/harness score --name family             # everything it has lived
 scripts/harness score --name family --hours 24  # the last day
 scripts/harness score --name family --json      # to compare two runs
+scripts/harness score --name family --min-visit 60  # leave out walks through
+scripts/harness score --name family --sojourn   # audit the sojourn learner's labels
 ```
+
+`--hours` counts back from where the truth ends (not from now, which matters
+for a `--until` build). `--sojourn` checks each episode the sojourn learner
+(#681) closed against the truth: how many of its "exits" were real (precision),
+and how many real exits it caught rather than logging them as the occupant still
+there (recall). Its own Brier score is measured against those same labels, so
+it can't see when they are wrong (#743).
 
 | Column | Meaning |
 | --- | --- |

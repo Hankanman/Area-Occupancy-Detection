@@ -455,6 +455,8 @@ def _alternating(
 #: How often a PIR catches the cat walking into its room, how often it
 #: triggers while the cat prowls, and how often an mmWave sees it at all.
 PET_PIR_CHANCE = 0.6
+#: How long after someone walks in a PIR reports them.
+PIR_ENTRY_LATENCY_SECONDS = (0.5, 3.0)
 PET_TRIGGERS_PER_SECOND = 0.5 / 60.0
 PET_MMWAVE_CHANCE = 0.3
 
@@ -491,8 +493,12 @@ def _pir_runs(spec: ChannelSpec, history: AreaHistory, rng: random.Random) -> li
         while moment < bout.end:
             triggers.append(moment)
             moment += timedelta(seconds=rng.expovariate(per_second))
+    # Walking in: caught a moment later, not on the step through the door
+    # (the person has to cross the PIR's zones, and Zigbee reports lag).
     triggers += [
-        moment for moment in history.entries if rng.random() < spec.pulse_probability
+        moment + timedelta(seconds=rng.uniform(*PIR_ENTRY_LATENCY_SECONDS))
+        for moment in history.entries
+        if rng.random() < spec.pulse_probability
     ]
     # The cat: caught walking in (most PIRs aren't pet-immune) and while it
     # prowls, not while it naps.
