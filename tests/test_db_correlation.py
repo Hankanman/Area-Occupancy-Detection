@@ -2082,6 +2082,68 @@ class TestCorrelationBugFixes:
             # Values should be in the expected range (20-30 from our generator)
             assert all(20.0 <= sample.value <= 30.0 for sample in samples)
 
+    def test_empty_time_starts_with_the_sensors_history(
+        self, coordinator: AreaOccupancyCoordinator
+    ):
+        """A sensor younger than the window: empty time is only what it saw.
+
+        The light's history begins six hours ago: on from -6h to -3.5h,
+        off since. The area is occupied from -5h to now. Over the light's
+        six hours the area was empty for one (-6h to -5h) and the light was
+        on for all of it, so p(on | empty) = 1.0, clamped to 0.95; on for
+        1.5 of the 5 occupied hours, p(on | occupied) = 0.3.
+
+        Dividing by the whole day's empty time instead (24h - 5h = 19h)
+        gave p(on | empty) = 1/19 = 0.053: the 18 hours before the light
+        existed counted as hours it was off in an empty room.
+        """
+        db = coordinator.db
+        area_name = db.coordinator.get_area_names()[0]
+        entity_id = "light.new_light"
+        now = dt_util.utcnow()
+        db.save_area_data(area_name)
+        base_time = now - timedelta(seconds=30)
+        motion_entity_id = db.coordinator.get_area(area_name).config.sensors.motion[0]
+        motion_intervals = _create_motion_intervals(
+            db, area_name, motion_entity_id, 5, now=base_time
+        )
+        db.save_occupied_intervals_cache(area_name, motion_intervals, "motion_sensors")
+        on_start = base_time - timedelta(hours=6)
+        on_end = base_time - timedelta(hours=3, minutes=30)
+        with db.get_session() as session:
+            for start, end, state in (
+                (on_start, on_end, "on"),
+                (on_end, base_time, "off"),
+            ):
+                session.add(
+                    db.Intervals(
+                        entry_id=db.coordinator.entry_id,
+                        area_name=area_name,
+                        entity_id=entity_id,
+                        start_time=start,
+                        end_time=end,
+                        state=state,
+                        duration_seconds=(end - start).total_seconds(),
+                    )
+                )
+            session.commit()
+
+        result = analyze_binary_likelihoods(
+            db, area_name, entity_id, analysis_period_days=1, active_states=["on"]
+        )
+
+        assert result is not None
+        assert result["analysis_error"] is None
+        assert result["prob_given_true"] == pytest.approx(0.3, abs=0.01)
+        # The window opens at the top of the light's first hour (as the
+        # hourly statistics count it), so empty time is the hour it was on
+        # plus the part of that hour before it began.
+        lead = (on_start - on_start.replace(minute=0, second=0, microsecond=0)).seconds
+        expected = min(0.95, 3600 / (3600 + lead))
+        assert result["prob_given_false"] == pytest.approx(expected, abs=0.01)
+        # Either way far above the 0.053 the day's clock time gave.
+        assert result["prob_given_false"] > 0.5
+
     def test_unoccupied_overlap_validation(self, coordinator: AreaOccupancyCoordinator):
         """Test that unoccupied_overlap calculation handles edge cases correctly."""
         db = coordinator.db
@@ -2106,6 +2168,22 @@ class TestCorrelationBugFixes:
             # This will test the unoccupied_overlap calculation
             interval_start = base_time - timedelta(hours=6)
             interval_end = base_time - timedelta(hours=4) + timedelta(minutes=30)
+            # Off for the rest of the day before it: the light has a whole
+            # day of history, so its empty time is the day's, not just the
+            # hour before the area was occupied.
+            session.add(
+                db.Intervals(
+                    entry_id=db.coordinator.entry_id,
+                    area_name=area_name,
+                    entity_id=entity_id,
+                    start_time=now - timedelta(days=1),
+                    end_time=interval_start,
+                    state="off",
+                    duration_seconds=(
+                        interval_start - (now - timedelta(days=1))
+                    ).total_seconds(),
+                )
+            )
             # This interval spans: unoccupied -> occupied -> unoccupied
             interval = db.Intervals(
                 entry_id=db.coordinator.entry_id,

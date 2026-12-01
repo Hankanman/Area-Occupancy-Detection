@@ -34,6 +34,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from ..const import DOMAIN
+from ..time_utils import ensure_utc_datetime
 from .entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES
 from .likelihood_statistics import (
     LIKELIHOOD_WINDOW_DAYS,
@@ -170,25 +171,26 @@ def likelihoods_from_hours(
         now: End of the window.
     """
     window_start = now - timedelta(days=LIKELIHOOD_WINDOW_DAYS)
-    occupied = window_totals(
-        {h: (v.occupied,) for h, v in hours.items()},
-        window_start,
-        now,
-        (current.occupied,),
-    )
-    length = window_seconds(window_start, now)
+    area_occupied = {h: (v.occupied,) for h, v in hours.items()}
     results: dict[str, dict[str, Any]] = {}
     for entity_id in sensors.binary:
-        sums = window_totals(
-            {h: v.binary[entity_id] for h, v in hours.items() if entity_id in v.binary},
-            window_start,
-            now,
-            current.binary.get(entity_id),
+        sensor_hours = {
+            h: v.binary[entity_id] for h, v in hours.items() if entity_id in v.binary
+        }
+        # The window starts where the sensor's history does: a home (or a
+        # sensor) younger than the window has had less empty time than the
+        # window's clock time, and dividing by the window made
+        # p(active | empty) several times too small.
+        first = min(
+            (ensure_utc_datetime(h) for h in sensor_hours), default=hour_start(now)
         )
+        start = max(ensure_utc_datetime(window_start), first)
+        sums = window_totals(sensor_hours, start, now, current.binary.get(entity_id))
+        occupied = window_totals(area_occupied, start, now, (current.occupied,))
         result = binary_likelihood(
             BinaryHour(*sums) if sums else None,
             occupied[0] if occupied else 0.0,
-            length,
+            window_seconds(start, now),
         )
         results[entity_id] = {
             "prob_given_true": result.prob_given_true,

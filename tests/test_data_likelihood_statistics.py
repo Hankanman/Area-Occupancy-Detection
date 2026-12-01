@@ -116,7 +116,9 @@ class TestBinaryParity:
             for h, r in reported_hours.items()
         }
         occupied_hours = {h: (v,) for h, v in seconds_per_hour(occupied).items()}
-        window_start = NOW - timedelta(days=DAYS)
+        # Where the sensor's history starts (a day inside the window here),
+        # as sensor_statistics.likelihood_results starts it.
+        window_start = max(NOW - timedelta(days=DAYS), min(hours))
         sensor = window_totals(hours, window_start, NOW, _current(hours))
         occupied_total = window_totals(
             occupied_hours, window_start, NOW, _current(occupied_hours)

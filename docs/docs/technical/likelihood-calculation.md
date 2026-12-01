@@ -50,6 +50,15 @@ For binary sensors (media, appliances, doors, windows), the system uses static p
 
 These values are stored directly and used regardless of the current sensor state.
 
+Both are worked out over the last 30 days, or since the sensor's history begins if
+that is later (rounded down to the hour): seconds active while occupied over the
+occupied seconds in that span, and seconds active while empty over the empty
+seconds in it. Starting where the sensor's history starts matters for a new
+install or a newly added sensor. Before 2026.12.1 the empty seconds were the whole
+30 days' worth, so with a week of history P(Active | Unoccupied) came out about
+four times too small, and a door that stands open most of the time read as strong
+evidence that someone was in.
+
 ### Motion Sensors: Configured Probabilities
 
 Motion sensors use the user-configured static probabilities set during area configuration.

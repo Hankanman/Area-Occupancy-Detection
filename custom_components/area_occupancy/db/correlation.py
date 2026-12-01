@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 import warnings
 
 import numpy as np
+import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
 
 from homeassistant.util import dt as dt_util
@@ -381,6 +382,30 @@ def analyze_binary_likelihoods(
                 # Stored in DB as naive UTC
                 "calculation_date": to_db_utc(dt_util.utcnow()),
             }
+
+            # The window starts where the sensor's history does: a home (or
+            # a sensor) younger than the window has had less empty time than
+            # the window's clock time, and dividing by the window made
+            # p(active | empty) several times too small.
+            first_interval = (
+                session.query(sa.func.min(db.Intervals.start_time))
+                .filter(
+                    db.Intervals.entry_id == db.coordinator.entry_id,
+                    db.Intervals.area_name == area_name,
+                    db.Intervals.entity_id == entity_id,
+                    db.Intervals.end_time > period_start_db,
+                )
+                .scalar()
+            )
+            if first_interval is not None:
+                # From the start of its first hour, as the hourly statistics
+                # count it (data.sensor_statistics), so the two agree.
+                first_hour = from_db_utc(first_interval).replace(
+                    minute=0, second=0, microsecond=0
+                )
+                period_start_utc = max(period_start_utc, first_hour)
+                period_start = period_start_utc
+                period_start_db = to_db_utc(period_start_utc)
 
             # Get occupied intervals for the area
             occupied_intervals = get_occupied_intervals_for_analysis(
