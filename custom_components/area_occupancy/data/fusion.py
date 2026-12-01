@@ -14,7 +14,7 @@ metrics (#499) score against, batched once per analysis cycle over the
 coordinator's tick window.
 
 Shadow-mode contract: learned weights are computed, persisted (HA
-storage helper, lifecycle mirroring ``online_prior.py``), and exported
+storage helper), and exported
 in diagnostics with ``engaged: false``. They are **never read by the
 probability path** — promotion routes through #499's calibration
 comparison, per #501's phases. That comparison is :meth:`FusionLearner.score`:
@@ -56,11 +56,16 @@ from datetime import datetime
 from itertools import pairwise
 from typing import Any
 
-from ..const import FUSION_L2, FUSION_LEARNING_RATE, FUSION_MIN_SAMPLES, MAX_WEIGHT
+from ..const import (
+    FUSION_L2,
+    FUSION_LEARNING_RATE,
+    FUSION_MIN_SAMPLES,
+    MAX_TICK_GAP_SECONDS,
+    MAX_WEIGHT,
+)
 from ..time_utils import to_local
 from ..utils import clamp_probability, sigmoid
 from .metrics import DEFAULT_CALIBRATION_BINS, _is_occupied_at
-from .online_prior import MAX_TICK_GAP_SECONDS
 
 # Days of calibration tallies kept, and how many of the latest are pooled
 # into the diagnostics comparison.

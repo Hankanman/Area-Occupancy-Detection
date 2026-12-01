@@ -21,9 +21,8 @@ from custom_components.area_occupancy.const import (
     CONF_VERSION,
     DB_NAME,
     DOMAIN as DOMAIN_CONST,
-    ONLINE_PRIOR_STORE_KEY_PREFIX,
-    ONLINE_PRIOR_STORE_VERSION,
     PLATFORMS,
+    RETIRED_STORES,
     SENSOR_HEALTH_IGNORE_STORE_KEY,
     SENSOR_HEALTH_IGNORE_STORE_VERSION,
     WASP_IN_BOX_DEPRECATION_ISSUE,
@@ -918,17 +917,16 @@ class TestAsyncRemoveEntry:
         assert _path_exists(isolated_db)
         assert _read_bytes(isolated_db) == before
 
-    async def test_removes_online_prior_store(
+    async def test_removes_retired_stores(
         self,
         hass: HomeAssistant,
         mock_config_entry: Mock,
         isolated_db: Path,
     ) -> None:
-        """Removal deletes the shadow-mode online-prior Store file (#500).
+        """Removal deletes the retired online-prior and likelihood Stores (#745).
 
-        Regression test: DB purging above doesn't touch HA's storage helper
-        files, so without explicit cleanup a stale online-prior Store would
-        survive entry removal forever.
+        An entry removed before it ever started on 2026.12.1 still has
+        them on disk; HA's storage files survive unless deleted explicitly.
         """
         entry_id = mock_config_entry.entry_id
         object.__setattr__(mock_config_entry, "data", {})
@@ -936,25 +934,17 @@ class TestAsyncRemoveEntry:
         object.__setattr__(mock_config_entry, "options", {})
         hass.config_entries.async_entries = Mock(return_value=[mock_config_entry])
 
-        store_key = f"{ONLINE_PRIOR_STORE_KEY_PREFIX}.{entry_id}"
-        store: Store[dict[str, dict]] = Store(
-            hass, ONLINE_PRIOR_STORE_VERSION, store_key
-        )
-        await store.async_save({"Kitchen": {"occupied_seconds": 10.0}})
-        # A fresh Store instance avoids Store's own load-result cache, so this
-        # actually re-reads the backing (mocked) storage rather than the
-        # in-memory value from the async_save above.
-        assert (
-            await Store(hass, ONLINE_PRIOR_STORE_VERSION, store_key).async_load()
-            is not None
-        )
+        for version, prefix in RETIRED_STORES:
+            store_key = f"{prefix}.{entry_id}"
+            await Store(hass, version, store_key).async_save({"Kitchen": {"k": 1}})
+            # A fresh Store instance avoids Store's own load-result cache.
+            assert await Store(hass, version, store_key).async_load() is not None
 
         await async_remove_entry(hass, mock_config_entry)
 
-        assert (
-            await Store(hass, ONLINE_PRIOR_STORE_VERSION, store_key).async_load()
-            is None
-        )
+        for version, prefix in RETIRED_STORES:
+            store = Store(hass, version, f"{prefix}.{entry_id}")
+            assert await store.async_load() is None, prefix
 
     async def test_never_raises_even_when_db_missing(
         self,

@@ -352,6 +352,35 @@ def status_entity(area_slug: str) -> str:
     return f"binary_sensor.{area_slug}_occupancy_status"
 
 
+def missing_history(config_dir: Path) -> timedelta | None:
+    """How much of the truth's end the recorder holds nothing for, if any.
+
+    Every area's probability sensor writes a row every few minutes, so a
+    recorder whose newest row is well before the truth ends lost its last
+    writes (a Home Assistant stop that timed out with rows still queued).
+    Scoring would then hold each Occupancy Status at its last state for the
+    lost stretch.
+
+    Returns:
+        The lost stretch when it is over an hour, else ``None``.
+    """
+    truth = read_truth(config_dir / TRUTH_FILE)
+    recorder = config_dir / "home-assistant_v2.db"
+    if not truth.covered or not recorder.is_file():
+        return None
+    connection = sqlite3.connect(f"file:{recorder}?mode=ro", uri=True)
+    try:
+        (newest,) = connection.execute(
+            "SELECT MAX(last_updated_ts) FROM states"
+        ).fetchone()
+    finally:
+        connection.close()
+    if newest is None:
+        return None
+    lost = truth.covered[-1][1] - datetime.fromtimestamp(newest, UTC)
+    return lost if lost > timedelta(hours=1) else None
+
+
 def score_instance(
     config_dir: Path,
     areas: Sequence[tuple[str, str]],

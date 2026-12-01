@@ -25,8 +25,6 @@ from .const import (
     CONF_VERSION,
     CONF_VERSION_MINOR,
     DEVICE_SW_VERSION,
-    LIKELIHOOD_DIFF_TOLERANCE,
-    ONLINE_PRIOR_DIFF_TOLERANCE,
 )
 from .data.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
@@ -351,56 +349,6 @@ def _area_snapshot(
                 if entity.likelihood_source == "statistics"
             ),
         }
-        estimator = coordinator.online_prior_for(area_name)
-        if estimator is not None:
-            now = dt_util.utcnow()
-            online_value = estimator.prior(now)
-            if online_value is not None:
-                live_prior = area.prior.global_prior
-                current["online_prior"] = {
-                    "shadow_mode": True,
-                    "value": round(online_value, 4),
-                    "live_prior": round(live_prior, 4)
-                    if live_prior is not None
-                    else None,
-                    "diff": round(online_value - live_prior, 4)
-                    if live_prior is not None
-                    else None,
-                    "observed_days": round(estimator.observed_days(now), 2),
-                    # Weekly-bucket extension (#500 phase 2)
-                    "observed_slots": estimator.observed_slot_count(),
-                    "days_within_tolerance": estimator.days_within_tolerance(
-                        ONLINE_PRIOR_DIFF_TOLERANCE
-                    ),
-                    "diff_tolerance": ONLINE_PRIOR_DIFF_TOLERANCE,
-                    # Recent daily worst-case divergence summaries; the
-                    # full 90-day history lives in the Store.
-                    "diff_history": estimator.state.diff_history[-14:],
-                    # Each completed day compared on its own (diff is the
-                    # share of the day); partial days don't count.
-                    "daily_days_within_tolerance": (
-                        estimator.daily_days_within_tolerance(
-                            ONLINE_PRIOR_DIFF_TOLERANCE
-                        )
-                    ),
-                    "daily_history": estimator.state.day_diff_history[-14:],
-                }
-        likelihood_shadow = coordinator.likelihood_shadow_for(area_name)
-        if likelihood_shadow is not None:
-            from .data.analysis import live_likelihoods  # noqa: PLC0415
-
-            comparison = likelihood_shadow.compare(live_likelihoods(area))
-            current["likelihood_shadow"] = {
-                "shadow_mode": True,
-                "engaged": False,
-                "max_diff": comparison["max_diff"],
-                "diff_tolerance": LIKELIHOOD_DIFF_TOLERANCE,
-                "days_within_tolerance": likelihood_shadow.days_within_tolerance(
-                    LIKELIHOOD_DIFF_TOLERANCE
-                ),
-                "diff_history": likelihood_shadow.state.diff_history[-14:],
-                "sensors": comparison["sensors"],
-            }
         away_shadow = coordinator.away_shadow_for(area_name)
         if away_shadow is not None:
             current["away"] = away_shadow.snapshot()
