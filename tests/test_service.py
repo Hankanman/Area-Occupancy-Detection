@@ -41,6 +41,7 @@ from custom_components.area_occupancy.service import (
 )
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.util import dt as dt_util
 
 
 # Helper functions to reduce code duplication
@@ -703,36 +704,24 @@ class TestPurgeAreaHistory:
         mock_config_entry: Mock,
         coordinator: AreaOccupancyCoordinator,
     ) -> None:
-        """The refresh path's in-memory adjacency copy follows the purge."""
+        """The purge drops the area's learned transitions from the snapshot."""
         _setup_coordinator_test(hass, mock_config_entry, coordinator)
         target_name = coordinator.get_area_names()[0]
         target_area = coordinator.get_area(target_name)
 
-        db = coordinator.db
-        db.save_area_data(target_name)
-        with db.get_session() as session:
-            session.add(
-                db.AreaRelationships(
-                    entry_id=coordinator.entry_id,
-                    area_name=target_name,
-                    related_area_name="Hallway",
-                    relationship_type="adjacent",
-                    influence_weight=0.3,
-                )
-            )
-            session.commit()
+        coordinator.transition_shadow.seed(
+            {"Hallway|": {0: {target_name: 4.0}}}, dt_util.utcnow()
+        )
         await coordinator.async_load_adjacency_snapshot()
         snapshot = coordinator._adjacency_snapshot  # noqa: SLF001
-        assert snapshot.adjacency_index == {target_name: {"Hallway"}}
+        assert snapshot.counts == {("Hallway", ""): {0: {target_name: 4.0}}}
 
         coordinator.async_request_refresh = AsyncMock()
         call = _create_service_call(area_id=target_area.config.area_id)
         await _purge_area_history(hass, call)
 
-        # The purge deleted the row, and the re-persisted shell has no
-        # configured neighbours to re-sync.
         snapshot = coordinator._adjacency_snapshot  # noqa: SLF001
-        assert snapshot.adjacency_index == {}
+        assert snapshot.counts == {}
 
     def test_find_area_by_area_id_returns_match(
         self,

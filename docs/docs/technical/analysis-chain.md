@@ -1,5 +1,15 @@
 # Sensor Correlation Analysis Chain
 
+!!! warning "Since 2026.12.1, from statistics"
+    The hourly analysis no longer syncs, prunes or analyses a database. It
+    reads each sensor's hourly totals back from long-term statistics and
+    computes the same likelihoods from them (see
+    [Where learning is kept](learning-storage.md)); the steps are now:
+    sensor health, priors, likelihoods, transition seeding, shadow metrics,
+    pipeline health, refresh, save. The arithmetic below (binary overlap
+    durations, numeric Gaussians and Pearson's r) is unchanged and is what
+    the seed reproduces; the database steps around it are historical.
+
 This document provides a comprehensive breakdown of the sensor analysis chain, from data collection through likelihood calculation. It details how numeric sensors use correlation analysis with Gaussian PDFs, while binary sensors use duration-based static probability calculation.
 
 ## Table of Contents

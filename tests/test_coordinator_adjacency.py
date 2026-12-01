@@ -13,7 +13,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-import sqlalchemy as sa
 
 from custom_components.area_occupancy.const import (
     ADJACENCY_BOOST_GAIN,
@@ -52,39 +51,23 @@ def _seed_adjacency(
     adjacency: dict[str, set[str]],
     counts: dict[tuple[str, str], dict[str, float]],
 ) -> None:
-    """Seed adjacency rows and identical transition counts in every hour.
+    """Set the neighbours and seed identical live transition counts every hour.
 
     ``counts`` maps ``(from_area, mid_area)`` to ``{to_area: count}``.
     Filling all 168 hour-of-week buckets makes the exact-hour fallback
-    levels fire whatever hour the test runs in.
+    levels fire whatever hour the test runs in. The neighbours are set
+    directly: they can name areas the fixture doesn't configure, which the
+    config can't (see ``TestAdjacencyIndexFromConfig`` for that path).
     """
-    db = coordinator.db
-    with db.get_session() as session:
-        for area_name, neighbours in adjacency.items():
-            for neighbour in neighbours:
-                session.add(
-                    db.AreaRelationships(
-                        entry_id=coordinator.entry_id,
-                        area_name=area_name,
-                        related_area_name=neighbour,
-                        relationship_type="adjacent",
-                        influence_weight=0.3,
-                    )
-                )
-        for (from_area, mid_area), to_counts in counts.items():
-            for hour in range(168):
-                for to_area, count in to_counts.items():
-                    session.add(
-                        db.AreaTransitions(
-                            entry_id=coordinator.entry_id,
-                            from_area=from_area,
-                            mid_area=mid_area,
-                            to_area=to_area,
-                            hour_of_week=hour,
-                            count=count,
-                        )
-                    )
-        session.commit()
+    index = {area: set(neighbours) for area, neighbours in adjacency.items()}
+    coordinator.adjacency_index = lambda: index  # type: ignore[method-assign]
+    coordinator.transition_shadow.seed(
+        {
+            f"{from_area}|{mid_area}": {hour: dict(tos) for hour in range(168)}
+            for (from_area, mid_area), tos in counts.items()
+        },
+        dt_util.utcnow(),
+    )
 
 
 class TestLaggedProbabilities:
@@ -396,17 +379,19 @@ class TestTrajectoryBookkeeping:
 class TestAdjacencySnapshot:
     """The refresh path reads adjacency data from memory, never SQLite."""
 
-    async def test_update_issues_no_sql_and_no_executor_jobs(
+    async def test_update_runs_no_executor_jobs(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        """Test a refresh stays off the database and the executor pool.
+        """Test a refresh stays off the executor pool.
 
         ``update`` runs on every sensor state change. It used to open a
         SQLite connection per fallback level per adjacency lookup inside
         an executor job, which delayed occupancy updates by seconds on
         slow hosts. With adjacency configured, a 2-hop trajectory (so
         every lookup level can be walked) and a learned prior, the whole
-        refresh must now complete without a single SQL statement.
+        refresh must now complete without a single executor job. (The
+        runtime has no database at all since #721; the static check in
+        test_statistics_only keeps it that way.)
         """
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
@@ -417,9 +402,9 @@ class TestAdjacencySnapshot:
         )
         await coordinator.async_load_adjacency_snapshot()
         # A learned global prior makes probability() consult the time-prior
-        # cache; load_data warms it, as it does at setup.
+        # cache; publish it, as the restore does at setup.
         area.prior.set_global_prior(0.3)
-        await coordinator.db.load_data()
+        area.prior.publish_time_priors({})
 
         now = dt_util.utcnow()
         tracker = coordinator._trajectory_tracker
@@ -439,34 +424,23 @@ class TestAdjacencySnapshot:
         # boost (and every lookup level behind it) is computed.
         _motion_on(coordinator, area_name)
 
-        statements: list[str] = []
+        with patch.object(
+            coordinator.hass,
+            "async_add_executor_job",
+            side_effect=AssertionError("refresh used the executor"),
+        ):
+            await coordinator.update()
 
-        def _record(_conn, _cursor, statement, *_args) -> None:
-            statements.append(statement)
-
-        engine = coordinator.db.engine
-        sa.event.listen(engine, "before_cursor_execute", _record)
-        try:
-            with patch.object(
-                coordinator.hass,
-                "async_add_executor_job",
-                side_effect=AssertionError("refresh used the executor"),
-            ):
-                await coordinator.update()
-        finally:
-            sa.event.remove(engine, "before_cursor_execute", _record)
-
-        assert statements == []
         boost = coordinator.adjacency_boost_for(area_name)
         assert boost is not None
         assert boost.trajectory_prev_prev == "kitchen"
         assert boost.fallback_level == LEVEL_2HOP_HOUR_OF_WEEK
         assert boost.raw_probability == pytest.approx(0.6)
 
-    async def test_failed_reload_keeps_previous_snapshot(
+    async def test_the_snapshot_holds_the_learned_counts(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        """Test a database error on reload doesn't drop learned transitions."""
+        """The counts in use are the live learner's, once it is seeded."""
         area_name = coordinator.get_area_names()[0]
         _seed_adjacency(
             coordinator,
@@ -474,20 +448,56 @@ class TestAdjacencySnapshot:
             {("hallway", ""): {area_name: 9.0, "kitchen": 1.0}},
         )
         await coordinator.async_load_adjacency_snapshot()
-        loaded = coordinator._adjacency_snapshot
-        assert loaded.adjacency_index == {
+        snapshot = coordinator._adjacency_snapshot
+        assert snapshot.adjacency_index == {
             area_name: {"hallway"},
             "hallway": {area_name},
         }
+        assert snapshot.counts[("hallway", "")][0] == {area_name: 9.0, "kitchen": 1.0}
 
-        # load_adjacency_snapshot returns None on SQLAlchemyError.
-        with patch(
-            "custom_components.area_occupancy.coordinator.load_adjacency_snapshot",
-            return_value=None,
-        ):
-            await coordinator.async_load_adjacency_snapshot()
 
-        assert coordinator._adjacency_snapshot is loaded
+class TestAdjacencyIndexFromConfig:
+    """The neighbours come from the areas' config, not the database (#721)."""
+
+    async def test_ids_resolve_to_names_and_unknown_areas_drop(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Ids become area names, a name is kept, an unconfigured area goes.
+
+        The rule the database's ``AreaRelationships`` sync applied.
+        """
+        name = coordinator.get_area_names()[0]
+        hallway = create_test_area(
+            coordinator, area_name="Hallway", entity_ids=["binary_sensor.hall"]
+        )
+        hallway.config.area_id = "hallway_id"
+        coordinator.get_area(name).config.adjacent_areas = ["hallway_id", "attic"]
+        hallway.config.adjacent_areas = [name]
+
+        await coordinator.async_load_adjacency_snapshot()
+
+        assert coordinator._adjacency_snapshot.adjacency_index == {
+            name: {"Hallway"},
+            "Hallway": {name},
+        }
+
+    async def test_the_old_databases_counts_bridge_to_the_first_analysis(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """On the upgrade, the database's counts are used until seeding.
+
+        As before the upgrade, when they were read at startup, until the
+        first analysis ran.
+        """
+        name = coordinator.get_area_names()[0]
+        counts = {("Hallway", ""): {0: {name: 3.0}}}
+        coordinator._upgrade_counts = counts
+        await coordinator.async_load_adjacency_snapshot()
+        assert coordinator._adjacency_snapshot.counts == counts
+
+        coordinator.transition_shadow.seed({}, dt_util.utcnow())
+        await coordinator.async_load_adjacency_snapshot()
+        assert coordinator._adjacency_snapshot.counts == {}
 
 
 class TestHouse:

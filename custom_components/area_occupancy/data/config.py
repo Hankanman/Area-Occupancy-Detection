@@ -449,7 +449,6 @@ class AreaConfig:
         self.coordinator = coordinator
         self.config_entry = coordinator.config_entry
         self.hass = coordinator.hass
-        self.db = coordinator.db
         self.area_name = area_name  # Area identifier for multi-area support
         self.subentry_id = subentry_id
 

@@ -95,7 +95,7 @@ from custom_components.area_occupancy.data.entity import Entity, EntityManager
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.prior import Prior as PriorClass
 from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
-from custom_components.area_occupancy.db import Base
+from custom_components.area_occupancy.db import AreaOccupancyDB, Base
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryState,
@@ -375,8 +375,12 @@ def coordinator(
     """
     coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
 
-    # Configure DB to use in-memory engine
-    db = coordinator.db
+    # The runtime no longer has a database (#721): learning runs on
+    # statistics and Stores. The ``db`` package still seeds them, so its own
+    # tests get a database here, as ``coordinator.db``, on the in-memory
+    # engine. Nothing outside ``db/`` and ``database_seed`` reads it.
+    db = AreaOccupancyDB(coordinator)
+    coordinator.db = db  # type: ignore[attr-defined]
 
     # Dispose of the original engine if it exists (to prevent leaks)
     if db.engine:

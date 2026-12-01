@@ -1092,8 +1092,11 @@ class TestSimulate:
         assert clock.now >= simulate.GIVE_UP_SECONDS
 
     def test_a_failed_write_is_kept_out_of_the_truth_until_it_lands(
-        self, tmp_path
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        # The plan starts at the current time, and whether the failed helper
+        # is written again within the hour depends on the time of day: pin it.
+        monkeypatch.setattr(simulate.dt_util, "utcnow", lambda: FIXED_END)
         clock = FakeClock()
 
         class FailsOnce(FakeClient):

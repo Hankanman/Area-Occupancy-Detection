@@ -157,9 +157,10 @@ class Entity:
     analysis_error: str | None = None
     correlation_type: str | None = None
     correlation_coefficient: float | None = None
-    # Where the learned likelihoods came from in the last analysis:
-    # "database" or "statistics" (#500 transition release).
-    likelihood_source: str = "database"
+    # Where the learned likelihoods came from: "statistics" once an analysis
+    # has learned them, "database" while they are still the old database's
+    # carried over by the upgrade (#721), "none" before anything.
+    likelihood_source: str = "none"
     # Set by the health check when this sensor is flagged stuck active and
     # the user hasn't ignored the repair: the start of the stuck stretch.
     # While set, the sensor contributes no evidence (see ``is_stuck``).
@@ -1405,7 +1406,33 @@ class EntityManager:
         """Remove an entity from the manager if it exists."""
         self._entities.pop(entity_id, None)
 
-    def refresh_from_config(self) -> None:
+    def rename_entity(self, old: str, new: str) -> bool:
+        """Re-key a sensor whose entity id changed, keeping all it knows.
+
+        The config is rewritten with the new id right after, and
+        :meth:`refresh_from_config` carries state over by id, so the sensor
+        keeps its learned likelihoods, decay and evidence.
+
+        Returns:
+            Whether the area had the sensor.
+        """
+        entity = self._entities.pop(old, None)
+        if entity is None:
+            return False
+        entity.entity_id = new
+        self._entities[new] = entity
+        return True
+
+    def forget_learned(self) -> None:
+        """Drop every sensor's learned likelihoods, keeping its live state.
+
+        For a purge: the sensors go back to their type defaults until the
+        next analysis learns them again, but an occupied area doesn't blink
+        empty (decay and evidence are carried, as a settings edit does).
+        """
+        self.refresh_from_config(keep_learned=False)
+
+    def refresh_from_config(self, *, keep_learned: bool = True) -> None:
         """Rebuild the entities from config, keeping what is still true.
 
         A settings edit (a threshold, a weight, one sensor added or removed)
@@ -1420,6 +1447,10 @@ class EntityManager:
         media player whose active states changed has learned what the old
         states meant. Motion and sleep likelihoods come from config and are
         never carried. Weights always come from config.
+
+        Args:
+            keep_learned: Carry the learned likelihoods too (``False`` for a
+                purge, which keeps only the live state).
         """
         previous = self._entities
         self._entities = self._factory.create_all_from_config()
@@ -1432,11 +1463,16 @@ class EntityManager:
                 or old.type.active_range != new.type.active_range
             ):
                 continue
-            if new.type.input_type not in (InputType.MOTION, InputType.SLEEP):
+            if keep_learned and new.type.input_type not in (
+                InputType.MOTION,
+                InputType.SLEEP,
+            ):
                 new.prob_given_true = old.prob_given_true
                 new.prob_given_false = old.prob_given_false
                 new.analysis_error = old.analysis_error
                 new.correlation_type = old.correlation_type
+                new.correlation_coefficient = old.correlation_coefficient
+                new.likelihood_source = old.likelihood_source
                 new.learned_gaussian_params = old.learned_gaussian_params
                 new.learned_active_range = old.learned_active_range
             new.update_decay(old.decay.decay_start, old.decay.is_decaying)

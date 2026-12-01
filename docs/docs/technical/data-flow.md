@@ -1,5 +1,11 @@
 # Data Flow Diagrams
 
+!!! warning "Since 2026.12.1"
+    Learned history lives in long-term statistics and live state in Stores;
+    the database diagrams below describe the old database, which now only
+    seeds the statistics on the upgrade. See
+    [Where learning is kept](learning-storage.md).
+
 This document provides visual flow diagrams showing how data moves through the area occupancy calculation system.
 
 ## Initialization Flow

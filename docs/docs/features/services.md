@@ -50,7 +50,7 @@ The `analysis_error` field in each entity's likelihood data indicates why correl
 
 - This service always runs analysis for all configured areas.
 - Services that query historical data can be resource-intensive.
-- Analysis results (including `analysis_error` values) are persisted to the database and will be restored when entities are reloaded. This ensures that `analysis_error` values are preserved across Home Assistant restarts and entity reloads.
+- Analysis results (including `analysis_error` values) are saved and restored when entities are reloaded, so they survive Home Assistant restarts and entity reloads. See [Where learning is kept](../technical/learning-storage.md).
 
 ## `area_occupancy.get_time_priors`
 
@@ -176,7 +176,7 @@ The full merged configuration (config entry data + options) as a dictionary. Eac
 
 ## `area_occupancy.purge_area_history`
 
-Deletes **all learned history** for a single configured area without removing the area itself. This clears the area's intervals, priors, correlations, aggregates, and cached occupied intervals from the database, then reloads and refreshes the coordinator so the UI immediately reflects the purge.
+Deletes **all learned history** for a single configured area without removing the area itself. This clears the area's long-term statistics (prior and sensors), its saved learned state and its learned transitions, then refreshes the coordinator so the UI immediately reflects the purge. The next analysis learns the area again from the recorder's history (ten days by default).
 
 Use this when a room's learned behaviour is no longer accurate — for example after significantly changing the sensor layout, swapping hardware, or repurposing a room — and you want the integration to re-learn from scratch.
 
@@ -200,8 +200,8 @@ data:
 |-----|-------------|
 | `area_id` | The area_id that was purged |
 | `area_name` | The area's display name |
-| `entities_deleted` | Number of entity rows removed from the database for this area |
-| `shell_repersisted` | `true` if the empty area shell was successfully re-saved, `false` on a non-fatal re-persist failure (the purge itself still succeeds; the shell is recreated on the next save cycle) |
+| `entities_deleted` | Number of sensors whose learned history was cleared |
+| `shell_repersisted` | Always `true`; kept for automations that read it |
 | `purged_at` | ISO timestamp of when the purge completed |
 
 **Errors:**
@@ -209,10 +209,10 @@ data:
 - Calling the service with an unknown `area_id` raises a `ServiceValidationError` listing the currently configured area_ids.
 
 !!! warning "This is destructive"
-    All learned priors, correlations, intervals, and aggregates for the selected area are permanently deleted. The integration will start re-learning from scratch on the next analysis cycle (hourly by default). Other areas are unaffected.
+    All learned priors, likelihoods and transitions for the selected area are permanently deleted. The integration re-learns on the next analysis cycle (hourly by default), from the recorder's history and then live. Other areas are unaffected.
 
 !!! tip "Resetting everything"
-    To wipe learned history for *every* area, remove the integration entirely (which now also deletes the database file — see the [2026.4.1 release notes](https://github.com/Hankanman/Area-Occupancy-Detection/releases/tag/2026.4.1)) and reinstall. Use `purge_area_history` when you only want to reset one area.
+    To wipe learned history for *every* area, remove the integration entirely (which deletes its statistics, its Stores and the old database file) and reinstall. Use `purge_area_history` when you only want to reset one area.
 
 ### Resetting from the UI
 

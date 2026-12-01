@@ -346,12 +346,15 @@ realised correlation always drifts from the profile's declared
 actually produced and seeds *that* as each entity's likelihood, so the
 database is internally consistent with its own intervals.
 
-With `--seed-db`, rows go into the integration's own SQLite database -- the
-same `intervals` table the recorder sync fills -- so everything downstream
-runs on them unchanged: the occupied-interval cache, priors, correlation
-analysis and transition learning. The database is stamped with
-`DB_SCHEMA_VERSION`, so the integration adopts it rather than deciding it is
-stale and recreating it.
+With `--seed-db`, rows go into the integration's old SQLite database -- the
+same `intervals` table the old recorder sync filled. Since 2026.12.1 the
+integration only reads that database to seed its statistics on the
+upgrade (see [Where learning is kept](learning-storage.md)), so a seeded
+instance starts exactly like an upgraded install: the first start copies
+the file, restores its saved state, and the first analysis seeds every
+series from the copy. The file itself is never written. The database is
+stamped with `DB_SCHEMA_VERSION`, so the copy is adopted rather than judged
+stale and recreated.
 
 `--no-priors` (database seeding only) seeds the intervals but not the priors
 they imply, which is the state a real install is in before its first

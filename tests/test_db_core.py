@@ -400,7 +400,6 @@ class TestDelegationCorrectness:
     @pytest.mark.parametrize(
         ("method_name", "module_path"),
         [
-            ("load_data", "custom_components.area_occupancy.db.operations.load_data"),
             ("sync_states", "custom_components.area_occupancy.db.sync.sync_states"),
         ],
     )

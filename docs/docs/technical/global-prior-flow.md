@@ -1,5 +1,12 @@
 # Global Prior Calculation Flow
 
+!!! warning "Since 2026.12.1, from statistics"
+    The global prior is computed from each area's hourly occupied and
+    observed seconds in long-term statistics, with the same formula, window
+    and warm-up as below, and kept in the learned-state Store between
+    restarts. Nothing is written to the `GlobalPriors` table any more. See
+    [Where learning is kept](learning-storage.md).
+
 ## Overview
 
 The global prior represents the baseline probability that an area is occupied, calculated from historical motion sensor data. It serves as the foundation for the probability calculation, providing a learned estimate of occupancy based on past behavior patterns.

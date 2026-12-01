@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+import logging
 import re
 from typing import Final
 
@@ -36,6 +37,8 @@ from homeassistant.core import HomeAssistant
 
 from ..const import DOMAIN
 from .occupancy_statistics import HourlyTotals, HourTotals
+
+_LOGGER = logging.getLogger(__name__)
 
 OCCUPIED: Final = "occupied_time"
 OBSERVED: Final = "observed_time"
@@ -180,6 +183,87 @@ def clear_series(hass: HomeAssistant, statistic_ids: Iterable[str]) -> None:
     ids = list(statistic_ids)
     if ids:
         get_instance(hass).async_clear_statistics(ids)
+
+
+async def async_move_series(
+    hass: HomeAssistant, moves: Mapping[str, Series]
+) -> set[str]:
+    """Move series to new statistic ids, rows and running sums unchanged.
+
+    For a sensor whose entity id changed. The recorder's own rename
+    (``async_update_statistics_metadata``) only renames statistics recorded
+    from entities, not external ones like these, so each series is read
+    back whole and imported under its new id. The old series are cleared
+    only once every new one is seen to hold its last row: a failed import
+    is queued again behind anything queued after it, so queue order alone
+    can't protect the old rows. If any hasn't landed, every old series is
+    kept, so the caller can clear the new ones without losing a row.
+
+    Two entity ids can give the same statistic id (the slug folds them
+    together); such a move is skipped, as clearing it would delete the
+    series just imported into.
+
+    Args:
+        hass: Home Assistant.
+        moves: Old statistic id to the series it becomes.
+
+    Returns:
+        The old ids whose rows weren't seen under the new id, so were kept.
+    """
+    moves = {old: new for old, new in moves.items() if new.statistic_id != old}
+    if not moves:
+        return set()
+    result = await get_instance(hass).async_add_executor_job(
+        statistics_during_period,
+        hass,
+        datetime.fromtimestamp(0, tz=UTC),
+        None,
+        set(moves),
+        "hour",
+        None,
+        {"state", "sum"},
+    )
+    # Old id -> the last row's start, which the new series must reach.
+    imported: dict[str, float] = {}
+    for old_id, rows in result.items():
+        data = [
+            StatisticData(
+                start=datetime.fromtimestamp(started, tz=UTC),
+                state=state,
+                sum=total,
+            )
+            for row in rows
+            if (started := row.get("start")) is not None
+            and (state := row.get("state")) is not None
+            and (total := row.get("sum")) is not None
+        ]
+        if data:
+            async_add_external_statistics(hass, moves[old_id].metadata, data)
+            imported[old_id] = data[-1]["start"].timestamp()
+    if imported:
+        await get_instance(hass).async_block_till_done()
+
+    def landed() -> set[str]:
+        done: set[str] = set()
+        for old_id, last_start in imported.items():
+            new_id = moves[old_id].statistic_id
+            rows = get_last_statistics(hass, 1, new_id, False, {"sum"}).get(new_id)
+            started = rows[0].get("start") if rows else None
+            if started is not None and started >= last_start:
+                done.add(old_id)
+        return done
+
+    confirmed: set[str] = (
+        await get_instance(hass).async_add_executor_job(landed) if imported else set()
+    )
+    if missing := set(imported) - confirmed:
+        _LOGGER.warning(
+            "Statistics not yet under their new ids, so kept under the old: %s",
+            ", ".join(sorted(missing)),
+        )
+    if not missing:
+        clear_series(hass, list(moves))
+    return missing
 
 
 # --- The prior's series (#500) ---

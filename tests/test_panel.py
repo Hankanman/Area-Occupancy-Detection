@@ -460,7 +460,7 @@ def test_area_health_lists_issues_and_learning(
     assert data["issues"][0]["duration_hours"] == 5.0
     assert data["issues"][1]["entity_id"] is None
     learning = data["learning"]
-    assert learning["prior_source"] in {"database", "statistics"}
+    assert learning["prior_source"] in {"none", "database", "statistics"}
     # Motion and sleep sensors are the ground truth, not counted as learnable.
     assert learning["learnable"] == sum(
         1

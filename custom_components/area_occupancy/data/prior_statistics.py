@@ -5,15 +5,19 @@ every tick. Completed hours go to Home Assistant's long-term statistics
 (:mod:`.statistics_store`), and the hourly analysis reads the learning
 window back to compute the prior (:func:`priors_from_hours`).
 
-Statistics start from a seed: the first analysis after the upgrade asks the
-caller's seed for the history so far (the database's, replayed by
-:mod:`..database_seed`), so the prior read from statistics equals the
+Statistics start from a seed: the first analysis asks the caller's seed for
+the history so far (computed in a throwaway database by
+:mod:`..database_seed`, from a copy of the old database on the upgrade or
+from the recorder otherwise), so the prior read from statistics equals the
 database's at that moment, and live accumulation carries on from there.
-This module never reads the database itself.
+This module never reads a database itself.
 
 Until an area's statistics are ready (the running sums read back from the
 recorder, and the area seeded), completed hours wait in memory; the seed
-replaces them, since the database holds the same hours.
+replaces them, since it holds the same hours.
+
+The zones ("All Areas" and each floor, #557) use the same class, keyed by
+zone, with their own Store.
 
 Only the hour in progress is kept in a JSON Store; everything else lives in
 the recorder, which is also where the running sums are read back from, so a
@@ -22,7 +26,7 @@ Store saved a little behind the recorder can't make a sum go backwards.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
@@ -47,6 +51,7 @@ _LOGGER = logging.getLogger(__name__)
 
 STORE_VERSION: Final = 1
 STORE_KEY_PREFIX: Final = f"{DOMAIN}.prior_statistics"
+ZONE_STORE_KEY_PREFIX: Final = f"{DOMAIN}.zone_statistics"
 # Completed hours kept while an area's statistics aren't ready. The first
 # analysis runs within minutes of startup, so this is only reached when
 # the recorder keeps failing; the seed (or the next restart) fills the gap
@@ -55,6 +60,25 @@ MAX_PENDING_HOURS: Final = 48
 
 # Given now: the completed hours so far, and the hour in progress.
 PriorSeed = Callable[[datetime], Awaitable[tuple[HourlyTotals, HourTotals]]]
+
+
+def zone_statistics_key(zone_key: str, area_keys: Collection[str]) -> str:
+    """The statistics key of a zone's series (All Areas, a floor).
+
+    Statistic ids allow only ``[a-z0-9_]``, so no prefix keeps a zone apart
+    from every possible area id: a room named "Zone All Areas" has the id
+    ``zone_all_areas``. A zone whose key an area already uses steps aside
+    (``_zone`` is added until it is free), so the two never write one
+    series.
+
+    Args:
+        zone_key: The zone (``all_areas``, ``floor_<id>``).
+        area_keys: Every configured area's statistics key.
+    """
+    key = f"zone_{zone_key}"
+    while key in area_keys:
+        key = f"{key}_zone"
+    return key
 
 
 def recorder_ready(hass: HomeAssistant) -> bool:
@@ -84,11 +108,23 @@ class AreaSeries:
 class PriorStatistics:
     """Every area's prior statistics, for one config entry."""
 
-    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
-        """Set up the Store; nothing is read until :meth:`async_load`."""
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry_id: str,
+        store_key_prefix: str = STORE_KEY_PREFIX,
+    ) -> None:
+        """Set up the Store; nothing is read until :meth:`async_load`.
+
+        Args:
+            hass: Home Assistant.
+            entry_id: The config entry.
+            store_key_prefix: The Store's key; the zones (All Areas and
+                floors) keep theirs apart from the rooms'.
+        """
         self.hass: HomeAssistant = hass
         self._store: Store[dict[str, dict[str, Any]]] = Store(
-            hass, STORE_VERSION, f"{STORE_KEY_PREFIX}.{entry_id}"
+            hass, STORE_VERSION, f"{store_key_prefix}.{entry_id}"
         )
         self._series: dict[str, AreaSeries] = {}
 
@@ -205,18 +241,25 @@ class PriorStatistics:
     ) -> None:
         """Write the seed's history into statistics, once."""
         current_hour = hour_start(now)
+        # The live totals at the seed's cut-off: ticks counted while it
+        # loads are kept on top of it, not lost.
+        before = series.accumulator.snapshot()
         hours, current = await seed(now)
         if self._series.get(area_name) is not series:
             # The area was removed or purged while the history loaded.
             return
         completed = {h: v for h, v in hours.items() if h < current_hour}
+        # Hours held while not seeded: those up to the cut-off are the
+        # seed's; any completed since are live, after it.
+        rolled = {h: v for h, v in series.pending.items() if h >= current_hour}
+        completed.update(
+            series.accumulator.hand_over(current_hour, current, before, rolled)
+        )
         series.sums = statistics_store.write_hours(
             self.hass, stat_key, area_name, completed, series.sums or {}
         )
         if completed:
             series.last_written = max(completed)
-        # The hour in progress continues from the database's view of it.
-        series.accumulator.start_hour(current_hour, current)
         series.pending = {}
         series.seeded = True
         await get_instance(self.hass).async_block_till_done()

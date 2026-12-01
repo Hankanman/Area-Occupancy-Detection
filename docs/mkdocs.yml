@@ -132,7 +132,8 @@ nav:
       - Transition Learning: technical/transition-learning.md
       - Entity Evidence: technical/entity-evidence.md
       - Likelihood Calculation: technical/likelihood-calculation.md
-      - Database Schema: technical/database-schema.md
+      - Where Learning Is Kept: technical/learning-storage.md
+      - Database Schema (legacy): technical/database-schema.md
       - Pre-Releases: technical/prerelease.md
       - Diagnostics: technical/diagnostics.md
       - Debugging: technical/debug.md

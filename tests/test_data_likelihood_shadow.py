@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.analysis import db_likelihoods
+from custom_components.area_occupancy.data.analysis import live_likelihoods
 from custom_components.area_occupancy.data.likelihood_shadow import (
     BinaryStats,
     LikelihoodShadow,
@@ -161,5 +161,5 @@ class TestCoordinatorWiring:
                 "correlation_type": "binary_likelihood",
             }
         )
-        values = db_likelihoods(area)
+        values = live_likelihoods(area)
         assert values["binary_sensor.door_sensor"] == {"p_true": 0.3, "p_false": 0.1}

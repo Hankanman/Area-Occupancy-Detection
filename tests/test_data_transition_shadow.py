@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 import math
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
@@ -258,9 +258,14 @@ class TestSeedAndSwitch:
     ) -> None:
         database = {"A|": {5: {"B": 3.0}}}
         seed = AsyncMock(return_value=database)
-        with patch(
-            "custom_components.area_occupancy.database_seed.async_transition_seed",
-            seed,
+        with (
+            patch(
+                "custom_components.area_occupancy.database_seed.async_transition_seed",
+                seed,
+            ),
+            patch.object(
+                coordinator, "async_seed_database", AsyncMock(return_value=Mock())
+            ),
         ):
             await coordinator.async_seed_transitions()
             await coordinator.async_seed_transitions()
@@ -271,5 +276,3 @@ class TestSeedAndSwitch:
         await coordinator.async_load_adjacency_snapshot()
         snapshot = coordinator._adjacency_snapshot  # noqa: SLF001
         assert snapshot.counts[("A", "")][5]["B"] == 5.0
-        # The comparison still sees the database's own counts.
-        assert "A|" not in coordinator.db_transition_counts()

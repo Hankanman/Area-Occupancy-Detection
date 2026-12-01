@@ -72,7 +72,6 @@ def _create_delegated_methods() -> dict[str, Any]:
         "delete_db": maintenance.delete_db,
         "init_db": maintenance.init_db,
         # Operations methods
-        "load_data": operations.load_data,
         "delete_stale_entities": operations.delete_stale_entities,
         "save_data": operations.save_data,
         "save_area_data": operations.save_area_data,
@@ -145,11 +144,15 @@ class AreaOccupancyDB:
     def __init__(
         self,
         coordinator: AreaOccupancyCoordinator,
+        db_path: Path | None = None,
     ):
         """Initialize SQLite storage.
 
         Args:
             coordinator: AreaOccupancyCoordinator instance
+            db_path: Where the database lives; defaults to
+                ``.storage/area_occupancy.db``. The statistics seed passes a
+                throwaway copy here, so the real file is never written.
         """
         self.coordinator = coordinator
         if coordinator.config_entry is None:
@@ -157,7 +160,7 @@ class AreaOccupancyDB:
         self.conf_version = coordinator.config_entry.data.get("version", CONF_VERSION)
         self.hass = coordinator.hass
 
-        self._setup_paths()
+        self._setup_paths(db_path)
         self._setup_engine()
         self._setup_delegation()
         self._setup_model_classes()
@@ -165,12 +168,15 @@ class AreaOccupancyDB:
         if os.getenv("AREA_OCCUPANCY_AUTO_INIT_DB") == "1":
             self.initialize_database()
 
-    def _setup_paths(self) -> None:
+    def _setup_paths(self, db_path: Path | None = None) -> None:
         """Set up storage and database paths."""
         self.storage_path = (
             Path(self.hass.config.config_dir) / ".storage" if self.hass else None
         )
-        self.db_path = self.storage_path / DB_NAME if self.storage_path else None
+        if db_path is not None:
+            self.db_path: Path | None = db_path
+        else:
+            self.db_path = self.storage_path / DB_NAME if self.storage_path else None
 
         if self.storage_path:
             self.storage_path.mkdir(exist_ok=True)

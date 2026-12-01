@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
+from custom_components.area_occupancy.data import statistics_store as store
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.data.likelihood_statistics import (
     BinaryHour,
@@ -14,11 +15,17 @@ from custom_components.area_occupancy.data.likelihood_statistics import (
 )
 from custom_components.area_occupancy.data.occupancy_statistics import hour_start, utc
 from custom_components.area_occupancy.data.sensor_statistics import (
+    AreaSensors,
     LearnableSensors,
     SensorStatistics,
     learnable_sensors,
     likelihoods_from_hours,
+    series_for,
     statistic_ids,
+)
+from custom_components.area_occupancy.data.statistics_store import (
+    async_last_series,
+    async_move_series,
 )
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
@@ -72,7 +79,7 @@ def _history() -> Seeded:
 async def _seeded(hass: HomeAssistant) -> tuple[SensorStatistics, int]:
     calls = 0
 
-    async def seed(now: datetime) -> Seeded:
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
         nonlocal calls
         calls += 1
         return _history()
@@ -83,7 +90,7 @@ async def _seeded(hass: HomeAssistant) -> tuple[SensorStatistics, int]:
     return stats, calls
 
 
-async def _no_seed(now: datetime) -> Seeded:
+async def _no_seed(now: datetime, sensors: LearnableSensors) -> Seeded:
     raise AssertionError("seeded twice")
 
 
@@ -165,13 +172,311 @@ async def test_remove_clears_the_area(
     fresh = SensorStatistics(hass, "entry")
     calls = 0
 
-    async def seed(now: datetime) -> Seeded:
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
         nonlocal calls
         calls += 1
         return {}, SensorHours(0.0, {}, {})
 
     await fresh.async_prepare("Lounge", "lounge", SENSORS, NOW, seed)
     assert calls == 1
+
+
+async def test_a_sensor_added_later_is_seeded_on_its_own(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """A sensor new to a seeded area learns from its history (#721).
+
+    The old database backfilled a sensor it hadn't seen with ten days of
+    recorder history. The area was seeded with the door alone; adding the
+    CO2 sensor seeds just its series, and its likelihood then equals the
+    one computed from the same hours directly. The door isn't seeded again.
+    """
+    door_only = LearnableSensors(binary={DOOR: ["on"]}, numeric=[])
+    hours, current = _history()
+    asked: list[LearnableSensors] = []
+
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
+        asked.append(sensors)
+        return hours, current
+
+    stats = SensorStatistics(hass, "entry")
+    await stats.async_prepare("Lounge", "lounge", door_only, NOW, seed)
+    await async_wait_recording_done(hass)
+    await stats.async_prepare("Lounge", "lounge", SENSORS, NOW, seed)
+    await async_wait_recording_done(hass)
+
+    assert [set(s.binary) | set(s.numeric) for s in asked] == [{DOOR}, {CO2}]
+    results = await stats.async_likelihoods("Lounge", "lounge", SENSORS, NOW)
+    expected = likelihoods_from_hours(hours, current, SENSORS, NOW)
+    assert results is not None
+    assert results[CO2]["sample_count"] == expected[CO2]["sample_count"]
+    assert results[CO2]["correlation_coefficient"] == pytest.approx(
+        expected[CO2]["correlation_coefficient"]
+    )
+    assert results[DOOR]["prob_given_true"] == pytest.approx(
+        expected[DOOR]["prob_given_true"]
+    )
+
+
+async def test_a_returning_sensor_does_not_stop_a_new_one_being_seeded(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """The door comes back with a CO2 sensor added in the same edit.
+
+    The door's series still hold its history, so it carries on from them;
+    the CO2 sensor has none, so it is seeded on its own. History is checked
+    sensor by sensor, not for the batch.
+    """
+    door_only = LearnableSensors(binary={DOOR: ["on"]}, numeric=[])
+    hours, current = _history()
+    asked: list[set[str]] = []
+
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
+        asked.append(set(sensors.binary) | set(sensors.numeric))
+        return hours, current
+
+    stats = SensorStatistics(hass, "entry")
+    await stats.async_prepare("Lounge", "lounge", door_only, NOW, seed)
+    await async_wait_recording_done(hass)
+    # The door leaves the area...
+    none = LearnableSensors(binary={}, numeric=[])
+    await stats.async_prepare("Lounge", "lounge", none, NOW, seed)
+    # ...and comes back alongside a new CO2 sensor.
+    await stats.async_prepare("Lounge", "lounge", SENSORS, NOW, seed)
+    await async_wait_recording_done(hass)
+
+    assert asked == [{DOOR}, {CO2}]
+    area = stats.area("Lounge")
+    assert area is not None
+    assert area.sensors == {DOOR, CO2}
+    results = await stats.async_likelihoods("Lounge", "lounge", SENSORS, NOW)
+    expected = likelihoods_from_hours(hours, current, SENSORS, NOW)
+    assert results is not None
+    assert results[CO2]["sample_count"] == expected[CO2]["sample_count"]
+
+
+async def test_a_sensor_renamed_while_it_is_seeded_writes_nothing_old(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """The seed for the old id is dropped; the new id is seeded next time."""
+    door_only = LearnableSensors(binary={DOOR: ["on"]}, numeric=[])
+    hours, current = _history()
+    stats = SensorStatistics(hass, "entry")
+
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
+        return hours, current
+
+    await stats.async_prepare("Lounge", "lounge", door_only, NOW, seed)
+    await async_wait_recording_done(hass)
+
+    async def seed_then_rename(now: datetime, sensors: LearnableSensors) -> Seeded:
+        if CO2 in sensors.numeric:
+            await stats.async_rename_entity("Lounge", "lounge", CO2, "sensor.co2_new")
+        return hours, current
+
+    await stats.async_prepare("Lounge", "lounge", SENSORS, NOW, seed_then_rename)
+    await async_wait_recording_done(hass)
+
+    area = stats.area("Lounge")
+    assert area is not None
+    assert area.sensors == {DOOR}
+    old = {
+        key: spec
+        for key, spec in series_for("lounge", "Lounge", [], [CO2]).items()
+        if key[0] == CO2
+    }
+    last, _ = await async_last_series(hass, old)
+    assert last is None
+
+
+async def test_a_new_sensor_keeps_the_hour_that_ends_while_it_is_seeded(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """The cut-over hour reaches the recorder for the new sensor too.
+
+    The area's live totals roll to the next hour while the CO2 sensor's
+    history loads, and write the hour without it; the seed then writes the
+    new sensor's share of that hour (seed plus what was counted live after
+    the cut-off) into its own series.
+    """
+    door_only = LearnableSensors(binary={DOOR: ["on"]}, numeric=[])
+    hours, current = _history()
+    stats = SensorStatistics(hass, "entry")
+
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
+        return hours, current
+
+    await stats.async_prepare("Lounge", "lounge", door_only, NOW, seed)
+    await async_wait_recording_done(hass)
+    cutover = hour_start(NOW)
+    stats.observe(
+        "Lounge",
+        "lounge",
+        NOW,
+        occupied=True,
+        binary={DOOR: (False, True)},
+        numeric={CO2: 600.0},
+        max_gap_seconds=600,
+    )
+    seeded_current = SensorHours(0.0, {}, {CO2: NumericHour(4, 2400, 1440000, 0, 0, 0)})
+
+    async def seed_across_the_hour(now: datetime, sensors: LearnableSensors) -> Seeded:
+        # The hour ends while the history loads.
+        stats.observe(
+            "Lounge",
+            "lounge",
+            cutover + timedelta(hours=1, minutes=1),
+            occupied=True,
+            binary={DOOR: (False, True)},
+            numeric={CO2: 650.0},
+            max_gap_seconds=3600,
+        )
+        return hours, seeded_current
+
+    await stats.async_prepare("Lounge", "lounge", SENSORS, NOW, seed_across_the_hour)
+    await async_wait_recording_done(hass)
+
+    co2 = {
+        key: spec
+        for key, spec in series_for("lounge", "Lounge", [], [CO2]).items()
+        if key[0] == CO2
+    }
+    last, _ = await async_last_series(hass, co2)
+    assert last == cutover
+
+
+async def test_a_rename_without_the_recorder_leaves_the_sensor_to_be_reseeded(
+    hass: HomeAssistant,
+) -> None:
+    """Nothing follows a rename whose series couldn't move.
+
+    The old id then leaves the area and the new one is seeded from the
+    recorder's (renamed) history, instead of being taken as seeded.
+    """
+    stats = SensorStatistics(hass, "entry")
+    stats._areas["Lounge"] = AreaSensors(seeded=True, sensors={DOOR, CO2})  # noqa: SLF001
+    await stats.async_rename_entity("Lounge", "lounge", CO2, "sensor.co2_lounge")
+    area = stats.area("Lounge")
+    assert area is not None
+    assert area.sensors == {DOOR, CO2}
+
+
+async def test_an_unseeded_sensor_keeps_what_it_has(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Until a new sensor is seeded, it gets no results from a few live hours."""
+    door_only = LearnableSensors(binary={DOOR: ["on"]}, numeric=[])
+
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
+        return _history()
+
+    stats = SensorStatistics(hass, "entry")
+    await stats.async_prepare("Lounge", "lounge", door_only, NOW, seed)
+    await async_wait_recording_done(hass)
+    results = await stats.async_likelihoods("Lounge", "lounge", SENSORS, NOW)
+    assert results is not None
+    assert CO2 not in results
+
+
+async def test_a_sensor_rename_moves_its_series(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Statistics follow an entity id change, rows and sums unchanged (#721)."""
+    stats, _ = await _seeded(hass)
+    before = await stats.async_likelihoods("Lounge", "lounge", SENSORS, NOW)
+
+    await stats.async_rename_entity("Lounge", "lounge", CO2, "sensor.co2_lounge")
+    await async_wait_recording_done(hass)
+
+    renamed = LearnableSensors(binary={DOOR: ["on"]}, numeric=["sensor.co2_lounge"])
+    after = await stats.async_likelihoods("Lounge", "lounge", renamed, NOW)
+    assert before is not None
+    assert after is not None
+    assert after["sensor.co2_lounge"]["sample_count"] == before[CO2]["sample_count"]
+    assert after["sensor.co2_lounge"]["correlation_coefficient"] == pytest.approx(
+        before[CO2]["correlation_coefficient"]
+    )
+    # The old series are gone from the recorder.
+    old_series = {
+        key: spec
+        for key, spec in series_for("lounge", "Lounge", [], [CO2]).items()
+        if key[0] == CO2
+    }
+    last, sums = await async_last_series(hass, old_series)
+    assert last is None
+    assert sums == {}
+
+
+async def test_a_partial_move_leaves_the_sensor_to_be_reseeded(
+    recorder_mock: Recorder, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A series that doesn't land under the new id stops the rename.
+
+    Every old series is kept, including those that did land (so no row
+    ends up under neither id), what did land is cleared, and the area
+    still holds the old id, so the new one is seeded whole rather than
+    taken as having its history.
+    """
+    stats, _ = await _seeded(hass)
+    old_series = {
+        key: spec
+        for key, spec in series_for("lounge", "Lounge", [], [CO2]).items()
+        if key[0] == CO2
+    }
+    _, before = await async_last_series(hass, old_series)
+    # More than one series, so some land and one doesn't.
+    assert len(before) > 1
+    new_id = "sensor.co2_lounge"
+    new_series = {
+        key: spec
+        for key, spec in series_for("lounge", "Lounge", [], [new_id]).items()
+        if key[0] == new_id
+    }
+    stuck = next(iter(new_series.values())).statistic_id
+    real = store.get_last_statistics
+
+    def never_lands(*args: object, **kwargs: object) -> dict[str, list[object]]:
+        rows = real(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+        rows.pop(stuck, None)
+        return rows
+
+    monkeypatch.setattr(store, "get_last_statistics", never_lands)
+    await stats.async_rename_entity("Lounge", "lounge", CO2, new_id)
+    monkeypatch.undo()
+    await async_wait_recording_done(hass)
+
+    area = stats.area("Lounge")
+    assert area is not None
+    assert area.sensors is not None
+    assert CO2 in area.sensors
+    assert new_id not in area.sensors
+    last, sums = await async_last_series(hass, new_series)
+    assert last is None
+    assert sums == {}
+    _, kept = await async_last_series(hass, old_series)
+    assert kept == before
+
+
+async def test_a_move_onto_the_same_statistic_id_is_skipped(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Two entity ids that slug to one statistic id: nothing moves or clears.
+
+    Moving onto itself would import the rows into their own series and then
+    clear it, deleting the history.
+    """
+    await _seeded(hass)
+    series = {
+        key: spec
+        for key, spec in series_for("lounge", "Lounge", [], [CO2]).items()
+        if key[0] == CO2
+    }
+    moves = {spec.statistic_id: spec for spec in series.values()}
+    assert await async_move_series(hass, moves) == set()
+    await async_wait_recording_done(hass)
+    last, sums = await async_last_series(hass, series)
+    assert last is not None
+    assert sums
 
 
 async def test_nothing_without_the_recorder(hass: HomeAssistant) -> None:

@@ -7,12 +7,11 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from custom_components.area_occupancy import (
     _async_entry_updated,
-    _purge_entry_database_data,
     async_remove_entry,
     async_setup_entry,
     async_unload_entry,
@@ -30,6 +29,7 @@ from custom_components.area_occupancy.const import (
     WASP_IN_BOX_DEPRECATION_ISSUE,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.database_seed import SEED_DB_NAME
 from custom_components.area_occupancy.db import Base
 from custom_components.area_occupancy.db.schema import Areas, Entities
 from custom_components.area_occupancy.service import async_setup_services
@@ -106,7 +106,7 @@ class TestAsyncSetupEntry:
     async def test_async_setup_entry_success(
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
-        """Test successful setup flow with real database initialization."""
+        """Test successful setup flow; no database is created (#721)."""
         self._ensure_domain_not_in_hass_data(hass)
         # A repair left by 2026.11.1's Wasp in Box deprecation (#705).
         ir.async_create_issue(
@@ -130,9 +130,6 @@ class TestAsyncSetupEntry:
             patch.object(
                 coordinator, "async_config_entry_first_refresh", new=AsyncMock()
             ),
-            patch.object(
-                coordinator, "async_init_database", new=AsyncMock()
-            ) as mock_init_db,
             patch(
                 "custom_components.area_occupancy.AreaOccupancyCoordinator",
                 return_value=coordinator,
@@ -157,33 +154,9 @@ class TestAsyncSetupEntry:
             is None
         )
 
-        # Verify database initialization was called
-        mock_init_db.assert_awaited_once()
-
-        # Verify database initialization was called and completed successfully
-        # Since we're in test environment with AREA_OCCUPANCY_AUTO_INIT_DB=1,
-        # the database should already be initialized in the coordinator's __init__
-        assert coordinator.db is not None
-
-        # Verify the database file exists and is accessible
-        assert coordinator.db.db_path is not None
-
-        # Verify coordinator is stored in hass.data[DOMAIN]
-        assert hass.data[DOMAIN_CONST] == coordinator
-        assert coordinator.db.db_path.exists()
-
-        # Verify we can create a session without errors (indicates tables exist)
-        try:
-            with coordinator.db.get_session() as session:
-                # Simple query to verify database is functional
-                result = session.execute(
-                    text("SELECT name FROM sqlite_master WHERE type='table' LIMIT 1")
-                )
-                tables = result.fetchall()
-                # Should have at least one table (areas, entities, etc.)
-                assert len(tables) > 0
-        except Exception as e:  # noqa: BLE001
-            pytest.fail(f"Database initialization failed - cannot query database: {e}")
+        # Learning runs on statistics and Stores: the coordinator has no
+        # database of its own.
+        assert not hasattr(coordinator, "db")
 
         # Verify services setup was called
         mock_services.assert_awaited_once()
@@ -207,7 +180,6 @@ class TestAsyncSetupEntry:
             patch.object(
                 coordinator, "async_config_entry_first_refresh", new=AsyncMock()
             ),
-            patch.object(coordinator, "async_init_database", new=AsyncMock()),
             patch(
                 "custom_components.area_occupancy.AreaOccupancyCoordinator",
                 return_value=coordinator,
@@ -281,7 +253,6 @@ class TestAsyncSetupEntry:
             patch.object(
                 coordinator, "async_config_entry_first_refresh", new=AsyncMock()
             ),
-            patch.object(coordinator, "async_init_database", new=AsyncMock()),
             patch(
                 "custom_components.area_occupancy.AreaOccupancyCoordinator",
                 return_value=coordinator,
@@ -390,30 +361,6 @@ class TestAsyncSetupEntry:
         # Verify runtime_data was set
         assert new_entry.runtime_data == existing_coordinator
 
-    async def test_async_setup_entry_database_init_failure(
-        self, hass: HomeAssistant, mock_config_entry: Mock
-    ) -> None:
-        """Test database initialization failure."""
-        self._ensure_domain_not_in_hass_data(hass)
-
-        # Use real coordinator
-        coordinator = AreaOccupancyCoordinator(hass, mock_config_entry)
-        coordinator.get_area_names = Mock(return_value=["Test Area"])
-
-        with (
-            patch.object(
-                coordinator,
-                "async_init_database",
-                new=AsyncMock(side_effect=Exception("DB init failed")),
-            ),
-            patch(
-                "custom_components.area_occupancy.AreaOccupancyCoordinator",
-                return_value=coordinator,
-            ),
-            pytest.raises(ConfigEntryNotReady),
-        ):
-            await async_setup_entry(hass, mock_config_entry)
-
     async def test_async_setup_entry_services_idempotency(
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
@@ -433,7 +380,6 @@ class TestAsyncSetupEntry:
             patch.object(
                 coordinator, "async_config_entry_first_refresh", new=AsyncMock()
             ),
-            patch.object(coordinator, "async_init_database", new=AsyncMock()),
             patch(
                 "custom_components.area_occupancy.AreaOccupancyCoordinator",
                 return_value=coordinator,
@@ -806,6 +752,11 @@ def _path_exists(path: Path) -> bool:
     return path.exists()
 
 
+def _read_bytes(path: Path) -> bytes:
+    """Sync wrapper around Path.read_bytes for async tests (see _path_exists)."""
+    return path.read_bytes()
+
+
 def _seed_test_db(db_path: Path, areas: list[tuple[str, str, str]]) -> None:
     """Create a SQLite DB file and seed it with Areas + Entities for testing.
 
@@ -855,13 +806,13 @@ class TestAsyncRemoveEntry:
         object.__setattr__(hass.config, "config_dir", str(tmp_path))
         return db_path
 
-    async def test_removes_rows_and_drops_file_when_last_entry(
+    async def test_drops_the_file_and_its_seed_copy_when_last_entry(
         self,
         hass: HomeAssistant,
         mock_config_entry: Mock,
         isolated_db: Path,
     ) -> None:
-        """Last entry removal deletes rows AND removes the DB file itself."""
+        """Uninstalling (the last entry) removes the old database file."""
         entry_id = mock_config_entry.entry_id
         _seed_test_db(
             isolated_db,
@@ -877,6 +828,8 @@ class TestAsyncRemoveEntry:
             isolated_db.with_name(isolated_db.name + suffix)
             for suffix in ("-wal", "-shm", "-journal")
         ]
+        # A throwaway seed copy left by an interrupted upgrade goes too.
+        sidecar_paths.append(isolated_db.with_name(SEED_DB_NAME))
         for path in sidecar_paths:
             path.write_bytes(b"sidecar")
             assert _path_exists(path)
@@ -923,13 +876,17 @@ class TestAsyncRemoveEntry:
                 f"Sidecar file should be removed when DB is dropped: {path.name}"
             )
 
-    async def test_removes_rows_but_keeps_file_when_other_entries_remain(
+    async def test_leaves_the_file_untouched_when_other_entries_remain(
         self,
         hass: HomeAssistant,
         mock_config_entry: Mock,
         isolated_db: Path,
     ) -> None:
-        """Other entries remain: rows for this entry's areas are deleted but file stays."""
+        """Other entries remain: the old database isn't touched at all (#721).
+
+        It is kept as it was, as a way back, until a later release removes
+        it: not a row is deleted, the file's bytes are unchanged.
+        """
         entry_id = mock_config_entry.entry_id
         other_entry_id = "other_entry_id"
         _seed_test_db(
@@ -954,26 +911,12 @@ class TestAsyncRemoveEntry:
         hass.config_entries.async_entries = Mock(
             return_value=[mock_config_entry, other_entry]
         )
+        before = _read_bytes(isolated_db)
 
         await async_remove_entry(hass, mock_config_entry)
 
-        # DB file must remain because another entry still uses it
         assert _path_exists(isolated_db)
-
-        # Kitchen rows should be gone; Bedroom rows should remain
-        engine = create_engine(f"sqlite:///{isolated_db}")
-        try:
-            SessionLocal = sessionmaker(bind=engine)
-            session = SessionLocal()
-            try:
-                remaining_area_names = sorted(
-                    row[0] for row in session.query(Areas.area_name).all()
-                )
-                assert remaining_area_names == ["Bedroom"]
-            finally:
-                session.close()
-        finally:
-            engine.dispose()
+        assert _read_bytes(isolated_db) == before
 
     async def test_removes_online_prior_store(
         self,
@@ -1032,36 +975,3 @@ class TestAsyncRemoveEntry:
 
         # Should not raise
         await async_remove_entry(hass, mock_config_entry)
-
-    def test_purge_entry_database_data_offline(self, tmp_path: Path) -> None:
-        """_purge_entry_database_data works without a running coordinator."""
-        db_path = tmp_path / DB_NAME
-        _seed_test_db(
-            db_path,
-            [
-                ("Kitchen", "kitchen_id", "entry_a"),
-                ("LivingRoom", "living_id", "entry_a"),
-                ("Bedroom", "bedroom_id", "entry_b"),
-            ],
-        )
-
-        stats = _purge_entry_database_data(
-            db_path, ["Kitchen", "LivingRoom"], "entry_a"
-        )
-
-        assert stats["areas_attempted"] == 2
-        assert stats["areas_deleted"] >= 1
-        # Confirm only Bedroom remains
-        engine = create_engine(f"sqlite:///{db_path}")
-        try:
-            SessionLocal = sessionmaker(bind=engine)
-            session = SessionLocal()
-            try:
-                remaining = sorted(
-                    row[0] for row in session.query(Areas.area_name).all()
-                )
-                assert remaining == ["Bedroom"]
-            finally:
-                session.close()
-        finally:
-            engine.dispose()

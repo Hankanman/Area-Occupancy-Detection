@@ -52,6 +52,7 @@ from .prior_statistics import MAX_PENDING_HOURS, recorder_ready
 from .statistics_store import (
     Series,
     async_last_series,
+    async_move_series,
     async_read_series,
     clear_series,
     object_id,
@@ -77,9 +78,13 @@ NUMERIC_KINDS: Final = (
 # (entity id, kind); the area's own series has an empty entity id.
 Key = tuple[str, str]
 _AREA_KEY: Final[Key] = ("", AREA_OCCUPIED)
-# Given now: the completed hours so far, and the hour in progress.
+
+
+# Given now and the sensors to seed: the completed hours so far, and the
+# hour in progress.
 SensorSeed = Callable[
-    [datetime], Awaitable[tuple[dict[datetime, SensorHours], SensorHours]]
+    [datetime, "LearnableSensors"],
+    Awaitable[tuple[dict[datetime, SensorHours], SensorHours]],
 ]
 
 
@@ -225,6 +230,17 @@ def _values(hours: SensorHours) -> dict[Key, float]:
     return values
 
 
+def _only(hours: SensorHours, entity_ids: set[str] | None) -> SensorHours:
+    """An hour's totals with only the given sensors (all when ``None``)."""
+    if entity_ids is None:
+        return hours
+    return SensorHours(
+        occupied=hours.occupied,
+        binary={e: v for e, v in hours.binary.items() if e in entity_ids},
+        numeric={e: v for e, v in hours.numeric.items() if e in entity_ids},
+    )
+
+
 @dataclass
 class AreaSensors:
     """One area's sensor statistics state."""
@@ -234,6 +250,15 @@ class AreaSensors:
     sums: dict[Key, float] | None = None
     last_written: datetime | None = None
     pending: dict[datetime, SensorHours] = field(default_factory=dict)
+    # The sensors whose history has been seeded; ``None`` from a Store saved
+    # before this was kept (every sensor counts as seeded then). A sensor
+    # new to a seeded area isn't written until it is seeded on its own.
+    sensors: set[str] | None = None
+    # While new sensors are seeded (not saved): the sensors in flight, less
+    # any renamed meanwhile, and the hours the live totals completed, whose
+    # new sensors' share the seed then writes.
+    seeding: set[str] = field(default_factory=set)
+    rolled: dict[datetime, SensorHours] | None = None
 
     @property
     def ready(self) -> bool:
@@ -264,6 +289,7 @@ class SensorStatistics:
             if not isinstance(data, dict):
                 continue
             accumulator = data.get("accumulator")
+            sensors = data.get("sensors")
             self._areas[name] = AreaSensors(
                 accumulator=SensorHourAccumulator.from_dict(
                     cast(dict[str, object], accumulator)
@@ -271,13 +297,20 @@ class SensorStatistics:
                 if isinstance(accumulator, dict)
                 else SensorHourAccumulator(),
                 seeded=data.get("seeded") is True,
+                sensors={s for s in cast(list[object], sensors) if isinstance(s, str)}
+                if isinstance(sensors, list)
+                else None,
             )
 
     async def async_save(self) -> None:
-        """Save the hours in progress and seeded flags."""
+        """Save the hours in progress, seeded flags and seeded sensors."""
         await self._store.async_save(
             {
-                name: {"accumulator": a.accumulator.to_dict(), "seeded": a.seeded}
+                name: {
+                    "accumulator": a.accumulator.to_dict(),
+                    "seeded": a.seeded,
+                    **({"sensors": sorted(a.sensors)} if a.sensors is not None else {}),
+                }
                 for name, a in self._areas.items()
             }
         )
@@ -304,6 +337,8 @@ class SensorStatistics:
         )
         if not done:
             return
+        if state.rolled is not None:
+            state.rolled.update(done)
         if state.ready and recorder_ready(self.hass):
             self._write(state, stat_key, area_name, done)
             return
@@ -319,7 +354,11 @@ class SensorStatistics:
         hours: Mapping[datetime, SensorHours],
     ) -> None:
         last = state.last_written
-        new = {h: v for h, v in hours.items() if last is None or h > last}
+        new = {
+            h: _only(v, state.sensors)
+            for h, v in hours.items()
+            if last is None or h > last
+        }
         if not new:
             return
         binary = sorted({e for h in new.values() for e in h.binary})
@@ -344,10 +383,16 @@ class SensorStatistics:
         now: datetime,
         seed: SensorSeed,
     ) -> None:
-        """Make an area's statistics ready: read the sums, seed once, flush."""
+        """Make an area's statistics ready: read the sums, seed once, flush.
+
+        A learnable sensor the area didn't have when it was seeded (added
+        since) is seeded on its own, so it learns from its history, as the
+        old database backfilled a sensor it hadn't seen before.
+        """
         if not recorder_ready(self.hass):
             return
         state = self._areas.setdefault(area_name, AreaSensors())
+        learnable = {*sensors.binary, *sensors.numeric}
         if state.sums is None:
             state.last_written, state.sums = await async_last_series(
                 self.hass,
@@ -356,11 +401,99 @@ class SensorStatistics:
             if state.last_written is not None:
                 state.seeded = True
         if not state.seeded:
-            await self._async_seed(state, area_name, stat_key, now, seed)
+            await self._async_seed(state, area_name, stat_key, now, sensors, seed)
             return
+        if state.sensors is None:
+            # Saved before seeded sensors were kept: they all were.
+            state.sensors = set(learnable)
         if state.pending:
             self._write(state, stat_key, area_name, state.pending)
             state.pending = {}
+        # Forget sensors that left, so one coming back is checked again.
+        state.sensors &= learnable
+        if new := learnable - state.sensors:
+            await self._async_seed_sensors(
+                state, area_name, stat_key, now, sensors, new, seed
+            )
+
+    async def _async_seed_sensors(
+        self,
+        state: AreaSensors,
+        area_name: str,
+        stat_key: str,
+        now: datetime,
+        sensors: LearnableSensors,
+        new: set[str],
+        seed: SensorSeed,
+    ) -> None:
+        """Seed sensors new to a seeded area, each into its own series."""
+
+        def subset_of(ids: set[str]) -> LearnableSensors:
+            return LearnableSensors(
+                binary={e: s for e, s in sensors.binary.items() if e in ids},
+                numeric=[e for e in sensors.numeric if e in ids],
+            )
+
+        def sensor_series(ids: set[str]) -> dict[Key, Series]:
+            subset = subset_of(ids)
+            return {
+                key: spec
+                for key, spec in series_for(
+                    stat_key, area_name, list(subset.binary), subset.numeric
+                ).items()
+                if key != _AREA_KEY
+            }
+
+        # A sensor that was here before (removed, then added back) already
+        # has its history: carry on from it rather than write it again.
+        # Checked sensor by sensor (any one of its series with rows counts,
+        # as zero hours aren't written), so a sensor with history doesn't
+        # stop another added alongside it from being seeded.
+        _, sums = await async_last_series(self.hass, sensor_series(new))
+        if sums:
+            state.sums = {**(state.sums or {}), **sums}
+            existing = {entity for entity, _kind in sums}
+            state.sensors = (state.sensors or set()) | existing
+            new = new - existing
+            if not new:
+                return
+        current_hour = hour_start(now)
+        # The live totals at the seed's cut-off, and the hours they complete
+        # while it loads: the area writes those without the new sensors.
+        before = state.accumulator.snapshot()
+        state.seeding = set(new)
+        state.rolled = {}
+        try:
+            hours, current = await seed(now, subset_of(new))
+        finally:
+            seeding, state.seeding = state.seeding, set()
+            rolled, state.rolled = state.rolled or {}, None
+        if self._areas.get(area_name) is not state:
+            return
+        # A sensor renamed while its history loaded is left out: its new id
+        # is seeded on its own at the next analysis.
+        new &= seeding
+        if not new:
+            return
+        series = sensor_series(new)
+        merged = {h: v for h, v in hours.items() if h < current_hour}
+        merged.update(
+            state.accumulator.hand_over(current_hour, current, before, rolled, new)
+        )
+        values = {
+            hour: {k: v for k, v in _values(_only(row, new)).items() if k != _AREA_KEY}
+            for hour, row in merged.items()
+        }
+        written = write_series(self.hass, series, values, {}, skip_zero=True)
+        state.sums = {**(state.sums or {}), **written}
+        state.sensors = (state.sensors or set()) | new
+        await get_instance(self.hass).async_block_till_done()
+        _LOGGER.info(
+            "Sensor statistics for area %s seeded for new sensors %s: %d hours",
+            area_name,
+            ", ".join(sorted(new)),
+            len(values),
+        )
 
     async def _async_seed(
         self,
@@ -368,16 +501,26 @@ class SensorStatistics:
         area_name: str,
         stat_key: str,
         now: datetime,
+        sensors: LearnableSensors,
         seed: SensorSeed,
     ) -> None:
         current_hour = hour_start(now)
-        hours, current = await seed(now)
+        # The live totals at the seed's cut-off: ticks counted while it
+        # loads are kept on top of it, not lost.
+        before = state.accumulator.snapshot()
+        hours, current = await seed(now, sensors)
         if self._areas.get(area_name) is not state:
             return
         completed = {h: v for h, v in hours.items() if h < current_hour}
+        # Hours held while not seeded: those up to the cut-off are the
+        # seed's; any completed since are live, after it.
+        rolled = {h: v for h, v in state.pending.items() if h >= current_hour}
+        completed.update(
+            state.accumulator.hand_over(current_hour, current, before, rolled)
+        )
         state.sums = state.sums or {}
+        state.sensors = {*sensors.binary, *sensors.numeric}
         self._write(state, stat_key, area_name, completed)
-        state.accumulator.start_hour(current_hour, current)
         state.pending = {}
         state.seeded = True
         await get_instance(self.hass).async_block_till_done()
@@ -402,6 +545,12 @@ class SensorStatistics:
         state = self._areas.get(area_name)
         if state is None or not state.ready or not recorder_ready(self.hass):
             return None
+        if state.sensors is not None:
+            # A sensor not seeded yet keeps what it has until it is.
+            sensors = LearnableSensors(
+                binary={e: s for e, s in sensors.binary.items() if e in state.sensors},
+                numeric=[e for e in sensors.numeric if e in state.sensors],
+            )
         window_start = now - timedelta(days=LIKELIHOOD_WINDOW_DAYS)
         # Before the await: an hour rolling over meanwhile would otherwise
         # hand over totals from after ``now``.
@@ -410,6 +559,63 @@ class SensorStatistics:
         values = await async_read_series(self.hass, series, hour_start(window_start))
         hours = {hour: _from_values(row, sensors) for hour, row in values.items()}
         return likelihoods_from_hours(hours, current, sensors, now)
+
+    async def async_rename_entity(
+        self, area_name: str, stat_key: str, old: str, new: str
+    ) -> None:
+        """Move a sensor's statistics and hour in progress to its new entity id.
+
+        The series are moved first. If the recorder isn't ready or the move
+        fails, nothing here follows the rename: the old id then leaves the
+        area at the next analysis and the new one is seeded from the
+        recorder's history (which the recorder renamed itself), rather than
+        being taken as seeded with no history behind it.
+        """
+        if (pending := self._areas.get(area_name)) is not None:
+            # A seed in flight for the old id writes nothing for it.
+            pending.seeding.discard(old)
+        if not recorder_ready(self.hass):
+            return
+        old_series = series_for(stat_key, area_name, [old], [old])
+        new_series = series_for(stat_key, area_name, [new], [new])
+        moves = {
+            spec.statistic_id: new_series[(new, kind)]
+            for (entity, kind), spec in old_series.items()
+            if entity == old
+        }
+        if await async_move_series(self.hass, moves):
+            # Not all of it moved, so all of it is still under the old id.
+            # What did land under the new one is cleared, so the new id is
+            # seeded whole from the recorder rather than taken as having
+            # its history.
+            clear_series(self.hass, [spec.statistic_id for spec in moves.values()])
+            await get_instance(self.hass).async_block_till_done()
+            _LOGGER.warning(
+                "Statistics of %s not all moved to %s in area %s; "
+                "it will be seeded again",
+                old,
+                new,
+                area_name,
+            )
+            return
+        state = self._areas.get(area_name)
+        if state is not None:
+            state.accumulator.rename(old, new)
+            if state.sums is not None:
+                state.sums = {
+                    ((new if entity == old else entity), kind): value
+                    for (entity, kind), value in state.sums.items()
+                }
+            if state.sensors is not None and old in state.sensors:
+                state.sensors = (state.sensors - {old}) | {new}
+            for hour, row in list(state.pending.items()):
+                binary = dict(row.binary)
+                numeric = dict(row.numeric)
+                if old in binary:
+                    binary[new] = binary.pop(old)
+                if old in numeric:
+                    numeric[new] = numeric.pop(old)
+                state.pending[hour] = SensorHours(row.occupied, binary, numeric)
 
     def remove(self, area_name: str, stat_key: str, entity_ids: Sequence[str]) -> None:
         """Forget an area and delete its sensor statistics."""

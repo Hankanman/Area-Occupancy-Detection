@@ -21,8 +21,8 @@ half-hours, each counted in the local hour it starts in. That is exact
 wherever local time is a whole number of half-hours from UTC, which covers
 India, Iran, Newfoundland and central Australia as well as whole-hour
 zones. Where it isn't (Nepal, the Chatham Islands), a half-hour spans two
-local hours, so callers keep the database's weekly slots there
-(:func:`half_hour_offsets`).
+local hours and is shared between them equally: close to the database's
+minute-exact slots, though not identical (:func:`half_hour_offsets`).
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ from ..time_utils import ensure_utc_datetime, to_local
 
 HOUR = timedelta(hours=1)
 HALF_HOUR = timedelta(minutes=30)
+QUARTER_HOUR = timedelta(minutes=15)
 
 Span = tuple[datetime, datetime]
 SlotKey = tuple[int, int]  # (weekday, hour) in local time
@@ -71,6 +72,15 @@ class HourTotals(NamedTuple):
 
 # hour start (UTC) -> its totals
 HourlyTotals = dict[datetime, HourTotals]
+
+
+def _plus(a: HourTotals, b: HourTotals) -> HourTotals:
+    return HourTotals(*(x + y for x, y in zip(a, b, strict=True)))
+
+
+def _less(a: HourTotals, b: HourTotals) -> HourTotals:
+    """``a - b``, never below zero."""
+    return HourTotals(*(max(0.0, x - y) for x, y in zip(a, b, strict=True)))
 
 
 def hour_start(moment: datetime) -> datetime:
@@ -205,6 +215,7 @@ def priors_from_hours(
         if bucket + HALF_HOUR <= start or observed <= 0:
             return
         occupied = min(occupied, observed)
+        retained_start = max(bucket, start)
         if bucket < start:
             # The window starts mid-way: keep the share inside it.
             share = (bucket + HALF_HOUR - start) / HALF_HOUR
@@ -212,14 +223,31 @@ def priors_from_hours(
             observed *= share
         occupied_total += occupied
         observed_total += observed
-        if bucket >= slot_cutoff:
-            return
-        local = to_local(bucket)
-        key = (local.weekday(), local.hour)
-        slot_occupied[key] = slot_occupied.get(key, 0.0) + occupied
-        slot_observed[key] = slot_observed.get(key, 0.0) + observed
-        year, week, _ = local.isocalendar()
-        slot_weeks.setdefault(key, set()).add((year, week))
+        # A half-hour lies in one local hour wherever the clock is a whole
+        # number of half-hours from UTC. Where it isn't (Nepal, the Chatham
+        # Islands), it straddles two, and each gets its quarter-hour's share
+        # of the time kept: half each, unless the window starts inside it.
+        if to_local(bucket).minute % 30 == 0:
+            parts: tuple[tuple[datetime, float], ...] = ((bucket, 1.0),)
+        else:
+            kept = bucket + HALF_HOUR - retained_start
+            parts = tuple(
+                (
+                    part,
+                    max(timedelta(0), part + QUARTER_HOUR - max(part, retained_start))
+                    / kept,
+                )
+                for part in (bucket, bucket + QUARTER_HOUR)
+            )
+        for part_start, share in parts:
+            if part_start >= slot_cutoff or share <= 0:
+                continue
+            local = to_local(part_start)
+            key = (local.weekday(), local.hour)
+            slot_occupied[key] = slot_occupied.get(key, 0.0) + occupied * share
+            slot_observed[key] = slot_observed.get(key, 0.0) + observed * share
+            year, week, _ = local.isocalendar()
+            slot_weeks.setdefault(key, set()).add((year, week))
 
     for raw_bucket, totals in hours.items():
         bucket = ensure_utc_datetime(raw_bucket)
@@ -349,6 +377,53 @@ class HourAccumulator:
         self.occupied, self.observed = totals.occupied, totals.observed
         self.first_occupied = totals.first_occupied
         self.first_observed = totals.first_observed
+
+    def snapshot(self) -> tuple[datetime | None, HourTotals]:
+        """The hour in progress and its totals, taken when a seed starts."""
+        return self.hour, self._raw
+
+    @property
+    def _raw(self) -> HourTotals:
+        return HourTotals(
+            self.occupied, self.observed, self.first_occupied, self.first_observed
+        )
+
+    def hand_over(
+        self,
+        hour: datetime,
+        seed: HourTotals,
+        before: tuple[datetime | None, HourTotals],
+        rolled: HourlyTotals,
+    ) -> HourlyTotals:
+        """Continue ``hour`` from a seed, keeping what was counted after it.
+
+        The seed covers ``hour`` up to the moment ``before`` was taken (its
+        cut-off). Ticks counted live while it loaded are added on top: the
+        live totals less those at the cut-off (to tick resolution).
+
+        Args:
+            hour: The hour the seed's totals are for (its cut-off's).
+            seed: The seed's totals for ``hour``, up to the cut-off.
+            before: :meth:`snapshot` at the cut-off.
+            rolled: Hours the live totals completed since the cut-off.
+
+        Returns:
+            Completed hours to write: ``hour`` (seed plus live) if it ended
+            while the seed loaded, and any later hour that ended too.
+        """
+        before_hour, before_totals = before
+        base = before_totals if before_hour == hour else HourTotals(0, 0, 0, 0)
+        if self.hour == hour:
+            self.start_hour(hour, _plus(seed, _less(self._raw, base)))
+            return {}
+        if self.hour is not None and self.hour > hour:
+            live = rolled.get(hour, base)
+            done = {hour: _plus(seed, _less(live, base))}
+            done.update({h: v for h, v in rolled.items() if h > hour})
+            return done
+        # Nothing counted live in this hour yet.
+        self.start_hour(hour, seed)
+        return {}
 
     @property
     def current(self) -> HourTotals:

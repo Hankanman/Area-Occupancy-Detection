@@ -1,5 +1,12 @@
 # Transition Learning
 
+!!! warning "Since 2026.12.1"
+    Transitions are counted live from each area's ground-truth label (the
+    rule below) and kept in a Store; the database's counts only seed them
+    on the upgrade. The adjacency index comes from the areas' configured
+    neighbours, resolved to area names. See
+    [Where learning is kept](learning-storage.md).
+
 Technical reference for the adjacent-areas feature (discussion [#431](https://github.com/Hankanman/Area-Occupancy-Detection/discussions/431), PR [#454](https://github.com/Hankanman/Area-Occupancy-Detection/pull/454)). Covers how transitions between adjacent areas are detected, stored, and looked up, and how the result feeds into the probability and decay calculations. For the user-facing behaviour, see [Adjacent Areas](../features/adjacent-areas.md).
 
 ## Storage: the `AreaTransitions` table
@@ -18,7 +25,13 @@ Only chains where every link is a currently-configured adjacent pair are recorde
 
 ## Detection
 
-Transition detection runs once per hourly analysis cycle, in `db/transitions.py`, as its own pipeline step (`transition_learning`, between `correlation_analysis` and `pipeline_health_check`).
+### Live detection (since 2026.12.1)
+
+Transitions are counted as they happen, on every coordinator tick. `AreaOccupancyCoordinator._record_shadow_tick` labels each area's ground truth and passes the latest labels to `TransitionShadow.observe` (`data/transition_shadow.py`), together with the adjacency index from `AreaOccupancyCoordinator.adjacency_index()` (the areas' configured neighbours, resolved to area names). `observe` applies the same windows, chain rules, hour-of-week buckets and recency half-life as the procedure below, decaying the counts continuously by the time since it last ran. The counts are saved in the `area_occupancy.transition_shadow.<entry>` Store, and `AreaOccupancyCoordinator.async_load_adjacency_snapshot` builds the lookup snapshot from them.
+
+### Legacy database detection (the upgrade seed only)
+
+Up to 2026.11, detection ran once per hourly analysis cycle in `db/transitions.py`, as its own pipeline step. It no longer runs at runtime. On the upgrade, the seed copy of the old database is caught up with it once (`record_transitions_for_entry`), and its counts seed the live counts above. The steps it takes:
 
 1. **Read the adjacency index** — `build_adjacency_index()` reads `AreaRelationships` rows with `relationship_type == "adjacent"` into `{area: {neighbour, ...}}`.
 2. **Collect interval boundaries** since the last watermark — every configured area's occupied intervals contribute a start and an end event; only events whose end lands after the watermark are new.

@@ -33,8 +33,7 @@ from ..const import (
     TIME_PRIOR_MAX_BOUND,
     TIME_PRIOR_MIN_BOUND,
 )
-from ..data.entity_type import CorrelationType, InputType
-from ..time_utils import to_db_utc, to_utc
+from ..time_utils import to_db_utc
 from . import maintenance, queries
 
 ar = helpers.area_registry
@@ -80,7 +79,7 @@ def _validate_area_data(
     return failures
 
 
-def _convert_correlation_to_dict(corr: Any) -> dict[str, Any]:
+def convert_correlation_to_dict(corr: Any) -> dict[str, Any]:
     """Convert correlation ORM object to dictionary."""
     return {
         "correlation_coefficient": corr.correlation_coefficient,
@@ -95,209 +94,10 @@ def _convert_correlation_to_dict(corr: Any) -> dict[str, Any]:
         "threshold_inactive": corr.threshold_inactive,
         "analysis_error": corr.analysis_error,
         "calculation_date": corr.calculation_date,
+        # The live multiplier needs it: an under-sampled numeric result has
+        # none (data.learned_state.correlation_strength).
+        "sample_count": getattr(corr, "sample_count", None),
     }
-
-
-def _build_binary_likelihood_data(corr_data: dict[str, Any]) -> dict[str, Any]:
-    """Convert correlation table format to binary likelihood format."""
-    return {
-        "prob_given_true": corr_data.get("mean_value_when_occupied"),
-        "prob_given_false": corr_data.get("mean_value_when_unoccupied"),
-        "analysis_error": corr_data.get("analysis_error"),
-        "correlation_type": corr_data.get("correlation_type"),
-    }
-
-
-def _apply_correlation_data(entity: Any, corr_data: dict[str, Any]) -> None:
-    """Apply correlation or binary likelihood data to an entity."""
-    if corr_data.get("correlation_type") == CorrelationType.BINARY_LIKELIHOOD:
-        binary_likelihood_data = _build_binary_likelihood_data(corr_data)
-        entity.update_binary_likelihoods(binary_likelihood_data)
-    else:
-        entity.update_correlation(corr_data)
-
-
-def _update_existing_entity(
-    existing_entity: Any, entity_obj: Any, corr_data: dict[str, Any] | None
-) -> None:
-    """Update existing entity with database values."""
-    existing_entity.update_decay(entity_obj.decay_start, entity_obj.is_decaying)
-    # DB weight takes priority over configured defaults when valid
-    if hasattr(existing_entity, "type") and hasattr(existing_entity.type, "weight"):
-        try:
-            weight_val = float(entity_obj.weight)
-            if MIN_WEIGHT <= weight_val <= MAX_WEIGHT:
-                existing_entity.type.weight = weight_val
-        except (TypeError, ValueError) as err:
-            _LOGGER.warning(
-                "Failed to restore weight for entity %s: %s",
-                entity_obj.entity_id,
-                err,
-            )
-    existing_entity.last_updated = (
-        to_utc(entity_obj.last_updated) if entity_obj.last_updated is not None else None
-    )
-    existing_entity.previous_evidence = entity_obj.evidence
-
-    # Restore probabilities from database
-    # Correlation data takes priority, but if absent, use database values
-    # Motion and sleep sensors always use user-configured values
-    is_motion_or_sleep = hasattr(
-        existing_entity, "type"
-    ) and existing_entity.type.input_type in (
-        InputType.MOTION,
-        InputType.SLEEP,
-    )
-    if corr_data and not is_motion_or_sleep:
-        _apply_correlation_data(existing_entity, corr_data)
-    elif not is_motion_or_sleep:
-        # No correlation data, restore probabilities directly from database
-        if (
-            hasattr(entity_obj, "prob_given_true")
-            and entity_obj.prob_given_true is not None
-        ):
-            existing_entity.prob_given_true = entity_obj.prob_given_true
-        if (
-            hasattr(entity_obj, "prob_given_false")
-            and entity_obj.prob_given_false is not None
-        ):
-            existing_entity.prob_given_false = entity_obj.prob_given_false
-
-
-async def load_data(db: AreaOccupancyDB) -> None:
-    """Load the data from the database for all areas.
-
-    This method iterates over all configured areas and loads data for each.
-    """
-    # Import here to avoid circular imports
-
-    def _read_data_operation(
-        area_name: str,
-    ) -> tuple[Any, list[Any], list[str], dict[str, Any]]:
-        """Read data WITHOUT lock (parallel-safe) for a specific area."""
-        # Ensure tables exist (important for in-memory databases where
-        # each connection gets its own database)
-        if not maintenance.verify_all_tables_exist(db):
-            maintenance.init_db(db)
-        stale_entity_ids = []
-        correlations = {}
-        with db.get_session() as session:
-            # Query by area_name instead of entry_id
-            area = session.query(db.Areas).filter_by(area_name=area_name).first()
-            entities = (
-                session.query(db.Entities)
-                .filter_by(area_name=area_name)
-                .order_by(db.Entities.entity_id)
-                .all()
-            )
-
-            # Fetch correlations and binary likelihoods for all entities in this area
-            all_corrs = (
-                session.query(db.Correlations)
-                .filter_by(area_name=area_name)
-                .order_by(db.Correlations.calculation_date.desc())
-                .all()
-            )
-
-            # Keep only the latest per entity_id, prioritizing binary_likelihood over correlation
-            # Binary likelihoods should be applied first, then correlations
-            for corr in all_corrs:
-                if corr.entity_id not in correlations:
-                    correlations[corr.entity_id] = _convert_correlation_to_dict(corr)
-                elif corr.correlation_type == CorrelationType.BINARY_LIKELIHOOD:
-                    # Prefer binary_likelihood over correlation if both exist
-                    existing_type = correlations[corr.entity_id].get("correlation_type")
-                    if existing_type != CorrelationType.BINARY_LIKELIHOOD:
-                        correlations[corr.entity_id] = _convert_correlation_to_dict(
-                            corr
-                        )
-
-            if entities:
-                # Get the area's entity manager to check if entities exist
-                # Area is guaranteed to exist when area_name comes from get_area_names()
-                area_data = db.coordinator.get_area(area_name)
-                for entity_obj in entities:
-                    # Check if entity exists in current coordinator config
-                    try:
-                        area_data.entities.get_entity(entity_obj.entity_id)
-                    except ValueError:
-                        # Entity not found in coordinator - check if it's stale
-                        # EntityManager always has entity_ids property
-                        current_entity_ids = set(area_data.entities.entity_ids)
-                        if entity_obj.entity_id not in current_entity_ids:
-                            stale_entity_ids.append(entity_obj.entity_id)
-        return area, entities, stale_entity_ids, correlations
-
-    try:
-        # Load data for each configured area
-        for area_name in db.coordinator.get_area_names():
-            area_data = db.coordinator.get_area(area_name)
-            if area_data is None:
-                _LOGGER.warning(
-                    "Area '%s' disappeared during load_data — skipping", area_name
-                )
-                continue
-
-            # Phase 1: Read without lock (all instances in parallel)
-            (
-                _area,
-                entities,
-                stale_ids,
-                correlations,
-            ) = await db.hass.async_add_executor_job(_read_data_operation, area_name)
-
-            # Update prior from GlobalPriors table
-            global_prior_data = await db.hass.async_add_executor_job(
-                db.get_global_prior, area_name
-            )
-            if global_prior_data:
-                area_data.prior.set_global_prior(
-                    global_prior_data["prior_value"],
-                    calculation_date=global_prior_data.get("calculation_date"),
-                )
-
-            # time_prior never reads SQLite itself, so load the cache here,
-            # off the event loop.
-            await db.hass.async_add_executor_job(area_data.prior.load_time_priors)
-
-            # Process entities
-            if entities:
-                for entity_obj in entities:
-                    if entity_obj.entity_id in stale_ids:
-                        # Not configured, or not set up yet (the sleep
-                        # sensor): delete_stale_entities decides after setup.
-                        continue
-
-                    # Try to get existing entity from coordinator
-                    try:
-                        existing_entity = area_data.entities.get_entity(
-                            entity_obj.entity_id
-                        )
-                        corr_data = correlations.get(entity_obj.entity_id)
-                        _update_existing_entity(existing_entity, entity_obj, corr_data)
-                    except ValueError:
-                        # Entity should exist but doesn't - create it from database
-                        # (This handles cases where we can't determine current config, like in tests)
-                        _LOGGER.warning(
-                            "Entity %s not found in coordinator for area %s but is in config, creating from database",
-                            entity_obj.entity_id,
-                            area_name,
-                        )
-                        new_entity = area_data.factory.create_from_db(entity_obj)
-                        corr_data = correlations.get(entity_obj.entity_id)
-                        if corr_data:
-                            _apply_correlation_data(new_entity, corr_data)
-                        area_data.entities.add_entity(new_entity)
-
-    except (
-        sa.exc.SQLAlchemyError,
-        HomeAssistantError,
-        TimeoutError,
-        OSError,
-        RuntimeError,
-    ) as err:
-        _LOGGER.error("Failed to load area occupancy data: %s", err)
-        raise
 
 
 async def delete_stale_entities(db: AreaOccupancyDB) -> None:

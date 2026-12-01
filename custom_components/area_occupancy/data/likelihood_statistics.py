@@ -24,7 +24,7 @@ functions; reading and writing the recorder lives beside it.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import math
@@ -221,6 +221,12 @@ def _pearson(n: float, total: float, squares: float, n1: float, s1: float) -> fl
     return value if math.isfinite(value) else 0.0
 
 
+def rekey[V](table: dict[str, V], old: str, new: str) -> None:
+    """Move ``table[old]`` to ``table[new]``, if there is one."""
+    if old in table:
+        table[new] = table.pop(old)
+
+
 @dataclass
 class SensorHourAccumulator:
     """One area's sensor totals for the hour in progress (persisted as JSON).
@@ -310,12 +316,113 @@ class SensorHourAccumulator:
         self.binary = {}
         self.numeric = {}
 
+    def rename(self, old: str, new: str) -> None:
+        """Carry a sensor's totals over to its new entity id."""
+        rekey(self.binary, old, new)
+        rekey(self.numeric, old, new)
+        rekey(self.last_binary, old, new)
+        rekey(self.last_values, old, new)
+
+    def replace_sensors(
+        self, hour: datetime, totals: SensorHours, entity_ids: Iterable[str]
+    ) -> None:
+        """Take some sensors' totals for the hour in progress from elsewhere.
+
+        A sensor new to a seeded area is seeded on its own: its share of
+        the hour so far comes from the seed, the rest of the hour stays as
+        counted live. Nothing changes if ``hour`` isn't the hour in progress.
+        """
+        if self.hour != hour:
+            return
+        for entity_id in entity_ids:
+            _ = self.binary.pop(entity_id, None)
+            _ = self.numeric.pop(entity_id, None)
+            if entity_id in totals.binary:
+                self.binary[entity_id] = list(totals.binary[entity_id])
+            if entity_id in totals.numeric:
+                self.numeric[entity_id] = list(totals.numeric[entity_id])
+
     def start_hour(self, hour: datetime, totals: SensorHours) -> None:
         """Continue ``hour`` from totals gathered elsewhere (the database)."""
         self.hour = hour
         self.occupied = totals.occupied
         self.binary = {k: list(v) for k, v in totals.binary.items()}
         self.numeric = {k: list(v) for k, v in totals.numeric.items()}
+
+    def snapshot(self) -> tuple[datetime | None, SensorHours]:
+        """The hour in progress and its totals, taken when a seed starts."""
+        return self.hour, self.current
+
+    def hand_over(
+        self,
+        hour: datetime,
+        seed: SensorHours,
+        before: tuple[datetime | None, SensorHours],
+        rolled: Mapping[datetime, SensorHours],
+        only: Collection[str] | None = None,
+    ) -> dict[datetime, SensorHours]:
+        """Continue ``hour`` from a seed, keeping what was counted after it.
+
+        The seed covers ``hour`` up to the moment ``before`` was taken (its
+        cut-off). What was counted live while it loaded is added on top:
+        the live totals less those at the cut-off (to tick resolution).
+
+        Args:
+            hour: The hour the seed's totals are for (its cut-off's).
+            seed: The seed's totals for ``hour``, up to the cut-off.
+            before: :meth:`snapshot` at the cut-off.
+            rolled: Hours the live totals completed since the cut-off.
+            only: Hand over just these sensors (new to a seeded area); the
+                area's occupied time and other sensors stay as counted
+                live. ``None``: everything.
+
+        Returns:
+            Completed hours to write: ``hour`` (seed plus live) if it ended
+            while the seed loaded, and any later hour that ended too; with
+            ``only``, just those sensors' share of them.
+        """
+        before_hour, before_totals = before
+        empty = SensorHours(0.0, {}, {})
+        base = before_totals if before_hour == hour else empty
+
+        def merged(live: SensorHours) -> SensorHours:
+            keys = only if only is not None else None
+            occupied = (
+                live.occupied
+                if only is not None
+                else seed.occupied + max(0.0, live.occupied - base.occupied)
+            )
+            return SensorHours(
+                occupied,
+                _merge_rows(seed.binary, live.binary, base.binary, keys, BinaryHour),
+                _merge_rows(
+                    seed.numeric, live.numeric, base.numeric, keys, NumericHour
+                ),
+            )
+
+        if self.hour == hour:
+            result = merged(self.current)
+            if only is None:
+                self.start_hour(hour, result)
+            else:
+                self.replace_sensors(hour, result, only)
+            return {}
+        if self.hour is not None and self.hour > hour:
+            done = {hour: merged(rolled.get(hour, base))}
+            done.update({h: v for h, v in rolled.items() if h > hour})
+            if only is not None:
+                done = {h: _subset(v, only) for h, v in done.items()}
+            return done
+        # Nothing counted live in this hour yet.
+        if only is None:
+            self.start_hour(hour, seed)
+        elif self.hour is None:
+            self.hour = hour
+            self.replace_sensors(hour, seed, only)
+        # Otherwise the live totals are still on an earlier hour (no tick
+        # since it ended), which the area's other sensors haven't written
+        # yet: the new sensors' minutes of this hour are left out.
+        return {}
 
     @property
     def current(self) -> SensorHours:
@@ -408,6 +515,43 @@ class SensorHours:
     occupied: float
     binary: dict[str, BinaryHour]
     numeric: dict[str, NumericHour]
+
+
+def _merge_rows[R: tuple[float, ...]](
+    seed: Mapping[str, R],
+    live: Mapping[str, R],
+    base: Mapping[str, R],
+    keys: Collection[str] | None,
+    make: Callable[..., R],
+) -> dict[str, R]:
+    """Each sensor's seed totals plus what was counted live after the cut-off.
+
+    With ``keys``, only those sensors: the rest keep their live totals.
+    """
+    out: dict[str, R] = {}
+    for key in {*seed, *live}:
+        if keys is not None and key not in keys:
+            if key in live:
+                out[key] = live[key]
+            continue
+        s, now, then = seed.get(key), live.get(key), base.get(key)
+        width = len(s or now or then or ())
+        values = [
+            (s[i] if s else 0.0)
+            + max(0.0, (now[i] if now else 0.0) - (then[i] if then else 0.0))
+            for i in range(width)
+        ]
+        out[key] = make(*values)
+    return out
+
+
+def _subset(hours: SensorHours, keys: Collection[str]) -> SensorHours:
+    """Just these sensors' share of an hour."""
+    return SensorHours(
+        hours.occupied,
+        {k: v for k, v in hours.binary.items() if k in keys},
+        {k: v for k, v in hours.numeric.items() if k in keys},
+    )
 
 
 def window_seconds(window_start: datetime, now: datetime) -> float:
