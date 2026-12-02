@@ -50,6 +50,7 @@ from .const import (
     DOMAIN,
 )
 from .data.entity_type import InputType
+from .data.fusion import blend_weight
 from .utils import combined_probability, environmental_confidence, presence_probability
 
 if TYPE_CHECKING:
@@ -158,9 +159,22 @@ class PreviewEntity:
         return min(1.0, abs(pgt - pgf) / max(pgt, pgf, 0.01))
 
     @property
-    def effective_weight(self) -> float:
-        """Weight scaled by information gain, as the sigmoid model expects."""
+    def configured_weight(self) -> float:
+        """Candidate weight scaled by information gain."""
         return self.weight * self.information_gain
+
+    @property
+    def effective_weight(self) -> float:
+        """The weight the sigmoid model uses, as the live entity computes it.
+
+        While the area's learned fusion (#501) is engaged, the candidate's
+        configured weight is moved towards the learned one in the same way.
+        """
+        learned_fusion = self._live.learned_fusion
+        if learned_fusion is None:
+            return self.configured_weight
+        learned, samples = learned_fusion
+        return blend_weight(self.configured_weight, learned, samples)
 
 
 def build_preview_entities(

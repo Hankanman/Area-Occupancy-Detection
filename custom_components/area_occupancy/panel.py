@@ -172,6 +172,21 @@ def area_overview(hass: HomeAssistant, area: Area) -> dict[str, Any]:
     }
 
 
+def _learned_weight(entity: Any) -> float | None:
+    """The weight learned fusion (#501) gives a sensor, on the config scale.
+
+    None while its area's gate is closed or it isn't learned yet. The live
+    weights carry information gain; scaling the configured weight by the
+    learned-to-configured ratio puts it beside the weight the user set.
+    """
+    if getattr(entity, "learned_fusion", None) is None:
+        return None
+    configured = entity.configured_weight
+    if configured <= 0:
+        return None
+    return round(entity.weight * entity.effective_weight / configured, 3)
+
+
 def _sensor_detail(hass: HomeAssistant, entity: Any) -> dict[str, Any]:
     """One sensor as the area tab shows it: what it reads and what was learned."""
     state = hass.states.get(entity.entity_id)
@@ -182,6 +197,7 @@ def _sensor_detail(hass: HomeAssistant, entity: Any) -> dict[str, Any]:
         "name": state.name if state is not None else entity.entity_id,
         "input_type": entity.type.input_type.value,
         "weight": round(entity.weight, 3),
+        "learned_weight": _learned_weight(entity),
         "evidence": round(factor, 3),
         "active": factor >= 1.0,
         "decaying": 0.0 < factor < 1.0,

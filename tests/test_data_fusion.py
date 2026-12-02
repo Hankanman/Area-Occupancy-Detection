@@ -1,34 +1,45 @@
-"""Tests for the shadow-mode learned fusion (#501)."""
+"""Tests for learned sensor fusion (#501)."""
 
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from custom_components.area_occupancy.const import FUSION_MIN_SAMPLES, MAX_WEIGHT
+from custom_components.area_occupancy.const import (
+    FUSION_GATE_MIN_SECONDS,
+    FUSION_MIN_SAMPLES,
+    FUSION_SHRINK_SAMPLES,
+    MAX_WEIGHT,
+)
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.data.fusion import (
+    CalibrationTally,
     FusionLearner,
     FusionState,
     FusionTick,
+    blend_weight,
 )
+from custom_components.area_occupancy.panel import area_detail
+from custom_components.area_occupancy.preview import PreviewEntity
 from custom_components.area_occupancy.utils import clamp_probability, logit
+from homeassistant.core import HomeAssistant
 
 T0 = datetime(2026, 9, 26, 12, 0, 0, tzinfo=UTC)
 
 
-def _tick(seconds: float, features: dict[str, float], bias: float) -> FusionTick:
+def _tick(seconds: float, features: dict[str, float], fixed: float) -> FusionTick:
     return FusionTick(
-        timestamp=T0 + timedelta(seconds=seconds), bias=bias, features=features
+        timestamp=T0 + timedelta(seconds=seconds), fixed_logit=fixed, features=features
     )
 
 
 class TestGradientStep:
-    """Hand-computed logistic gradient expectations (Law 1 discipline)."""
+    """Hand-computed logistic gradient expectations."""
 
     def test_single_occupied_tick_raises_weight(self) -> None:
         """Hand-computed: one y=1 tick moves w from 0.5 to ~0.545063.
 
-        bias = logit(0.3) = -0.847298; x = 1.9; w0 = default = 0.5
+        fixed = logit(0.3) = -0.847298; x = 1.9; w0 = default = 0.5
         z = -0.847298 + 0.5*1.9 = 0.102702 -> p = sigmoid(z) = 0.525653
         grad = (p - 1)*x + l2*(w0 - d) = -0.901259 + 0
         w1 = 0.5 - 0.05*grad = 0.545063
@@ -59,12 +70,27 @@ class TestGradientStep:
             0.450063, abs=1e-5
         )
 
+    def test_the_rest_of_the_logit_is_the_offset(self) -> None:
+        """Motion already explaining the occupancy leaves little to learn.
+
+        The same occupied tick with the rest of the live logit at +4 (motion
+        active): z = 4 + 0.95 = 4.95, p = 0.992965, grad = -0.013366,
+        w1 = 0.500668. Fitted against the prior alone (the shadow learner's
+        bug) it would have climbed to 0.545063 as above.
+        """
+        learner = FusionLearner()
+        occupied = [(T0 - timedelta(seconds=1), T0 + timedelta(seconds=1))]
+
+        learner.update([_tick(0, {"s.a": 1.9}, 4.0)], occupied, {"s.a": 0.5})
+
+        assert learner.state.weights["s.a"] == pytest.approx(0.500668, abs=1e-5)
+
     def test_weight_clamped_to_bounds(self) -> None:
         """Weights never go negative or above MAX_WEIGHT.
 
         Lower bound: an empty tick with a huge feature drives the
         gradient far below zero. Upper bound: an occupied tick predicted
-        near-certainly EMPTY (w starts at 0, very negative bias) with a
+        near-certainly EMPTY (w starts at 0, very negative offset) with a
         huge feature gives grad ~ (p-1)*100 ~ -95 -> unclamped step
         w = 0 + 0.05*95 = 4.75, clamped to MAX_WEIGHT.
         """
@@ -84,17 +110,13 @@ class TestGradientStep:
         assert learner.state.weights["s.b"] == MAX_WEIGHT
 
     def test_cold_start_identity(self) -> None:
-        """With no ticks consumed, nothing is learned and nothing reported.
-
-        A cold-start home must be provably identical to today's behavior:
-        the state holds no weights at all (the live pipeline keeps using
-        its own defaults; shadow weights only exist after evidence).
-        """
+        """With no ticks consumed, nothing is learned."""
         learner = FusionLearner()
         consumed = learner.update([], [], {"s.a": 0.5})
         assert consumed == 0
         assert learner.state.weights == {}
         assert learner.state.samples == 0
+        assert learner.weight("s.a", 0.5) == 0.5
 
     def test_absent_entities_are_not_touched(self) -> None:
         """An entity with zero evidence (absent from features) keeps its weight."""
@@ -103,33 +125,43 @@ class TestGradientStep:
         assert learner.state.weights["s.absent"] == 0.7
 
     def test_l2_pulls_toward_default(self) -> None:
-        """With zero prediction error the only force is the anchor.
-
-        bias = logit(0.5) = 0 and x = 0 would give no gradient at all, so
-        use a tick whose prediction is exactly right by construction:
-        impossible for a hard 0/1 label with sigmoid — instead verify
-        directionally that a weight far above default drifts down even
-        when the evidence supports occupancy (anchor + saturated error).
-        """
+        """A weight far above default drifts down when the error is tiny."""
         learner = FusionLearner(FusionState(weights={"s.a": 0.9}))
-        # Strongly-predicted occupied tick that IS occupied: tiny error,
-        # so the l2 term (0.01 * (0.9 - 0.2) = 0.007) dominates.
         occupied = [(T0 - timedelta(seconds=1), T0 + timedelta(seconds=1))]
         before = learner.state.weights["s.a"]
         learner.update([_tick(0, {"s.a": 10.0}, logit(0.5))], occupied, {"s.a": 0.2})
-        after = learner.state.weights["s.a"]
-        assert after < before
+        assert learner.state.weights["s.a"] < before
+
+
+class TestBlend:
+    """Shrinking the learned weight towards the configured one."""
+
+    def test_no_samples_is_the_configured_weight(self) -> None:
+        assert blend_weight(0.4, 0.9, 0) == 0.4
+
+    def test_a_day_of_evidence_is_the_midpoint(self) -> None:
+        assert blend_weight(0.4, 0.9, FUSION_SHRINK_SAMPLES) == pytest.approx(0.65)
+
+    def test_many_samples_approach_the_learned_weight(self) -> None:
+        """Ninety-nine days of ticks: 0.4 + 0.99 * 0.5 = 0.895."""
+        assert blend_weight(0.4, 0.9, 99 * FUSION_SHRINK_SAMPLES) == pytest.approx(
+            0.895
+        )
+
+    def test_learner_weight_uses_the_sensor_samples(self) -> None:
+        learner = FusionLearner(
+            FusionState(
+                weights={"s.a": 0.9}, entity_samples={"s.a": FUSION_SHRINK_SAMPLES}
+            )
+        )
+        assert learner.weight("s.a", 0.4) == pytest.approx(0.65)
+        assert learner.weight("s.unknown", 0.4) == 0.4
 
 
 class TestTrainedThrough:
     """Each tick is trained on once, however many windows offer it."""
 
     def test_overlapping_windows_train_each_tick_once(self) -> None:
-        """The analysis offers its whole 24h window every hour.
-
-        Offering the same two ticks again must change nothing: no second
-        gradient step and no double-counted samples.
-        """
         learner = FusionLearner()
         ticks = [
             _tick(0, {"s.a": 1.9}, logit(0.3)),
@@ -158,27 +190,104 @@ class TestTrainedThrough:
         assert learner.state.samples == 2
 
 
-class TestSnapshot:
-    """Diagnostics gating and shape."""
+def _tally(p: float, *, on: bool, truth: bool, seconds: float) -> CalibrationTally:
+    tally = CalibrationTally()
+    tally.add(p, on=on, truth=truth, seconds=seconds)
+    return tally
 
-    def test_below_gate_reports_counters_only(self) -> None:
+
+def _gated(
+    configured: CalibrationTally, learned: CalibrationTally, **state: object
+) -> FusionLearner:
+    return FusionLearner(
+        FusionState(
+            score_days={"2026-09-26": {"configured": configured, "learned": learned}},
+            **state,  # type: ignore[arg-type]
+        )
+    )
+
+
+WEEK = FUSION_GATE_MIN_SECONDS
+
+
+class TestGate:
+    """Learned weights apply only while they score no worse."""
+
+    def test_opens_when_learned_does_better(self) -> None:
+        """The learned weights agree more and calibrate better.
+
+        Configured: p 0.5, decided empty, truth occupied (agreement 0,
+        ECE 0.5). Learned: p 0.9, decided occupied (agreement 1, ECE 0.1).
+        """
+        learner = _gated(
+            _tally(0.5, on=False, truth=True, seconds=WEEK),
+            _tally(0.9, on=True, truth=True, seconds=WEEK),
+        )
+        assert learner.gate() == {"open": True, "reason": "no_worse", "seconds": WEEK}
+
+    def test_waits_for_a_week_of_scores(self) -> None:
+        learner = _gated(
+            _tally(0.5, on=False, truth=True, seconds=WEEK - 10),
+            _tally(0.9, on=True, truth=True, seconds=WEEK - 10),
+        )
+        assert learner.gate()["open"] is False
+        assert learner.gate()["reason"] == "collecting"
+
+    def test_stays_shut_on_worse_agreement(self) -> None:
+        learner = _gated(
+            _tally(0.9, on=True, truth=True, seconds=WEEK),
+            _tally(0.5, on=False, truth=True, seconds=WEEK),
+        )
+        assert learner.gate()["reason"] == "worse_agreement"
+        assert learner.gate()["open"] is False
+
+    def test_stays_shut_on_worse_calibration(self) -> None:
+        """Both agree throughout; learned ECE 0.3 vs configured 0.1."""
+        learner = _gated(
+            _tally(0.9, on=True, truth=True, seconds=WEEK),
+            _tally(0.7, on=True, truth=True, seconds=WEEK),
+        )
+        assert learner.gate()["reason"] == "worse_calibration"
+
+    def test_tolerates_a_hair_worse_calibration(self) -> None:
+        """Learned ECE 0.105 vs configured 0.1 is inside the 0.01 tolerance."""
+        learner = _gated(
+            _tally(0.9, on=True, truth=True, seconds=WEEK),
+            _tally(0.895, on=True, truth=True, seconds=WEEK),
+        )
+        assert learner.gate()["open"] is True
+
+    def test_an_empty_learner_is_shut(self) -> None:
+        assert FusionLearner().gate()["open"] is False
+
+
+class TestSnapshot:
+    """Diagnostics shape."""
+
+    def test_below_min_samples_reports_counters_only(self) -> None:
         learner = FusionLearner(
             FusionState(weights={"s.a": 0.4}, samples=FUSION_MIN_SAMPLES - 1)
         )
         block = learner.snapshot({"s.a": 0.5})
-        assert block["shadow_mode"] is True
         assert block["engaged"] is False
+        assert block["gate"]["reason"] == "collecting"
+        assert "shadow_mode" not in block
         assert "weights" not in block
 
-    def test_at_gate_reports_weights(self) -> None:
+    def test_reports_configured_learned_and_blended(self) -> None:
         learner = FusionLearner(
-            FusionState(weights={"s.a": 0.4}, samples=FUSION_MIN_SAMPLES)
+            FusionState(
+                weights={"s.a": 0.9},
+                samples=FUSION_MIN_SAMPLES,
+                entity_samples={"s.a": FUSION_SHRINK_SAMPLES},
+            )
         )
-        block = learner.snapshot({"s.a": 0.5})
+        block = learner.snapshot({"s.a": 0.4})
         assert block["weights"]["s.a"] == {
-            "learned_weight": 0.4,
-            "effective_weight": 0.5,
-            "samples": 0,
+            "configured_weight": 0.4,
+            "learned_weight": 0.9,
+            "blended_weight": 0.65,
+            "samples": FUSION_SHRINK_SAMPLES,
         }
 
 
@@ -186,22 +295,15 @@ class TestStateSerialization:
     """Storage round-trip."""
 
     def test_round_trip(self) -> None:
-        state = FusionState(weights={"s.a": 0.42}, samples=123)
+        state = FusionState(
+            weights={"s.a": 0.42},
+            samples=123,
+            entity_samples={"s.a": 7},
+            signatures={"s.a": "x"},
+            trained_through=T0,
+        )
         restored = FusionState.from_dict(state.to_dict())
-        assert restored.weights == {"s.a": 0.42}
-        assert restored.samples == 123
-        assert restored.trained_through is None
-
-    def test_round_trip_keeps_the_watermark(self) -> None:
-        state = FusionState(samples=5, trained_through=T0)
-        assert FusionState.from_dict(state.to_dict()).trained_through == T0
-
-    def test_payload_without_watermark_loads(self) -> None:
-        """State saved before the watermark existed still loads."""
-        state = FusionState.from_dict({"weights": {"s.a": 0.3}, "samples": 7})
-        assert state.weights == {"s.a": 0.3}
-        assert state.samples == 7
-        assert state.trained_through is None
+        assert restored == state
 
     def test_malformed_falls_back_to_empty(self) -> None:
         state = FusionState.from_dict({"weights": "garbage", "samples": "x"})
@@ -209,56 +311,8 @@ class TestStateSerialization:
         assert state.samples == 0
 
 
-class TestCoordinatorWiring:
-    """Fusion ticks recorded per update; shadow contract holds."""
-
-    async def test_update_records_fusion_ticks(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        area_name = coordinator.get_area_names()[0]
-        await coordinator.async_refresh()
-        ticks = coordinator.fusion_ticks_for(area_name)
-        assert ticks, "update() should record a fusion tick per area"
-        tick = ticks[-1]
-        # Bias is the logit of the area's prior at tick time — finite.
-        assert tick.bias == pytest.approx(tick.bias)
-        # MOTION/SLEEP never appear as features (self-labelling exclusion).
-        area = coordinator.get_area(area_name)
-        for entity_id in tick.features:
-            input_type = area.entities.entities[entity_id].type.input_type
-            assert input_type.value not in ("motion", "sleep")
-
-    async def test_fusion_never_touches_probability_path(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Shadow contract: learned weights don't change area probability."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        before = area.probability()
-
-        learner = coordinator.ensure_fusion_learner(area_name)
-        learner.state.weights = dict.fromkeys(area.entities.entities, 0.0)
-        learner.state.samples = 10**6
-
-        assert area.probability() == before
-
-    async def test_save_and_reload_round_trip(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        area_name = coordinator.get_area_names()[0]
-        learner = coordinator.ensure_fusion_learner(area_name)
-        learner.state.weights["binary_sensor.test"] = 0.33
-        learner.state.samples = 42
-
-        await coordinator.async_save_fusion_state()
-        stored = await coordinator._fusion_store.async_load()  # noqa: SLF001
-        restored = FusionState.from_dict(stored[area_name])
-        assert restored.weights == {"binary_sensor.test": 0.33}
-        assert restored.samples == 42
-
-
 class TestSyncEntities:
-    """Removed or re-meant sensors don't keep stale learning (live report)."""
+    """Removed or re-meant sensors don't keep stale learning."""
 
     def test_removed_sensor_is_forgotten(self) -> None:
         state = FusionState(
@@ -289,13 +343,8 @@ class TestSyncEntities:
         assert state.weights == {}
 
     def test_entity_samples_count_ticks_with_a_feature(self) -> None:
-        now = datetime(2026, 10, 6, 12, tzinfo=UTC)
         ticks = [
-            FusionTick(
-                timestamp=now + timedelta(seconds=10 * i),
-                bias=0.0,
-                features={"a": 1.0} if i % 2 else {"a": 1.0, "b": 1.0},
-            )
+            _tick(10 * i, {"a": 1.0} if i % 2 else {"a": 1.0, "b": 1.0}, 0.0)
             for i in range(4)
         ]
         learner = FusionLearner()
@@ -305,77 +354,60 @@ class TestSyncEntities:
         assert learner.state.samples == 4
         assert learner.state.entity_samples == {"a": 4, "b": 2}
 
-    def test_new_fields_round_trip(self) -> None:
-        state = FusionState(
-            weights={"a": 0.4}, entity_samples={"a": 7}, signatures={"a": "x"}
-        )
-        restored = FusionState.from_dict(state.to_dict())
-        assert restored.entity_samples == {"a": 7}
-        assert restored.signatures == {"a": "x"}
-
 
 def _scored_tick(
-    seconds: float,
-    *,
-    x: float = 1.0,
-    fixed_logit: float = -1.0,
-    probability: float = 0.5,
-    truth: bool = True,
+    seconds: float, *, x: float = 1.0, fixed_logit: float = -1.0, truth: bool = True
 ) -> FusionTick:
     return FusionTick(
         timestamp=T0 + timedelta(seconds=seconds),
-        bias=0.0,
+        fixed_logit=fixed_logit,
         features={"binary_sensor.door": x},
         truth=truth,
-        probability=probability,
-        fixed_logit=fixed_logit,
     )
 
 
-def _past_gate(weight: float = 2.0) -> FusionLearner:
+def _past_min(
+    weight: float = 2.0, samples: int = FUSION_SHRINK_SAMPLES
+) -> FusionLearner:
     learner = FusionLearner()
     learner.state.samples = FUSION_MIN_SAMPLES
     learner.state.weights = {"binary_sensor.door": weight}
+    learner.state.entity_samples = {"binary_sensor.door": samples}
     return learner
 
 
 class TestScore:
-    """Live vs learned calibration scoring (#501 against #499's metric)."""
+    """Configured vs learned scoring, out of sample."""
 
     def test_hand_computed_scores(self) -> None:
-        """Hand-computed: learned weight 2 vs default 1 on an occupied area.
+        """Learned weight 2, configured 1, a day of samples: blended 1.5.
 
-        fixed_logit = -1, x = 1, so live z = -1 + 1*1 = 0 -> p = 0.5 (as
-        recorded) and learned z = -1 + 2*1 = 1 -> p = sigmoid(1) = 0.731059.
-        Truth occupied throughout, two ticks 10 s apart (the last reuses
-        the gap), so 20 s in one bin per model:
-        live ECE = |0.5 - 1| = 0.5; learned ECE = 1 - 0.731059 = 0.268941.
-        At threshold 0.6 live decides empty (agreement 0), learned
-        occupied (agreement 1). 20 s of occupied is below the hour needed
-        for a false-off rate, so that stays None.
+        fixed_logit = -1, x = 1: configured z = 0 -> p = 0.5; learned
+        z = -1 + 1.5 = 0.5 -> p = sigmoid(0.5) = 0.622459. Truth occupied,
+        two ticks 10 s apart (the last reuses the gap), so 20 s per model:
+        configured ECE 0.5, learned 0.377541. At threshold 0.6 configured
+        decides empty (agreement 0), learned occupied (agreement 1).
         """
-        learner = _past_gate()
+        learner = _past_min()
         scored = learner.score(
             [_scored_tick(0), _scored_tick(10)], [], {"binary_sensor.door": 1.0}, 0.6
         )
         assert scored == 2
         calibration = learner.calibration()
         assert calibration["days"] == 1
-        live, learned = calibration["live"], calibration["learned"]
-        assert live["seconds"] == 20.0
-        assert live["expected_calibration_error"] == pytest.approx(0.5)
-        assert learned["expected_calibration_error"] == pytest.approx(0.2689, abs=1e-4)
-        assert live["agreement"] == 0.0
+        configured, learned = calibration["configured"], calibration["learned"]
+        assert configured["seconds"] == 20.0
+        assert configured["expected_calibration_error"] == pytest.approx(0.5)
+        assert learned["expected_calibration_error"] == pytest.approx(0.3775, abs=1e-4)
+        assert configured["agreement"] == 0.0
         assert learned["agreement"] == 1.0
-        assert live["false_off_rate"] is None
+        assert configured["false_off_rate"] is None
         assert calibration["daily"] == [
-            {"date": "2026-09-26", "live_ece": 0.5, "learned_ece": 0.2689}
+            {"date": "2026-09-26", "configured_ece": 0.5, "learned_ece": 0.3775}
         ]
 
-    def test_default_weights_reproduce_live(self) -> None:
-        """With no learned weight the learned model is the live one."""
-        learner = _past_gate()
-        learner.state.weights = {}
+    def test_unlearned_weights_reproduce_configured(self) -> None:
+        learner = _past_min(samples=0)
         learner.score(
             [_scored_tick(0, truth=False), _scored_tick(10, truth=False)],
             [],
@@ -383,57 +415,46 @@ class TestScore:
             0.6,
         )
         calibration = learner.calibration()
-        assert calibration["live"] == calibration["learned"]
+        assert calibration["configured"] == calibration["learned"]
 
-    def test_below_gate_scores_nothing(self) -> None:
-        learner = _past_gate()
+    def test_below_min_samples_scores_nothing(self) -> None:
+        learner = _past_min()
         learner.state.samples = FUSION_MIN_SAMPLES - 1
         assert learner.score([_scored_tick(0), _scored_tick(10)], [], {}, 0.6) == 0
         assert learner.calibration() is None
 
     def test_trained_ticks_are_not_scored(self) -> None:
-        """Out of sample: ticks already trained on are skipped."""
-        learner = _past_gate()
+        learner = _past_min()
         learner.state.trained_through = T0 + timedelta(seconds=10)
         ticks = [_scored_tick(s) for s in (0, 10, 20, 30)]
         assert learner.score(ticks, [], {}, 0.6) == 2
 
-    def test_ticks_without_probability_are_skipped(self) -> None:
-        """Ticks recorded before scoring existed carry no live probability."""
-        learner = _past_gate()
-        ticks = [_tick(s, {"binary_sensor.door": 1.0}, 0.0) for s in (0, 10)]
-        assert learner.score(ticks, [], {}, 0.6) == 0
-
     def test_gaps_are_capped(self) -> None:
         """A restart gap counts MAX_TICK_GAP_SECONDS (60 s), not hours."""
-        learner = _past_gate()
+        learner = _past_min()
         learner.score(
             [_scored_tick(0), _scored_tick(7200), _scored_tick(7210)], [], {}, 0.6
         )
-        # 60 (capped) + 10 + 10 (last reuses the previous gap)
-        assert learner.calibration()["live"]["seconds"] == 80.0
+        assert learner.calibration()["configured"]["seconds"] == 80.0
 
     def test_truth_falls_back_to_intervals(self) -> None:
-        learner = _past_gate()
+        learner = _past_min()
         ticks = [
             FusionTick(
                 timestamp=T0 + timedelta(seconds=s),
-                bias=0.0,
-                features={},
-                probability=0.9,
                 fixed_logit=logit(0.9),
+                features={},
             )
             for s in (0, 10)
         ]
         learner.score(ticks, [(T0, T0 + timedelta(minutes=1))], {}, 0.5)
-        assert learner.calibration()["live"]["agreement"] == 1.0
+        assert learner.calibration()["configured"]["agreement"] == 1.0
 
     def test_days_pool_exactly_and_prune(self) -> None:
         """Pooled figures are sums across days; 45 days kept, 30 pooled."""
-        learner = _past_gate()
+        learner = _past_min()
         for day in range(50):
             start = day * 86400
-            # Even days occupied, odd days empty, always at p = 0.5.
             truth = day % 2 == 0
             learner.score(
                 [
@@ -447,32 +468,56 @@ class TestScore:
         assert len(learner.state.score_days) == 45
         calibration = learner.calibration()
         assert calibration["days"] == 30
-        # Half the pooled time occupied at p = 0.5: one bin, rate 0.5, ECE 0.
-        assert calibration["live"]["expected_calibration_error"] == 0.0
-        assert calibration["live"]["seconds"] == 600.0
-        # Each day alone is off by 0.5.
-        assert {row["live_ece"] for row in calibration["daily"]} == {0.5}
-
-    def test_snapshot_includes_calibration(self) -> None:
-        learner = _past_gate()
-        learner.score([_scored_tick(0), _scored_tick(10)], [], {}, 0.6)
-        assert "calibration" in learner.snapshot({})
+        assert calibration["configured"]["expected_calibration_error"] == 0.0
+        assert calibration["configured"]["seconds"] == 600.0
+        assert {row["configured_ece"] for row in calibration["daily"]} == {0.5}
 
     def test_scores_round_trip(self) -> None:
-        learner = _past_gate()
+        learner = _past_min()
         learner.score([_scored_tick(0), _scored_tick(10)], [], {}, 0.6)
         restored = FusionLearner(FusionState.from_dict(learner.state.to_dict()))
         assert restored.calibration() == learner.calibration()
 
     def test_malformed_scores_fall_back_to_empty(self) -> None:
-        data = _past_gate().state.to_dict()
-        data["score_days"] = {"2026-09-26": {"live": {"bin_weight": [1.0]}}}
+        data = _past_min().state.to_dict()
+        data["score_days"] = {"2026-09-26": {"configured": {"bin_weight": [1.0]}}}
         assert FusionState.from_dict(data) == FusionState()
 
-    async def test_tick_records_live_probability_and_fixed_logit(
+
+def _open_gate(learner: FusionLearner) -> None:
+    learner.state.score_days = {
+        "2026-09-26": {
+            "configured": _tally(0.5, on=False, truth=True, seconds=WEEK),
+            "learned": _tally(0.9, on=True, truth=True, seconds=WEEK),
+        }
+    }
+
+
+def _learnable(area) -> tuple[str, object]:
+    for entity_id, entity in area.entities.entities.items():
+        if entity.type.input_type not in (InputType.MOTION, InputType.SLEEP):
+            return entity_id, entity
+    pytest.skip("the fixture area has no learnable sensor")
+
+
+class TestCoordinatorWiring:
+    """Ticks, the gate and the live weights."""
+
+    async def test_update_records_fusion_ticks(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        """fixed_logit + Σ effective_weight·x is the live logit."""
+        area_name = coordinator.get_area_names()[0]
+        await coordinator.async_refresh()
+        ticks = coordinator.fusion_ticks_for(area_name)
+        assert ticks, "update() should record a fusion tick per area"
+        area = coordinator.get_area(area_name)
+        for entity_id in ticks[-1].features:
+            input_type = area.entities.entities[entity_id].type.input_type
+            assert input_type not in (InputType.MOTION, InputType.SLEEP)
+
+    async def test_fixed_logit_plus_learnable_is_the_live_logit(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
         area_name = coordinator.get_area_names()[0]
         await coordinator.async_refresh()
         tick = coordinator.fusion_ticks_for(area_name)[-1]
@@ -485,3 +530,90 @@ class TestScore:
         assert tick.fixed_logit + learnable == pytest.approx(
             logit(clamp_probability(tick.probability))
         )
+
+    async def test_closed_gate_leaves_the_configured_weights(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Cold start and a shut gate: exactly today's weights."""
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        entity_id, entity = _learnable(area)
+        learner = coordinator.ensure_fusion_learner(area_name)
+        learner.state.weights = {entity_id: MAX_WEIGHT}
+        learner.state.entity_samples = {entity_id: 10**6}
+
+        assert coordinator.apply_learned_fusion(area_name) is False
+        assert entity.learned_fusion is None
+        assert entity.effective_weight == entity.configured_weight
+
+    async def test_open_gate_blends_the_learned_weights(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        entity_id, entity = _learnable(area)
+        motion = [
+            e
+            for e in area.entities.entities.values()
+            if e.type.input_type == InputType.MOTION
+        ]
+        learner = coordinator.ensure_fusion_learner(area_name)
+        learner.state.weights = {entity_id: 0.9, **{m.entity_id: 0.0 for m in motion}}
+        learner.state.entity_samples = {entity_id: FUSION_SHRINK_SAMPLES}
+        _open_gate(learner)
+
+        assert coordinator.apply_learned_fusion(area_name) is True
+        assert entity.learned_fusion == (0.9, FUSION_SHRINK_SAMPLES)
+        assert entity.effective_weight == pytest.approx(
+            (entity.configured_weight + 0.9) / 2
+        )
+        # Motion is the label: never learned, whatever the state holds.
+        for m in motion:
+            assert m.learned_fusion is None
+
+        # The gate shutting again restores the configured weights.
+        learner.state.score_days = {}
+        assert coordinator.apply_learned_fusion(area_name) is False
+        assert entity.learned_fusion is None
+
+    async def test_preview_blends_the_candidate_weight(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area = coordinator.get_area(coordinator.get_area_names()[0])
+        _, entity = _learnable(area)
+        entity.learned_fusion = (0.9, FUSION_SHRINK_SAMPLES)
+        proxy = PreviewEntity(
+            entity, 0.4, entity.prob_given_true, entity.prob_given_false
+        )
+        assert proxy.effective_weight == pytest.approx(
+            (0.4 * proxy.information_gain + 0.9) / 2
+        )
+
+    async def test_panel_shows_the_learned_weight_on_the_config_scale(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area = coordinator.get_area(coordinator.get_area_names()[0])
+        entity_id, entity = _learnable(area)
+        sensors = {s["entity_id"]: s for s in area_detail(hass, area)["sensors"]}
+        assert sensors[entity_id]["learned_weight"] is None
+
+        if entity.configured_weight <= 0:
+            pytest.skip("the fixture sensor carries no information")
+        entity.learned_fusion = (MAX_WEIGHT, 10**9)
+        sensors = {s["entity_id"]: s for s in area_detail(hass, area)["sensors"]}
+        expected = entity.weight * entity.effective_weight / entity.configured_weight
+        assert sensors[entity_id]["learned_weight"] == pytest.approx(expected, abs=1e-3)
+
+    async def test_save_and_reload_round_trip(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        learner = coordinator.ensure_fusion_learner(area_name)
+        learner.state.weights["binary_sensor.test"] = 0.33
+        learner.state.samples = 42
+
+        await coordinator.async_save_fusion_state()
+        stored = await coordinator._fusion_store.async_load()  # noqa: SLF001
+        restored = FusionState.from_dict(stored[area_name])
+        assert restored.weights == {"binary_sensor.test": 0.33}
+        assert restored.samples == 42

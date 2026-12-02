@@ -460,9 +460,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             AWAY_STORE_VERSION,
             f"{AWAY_STORE_KEY_PREFIX}.{self.entry_id}",
         )
-        # Learned-fusion shadow state (#501): per-area training ticks
-        # (sparse per-entity features) and per-area learners, persisted
-        # like the online priors above. Never read by the probability path.
+        # Learned fusion (#501): per-area training ticks (sparse per-entity
+        # features) and per-area learners. While an area's gate is open its
+        # sensors carry their learned weights (apply_learned_fusion).
         self._fusion_ticks: dict[str, deque[FusionTick]] = {}
         self._fusion_learners: dict[str, FusionLearner] = {}
         self._fusion_store: Store[dict[str, dict[str, Any]]] = Store(
@@ -975,13 +975,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         AwayPriorState.from_dict(stored_away[area_name])
                     )
 
-            # Restore learned-fusion shadow state (#501) for known areas
+            # Restore learned fusion (#501) for known areas, and hand the
+            # sensors of any area whose gate is open their learned weights.
             stored_fusion = await self._fusion_store.async_load() or {}
             for area_name in self.areas:
                 if area_name in stored_fusion:
                     self._fusion_learners[area_name] = FusionLearner(
                         FusionState.from_dict(stored_fusion[area_name])
                     )
+                _ = self.apply_learned_fusion(area_name)
 
             _LOGGER.info(
                 "Initializing Area Occupancy for %d area(s): %s",
@@ -1225,13 +1227,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._away_priors.setdefault(area_name, AwayPrior()).observe(
             now=now, away=self.anyone_home() == "away", present=moving, engaged=away
         )
-        # Learned-fusion training row (#501): the bias and per-entity
-        # feature products the live pipeline would use, minus the weight
-        # being learned. evidence_value() is the same helper
-        # sigmoid_probability uses, so the features cannot drift from the
-        # live math. MOTION/SLEEP are excluded — the ground-truth labels
-        # are derived from them (self-labelling); correlation analysis
-        # excludes them for the same reason.
+        # Learned-fusion training row (#501): each sensor's feature product
+        # and the rest of the live logit as a fixed offset, so a weight
+        # learns only what its sensor adds to everything else.
+        # evidence_value() is the helper sigmoid_probability uses, so the
+        # features cannot drift from the live math. MOTION/SLEEP are left
+        # out: the ground-truth label is made from them.
         correlations = self.get_cached_correlations(area_name)
         features: dict[str, float] = {}
         # Σ effective_weight · x, the part of the live logit being learned.
@@ -1250,19 +1251,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             features[entity_id] = (
                 evidence * correlation * entity.prob_given_true * strength_multiplier
             )
-            learnable += (
-                getattr(entity, "effective_weight", entity.weight) * features[entity_id]
-            )
+            learnable += entity.effective_weight * features[entity_id]
         self._fusion_ticks.setdefault(
             area_name, deque(maxlen=ACCURACY_TICK_BUFFER_MAXLEN)
         ).append(
             FusionTick(
                 timestamp=now,
-                bias=logit(area.area_prior()),
+                fixed_logit=logit(clamp_probability(probability)) - learnable,
                 features=features,
                 truth=truth,
                 probability=probability,
-                fixed_logit=logit(clamp_probability(probability)) - learnable,
             )
         )
 
@@ -2030,19 +2028,51 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     def fusion_learner_for(self, area_name: str) -> FusionLearner | None:
-        """Return the area's shadow fusion learner, if any ticks/state exist."""
+        """Return the area's fusion learner, if any ticks/state exist."""
         return self._fusion_learners.get(area_name)
 
     def ensure_fusion_learner(self, area_name: str) -> FusionLearner:
-        """Return the area's shadow fusion learner, creating it if absent."""
+        """Return the area's fusion learner, creating it if absent."""
         return self._fusion_learners.setdefault(area_name, FusionLearner())
+
+    def apply_learned_fusion(self, area_name: str) -> bool:
+        """Hand the area's sensors their learned weights while its gate is open.
+
+        Each learnable sensor gets (learned weight, samples), which its
+        ``effective_weight`` blends with the configured weight; with the
+        gate closed, or for a sensor not learned yet, it gets None and the
+        configured weight applies. Motion and sleep are never learned.
+
+        Returns:
+            Whether the gate is open.
+        """
+        area = self.areas.get(area_name)
+        if area is None:
+            return False
+        learner = self._fusion_learners.get(area_name)
+        engaged = learner is not None and learner.gate()["open"]
+        for entity_id, entity in area.entities.entities.items():
+            learned = learner.state.weights.get(entity_id) if learner else None
+            if (
+                not engaged
+                or learner is None
+                or learned is None
+                or entity.type.input_type in (InputType.MOTION, InputType.SLEEP)
+            ):
+                entity.learned_fusion = None
+                continue
+            entity.learned_fusion = (
+                learned,
+                learner.state.entity_samples.get(entity_id, 0),
+            )
+        return engaged
 
     def fusion_ticks_for(self, area_name: str) -> list[FusionTick]:
         """Return a snapshot of the area's fusion training ticks."""
         return list(self._fusion_ticks.get(area_name, ()))
 
     async def async_save_fusion_state(self) -> None:
-        """Persist learned-fusion shadow state via the HA storage helper."""
+        """Persist learned-fusion state via the HA storage helper."""
         await self._fusion_store.async_save(
             {
                 name: learner.state.to_dict()
@@ -2154,7 +2184,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("closed-door holds", self.async_save_door_holds),
             ("away priors", self.async_save_away_priors),
             ("accuracy history", self.async_save_accuracy_history),
-            ("learned-fusion shadow state", self.async_save_fusion_state),
+            ("learned-fusion state", self.async_save_fusion_state),
         )
         for what, save in saves:
             try:
