@@ -6,8 +6,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.adjacency import compute_decay_modifier
-from custom_components.area_occupancy.data.trajectory import Trajectory
 from custom_components.area_occupancy.db.relationships import (
     DEFAULT_INFLUENCE_WEIGHTS,
     get_adjacent_areas,
@@ -689,22 +687,14 @@ class TestSyncAdjacentAreasFromConfig:
         adjacent = get_adjacent_areas(db, area_name)
         assert [a["related_area_name"] for a in adjacent] == ["Kitchen"]
 
-    def test_decay_modifier_reads_real_neighbour_probabilities(
+    def test_snapshot_resolves_neighbours_by_name(
         self, coordinator: AreaOccupancyCoordinator
     ):
-        """End to end: config ids -> rows -> snapshot -> decay modifier.
+        """End to end: config ids -> rows -> snapshot keyed by area name.
 
-        Neighbours Kitchen (lagged 0.9) and Main Bedroom (lagged 0.2), each
-        taking 3 of the area's 6 learned exits in the hour looked up, so
-        each lookup reads 0.5:
-
-            silence  = (1 - 0.9) * 0.5 + (1 - 0.2) * 0.5 = 0.45
-            modifier = 1 + 0.75 * 0.45                    = 1.3375
-
-        With rows keyed by id both lagged lookups missed and read as 0.0,
-        giving silence 1.0 and a modifier of 1.75 whatever the neighbours
-        were doing. (Exits with nothing learned count as 0, so the
-        transitions are seeded.)
+        Neighbours Kitchen and Main Bedroom, each taking 3 of the area's 6
+        learned exits in the hour looked up, so each lookup reads 0.5. With
+        rows keyed by id the lookups missed (#552).
         """
         db = coordinator.db
         area_name = db.coordinator.get_area_names()[0]
@@ -731,15 +721,9 @@ class TestSyncAdjacentAreasFromConfig:
 
         snapshot = load_adjacency_snapshot(db, db.coordinator.entry_id)
         assert snapshot is not None
-        out = compute_decay_modifier(
-            target_area=area_name,
-            adjacency_index=snapshot.adjacency_index,
-            lagged_probabilities={"Kitchen": 0.9, "Main Bedroom": 0.2},
-            trajectory=Trajectory(prev_area=None, prev_prev_area=None, hour_of_week=10),
-            lookup=snapshot.lookup,
-            base_half_life_seconds=300.0,
-        )
-
-        assert out.silence_score == pytest.approx(0.45)
-        assert out.decay_modifier == pytest.approx(1.3375)
-        assert out.effective_half_life_seconds == pytest.approx(401.25)
+        assert snapshot.adjacency_index[area_name] == {"Kitchen", "Main Bedroom"}
+        for neighbour in ("Kitchen", "Main Bedroom"):
+            result = snapshot.lookup(
+                from_area=area_name, mid_area="", to_area=neighbour, hour_of_week=10
+            )
+            assert result.probability == pytest.approx(0.5)

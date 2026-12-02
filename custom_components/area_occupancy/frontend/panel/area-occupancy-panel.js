@@ -925,21 +925,22 @@ class AreaOccupancyPanel extends HTMLElement {
     const neighbours = (adjacency.neighbours || []).length
       ? adjacency.neighbours.map(escape).join(", ")
       : "None set";
-    const modifier = Number(adjacency.decay_modifier) || 1;
     const rows = [
       ["Purpose", escape(typeLabel(detail.purpose))],
       ["Threshold", `${percent(live.threshold)}%`],
-      [
-        "Decay",
-        detail.decay_enabled
-          ? `Half-life ${duration(detail.half_life)}${modifier > 1 ? `, slowed ×${number(modifier)} by quiet neighbours` : ""}`
-          : "Off",
-      ],
+      ["Decay", detail.decay_enabled ? `Half-life ${duration(detail.half_life)}` : "Off"],
       ["Wasp in Box", live.held ? "Holding: the door has been closed since someone arrived" : "Not holding"],
       ["Neighbours", neighbours],
     ];
-    if (adjacency.boost_from) {
-      rows.push(["Boost", `Raised because someone just left ${escape(adjacency.boost_from)}`]);
+    // House-wide context (#690): the rest of the house shifting the odds.
+    const odds = Number((detail.context || {}).odds) || 1;
+    if (Math.abs(odds - 1) >= 0.05) {
+      rows.push([
+        "House context",
+        odds > 1
+          ? `Odds raised ×${number(odds)} by the rest of the house`
+          : `Odds lowered ×${number(1 / odds)} by the rest of the house`,
+      ]);
     }
     return `
       <ha-card>

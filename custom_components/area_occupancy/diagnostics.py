@@ -245,51 +245,6 @@ def _accuracy_days(
     }
 
 
-def _adjacency_snapshot(
-    coordinator: AreaOccupancyCoordinator, area_name: str
-) -> dict[str, Any]:
-    """Capture this tick's adjacency boost + decay modifier for the area.
-
-    Returns an empty dict (omitted from the diagnostic) when neither has
-    fired yet — for example before the first ``update`` tick or when
-    the area has no configured neighbours.
-    """
-    out: dict[str, Any] = {}
-
-    boost = coordinator.adjacency_boost_for(area_name)
-    if boost is not None:
-        out["boost"] = {
-            "fired": boost.fired,
-            "trajectory_prev": boost.trajectory_prev,
-            "trajectory_prev_prev": boost.trajectory_prev_prev,
-            "hour_of_week": boost.hour_of_week,
-            "raw_probability": boost.raw_probability,
-            "fallback_level": boost.fallback_level,
-            "observed_count": boost.observed_count,
-            "total_count": boost.total_count,
-            "logit_contribution": boost.logit_contribution,
-        }
-
-    modifier = coordinator.adjacency_decay_modifier_for(area_name)
-    if modifier is not None:
-        out["decay_modifier"] = {
-            "fired": modifier.fired,
-            "silence_score": modifier.silence_score,
-            "decay_modifier": modifier.decay_modifier,
-            # Per-neighbour breakdown: each entry is
-            # ``(neighbour, P_neighbour_lagged, P(target → neighbour | trajectory))``.
-            "silent_neighbours": [
-                {
-                    "neighbour": neighbour,
-                    "lagged_probability": lagged_p,
-                    "transition_probability": transition_p,
-                }
-                for neighbour, lagged_p, transition_p in modifier.silent_neighbours
-            ],
-        }
-    return out
-
-
 def _area_snapshot(
     coordinator: AreaOccupancyCoordinator, area_name: str, area: Area
 ) -> dict[str, Any]:
@@ -327,9 +282,11 @@ def _area_snapshot(
             "decaying_entity_count": len(area.entities.decaying_entities),
             "entity_count": len(area.entities.entities),
         }
-        adjacency = _adjacency_snapshot(coordinator, area_name)
-        if adjacency:
-            current["adjacency"] = adjacency
+        # House-wide context (#690): the area's cells, and the logit offset
+        # its current one gives the prior.
+        house_counts = coordinator.house_context.counts_for(area_name)
+        if house_counts is not None:
+            current["house_context"] = house_counts.snapshot()
         accuracy = coordinator.accuracy_metrics_for(area_name)
         if accuracy is not None:
             current["accuracy"] = metrics_to_diagnostics(accuracy)
@@ -506,8 +463,7 @@ async def async_get_config_entry_diagnostics(
         "integration": integration_section,
         "areas": areas_section,
         "storage": storage_section,
-        # Area transitions, learned live (#603); once seeded they drive the
-        # adjacency boost (#500).
+        # Area transitions, learned live (#603), for sojourn and prediction.
         "transitions": {
             "seeded": transitions.state.seeded,
             "chains": len(transitions.snapshot_counts()),
@@ -515,4 +471,7 @@ async def async_get_config_entry_diagnostics(
         # Away mode (#584): what the phones say, and whether motion has
         # overridden them.
         "household": coordinator.household_snapshot(),
+        # House-wide context (#690): the current context and the hourly
+        # series' state.
+        "house_context": coordinator.house_context.snapshot(),
     }

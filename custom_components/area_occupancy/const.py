@@ -348,18 +348,6 @@ ADJACENCY_RECENCY_HALF_LIFE_DAYS: Final[int] = 30
 # two-step trajectory feeding the Bayesian boost.
 ADJACENCY_TRAJECTORY_WINDOW_S: Final[int] = 300
 
-# k - multiplier applied to the logit-space adjacency boost
-# (post-Bayesian, before decay).
-ADJACENCY_BOOST_GAIN: Final[float] = 0.5
-
-# alpha - multiplier on the silence-score that slows decay when adjacent
-# exit paths have been quiet since the area's last evidence.
-ADJACENCY_DECAY_MODIFIER_GAIN: Final[float] = 0.75
-
-# Cap on effective_half_life / base_half_life from the silence modifier -
-# silence can stretch decay but never invert it.
-ADJACENCY_DECAY_MODIFIER_MAX: Final[float] = 1.75
-
 # Smoothing fallback thresholds for the per-chain, per-time-bucket lookup.
 # Higher levels require more observations before they are trusted.
 ADJACENCY_N_SPECIFIC: Final[int] = 5  # specific 2-hop chain at exact hour-of-week
@@ -513,6 +501,26 @@ AWAY_MOTION_PAIR_SECONDS: Final = 300.0
 # with an area's learned away prior: a day, so a single outing barely
 # moves it and a few weeks of outings decide it.
 AWAY_PRIOR_PSEUDO_SECONDS: Final = 86400.0
+
+# --- House-wide context (#690) ---
+# All three are chosen on the harness's family profile (14 days, false
+# sources); none is validated on a real home's recorder yet. The 2026.12.1
+# pre-release soak is that field check.
+#
+# How much observed time the area's overall share counts for when a cell's
+# share is blended with it: twelve hours, so a context moves the prior far
+# only once the area has spent many hours in it. Harness: four hours let
+# bedroom contexts with mislabelled sleepers swing too hard.
+CONTEXT_PSEUDO_SECONDS: Final = 43200.0
+# Counted time an area needs before context adjusts its prior at all: a
+# day, so a new install (or a new area) reads exactly as without it. A
+# design choice for cold start rather than a tuned value.
+CONTEXT_MIN_OBSERVED_SECONDS: Final = 86400.0
+# Largest logit offset context can give a prior (about a 2.7× change in
+# the odds), however lopsided a cell's history. Harness: ±2 let a bedroom's
+# night context hold it occupied. A raise is also stopped short of the
+# area's threshold (coordinator.prior_in_force).
+CONTEXT_MAX_LOGIT: Final = 1.0
 
 # --- Learned sensor fusion (#501, shadow mode) ---
 # Store version and key prefix for the per-entry learned-weight state,

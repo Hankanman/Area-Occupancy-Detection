@@ -21,7 +21,6 @@ from ..const import (
     MIN_PROBABILITY,
 )
 from ..data.activity import ActivityId, DetectedActivity, detect_activity
-from ..data.adjacency import apply_logit_boost
 from ..data.analysis import start_prior_analysis
 from ..data.door_hold import DoorHold
 from ..data.entity_type import InputType
@@ -279,15 +278,14 @@ class Area:
         return calc_combined(presence, env)
 
     def probability(self) -> float:
-        """Calculate occupancy probability with activity- and adjacency-based boosts.
+        """Calculate occupancy probability with the activity boost.
 
-        Three-phase calculation:
-        1. ``_base_probability()`` computes sensor-only probability.
+        Two phases:
+        1. ``_base_probability()`` computes the sensor-only probability,
+           from the prior in force (:meth:`area_prior`: away mode and the
+           house-wide context, #584 and #690, act there).
         2. Activity detection runs against the base probability;
            a strong activity boosts in logit space.
-        3. The adjacency boost (Phase 4) bends the result toward what
-           the household's learned transitions suggest comes next given
-           the recent trajectory.
 
         Returns:
             Probability value (0.0-1.0)
@@ -295,7 +293,7 @@ class Area:
         return self._probability_from_base(self._base_probability())
 
     def _probability_from_base(self, base: float) -> float:
-        """Apply the activity and adjacency boosts to a base probability."""
+        """Apply the activity boost and the door hold to a base probability."""
         is_occupied = base >= self.config.threshold
 
         activity = detect_activity(self, base_probability=base, is_occupied=is_occupied)
@@ -311,10 +309,6 @@ class Area:
                 activity.occupancy_boost,
                 activity.confidence * activity_boost_fade(base, self.config.threshold),
             )
-
-        boost = self.coordinator.adjacency_boost_for(self.area_name)
-        if boost is not None:
-            result = apply_logit_boost(result, boost)
         return self._apply_door_hold(result)
 
     def _apply_door_hold(self, result: float) -> float:
@@ -401,7 +395,9 @@ class Area:
         Returns:
             Prior probability (0.0-1.0)
         """
-        return self.coordinator.prior_in_force(self.area_name, self.prior.value)
+        return self.coordinator.prior_in_force(
+            self.area_name, self.prior.value, self.config.threshold
+        )
 
     def decay(self) -> float:
         """Calculate the current decay probability (0.0-1.0) for this area.

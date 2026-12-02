@@ -59,6 +59,12 @@ from .const import (
 )
 from .coordinator import AreaOccupancyCoordinator
 from .data.health import SensorHealthRepairs, delete_pipeline_repairs
+from .data.house_context import (
+    HOUSE_STATISTICS_KEY,
+    STORE_KEY_PREFIX as HOUSE_CONTEXT_STORE_KEY_PREFIX,
+    STORE_VERSION as HOUSE_CONTEXT_STORE_VERSION,
+    house_statistic_ids,
+)
 from .data.learned_state import (
     STORE_KEY_PREFIX as LEARNED_STATE_STORE_KEY_PREFIX,
     STORE_VERSION as LEARNED_STATE_STORE_VERSION,
@@ -394,6 +400,22 @@ async def _async_remove_prior_statistics(
         )
 
 
+def _remove_house_statistics(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove the house-wide context series (#690) of a removed entry.
+
+    On its own guard, so a failure removing the prior statistics or a
+    Store can't leave these behind. Never raises.
+    """
+    try:
+        if recorder_ready(hass):
+            clear_series(hass, house_statistic_ids(HOUSE_STATISTICS_KEY))
+    except Exception:
+        _LOGGER.exception(
+            "Failed to remove house context statistics during entry removal %s",
+            entry.entry_id,
+        )
+
+
 #: The per-entry HA Stores removed with an entry: (label, version, key prefix).
 _ENTRY_STORES: tuple[tuple[str, int, str], ...] = (
     # Retired in 2026.12.1, but still on disk for an entry that hasn't
@@ -414,6 +436,7 @@ _ENTRY_STORES: tuple[tuple[str, int, str], ...] = (
     ("learned-fusion", FUSION_STORE_VERSION, FUSION_STORE_KEY_PREFIX),
     ("learned state", LEARNED_STATE_STORE_VERSION, LEARNED_STATE_STORE_KEY_PREFIX),
     ("zone statistics", PRIOR_STATISTICS_STORE_VERSION, ZONE_STORE_KEY_PREFIX),
+    ("house context", HOUSE_CONTEXT_STORE_VERSION, HOUSE_CONTEXT_STORE_KEY_PREFIX),
 )
 
 
@@ -459,6 +482,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 )
 
         await _async_remove_prior_statistics(hass, entry, area_configs)
+        _remove_house_statistics(hass, entry)
 
         # When no other entries remain, drop the whole database so a re-install
         # starts clean.

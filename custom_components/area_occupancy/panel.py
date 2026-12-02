@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import timedelta
 import logging
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -47,6 +48,7 @@ from .const import (
 )
 from .data.entity_type import AnalysisStatus
 from .data.forecast import build_area_time_priors
+from .data.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
 from .data.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
     accuracy_summary,
@@ -54,7 +56,7 @@ from .data.metrics import (
     pool_days,
 )
 from .data.prior import DEFAULT_SLOT_MINUTES
-from .utils import evidence_value
+from .utils import clamp_probability, evidence_value, logit
 
 if TYPE_CHECKING:
     from .area import Area
@@ -278,8 +280,6 @@ def area_detail(hass: HomeAssistant, area: Area) -> dict[str, Any]:
     """
     weekly = build_area_time_priors(area, DEFAULT_SLOT_MINUTES)
     coordinator = area.coordinator
-    boost = coordinator.adjacency_boost_for(area.area_name)
-    modifier = coordinator.adjacency_decay_modifier_for(area.area_name)
     sensors = sorted(
         (_sensor_detail(hass, e) for e in area.entities.entities.values()),
         key=lambda s: (-s["evidence"], s["input_type"], s["name"]),
@@ -308,9 +308,34 @@ def area_detail(hass: HomeAssistant, area: Area) -> dict[str, Any]:
                 )
                 for neighbour in area.config.adjacent_areas
             ],
-            "boost_from": boost.trajectory_prev if boost and boost.fired else None,
-            "decay_modifier": round(modifier.decay_modifier, 3) if modifier else 1.0,
         },
+        # House-wide context (#690): how much the rest of the house shifts
+        # this area's prior right now, as a change in the odds.
+        "context": _context_detail(area),
+    }
+
+
+def _context_detail(area: Area) -> dict[str, Any]:
+    """The area's current context cell and the odds change actually applied.
+
+    The applied change, not the raw cell shift: none while the house reads
+    away (the away prior applies instead), and a raise stopped short of the
+    threshold, as ``prior_in_force`` applies them.
+    """
+    coordinator = area.coordinator
+    counts = coordinator.house_context.counts_for(area.area_name)
+    cell = counts.last_cell if counts is not None else None
+    parsed = parse_cell(cell) if cell else None
+    odds = 1.0
+    if not coordinator.household_away():
+        home = clamp_probability(area.prior.value)
+        applied = clamp_probability(area.area_prior())
+        odds = math.exp(logit(applied) - logit(home))
+    return {
+        "odds": round(odds, 3),
+        "home": parsed[0] if parsed else None,
+        "others_occupied": parsed[1] if parsed else None,
+        "neighbour_since": NEIGHBOUR_BIN_LABELS[parsed[2]] if parsed else None,
     }
 
 

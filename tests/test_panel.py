@@ -207,7 +207,9 @@ def test_area_detail_has_the_week_sensors_and_neighbours(
     # The timeline shades a sensor by exactly one of the two.
     for s in data["sensors"]:
         assert (s["active_states"] is None) != (s["active_range"] is None)
-    assert data["adjacency"]["decay_modifier"] >= 1.0
+    assert "decay_modifier" not in data["adjacency"]
+    # House-wide context (#690): no counted day yet, so the odds are unchanged.
+    assert data["context"]["odds"] == 1.0
 
 
 def test_probability_sensor_is_found_beside_the_occupancy_sensor(
