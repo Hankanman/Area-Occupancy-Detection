@@ -60,14 +60,13 @@ from .const import (
     DOMAIN,
     DOOR_HOLD_STORE_KEY_PREFIX,
     DOOR_HOLD_STORE_VERSION,
+    ENVIRONMENTAL_DAMPING,
     FUSION_STORE_KEY_PREFIX,
     FUSION_STORE_VERSION,
     GROUND_TRUTH_STORE_KEY_PREFIX,
     GROUND_TRUTH_STORE_VERSION,
     MAX_PRIOR,
-    MAX_PROBABILITY,
     MIN_PRIOR,
-    MIN_PROBABILITY,
     OBSERVED_GAP_TOLERANCE_SECONDS,
     PRESENCE_RELEASE_HALF_LIFE,
     PRIOR_FLOOR_THRESHOLD_MARGIN,
@@ -90,6 +89,7 @@ from .data.door_hold import DOOR_HOLD_CONFIRMING_TYPES, DoorHold, DoorHoldState
 from .data.entity import entity_signature
 from .data.entity_type import (
     BINARY_INPUT_TYPES,
+    ENVIRONMENTAL_INPUT_TYPES,
     GROUND_TRUTH_INPUT_TYPES,
     NUMERIC_INPUT_TYPES,
     PRESENCE_INPUT_TYPES,
@@ -129,7 +129,7 @@ from .data.trajectory import TrajectoryTracker
 from .data.transition_shadow import TransitionShadow, TransitionShadowState
 from .db.transitions import AdjacencySnapshot, load_adjacency_snapshot
 from .time_utils import to_local
-from .utils import evidence_value, format_area_names, logit, sigmoid
+from .utils import evidence_value, format_area_names, fusion_logit, logit, sigmoid
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1231,20 +1231,29 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now=now, away=self.anyone_home() == "away", present=moving, engaged=away
         )
         # Learned-fusion training row (#501): each sensor's feature product
-        # and the rest of the live logit as a fixed offset, so a weight
-        # learns only what its sensor adds to everything else.
+        # and the rest of the uncapped live logit as a fixed offset, so a
+        # weight learns only what its sensor adds to everything else.
         # evidence_value() is the helper sigmoid_probability uses, so the
         # features cannot drift from the live math. MOTION/SLEEP are left
-        # out: the ground-truth label is made from them.
+        # out: the ground-truth label is made from them. Environmental
+        # sensors enter the live logit at ENVIRONMENTAL_DAMPING, so their
+        # features carry it too; a type in neither channel isn't counted.
         correlations = self.get_cached_correlations(area_name)
         features: dict[str, float] = {}
         # Σ effective_weight · x, the part of the live logit being learned.
         learnable = 0.0
         for entity_id, entity in area.entities.entities.items():
-            if entity.weight <= 0 or entity.type.input_type in (
+            input_type = entity.type.input_type
+            if entity.weight <= 0 or input_type in (
                 InputType.MOTION,
                 InputType.SLEEP,
             ):
+                continue
+            if input_type in ENVIRONMENTAL_INPUT_TYPES:
+                channel = ENVIRONMENTAL_DAMPING
+            elif input_type in PRESENCE_INPUT_TYPES:
+                channel = 1.0
+            else:
                 continue
             evidence = evidence_value(entity)
             if evidence <= 0.0:
@@ -1252,21 +1261,25 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             correlation = correlations.get(entity_id, 1.0)
             strength_multiplier = getattr(entity.type, "strength_multiplier", 2.0)
             features[entity_id] = (
-                evidence * correlation * entity.prob_given_true * strength_multiplier
+                channel
+                * evidence
+                * correlation
+                * entity.prob_given_true
+                * strength_multiplier
             )
             learnable += entity.effective_weight * features[entity_id]
+        live_logit = fusion_logit(
+            area.entities.entities,
+            area.area_prior(),
+            correlations,
+            area.config.threshold,
+        )
         self._fusion_ticks.setdefault(
             area_name, deque(maxlen=ACCURACY_TICK_BUFFER_MAXLEN)
         ).append(
             FusionTick(
                 timestamp=now,
-                # At a clamp the live logit beyond it is lost, so the
-                # offset is unknown: the tick is kept for its time only.
-                fixed_logit=(
-                    None
-                    if not MIN_PROBABILITY < probability < MAX_PROBABILITY
-                    else logit(probability) - learnable
-                ),
+                fixed_logit=live_logit - learnable,
                 features=features,
                 truth=truth,
                 probability=probability,

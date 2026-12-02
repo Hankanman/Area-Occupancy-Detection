@@ -14,7 +14,10 @@ coordinator's tick window.
 
 Each sensor's weight is fitted on the rest of the live logit as a fixed
 offset (prior, motion, sleep, every other sensor), so it learns only what
-the sensor adds to everything else. Fitting against the prior alone, as the
+the sensor adds to everything else. The logit is the uncapped one
+(``utils.fusion_logit``): presence plus environmental evidence at its
+damping, before the 0.01/0.99 clamp. The activity boost and the
+closed-door hold, applied after, are left out of the model. Fitting against the prior alone, as the
 shadow learner did, asked each sensor to explain occupancy by itself, which
 pushed most weights to their limits.
 
@@ -186,16 +189,15 @@ class FusionTick:
 
     ``fixed_logit`` is the live logit minus the learnable terms
     ``Σ effective_weight_i · x_i``: everything the learned weights don't
-    touch (prior, motion and sleep). It is None when the live probability
-    sat at a clamp (``MIN_PROBABILITY`` or ``MAX_PROBABILITY``): the logit
-    beyond it is lost, so the offset is unknown and the tick is neither
-    trained on nor scored. ``features`` maps entity_id to its
+    touch (prior, motion and sleep), taken from the uncapped logit
+    (``utils.fusion_logit``) so a tick pinned at 0.99 still carries its
+    true offset. ``features`` maps entity_id to its
     ``x_i`` product (evidence · correlation · prob_given_true ·
     strength_multiplier), sparse: entities with zero evidence are absent.
     """
 
     timestamp: datetime
-    fixed_logit: float | None
+    fixed_logit: float
     features: dict[str, float]
     # Live ground-truth label (data.ground_truth); None falls back to the
     # occupied intervals passed to ``update``.
@@ -323,21 +325,17 @@ class FusionLearner:
 
         Ticks at or before ``state.trained_through`` are skipped, so a tick
         contributes one gradient step however many overlapping windows it
-        is offered in. Saturated ticks (no ``fixed_logit``) are passed over.
+        is offered in.
 
         Returns:
-            The number of new ticks trained on.
+            The number of new ticks consumed.
         """
         if self.state.trained_through is not None:
             ticks = [t for t in ticks if t.timestamp > self.state.trained_through]
         if not ticks:
             return 0
         weights = self.state.weights
-        trained = 0
         for tick in ticks:
-            if tick.fixed_logit is None:
-                continue
-            trained += 1
             occupied = (
                 tick.truth
                 if tick.truth is not None
@@ -358,9 +356,9 @@ class FusionLearner:
                 self.state.entity_samples[entity_id] = (
                     self.state.entity_samples.get(entity_id, 0) + 1
                 )
-        self.state.samples += trained
+        self.state.samples += len(ticks)
         self.state.trained_through = max(t.timestamp for t in ticks)
-        return trained
+        return len(ticks)
 
     def score(
         self,
@@ -380,8 +378,7 @@ class FusionLearner:
         ``MAX_TICK_GAP_SECONDS``), into the tick's local day, deciding
         "occupied" at ``threshold``.
 
-        Nothing is scored below ``FUSION_MIN_SAMPLES``, and a saturated tick
-        (no ``fixed_logit``) only bounds its neighbour's time.
+        Nothing is scored below ``FUSION_MIN_SAMPLES``.
 
         Returns:
             The number of ticks scored.
@@ -407,11 +404,9 @@ class FusionLearner:
             for a, b in pairwise(ticks)
         ]
         gaps.append(gaps[-1])
-        scored = 0
         for tick, seconds in zip(ticks, gaps, strict=True):
-            if seconds <= 0 or tick.fixed_logit is None:
+            if seconds <= 0:
                 continue
-            scored += 1
             truth = (
                 tick.truth
                 if tick.truth is not None
@@ -433,7 +428,7 @@ class FusionLearner:
                 )
         for day in sorted(self.state.score_days)[:-SCORE_HISTORY_DAYS]:
             del self.state.score_days[day]
-        return scored
+        return len(ticks)
 
     def _pooled(
         self, days: int, now: datetime | None = None

@@ -14,6 +14,7 @@ from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 from .const import (
     ACTIVITY_BOOST_FADE_LOGIT,
     DOMAIN,
+    ENVIRONMENTAL_DAMPING,
     GROUND_TRUTH_ACTIVE_FLOOR,
     GROUND_TRUTH_HOLD_HALF_LIVES,
     MAX_PROBABILITY,
@@ -193,7 +194,22 @@ def sigmoid_probability(
     correlations: dict[str, float] | None = None,
     threshold: float | None = None,
 ) -> float:
-    """Calculate occupancy probability using weighted sigmoid model.
+    """Occupancy probability from the weighted sigmoid model.
+
+    ``clamp(sigmoid(evidence_logit(...)))``: see :func:`evidence_logit`.
+    """
+    return clamp_probability(
+        sigmoid(evidence_logit(entities, prior, correlations, threshold))
+    )
+
+
+def evidence_logit(
+    entities: dict[str, Entity],
+    prior: float = 0.5,
+    correlations: dict[str, float] | None = None,
+    threshold: float | None = None,
+) -> float:
+    """The weighted sigmoid model's logit, before the probability clamp.
 
     This replaces Bayesian calculation with logistic regression-style probability:
     z = bias + Σ(weight_i × evidence_i × correlation_i × strength_factor)
@@ -222,12 +238,12 @@ def sigmoid_probability(
                    ``None`` applies only the probability floor.
 
     Returns:
-        Probability in range MIN_PROBABILITY to MAX_PROBABILITY
+        The log-odds, unclamped
     """
     from .data.entity_type import InputType  # noqa: PLC0415
 
     if not entities:
-        return clamp_probability(prior)
+        return logit(prior)
 
     # Start with bias from prior (logit transforms prior to log-odds space)
     # logit(0.5) = 0, logit(0.7) = 0.85, logit(0.3) = -0.85
@@ -311,7 +327,7 @@ def sigmoid_probability(
             z += contribution
 
     z += sum(device_contributions.values())
-    return clamp_probability(sigmoid(z))
+    return z
 
 
 def presence_probability(
@@ -412,9 +428,51 @@ def combined_probability(
     z_env = logit(environmental)
 
     # Additive update (environmental damped to 20% of its logit contribution)
-    z_combined = z_presence + 0.2 * z_env
+    z_combined = z_presence + ENVIRONMENTAL_DAMPING * z_env
 
     return clamp_probability(sigmoid(z_combined))
+
+
+def fusion_logit(
+    entities: dict[str, Entity],
+    prior: float,
+    correlations: dict[str, float] | None = None,
+    threshold: float | None = None,
+) -> float:
+    """The live sensor logit before any clamp, for learned fusion (#501).
+
+    Presence evidence plus environmental evidence at its damping, as
+    :func:`combined_probability` adds them, but without the 0.01/0.99
+    clamps in between: a tick pinned at 0.99 (a television playing in an
+    empty room) keeps the logit that put it there. The activity boost and
+    the closed-door hold come after this and are not part of it.
+    """
+    from .data.entity_type import (  # noqa: PLC0415
+        ENVIRONMENTAL_INPUT_TYPES,
+        PRESENCE_INPUT_TYPES,
+    )
+
+    presence = {
+        eid: e
+        for eid, e in entities.items()
+        if e.type.input_type in PRESENCE_INPUT_TYPES
+    }
+    environmental = {
+        eid: e
+        for eid, e in entities.items()
+        if e.type.input_type in ENVIRONMENTAL_INPUT_TYPES
+    }
+    # As presence_probability: no presence sensors reads half the prior.
+    z = (
+        evidence_logit(presence, prior, correlations, threshold)
+        if presence
+        else logit(prior * 0.5)
+    )
+    if environmental:
+        z += ENVIRONMENTAL_DAMPING * evidence_logit(
+            environmental, prior=0.5, correlations=correlations
+        )
+    return z
 
 
 def activity_boost_fade(base_probability: float, threshold: float) -> float:

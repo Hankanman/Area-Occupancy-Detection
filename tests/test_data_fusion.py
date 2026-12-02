@@ -1,6 +1,7 @@
 """Tests for learned sensor fusion (#501)."""
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import PropertyMock, patch
 
 import pytest
 
@@ -12,7 +13,11 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity import entity_signature
-from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.data.entity_type import (
+    ENVIRONMENTAL_INPUT_TYPES,
+    PRESENCE_INPUT_TYPES,
+    InputType,
+)
 from custom_components.area_occupancy.data.fusion import (
     CalibrationTally,
     FusionLearner,
@@ -22,7 +27,14 @@ from custom_components.area_occupancy.data.fusion import (
 )
 from custom_components.area_occupancy.panel import area_detail
 from custom_components.area_occupancy.preview import PreviewEntity
-from custom_components.area_occupancy.utils import clamp_probability, logit
+from custom_components.area_occupancy.utils import (
+    clamp_probability,
+    evidence_logit,
+    fusion_logit,
+    logit,
+    sigmoid,
+    sigmoid_probability,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -277,53 +289,73 @@ class TestGateCalendar:
         assert learner.gate(T0 + timedelta(days=30))["open"] is False
 
 
-class TestSaturatedTicks:
-    """At a clamp the offset is unknown: no training, no score."""
+class TestUncappedLogit:
+    """The offset comes from the logit before any clamp (review of #751)."""
 
-    def test_saturated_ticks_are_not_trained_on(self) -> None:
-        learner = FusionLearner()
-        ticks = [
-            FusionTick(timestamp=T0, fixed_logit=None, features={"s.a": 1.9}),
-            _tick(10, {"s.a": 1.9}, logit(0.3)),
-        ]
-
-        assert learner.update(ticks, [], {"s.a": 0.5}) == 1
-        assert learner.state.samples == 1
-        assert learner.state.entity_samples == {"s.a": 1}
-        assert learner.state.trained_through == T0 + timedelta(seconds=10)
-
-    def test_saturated_ticks_are_not_scored(self) -> None:
-        """Three ticks 10 s apart, the middle one saturated: 20 s scored."""
-        learner = _past_min()
-        ticks = [
-            _scored_tick(0),
-            FusionTick(
-                timestamp=T0 + timedelta(seconds=10),
-                fixed_logit=None,
-                features={"binary_sensor.door": 1.0},
-                truth=True,
-            ),
-            _scored_tick(20),
-        ]
-        assert learner.score(ticks, [], {"binary_sensor.door": 1.0}, 0.6) == 2
-        assert learner.calibration()["configured"]["seconds"] == 20.0
-
-    async def test_a_clamped_tick_records_no_offset(
+    async def test_evidence_logit_is_the_probability_before_the_clamp(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
+        area = coordinator.get_area(coordinator.get_area_names()[0])
+        entities = area.entities.entities
+        z = evidence_logit(entities, 0.3, {}, area.config.threshold)
+        assert sigmoid_probability(
+            entities, 0.3, {}, area.config.threshold
+        ) == clamp_probability(sigmoid(z))
+        assert evidence_logit({}, 0.3) == pytest.approx(logit(0.3))
+
+    async def test_fusion_logit_adds_damped_environmental_evidence(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Presence logit + 0.2 x environmental logit, nothing clamped."""
+        area = coordinator.get_area(coordinator.get_area_names()[0])
+        entities = area.entities.entities
+        presence = {
+            k: e
+            for k, e in entities.items()
+            if e.type.input_type in PRESENCE_INPUT_TYPES
+        }
+        environmental = {
+            k: e
+            for k, e in entities.items()
+            if e.type.input_type in ENVIRONMENTAL_INPUT_TYPES
+        }
+        expected = (
+            evidence_logit(presence, 0.3, {}, 0.5) if presence else logit(0.15)
+        ) + (0.2 * evidence_logit(environmental, 0.5, {}) if environmental else 0.0)
+        assert fusion_logit(entities, 0.3, {}, 0.5) == pytest.approx(expected)
+
+    async def test_a_saturated_tick_keeps_its_true_offset(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Every sensor active on a high prior pins the probability at 0.99.
+
+        The logit that put it there is far past logit(0.99) = 4.595, and the
+        offset plus the learnable terms still sums to it.
+        """
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
-        motion = [
-            e
-            for e in area.entities.entities.values()
-            if e.type.input_type == InputType.MOTION
-        ]
-        if not motion:
-            pytest.skip("the fixture area has no motion sensor")
-        await coordinator.async_refresh()
-        for tick in coordinator.fusion_ticks_for(area_name):
-            if tick.probability is not None and not 0.01 < tick.probability < 0.99:
-                assert tick.fixed_logit is None
+        entity_class = type(next(iter(area.entities.entities.values())))
+        with (
+            patch.object(type(area), "area_prior", return_value=0.9),
+            patch.object(
+                entity_class, "evidence", new_callable=PropertyMock, return_value=True
+            ),
+        ):
+            await coordinator.async_refresh()
+            tick = coordinator.fusion_ticks_for(area_name)[-1]
+            learnable = sum(
+                area.entities.entities[e].effective_weight * x
+                for e, x in tick.features.items()
+            )
+            live = fusion_logit(
+                area.entities.entities,
+                0.9,
+                coordinator.get_cached_correlations(area_name),
+                area.config.threshold,
+            )
+        assert tick.probability == pytest.approx(0.99)
+        assert live > logit(0.99)
+        assert tick.fixed_logit + learnable == pytest.approx(live)
 
 
 class TestSnapshot:
@@ -592,9 +624,13 @@ class TestCoordinatorWiring:
             area.entities.entities[e].effective_weight * x
             for e, x in tick.features.items()
         )
-        assert tick.probability is not None
         assert tick.fixed_logit + learnable == pytest.approx(
-            logit(clamp_probability(tick.probability))
+            fusion_logit(
+                area.entities.entities,
+                area.area_prior(),
+                coordinator.get_cached_correlations(area_name),
+                area.config.threshold,
+            )
         )
 
     async def test_closed_gate_leaves_the_configured_weights(

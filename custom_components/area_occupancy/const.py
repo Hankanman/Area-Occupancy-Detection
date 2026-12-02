@@ -260,6 +260,9 @@ ACTIVITY_BOOST_FADE_LOGIT: Final[float] = 1.0
 # Safety bounds
 MIN_PROBABILITY: Final = 0.01
 MAX_PROBABILITY: Final = 0.99
+# How much of the environmental channel's logit is added to presence's
+# (utils.combined_probability): environmental readings support, never drive.
+ENVIRONMENTAL_DAMPING: Final = 0.2
 
 # Lowest probability a single fully active ground-truth sensor (motion, sleep)
 # at full weight implies, whatever the area's prior. The fixed logit
