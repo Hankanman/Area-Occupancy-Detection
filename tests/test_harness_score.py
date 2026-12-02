@@ -204,12 +204,12 @@ class TestInstance:
 
 
 class TestSojournAudit:
-    def test_labels_are_checked_against_the_truth(self, tmp_path) -> None:
+    def test_the_model_is_graded_against_the_truth(self, tmp_path) -> None:
         """Kitchen occupied 0-10 and 40-50 min.
 
-        Three episodes: an exit at 10 min (right), an exit at 45 min (wrong:
-        someone was in), and a resume from 10 to 40 min (the room emptied
-        in between: a missed exit). Precision 1/2, recall 1/(1 + 1).
+        Two silences: 10 to 40 min (the room was empty: a departure) and
+        45 to 46 min (someone was in throughout). The first is graded at
+        the checkpoints 30 s .. 15 min (six), the second at 30 s (one).
         """
         log = score.TruthLog(tmp_path / score.TRUTH_FILE, reset=True)
         log.window(_at(0), _at(60))
@@ -218,35 +218,42 @@ class TestSojournAudit:
         storage = tmp_path / ".storage"
         storage.mkdir(exist_ok=True)
 
-        def episode(start: float, silence: float, outcome: str) -> dict:
+        def episode(start: float, silence: float, signal: bool) -> dict:
             return {
                 "start": _at(start).isoformat(),
-                "end": _at(start + silence / 60).isoformat(),
                 "silence_seconds": silence,
-                "outcome": outcome,
-                "exit_weight": 1.0 if outcome == "exits" else 0.0,
+                "outcome": "resumed",
+                "signal": signal,
                 "context": "",
                 "half_life_seconds": 300.0,
             }
 
-        (storage / "area_occupancy.sojourn.entry").write_text(
+        (storage / "area_occupancy.sojourn_learner.entry").write_text(
             json.dumps(
                 {
                     "data": {
                         "Kitchen": {
+                            "eligible": True,
                             "episodes": [
-                                episode(9, 60, "exits"),
-                                episode(44, 60, "exits"),
-                                episode(10, 1800, "resumed"),
-                            ]
+                                episode(10, 1800, True),
+                                episode(45, 60, False),
+                            ],
                         }
                     }
                 }
             )
         )
         (audit,) = score.audit_sojourn(tmp_path, [("kitchen", "Kitchen")])
-        assert (audit.exits, audit.exits_right) == (2, 1)
-        assert (audit.resumed, audit.resumed_emptied) == (1, 1)
-        assert audit.exit_precision == 0.5
-        assert audit.exit_recall == 0.5
+        assert audit.eligible
+        assert (audit.episodes, audit.departures) == (2, 1)
+        assert audit.checks == 7
+        assert audit.departure_chance is not None
+        assert audit.learned_score is not None
+        assert audit.baseline_score is not None
         assert "Kitchen" in score.format_audit([audit])
+
+    def test_no_store_is_an_error(self, tmp_path) -> None:
+        log = score.TruthLog(tmp_path / score.TRUTH_FILE, reset=True)
+        log.window(_at(0), _at(60))
+        with pytest.raises(FileNotFoundError):
+            score.audit_sojourn(tmp_path, [("kitchen", "Kitchen")])

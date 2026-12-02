@@ -113,6 +113,7 @@ from .data.prior_statistics import (
     PriorStatistics,
     zone_statistics_key,
 )
+from .data.purpose import AreaPurpose
 from .data.sensor_statistics import (
     LearnableSensors,
     SensorStatistics,
@@ -121,7 +122,7 @@ from .data.sensor_statistics import (
 from .data.shower_shadow import ShowerShadow, ShowerState
 from .data.sojourn import (
     SOJOURN_START_MIN_THRESHOLD_FRAC,
-    SojournShadow,
+    SojournLearner,
     SojournState,
     sojourn_context,
 )
@@ -401,11 +402,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             CONTINUITY_STORE_VERSION,
             f"{CONTINUITY_STORE_KEY_PREFIX}.{self.entry_id}",
         )
-        # Sojourn-time survival shadow: learns P(still occupied | silent
-        # for s) per area from episode outcomes — the empirical decay
-        # curve the fixed exponential only approximates. Never read by
-        # the probability path.
-        self._sojourn: dict[str, SojournShadow] = {}
+        # Sojourn (#743): learns P(still occupied | silent for s) per area
+        # from its silences, as "everyone left" vs "someone is still". Not
+        # read by the probability path until #745 step 5.
+        self._sojourn: dict[str, SojournLearner] = {}
         self._sojourn_store: Store[dict[str, dict[str, Any]]] = Store(
             hass,
             SOJOURN_STORE_VERSION,
@@ -1458,7 +1458,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     ContinuityState.from_dict(stored_continuity[area_name])
                 )
             if area_name in stored_sojourn:
-                self._sojourn[area_name] = SojournShadow(
+                self._sojourn[area_name] = SojournLearner(
                     SojournState.from_dict(stored_sojourn[area_name])
                 )
             if area_name in stored_showers:
@@ -1523,17 +1523,24 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         probability: float,
         is_occupied: bool,
     ) -> None:
-        """Record one tick of the sojourn-time survival shadow.
+        """Record one tick of the sojourn learner (#743).
 
-        Same episode gating as continuity: open-plan rooms only — a room
-        with the closed-door hold already holds, and one without decay
-        never clears, so neither produces informative silence episodes.
+        Open-plan rooms only: a room with the closed-door hold already
+        holds, and one without decay never clears, so neither produces
+        informative silences. Neighbours are read raw (their own sensors,
+        no motion timeout), so a busy neighbour's re-triggers still count
+        as someone arriving there.
         """
         if area.config.closed_door_hold or not area.config.decay.enabled:
             _ = self._sojourn.pop(area_name, None)
             return
         neighbours = self._adjacency_snapshot.adjacency_index.get(area_name, set())
-        present, doors_open, neighbour_labels = self._episode_inputs(area, neighbours)
+        present, doors_open, _ = self._episode_inputs(area, neighbours)
+        neighbour_present = {
+            name: _ground_truth_present(self.areas[name])
+            for name in neighbours
+            if name in self.areas
+        }
         # The baseline the learned curve is scored against: the slowest
         # effective entity half-life — the fade that actually governs how
         # long the room stays on once evidence stops (max, since the room
@@ -1554,21 +1561,43 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         room_held = is_occupied or probability >= (
             area.threshold() * SOJOURN_START_MIN_THRESHOLD_FRAC
         )
-        self._sojourn.setdefault(area_name, SojournShadow()).observe(
+        self._sojourn.setdefault(area_name, SojournLearner()).observe(
             now,
             room_held=room_held,
             present=present,
             doors_open=doors_open,
-            neighbours=neighbour_labels,
+            neighbours=neighbour_present,
             half_life_seconds=half_life,
             context=sojourn_context(
                 now,
                 self.integration_config.sleep_start,
                 self.integration_config.sleep_end,
             ),
+            eligible=self.sojourn_eligible(area_name, area),
         )
 
-    def sojourn_for(self, area_name: str) -> SojournShadow | None:
+    def sojourn_eligible(self, area_name: str, area: Area) -> bool:
+        """Whether an area's silences say enough for the learned curve (#743).
+
+        A passageway is passed through, and a room with a presence-style
+        motion sensor (one that holds "on" while someone is there, by the
+        ground-truth labeller's PIR-or-presence call) goes quiet only when
+        it empties. In a PIR-only room, one person leaving while another
+        sits still looks the same as the room emptying, so it keeps the
+        exponential.
+        """
+        if area.purpose.purpose == AreaPurpose.PASSAGEWAY:
+            return True
+        labeler = self._labelers.get(area_name)
+        if labeler is None:
+            return False
+        return any(
+            entity.type.input_type == InputType.MOTION
+            and labeler.state.pulse.get(entity_id) is False
+            for entity_id, entity in area.entities.entities.items()
+        )
+
+    def sojourn_for(self, area_name: str) -> SojournLearner | None:
         """The area's sojourn-time survival shadow, if it has one."""
         return self._sojourn.get(area_name)
 

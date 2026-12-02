@@ -1,431 +1,341 @@
-"""Tests for the sojourn-time survival shadow (learned decay curve)."""
+"""Tests for the sojourn learner: silences as "everyone left" vs "someone is still"."""
 
 from datetime import UTC, datetime, timedelta
-from itertools import pairwise
 
 import pytest
 
 from custom_components.area_occupancy.const import MAX_TICK_GAP_SECONDS
 from custom_components.area_occupancy.data.sojourn import (
+    SOJOURN_BIN_EDGES,
+    SOJOURN_BLEND_PRIOR,
     SOJOURN_EPISODE_MAX_SECONDS,
     SOJOURN_EPISODES_KEPT,
-    SOJOURN_EXIT_GRACE_SECONDS,
-    SOJOURN_NEIGHBOR_EXIT_WINDOW_S,
+    SOJOURN_INITIAL_DEPARTURE,
+    SOJOURN_LOOKBACK_SECONDS,
+    SOJOURN_MIN_CONTEXT_WEIGHT,
+    SOJOURN_SIGNAL_AFTER_SECONDS,
     SojournEpisode,
-    SojournShadow,
+    SojournLearner,
     SojournState,
+    fit_two_cause,
     sojourn_context,
 )
 from homeassistant.util import dt as dt_util
 
 T0 = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
 HALF_LIFE = 600.0
-# Ticks must stay under MAX_TICK_GAP_SECONDS apart or the shadow treats the
-# span as downtime; 30 s matches the real ~10 s cadence closely enough.
-TICK_STEP = 30.0
+# Under MAX_TICK_GAP_SECONDS, or the learner treats the span as downtime.
+TICK = 10.0
 
 
-def _run(
-    shadow: SojournShadow,
-    events: list[tuple[float, dict]],
-    tail: float = 0.0,
-) -> None:
-    """Feed ticks every TICK_STEP seconds; events override the kwargs.
-
-    Each event is ``(seconds, observe-kwargs)``. All times are seconds
-    relative to T0; the run starts 30 s before the first event so a
-    ``present=True`` edge is always observed before silence begins.
-    ``tail`` extends the run past the last event with that event's
-    kwargs — needed so an exit candidate can sit out its grace period.
-    """
-    overrides = dict(events)
-    first = min(overrides) - TICK_STEP
-    last = max(overrides)
-    # Grid ticks plus every event time, so off-grid events still fire.
-    times = set(overrides)
-    t = first
-    while t <= last + 1e-9:
-        times.add(round(t, 6))
-        t += TICK_STEP
-    tail_times: list[float] = []
-    if tail > 0:
-        t = last + TICK_STEP
-        while t <= last + tail + 1e-9:
-            tail_times.append(round(t, 6))
-            t += TICK_STEP
-    tail_kwargs = overrides[last]
-    for seconds in sorted(times):
-        kwargs = overrides.get(seconds, {})
-        shadow.observe(
-            T0 + timedelta(seconds=seconds),
-            room_held=kwargs.get("room_held", True),
-            present=kwargs.get("present", False),
-            doors_open=kwargs.get("doors_open", False),
-            neighbours=kwargs.get("neighbours", {"Hall": False}),
-            half_life_seconds=HALF_LIFE,
-            context=kwargs.get("context", ""),
-        )
-    for seconds in tail_times:
-        shadow.observe(
-            T0 + timedelta(seconds=seconds),
-            room_held=tail_kwargs.get("room_held", True),
-            present=tail_kwargs.get("present", False),
-            doors_open=tail_kwargs.get("doors_open", False),
-            neighbours=tail_kwargs.get("neighbours", {"Hall": False}),
-            half_life_seconds=HALF_LIFE,
-            context=tail_kwargs.get("context", ""),
-        )
-
-
-def _episode(
-    shadow: SojournShadow,
-    silence: float,
-    tail: float | None = None,
-    context: str = "",
-    **close: object,
-) -> None:
-    """Sensors on, quiet at T0, then ``close`` kwargs at ``silence``.
-
-    Defaults to a tail long enough for an exit candidate's grace period;
-    pass ``tail=0`` for outcomes that close immediately (resumed).
-    ``context`` is stamped on every tick — the episode captures it at
-    its start, not at close.
-    """
-    _run(
-        shadow,
-        [
-            (-TICK_STEP, {"present": True, "context": context}),
-            (0.0, {"context": context}),
-            (silence, {**close, "context": context}),
-        ],
-        tail=SOJOURN_EXIT_GRACE_SECONDS + 2 * TICK_STEP if tail is None else tail,
+def _tick(learner: SojournLearner, seconds: float, **kwargs: object) -> None:
+    """One observe call at T0 + ``seconds``; kwargs override the quiet defaults."""
+    learner.observe(
+        T0 + timedelta(seconds=seconds),
+        room_held=bool(kwargs.get("room_held", True)),
+        present=bool(kwargs.get("present", False)),
+        doors_open=bool(kwargs.get("doors_open", False)),
+        neighbours=dict(kwargs.get("neighbours", {"Hall": False})),  # type: ignore[call-overload]
+        half_life_seconds=HALF_LIFE,
+        context=str(kwargs.get("context", "")),
+        eligible=bool(kwargs.get("eligible", False)),
     )
 
 
+def _run(
+    learner: SojournLearner,
+    start: float,
+    end: float,
+    at: dict[float, dict[str, object]] | None = None,
+    **base: object,
+) -> None:
+    """Tick every TICK seconds from ``start`` to ``end``.
+
+    ``at`` overrides the kwargs from that second onwards (each entry until
+    the next), so ``{0: {"present": True}, 30: {}}`` is "present until 30".
+    """
+    changes = sorted((at or {}).items())
+    current = dict(base)
+    t = start
+    while t <= end + 1e-9:
+        for when, kwargs in changes:
+            if when <= t:
+                current = {**base, **kwargs}
+        _tick(learner, t, **current)
+        t += TICK
+
+
+def _silence(
+    learner: SojournLearner,
+    *,
+    silence: float,
+    resume: bool = True,
+    before: dict[float, dict[str, object]] | None = None,
+) -> None:
+    """Someone present for a minute, then ``silence`` seconds of quiet.
+
+    ``before`` adds overrides at times relative to the silence's start
+    (negative = before it). Ends with the room resuming unless ``resume``
+    is False.
+    """
+    at: dict[float, dict[str, object]] = {-60.0: {"present": True}, 0.0: {}}
+    for when, kwargs in (before or {}).items():
+        at[when] = {"present": when < 0, **kwargs}
+    _run(learner, -60.0, silence - TICK, at=at)
+    if resume:
+        _tick(learner, silence, present=True)
+
+
+def _episode(
+    silence: float,
+    *,
+    signal: bool = False,
+    outcome: str = "resumed",
+    context: str = "",
+    start: datetime = T0,
+) -> SojournEpisode:
+    return SojournEpisode(
+        start=start,
+        silence_seconds=silence,
+        outcome=outcome,
+        signal=signal,
+        context=context,
+        half_life_seconds=HALF_LIFE,
+    )
+
+
+def _bin_of(seconds: float) -> int:
+    return next(i for i, e in enumerate(SOJOURN_BIN_EDGES) if seconds <= e)
+
+
 class TestEpisodes:
-    def test_resumed_closes_episode(self) -> None:
-        shadow = SojournShadow()
+    def test_a_silence_that_resumes_is_recorded(self) -> None:
+        learner = SojournLearner()
+        _silence(learner, silence=120.0)
+        (episode,) = learner.state.episodes
+        assert episode.outcome == "resumed"
+        assert episode.silence_seconds == pytest.approx(120.0)
+        assert not episode.signal
+        assert learner.state.episode_start is None
+
+    def test_no_episode_while_the_room_is_not_held(self) -> None:
+        learner = SojournLearner()
         _run(
-            shadow,
-            [
-                (-TICK_STEP, {"present": True}),
-                (0.0, {}),
-                (90.0, {"present": True}),
-            ],
-            tail=TICK_STEP,
+            learner,
+            -60.0,
+            120.0,
+            at={-60.0: {"present": True}, 0.0: {"room_held": False}},
         )
-        assert shadow.state.episode_start is None
-        assert shadow.state.episodes[-1].outcome == "resumed"
-        assert shadow.state.episodes[-1].silence_seconds == pytest.approx(90)
+        assert learner.state.episode_start is None
+        assert learner.state.episodes == []
 
-    def test_door_open_confirms_as_exit_after_grace(self) -> None:
-        shadow = SojournShadow()
-        _episode(shadow, 120, doors_open=True)
-        episode = shadow.state.episodes[-1]
-        assert episode.outcome == "exits"
-        # The room emptied at the signal, not at grace expiry.
-        assert episode.silence_seconds == pytest.approx(120)
-        assert episode.exit_weight == pytest.approx(1.0)
+    def test_a_neighbour_coming_on_just_before_the_silence_is_its_signal(
+        self,
+    ) -> None:
+        """The PIR holds on after the person leaves: they're already next door."""
+        learner = SojournLearner()
+        _silence(
+            learner,
+            silence=120.0,
+            before={-40.0: {"neighbours": {"Hall": True}}},
+        )
+        assert learner.state.episodes[0].signal
 
-    def test_door_open_then_return_is_resumed(self) -> None:
-        """Evidence back inside the grace period: the room never emptied."""
-        shadow = SojournShadow()
+    def test_a_neighbour_long_before_the_silence_is_not(self) -> None:
+        learner = SojournLearner()
+        early = -(SOJOURN_LOOKBACK_SECONDS + 30.0)
         _run(
-            shadow,
-            [
-                (-TICK_STEP, {"present": True}),
-                (0.0, {}),
-                (120.0, {"doors_open": True}),
-                (150.0, {"present": True, "doors_open": False}),
-            ],
-            tail=TICK_STEP,
+            learner,
+            early - 20.0,
+            100.0,
+            at={
+                early - 20.0: {"present": True},
+                early: {"present": True, "neighbours": {"Hall": True}},
+                0.0: {"neighbours": {"Hall": True}},
+            },
         )
-        assert shadow.state.episodes[-1].outcome == "resumed"
-        assert shadow.state.episodes[-1].silence_seconds == pytest.approx(150)
+        _tick(learner, 110.0, present=True)
+        assert not learner.state.episodes[0].signal
 
-    def test_grace_expiry_confirms_exit(self) -> None:
-        """No evidence back within the grace period: the exit stands."""
-        shadow = SojournShadow()
+    def test_a_neighbour_already_on_is_not_a_signal(self) -> None:
+        """Only rising edges count: a neighbour on all along says nothing."""
+        learner = SojournLearner()
         _run(
-            shadow,
-            [
-                (-TICK_STEP, {"present": True}),
-                (0.0, {}),
-                (120.0, {"doors_open": True}),
-                (120.0 + SOJOURN_EXIT_GRACE_SECONDS + TICK_STEP, {}),
-            ],
-            tail=TICK_STEP,
-        )
-        assert shadow.state.episodes[-1].outcome == "exits"
-
-    def test_neighbour_lights_up_within_window(self) -> None:
-        shadow = SojournShadow()
-        _episode(
-            shadow,
-            30,
+            learner,
+            -60.0,
+            100.0,
+            at={-60.0: {"present": True}, 0.0: {}},
             neighbours={"Hall": True},
         )
-        # silence=30 is inside ADJACENCY_TRANSITION_WINDOW_S -> strong exit.
-        episode = shadow.state.episodes[-1]
-        assert episode.outcome == "exits"
-        assert episode.exit_weight == pytest.approx(1.0)
+        _tick(learner, 110.0, present=True, neighbours={"Hall": True})
+        assert not learner.state.episodes[0].signal
 
-    def test_delayed_neighbour_is_weak_exit(self) -> None:
-        """Beyond the transition window but inside the exit window: weak."""
-        shadow = SojournShadow()
-        silence = SOJOURN_NEIGHBOR_EXIT_WINDOW_S - 30.0
-        assert silence > 60.0  # outside the strong window
-        _episode(shadow, silence, neighbours={"Hall": True})
-        episode = shadow.state.episodes[-1]
-        assert episode.outcome == "exits"
-        assert episode.exit_weight == pytest.approx(0.5)
+    def test_a_door_soon_after_the_silence_starts_is_its_signal(self) -> None:
+        learner = SojournLearner()
+        _silence(learner, silence=300.0, before={60.0: {"doors_open": True}})
+        assert learner.state.episodes[0].signal
 
-    def test_very_late_neighbour_is_not_an_exit(self) -> None:
-        """Past SOJOURN_NEIGHBOR_EXIT_WINDOW_S a lit neighbour means nothing."""
-        shadow = SojournShadow()
+    def test_a_door_long_after_the_silence_starts_is_not(self) -> None:
+        learner = SojournLearner()
+        late = SOJOURN_SIGNAL_AFTER_SECONDS + 60.0
+        _silence(learner, silence=late + 120.0, before={late: {"doors_open": True}})
+        assert not learner.state.episodes[0].signal
+
+    def test_a_long_silence_is_censored_at_the_cap(self) -> None:
+        learner = SojournLearner()
         _run(
-            shadow,
-            [
-                (-TICK_STEP, {"present": True}),
-                (0.0, {}),
-                (
-                    SOJOURN_NEIGHBOR_EXIT_WINDOW_S + TICK_STEP,
-                    {"neighbours": {"Hall": True}},
-                ),
-                (SOJOURN_NEIGHBOR_EXIT_WINDOW_S + 3 * TICK_STEP, {"doors_open": True}),
-            ],
-            tail=SOJOURN_EXIT_GRACE_SECONDS + TICK_STEP,
+            learner,
+            -60.0,
+            SOJOURN_EPISODE_MAX_SECONDS + TICK,
+            at={-60.0: {"present": True}, 0.0: {}},
         )
-        episode = shadow.state.episodes[-1]
-        assert episode.outcome == "exits"
-        # The exit is the door, not the stale neighbour signal.
-        assert episode.silence_seconds == pytest.approx(
-            SOJOURN_NEIGHBOR_EXIT_WINDOW_S + 3 * TICK_STEP
-        )
+        (episode,) = learner.state.episodes
+        assert episode.outcome == "censored"
+        assert episode.silence_seconds >= SOJOURN_EPISODE_MAX_SECONDS
 
-    def test_unexplained_at_cap(self) -> None:
-        shadow = SojournShadow()
-        _episode(shadow, SOJOURN_EPISODE_MAX_SECONDS, tail=TICK_STEP)
-        assert shadow.state.episodes[-1].outcome == "unexplained"
+    def test_a_tick_gap_censors_the_open_silence(self) -> None:
+        learner = SojournLearner()
+        _run(learner, -60.0, 120.0, at={-60.0: {"present": True}, 0.0: {}})
+        _tick(learner, 120.0 + MAX_TICK_GAP_SECONDS + 60.0)
+        (episode,) = learner.state.episodes
+        assert episode.outcome == "censored"
+        assert episode.silence_seconds == pytest.approx(120.0)
+        assert learner.state.signals == []
 
-    def test_cap_with_pending_candidate_is_exit(self) -> None:
-        """A departure signal seen before the cap still counts as an exit."""
-        shadow = SojournShadow()
-        door_at = SOJOURN_EPISODE_MAX_SECONDS - 2 * TICK_STEP
-        _run(
-            shadow,
-            [
-                (-TICK_STEP, {"present": True}),
-                (0.0, {}),
-                (door_at, {"doors_open": True}),
-            ],
-            tail=SOJOURN_EXIT_GRACE_SECONDS + 2 * TICK_STEP,
-        )
-        assert shadow.state.episodes[-1].outcome == "exits"
-        assert shadow.state.episodes[-1].silence_seconds == pytest.approx(door_at)
+    def test_old_episodes_are_dropped(self) -> None:
+        state = SojournState(episodes=[_episode(60.0)] * (SOJOURN_EPISODES_KEPT + 5))
+        learner = SojournLearner(state)
+        learner.state.episode_start = T0
+        learner.state.last_tick = T0
+        _tick(learner, 30.0, present=True)
+        assert len(learner.state.episodes) == SOJOURN_EPISODES_KEPT
 
-    def test_no_episode_when_not_held(self) -> None:
-        """A room already decided empty produces no silence episode."""
-        shadow = SojournShadow()
-        _run(
-            shadow,
-            [
-                (-TICK_STEP, {"present": True, "room_held": False}),
-                (0.0, {"room_held": False}),
-                (90.0, {}),
-            ],
-            tail=TICK_STEP,
-        )
-        assert shadow.state.episode_start is None
-        assert not shadow.state.episodes
+    def test_eligibility_is_recorded(self) -> None:
+        learner = SojournLearner()
+        _tick(learner, 0.0, eligible=True)
+        assert learner.state.eligible
 
-    def test_no_episode_without_present_transition(self) -> None:
-        """Sensors already quiet: no present edge, no episode."""
-        shadow = SojournShadow()
-        _run(shadow, [(0.0, {}), (90.0, {})])
-        assert shadow.state.episode_start is None
 
-    def test_tick_gap_censors_episode(self) -> None:
-        shadow = SojournShadow()
-        _run(
-            shadow,
-            [
-                (-TICK_STEP, {"present": True}),
-                (0.0, {}),
-                (90.0, {}),
-            ],
-        )
-        # Silence is unknown across the gap: the episode is censored at
-        # the last observed tick (90 s of measured silence).
-        shadow.observe(
-            T0 + timedelta(seconds=90 + MAX_TICK_GAP_SECONDS + 1),
-            room_held=True,
-            present=False,
-            doors_open=False,
-            neighbours={},
-            half_life_seconds=HALF_LIFE,
-        )
-        assert shadow.state.episodes[-1].outcome == "censored"
-        assert shadow.state.episodes[-1].silence_seconds == pytest.approx(90)
+def _cells(
+    stays: int, departures: int, signal_share: tuple[float, float]
+) -> dict[tuple[int, bool, bool], float]:
+    """A room whose stays resume within a minute and departures after an hour.
+
+    ``signal_share`` is the share of (stays, departures) with an onset signal.
+    """
+    stay_bin, return_bin = _bin_of(45.0), _bin_of(3600.0)
+    cells: dict[tuple[int, bool, bool], float] = {}
+    for count, j, share in (
+        (stays, stay_bin, signal_share[0]),
+        (departures, return_bin, signal_share[1]),
+    ):
+        with_signal = round(count * share)
+        cells[j, False, True] = cells.get((j, False, True), 0.0) + with_signal
+        cells[j, False, False] = cells.get((j, False, False), 0.0) + count - with_signal
+    return cells
+
+
+class TestFit:
+    def test_it_recovers_the_departure_chances(self) -> None:
+        """300 stays (10% with a signal) and 100 departures (80% with one).
+
+        True departure chances: 20/290 = 0.07 without a signal, 80/110 =
+        0.73 with one. The return curve is free to include quick returns,
+        so it claims a few of the quick stays and the fit lands a little
+        high (0.76).
+        """
+        fit = fit_two_cause(_cells(300, 100, (0.1, 0.8)))
+        assert fit.departure[0] == pytest.approx(20 / 290, abs=0.03)
+        assert fit.departure[1] == pytest.approx(80 / 110, abs=0.05)
+        assert fit.weight == pytest.approx(400.0)
+
+    def test_still_here_falls_once_the_stays_would_have_ended(self) -> None:
+        fit = fit_two_cause(_cells(300, 100, (0.1, 0.8)))
+        assert fit.p_still(20.0, signal=False) > 0.85
+        assert fit.p_still(600.0, signal=False) < 0.1
+        assert fit.p_still(20.0, signal=True) < fit.p_still(20.0, signal=False)
+
+    def test_a_room_that_only_empties_learns_silence_means_empty(self) -> None:
+        """A presence-sensor room: it goes quiet only when everyone has gone."""
+        fit = fit_two_cause(_cells(0, 200, (0.0, 0.5)))
+        assert fit.departure[0] > 0.9
+        assert fit.departure[1] > 0.9
+        assert fit.p_still(120.0, signal=False) < 0.1
+
+    def test_a_signal_never_makes_a_departure_less_likely(self) -> None:
+        """Every silence a departure, the signalled ones followed by quick returns.
+
+        Unconstrained, the "stay" curve takes over the quick returns and the
+        signalled silences get labelled stays (the Living Room on the
+        harness: 0.92 without a signal, 0.05 with one).
+        """
+        quick, slow = _bin_of(60.0), _bin_of(3600.0)
+        fit = fit_two_cause({(quick, False, True): 150.0, (slow, False, False): 150.0})
+        assert fit.departure[1] >= fit.departure[0]
+
+    def test_censored_silences_are_still_silent_at_the_cap(self) -> None:
+        cap_bin = _bin_of(SOJOURN_EPISODE_MAX_SECONDS)
+        fit = fit_two_cause({(cap_bin, True, False): 50.0})
+        # Nothing ever ended: the curves can't have fallen to nothing.
+        assert fit.p_still(SOJOURN_EPISODE_MAX_SECONDS - 1, signal=False) > 0.0
+
+    def test_no_episodes_keeps_the_starting_point(self) -> None:
+        fit = fit_two_cause({})
+        assert fit.departure == SOJOURN_INITIAL_DEPARTURE
+        assert fit.weight == 0.0
+
+    def test_the_posterior_uses_how_the_silence_ended(self) -> None:
+        fit = fit_two_cause(_cells(300, 100, (0.1, 0.8)))
+        assert fit.p_departed(45.0, signal=True, censored=False) < 0.5
+        assert fit.p_departed(3600.0, signal=False, censored=False) > 0.5
 
 
 class TestSurvival:
-    def test_no_episodes_is_neutral(self) -> None:
-        assert SojournShadow().survival_at(60) == pytest.approx(0.5)
-
     def test_zero_silence_is_certain(self) -> None:
-        shadow = SojournShadow()
-        _episode(shadow, 60, doors_open=True)
-        assert shadow.survival_at(0) == 1.0
+        assert SojournLearner().survival_at(0.0) == 1.0
 
-    def test_early_exits_lower_survival(self) -> None:
-        """Many episodes ending in exits early push S down with silence."""
-        shadow = SojournShadow()
-        for i in range(20):
-            base = i * 600
-            _run(
-                shadow,
-                [
-                    (base - TICK_STEP, {"present": True}),
-                    (base, {}),
-                    (base + 110, {"doors_open": True}),
-                ],
-                tail=SOJOURN_EXIT_GRACE_SECONDS + 2 * TICK_STEP,
-            )
-        assert shadow.survival_at(30) > shadow.survival_at(300)
-        assert shadow.survival_at(300) < 1.0
-
-    def test_resumes_only_fall_back_to_baseline(self) -> None:
-        """No observed exits: the curve must not learn "people never leave"."""
-        shadow = SojournShadow()
-        for i in range(20):
-            base = i * 400
-            _run(
-                shadow,
-                [
-                    (base - TICK_STEP, {"present": True}),
-                    (base, {}),
-                    (base + 90, {"present": True}),
-                ],
-                tail=TICK_STEP,
-            )
-        # Exit-blind: survival_at returns the exponential baseline.
-        assert shadow.survival_at(500) == pytest.approx(0.5 ** (500 / HALF_LIFE))
-
-    def test_exit_blind_flag_in_summary(self) -> None:
-        shadow = SojournShadow()
-        for i in range(25):
-            base = i * 400
-            _run(
-                shadow,
-                [
-                    (base - TICK_STEP, {"present": True}),
-                    (base, {}),
-                    (base + 90, {"present": True}),
-                ],
-                tail=TICK_STEP,
-            )
-        summary = shadow.summary()
-        assert summary is not None
-        assert summary["exit_blind"] is True
-
-    def test_monotonic_non_increasing(self) -> None:
-        shadow = SojournShadow()
-        for i in range(10):
-            _episode(shadow, 50 + i * 30, doors_open=True)
-        s = [shadow.survival_at(x) for x in (10, 100, 500, 2000, 8000)]
-        assert all(a >= b for a, b in pairwise(s))
-
-    def test_never_freezes_at_zero(self) -> None:
-        """All-early-exits data still leaves positive survival in the tail."""
-        shadow = SojournShadow()
-        for i in range(30):
-            base = i * 300
-            _run(
-                shadow,
-                [
-                    (base - TICK_STEP, {"present": True}),
-                    (base, {}),
-                    (base + 20, {"doors_open": True}),
-                ],
-                tail=SOJOURN_EXIT_GRACE_SECONDS + 2 * TICK_STEP,
-            )
-        assert shadow.survival_at(300) > 0.0
-        assert shadow.survival_at(6000) > 0.0
-
-
-class TestScoring:
-    def test_resumed_scores_present_exits_scores_absent(self) -> None:
-        shadow = SojournShadow()
-        _run(
-            shadow,
-            [
-                (-TICK_STEP, {"present": True}),
-                (0.0, {}),
-                (90.0, {"present": True}),  # resumed -> y=1
-                (200.0, {}),
-                (300.0, {"doors_open": True}),  # exits -> y=0
-            ],
-            tail=SOJOURN_EXIT_GRACE_SECONDS + 2 * TICK_STEP,
+    def test_no_episodes_is_the_exponential(self) -> None:
+        learner = SojournLearner()
+        assert learner.survival_at(600.0, baseline_half_life=600.0) == pytest.approx(
+            0.5
         )
-        day = shadow.state.score_days["2026-11-20"]
-        assert day["scored"] == 2
-        assert day["scored_exits"] == 1
-        assert day["resumed"] == 1
-        assert day["exits"] == 1
-        assert day["brier_model"] >= 0
-        assert day["brier_baseline"] >= 0
 
-    def test_weak_exits_are_not_brier_scored(self) -> None:
-        """Uncertain labels feed the life table but not the score."""
-        shadow = SojournShadow()
-        _episode(shadow, SOJOURN_NEIGHBOR_EXIT_WINDOW_S - 30, neighbours={"Hall": True})
-        day = shadow.state.score_days["2026-11-20"]
-        assert day["exits"] == 1
-        assert day["scored"] == 0
-        assert day["scored_exits"] == 0
+    def test_no_episodes_and_no_baseline_is_neutral(self) -> None:
+        assert SojournLearner().survival_at(600.0) == 0.5
 
-    def test_unexplained_and_censored_are_not_scored(self) -> None:
-        shadow = SojournShadow()
-        _run(
-            shadow,
-            [
-                (-TICK_STEP, {"present": True}),
-                (0.0, {}),
-                (SOJOURN_EPISODE_MAX_SECONDS, {}),
-            ],
-            tail=TICK_STEP,
+    def test_the_learned_curve_is_blended_by_its_weight(self) -> None:
+        episodes = [_episode(3600.0, start=T0)] * 30
+        learner = SojournLearner(SojournState(episodes=episodes))
+        fit = learner.fit_for()
+        learned = fit.p_still(600.0, signal=False)
+        share = fit.weight / (fit.weight + SOJOURN_BLEND_PRIOR)
+        assert learner.survival_at(600.0, baseline_half_life=600.0) == pytest.approx(
+            share * learned + (1 - share) * 0.5
         )
-        day = shadow.state.score_days["2026-11-20"]
-        assert day["episodes"] == 1
-        assert day["scored"] == 0
 
-    def test_scores_are_prequential(self) -> None:
-        """An episode is scored against a curve that has not seen it."""
-        shadow = SojournShadow()
-        _episode(shadow, 100, doors_open=True)  # first exit, scored vs empty
-        _run(
-            shadow,
-            [
-                (500 - TICK_STEP, {"present": True}),
-                (500.0, {}),
-                (900.0, {"doors_open": True}),
-            ],
-            tail=SOJOURN_EXIT_GRACE_SECONDS + 2 * TICK_STEP,
-        )
-        eps = shadow.state.episodes
-        assert len(eps) == 2
-        solo = SojournShadow()
-        solo.state.episodes = [eps[0]]
-        # Align the recency reference so weights match the live shadow.
-        solo.state.last_tick = shadow.state.last_tick
-        solo.state.last_half_life = shadow.state.last_half_life
-        p = solo.survival_at(eps[1].silence_seconds)
-        day = shadow.state.score_days["2026-11-20"]
-        # Episode 1 scored against the empty table (neutral 0.5, y=0);
-        # episode 2 against the one-exit table (p, y=0). The recency
-        # reference tick differs by a few ticks, hence the loose bound.
-        assert day["brier_model"] == pytest.approx(0.5**2 + p**2, rel=1e-3)
+    def test_a_thin_context_uses_the_pooled_fit(self) -> None:
+        episodes = [_episode(45.0, context="day")] * 20 + [
+            _episode(3600.0, context="night")
+        ] * 5
+        learner = SojournLearner(SojournState(episodes=episodes))
+        assert "night" not in learner.fits()
+        assert learner.fit_for("night") is learner.fits()[""]
+
+    def test_a_context_with_enough_weight_gets_its_own_fit(self) -> None:
+        # One over: recency weights sit just under 1.0.
+        count = int(SOJOURN_MIN_CONTEXT_WEIGHT) + 1
+        episodes = [_episode(45.0, context="day")] * count + [
+            _episode(3600.0, context="night")
+        ] * count
+        learner = SojournLearner(SojournState(episodes=episodes))
+        assert {"", "day", "night"} <= set(learner.fits())
+        assert learner.fit_for("day") is not learner.fit_for("night")
+
+    def test_a_closed_episode_refits(self) -> None:
+        learner = SojournLearner()
+        before = learner.fit_for().weight
+        _silence(learner, silence=120.0)
+        assert learner.fit_for().weight > before
 
 
 class TestContext:
@@ -452,185 +362,70 @@ class TestContext:
         finally:
             dt_util.DEFAULT_TIME_ZONE = original
 
-    def test_context_split_thin_context_falls_back_to_pooled(self) -> None:
-        """A context with little data answers from the pooled curve."""
-        shadow = SojournShadow()
-        _episode(shadow, 100, doors_open=True, context="day")
-        night = shadow.survival_at(200, context="night")
-        pooled = shadow.survival_at(200)
-        assert night == pytest.approx(pooled)
-
-    def test_context_is_stored_on_episode(self) -> None:
-        shadow = SojournShadow()
-        _episode(shadow, 100, doors_open=True, context="night")
-        assert shadow.state.episodes[-1].context == "night"
+    def test_the_context_is_stored_on_the_episode(self) -> None:
+        learner = SojournLearner()
+        _run(
+            learner,
+            -60.0,
+            50.0,
+            at={-60.0: {"present": True}, 0.0: {}},
+            context="night",
+        )
+        _tick(learner, 60.0, present=True, context="night")
+        assert learner.state.episodes[0].context == "night"
 
 
 class TestSummary:
-    def test_empty_shadow_reports_nothing(self) -> None:
-        assert SojournShadow().summary() is None
+    def test_nothing_learned_reports_nothing(self) -> None:
+        assert SojournLearner().summary() is None
 
-    def test_summary_reports_curve_and_scores(self) -> None:
-        shadow = SojournShadow()
-        for i in range(10):
-            _episode(shadow, 60 + i * 30, doors_open=True)
-        _run(
-            shadow,
-            [
-                (1000 - TICK_STEP, {"present": True}),
-                (1000.0, {}),
-                (1100.0, {"present": True}),
-            ],
-            tail=TICK_STEP,
-        )
-        summary = shadow.summary()
+    def test_it_reports_the_fitted_model(self) -> None:
+        episodes = [_episode(45.0)] * 20 + [_episode(3600.0, signal=True)] * 10
+        learner = SojournLearner(SojournState(episodes=episodes, eligible=True))
+        summary = learner.summary()
         assert summary is not None
         assert summary["shadow_mode"] is True
         assert summary["engaged"] is False
-        assert summary["episodes"] == 11
-        assert summary["scored"] == 11
-        assert summary["outcomes"]["exits"] == 10
-        assert summary["outcomes"]["resumed"] == 1
-        assert summary["survival"]["60s"] <= 1.0
-        assert summary["open_episode"] is False
-        gate = summary["gate"]
-        assert gate["scored"] == 11
-        assert gate["scored_exits"] == 10
-        assert gate["ready"] is False
-        assert gate["min_scored"] > 0
-
-    def test_gate_ready_requires_counts_days_and_skill(self) -> None:
-        """Fabricated tallies: ready only when every threshold is met."""
-        shadow = SojournShadow()
-        shadow.state.episodes = [
-            SojournEpisode(
-                start=T0,
-                end=T0 + timedelta(seconds=60),
-                silence_seconds=60.0,
-                outcome="exits",
-                exit_weight=1.0,
-                context="",
-                half_life_seconds=HALF_LIFE,
-            )
-        ]
-        days = [
-            (datetime(2026, 11, 1) + timedelta(days=i)).date().isoformat()
-            for i in range(14)
-        ]
-        for day in days:
-            shadow.state.score_days[day] = {
-                "scored": 10.0,
-                "scored_exits": 3.0,
-                "brier_model": 0.1,
-                "brier_baseline": 0.2,
-            }
-        summary = shadow.summary()
-        assert summary is not None
-        assert summary["gate"]["ready"] is True
-        # One bad day drops the pooled skill below zero -> not ready.
-        shadow.state.score_days[days[0]]["brier_model"] = 5.0
-        summary = shadow.summary()
-        assert summary is not None
-        assert summary["gate"]["ready"] is False
+        assert summary["eligible"] is True
+        assert summary["episodes"] == 30
+        assert summary["with_signal"] == 10
+        assert summary["outcomes"] == {"resumed": 30, "censored": 0}
+        assert set(summary["departure_chance"]) == {"no_signal", "signal"}
+        assert set(summary["p_still"]["signal"]) == {"60s", "300s", "1800s"}
 
 
 class TestPersistence:
     def test_roundtrip(self) -> None:
-        shadow = SojournShadow()
-        _episode(shadow, 100, doors_open=True)
-        _run(
-            shadow,
-            [
-                (500 - TICK_STEP, {"present": True}),
-                (500.0, {}),
-            ],
-            tail=TICK_STEP,
-        )
-        state = SojournState.from_dict(shadow.state.to_dict())
-        assert len(state.episodes) == 1
-        assert state.episodes[0].outcome == "exits"
-        assert state.episode_start is not None
-        restored = SojournShadow(state)
-        assert restored.survival_at(200) == pytest.approx(shadow.survival_at(200))
-
-    def test_roundtrip_preserves_exit_candidate(self) -> None:
-        shadow = SojournShadow()
-        # Tail to 180 s: candidate pending, episode still open, ticks
-        # close enough together that no gap-censoring triggers.
-        _run(
-            shadow,
-            [
-                (-TICK_STEP, {"present": True}),
-                (0.0, {}),
-                (120.0, {"doors_open": True}),
-            ],
-            tail=SOJOURN_EXIT_GRACE_SECONDS - TICK_STEP,
-        )
-        state = SojournState.from_dict(shadow.state.to_dict())
-        restored = SojournShadow(state)
-        assert restored.state.exit_candidate is not None
-        # Grace expires at 210 s; 30 s after the last tick — no gap.
-        restored.observe(
-            T0 + timedelta(seconds=120 + SOJOURN_EXIT_GRACE_SECONDS),
-            room_held=True,
+        state = SojournState(
+            episode_start=T0,
+            episode_signal=True,
+            episode_half_life=HALF_LIFE,
+            episode_context="day",
             present=False,
             doors_open=True,
-            neighbours={},
-            half_life_seconds=HALF_LIFE,
+            neighbours={"Hall": True},
+            signals=[T0],
+            last_tick=T0,
+            last_half_life=HALF_LIFE,
+            eligible=True,
+            episodes=[_episode(120.0, signal=True), _episode(60.0, outcome="censored")],
         )
-        assert restored.state.episodes[-1].outcome == "exits"
+        assert SojournState.from_dict(state.to_dict()) == state
 
-    def test_malformed_payload_falls_back(self) -> None:
-        assert SojournState.from_dict({"episodes": "nope"}).episodes == []
-        assert SojournState.from_dict({}).episodes == []
+    def test_a_malformed_payload_starts_empty(self) -> None:
+        assert SojournState.from_dict({"episodes": 5}) == SojournState()
 
     def test_malformed_episodes_are_skipped(self) -> None:
-        """Bad episodes don't poison the load — they're dropped."""
-        good = SojournEpisode(
-            start=T0,
-            end=T0 + timedelta(seconds=60),
-            silence_seconds=60.0,
-            outcome="exits",
-            exit_weight=1.0,
-            context="",
-            half_life_seconds=HALF_LIFE,
-        ).to_dict()
-        bad_nan = dict(good, silence_seconds=float("nan"))
-        bad_outcome = dict(good, outcome="vanished")
-        bad_negative = dict(good, silence_seconds=-5.0)
-        state = SojournState.from_dict(
-            {"episodes": [bad_nan, bad_outcome, bad_negative, good]}
+        good = _episode(120.0).to_dict()
+        restored = SojournState.from_dict(
+            {
+                "episodes": [
+                    good,
+                    {**good, "silence_seconds": -1},
+                    {**good, "outcome": "exits"},
+                    {"start": "junk"},
+                    "junk",
+                ]
+            }
         )
-        assert len(state.episodes) == 1
-        assert state.episodes[0].outcome == "exits"
-
-    def test_episode_cap(self) -> None:
-        """Closing an episode trims the retained list to the cap."""
-        shadow = SojournShadow()
-        shadow.state.episodes = [
-            SojournEpisode(
-                start=T0 + timedelta(seconds=i),
-                end=T0 + timedelta(seconds=i + 10),
-                silence_seconds=10.0,
-                outcome="exits",
-                exit_weight=1.0,
-                context="",
-                half_life_seconds=HALF_LIFE,
-            )
-            for i in range(SOJOURN_EPISODES_KEPT)
-        ]
-        # An open episode, closed via the public observe path.
-        shadow.state.episode_start = T0
-        shadow.state.episode_half_life = HALF_LIFE
-        shadow.state.last_tick = T0
-        shadow.observe(
-            T0 + timedelta(seconds=10),
-            room_held=True,
-            present=True,
-            doors_open=False,
-            neighbours={},
-            half_life_seconds=HALF_LIFE,
-        )
-        assert len(shadow.state.episodes) == SOJOURN_EPISODES_KEPT
-        # The oldest episode was dropped; the new one is last.
-        assert shadow.state.episodes[-1].outcome == "resumed"
+        assert restored.episodes == [_episode(120.0)]

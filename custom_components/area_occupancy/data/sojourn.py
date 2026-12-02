@@ -1,91 +1,61 @@
-"""Shadow-mode sojourn-time survival model — a learned decay curve.
+"""Sojourn: how long a silent room stays occupied, learned as two causes (#743).
 
-Today's decay is a fixed exponential: after the last evidence, the
-decaying entities fade on ``half_life`` seconds regardless of how long
-people actually stay in the room. ``data/forecast.py`` already names the
-principled successor — learning the persistence from the room's own
-occupied-run history — and this module is that successor, estimated
-online from live ticks instead of replayed intervals.
+Today's decay is a fixed exponential: after the last evidence, the room
+fades on ``half_life`` seconds whoever was in it and however they left. The
+question decay actually has to answer is
 
-Why not learn from ``Intervals.duration_seconds`` directly: an occupied
-interval *ends when the evidence ends* — it measures sensor-active time,
-not dwell time, and says nothing about the silence that follows. The
-question decay actually has to answer is different:
+    P(someone is still here | the room's sensors have been silent for s)
 
-    P(the room still holds someone | the sensors have been silent
-      for s seconds)
+and this module learns it from the room's own silences.
 
-That is a survival-analysis problem with competing risks, and the
-coordinator already produces the needed episode stream (the same
-machinery ``continuity_shadow`` uses):
+### Why two causes
 
-* **resumed** — evidence returned with no confirmed exit: someone was
-  still there. The episode is *censored* at its silence length (it
-  leaves the risk set; what happens after the resume is a new episode).
-* **exits** — a departure signal was seen *and held*: a door opened, or
-  a previously-quiet neighbour lit up. The observed departure the
-  survival curve counts.
-* **unexplained** — neither within ``SOJOURN_EPISODE_MAX_SECONDS``:
-  censored, like a study participant lost to follow-up. Counting it as
-  an exit would bias every room toward "people always leave", and
-  counting it as a resume would bias toward "never leave"; censoring is
-  the honest third answer.
-* **censored** — a tick gap larger than ``MAX_TICK_GAP_SECONDS`` means
-  the silence duration is unknown, not merely long.
+A room goes quiet for one of two reasons: everyone just left, or someone
+is still there and not moving. The two look the same at the start of the
+silence and differ in how it ends:
 
-### Exit candidates and the grace period
+* **departed** (probability ``q``): the silence lasts until someone comes
+  back in, so its length follows the room's *return* time;
+* **stayed** (``1 - q``): it lasts until the person moves again, the
+  room's *stay* time.
 
-A door opening or a neighbour lighting up is only a *candidate* exit:
-in multi-person homes one person can leave while another stays, and a
-door can open for a delivery. Candidates therefore sit in a grace
-period (``SOJOURN_EXIT_GRACE_SECONDS``): if ground-truth evidence
-returns meanwhile, the episode closes as ``resumed`` — the room never
-actually emptied. Only a candidate that survives the grace period
-becomes an ``exits`` event, scored at the silence length where the
-signal first appeared (the best estimate of when the room emptied).
+Each silence is one episode with a length (or censored at
+``SOJOURN_EPISODE_MAX_SECONDS``) and an onset **signal**: a door of the
+room opening, or a neighbouring room's own sensors coming on, from
+``SOJOURN_LOOKBACK_SECONDS`` before the silence until
+``SOJOURN_SIGNAL_AFTER_SECONDS`` after it. The look-back matters: a PIR or
+mmWave sensor holds on for a while after the person goes, so by the time
+the room is silent they are already next door (#743 step 1 found that was
+why the previous, label-based learner missed most exits). A signal makes a
+departure more likely, so ``q`` is learned for each case.
 
-Neighbour signals get two strengths: within
-``ADJACENCY_TRANSITION_WINDOW_S`` of the silence start they are a
-strong candidate (weight 1.0); up to ``SOJOURN_NEIGHBOR_EXIT_WINDOW_S``
-they are weak (``SOJOURN_WEAK_EXIT_WEIGHT``), because a neighbour
-lighting up minutes later may be unrelated activity. Weak exits still
-feed the life table at fractional weight but are not Brier-scored —
-their label is genuinely uncertain.
+The departure chances and both hazard curves are fitted together by EM
+over the episodes (binned into ``SOJOURN_BIN_EDGES``, recency-weighted).
+No episode is labelled by hand: a resume is not assumed to be the same
+person, and a signal is not assumed to be an exit. Then
 
-### The learned curve, its priors, and its fallback
+    P(still here | silent s, signal) =
+        (1 - q) S_stay(s) / ((1 - q) S_stay(s) + q S_return(s)).
 
-The life table is actuarial with two shrinkages:
+### Where it can be trusted
 
-* **Hazard prior** (``SOJOURN_HAZARD_PRIOR`` pseudo-survivors per bin):
-  a bin where every observed episode exited no longer drives the
-  survival estimate to a hard 0.0 on a handful of samples.
-* **Recency weighting**: each episode counts ``0.5 ** (age /
-  SOJOURN_FORGET_HALF_LIFE_DAYS)`` — room layouts, sensors and habits
-  drift, and a 2024 pattern should not outweigh this month's.
+The fit separates the causes when silences really are informative: a
+room with a presence-style sensor (one that holds "on" while someone is
+there, such as mmWave) goes quiet only when it empties, and a passageway
+is passed through. In a room with only PIR sensors and several occupants,
+one person leaving while another sits still looks the same as the room
+emptying, and the harness showed the fit doing worse than the exponential
+there. The coordinator therefore marks each area **eligible** or not
+(``eligible`` in the state, from the ground-truth labeller's per-sensor
+PIR-or-presence call); only eligible areas will use the learned curve.
 
-``survival_at`` blends the learned curve with the exponential baseline
-``2**(-s / half_life)`` in proportion to the evidence behind it — and
-the evidence that matters is *observed exits*, not episodes. A room
-with no door sensor and no informative neighbour produces episodes but
-zero exit events; there the learned curve is indistinguishable from
-"people never leave", so the estimate stays on the exponential until
-real departures accumulate (``SOJOURN_EXIT_EVIDENCE_PRIOR`` weighted
-exits). This is also the honest answer for households where exits are
-rare: the model cannot beat the baseline on data it cannot see.
+The learned curve is blended with the exponential baseline by the
+episodes behind it (``SOJOURN_BLEND_PRIOR``), so a new room starts on
+today's decay. Episodes are split by context (sleep window vs waking
+hours, weekend vs weekday) where a context has enough of them.
 
-Episodes are split by context — sleep window vs waking hours, weekend
-vs weekday (``sojourn_context``) — because a bedroom's 3 a.m. silence
-and its 3 p.m. nap are different distributions. A context with too
-little weight falls back to the pooled curve
-(``SOJOURN_MIN_CONTEXT_WEIGHT``).
-
-Shadow-mode contract: computed, persisted (HA storage helper) and
-exported in diagnostics. Never read by the probability path. Each
-scored episode is evaluated *prequentially* — the curve predicts only
-episodes it has not trained on — as a Brier score beside the
-exponential baseline's, pooled per day. ``summary()`` reports the
-promotion gate explicitly: minimum scored episodes, decisive exits and
-observed days before ``brier_skill > 0`` means anything.
+Shadow until #745 step 5: computed, persisted and in diagnostics, never
+read by the probability path.
 """
 
 from __future__ import annotations
@@ -96,7 +66,7 @@ from datetime import datetime, time, timedelta, timezone
 import math
 from typing import Any, cast
 
-from ..const import ADJACENCY_TRANSITION_WINDOW_S, MAX_TICK_GAP_SECONDS
+from ..const import MAX_TICK_GAP_SECONDS
 from ..time_utils import ensure_utc_datetime, to_local
 
 
@@ -115,66 +85,52 @@ def _build_edges() -> tuple[float, ...]:
 
 
 SOJOURN_BIN_EDGES = _build_edges()
+_BINS = len(SOJOURN_BIN_EDGES)
 
-# An episode with neither a resume nor a confirmed exit by now is
-# censored: they left by a way nobody watches, or the room genuinely
-# stays occupied (overnight stillness).
+# A silence still going after this long is censored: the room may be empty
+# for the night or someone may be asleep in it.
 SOJOURN_EPISODE_MAX_SECONDS = 6 * 3600.0
-# How long an exit candidate may sit unconfirmed before it counts.
-# Long enough for a resident to walk back in after opening the door;
-# short enough that a real departure isn't held for minutes.
-SOJOURN_EXIT_GRACE_SECONDS = 90.0
-# A neighbour lighting up within the transition window is a strong exit
-# candidate; within this longer window it is a weak one (weight below) —
-# delayed arrivals happen, but so does unrelated neighbour activity.
-SOJOURN_NEIGHBOR_EXIT_WINDOW_S = 180.0
-SOJOURN_WEAK_EXIT_WEIGHT = 0.5
-# Pseudo-survivors added to each bin's risk set: shrinks the hazard
-# toward "no exits observed" so a few unlucky bins can't zero the curve.
-SOJOURN_HAZARD_PRIOR = 4.0
-# Episodes count 0.5**(age / this) in the life table — old patterns fade.
+# How far before the silence a door or neighbour still counts as its
+# onset signal: covers a PIR's or mmWave's hold after someone leaves.
+SOJOURN_LOOKBACK_SECONDS = 120.0
+# And how far into the silence.
+SOJOURN_SIGNAL_AFTER_SECONDS = 180.0
+# Hazard priors per bin, each worth SOJOURN_HAZARD_PRIOR_WEIGHT episodes:
+# a still person moves again soon, an empty room is re-entered slowly.
+# They also start the EM, so it begins from the reading that tells the two
+# causes apart.
+SOJOURN_STAY_HAZARD_PRIOR = 0.5
+SOJOURN_RETURN_HAZARD_PRIOR = 0.05
+SOJOURN_HAZARD_PRIOR_WEIGHT = 2.0
+# Starting departure chances (no signal, signal) for the EM.
+SOJOURN_INITIAL_DEPARTURE = (0.2, 0.6)
+# EM rounds from the priors (it converges slowly: the two curves trade
+# episodes back and forth), and from the previous fit.
+SOJOURN_EM_ITERATIONS = 200
+SOJOURN_EM_WARM_ITERATIONS = 20
+# Episodes count 0.5**(age / this) in the fit: old patterns fade.
 SOJOURN_FORGET_HALF_LIFE_DAYS = 90.0
-# Blend weight of the learned curve vs the exponential baseline. The
-# learned share also requires observed exit evidence (below), so rooms
-# without exit sensors stay on the baseline indefinitely.
+# Episodes' worth of weight before the learned curve counts as much as
+# the exponential baseline.
 SOJOURN_BLEND_PRIOR = 30.0
-SOJOURN_EXIT_EVIDENCE_PRIOR = 8.0
-# A context's episodes must carry at least this much recency weight
-# before its own curve is used; below that the pooled curve answers.
-SOJOURN_MIN_CONTEXT_WEIGHT = 10.0
-# Promotion gate (first-pass values, tune from real diagnostics):
-# minimum decisive Brier-scored episodes, decisive scored exits, and
-# days of score history before brier_skill > 0 can promote anything.
-SOJOURN_GATE_MIN_SCORED = 100
-SOJOURN_GATE_MIN_EXITS = 20
-SOJOURN_GATE_MIN_DAYS = 14
+# A context needs this much episode weight for its own fit; below that
+# the pooled fit answers.
+SOJOURN_MIN_CONTEXT_WEIGHT = 50.0
 # The room counts as "held" for episode start when the live decision
 # says occupied OR the probability is at least this fraction of the
-# threshold — catches borderline cases the binary decision already
-# gave up on, while still excluding clearly-empty rooms.
+# threshold: catches borderline cases the binary decision already gave
+# up on, while still excluding clearly empty rooms.
 SOJOURN_START_MIN_THRESHOLD_FRAC = 0.5
-# Closed episodes retained for the life table, oldest dropped first.
+# Closed episodes retained, oldest dropped first.
 SOJOURN_EPISODES_KEPT = 4000
-# Days of per-day outcome/Brier tallies retained.
-SOJOURN_SCORE_DAYS = 45
-# Window pooled into the diagnostics summary.
-SOJOURN_SUMMARY_DAYS = 30
 
 # Recency reference for states with no tick history: far enough in the
-# past that every episode weighs 1.0 — no forgetting without a clock.
+# past that every episode weighs 1.0 (no forgetting without a clock).
 # ``timezone(timedelta(0))`` instead of ``timezone.utc``: identical, and
 # keeps ruff's UP017 and basedpyright's ``datetime.UTC`` lookup happy.
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone(timedelta(0)))
 
-_OUTCOMES = ("resumed", "exits", "unexplained", "censored")
-_SCORE_KEYS = (
-    "episodes",
-    "scored",
-    "scored_exits",
-    "brier_model",
-    "brier_baseline",
-    *_OUTCOMES,
-)
+_OUTCOMES = ("resumed", "censored")
 
 
 def _parse_hhmmss(value: str | None) -> time | None:
@@ -216,7 +172,7 @@ def sojourn_context(
     """The episode's context key: sleep/wake × weekend/weekday.
 
     Returns e.g. ``"night"``, ``"day_weekend"``, ``"any_weekend"``.
-    ``"any"`` is used when no valid sleep window is configured — the
+    ``"any"`` is used when no valid sleep window is configured: the
     day/night distinction would be invented, not learned.
     """
     local = to_local(ensure_utc_datetime(now))
@@ -230,24 +186,61 @@ def sojourn_context(
     return f"{base}_weekend" if local.weekday() >= 5 else base
 
 
+def _bin(silence_seconds: float) -> int:
+    """The bin a silence length falls in (the last bin is open-ended)."""
+    return min(bisect_left(SOJOURN_BIN_EDGES, silence_seconds), _BINS - 1)
+
+
+def _survival_to(hazards: list[float], j: int) -> float:
+    """Chance of no event in bins ``0 .. j-1``."""
+    survival = 1.0
+    for i in range(j):
+        survival *= 1.0 - hazards[i]
+    return survival
+
+
+def _survival_at(hazards: list[float], silence_seconds: float) -> float:
+    """Chance of no event by ``silence_seconds``.
+
+    Within a bin the hazard is spread evenly over its width (log-linear
+    survival), so the curve has no steps at the bin edges.
+    """
+    if silence_seconds <= 0.0:
+        return 1.0
+    j = _bin(silence_seconds)
+    survival = _survival_to(hazards, j)
+    lower = SOJOURN_BIN_EDGES[j - 1] if j > 0 else 0.0
+    upper = SOJOURN_BIN_EDGES[j]
+    frac = min(max((silence_seconds - lower) / (upper - lower), 0.0), 1.0)
+    return survival * (1.0 - hazards[j]) ** frac
+
+
 @dataclass
 class SojournEpisode:
-    """One closed silence episode (persisted)."""
+    """One closed silence (persisted)."""
 
     start: datetime
-    # When the episode's outcome was observed (close time).
-    end: datetime
     silence_seconds: float
+    # "resumed" (the room's sensors came back) or "censored" (still silent
+    # at the cap, or a tick gap hid how it ended).
     outcome: str
-    # 1.0 for decisive exits (door, neighbour inside the transition
-    # window), SOJOURN_WEAK_EXIT_WEIGHT for delayed neighbour signals,
-    # 0.0 for non-exit outcomes.
-    exit_weight: float
-    # Context key from ``sojourn_context`` at episode start.
+    # A door or neighbour signal around the silence's start.
+    signal: bool
+    # Context key from ``sojourn_context`` at the start.
     context: str
-    # The area's effective decay half-life when the episode began — the
-    # exponential baseline the Brier comparison scores against.
+    # The area's slowest effective decay half-life at the start: the
+    # exponential baseline the curve is compared with.
     half_life_seconds: float
+
+    @property
+    def end(self) -> datetime:
+        """When the episode closed."""
+        return self.start + timedelta(seconds=self.silence_seconds)
+
+    @property
+    def censored(self) -> bool:
+        """Whether the silence's end wasn't seen."""
+        return self.outcome == "censored"
 
     def weight(self, now: datetime) -> float:
         """Recency weight: 0.5**(age / SOJOURN_FORGET_HALF_LIFE_DAYS)."""
@@ -256,31 +249,20 @@ class SojournEpisode:
         )
         return 0.5 ** (age_days / SOJOURN_FORGET_HALF_LIFE_DAYS)
 
-    @property
-    def decisive_exit(self) -> bool:
-        """Whether this episode is a confidently-labelled departure."""
-        return self.outcome == "exits" and self.exit_weight >= 1.0
-
     def to_dict(self) -> dict[str, Any]:
         """Serialize (JSON-safe)."""
         return {
             "start": self.start.isoformat(),
-            "end": self.end.isoformat(),
             "silence_seconds": self.silence_seconds,
             "outcome": self.outcome,
-            "exit_weight": self.exit_weight,
+            "signal": self.signal,
             "context": self.context,
             "half_life_seconds": self.half_life_seconds,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SojournEpisode:
-        """Restore; raises ValueError on malformed data.
-
-        Validates what the math depends on: finite non-negative silence,
-        a known outcome, a finite non-negative half-life. ``end`` is
-        optional (v1 payloads) and reconstructed from start + silence.
-        """
+        """Restore; raises ValueError on malformed data."""
         silence = float(data["silence_seconds"])
         half_life = float(data.get("half_life_seconds", 0.0))
         outcome = str(data["outcome"])
@@ -292,47 +274,162 @@ class SojournEpisode:
             or half_life < 0
         ):
             raise ValueError(f"malformed sojourn episode: {data!r}")
-        start = ensure_utc_datetime(datetime.fromisoformat(data["start"]))
-        end_raw = data.get("end")
-        end = (
-            ensure_utc_datetime(datetime.fromisoformat(end_raw))
-            if end_raw
-            else start + timedelta(seconds=silence)
-        )
-        exit_weight = float(data.get("exit_weight", 1.0 if outcome == "exits" else 0.0))
         return cls(
-            start=start,
-            end=end,
+            start=ensure_utc_datetime(datetime.fromisoformat(data["start"])),
             silence_seconds=silence,
             outcome=outcome,
-            exit_weight=max(0.0, min(exit_weight, 1.0)),
+            signal=bool(data.get("signal", False)),
             context=str(data.get("context") or ""),
             half_life_seconds=half_life,
         )
 
 
+@dataclass(frozen=True)
+class SojournFit:
+    """The fitted two-cause model for one set of episodes."""
+
+    # Departure chance without and with an onset signal.
+    departure: tuple[float, float]
+    # Per-bin hazards of the silence ending: a still person moving again,
+    # and someone coming back into an empty room.
+    stay_hazards: tuple[float, ...]
+    return_hazards: tuple[float, ...]
+    # Recency-weighted episodes behind it.
+    weight: float
+
+    def p_still(self, silence_seconds: float, signal: bool) -> float:
+        """P(someone is still here | silent for ``silence_seconds``)."""
+        q = self.departure[int(signal)]
+        stayed = (1.0 - q) * _survival_at(list(self.stay_hazards), silence_seconds)
+        departed = q * _survival_at(list(self.return_hazards), silence_seconds)
+        total = stayed + departed
+        return stayed / total if total > 0.0 else 0.0
+
+    def p_departed(self, silence_seconds: float, signal: bool, censored: bool) -> float:
+        """P(the room had emptied | how the whole silence went), for audits."""
+        q = self.departure[int(signal)]
+        j = _bin(silence_seconds)
+        return _posterior(
+            q, list(self.stay_hazards), list(self.return_hazards), j, censored
+        )
+
+
+def _likelihood(hazards: list[float], j: int, censored: bool) -> float:
+    """P(the silence ends in bin ``j``), or P(still silent past it) if censored."""
+    survival = _survival_to(hazards, j)
+    return survival if censored else survival * hazards[j]
+
+
+def _posterior(
+    q: float, stay: list[float], ret: list[float], j: int, censored: bool
+) -> float:
+    departed = q * _likelihood(ret, j, censored)
+    stayed = (1.0 - q) * _likelihood(stay, j, censored)
+    total = departed + stayed
+    return departed / total if total > 0.0 else q
+
+
+def fit_two_cause(
+    cells: dict[tuple[int, bool, bool], float],
+    iterations: int | None = None,
+    start: SojournFit | None = None,
+) -> SojournFit:
+    """Fit the departure chances and both hazard curves by EM.
+
+    Args:
+        cells: ``(bin, censored, signal)`` -> summed episode weight. Binning
+            first keeps the fit to a few dozen cells however many episodes
+            there are.
+        iterations: EM rounds; by default ``SOJOURN_EM_ITERATIONS`` from
+            the priors, or ``SOJOURN_EM_WARM_ITERATIONS`` from ``start``.
+        start: A previous fit to continue from. A few new episodes move it
+            only a little, so it needs far fewer rounds than starting over.
+    """
+    if start is not None:
+        q = list(start.departure)
+        stay = list(start.stay_hazards)
+        ret = list(start.return_hazards)
+    else:
+        q = list(SOJOURN_INITIAL_DEPARTURE)
+        stay = [SOJOURN_STAY_HAZARD_PRIOR] * _BINS
+        ret = [SOJOURN_RETURN_HAZARD_PRIOR] * _BINS
+    if iterations is None:
+        iterations = (
+            SOJOURN_EM_WARM_ITERATIONS if start is not None else SOJOURN_EM_ITERATIONS
+        )
+    k = SOJOURN_HAZARD_PRIOR_WEIGHT
+    items = list(cells.items())
+    total = sum(w for _, w in items)
+    for _ in range(iterations if total > 0 else 0):
+        departed_weight = [0.0, 0.0]
+        signal_weight = [0.0, 0.0]
+        responsibilities: list[float] = []
+        for (j, censored, signal), weight in items:
+            r = _posterior(q[int(signal)], stay, ret, j, censored)
+            responsibilities.append(r)
+            departed_weight[int(signal)] += weight * r
+            signal_weight[int(signal)] += weight
+        # Beta(1, 1) prior: a case with no episodes stays at a coin toss
+        # rather than dividing by zero.
+        q = [(departed_weight[s] + 1.0) / (signal_weight[s] + 2.0) for s in (0, 1)]
+        if q[1] < q[0]:
+            # A door or a neighbour lighting up can't make it LESS likely
+            # that the room emptied. Without this, a room where every
+            # silence is a departure lets the "stay" curve take over its
+            # quick returns, and the labels swap (#743).
+            pooled = (sum(departed_weight) + 1.0) / (sum(signal_weight) + 2.0)
+            q = [pooled, pooled]
+        for hazards, prior, departed in (
+            (ret, SOJOURN_RETURN_HAZARD_PRIOR, True),
+            (stay, SOJOURN_STAY_HAZARD_PRIOR, False),
+        ):
+            at_risk = [0.0] * _BINS
+            events = [0.0] * _BINS
+            for ((j, censored, _), weight), r in zip(
+                items, responsibilities, strict=True
+            ):
+                share = weight * (r if departed else 1.0 - r)
+                # A censored silence survived every bin before its own; an
+                # ended one was at risk in its own bin and ended there.
+                for i in range(j if censored else j + 1):
+                    at_risk[i] += share
+                if not censored:
+                    events[j] += share
+            for i in range(_BINS):
+                hazards[i] = (events[i] + k * prior) / (at_risk[i] + k)
+    return SojournFit(
+        departure=(q[0], q[1]),
+        stay_hazards=tuple(stay),
+        return_hazards=tuple(ret),
+        weight=total,
+    )
+
+
 @dataclass
 class SojournState:
-    """One area's sojourn shadow (persisted)."""
+    """One area's sojourn learner (persisted)."""
 
-    # Sensors went quiet at ``episode_start`` while the room was held
-    # occupied; resolved by resume, confirmed exit, cap or tick gap.
+    # The room went silent at ``episode_start`` while held occupied.
     episode_start: datetime | None = None
-    quiet_neighbours: list[str] = field(default_factory=list)
+    episode_signal: bool = False
     episode_half_life: float = 0.0
     episode_context: str = ""
-    # A pending exit candidate: ``(signal_time, silence_at_signal, weight)``.
-    exit_candidate: tuple[datetime, float, float] | None = None
     present: bool | None = None
     doors_open: bool | None = None
+    # Each neighbour's own sensors at the last tick, for rising edges.
+    neighbours: dict[str, bool] = field(default_factory=dict)
+    # Times of recent door / neighbour signals, for the look-back.
+    signals: list[datetime] = field(default_factory=list)
     last_tick: datetime | None = None
-    # Most recent effective half-life seen — the baseline survival_at
-    # blends toward when no per-episode value is supplied.
+    # Most recent effective half-life seen: the baseline survival_at
+    # blends towards when no per-episode value is supplied.
     last_half_life: float = 0.0
-    # Closed episodes, oldest first — the life table's raw material.
+    # Whether the coordinator judges the room's silences informative (a
+    # presence-style sensor, or a passageway). Only eligible rooms will
+    # use the learned curve.
+    eligible: bool = False
+    # Closed episodes, oldest first.
     episodes: list[SojournEpisode] = field(default_factory=list)
-    # Local date -> outcome counts + prequential Brier sums.
-    score_days: dict[str, dict[str, float]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for the HA storage helper (JSON-safe)."""
@@ -340,24 +437,17 @@ class SojournState:
             "episode_start": self.episode_start.isoformat()
             if self.episode_start
             else None,
-            "quiet_neighbours": list(self.quiet_neighbours),
+            "episode_signal": self.episode_signal,
             "episode_half_life": self.episode_half_life,
             "episode_context": self.episode_context,
-            "exit_candidate": (
-                [
-                    self.exit_candidate[0].isoformat(),
-                    self.exit_candidate[1],
-                    self.exit_candidate[2],
-                ]
-                if self.exit_candidate
-                else None
-            ),
             "present": self.present,
             "doors_open": self.doors_open,
+            "neighbours": dict(self.neighbours),
+            "signals": [t.isoformat() for t in self.signals],
             "last_tick": self.last_tick.isoformat() if self.last_tick else None,
             "last_half_life": self.last_half_life,
+            "eligible": self.eligible,
             "episodes": [e.to_dict() for e in self.episodes],
-            "score_days": {day: dict(c) for day, c in self.score_days.items()},
         }
 
     @classmethod
@@ -372,7 +462,6 @@ class SojournState:
             last_tick = data.get("last_tick")
             present = data.get("present")
             doors_open = data.get("doors_open")
-            candidate = data.get("exit_candidate")
             episodes: list[SojournEpisode] = []
             for raw in cast(list[Any], data.get("episodes") or []):
                 if not isinstance(raw, dict):
@@ -381,127 +470,46 @@ class SojournState:
                     episodes.append(SojournEpisode.from_dict(cast(dict[str, Any], raw)))
                 except KeyError, TypeError, ValueError:
                     continue
-            exit_candidate = None
-            cand = cast(Any, candidate)
-            seq = cast(Any, cand) if isinstance(cand, (list, tuple)) else None
-            if seq is not None and len(seq) == 3:
-                try:
-                    exit_candidate = (
-                        ensure_utc_datetime(datetime.fromisoformat(str(seq[0]))),
-                        float(seq[1]),
-                        float(seq[2]),
-                    )
-                except TypeError, ValueError:
-                    exit_candidate = None
             return cls(
                 episode_start=ensure_utc_datetime(datetime.fromisoformat(start))
                 if start
                 else None,
-                quiet_neighbours=[
-                    str(n) for n in cast(list[Any], data.get("quiet_neighbours") or [])
-                ],
+                episode_signal=bool(data.get("episode_signal", False)),
                 episode_half_life=float(data.get("episode_half_life", 0.0)),
                 episode_context=str(data.get("episode_context") or ""),
-                exit_candidate=exit_candidate,
                 present=None if present is None else bool(present),
                 doors_open=None if doors_open is None else bool(doors_open),
+                neighbours={
+                    str(k): bool(v)
+                    for k, v in cast(
+                        dict[Any, Any], data.get("neighbours") or {}
+                    ).items()
+                },
+                signals=[
+                    ensure_utc_datetime(datetime.fromisoformat(str(t)))
+                    for t in cast(list[Any], data.get("signals") or [])
+                ],
                 last_tick=ensure_utc_datetime(datetime.fromisoformat(last_tick))
                 if last_tick
                 else None,
                 last_half_life=float(data.get("last_half_life", 0.0)),
+                eligible=bool(data.get("eligible", False)),
                 episodes=episodes,
-                score_days={
-                    str(day): {
-                        str(k): float(v)
-                        for k, v in cast(dict[str, Any], counters).items()
-                    }
-                    for day, counters in cast(
-                        dict[Any, Any], data.get("score_days") or {}
-                    ).items()
-                    if isinstance(counters, dict)
-                },
             )
         except AttributeError, KeyError, TypeError, ValueError:
             return cls()
 
 
-def _life_table(
-    episodes: list[SojournEpisode], now: datetime
-) -> tuple[list[float], list[float], list[float]]:
-    """Weighted actuarial life table over the silence bins.
-
-    Returns ``(entered, events, censored)`` per bin as floats — each
-    episode contributes its recency weight. An episode is at risk in
-    every bin below the one containing its end silence; decisive exits
-    are events there (weak exits count at ``exit_weight``), every other
-    outcome censors at half weight.
-    """
-    n = len(SOJOURN_BIN_EDGES) + 1  # bins + overflow tail
-    entered = [0.0] * n
-    events = [0.0] * n
-    censored = [0.0] * n
-    for episode in episodes:
-        if episode.outcome not in _OUTCOMES:
-            continue
-        weight = episode.weight(now)
-        j = bisect_left(SOJOURN_BIN_EDGES, episode.silence_seconds)
-        for i in range(j):
-            entered[i] += weight
-        entered[j] += weight
-        if episode.outcome == "exits":
-            events[j] += weight * episode.exit_weight
-        else:
-            censored[j] += weight
-    return entered, events, censored
-
-
-def _survival_points(
-    episodes: list[SojournEpisode], now: datetime
-) -> tuple[list[float], list[float]]:
-    """``(edges, S)`` — learned survival at each bin's upper edge."""
-    entered, events, censored = _life_table(episodes, now)
-    survival = 1.0
-    edges: list[float] = []
-    values: list[float] = []
-    for i, edge in enumerate(SOJOURN_BIN_EDGES):
-        # Hazard prior: pretend SOJOURN_HAZARD_PRIOR extra episodes
-        # survived the bin without exiting — small samples can't zero it.
-        risk = entered[i] - 0.5 * censored[i] + SOJOURN_HAZARD_PRIOR
-        if risk > 0:
-            survival *= max(0.0, 1.0 - events[i] / risk)
-        edges.append(edge)
-        values.append(survival)
-    return edges, values
-
-
-def _interp_survival(
-    edges: list[float], values: list[float], silence_seconds: float
-) -> float:
-    """Log-linear interpolation of the learned curve at ``silence``."""
-    if silence_seconds <= 0.0:
-        return 1.0
-    j = bisect_left(edges, silence_seconds)
-    if j >= len(edges):
-        return values[-1]
-    if j == 0:
-        s1 = values[0]
-        if s1 <= 0.0:
-            return 0.0
-        return math.exp(math.log(s1) * (silence_seconds / edges[0]))
-    s_prev = values[j - 1]
-    s_next = values[j]
-    if s_prev <= 0.0 or s_next <= 0.0:
-        return 0.0 if s_next <= 0.0 else s_prev
-    frac = (silence_seconds - edges[j - 1]) / (edges[j] - edges[j - 1])
-    return math.exp(math.log(s_prev) + frac * (math.log(s_next) - math.log(s_prev)))
-
-
-class SojournShadow:
+class SojournLearner:
     """Learns P(still occupied | silent for s) for one area."""
 
     def __init__(self, state: SojournState | None = None) -> None:
         """Initialize from persisted state (or empty)."""
         self.state: SojournState = state or SojournState()
+        # Fits by context ("" = pooled), rebuilt on demand after an episode
+        # closes, each continuing from the one before (``_previous``).
+        self._fits: dict[str, SojournFit] | None = None
+        self._previous: dict[str, SojournFit] = {}
 
     def observe(
         self,
@@ -513,76 +521,67 @@ class SojournShadow:
         neighbours: dict[str, bool],
         half_life_seconds: float,
         context: str = "",
+        eligible: bool = False,
     ) -> None:
         """Record one tick.
 
         Args:
             now: The tick time.
-            room_held: The room counts as occupied for episode purposes —
-                the coordinator passes the live decision OR a
-                near-threshold probability (see
+            room_held: The room counts as occupied for episode purposes:
+                the live decision OR a near-threshold probability (see
                 ``SOJOURN_START_MIN_THRESHOLD_FRAC``).
             present: Whether any of the room's ground-truth sensors is
-                active (unbridged — the same input continuity uses).
+                active (raw, no motion timeout).
             doors_open: Whether one of the room's doors is open.
-            neighbours: Adjacent room -> its live ground-truth label.
-            half_life_seconds: The area's effective decay half-life this
-                tick — the exponential baseline stored with each episode
-                and used for blending.
+            neighbours: Adjacent room -> whether any of ITS ground-truth
+                sensors is active (raw, no motion timeout, so a busy room's
+                re-triggers still show as rising edges).
+            half_life_seconds: The area's slowest effective decay half-life
+                this tick: the exponential baseline.
             context: ``sojourn_context`` key for this tick.
+            eligible: Whether the room's silences are informative enough
+                for the learned curve to be used.
         """
         now = ensure_utc_datetime(now)
         state = self.state
         state.last_half_life = half_life_seconds
-        # A tick gap means the silence duration is unknown, not merely
-        # long: censor the open episode (and any pending exit candidate)
-        # at the last observed tick, then restart tracking from now.
+        state.eligible = eligible
         if (
             state.last_tick is not None
             and (now - state.last_tick).total_seconds() > MAX_TICK_GAP_SECONDS
         ):
+            # A tick gap hides how the silence went: censor it at the last
+            # tick seen and start again from now.
             if state.episode_start is not None:
                 self._close(
-                    state.last_tick,
                     (state.last_tick - state.episode_start).total_seconds(),
                     "censored",
-                    0.0,
                 )
             state.present = present
             state.doors_open = doors_open
+            state.neighbours = dict(neighbours)
+            state.signals = []
             state.last_tick = now
             return
+
+        signal = (doors_open and state.doors_open is False) or any(
+            on and state.neighbours.get(name) is False
+            for name, on in neighbours.items()
+        )
+        if signal:
+            state.signals.append(now)
+        horizon = now - timedelta(seconds=SOJOURN_LOOKBACK_SECONDS)
+        state.signals = [t for t in state.signals if t >= horizon]
+
         was_present = state.present
-        state.present = present
-        door_opened = doors_open and state.doors_open is False
-        state.doors_open = doors_open
         if state.episode_start is not None:
             silence = (now - state.episode_start).total_seconds()
             if present:
-                self._close(now, silence, "resumed", 0.0)
-            else:
-                self._update_exit(now, silence, door_opened, neighbours)
-                candidate = state.exit_candidate
-                if (
-                    candidate is not None
-                    and (now - candidate[0]).total_seconds()
-                    >= SOJOURN_EXIT_GRACE_SECONDS
-                ):
-                    # Confirmed: the room emptied at the signal time.
-                    self._close(candidate[0], candidate[1], "exits", candidate[2])
-                elif (now - state.episode_start).total_seconds() >= (
-                    SOJOURN_EPISODE_MAX_SECONDS
-                ):
-                    if candidate is not None:
-                        self._close(candidate[0], candidate[1], "exits", candidate[2])
-                    else:
-                        self._close(
-                            now,
-                            (now - state.episode_start).total_seconds(),
-                            "unexplained",
-                            0.0,
-                        )
-        # A room held occupied when its sensors go quiet starts an episode.
+                self._close(silence, "resumed")
+            elif silence >= SOJOURN_EPISODE_MAX_SECONDS:
+                self._close(silence, "censored")
+            elif signal and silence <= SOJOURN_SIGNAL_AFTER_SECONDS:
+                state.episode_signal = True
         if (
             state.episode_start is None
             and was_present is True
@@ -590,131 +589,40 @@ class SojournShadow:
             and room_held
         ):
             state.episode_start = now
+            state.episode_signal = bool(state.signals)
             state.episode_half_life = half_life_seconds
             state.episode_context = context
-            state.quiet_neighbours = sorted(n for n, on in neighbours.items() if not on)
+
+        state.present = present
+        state.doors_open = doors_open
+        state.neighbours = dict(neighbours)
         state.last_tick = now
 
-    def _update_exit(
-        self,
-        now: datetime,
-        silence: float,
-        door_opened: bool,
-        neighbours: dict[str, bool],
-    ) -> None:
-        """Record or upgrade an exit candidate for the open episode.
-
-        The earliest signal wins: once a candidate exists, later signals
-        only upgrade its weight (weak -> strong), never its timestamp —
-        the room most plausibly emptied when the FIRST departure signal
-        appeared.
-        """
+    def _close(self, silence: float, outcome: str) -> None:
+        """Record the open episode as finished."""
         state = self.state
         assert state.episode_start is not None
-        candidate = state.exit_candidate
-        if door_opened:
-            signal = (now, silence, 1.0)
-        else:
-            # Neighbour rising edge: strong inside the transition window,
-            # weak out to SOJOURN_NEIGHBOR_EXIT_WINDOW_S.
-            weight = 0.0
-            if silence <= SOJOURN_NEIGHBOR_EXIT_WINDOW_S:
-                for n in state.quiet_neighbours:
-                    if neighbours.get(n):
-                        weight = (
-                            1.0
-                            if silence <= ADJACENCY_TRANSITION_WINDOW_S
-                            else SOJOURN_WEAK_EXIT_WEIGHT
-                        )
-                        break
-            if weight == 0.0:
-                return
-            signal = (now, silence, weight)
-        if candidate is None or signal[1] < candidate[1]:
-            state.exit_candidate = signal
-        elif signal[2] > candidate[2]:
-            # Same or later signal but stronger: keep the earlier time,
-            # take the stronger weight.
-            state.exit_candidate = (candidate[0], candidate[1], signal[2])
-
-    def _close(
-        self,
-        end: datetime,
-        silence: float,
-        outcome: str,
-        exit_weight: float,
-    ) -> None:
-        """Record a finished episode, then score it prequentially.
-
-        ``end`` is when the outcome happened — for a confirmed exit that
-        is the signal time, not the grace-expiry tick — and buckets the
-        daily tallies and the recency weight.
-        """
-        state = self.state
-        assert state.episode_start is not None
-        episode = SojournEpisode(
-            start=state.episode_start,
-            end=end,
-            silence_seconds=max(silence, 0.0),
-            outcome=outcome,
-            exit_weight=exit_weight,
-            context=state.episode_context,
-            half_life_seconds=state.episode_half_life,
+        state.episodes.append(
+            SojournEpisode(
+                start=state.episode_start,
+                silence_seconds=max(silence, 0.0),
+                outcome=outcome,
+                signal=state.episode_signal,
+                context=state.episode_context,
+                half_life_seconds=state.episode_half_life,
+            )
         )
-        state.episode_start = None
-        state.quiet_neighbours = []
-        state.exit_candidate = None
-        day = to_local(end).date().isoformat()
-        self._score(episode, day)
-        state.episodes.append(episode)
         del state.episodes[:-SOJOURN_EPISODES_KEPT]
-        counters = state.score_days.setdefault(day, dict.fromkeys(_SCORE_KEYS, 0.0))
-        counters["episodes"] += 1
-        counters[outcome] += 1
-        for old in sorted(state.score_days)[:-SOJOURN_SCORE_DAYS]:
-            del state.score_days[old]
-
-    def _score(self, episode: SojournEpisode, day: str) -> None:
-        """Prequential Brier score vs the exponential baseline.
-
-        Scored before the episode joins ``state.episodes``, so the curve
-        never predicts data it trained on. Only confidently-labelled
-        outcomes count: ``resumed`` means someone was still there (y=1),
-        a decisive ``exits`` means the room emptied (y=0). Weak exits,
-        unexplained and censored episodes carry uncertain labels and are
-        not scored.
-        """
-        if episode.outcome == "resumed":
-            y = 1.0
-        elif episode.decisive_exit:
-            y = 0.0
-        else:
-            return
-        model_p = self.survival_at(
-            episode.silence_seconds,
-            context=episode.context,
-            baseline_half_life=episode.half_life_seconds,
-        )
-        half_life = episode.half_life_seconds
-        baseline_p = (
-            0.5 ** (episode.silence_seconds / half_life) if half_life > 0 else 0.5
-        )
-        counters = self.state.score_days.setdefault(
-            day, dict.fromkeys(_SCORE_KEYS, 0.0)
-        )
-        counters["scored"] += 1
-        if episode.decisive_exit:
-            counters["scored_exits"] += 1
-        counters["brier_model"] += (model_p - y) ** 2
-        counters["brier_baseline"] += (baseline_p - y) ** 2
+        state.episode_start = None
+        state.episode_signal = False
+        self._fits = None
 
     def _reference_now(self) -> datetime:
         """The clock the recency weights are measured against.
 
-        ``last_tick`` while the shadow is live; for a restored or
-        hand-built state without ticks, the newest episode end — freshly
-        loaded history isn't "infinitely old". With neither, ``_EPOCH``
-        makes every weight 1.0: no forgetting without a clock.
+        ``last_tick`` while the learner is live; for a restored or
+        hand-built state without ticks, the newest episode end. With
+        neither, ``_EPOCH`` makes every weight 1.0.
         """
         if self.state.last_tick is not None:
             return self.state.last_tick
@@ -722,181 +630,105 @@ class SojournShadow:
             return max(e.end for e in self.state.episodes)
         return _EPOCH
 
-    def _episodes_for(self, context: str | None) -> list[SojournEpisode]:
-        """Episodes for ``context``, or the pooled set when it's thin."""
-        if not context:
-            return self.state.episodes
-        matching = [e for e in self.state.episodes if e.context == context]
+    def fits(self) -> dict[str, SojournFit]:
+        """The pooled fit (key ``""``) and one per context with enough weight."""
+        if self._fits is not None:
+            return self._fits
         now = self._reference_now()
-        if (
-            sum(e.weight(now) for e in matching) >= SOJOURN_MIN_CONTEXT_WEIGHT
-            or not self.state.episodes
-        ):
-            return matching
-        return self.state.episodes
+        cells: dict[str, dict[tuple[int, bool, bool], float]] = {"": {}}
+        for episode in self.state.episodes:
+            weight = episode.weight(now)
+            key = (_bin(episode.silence_seconds), episode.censored, episode.signal)
+            for ctx in ("", episode.context):
+                bucket = cells.setdefault(ctx, {})
+                bucket[key] = bucket.get(key, 0.0) + weight
+                if not episode.context:
+                    break
+        fits: dict[str, SojournFit] = {}
+        for ctx, bucket in cells.items():
+            if ctx and sum(bucket.values()) < SOJOURN_MIN_CONTEXT_WEIGHT:
+                continue
+            fits[ctx] = fit_two_cause(bucket, start=self._previous.get(ctx))
+        self._fits = fits
+        self._previous = fits
+        return fits
+
+    def fit_for(self, context: str | None = None) -> SojournFit:
+        """The context's own fit, or the pooled one while it is thin."""
+        fits = self.fits()
+        return fits.get(context or "", fits[""])
 
     def survival_at(
         self,
         silence_seconds: float,
         *,
+        signal: bool = False,
         context: str | None = None,
         baseline_half_life: float | None = None,
     ) -> float:
-        """P(still occupied | sensors silent for ``silence_seconds``).
+        """P(still occupied | silent for ``silence_seconds``).
 
-        Blends the learned survival curve with the exponential baseline
-        ``2**(-s / half_life)``: the learned share grows with episode
-        weight AND requires observed exit evidence — a room whose exits
-        are invisible to the sensors stays on the baseline rather than
-        learning "people never leave".
+        Blends the learned curve with the exponential baseline
+        ``2**(-s / half_life)`` by the episode weight behind it, so a room
+        with little history stays on today's decay.
         """
         if silence_seconds <= 0.0:
             return 1.0
-        episodes = self._episodes_for(context)
-        now = self._reference_now()
-        total_weight = sum(e.weight(now) for e in episodes)
-        exit_evidence = sum(
-            e.weight(now) * e.exit_weight for e in episodes if e.outcome == "exits"
-        )
         half_life = (
             baseline_half_life
             if baseline_half_life is not None
             else self.state.last_half_life
         )
-        if total_weight <= 0.0:
-            # Nothing learned at all: the neutral prior.
-            return 0.5
-        learned_p = self._learned_only(episodes, now, silence_seconds)
-        if half_life <= 0.0:
-            # Episodes exist but no baseline half-life is known.
-            return learned_p
-        baseline_p = 0.5 ** (silence_seconds / half_life)
-        # Evidence shares: episodes say how much the curve is trusted at
-        # all; observed exits say whether it learned departures or just
-        # "people keep resuming".
-        n_share = total_weight / (total_weight + SOJOURN_BLEND_PRIOR)
-        e_share = exit_evidence / (exit_evidence + SOJOURN_EXIT_EVIDENCE_PRIOR)
-        alpha = n_share * e_share
-        return alpha * learned_p + (1.0 - alpha) * baseline_p
-
-    def _learned_only(
-        self, episodes: list[SojournEpisode], now: datetime, silence: float
-    ) -> float:
-        """The raw actuarial estimate, before baseline blending."""
-        if not episodes:
-            return 0.5
-        edges, values = _survival_points(episodes, now)
-        return _interp_survival(edges, values, silence)
-
-    def survival_curve(
-        self, context: str | None = None
-    ) -> tuple[list[float], list[float]]:
-        """``(edges, S)`` learned points for diagnostics/exports."""
-        now = self._reference_now()
-        return _survival_points(self._episodes_for(context), now)
+        baseline = 0.5 ** (silence_seconds / half_life) if half_life > 0 else None
+        fit = self.fit_for(context)
+        if fit.weight <= 0.0:
+            return baseline if baseline is not None else 0.5
+        learned = fit.p_still(silence_seconds, signal)
+        if baseline is None:
+            return learned
+        share = fit.weight / (fit.weight + SOJOURN_BLEND_PRIOR)
+        return share * learned + (1.0 - share) * baseline
 
     def summary(self) -> dict[str, Any] | None:
-        """Learned curve + pooled Brier comparison + promotion gate."""
-        days = sorted(self.state.score_days)[-SOJOURN_SUMMARY_DAYS:]
-        if not days and not self.state.episodes:
+        """The fitted model, for diagnostics."""
+        if not self.state.episodes and self.state.episode_start is None:
             return None
-        total: dict[str, float] = dict.fromkeys(_SCORE_KEYS, 0.0)
-        for day in days:
-            for key in _SCORE_KEYS:
-                total[key] += self.state.score_days[day].get(key, 0.0)
-        scored = total["scored"]
-        brier_model = total["brier_model"] / scored if scored else None
-        brier_baseline = total["brier_baseline"] / scored if scored else None
-        skill = (
-            1.0 - brier_model / brier_baseline
-            if brier_model is not None and brier_baseline
-            else None
-        )
-        scored_days = len(
-            {day for day in days if self.state.score_days[day].get("scored", 0.0) > 0}
-        )
-        # Silence at which the pooled learned curve crosses 50% — the
-        # room's empirical "typical" silence survival.
-        median_silence = self._median_silence()
-        # Per-context curves: only contexts with real weight are listed.
-        contexts: dict[str, Any] = {}
-        now = self._reference_now()
-        seen = {e.context for e in self.state.episodes}
-        for ctx in sorted(seen):
-            eps = [e for e in self.state.episodes if e.context == ctx]
-            weight = sum(e.weight(now) for e in eps)
-            if weight < SOJOURN_MIN_CONTEXT_WEIGHT:
-                continue
-            ctx_median = self._median_silence(eps, now)
-            contexts[ctx] = {
-                "episodes": len(eps),
-                "weight": round(weight, 1),
-                "exits": sum(1 for e in eps if e.outcome == "exits"),
-                "median_silence_seconds": (
-                    round(ctx_median, 1) if ctx_median is not None else None
-                ),
+
+        def curve(fit: SojournFit) -> dict[str, Any]:
+            return {
+                "departure_chance": {
+                    "no_signal": round(fit.departure[0], 4),
+                    "signal": round(fit.departure[1], 4),
+                },
+                "p_still": {
+                    key: {
+                        f"{int(s)}s": round(fit.p_still(s, signal), 4)
+                        for s in (60.0, 300.0, 1800.0)
+                    }
+                    for key, signal in (("no_signal", False), ("signal", True))
+                },
+                "weight": round(fit.weight, 1),
             }
-        decisive_exits = sum(1 for e in self.state.episodes if e.decisive_exit)
-        gate = {
-            "scored": int(scored),
-            "scored_exits": int(total["scored_exits"]),
-            "days": scored_days,
-            "min_scored": SOJOURN_GATE_MIN_SCORED,
-            "min_exits": SOJOURN_GATE_MIN_EXITS,
-            "min_days": SOJOURN_GATE_MIN_DAYS,
-            "brier_skill": round(skill, 4) if skill is not None else None,
-            "ready": bool(
-                scored >= SOJOURN_GATE_MIN_SCORED
-                and total["scored_exits"] >= SOJOURN_GATE_MIN_EXITS
-                and scored_days >= SOJOURN_GATE_MIN_DAYS
-                and skill is not None
-                and skill > 0
-            ),
-        }
+
+        fits = self.fits()
+        outcomes: dict[str, int] = dict.fromkeys(_OUTCOMES, 0)
+        for episode in self.state.episodes:
+            outcomes[episode.outcome] += 1
         return {
             "shadow_mode": True,
             "engaged": False,
+            "eligible": self.state.eligible,
             "episodes": len(self.state.episodes),
-            "decisive_exits": decisive_exits,
-            "days": len(days),
-            "outcomes": {o: int(total[o]) for o in _OUTCOMES},
-            "scored": int(scored),
-            "brier_model": round(brier_model, 4) if brier_model is not None else None,
-            "brier_baseline": (
-                round(brier_baseline, 4) if brier_baseline is not None else None
-            ),
-            "brier_skill": round(skill, 4) if skill is not None else None,
-            "median_silence_seconds": (
-                round(median_silence, 1) if median_silence is not None else None
-            ),
-            "exit_blind": decisive_exits == 0 and len(self.state.episodes) >= 20,
-            "contexts": contexts,
-            "gate": gate,
-            "survival": {
-                "60s": round(self.survival_at(60.0), 4),
-                "300s": round(self.survival_at(300.0), 4),
-                "1800s": round(self.survival_at(1800.0), 4),
+            "with_signal": sum(1 for e in self.state.episodes if e.signal),
+            "outcomes": outcomes,
+            **curve(fits[""]),
+            "contexts": {
+                ctx: {
+                    "episodes": sum(1 for e in self.state.episodes if e.context == ctx),
+                    **curve(fit),
+                }
+                for ctx, fit in sorted(fits.items())
+                if ctx
             },
             "open_episode": self.state.episode_start is not None,
         }
-
-    def _median_silence(
-        self,
-        episodes: list[SojournEpisode] | None = None,
-        now: datetime | None = None,
-    ) -> float | None:
-        """Silence where the learned curve crosses 50%, if it does."""
-        eps = self.state.episodes if episodes is None else episodes
-        if not eps:
-            return None
-        ref = now or self._reference_now()
-        edges, values = _survival_points(eps, ref)
-        prev_s, prev_v = 0.0, 1.0
-        for edge, value in zip(edges, values, strict=True):
-            if prev_v >= 0.5 > value:
-                # value can be 0.0: clamp for the log interpolation.
-                v_next = max(value, 1e-12)
-                frac = math.log(0.5 / prev_v) / math.log(v_next / prev_v)
-                return prev_s + frac * (edge - prev_s)
-            prev_s, prev_v = edge, value
-        return None

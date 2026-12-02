@@ -491,15 +491,21 @@ scripts/harness score --name family             # everything it has lived
 scripts/harness score --name family --hours 24  # the last day
 scripts/harness score --name family --json      # to compare two runs
 scripts/harness score --name family --min-visit 60  # leave out walks through
-scripts/harness score --name family --sojourn   # audit the sojourn learner's labels
+scripts/harness score --name family --sojourn   # grade the sojourn model
 ```
 
 `--hours` counts back from where the truth ends (not from now, which matters
-for a `--until` build). `--sojourn` checks each episode the sojourn learner
-(#681) closed against the truth: how many of its "exits" were real (precision),
-and how many real exits it caught rather than logging them as the occupant still
-there (recall). Its own Brier score is measured against those same labels, so
-it can't see when they are wrong (#743).
+for a `--until` build). `--sojourn` fits each area's stored sojourn episodes
+with the integration's own code and grades the result against the truth
+(#743):
+
+| Column | Meaning |
+| --- | --- |
+| `use` | Whether the learned curve will be used in this room (`eligible`). |
+| `silences` / `left` | Episodes in the truth window, and how many of them the room really emptied in. |
+| `q none` / `q sig` | The fitted chance a silence is a departure, without and with a door or neighbour signal. |
+| `prec` / `recall` | Silences the fit judged departures (knowing how each ended) that really were, and real departures it judged as such. |
+| `brier` / `exp` | Mean squared error of P(still here) at checkpoints from 30 s to an hour into each silence: the learned curve, and the exponential decay it replaces. Lower is better. |
 
 | Column | Meaning |
 | --- | --- |

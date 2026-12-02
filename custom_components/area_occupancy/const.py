@@ -450,6 +450,7 @@ RETIRED_STORES: Final[tuple[tuple[int, str], ...]] = (
     (2, f"{DOMAIN}.online_prior"),
     (1, f"{DOMAIN}.likelihood_shadow"),
     (1, f"{DOMAIN}.fusion"),
+    (1, f"{DOMAIN}.sojourn"),
 )
 
 # --- Accuracy history (#499, shadow mode) ---
@@ -483,12 +484,13 @@ SHOWER_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.shower_shadow"
 # Largest gap in any next-room share that counts as agreeing.
 TRANSITION_DIFF_TOLERANCE: Final = 0.1
 
-# --- Shadow sojourn-time survival model (decay-replacement candidate) ---
-# Store version and key prefix for the per-entry learned dwell/survival
-# state, shared between the coordinator (persistence) and __init__.py
-# (removal cleanup), mirroring the continuity pair above.
+# --- Sojourn: two-cause silence model (decay replacement, #743) ---
+# Store version and key prefix for each area's silence episodes, shared
+# between the coordinator (persistence) and __init__.py (removal cleanup).
+# A new key in 2026.12.1: the label-based learner's episodes had no onset
+# signals and their outcomes were mostly wrong, so they start again.
 SOJOURN_STORE_VERSION: Final = 1
-SOJOURN_STORE_KEY_PREFIX: Final = f"{DOMAIN}.sojourn"
+SOJOURN_STORE_KEY_PREFIX: Final = f"{DOMAIN}.sojourn_learner"
 
 # --- Away mode lowering occupancy (#584) ---
 # Each area's learned away prior. The key keeps its shadow-era name so the

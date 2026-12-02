@@ -828,7 +828,7 @@ def build_parser() -> argparse.ArgumentParser:
     grade.add_argument(
         "--sojourn",
         action="store_true",
-        help="also audit the sojourn learner's exit labels against the truth",
+        help="also grade the sojourn learner's fitted model against the truth",
     )
     grade.add_argument("--json", action="store_true", help="print JSON")
     grade.set_defaults(func=cmd_score)

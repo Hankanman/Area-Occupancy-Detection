@@ -427,111 +427,156 @@ def score_instance(
     return scores
 
 
-#: How close to a labelled exit the room must really have emptied for the
-#: label to count as right.
-EXIT_TOLERANCE = timedelta(minutes=3)
+#: Silence lengths (seconds) at which the curve is graded against the truth.
+SOJOURN_CHECKPOINTS = (30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0)
 
 
 @dataclass(slots=True)
 class SojournAudit:
-    """How the sojourn learner's episode labels compare with the truth.
+    """How the sojourn learner's fitted model compares with the truth.
 
-    Each episode is a silence that ended ``exits`` (it saw the room empty),
-    ``resumed`` (evidence came back), or was censored. Against the truth:
+    Each episode is a silence in the room. The truth says whether the room
+    emptied during it (a departure) or someone was there throughout.
 
     Attributes:
         area: The area's name.
-        exits: Episodes labelled exits.
-        exits_right: ... where the room really was empty within
-            ``EXIT_TOLERANCE`` of the labelled exit.
-        resumed: Episodes labelled resumed.
-        resumed_emptied: ... where the room really emptied during the
-            silence: a missed exit, counted as "still occupied".
-        other: Censored or unexplained episodes.
+        eligible: Whether the learner would use its curve in this room.
+        episodes: Episodes inside the truth window.
+        departures: ... where the room really emptied.
+        judged: Episodes the fit called departures (posterior over 0.5,
+            knowing how the whole silence went).
+        judged_right: ... that really were.
+        departure_chance: The fitted chance a silence is a departure,
+            without and with an onset signal.
+        brier_learned: Mean squared error of the learned P(still here) at
+            each checkpoint still inside a silence.
+        brier_baseline: The same for the exponential ``2**(-s/half-life)``.
+        checks: How many checkpoints went into the two scores.
     """
 
     area: str
-    exits: int = 0
-    exits_right: int = 0
-    resumed: int = 0
-    resumed_emptied: int = 0
-    other: int = 0
+    eligible: bool = False
+    episodes: int = 0
+    departures: int = 0
+    judged: int = 0
+    judged_right: int = 0
+    departure_chance: tuple[float, float] | None = None
+    brier_learned: float = 0.0
+    brier_baseline: float = 0.0
+    checks: int = 0
 
     @property
-    def exit_precision(self) -> float | None:
-        """Share of labelled exits that were real."""
-        return self.exits_right / self.exits if self.exits else None
+    def precision(self) -> float | None:
+        """Share of judged departures that were real."""
+        return self.judged_right / self.judged if self.judged else None
 
     @property
-    def exit_recall(self) -> float | None:
-        """Share of real exits (seen or missed) the learner labelled."""
-        seen = self.exits_right + self.resumed_emptied
-        return self.exits_right / seen if seen else None
+    def recall(self) -> float | None:
+        """Share of real departures the fit judged as such."""
+        return self.judged_right / self.departures if self.departures else None
+
+    @property
+    def learned_score(self) -> float | None:
+        """Mean Brier score of the learned curve."""
+        return self.brier_learned / self.checks if self.checks else None
+
+    @property
+    def baseline_score(self) -> float | None:
+        """Mean Brier score of the exponential."""
+        return self.brier_baseline / self.checks if self.checks else None
 
 
 def audit_sojourn(
     config_dir: Path, areas: Sequence[tuple[str, str]]
 ) -> list[SojournAudit]:
-    """Check each area's sojourn episodes against the truth.
+    """Check each area's sojourn model against the truth.
 
-    Reads the learner's stored state (``.storage/area_occupancy.sojourn.*``)
-    with the integration's own loader.
+    Reads the learner's stored episodes
+    (``.storage/area_occupancy.sojourn_learner.*``) with the integration's
+    own loader and fits them with its own code, so the audit grades exactly
+    what the integration would use.
 
     Raises:
         FileNotFoundError: If the instance has no truth or no sojourn store.
     """
     from custom_components.area_occupancy.data.sojourn import (  # noqa: PLC0415
+        SojournLearner,
         SojournState,
     )
 
     truth = read_truth(config_dir / TRUTH_FILE)
-    stores = sorted((config_dir / ".storage").glob("area_occupancy.sojourn.*"))
+    pattern = "area_occupancy.sojourn_learner.*"
+    stores = sorted((config_dir / ".storage").glob(pattern))
     if not stores:
-        raise FileNotFoundError(config_dir / ".storage" / "area_occupancy.sojourn.*")
+        raise FileNotFoundError(config_dir / ".storage" / pattern)
     data = json.loads(stores[-1].read_text(encoding="utf-8"))["data"]
     audits: list[SojournAudit] = []
     for _, name in areas:
-        audit = SojournAudit(area=name)
+        state = SojournState.from_dict(data[name]) if name in data else SojournState()
+        learner = SojournLearner(state)
+        audit = SojournAudit(area=name, eligible=state.eligible)
         occupied = _intersect(truth.occupied.get(name, []), truth.covered)
         empty = _subtract(truth.covered, occupied)
-        state = SojournState.from_dict(data[name]) if name in data else SojournState()
+        if state.episodes:
+            fit = learner.fit_for()
+            audit.departure_chance = fit.departure
         for episode in state.episodes:
-            start = episode.start
-            ended = start + timedelta(seconds=episode.silence_seconds)
+            start, ended = episode.start, episode.end
             if not any(a <= start and ended <= b for a, b in truth.covered):
                 continue
-            if episode.outcome == "exits":
-                audit.exits += 1
-                near = [(ended - EXIT_TOLERANCE, ended + EXIT_TOLERANCE)]
-                if _intersect(empty, near):
-                    audit.exits_right += 1
-            elif episode.outcome == "resumed":
-                audit.resumed += 1
-                if _intersect(empty, [(start, ended)]):
-                    audit.resumed_emptied += 1
-            else:
-                audit.other += 1
+            departed = bool(_intersect(empty, [(start, ended)]))
+            audit.episodes += 1
+            audit.departures += departed
+            fit = learner.fit_for(episode.context)
+            if (
+                fit.p_departed(
+                    episode.silence_seconds, episode.signal, episode.censored
+                )
+                > 0.5
+            ):
+                audit.judged += 1
+                audit.judged_right += departed
+            stayed = 0.0 if departed else 1.0
+            for check in SOJOURN_CHECKPOINTS:
+                if check >= episode.silence_seconds:
+                    break
+                learned = learner.survival_at(
+                    check,
+                    signal=episode.signal,
+                    context=episode.context,
+                    baseline_half_life=episode.half_life_seconds,
+                )
+                half_life = episode.half_life_seconds
+                baseline = 0.5 ** (check / half_life) if half_life > 0 else 0.5
+                audit.brier_learned += (learned - stayed) ** 2
+                audit.brier_baseline += (baseline - stayed) ** 2
+                audit.checks += 1
         audits.append(audit)
     return audits
 
 
 def format_audit(audits: Sequence[SojournAudit]) -> str:
-    """A table of the sojourn label audit."""
+    """A table of the sojourn model audit."""
 
     def pct(value: float | None) -> str:
         return "-" if value is None else f"{value:.0%}"
 
+    def num(value: float | None) -> str:
+        return "-" if value is None else f"{value:.3f}"
+
     header = (
-        f"{'sojourn labels':<16}{'exits':>7}{'right':>7}{'resumed':>9}"
-        f"{'emptied':>9}{'other':>7}{'exit prec':>11}{'exit recall':>13}"
+        f"{'sojourn':<16}{'use':>5}{'silences':>10}{'left':>6}{'q none':>8}"
+        f"{'q sig':>7}{'prec':>7}{'recall':>8}{'brier':>8}{'exp':>8}"
     )
     lines = [header, "-" * len(header)]
-    lines.extend(
-        f"{a.area:<16}{a.exits:>7}{a.exits_right:>7}{a.resumed:>9}"
-        f"{a.resumed_emptied:>9}{a.other:>7}{pct(a.exit_precision):>11}"
-        f"{pct(a.exit_recall):>13}"
-        for a in audits
-    )
+    for a in audits:
+        q = a.departure_chance
+        lines.append(
+            f"{a.area:<16}{'yes' if a.eligible else 'no':>5}{a.episodes:>10}"
+            f"{a.departures:>6}{num(q[0]) if q else '-':>8}"
+            f"{num(q[1]) if q else '-':>7}{pct(a.precision):>7}"
+            f"{pct(a.recall):>8}{num(a.learned_score):>8}{num(a.baseline_score):>8}"
+        )
     return "\n".join(lines)
 
 
