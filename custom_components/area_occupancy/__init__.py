@@ -59,6 +59,12 @@ from .const import (
 )
 from .coordinator import AreaOccupancyCoordinator
 from .data.health import SensorHealthRepairs, delete_pipeline_repairs
+from .data.house_context import (
+    HOUSE_ZONE,
+    STORE_KEY_PREFIX as HOUSE_CONTEXT_STORE_KEY_PREFIX,
+    STORE_VERSION as HOUSE_CONTEXT_STORE_VERSION,
+    house_statistic_ids,
+)
 from .data.learned_state import (
     STORE_KEY_PREFIX as LEARNED_STATE_STORE_KEY_PREFIX,
     STORE_VERSION as LEARNED_STATE_STORE_VERSION,
@@ -387,6 +393,10 @@ async def _async_remove_prior_statistics(
             }
             for zone in floors:
                 clear_area_statistics(hass, zone_statistics_key(zone, area_keys))
+            # The house-wide context series (#690).
+            clear_series(
+                hass, house_statistic_ids(zone_statistics_key(HOUSE_ZONE, area_keys))
+            )
     except Exception:
         _LOGGER.exception(
             "Failed to remove prior statistics during entry removal %s",
@@ -414,6 +424,7 @@ _ENTRY_STORES: tuple[tuple[str, int, str], ...] = (
     ("learned-fusion", FUSION_STORE_VERSION, FUSION_STORE_KEY_PREFIX),
     ("learned state", LEARNED_STATE_STORE_VERSION, LEARNED_STATE_STORE_KEY_PREFIX),
     ("zone statistics", PRIOR_STATISTICS_STORE_VERSION, ZONE_STORE_KEY_PREFIX),
+    ("house context", HOUSE_CONTEXT_STORE_VERSION, HOUSE_CONTEXT_STORE_KEY_PREFIX),
 )
 
 

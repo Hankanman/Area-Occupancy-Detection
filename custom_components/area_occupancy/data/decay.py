@@ -109,12 +109,11 @@ class Decay:
         self._keep_progress(old_half_life)
 
     def set_modifier_factor(self, factor: float) -> None:
-        """Set the adjacent-areas decay-stretch factor.
+        """Set a multiplier that stretches the half-life.
 
-        Coordinator calls this each tick with the value computed from
-        ``compute_decay_modifier``. Clamped to ``[1.0, +inf)`` since the
-        modifier is only ever a slowdown — a factor < 1 would speed
-        decay and is never the desired behaviour.
+        Nothing sets it since the adjacency decay modifier was retired
+        (#690); it stays 1.0 until a learner (sojourn) needs it. Clamped to
+        ``[1.0, +inf)``: a factor below 1 would speed decay.
 
         A change applies from now on, keeping the decay made so far
         (``_keep_progress``); otherwise the factor would jump up or down on

@@ -50,7 +50,6 @@ from .const import (
     ACCURACY_STORE_KEY_PREFIX,
     ACCURACY_STORE_VERSION,
     ACCURACY_TICK_BUFFER_MAXLEN,
-    ADJACENCY_TRANSITION_WINDOW_S,
     AWAY_STORE_KEY_PREFIX,
     AWAY_STORE_VERSION,
     CONF_AREA_ID,
@@ -65,6 +64,8 @@ from .const import (
     FUSION_STORE_VERSION,
     GROUND_TRUTH_STORE_KEY_PREFIX,
     GROUND_TRUTH_STORE_VERSION,
+    MAX_PRIOR,
+    MIN_PRIOR,
     OBSERVED_GAP_TOLERANCE_SECONDS,
     PRESENCE_RELEASE_HALF_LIFE,
     RETIRED_STORES,
@@ -77,17 +78,11 @@ from .const import (
     TRANSITION_SHADOW_STORE_VERSION,
 )
 from .data.activity import ActivityId
-from .data.adjacency import (
-    BoostContribution,
-    DecayModifierContribution,
-    Trajectory,
-    compute_adjacency_boost,
-    compute_decay_modifier,
-)
+from .data.adjacency import Trajectory
 from .data.analysis import run_full_analysis
 from .data.away import AwayPrior, AwayPriorState, Home, HouseholdAway, anyone_home
 from .data.config import IntegrationConfig
-from .data.continuity_shadow import ContinuityShadow, ContinuityState, half_life_ratio
+from .data.continuity_shadow import ContinuityShadow, ContinuityState
 from .data.door_hold import DOOR_HOLD_CONFIRMING_TYPES, DoorHold, DoorHoldState
 from .data.entity_type import (
     BINARY_INPUT_TYPES,
@@ -99,6 +94,7 @@ from .data.entity_type import (
 from .data.fusion import FusionLearner, FusionState, FusionTick
 from .data.ground_truth import LabelerState, LiveLabeler
 from .data.health import SensorHealthRepairs
+from .data.house_context import HOUSE_ZONE, HouseContext
 from .data.learned_state import (
     LearnedState,
     correlation_strength,
@@ -129,7 +125,7 @@ from .data.trajectory import TrajectoryTracker
 from .data.transition_shadow import TransitionShadow, TransitionShadowState
 from .db.transitions import AdjacencySnapshot, load_adjacency_snapshot
 from .time_utils import to_local
-from .utils import clamp_probability, evidence_value, format_area_names, logit
+from .utils import clamp_probability, evidence_value, format_area_names, logit, sigmoid
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -261,26 +257,6 @@ def _area_is_fading(area: Area) -> bool:
     )
 
 
-def _arrived_after(area: Area, departed_at: datetime | None) -> bool:
-    """Return whether one of the area's presence sensors fired after a departure.
-
-    The sensor must have become active within ``ADJACENCY_TRANSITION_WINDOW_S``
-    of ``departed_at`` and still be active. That is how the transition
-    learner recognises a move: the next area's evidence starts within the
-    window after the previous area's evidence ends.
-    """
-    if departed_at is None:
-        return False
-    window_end = departed_at + timedelta(seconds=ADJACENCY_TRANSITION_WINDOW_S)
-    return any(
-        entity.evidence is True
-        and entity.type.input_type in PRESENCE_INPUT_TYPES
-        and entity.last_updated is not None
-        and departed_at <= entity.last_updated <= window_end
-        for entity in area.entities.entities.values()
-    )
-
-
 class AccuracyStore(Store[dict[str, dict[str, Any]]]):
     """Store for the daily accuracy tallies.
 
@@ -358,31 +334,19 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._stop_requested: bool = False
         self._stop_listener_remove: CALLBACK_TYPE | None = None
 
-        # Adjacent-areas Phase 4 runtime state. The trajectory tracker
-        # records departures across the household so the per-area
-        # boost / decay-modifier paths can read a consistent snapshot.
+        # The trajectory tracker records departures across the household
+        # (where each person was before the area they're in now).
         # ``_ground_truth_presence`` holds whether each area's ground-truth
         # sensors were active on the previous tick, which is how ``update``
         # spots a departure.
-        # ``_lagged_probabilities`` holds the *previous* tick's
-        # probability per area — captured at the start of ``update``
-        # so the decay modifier and any future per-tick reader can't
-        # feed back on this tick's own outputs.
         self._trajectory_tracker = TrajectoryTracker()
         self._ground_truth_presence: dict[str, bool] = {}
-        self._lagged_probabilities: dict[str, float] = {}
         # In-memory adjacency index + transition counts. ``update`` runs on
         # every sensor state change, so it must not query SQLite; this is
         # reloaded by ``async_load_adjacency_snapshot`` whenever the
         # underlying tables can change (setup, options update, area purge,
         # hourly analysis).
         self._adjacency_snapshot = AdjacencySnapshot()
-        # Adjacency boosts computed once per tick from the snapshot, then
-        # read synchronously by ``Area.probability``.
-        self._adjacency_boosts: dict[str, BoostContribution] = {}
-        # Decay modifiers (Option 3a) precomputed alongside the boosts
-        # and applied to each entity's ``Decay.modifier_factor``.
-        self._adjacency_decay_modifiers: dict[str, DecayModifierContribution] = {}
         # Trust-score epic (#499), shadow mode: rolling per-area tick
         # observations scored hourly against motion-confirmed ground
         # truth. maxlen bounds memory to ~24h at the 10s decay cadence.
@@ -479,6 +443,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Away mode (#584): whether the house reads away, and each area's
         # learned away prior, used in place of its prior while it does.
         self._household: HouseholdAway = HouseholdAway()
+        # House-wide context (#690): per-area counts by context cell, which
+        # shift each area's prior, and house-wide hourly statistics.
+        self.house_context: HouseContext = HouseContext(hass, self.entry_id)
         # Each area's last non-stuck motion, for its away prior.
         self._last_area_motion: dict[str, datetime] = {}
         self._away_priors: dict[str, AwayPrior] = {}
@@ -955,6 +922,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Restore the prior statistics' hours in progress (#500)
             await self.prior_statistics.async_load(list(self.areas))
             await self.sensor_statistics.async_load(list(self.areas))
+            # The house-wide context counts and hour in progress (#690)
+            await self.house_context.async_load(list(self.areas))
 
             # Restore the daily accuracy tallies (#499) for known areas
             stored_accuracy = await self._accuracy_store.async_load() or {}
@@ -1086,16 +1055,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Returns:
             Dictionary with area data keyed by area name
         """
-        # Snapshot the previous tick's probabilities and occupancy
-        # state BEFORE this tick recomputes, so the adjacency boost and
-        # decay modifier read lagged values rather than feeding back on
-        # the in-progress recompute.
-        previous = self.data or {}
-        self._lagged_probabilities = {
-            name: float(entry.get("probability") or 0.0)
-            for name, entry in previous.items()
-        }
-
         now = dt_util.utcnow()
         # Motion anywhere ends "away" before any area's prior is read (#584).
         self._observe_household_motion(now)
@@ -1114,22 +1073,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 now=now,
             )
             self._ground_truth_presence[area_name] = present
-        # Compute adjacency boosts and decay modifiers from the in-memory
-        # snapshot. Nothing in this method awaits, so a state-change
-        # refresh completes without yielding to the event loop and
-        # without waiting on the executor pool. ``Area.probability``
-        # reads boosts via the cached dict; entity ``Decay`` instances
-        # pick up the modifier through ``set_modifier_factor`` below.
-        (
-            self._adjacency_boosts,
-            self._adjacency_decay_modifiers,
-        ) = self._compute_adjacency_state(now)
-        for area_name, modifier in self._adjacency_decay_modifiers.items():
-            area = self.areas.get(area_name)
-            if area is None:
-                continue
-            for entity in area.entities.entities.values():
-                entity.decay.set_modifier_factor(modifier.decay_modifier)
 
         for area_name, area in self.areas.items():
             self._observe_door_hold(area_name, area, now)
@@ -1148,7 +1091,38 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "last_updated": now,
             }
         self._observe_zones(now)
+        self._observe_house_context(now)
         return result
+
+    def _observe_house_context(self, now: datetime) -> None:
+        """Feed this tick into the house-wide context (#690).
+
+        Read on the next tick: an area's factor comes from its previous
+        cell, so nothing decided this tick feeds back into its context.
+        """
+        labels = {
+            name: self._latest_labels[name]
+            for name in self.areas
+            if name in self._latest_labels
+        }
+        if not labels:
+            return
+        # The house's state as the probability sees it: people moving about
+        # count as home even while the phones say away.
+        if self.household_away(now):
+            home: Home = "away"
+        elif self.anyone_home() == "unknown":
+            home = "unknown"
+        else:
+            home = "home"
+        self.house_context.observe(
+            now,
+            labels=labels,
+            observed=self._latest_observed,
+            adjacency=self._adjacency_snapshot.adjacency_index,
+            home=home,
+            stat_key=self.zone_statistics_key(HOUSE_ZONE),
+        )
 
     def _observe_zones(self, now: datetime) -> None:
         """Feed this tick into the zones' prior statistics (#557).
@@ -1472,16 +1446,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if area.config.closed_door_hold or not area.config.decay.enabled:
             self._continuity.pop(area_name, None)
             return
-        modifier = self._adjacency_decay_modifiers.get(area_name)
-        ratio = (
-            half_life_ratio(
-                modifier.base_half_life_seconds,
-                modifier.effective_half_life_seconds,
-                modifier.silence_score,
-            )
-            if modifier is not None and modifier.base_half_life_seconds > 0
-            else 1.0
-        )
+        # The adjacency silence score that drove continuity's stretch went
+        # with the decay modifier (#690). Continuity folds into sojourn
+        # (#745), so until then its stretch is neutral.
+        ratio = 1.0
         neighbours = self._adjacency_snapshot.adjacency_index.get(area_name, set())
         present, doors_open, neighbour_labels = self._episode_inputs(area, neighbours)
         self._continuity.setdefault(area_name, ContinuityShadow()).observe(
@@ -1622,33 +1590,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             {name: hold.state.to_dict() for name, hold in self._door_holds.items()}
         )
 
-    # --- Adjacent-areas (Phase 4) accessors ---
-    @property
-    def lagged_probabilities(self) -> dict[str, float]:
-        """Return the previous tick's per-area probability snapshot.
-
-        Read by the decay modifier so its silence-score is computed
-        against last-tick occupancy of adjacent areas, not the values
-        being recomputed in the current tick.
-        """
-        return self._lagged_probabilities
-
-    def adjacency_boost_for(self, area_name: str) -> BoostContribution | None:
-        """Return the cached adjacency boost for ``area_name`` this tick.
-
-        Returns ``None`` when no boost has been computed this tick (e.g.
-        called outside an active ``update``) or the area isn't in the
-        cache yet. ``Area.probability`` calls this and falls through
-        unmodified when ``None``.
-        """
-        return self._adjacency_boosts.get(area_name)
-
-    def adjacency_decay_modifier_for(
-        self, area_name: str
-    ) -> DecayModifierContribution | None:
-        """Return the cached decay modifier for ``area_name`` this tick."""
-        return self._adjacency_decay_modifiers.get(area_name)
-
     def _motion_reporting(self, area_name: str, area: Area, now: datetime) -> bool:
         """Whether the area is watched: a motion sensor reporting (#574).
 
@@ -1712,6 +1653,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.warning(
                     "Could not prepare the zone statistics for %s: %s", key, err
                 )
+        try:
+            await self.house_context.async_prepare(self.zone_statistics_key(HOUSE_ZONE))
+        except (HomeAssistantError, OSError, RuntimeError) as err:
+            _LOGGER.warning("Could not prepare the house context statistics: %s", err)
 
     async def async_apply_sensor_statistics(self) -> None:
         """Put the statistics' likelihoods in use (#500, #721).
@@ -2006,16 +1951,23 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._away_priors.get(area_name)
 
     def prior_in_force(self, area_name: str, home_prior: float) -> float:
-        """An area's prior right now: its away prior while the house is away.
+        """An area's prior right now.
+
+        Its away prior while the house is away (#584). Otherwise its learned
+        prior shifted by what its current house-wide context has shown
+        (#690): no shift until the area has a day of counted context.
 
         Args:
             area_name: The area.
             home_prior: Its learned prior.
         """
-        if not self.household_away():
+        if self.household_away():
+            learner = self._away_priors.get(area_name) or AwayPrior()
+            return learner.value(home_prior)
+        offset = self.house_context.factor_for(area_name)
+        if offset == 0.0:
             return home_prior
-        learner = self._away_priors.get(area_name) or AwayPrior()
-        return learner.value(home_prior)
+        return max(MIN_PRIOR, min(MAX_PRIOR, sigmoid(logit(home_prior) + offset)))
 
     async def async_save_away_priors(self) -> None:
         """Persist the learned away priors via the HA storage helper."""
@@ -2046,54 +1998,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 for name, learner in self._fusion_learners.items()
             }
         )
-
-    def _compute_adjacency_state(
-        self, now: datetime
-    ) -> tuple[dict[str, BoostContribution], dict[str, DecayModifierContribution]]:
-        """Compute boosts and decay modifiers for every area.
-
-        Reads only the in-memory adjacency snapshot, so it is safe to
-        call on the event loop from every refresh.
-        """
-        boosts: dict[str, BoostContribution] = {}
-        modifiers: dict[str, DecayModifierContribution] = {}
-        snapshot = self._adjacency_snapshot
-        adjacency_index = snapshot.adjacency_index
-        lagged = self._lagged_probabilities
-
-        for area_name, area in self.areas.items():
-            trajectory = self.trajectory_for(area_name, now=now)
-            # Boost only an area whose own sensors confirm the move: one of
-            # them fired after the departure, within the window the learner
-            # uses for a transition. Without that check the boost acts on
-            # areas nobody walked into, including ones still decaying from
-            # earlier, and lifting those back over the threshold is what
-            # made probabilities spike in an empty house.
-            if trajectory.prev_area is not None and _arrived_after(
-                area, trajectory.prev_end_time
-            ):
-                boosts[area_name] = compute_adjacency_boost(
-                    target_area=area_name,
-                    trajectory=trajectory,
-                    lookup=snapshot.lookup,
-                )
-            # Decay modifier still fires even with no trajectory — the
-            # 1-hop fallback ``P(target → neighbour)`` is meaningful when
-            # adjacent neighbours are silent. ``base_half_life_seconds=1.0``
-            # makes the diagnostic ``effective_half_life_seconds`` field
-            # carry the unit-less modifier value; the actual per-entity
-            # stretch is applied via ``Decay.set_modifier_factor`` after
-            # this returns.
-            if adjacency_index.get(area_name):
-                modifiers[area_name] = compute_decay_modifier(
-                    target_area=area_name,
-                    adjacency_index=adjacency_index,
-                    lagged_probabilities=lagged,
-                    trajectory=trajectory,
-                    lookup=snapshot.lookup,
-                    base_half_life_seconds=1.0,
-                )
-        return boosts, modifiers
 
     def adjacency_index(self) -> dict[str, set[str]]:
         """Each area's configured neighbours, by AOD area name.
@@ -2190,6 +2094,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("prior statistics", self.prior_statistics.async_save),
             ("sensor statistics", self.sensor_statistics.async_save),
             ("zone statistics", self.zone_statistics.async_save),
+            ("house context", self.house_context.async_save),
             ("live transition counts", self.async_save_transition_shadow),
             ("ground-truth labellers", self.async_save_ground_truth),
             ("continuity shadow", self.async_save_continuity),
@@ -2390,6 +2295,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             area_name, area.statistics_key, list(area.entities.entities)
         )
         self._transition_shadow.forget_area(area_name)
+        self.house_context.forget_area(area_name)
         self.learned_state.forget(area.statistics_key)
         _ = self._cached_correlations.pop(area_name, None)
 
@@ -2463,6 +2369,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             if area_name:
                 self._transition_shadow.forget_area(area_name)
+                self.house_context.forget_area(area_name)
             self.learned_state.forget(area_id)
 
             _LOGGER.info(
@@ -2756,6 +2663,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 is_occupied = probability >= area.threshold()
                 self._record_shadow_tick(area_name, area, now, probability, is_occupied)
             self._observe_zones(now)
+            self._observe_house_context(now)
 
         # Reschedule the timer — but not if shutdown was signalled
         # during ``async_refresh``. Same rearm-leak avoidance as the

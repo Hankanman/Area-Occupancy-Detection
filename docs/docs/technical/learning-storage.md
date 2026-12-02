@@ -33,7 +33,8 @@ hours and is shared between them equally.
 |---|---|
 | `area_occupancy.learned_state.<entry>` | Per area (by area id): the prior and its weekly slots, each sensor's learned likelihoods, decay and evidence, and the correlation multipliers. Restored at startup until the first analysis runs. `migrated` records that the old database is no longer needed. |
 | `area_occupancy.prior_statistics.<entry>`, `…sensor_statistics…`, `…zone_statistics…` | The hour in progress for each series, and which areas and sensors have been seeded |
-| `area_occupancy.transition_shadow.<entry>` | The learned area-to-area transition counts behind the adjacency boost |
+| `area_occupancy.transition_shadow.<entry>` | The learned area-to-area transition counts (for sojourn and prediction) |
+| `area_occupancy.house_context.<entry>` | Each area's observed and occupied time per house-wide context cell (#690), and the house's hour in progress |
 
 The Stores are saved every ten minutes, when Home Assistant stops, and at
 the end of every analysis.

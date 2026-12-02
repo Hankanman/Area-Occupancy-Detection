@@ -1,9 +1,8 @@
-"""Household-wide trajectory tracker for the adjacent-areas Phase 4 wiring.
+"""Household-wide trajectory tracker: the areas the household just left.
 
-The boost (``compute_adjacency_boost``) and decay modifier
-(``compute_decay_modifier``) need a ``Trajectory`` describing the two
-areas the household most recently left, other than the target. This
-module owns that rolling state and exposes:
+A ``Trajectory`` describes the two areas the household most recently left,
+other than the target, for the learners that read the household's moves
+(sojourn, prediction). This module owns that rolling state and exposes:
 
 * :meth:`TrajectoryTracker.observe` — call once per area per coordinator
   refresh with whether the area's ground-truth presence evidence (motion,
