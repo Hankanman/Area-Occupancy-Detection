@@ -288,6 +288,46 @@ class TestGateCalendar:
         assert learner.gate(T0 + timedelta(days=14))["reason"] == "collecting"
         assert learner.gate(T0 + timedelta(days=30))["open"] is False
 
+    def test_future_dated_scores_do_not_count(self) -> None:
+        """A clock set back: scores dated after today are ignored."""
+        learner = _gated(
+            _tally(0.5, on=False, truth=True, seconds=WEEK),
+            _tally(0.9, on=True, truth=True, seconds=WEEK),
+        )
+        assert learner.gate(T0 - timedelta(days=1))["reason"] == "collecting"
+
+    async def test_a_new_day_rechecks_the_gates(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A gate that shut at midnight stops its weights before the next tick."""
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        entity_id, entity = _learnable(area)
+        learner = coordinator.ensure_fusion_learner(area_name)
+        learner.state.weights = {entity_id: 0.9}
+        _open_gate(learner)
+        now = dt_util.utcnow()
+        coordinator.refresh_fusion_gates(now)
+        assert entity.learned_fusion is not None
+
+        coordinator.refresh_fusion_gates(now + timedelta(days=15))
+        assert entity.learned_fusion is None
+
+
+def _typed(input_type: InputType) -> object:
+    """A stand-in entity: fusion_logit only reads its input type."""
+
+    class _Type:
+        pass
+
+    class _Entity:
+        pass
+
+    entity = _Entity()
+    entity.type = _Type()  # type: ignore[attr-defined]
+    entity.type.input_type = input_type  # type: ignore[attr-defined]
+    return entity
+
 
 class TestUncappedLogit:
     """The offset comes from the logit before any clamp (review of #751)."""
@@ -323,6 +363,25 @@ class TestUncappedLogit:
             evidence_logit(presence, 0.3, {}, 0.5) if presence else logit(0.15)
         ) + (0.2 * evidence_logit(environmental, 0.5, {}) if environmental else 0.0)
         assert fusion_logit(entities, 0.3, {}, 0.5) == pytest.approx(expected)
+
+    def test_environmental_confidence_keeps_its_clamp(self) -> None:
+        """Presence logit -2, environmental logit 10.
+
+        Live: env confidence clamps to 0.99, so the sum is
+        -2 + 0.2 * logit(0.99) = -2 + 0.919 = -1.081 (p 0.253), not
+        -2 + 0.2 * 10 = 0 (p 0.5).
+        """
+        with patch(
+            "custom_components.area_occupancy.utils.evidence_logit",
+            side_effect=lambda entities, prior=0.5, *a, **k: (
+                -2.0 if "p" in entities else 10.0
+            ),
+        ):
+            presence = _typed(InputType.DOOR)
+            environmental = _typed(InputType.CO2)
+            z = fusion_logit({"p": presence, "e": environmental}, 0.3)
+        assert z == pytest.approx(-2.0 + 0.2 * logit(0.99))
+        assert sigmoid(z) == pytest.approx(0.2533, abs=1e-4)
 
     async def test_a_saturated_tick_keeps_its_true_offset(
         self, coordinator: AreaOccupancyCoordinator

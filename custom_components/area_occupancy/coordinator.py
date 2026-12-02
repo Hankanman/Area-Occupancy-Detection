@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 import contextlib
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import logging
 import math
 from typing import Any, cast
@@ -468,6 +468,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # sensors carry their learned weights (apply_learned_fusion).
         self._fusion_ticks: dict[str, deque[FusionTick]] = {}
         self._fusion_learners: dict[str, FusionLearner] = {}
+        # The local date the gates were last checked. A gate only changes
+        # with the scores (each analysis) or the date (its 14-day window),
+        # so a new day re-checks them before the next tick uses a weight.
+        self._fusion_gate_date: date | None = None
         self._fusion_store: Store[dict[str, dict[str, Any]]] = Store(
             hass,
             FUSION_STORE_VERSION,
@@ -1071,6 +1075,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._observe_household_motion(now)
         self._published_away = self.household_away(now)
         self._published_shifts = self._context_shifts()
+        # A fusion gate whose scores left its window at midnight shuts
+        # before this tick's probabilities use a learned weight (#501).
+        self.refresh_fusion_gates(now)
         # Record departures before this tick's boosts are computed. An area
         # is left when its ground-truth sensors go quiet, which is the event
         # the transition learner records. Its probability dropping below the
@@ -2057,7 +2064,20 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the area's fusion learner, creating it if absent."""
         return self._fusion_learners.setdefault(area_name, FusionLearner())
 
-    def apply_learned_fusion(self, area_name: str) -> bool:
+    def refresh_fusion_gates(self, now: datetime) -> None:
+        """Re-check every area's fusion gate on a new local day.
+
+        Scores leave a gate's window at midnight, so a gate can shut
+        between analyses; this runs before each tick's probabilities.
+        """
+        today = to_local(now).date()
+        if today == self._fusion_gate_date:
+            return
+        self._fusion_gate_date = today
+        for area_name in self.areas:
+            _ = self.apply_learned_fusion(area_name, now)
+
+    def apply_learned_fusion(self, area_name: str, now: datetime | None = None) -> bool:
         """Hand the area's sensors their learned weights while its gate is open.
 
         Each learnable sensor gets (learned weight, samples), which its
@@ -2086,7 +2106,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             if dropped:
                 _LOGGER.debug("Fusion for area %s: forgot %s", area_name, dropped)
-        engaged = learner is not None and learner.gate(dt_util.utcnow())["open"]
+        engaged = learner is not None and learner.gate(now or dt_util.utcnow())["open"]
         for entity_id, entity in area.entities.entities.items():
             learned = learner.state.weights.get(entity_id) if learner else None
             if (

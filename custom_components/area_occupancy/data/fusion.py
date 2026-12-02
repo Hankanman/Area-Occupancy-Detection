@@ -435,13 +435,18 @@ class FusionLearner:
     ) -> tuple[list[str], dict[str, CalibrationTally]]:
         """The latest ``days`` of tallies, and their sums per model.
 
-        With ``now``, only dates in the ``days`` calendar days up to its
-        local date count, so scores left from long ago don't.
+        With ``now``, only dates in the ``days`` calendar days up to and
+        including its local date count, so neither scores from long ago nor
+        future-dated ones (a clock set back) do.
         """
-        latest = sorted(self.state.score_days)[-days:]
+        latest = sorted(self.state.score_days)
         if now is not None:
-            first = (to_local(now).date() - timedelta(days=days - 1)).isoformat()
-            latest = [day for day in latest if day >= first]
+            today = to_local(now).date()
+            first = (today - timedelta(days=days - 1)).isoformat()
+            # Bounded on both sides: a clock that went backwards mustn't let
+            # future-dated scores count or crowd out today's.
+            latest = [d for d in latest if first <= d <= today.isoformat()]
+        latest = latest[-days:]
         pooled = {CONFIGURED: CalibrationTally(), LEARNED: CalibrationTally()}
         for day in latest:
             for model, tally in pooled.items():

@@ -442,9 +442,11 @@ def fusion_logit(
     """The live sensor logit before any clamp, for learned fusion (#501).
 
     Presence evidence plus environmental evidence at its damping, as
-    :func:`combined_probability` adds them, but without the 0.01/0.99
-    clamps in between: a tick pinned at 0.99 (a television playing in an
-    empty room) keeps the logit that put it there. The activity boost and
+    :func:`combined_probability` adds them, but without the 0.01/0.99 clamp
+    on presence or on the result: a tick pinned at 0.99 (a television
+    playing in an empty room) keeps the logit that put it there.
+    Environmental confidence keeps its clamp, as in the live path, where it
+    bounds that channel's share before damping. The activity boost and
     the closed-door hold come after this and are not part of it.
     """
     from .data.entity_type import (  # noqa: PLC0415
@@ -469,9 +471,10 @@ def fusion_logit(
         else logit(prior * 0.5)
     )
     if environmental:
-        z += ENVIRONMENTAL_DAMPING * evidence_logit(
-            environmental, prior=0.5, correlations=correlations
-        )
+        # The live path clamps environmental confidence before damping it,
+        # so do the same: that clamp is part of the model, not an output cap.
+        z_env = evidence_logit(environmental, prior=0.5, correlations=correlations)
+        z += ENVIRONMENTAL_DAMPING * logit(clamp_probability(sigmoid(z_env)))
     return z
 
 
