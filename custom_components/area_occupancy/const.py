@@ -504,15 +504,17 @@ AWAY_PRIOR_PSEUDO_SECONDS: Final = 86400.0
 
 # --- House-wide context (#690) ---
 # How much observed time the area's overall share counts for when a cell's
-# share is blended with it: four hours, so a cell needs several hours of
-# its own before it moves the prior far.
-CONTEXT_PSEUDO_SECONDS: Final = 14400.0
+# share is blended with it: twelve hours, so a context moves the prior far
+# only once the area has spent many hours in it (four hours let bedroom
+# contexts with mislabelled sleepers swing too hard on the harness).
+CONTEXT_PSEUDO_SECONDS: Final = 43200.0
 # Counted time an area needs before context adjusts its prior at all: a
 # day, so a new install (or a new area) reads exactly as without it.
 CONTEXT_MIN_OBSERVED_SECONDS: Final = 86400.0
-# Largest logit offset context can give a prior (about a 7.4× change in
-# the odds), however lopsided a cell's history.
-CONTEXT_MAX_LOGIT: Final = 2.0
+# Largest logit offset context can give a prior (about a 2.7× change in
+# the odds), however lopsided a cell's history. A raise is also stopped
+# short of the area's threshold (coordinator.prior_in_force).
+CONTEXT_MAX_LOGIT: Final = 1.0
 
 # --- Learned sensor fusion (#501, shadow mode) ---
 # Store version and key prefix for the per-entry learned-weight state,

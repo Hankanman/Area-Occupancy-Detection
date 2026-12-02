@@ -68,6 +68,7 @@ from .const import (
     MIN_PRIOR,
     OBSERVED_GAP_TOLERANCE_SECONDS,
     PRESENCE_RELEASE_HALF_LIFE,
+    PRIOR_FLOOR_THRESHOLD_MARGIN,
     RETIRED_STORES,
     SAVE_INTERVAL,
     SHOWER_SHADOW_STORE_KEY_PREFIX,
@@ -1950,16 +1951,21 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """The area's away-prior learner, if it has ticked."""
         return self._away_priors.get(area_name)
 
-    def prior_in_force(self, area_name: str, home_prior: float) -> float:
+    def prior_in_force(
+        self, area_name: str, home_prior: float, threshold: float | None = None
+    ) -> float:
         """An area's prior right now.
 
         Its away prior while the house is away (#584). Otherwise its learned
         prior shifted by what its current house-wide context has shown
-        (#690): no shift until the area has a day of counted context.
+        (#690): no shift until the area has a day of counted context, and
+        never raised to the area's threshold.
 
         Args:
             area_name: The area.
             home_prior: Its learned prior.
+            threshold: The area's occupancy threshold, which a raise stops
+                short of.
         """
         if self.household_away():
             learner = self._away_priors.get(area_name) or AwayPrior()
@@ -1967,7 +1973,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         offset = self.house_context.factor_for(area_name)
         if offset == 0.0:
             return home_prior
-        return max(MIN_PRIOR, min(MAX_PRIOR, sigmoid(logit(home_prior) + offset)))
+        shifted = max(MIN_PRIOR, min(MAX_PRIOR, sigmoid(logit(home_prior) + offset)))
+        if offset > 0 and threshold is not None:
+            # Context alone must never hold an empty room occupied: raised,
+            # the prior stops short of the threshold, as prior floors do
+            # (#435). Whether someone is still there is for the evidence
+            # (and sojourn) to say. A learned prior already above that line
+            # isn't lowered here, just not raised further.
+            ceiling = max(home_prior, threshold - PRIOR_FLOOR_THRESHOLD_MARGIN)
+            shifted = min(shifted, ceiling)
+        return shifted
 
     async def async_save_away_priors(self) -> None:
         """Persist the learned away priors via the HA storage helper."""

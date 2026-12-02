@@ -83,17 +83,17 @@ class TestFactor:
     def test_hand_computed_shift(self) -> None:
         """Overall 20% occupied; a 10-hour cell occupied 50% of its time.
 
-        Shrunk share = (5 h + 4 h × 0.2) / (10 h + 4 h) = 5.8 / 14
-        Shift = logit(5.8 / 14) − logit(0.2).
+        Shrunk share = (5 h + 12 h × 0.2) / (10 h + 12 h) = 7.4 / 22
+        Shift = logit(7.4 / 22) − logit(0.2) ≈ 0.707 (inside the ±1 bound).
         """
+        assert CONTEXT_PSEUDO_SECONDS == 12 * HOUR
         counts = ContextCounts(
             cells={"home|1|0": [5 * HOUR, 10 * HOUR], "home|0|3": [3 * HOUR, 30 * HOUR]}
         )
         occupied, observed = counts.totals()
         assert occupied / observed == pytest.approx(0.2)
-        expected = logit(5.8 / 14) - logit(0.2)
+        expected = logit(7.4 / 22) - logit(0.2)
         assert counts.factor("home|1|0") == pytest.approx(expected)
-        assert CONTEXT_PSEUDO_SECONDS == 4 * HOUR
 
     def test_an_unseen_cell_shifts_nothing(self) -> None:
         counts = ContextCounts(cells={"home|0|3": [0.2 * DAY * 2, DAY * 2]})
@@ -260,6 +260,27 @@ class TestCoordinator:
         assert area.area_prior() == pytest.approx(
             1 / (1 + math.exp(-(logit(home_prior) + offset)))
         )
+
+    async def test_a_raise_stops_short_of_the_threshold(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Context alone can't hold an empty room occupied (as floors, #435)."""
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        area.prior.global_prior = 0.45
+        home_prior = area.prior.value
+        threshold = area.config.threshold
+        assert home_prior < threshold
+        # A night context: occupied nearly all of 3 days, the rest 10%.
+        coordinator.house_context._counts[area_name] = ContextCounts(  # noqa: SLF001
+            cells={
+                "home|3|3": [72 * HOUR, 72 * HOUR],
+                "home|0|3": [7.2 * HOUR, 72 * HOUR],
+            },
+            last_cell="home|3|3",
+        )
+        assert coordinator.house_context.factor_for(area_name) > 0
+        assert area.area_prior() == pytest.approx(threshold - 0.01)
 
     async def test_away_mode_takes_over_while_away(
         self, coordinator: AreaOccupancyCoordinator

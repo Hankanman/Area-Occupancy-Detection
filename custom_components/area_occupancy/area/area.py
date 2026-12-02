@@ -395,7 +395,9 @@ class Area:
         Returns:
             Prior probability (0.0-1.0)
         """
-        return self.coordinator.prior_in_force(self.area_name, self.prior.value)
+        return self.coordinator.prior_in_force(
+            self.area_name, self.prior.value, self.config.threshold
+        )
 
     def decay(self) -> float:
         """Calculate the current decay probability (0.0-1.0) for this area.
