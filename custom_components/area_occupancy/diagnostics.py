@@ -328,10 +328,10 @@ def _area_snapshot(
         fusion = coordinator.fusion_learner_for(area_name)
         if fusion is not None:
             fusion_defaults = {
-                entity_id: getattr(entity, "effective_weight", entity.weight)
+                entity_id: entity.configured_weight
                 for entity_id, entity in area.entities.entities.items()
             }
-            current["fusion"] = fusion.snapshot(fusion_defaults)
+            current["fusion"] = fusion.snapshot(fusion_defaults, dt_util.utcnow())
         snapshot["current"] = current
     except Exception as err:  # noqa: BLE001 — see docstring
         _LOGGER.warning(

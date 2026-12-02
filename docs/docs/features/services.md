@@ -256,4 +256,4 @@ A half-life of `0` means "follow this area's purpose default". If you set a valu
 
 Structural configuration stays in the UI: which entities belong to an area, the adjacent areas, custom sensors, and the area's purpose. Adjacency has to be mirrored onto the neighbouring areas to stay consistent, and reshaping an area from an automation is not something the integration tries to support.
 
-Per-sensor-type weights are also not settable. They are calibration rather than automation, and learned sensor fusion is intended to derive them per home.
+Per-sensor-type weights are also not settable. They are calibration rather than automation, and from 2026.12.1 learned sensor fusion adjusts them per home.

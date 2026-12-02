@@ -260,6 +260,9 @@ ACTIVITY_BOOST_FADE_LOGIT: Final[float] = 1.0
 # Safety bounds
 MIN_PROBABILITY: Final = 0.01
 MAX_PROBABILITY: Final = 0.99
+# How much of the environmental channel's logit is added to presence's
+# (utils.combined_probability): environmental readings support, never drive.
+ENVIRONMENTAL_DAMPING: Final = 0.2
 
 # Lowest probability a single fully active ground-truth sensor (motion, sleep)
 # at full weight implies, whatever the area's prior. The fixed logit
@@ -440,11 +443,13 @@ MAX_TICK_GAP_SECONDS: Final = 60.0
 
 # --- Stores retired in 2026.12.1 (#745) ---
 # The online prior (#500) and the shadow likelihoods (#603) duplicated what
-# the statistics learn live. Their Stores are deleted at startup and on
-# entry removal: (version, key prefix).
+# the statistics learn live. The shadow fusion learner's weights were learned
+# on the wrong model (#501) and start again under a new key. Their Stores
+# are deleted at startup and on entry removal: (version, key prefix).
 RETIRED_STORES: Final[tuple[tuple[int, str], ...]] = (
     (2, f"{DOMAIN}.online_prior"),
     (1, f"{DOMAIN}.likelihood_shadow"),
+    (1, f"{DOMAIN}.fusion"),
 )
 
 # --- Accuracy history (#499, shadow mode) ---
@@ -522,24 +527,32 @@ CONTEXT_MIN_OBSERVED_SECONDS: Final = 86400.0
 # area's threshold (coordinator.prior_in_force).
 CONTEXT_MAX_LOGIT: Final = 1.0
 
-# --- Learned sensor fusion (#501, shadow mode) ---
-# Store version and key prefix for the per-entry learned-weight state,
-# shared between the coordinator (persistence) and __init__.py (removal
-# cleanup), mirroring the online-prior pair above.
+# --- Learned sensor fusion (#501) ---
+# Per-entry learned-weight state. A new key in 2026.12.1: the shadow
+# learner's Store ({DOMAIN}.fusion, retired above) trained against the
+# prior alone, without motion, so its weights don't carry over.
 FUSION_STORE_VERSION: Final = 1
-FUSION_STORE_KEY_PREFIX: Final = f"{DOMAIN}.fusion"
-# First-pass tunables (shadow-only: they shape what the diagnostics
-# report, not any live behavior). Tune from real diagnostics exports
-# before the #499-gated promotion is ever considered.
+FUSION_STORE_KEY_PREFIX: Final = f"{DOMAIN}.learned_fusion"
 # One gradient pass per hourly analysis cycle over a ~24h tick window;
 # the small rate + L2 anchor keep a day's batch from swinging a weight
-# far from its live default without sustained evidence.
+# far from its configured value without sustained evidence.
 FUSION_LEARNING_RATE: Final = 0.05
 FUSION_L2: Final = 0.01
-# Ticks observed for an area before learned weights are even reported
-# (~3h at the 10s cadence — enough to stop reporting pure noise, small
-# enough that diagnostics become informative on day one).
+# Ticks observed for an area before learned weights are reported or scored
+# (~3h at the 10s cadence).
 FUSION_MIN_SAMPLES: Final = 1000
+# Ticks of evidence at which a sensor's weight sits halfway between its
+# configured and learned values: a day of the sensor being active. Its
+# weight is configured + n/(n + this) × (learned − configured).
+FUSION_SHRINK_SAMPLES: Final = 8640
+# The gate: an area uses its learned weights only while its latest days of
+# out-of-sample scoring say they do no worse than the configured weights.
+# Days pooled, and the scored time needed before it can open.
+FUSION_GATE_DAYS: Final = 14
+FUSION_GATE_MIN_SECONDS: Final = 7 * 86400.0
+# How much worse the learned weights' calibration error may be while they
+# match or beat the configured weights' agreement.
+FUSION_GATE_ECE_TOLERANCE: Final = 0.01
 
 MIN_CORRELATION_SAMPLES: Final = 50
 # Minimum confidence for correlation to be considered significant

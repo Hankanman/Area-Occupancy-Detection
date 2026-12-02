@@ -284,7 +284,9 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
     Shadow mode: computes calibration + decision-stability metrics from
     the coordinator's rolling tick buffer and the motion-confirmed
     occupied intervals, caches them for diagnostics, and logs a summary.
-    Nothing feeds back into probability, thresholds, or decay.
+    The metrics feed nothing back. The same pass trains learned fusion
+    (#501), whose weights do reach the probability while an area's gate
+    is open.
     """
     # Lazy import mirrors the transition-learning step's pattern.
     from .metrics import (  # noqa: PLC0415
@@ -323,34 +325,30 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
                 scored_until=unscored[-1].timestamp,
             )
 
-        # Learned-fusion shadow update (#501): one gradient pass over the
-        # same window's fusion ticks against the SAME ground-truth
-        # intervals the metrics above scored with. Weight defaults (the
-        # L2 anchors / cold-start values) are the live pipeline's current
-        # effective weights.
+        # Learned fusion (#501): score the configured against the learned
+        # weights on the window's new ticks, then one gradient pass over
+        # them, against the same ground truth the metrics above scored
+        # with. The anchors and cold-start values are the configured
+        # weights (configured weight x information gain).
+        area = coordinator.areas[area_name]
         learner = coordinator.fusion_learner_for(area_name)
         if learner is not None:
             dropped = learner.sync_entities(
                 {
                     entity_id: entity_signature(entity)
-                    for entity_id, entity in coordinator.areas[
-                        area_name
-                    ].entities.entities.items()
+                    for entity_id, entity in area.entities.entities.items()
                 }
             )
             if dropped:
-                _LOGGER.debug(
-                    "Fusion (shadow) for area %s: forgot %s", area_name, dropped
-                )
+                _LOGGER.debug("Fusion for area %s: forgot %s", area_name, dropped)
         fusion_ticks = [
             t
             for t in coordinator.fusion_ticks_for(area_name)
             if t.timestamp >= window_start
         ]
         if fusion_ticks:
-            area = coordinator.areas[area_name]
             defaults = {
-                entity_id: getattr(entity, "effective_weight", entity.weight)
+                entity_id: entity.configured_weight
                 for entity_id, entity in area.entities.entities.items()
             }
             learner = coordinator.ensure_fusion_learner(area_name)
@@ -359,13 +357,14 @@ async def _run_shadow_metrics(coordinator: AreaOccupancyCoordinator) -> None:
             learner.score(fusion_ticks, intervals, defaults, area.config.threshold)
             consumed = learner.update(fusion_ticks, intervals, defaults)
             _LOGGER.debug(
-                "Fusion (shadow) for area %s: consumed=%d total_samples=%d "
-                "tracked_entities=%d",
+                "Fusion for area %s: consumed=%d total_samples=%d tracked_entities=%d",
                 area_name,
                 consumed,
                 learner.state.samples,
                 len(learner.state.weights),
             )
+        engaged = coordinator.apply_learned_fusion(area_name)
+        _LOGGER.debug("Fusion for area %s: engaged=%s", area_name, engaged)
         _LOGGER.debug(
             "Accuracy (shadow) for area %s: samples=%d ece=%.4f agreement=%.3f "
             "false_on=%s false_off=%s decision_flips=%d truth_flips=%d",

@@ -33,6 +33,7 @@ from .entity_type import (
     EntityType,
     InputType,
 )
+from .fusion import blend_weight
 from .purpose import AreaPurpose, get_default_decay_half_life
 from .types import GaussianParams
 
@@ -176,6 +177,10 @@ class Entity:
     # starts to decay: the area's motion timeout for a PIR-like motion
     # sensor (set by the coordinator from the live labeller's call), else 0.
     decay_delay: float = 0.0
+    # Learned sensor fusion (#501): (learned weight, samples) while the
+    # area's gate is open, set by the coordinator after each analysis; None
+    # uses the configured weight. Never set for motion or sleep.
+    learned_fusion: tuple[float, int] | None = None
 
     def __post_init__(self) -> None:
         """Validate that either hass or state_provider is provided.
@@ -550,9 +555,21 @@ class Entity:
         return min(1.0, abs(pgt - pgf) / denominator)
 
     @property
-    def effective_weight(self) -> float:
-        """Weight scaled by information gain — uninformative sensors contribute less."""
+    def configured_weight(self) -> float:
+        """Weight scaled by information gain: uninformative sensors count less."""
         return self.weight * self.information_gain
+
+    @property
+    def effective_weight(self) -> float:
+        """The weight the probability uses.
+
+        The configured weight, moved towards the learned one (#501) while
+        the area's fusion gate is open.
+        """
+        if self.learned_fusion is None:
+            return self.configured_weight
+        learned, samples = self.learned_fusion
+        return blend_weight(self.configured_weight, learned, samples)
 
     @property
     def evidence(self) -> bool | None:
@@ -1428,7 +1445,8 @@ class EntityManager:
         states and active range. Anything else starts fresh, as it must: a
         media player whose active states changed has learned what the old
         states meant. Motion and sleep likelihoods come from config and are
-        never carried. Weights always come from config.
+        never carried. Configured weights always come from config; a learned
+        fusion weight (#501) is carried with the likelihoods.
 
         Args:
             keep_learned: Carry the learned likelihoods too (``False`` for a
@@ -1457,6 +1475,7 @@ class EntityManager:
                 new.likelihood_source = old.likelihood_source
                 new.learned_gaussian_params = old.learned_gaussian_params
                 new.learned_active_range = old.learned_active_range
+                new.learned_fusion = old.learned_fusion
             new.update_decay(old.decay.decay_start, old.decay.is_decaying)
             new.previous_evidence = old.previous_evidence
             new.last_updated = old.last_updated

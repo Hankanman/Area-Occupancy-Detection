@@ -606,7 +606,7 @@ the analysis, captures again, and writes
 | Entity registry | An entity lost its registry entry, or its entity id, name, or enabled/hidden state changed. Keyed by unique id; a unique-id change is reported as a re-key. |
 | Entity states | An entity that had a state became `unavailable`/`unknown`. |
 | Services | A service disappeared. |
-| Persisted stores | A store vanished or lost a non-empty field (fusion, accuracy). Stores the integration deletes on purpose (`RETIRED_STORES`: the online prior and shadow likelihoods, from 2026.12.1) are listed as retired, not flagged. |
+| Persisted stores | A store vanished or lost a non-empty field (fusion, accuracy). Stores the integration deletes on purpose (`RETIRED_STORES`: the online prior, the shadow likelihoods and the shadow fusion weights, from 2026.12.1) are listed as retired, not flagged. |
 | Integration database | Never flagged. Row counts, metadata and priors are reported so a deliberate `DB_SCHEMA_VERSION` reset is visible. |
 | Diagnostics | The download fails. |
 | Log | Any `ERROR`, or any `WARNING` from the integration, since the upgraded boot. |
