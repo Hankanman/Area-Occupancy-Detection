@@ -479,6 +479,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Away mode (#584): whether the house reads away, and each area's
         # learned away prior, used in place of its prior while it does.
         self._household: HouseholdAway = HouseholdAway()
+        # Whether the house read away at the last published refresh, so the
+        # decay timer can publish when that changes with no sensor event.
+        self._published_away: bool = False
         # Each area's last non-stuck motion, for its away prior.
         self._last_area_motion: dict[str, datetime] = {}
         self._away_priors: dict[str, AwayPrior] = {}
@@ -1099,6 +1102,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now = dt_util.utcnow()
         # Motion anywhere ends "away" before any area's prior is read (#584).
         self._observe_household_motion(now)
+        self._published_away = self.household_away(now)
         # Record departures before this tick's boosts are computed. An area
         # is left when its ground-truth sensors go quiet, which is the event
         # the transition learner records. Its probability dropping below the
@@ -1883,9 +1887,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_refresh_away_spans(self) -> None:
         """Load when the away-mode entity was on, for the one-time seed (#584).
 
-        Only the seed of history from before statistics reads these spans;
-        live learning leaves out every away time (:meth:`household_away`),
-        phones included. Any state other than ``on`` (including
+        Only the seed of history from before statistics reads these spans.
+        Live prior learning leaves out the same thing, time the away-mode
+        entity is on (:meth:`away_entity_on`); everyday outings the phones
+        report stay in the prior. The away prior (``data.away.AwayPrior``)
+        learns from the phones. Any state other than ``on`` (including
         ``unavailable``) counts as home, as it does for health alerts. A
         recorder failure leaves the spans empty, which is today's behaviour.
         """
@@ -2756,6 +2762,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 is_occupied = probability >= area.threshold()
                 self._record_shadow_tick(area_name, area, now, probability, is_occupied)
             self._observe_zones(now)
+            # The house reading away (or no longer) changes every area's
+            # prior with no sensor event: the motion grace period running
+            # out, a phone leaving. Publish then, and only then, so a house
+            # without decay still gets just the refreshes it needs.
+            if self.household_away(now) != self._published_away:
+                await self.async_refresh()
 
         # Reschedule the timer — but not if shutdown was signalled
         # during ``async_refresh``. Same rearm-leak avoidance as the
