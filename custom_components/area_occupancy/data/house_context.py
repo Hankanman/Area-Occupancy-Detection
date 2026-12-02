@@ -602,7 +602,12 @@ class HouseContext:
         if not done:
             return
         if self.statistics_ready and recorder_ready(self.hass):
-            self._write(stat_key, done)
+            # Hours held while the recorder was away go first, in the same
+            # batch: written after a newer hour, the watermark would already
+            # be past them and they'd be skipped.
+            batch = {**self._pending, **done}
+            self._pending = {}
+            self._write(stat_key, batch)
             return
         self._pending.update(done)
         for hour in sorted(self._pending)[:-MAX_PENDING_HOURS]:

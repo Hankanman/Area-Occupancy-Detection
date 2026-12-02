@@ -35,7 +35,7 @@ When the room is in a context it has spent real time in, its baseline moves towa
 
 ### Example: the loft while everyone's downstairs
 
-It's a weekday evening and the family is downstairs: the living room and kitchen are occupied, and nobody has been on the landing for over ten minutes. Over the weeks, the loft has almost never been occupied in that context. So it lowers the loft's baseline, and a games PC left on up there doesn't read as someone playing. Someone going upstairs shows at once: their motion is evidence, and the context changes too (the landing was just occupied).
+It's a weekday evening and the family is downstairs: the living room and kitchen are occupied, and nobody has been on the landing for over ten minutes. Over the weeks, the loft has almost never been occupied in that context. So it lowers the loft's baseline, and weak evidence (a computer left drawing power) counts for less. Strong evidence still wins: a media player that is playing or paused counts as presence and can keep the loft occupied. Someone going upstairs shows at once: their motion is evidence, and the context changes too (the landing was just occupied).
 
 When everyone has gone out, house context steps aside: [away mode](../getting-started/configuration.md) lowers every room to its away prior instead.
 

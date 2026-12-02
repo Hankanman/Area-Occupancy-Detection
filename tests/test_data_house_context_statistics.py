@@ -83,6 +83,40 @@ async def test_hours_wait_until_ready_then_flush(
     assert restarted.snapshot()["last_hour_written"] == utc(2026, 12, 1, 9).isoformat()
 
 
+async def test_held_hours_are_written_before_a_newer_one(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """The recorder recovers, then a new hour completes before the analysis.
+
+    The held 09:00 hour must still reach the recorder: written after the
+    10:00 hour, the watermark would already be past it.
+    """
+    context = HouseContext(hass, "entry")
+    context._sums = {}  # the sums are known: the recorder is ready  # noqa: SLF001
+    context._pending[utc(2026, 12, 1, 9)] = {  # noqa: SLF001
+        COUNTED: 3600.0,
+        ROOMS_OCCUPIED: 3600.0,
+        ANYONE_HOME: 3600.0,
+        PRESENCE_KNOWN: 3600.0,
+    }
+    start = utc(2026, 12, 1, 10, 59)
+    for step in range(13):  # 10:59 to 11:01: completes the 10:00 hour
+        context.observe(
+            start + timedelta(seconds=10 * step),
+            labels={"Hall": True},
+            observed={},
+            adjacency={},
+            home="home",
+            stat_key=KEY,
+        )
+    await async_wait_recording_done(hass)
+
+    assert context.snapshot()["pending_hours"] == 0
+    values = await async_read_series(hass, house_series(KEY), utc(2026, 12, 1, 9))
+    assert values[utc(2026, 12, 1, 9)][COUNTED] == pytest.approx(3600.0)
+    assert values[utc(2026, 12, 1, 10)][COUNTED] == pytest.approx(60.0)
+
+
 async def test_nothing_is_read_without_the_recorder(hass: HomeAssistant) -> None:
     context = HouseContext(hass, "entry")
     await context.async_prepare(KEY)
