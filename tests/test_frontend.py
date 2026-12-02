@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
+import re
+import shutil
+import subprocess
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -99,6 +103,73 @@ def test_card_ships_inside_integration() -> None:
     # frontend patches CustomElementRegistry, which hides that definition from
     # Lovelace ("Configuration error"); it registers again after the patch.
     assert 'customElements.whenDefined("home-assistant").then(registerCard)' in source
+
+
+MONDAY_FIRST = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+# Both weekly heatmaps label their rows from the same kind of DAYS initialiser.
+HEATMAP_SOURCES = [
+    pytest.param(Path(FRONTEND_DIR) / TIME_PRIORS_CARD_FILENAME, id="time-priors-card"),
+    pytest.param(Path(FRONTEND_DIR) / "panel" / "area-occupancy-panel.js", id="panel"),
+]
+
+
+def _days_block(relative_path: Path) -> str:
+    """Return a heatmap's DAYS initialiser, which builds its row labels."""
+    source = (COMPONENT_DIR / relative_path).read_text(encoding="utf-8")
+    match = re.search(
+        r"^const DAYS = \(\(\) => \{.*?^\}\)\(\);$", source, re.DOTALL | re.MULTILINE
+    )
+    assert match, f"DAYS initialiser not found in {relative_path}"
+    return match.group(0)
+
+
+@pytest.mark.parametrize("relative_path", HEATMAP_SOURCES)
+def test_weekday_labels_are_formatted_in_utc(relative_path: Path) -> None:
+    """The label dates are midnight UTC, so the formatter must use UTC too.
+
+    Formatted in the browser's timezone, midnight Monday UTC is Sunday evening
+    anywhere west of UTC, and every row is labelled one day early.
+    """
+    assert 'timeZone: "UTC"' in _days_block(relative_path)
+
+
+@pytest.mark.parametrize("relative_path", HEATMAP_SOURCES)
+@pytest.mark.parametrize(
+    "browser_tz",
+    ["America/Chicago", "Pacific/Honolulu", "UTC", "Europe/London", "Asia/Tokyo"],
+)
+def test_weekday_labels_match_the_data_in_every_timezone(
+    relative_path: Path, browser_tz: str
+) -> None:
+    """Row 0 holds Monday's slots (AOD day 0), so it must be labelled Monday.
+
+    The labels are run through the file's own DAYS initialiser in Node with
+    the browser timezone set, then compared with AOD's Monday-first days.
+    """
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    # Node has a global navigator only from v21; the browser always has one.
+    script = (
+        "if (typeof navigator === 'undefined') {"
+        " globalThis.navigator = { language: 'en-US' }; }\n"
+        f"{_days_block(relative_path)}\nprocess.stdout.write(JSON.stringify(DAYS));"
+    )
+    result = subprocess.run(
+        [node, "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={
+            **os.environ,
+            "TZ": browser_tz,
+            "LANG": "en_US.UTF-8",
+            "LC_ALL": "en_US.UTF-8",
+        },
+        timeout=30,
+    )
+    assert json.loads(result.stdout) == MONDAY_FIRST
 
 
 def test_manifest_declares_http_and_frontend() -> None:
