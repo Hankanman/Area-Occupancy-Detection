@@ -1,7 +1,7 @@
 """Tests for learned sensor fusion (#501)."""
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import PropertyMock, patch
+from unittest.mock import AsyncMock, PropertyMock, patch
 
 import pytest
 
@@ -415,6 +415,39 @@ class TestUncappedLogit:
         assert tick.probability == pytest.approx(0.99)
         assert live > logit(0.99)
         assert tick.fixed_logit + learnable == pytest.approx(live)
+
+
+class TestGateOnTheDecayTimer:
+    """With decay off everywhere, the timer ticks without update()."""
+
+    async def test_the_timer_path_rechecks_the_gates(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        entity_id, entity = _learnable(area)
+        learner = coordinator.ensure_fusion_learner(area_name)
+        learner.state.weights = {entity_id: 0.9}
+        _open_gate(learner)
+        coordinator.refresh_fusion_gates(dt_util.utcnow())
+        assert entity.learned_fusion is not None
+        for each in coordinator.areas.values():
+            each.config.decay.enabled = False
+        coordinator._door_holds.clear()  # noqa: SLF001
+        later = dt_util.utcnow() + timedelta(days=15)
+
+        with (
+            patch.object(coordinator, "async_refresh", new=AsyncMock()) as refresh,
+            patch.object(coordinator, "_start_decay_timer"),
+            patch(
+                "custom_components.area_occupancy.coordinator.dt_util.utcnow",
+                return_value=later,
+            ),
+        ):
+            await coordinator._handle_decay_timer(later)  # noqa: SLF001
+
+        assert entity.learned_fusion is None
+        refresh.assert_awaited()
 
 
 class TestSnapshot:

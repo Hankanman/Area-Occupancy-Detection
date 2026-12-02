@@ -1077,7 +1077,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._published_shifts = self._context_shifts()
         # A fusion gate whose scores left its window at midnight shuts
         # before this tick's probabilities use a learned weight (#501).
-        self.refresh_fusion_gates(now)
+        _ = self.refresh_fusion_gates(now)
         # Record departures before this tick's boosts are computed. An area
         # is left when its ground-truth sensors go quiet, which is the event
         # the transition learner records. Its probability dropping below the
@@ -2064,18 +2064,33 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the area's fusion learner, creating it if absent."""
         return self._fusion_learners.setdefault(area_name, FusionLearner())
 
-    def refresh_fusion_gates(self, now: datetime) -> None:
+    def refresh_fusion_gates(self, now: datetime) -> bool:
         """Re-check every area's fusion gate on a new local day.
 
         Scores leave a gate's window at midnight, so a gate can shut
-        between analyses; this runs before each tick's probabilities.
+        between analyses; this runs before each tick's probabilities, in
+        ``update()`` and on the decay timer's direct path.
+
+        Returns:
+            Whether any sensor's learned weight changed, so the caller can
+            publish the new probabilities.
         """
         today = to_local(now).date()
         if today == self._fusion_gate_date:
-            return
+            return False
         self._fusion_gate_date = today
+        before = {
+            (area_name, entity_id): entity.learned_fusion
+            for area_name, area in self.areas.items()
+            for entity_id, entity in area.entities.entities.items()
+        }
         for area_name in self.areas:
             _ = self.apply_learned_fusion(area_name, now)
+        return any(
+            entity.learned_fusion != before.get((area_name, entity_id))
+            for area_name, area in self.areas.items()
+            for entity_id, entity in area.entities.entities.items()
+        )
 
     def apply_learned_fusion(self, area_name: str, now: datetime | None = None) -> bool:
         """Hand the area's sensors their learned weights while its gate is open.
@@ -2774,6 +2789,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if decay_enabled or hold_running:
             await self.async_refresh()
         else:
+            # This path computes probabilities without update(), so a fusion
+            # gate that shut at midnight must be re-checked here too (#501).
+            gates_changed = self.refresh_fusion_gates(dt_util.utcnow())
             button_expired = False
             for area in self.areas.values():
                 area_occupied = area.probability() >= area.threshold()
@@ -2807,8 +2825,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # without decay still gets just the refreshes it needs. While it
             # stays away, context isn't applied, so its changes don't count.
             away = self.household_away(now)
-            if away != self._published_away or (
-                not away and self._context_shifts_changed()
+            if (
+                gates_changed
+                or away != self._published_away
+                or (not away and self._context_shifts_changed())
             ):
                 await self.async_refresh()
 
