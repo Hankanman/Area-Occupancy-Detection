@@ -280,8 +280,9 @@ sensors are built too.
 | `silent` | Never fires; seeded idle all along. | hallway door 2 |
 | `offline` | Unavailable from the start; turn on its `_online` helper to bring it back. | bedroom window |
 | `dropouts` | Drops off the network for half a minute to ten minutes, a couple of times a day. | kitchen motion 2 (and in `family`) |
-| `stuck` | Sticks on for hours every few days. | living room appliance 2 |
+| `stuck` | Sticks on for hours every few days. | living room appliance 2; in `family`, the kitchen dishwasher (appliance 3) |
 | `flapping` | Bursts of on/off every few seconds for a few minutes, a couple of times a day. | bathroom door |
+| `timer` | Also comes on by itself 09:30–11:00 and 13:30–15:00 every day, whoever is home: a TV on a timer, for away mode to see through. | `family` only: living room media |
 
 A fault draws from its own random stream, so faulting a sensor leaves every
 other sensor's history as it was.

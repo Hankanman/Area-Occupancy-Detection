@@ -29,6 +29,7 @@ from custom_components.area_occupancy.data.house_context import (
 from custom_components.area_occupancy.data.occupancy_statistics import utc
 from custom_components.area_occupancy.utils import logit
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 T0 = utc(2026, 12, 1, 9, 59)
 KEY = "zone_house"
@@ -298,6 +299,28 @@ class TestCoordinator:
         ):
             assert coordinator.household_away() is True
             assert area.area_prior() == pytest.approx(0.01)
+
+    async def test_the_timer_publishes_when_a_context_shift_changes(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Decay off: a shift changing with no sensor event triggers a refresh."""
+        area_name = coordinator.get_area_names()[0]
+        for area in coordinator.areas.values():
+            area.config.decay.enabled = False
+        coordinator._published_shifts = {}  # noqa: SLF001
+        timer = "custom_components.area_occupancy.coordinator.async_track_point_in_time"
+        with (
+            patch.object(coordinator, "async_refresh") as refresh,
+            patch(timer, return_value=None),
+        ):
+            # Nothing counted: no shift, no refresh.
+            await coordinator._handle_decay_timer(dt_util.utcnow())  # noqa: SLF001
+            refresh.assert_not_awaited()
+
+            self._learned(coordinator, area_name)
+            with patch.object(coordinator.house_context, "observe"):
+                await coordinator._handle_decay_timer(dt_util.utcnow())  # noqa: SLF001
+            refresh.assert_awaited_once()
 
     async def test_update_counts_context_without_moving_a_cold_area(
         self, coordinator: AreaOccupancyCoordinator

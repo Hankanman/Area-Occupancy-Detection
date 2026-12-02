@@ -199,7 +199,10 @@ class AwayPrior:
             now: The tick time.
             away: Whether the phones (or the away entity) say away, before
                 motion overrides it.
-            present: The area's live ground-truth label.
+            present: Whether the area had non-stuck motion, bridged by its
+                motion timeout. Not the full ground-truth label: media and
+                sleep sensors are left out, so a TV on a timer can't raise
+                the away prior.
             engaged: Whether the house reads away for the probability (away,
                 and no motion for the grace period).
         """

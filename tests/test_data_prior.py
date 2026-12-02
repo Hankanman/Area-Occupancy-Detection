@@ -1079,19 +1079,6 @@ class TestAwayPriorIsLive:
                 prior=AWAY_PRIOR
             )
 
-    async def test_people_moving_about_end_away_for_thirty_minutes(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Late phones and guests: motion in two rooms overrides "away"."""
-        area = coordinator.get_area(coordinator.get_area_names()[0])
-        area.prior.global_prior = 0.3
-        now = dt_util.utcnow()
-        with self._away(coordinator, "on"):
-            coordinator._household.saw_motion("Hallway", now - timedelta(minutes=1))
-            coordinator._household.saw_motion("Kitchen", now)
-            assert coordinator.household_away(now + timedelta(minutes=29)) is False
-            assert coordinator.household_away(now + timedelta(minutes=30)) is True
-
     async def test_only_an_on_away_entity_counts(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:

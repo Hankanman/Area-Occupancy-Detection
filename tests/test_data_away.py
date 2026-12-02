@@ -11,6 +11,7 @@ from custom_components.area_occupancy.const import (
     AWAY_MOTION_GRACE_SECONDS,
     AWAY_MOTION_PAIR_SECONDS,
     AWAY_PRIOR,
+    MAX_TICK_GAP_SECONDS,
     MIN_PRIOR,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
@@ -22,6 +23,7 @@ from custom_components.area_occupancy.data.away import (
 )
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.util import dt as dt_util
+from tests.conftest import create_test_area
 
 T0 = datetime(2026, 12, 1, 12, tzinfo=UTC)
 DAY = 86400.0
@@ -97,13 +99,18 @@ class TestHouseholdAway:
 
 class TestAwayPrior:
     def test_hand_computed_sequence(self) -> None:
-        """10 s ticks: away 30 s (10 occupied, 20 engaged), then a 70 s gap."""
+        """10 s ticks: away 30 s (10 occupied, 20 engaged), then a 70 s gap.
+
+        The tick at 30 s is still away, so only the gap guard keeps the
+        70 s to the next tick from being credited.
+        """
+        assert MAX_TICK_GAP_SECONDS < 70
         learner = AwayPrior()
         steps = [
             (0, True, False, True),
             (10, True, True, False),  # motion overrode away
             (20, True, False, True),
-            (30, False, False, False),
+            (30, True, False, False),
             (100, True, True, True),  # after a 70 s gap: nothing credited
         ]
         for seconds, away, present, engaged in steps:
@@ -228,6 +235,67 @@ class TestCoordinator:
                 "Another Room", dt_util.utcnow()
             )
             assert coordinator.household_away() is False
+
+    async def test_motion_in_two_configured_areas_ends_away(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Through the real motion path: one area isn't enough, two are.
+
+        Two areas with their own motion sensors are configured; their names
+        come from the coordinator, and motion reaches the household through
+        ``update()``, as a state change would bring it.
+        """
+        coordinator.areas.clear()
+        for name in ("First", "Second"):
+            create_test_area(
+                coordinator,
+                area_name=name,
+                entity_ids=[f"binary_sensor.{name.lower()}_motion"],
+            )
+        first, second = coordinator.get_area_names()
+        hass = coordinator.hass
+
+        def motion(area_name: str) -> None:
+            entity_id = f"binary_sensor.{area_name.lower()}_motion"
+            hass.states.async_set(entity_id, STATE_ON, {"device_class": "motion"})
+            coordinator.get_area(area_name).entities.get_entity(
+                entity_id
+            ).has_new_evidence()
+
+        with self._away_entity(coordinator, STATE_ON):
+            motion(first)
+            await coordinator.update()
+            assert coordinator.household_away() is True  # one room: a pet?
+
+            motion(second)
+            await coordinator.update()
+            now = dt_util.utcnow()
+            assert coordinator.household_away(now) is False
+            assert coordinator.household_away(now + timedelta(minutes=29)) is False
+            assert coordinator.household_away(now + timedelta(minutes=31)) is True
+
+    async def test_the_timer_publishes_when_the_house_turns_away(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Decay off everywhere: the away flip alone triggers a refresh."""
+        for area in coordinator.areas.values():
+            area.config.decay.enabled = False
+        coordinator._published_away = False  # noqa: SLF001
+        with (
+            self._away_entity(coordinator, STATE_ON),
+            patch.object(coordinator, "async_refresh") as refresh,
+            patch(
+                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                return_value=None,
+            ),
+        ):
+            await coordinator._handle_decay_timer(dt_util.utcnow())  # noqa: SLF001
+            refresh.assert_awaited_once()
+
+            refresh.reset_mock()
+            coordinator._published_away = True  # noqa: SLF001
+            await coordinator._handle_decay_timer(dt_util.utcnow())  # noqa: SLF001
+            refresh.assert_not_awaited()
 
     async def test_only_the_away_entity_is_left_out_of_prior_learning(
         self, coordinator: AreaOccupancyCoordinator

@@ -447,6 +447,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # House-wide context (#690): per-area counts by context cell, which
         # shift each area's prior, and house-wide hourly statistics.
         self.house_context: HouseContext = HouseContext(hass, self.entry_id)
+        # Whether the house read away, and each area's context shift, at the
+        # last published refresh, so the decay timer can publish when either
+        # changes with no sensor event.
+        self._published_away: bool = False
+        self._published_shifts: dict[str, float] = {}
         # Each area's last non-stuck motion, for its away prior.
         self._last_area_motion: dict[str, datetime] = {}
         self._away_priors: dict[str, AwayPrior] = {}
@@ -1059,6 +1064,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now = dt_util.utcnow()
         # Motion anywhere ends "away" before any area's prior is read (#584).
         self._observe_household_motion(now)
+        self._published_away = self.household_away(now)
+        self._published_shifts = self._context_shifts()
         # Record departures before this tick's boosts are computed. An area
         # is left when its ground-truth sensors go quiet, which is the event
         # the transition learner records. Its probability dropping below the
@@ -1829,9 +1836,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_refresh_away_spans(self) -> None:
         """Load when the away-mode entity was on, for the one-time seed (#584).
 
-        Only the seed of history from before statistics reads these spans;
-        live learning leaves out every away time (:meth:`household_away`),
-        phones included. Any state other than ``on`` (including
+        Only the seed of history from before statistics reads these spans.
+        Live prior learning leaves out the same thing, time the away-mode
+        entity is on (:meth:`away_entity_on`); everyday outings the phones
+        report stay in the prior. The away prior (``data.away.AwayPrior``)
+        learns from the phones. Any state other than ``on`` (including
         ``unavailable``) counts as home, as it does for health alerts. A
         recorder failure leaves the spans empty, which is today's behaviour.
         """
@@ -1983,6 +1992,25 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ceiling = max(home_prior, threshold - PRIOR_FLOOR_THRESHOLD_MARGIN)
             shifted = min(shifted, ceiling)
         return shifted
+
+    def _context_shifts(self) -> dict[str, float]:
+        """Each area's current context shift, rounded, for change detection."""
+        return {
+            name: round(self.house_context.factor_for(name), 3) for name in self.areas
+        }
+
+    def _context_shifts_changed(self) -> bool:
+        """Whether any area's context shift differs from the last published.
+
+        An area missing from either side counts as no shift, so a house
+        whose areas have no counted context yet never triggers a refresh.
+        """
+        current = self._context_shifts()
+        published = self._published_shifts
+        return any(
+            current.get(name, 0.0) != published.get(name, 0.0)
+            for name in current.keys() | published.keys()
+        )
 
     async def async_save_away_priors(self) -> None:
         """Persist the learned away priors via the HA storage helper."""
@@ -2679,6 +2707,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._record_shadow_tick(area_name, area, now, probability, is_occupied)
             self._observe_zones(now)
             self._observe_house_context(now)
+            # The house reading away (or no longer), or an area's context
+            # shift changing (a neighbour band ticking over), changes priors
+            # with no sensor event. Publish then, and only then, so a house
+            # without decay still gets just the refreshes it needs.
+            if (
+                self.household_away(now) != self._published_away
+                or self._context_shifts_changed()
+            ):
+                await self.async_refresh()
 
         # Reschedule the timer — but not if shutdown was signalled
         # during ``async_refresh``. Same rearm-leak avoidance as the

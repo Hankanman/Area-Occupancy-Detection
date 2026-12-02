@@ -67,7 +67,7 @@ The learned prior breakdown — surfaces *which term* is driving the occupancy p
 
 | Field | Meaning |
 |---|---|
-| `prior_value` | Effective prior used in the current calculation |
+| `prior_value` | The area's learned prior. While the house reads away (`current.away.engaged` is true) the calculation uses `current.away.away_prior` instead |
 | `global_prior` | Long-term learned probability for the area (`null` if not learned yet) |
 | `time_prior` | Day-of-week + time-slot specific prior |
 | `min_prior_floor_applied` | One of `none`, `purpose`, `override` — which floor (if any) raised the learned prior |
