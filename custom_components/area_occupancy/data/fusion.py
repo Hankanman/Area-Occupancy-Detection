@@ -516,7 +516,9 @@ class FusionLearner:
         states changed learned what the old states meant. Either way its
         weight and sample count go, and a changed one starts again from its
         configured weight. An entity with no stored fingerprint adopts the
-        current one.
+        current one. Dropping a learned weight also clears the area's gate
+        scores, which measured the model that included it, so the area uses
+        its configured weights until it has a fresh week of scores.
 
         Args:
             signatures: entity_id -> fingerprint for the area's current
@@ -533,6 +535,10 @@ class FusionLearner:
             or state.signatures.get(entity_id, signatures[entity_id])
             != signatures[entity_id]
         ]
+        if any(entity_id in state.weights for entity_id in dropped):
+            # The scores measured a model that included the dropped weight,
+            # so they can't vouch for the one left: the gate starts again.
+            state.score_days.clear()
         for entity_id in dropped:
             state.weights.pop(entity_id, None)
             state.entity_samples.pop(entity_id, None)

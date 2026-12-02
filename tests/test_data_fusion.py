@@ -517,6 +517,29 @@ class TestSyncEntities:
         assert state.entity_samples == {"tv": 800}
         assert state.signatures == {"tv": "media|playing|None"}
 
+    def test_dropping_a_learned_weight_clears_the_gate_scores(self) -> None:
+        learner = _gated(
+            _tally(0.5, on=False, truth=True, seconds=WEEK),
+            _tally(0.9, on=True, truth=True, seconds=WEEK),
+            weights={"tv": 0.9, "door": 0.2},
+        )
+        assert learner.gate(T0)["open"] is True
+
+        learner.sync_entities({"door": "door|open|None"})
+
+        assert learner.state.score_days == {}
+        assert learner.gate(T0)["reason"] == "collecting"
+
+    def test_a_new_fingerprint_keeps_the_scores(self) -> None:
+        """Adopting a first fingerprint drops nothing, so the scores stay."""
+        learner = _gated(
+            _tally(0.5, on=False, truth=True, seconds=WEEK),
+            _tally(0.9, on=True, truth=True, seconds=WEEK),
+            weights={"tv": 0.9},
+        )
+        learner.sync_entities({"tv": "media|playing|None"})
+        assert learner.gate(T0)["open"] is True
+
     def test_changed_meaning_is_forgotten(self) -> None:
         state = FusionState(
             weights={"tv": 0.9},
@@ -783,9 +806,11 @@ class TestCoordinatorWiring:
         learner.state.signatures = {entity_id: "meant|something|else"}
         _open_gate(learner)
 
-        assert coordinator.apply_learned_fusion(area_name) is True
+        # The weight goes, and with it the scores that vouched for it.
+        assert coordinator.apply_learned_fusion(area_name) is False
         assert entity.learned_fusion is None
         assert entity_id not in learner.state.weights
+        assert learner.state.score_days == {}
 
     async def test_apply_records_the_fingerprints(
         self, coordinator: AreaOccupancyCoordinator
