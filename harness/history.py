@@ -33,6 +33,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 from math import exp
 from pathlib import Path
 import random
@@ -69,6 +70,7 @@ from .profiles import (
     FAULT_FLAPPING,
     FAULT_SILENT,
     FAULT_STUCK,
+    FAULT_TIMER,
     MODEL_APPLIANCE,
     MODEL_BUTTON,
     MODEL_CHAIN,
@@ -82,6 +84,7 @@ from .profiles import (
     MODEL_WIFI,
     PULSE_CROSSING,
     PULSE_ENTRY,
+    TIMER_SPANS,
     AreaSpec,
     ChannelSpec,
     Profile,
@@ -885,6 +888,73 @@ def _episodes(
     return spans
 
 
+def _switched_on(
+    runs: list[Run],
+    states: list[str],
+    spans: list[tuple[datetime, datetime]],
+    on_state: str | None,
+) -> tuple[list[Run], list[str]]:
+    """Switch a sensor on during ``spans``, keeping every run outside them.
+
+    Only stretches that were idle and fall inside a span change: they turn
+    active, labelled ``on_state``. Everything else keeps its own run and
+    state (a media player's ``paused`` gap stays paused), and neighbouring
+    pieces with the same state are merged again.
+
+    Args:
+        runs: The sensor's runs, covering its window.
+        states: Each run's state, or empty for the channel's defaults.
+        spans: When the sensor is switched on.
+        on_state: The state of switched-on stretches, used only when the
+            sensor has its own states.
+
+    Returns:
+        The new runs, and their states (empty if ``states`` was).
+    """
+    on = _merge_spans(spans)
+    pieces: list[tuple[Run, str | None]] = []
+    for index, run in enumerate(runs):
+        label = states[index] if states else None
+        cuts = sorted(
+            {run.start, run.end}
+            | {t for a, b in on for t in (a, b) if run.start < t < run.end}
+        )
+        for a, b in pairwise(cuts):
+            inside = any(s <= a and b <= e for s, e in on)
+            if inside and not run.active:
+                pieces.append((Run(active=True, start=a, end=b), on_state))
+            else:
+                pieces.append((Run(active=run.active, start=a, end=b), label))
+    merged: list[tuple[Run, str | None]] = []
+    for run, label in pieces:
+        if merged and merged[-1][0].active == run.active and merged[-1][1] == label:
+            previous = merged[-1][0]
+            merged[-1] = (
+                Run(active=run.active, start=previous.start, end=run.end),
+                label,
+            )
+        else:
+            merged.append((run, label))
+    new_runs = [run for run, _ in merged]
+    if not states:
+        return new_runs, []
+    return new_runs, [label or "" for _, label in merged]
+
+
+def _timer_spans(history: AreaHistory) -> list[tuple[datetime, datetime]]:
+    """Each day's ``TIMER_SPANS`` over the window, in local time, as UTC."""
+    tz = ZoneInfo(history.time_zone)
+    spans = []
+    day = history.start.astimezone(tz).date() - timedelta(days=1)
+    while day <= history.end.astimezone(tz).date():
+        for on_h, on_m, off_h, off_m in TIMER_SPANS:
+            on = datetime(day.year, day.month, day.day, on_h, on_m, tzinfo=tz)
+            off = datetime(day.year, day.month, day.day, off_h, off_m, tzinfo=tz)
+            spans.append((on.astimezone(UTC), off.astimezone(UTC)))
+        day += timedelta(days=1)
+    return spans
+
+
 def _flapping(runs: list[Run], history: AreaHistory, rng: random.Random) -> list[Run]:
     """Bursts of rapid on/off, a couple a day, over whatever it was reporting."""
     bursts = _episodes(history, rng, per_day=2.0, minutes=(3.0, 15.0))
@@ -1178,6 +1248,13 @@ def _generate_sensor(
     elif fault == FAULT_FLAPPING:
         sensor.runs = _flapping(sensor.runs, history, fault_rng)
         sensor.states = []
+    elif fault == FAULT_TIMER:
+        sensor.runs, sensor.states = _switched_on(
+            sensor.runs,
+            sensor.states,
+            _timer_spans(history),
+            spec.active_states[0] if spec.active_states else None,
+        )
     if fault == FAULT_SILENT:
         # Walked anyway, so the random stream (and every sensor after this
         # one) matches the unfaulted profile.
