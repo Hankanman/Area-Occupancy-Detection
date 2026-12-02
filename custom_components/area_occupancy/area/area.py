@@ -14,7 +14,6 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.util import dt as dt_util
 
 from ..const import (
-    AWAY_PRIOR,
     DEVICE_MANUFACTURER,
     DEVICE_MODEL,
     DEVICE_SW_VERSION,
@@ -295,15 +294,6 @@ class Area:
         """
         return self._probability_from_base(self._base_probability())
 
-    def away_adjusted_probability(self) -> float:
-        """The probability with the away prior in place of the learned one.
-
-        Shadow mode (#584): computed while the away-mode entity is on and
-        recorded beside the live probability, never used for occupancy.
-        Same pipeline as :meth:`probability`, only the prior differs.
-        """
-        return self._probability_from_base(self._base_probability(prior=AWAY_PRIOR))
-
     def _probability_from_base(self, base: float) -> float:
         """Apply the activity and adjacency boosts to a base probability."""
         is_occupied = base >= self.config.threshold
@@ -355,8 +345,8 @@ class Area:
         Wi-Fi client-count sensors to determine presence likelihood.
 
         Args:
-            prior: Prior to use instead of the area's learned one (the
-                away shadow, #584). ``None`` uses ``self.prior.value``.
+            prior: Prior to use instead of the one in force. ``None`` uses
+                :meth:`area_prior`.
 
         Returns:
             Probability value (0.0-1.0)
@@ -369,7 +359,7 @@ class Area:
 
         return calc_presence(
             entities,
-            prior=self.prior.value if prior is None else prior,
+            prior=self.area_prior() if prior is None else prior,
             correlations=correlations,
             threshold=self.config.threshold,
         )
@@ -403,14 +393,15 @@ class Area:
         return self.coordinator.get_cached_correlations(self.area_name)
 
     def area_prior(self) -> float:
-        """Get the area's baseline occupancy prior from historical data.
+        """The prior in force: P(area occupied) before any sensor evidence.
 
-        This returns the pure P(area occupied) without any sensor weighting.
+        The learned prior (``self.prior.value``) normally, and the area's
+        away prior while the house is away (#584).
 
         Returns:
             Prior probability (0.0-1.0)
         """
-        return self.prior.value
+        return self.coordinator.prior_in_force(self.area_name, self.prior.value)
 
     def decay(self) -> float:
         """Calculate the current decay probability (0.0-1.0) for this area.

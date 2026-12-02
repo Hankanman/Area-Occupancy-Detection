@@ -51,8 +51,8 @@ from .const import (
     ACCURACY_STORE_VERSION,
     ACCURACY_TICK_BUFFER_MAXLEN,
     ADJACENCY_TRANSITION_WINDOW_S,
-    AWAY_SHADOW_STORE_KEY_PREFIX,
-    AWAY_SHADOW_STORE_VERSION,
+    AWAY_STORE_KEY_PREFIX,
+    AWAY_STORE_VERSION,
     CONF_AREA_ID,
     CONTINUITY_STORE_KEY_PREFIX,
     CONTINUITY_STORE_VERSION,
@@ -85,7 +85,7 @@ from .data.adjacency import (
     compute_decay_modifier,
 )
 from .data.analysis import run_full_analysis
-from .data.away_shadow import AwayShadow, AwayShadowState
+from .data.away import AwayPrior, AwayPriorState, Home, HouseholdAway, anyone_home
 from .data.config import IntegrationConfig
 from .data.continuity_shadow import ContinuityShadow, ContinuityState, half_life_ratio
 from .data.door_hold import DOOR_HOLD_CONFIRMING_TYPES, DoorHold, DoorHoldState
@@ -175,6 +175,16 @@ def _max_reading(entities: list[Any]) -> float | None:
         if math.isfinite(value):
             readings.append(value)
     return max(readings) if readings else None
+
+
+def _motion_active(area: Area) -> bool:
+    """Whether a non-stuck motion or presence sensor of the area is on (#584)."""
+    return any(
+        entity.type.input_type == InputType.MOTION
+        and entity.evidence is True
+        and getattr(entity, "is_stuck", False) is not True
+        for entity in area.entities.entities.values()
+    )
 
 
 def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
@@ -466,13 +476,19 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             TRANSITION_SHADOW_STORE_VERSION,
             f"{TRANSITION_SHADOW_STORE_KEY_PREFIX}.{self.entry_id}",
         )
-        # Away-mode shadow evidence (#584): what lowering every room to the
-        # away prior would have done. Never read by the probability path.
-        self._away_shadow: dict[str, AwayShadow] = {}
-        self._away_shadow_store: Store[dict[str, dict[str, Any]]] = Store(
+        # Away mode (#584): whether the house reads away, and each area's
+        # learned away prior, used in place of its prior while it does.
+        self._household: HouseholdAway = HouseholdAway()
+        # Whether the house read away at the last published refresh, so the
+        # decay timer can publish when that changes with no sensor event.
+        self._published_away: bool = False
+        # Each area's last non-stuck motion, for its away prior.
+        self._last_area_motion: dict[str, datetime] = {}
+        self._away_priors: dict[str, AwayPrior] = {}
+        self._away_store: Store[dict[str, dict[str, Any]]] = Store(
             hass,
-            AWAY_SHADOW_STORE_VERSION,
-            f"{AWAY_SHADOW_STORE_KEY_PREFIX}.{self.entry_id}",
+            AWAY_STORE_VERSION,
+            f"{AWAY_STORE_KEY_PREFIX}.{self.entry_id}",
         )
         # Learned-fusion shadow state (#501): per-area training ticks
         # (sparse per-entity features) and per-area learners, persisted
@@ -979,12 +995,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     TransitionShadowState.from_dict(stored_transitions)
                 )
 
-            # Restore the away-mode shadow evidence (#584) for known areas
-            stored_away = await self._away_shadow_store.async_load() or {}
+            # Restore the learned away priors (#584) for known areas
+            stored_away = await self._away_store.async_load() or {}
             for area_name in self.areas:
                 if area_name in stored_away:
-                    self._away_shadow[area_name] = AwayShadow(
-                        AwayShadowState.from_dict(stored_away[area_name])
+                    self._away_priors[area_name] = AwayPrior(
+                        AwayPriorState.from_dict(stored_away[area_name])
                     )
 
             # Restore learned-fusion shadow state (#501) for known areas
@@ -1084,6 +1100,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
         now = dt_util.utcnow()
+        # Motion anywhere ends "away" before any area's prior is read (#584).
+        self._observe_household_motion(now)
+        self._published_away = self.household_away(now)
         # Record departures before this tick's boosts are computed. An area
         # is left when its ground-truth sensors go quiet, which is the event
         # the transition learner records. Its probability dropping below the
@@ -1140,9 +1159,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Counted as the old zone prior counted the rooms' history: the zone
         is occupied while any member is, and watched while every member is
-        (or while it is occupied); away time is neither.
+        (or while it is occupied); time the away-mode entity is on is
+        neither, as for the rooms.
         """
-        away = self.household_away()
+        away = self.away_entity_on()
         for key, (_zone, names) in self.zone_members().items():
             if any(name not in self._latest_labels for name in names):
                 continue
@@ -1196,41 +1216,37 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 fading=_area_is_fading(area),
             )
         )
-        presence_active = _ground_truth_present(area)
-        away = self.household_away()
+        away = self.household_away(now)
         # Every tick, so the last-reported time stays fresh while occupied.
         reporting = self._motion_reporting(area_name, area, now)
         self._latest_observed[area_name] = truth or reporting
-        # The prior's statistics (#500), counted as the database counts
-        # them: away time is neither occupied nor observed.
+        # The prior's statistics (#500): time the away-mode entity is on (a
+        # holiday) is neither occupied nor observed. Everyday outings stay
+        # in, so the prior is how often the room is occupied at that hour;
+        # whether anyone is home is house-wide context (#690), applied on
+        # top, not folded into the prior.
+        vacation = self.away_entity_on()
         self.prior_statistics.observe(
             area_name,
             area.statistics_key,
             now,
-            occupied=truth and not away,
-            observed=(truth or reporting) and not away,
+            occupied=truth and not vacation,
+            observed=(truth or reporting) and not vacation,
             max_gap_seconds=OBSERVED_GAP_TOLERANCE_SECONDS,
         )
-        # Away mode (#584, shadow): what the away prior would have decided.
-        # The extra probability calculation only runs while away.
-        away_shadow = (
-            self._away_shadow.setdefault(area_name, AwayShadow())
-            if away
-            else self._away_shadow.get(area_name)
+        # The area's away prior (#584), learned over the time the phones
+        # (or the away entity) said away, before motion overrides it, from
+        # motion alone (bridged by the motion timeout): a TV on a timer
+        # mustn't teach the room it's occupied while everyone is out.
+        if _motion_active(area):
+            self._last_area_motion[area_name] = now
+        last_motion = self._last_area_motion.get(area_name)
+        moving = last_motion is not None and (
+            (now - last_motion).total_seconds() <= area.config.sensors.motion_timeout
         )
-        if away_shadow is not None:
-            away_occupied = (
-                area.away_adjusted_probability() >= area.config.threshold
-                if away
-                else is_occupied
-            )
-            away_shadow.observe(
-                now=now,
-                away=away,
-                present=presence_active,
-                live_occupied=is_occupied,
-                away_occupied=away_occupied,
-            )
+        self._away_priors.setdefault(area_name, AwayPrior()).observe(
+            now=now, away=self.anyone_home() == "away", present=moving, engaged=away
+        )
         # Learned-fusion training row (#501): the bias and per-entity
         # feature products the live pipeline would use, minus the weight
         # being learned. evidence_value() is the same helper
@@ -1264,7 +1280,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ).append(
             FusionTick(
                 timestamp=now,
-                bias=logit(area.prior.value),
+                bias=logit(area.area_prior()),
                 features=features,
                 truth=truth,
                 probability=probability,
@@ -1818,24 +1834,64 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         await self.async_close_seed_source()
 
-    def household_away(self) -> bool:
-        """Whether the away-mode entity says the household is away (#584).
-
-        Only an explicit away-mode entity reading ``on``. Person tracking,
-        ``unknown``, ``unavailable`` or no entity all mean "not away", so
-        nobody's readings change unless they set the entity.
-        """
+    def away_entity_on(self) -> bool:
+        """Whether the configured away-mode entity reads ``on`` (#573)."""
         entity_id = self.integration_config.away_mode_entity
         if not entity_id:
             return False
         state = self.hass.states.get(entity_id)
         return state is not None and state.state == STATE_ON
 
-    async def async_refresh_away_spans(self) -> None:
-        """Load when the away-mode entity was on, for prior learning (#584).
+    def anyone_home(self) -> Home:
+        """What the phones and the away entity say: home, away or unknown.
 
-        Only an explicit away-mode entity counts; person tracking never
-        shapes learning. Any state other than ``on`` (including
+        From every ``person`` entity, with the away-mode entity overriding
+        them while it is on (``data.away.anyone_home``). Motion isn't
+        considered: see :meth:`household_away`.
+        """
+        return anyone_home(
+            (state.state for state in self.hass.states.async_all("person")),
+            self.away_entity_on(),
+        )
+
+    def household_away(self, now: datetime | None = None) -> bool:
+        """Whether the house reads away for the probability (#584).
+
+        The phones (or the away entity) say away, and no motion has been
+        seen anywhere in the house for ``AWAY_MOTION_GRACE_SECONDS``.
+        Unknown presence never counts as away.
+        """
+        return self._household.away(self.anyone_home(), now or dt_util.utcnow())
+
+    def household_snapshot(self) -> dict[str, Any]:
+        """The away-mode state for diagnostics (#584)."""
+        last = self._household.last_override
+        return {
+            "anyone_home": self.anyone_home(),
+            "away_entity_on": self.away_entity_on(),
+            "away": self.household_away(),
+            # When people moving about last ended (or kept ending) away.
+            "last_override": last.isoformat() if last else None,
+        }
+
+    def _observe_household_motion(self, now: datetime) -> None:
+        """Note each area's motion; people moving about end "away" (#584).
+
+        Non-stuck motion and presence sensors only: a media player can be
+        on a timer.
+        """
+        for area_name, area in self.areas.items():
+            if _motion_active(area):
+                self._household.saw_motion(area_name, now)
+
+    async def async_refresh_away_spans(self) -> None:
+        """Load when the away-mode entity was on, for the one-time seed (#584).
+
+        Only the seed of history from before statistics reads these spans.
+        Live prior learning leaves out the same thing, time the away-mode
+        entity is on (:meth:`away_entity_on`); everyday outings the phones
+        report stay in the prior. The away prior (``data.away.AwayPrior``)
+        learns from the phones. Any state other than ``on`` (including
         ``unavailable``) counts as home, as it does for health alerts. A
         recorder failure leaves the spans empty, which is today's behaviour.
         """
@@ -1951,14 +2007,29 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except (HomeAssistantError, OSError) as err:
                 _LOGGER.debug("Could not remove the retired Store %s: %s", prefix, err)
 
-    def away_shadow_for(self, area_name: str) -> AwayShadow | None:
-        """Return the area's away-mode shadow evidence, if any was recorded."""
-        return self._away_shadow.get(area_name)
+    def away_prior_for(self, area_name: str) -> AwayPrior | None:
+        """The area's away-prior learner, if it has ticked."""
+        return self._away_priors.get(area_name)
 
-    async def async_save_away_shadow(self) -> None:
-        """Persist the away-mode shadow evidence via the HA storage helper."""
-        await self._away_shadow_store.async_save(
-            {name: shadow.state.to_dict() for name, shadow in self._away_shadow.items()}
+    def prior_in_force(self, area_name: str, home_prior: float) -> float:
+        """An area's prior right now: its away prior while the house is away.
+
+        Args:
+            area_name: The area.
+            home_prior: Its learned prior.
+        """
+        if not self.household_away():
+            return home_prior
+        learner = self._away_priors.get(area_name) or AwayPrior()
+        return learner.value(home_prior)
+
+    async def async_save_away_priors(self) -> None:
+        """Persist the learned away priors via the HA storage helper."""
+        await self._away_store.async_save(
+            {
+                name: learner.state.to_dict()
+                for name, learner in self._away_priors.items()
+            }
         )
 
     def fusion_learner_for(self, area_name: str) -> FusionLearner | None:
@@ -2131,7 +2202,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("shower shadow", self.async_save_shower_shadow),
             ("sojourn shadow", self.async_save_sojourn),
             ("closed-door holds", self.async_save_door_holds),
-            ("away-mode shadow state", self.async_save_away_shadow),
+            ("away priors", self.async_save_away_priors),
             ("accuracy history", self.async_save_accuracy_history),
             ("learned-fusion shadow state", self.async_save_fusion_state),
         )
@@ -2685,11 +2756,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # this doesn't change entity refresh cadence for users who
             # disabled decay to reduce state churn.
             now = dt_util.utcnow()
+            self._observe_household_motion(now)
             for area_name, area in self.areas.items():
                 probability = area.probability()
                 is_occupied = probability >= area.threshold()
                 self._record_shadow_tick(area_name, area, now, probability, is_occupied)
             self._observe_zones(now)
+            # The house reading away (or no longer) changes every area's
+            # prior with no sensor event: the motion grace period running
+            # out, a phone leaving. Publish then, and only then, so a house
+            # without decay still gets just the refreshes it needs.
+            if self.household_away(now) != self._published_away:
+                await self.async_refresh()
 
         # Reschedule the timer — but not if shutdown was signalled
         # during ``async_refresh``. Same rearm-leak avoidance as the

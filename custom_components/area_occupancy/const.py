@@ -303,10 +303,10 @@ MAX_WEIGHT: Final[float] = 0.99
 # hold an area above the threshold with no active evidence — see issue #435.
 PRIOR_FLOOR_THRESHOLD_MARGIN: Final[float] = 0.01
 
-# The prior away mode would give every room while the away-mode entity is
-# on (#584). Shadow mode for now: recorded beside the live probability,
-# never applied. With it, one active motion sensor (its hold floor scales
-# with the prior) still reads ~99%; a TV left playing reads ~3%.
+# The away prior an area starts from while the house is away (#584), before
+# it has learned its own (data/away.py). With it, one active motion sensor
+# (its hold floor scales with the prior) still reads ~99%; a TV left
+# playing reads ~3%.
 AWAY_PRIOR: Final[float] = 0.01
 
 # Time Prior Bounds
@@ -497,9 +497,22 @@ TRANSITION_DIFF_TOLERANCE: Final = 0.1
 SOJOURN_STORE_VERSION: Final = 1
 SOJOURN_STORE_KEY_PREFIX: Final = f"{DOMAIN}.sojourn"
 
-# --- Away mode lowering occupancy (#584, shadow mode) ---
-AWAY_SHADOW_STORE_VERSION: Final = 1
-AWAY_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.away_shadow"
+# --- Away mode lowering occupancy (#584) ---
+# Each area's learned away prior. The key keeps its shadow-era name so the
+# away time recorded in shadow mode carries over.
+AWAY_STORE_VERSION: Final = 1
+AWAY_STORE_KEY_PREFIX: Final = f"{DOMAIN}.away_shadow"
+# People moving about end "away" until this long after the last motion:
+# phones notice an arrival late, and guests have no phone at all.
+AWAY_MOTION_GRACE_SECONDS: Final = 1800.0
+# Motion in two different areas within this long counts as people moving
+# about: someone arriving crosses the hall into a room, a cat mostly
+# settles in one place.
+AWAY_MOTION_PAIR_SECONDS: Final = 300.0
+# How much away time the fixed AWAY_PRIOR counts for when it's blended
+# with an area's learned away prior: a day, so a single outing barely
+# moves it and a few weeks of outings decide it.
+AWAY_PRIOR_PSEUDO_SECONDS: Final = 86400.0
 
 # --- Learned sensor fusion (#501, shadow mode) ---
 # Store version and key prefix for the per-entry learned-weight state,

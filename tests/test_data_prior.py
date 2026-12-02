@@ -1026,47 +1026,58 @@ class TestNothingPublishedYet:
         assert prior._cached_time_prior_points[slot_key] == 4
 
 
-class TestAwayPriorIsShadow:
-    """Away mode records, never applies, the away prior (#584, shadow)."""
+class TestAwayPriorIsLive:
+    """While the house is away, every area uses its away prior (#584)."""
 
     ENTITY = "input_boolean.away"
 
     @staticmethod
     def _away(coordinator, state: str | None):
         if state is not None:
-            coordinator.hass.states.async_set(TestAwayPriorIsShadow.ENTITY, state)
+            coordinator.hass.states.async_set(TestAwayPriorIsLive.ENTITY, state)
         return patch.object(
             type(coordinator.integration_config),
             "away_mode_entity",
             new_callable=PropertyMock,
-            return_value=TestAwayPriorIsShadow.ENTITY,
+            return_value=TestAwayPriorIsLive.ENTITY,
         )
 
-    async def test_live_prior_and_zones_unchanged_while_away(
+    async def test_prior_in_force_drops_while_away(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
+        """The learned prior is kept; the one in force is the away prior."""
         area = coordinator.get_area(coordinator.get_area_names()[0])
         area.prior.global_prior = 0.3
         all_areas = coordinator.get_all_areas()
-        prior_home, zone_home = area.prior.value, all_areas.area_prior()
+        prior_home = area.prior.value
+        assert area.area_prior() == prior_home
 
         with self._away(coordinator, "on"):
             assert coordinator.household_away() is True
             assert area.prior.value == prior_home
-            assert all_areas.area_prior() == zone_home
+            # No away time learned yet: exactly the fixed away prior.
+            assert area.area_prior() == AWAY_PRIOR
+            assert all_areas.area_prior() == AWAY_PRIOR
 
-    async def test_away_adjusted_probability_uses_the_away_prior(
+    async def test_probability_uses_the_prior_in_force(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
         area = coordinator.get_area(coordinator.get_area_names()[0])
         area.prior.global_prior = 0.3
 
-        with patch.object(
-            area, "presence_probability", wraps=area.presence_probability
-        ) as presence:
-            area.away_adjusted_probability()
+        with (
+            self._away(coordinator, "on"),
+            patch.object(
+                area, "presence_probability", wraps=area.presence_probability
+            ) as presence,
+        ):
+            area.probability()
 
-        presence.assert_called_with(prior=AWAY_PRIOR)
+        presence.assert_called_with(prior=None)
+        with self._away(coordinator, "on"):
+            assert area.presence_probability() == area.presence_probability(
+                prior=AWAY_PRIOR
+            )
 
     async def test_only_an_on_away_entity_counts(
         self, coordinator: AreaOccupancyCoordinator
