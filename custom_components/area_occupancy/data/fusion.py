@@ -46,7 +46,7 @@ dependencies: callers gather the inputs and pass them in.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import pairwise
 from typing import Any
 
@@ -186,13 +186,16 @@ class FusionTick:
 
     ``fixed_logit`` is the live logit minus the learnable terms
     ``Σ effective_weight_i · x_i``: everything the learned weights don't
-    touch (prior, motion and sleep). ``features`` maps entity_id to its
+    touch (prior, motion and sleep). It is None when the live probability
+    sat at a clamp (``MIN_PROBABILITY`` or ``MAX_PROBABILITY``): the logit
+    beyond it is lost, so the offset is unknown and the tick is neither
+    trained on nor scored. ``features`` maps entity_id to its
     ``x_i`` product (evidence · correlation · prob_given_true ·
     strength_multiplier), sparse: entities with zero evidence are absent.
     """
 
     timestamp: datetime
-    fixed_logit: float
+    fixed_logit: float | None
     features: dict[str, float]
     # Live ground-truth label (data.ground_truth); None falls back to the
     # occupied intervals passed to ``update``.
@@ -320,17 +323,21 @@ class FusionLearner:
 
         Ticks at or before ``state.trained_through`` are skipped, so a tick
         contributes one gradient step however many overlapping windows it
-        is offered in.
+        is offered in. Saturated ticks (no ``fixed_logit``) are passed over.
 
         Returns:
-            The number of new ticks consumed.
+            The number of new ticks trained on.
         """
         if self.state.trained_through is not None:
             ticks = [t for t in ticks if t.timestamp > self.state.trained_through]
         if not ticks:
             return 0
         weights = self.state.weights
+        trained = 0
         for tick in ticks:
+            if tick.fixed_logit is None:
+                continue
+            trained += 1
             occupied = (
                 tick.truth
                 if tick.truth is not None
@@ -351,9 +358,9 @@ class FusionLearner:
                 self.state.entity_samples[entity_id] = (
                     self.state.entity_samples.get(entity_id, 0) + 1
                 )
-        self.state.samples += len(ticks)
+        self.state.samples += trained
         self.state.trained_through = max(t.timestamp for t in ticks)
-        return len(ticks)
+        return trained
 
     def score(
         self,
@@ -373,7 +380,8 @@ class FusionLearner:
         ``MAX_TICK_GAP_SECONDS``), into the tick's local day, deciding
         "occupied" at ``threshold``.
 
-        Nothing is scored below ``FUSION_MIN_SAMPLES``.
+        Nothing is scored below ``FUSION_MIN_SAMPLES``, and a saturated tick
+        (no ``fixed_logit``) only bounds its neighbour's time.
 
         Returns:
             The number of ticks scored.
@@ -399,9 +407,11 @@ class FusionLearner:
             for a, b in pairwise(ticks)
         ]
         gaps.append(gaps[-1])
+        scored = 0
         for tick, seconds in zip(ticks, gaps, strict=True):
-            if seconds <= 0:
+            if seconds <= 0 or tick.fixed_logit is None:
                 continue
+            scored += 1
             truth = (
                 tick.truth
                 if tick.truth is not None
@@ -423,11 +433,20 @@ class FusionLearner:
                 )
         for day in sorted(self.state.score_days)[:-SCORE_HISTORY_DAYS]:
             del self.state.score_days[day]
-        return len(ticks)
+        return scored
 
-    def _pooled(self, days: int) -> tuple[list[str], dict[str, CalibrationTally]]:
-        """The latest ``days`` of tallies, and their sums per model."""
+    def _pooled(
+        self, days: int, now: datetime | None = None
+    ) -> tuple[list[str], dict[str, CalibrationTally]]:
+        """The latest ``days`` of tallies, and their sums per model.
+
+        With ``now``, only dates in the ``days`` calendar days up to its
+        local date count, so scores left from long ago don't.
+        """
         latest = sorted(self.state.score_days)[-days:]
+        if now is not None:
+            first = (to_local(now).date() - timedelta(days=days - 1)).isoformat()
+            latest = [day for day in latest if day >= first]
         pooled = {CONFIGURED: CalibrationTally(), LEARNED: CalibrationTally()}
         for day in latest:
             for model, tally in pooled.items():
@@ -435,15 +454,17 @@ class FusionLearner:
                     tally.merge(self.state.score_days[day][model])
         return latest, pooled
 
-    def gate(self) -> dict[str, Any]:
+    def gate(self, now: datetime) -> dict[str, Any]:
         """Whether this area uses its learned weights, and why.
 
-        Open while the latest ``FUSION_GATE_DAYS`` of out-of-sample scores
-        hold at least ``FUSION_GATE_MIN_SECONDS``, and over them the learned
-        weights match or beat the configured weights' agreement with no
-        more than ``FUSION_GATE_ECE_TOLERANCE`` worse calibration error.
+        Open while the out-of-sample scores of the ``FUSION_GATE_DAYS``
+        calendar days up to ``now`` hold at least ``FUSION_GATE_MIN_SECONDS``,
+        and over them the learned weights match or beat the configured
+        weights' agreement with no more than ``FUSION_GATE_ECE_TOLERANCE``
+        worse calibration error. An area that stopped scoring for weeks
+        doesn't open on old results.
         """
-        _, pooled = self._pooled(FUSION_GATE_DAYS)
+        _, pooled = self._pooled(FUSION_GATE_DAYS, now)
         configured = pooled[CONFIGURED].summary()
         learned = pooled[LEARNED].summary()
         seconds = configured.get("seconds", 0.0)
@@ -521,13 +542,13 @@ class FusionLearner:
         }
         return sorted(dropped)
 
-    def snapshot(self, defaults: dict[str, float]) -> dict[str, Any]:
+    def snapshot(self, defaults: dict[str, float], now: datetime) -> dict[str, Any]:
         """Return the JSON-safe diagnostics block for this area.
 
         Below the sample gate only the counters are reported: a weight
         learned from an hour of data is noise.
         """
-        gate = self.gate()
+        gate = self.gate(now)
         block: dict[str, Any] = {
             "engaged": gate["open"],
             "gate": gate,

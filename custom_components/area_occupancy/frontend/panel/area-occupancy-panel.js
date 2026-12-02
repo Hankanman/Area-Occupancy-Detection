@@ -1042,10 +1042,12 @@ class AreaOccupancyPanel extends HTMLElement {
         : sensor.likelihood_source === "statistics"
           ? "learned from statistics"
           : "learned";
+    // Two decimals: weights 0.30 and 0.32 must not both read 0.3.
+    const weightText = (value) => Number(value).toFixed(2);
     const weight =
       sensor.learned_weight == null || Math.abs(sensor.learned_weight - sensor.weight) < 0.005
         ? `weight ${number(sensor.weight)}`
-        : `weight ${number(sensor.weight)}, learned ${number(sensor.learned_weight)}`;
+        : `weight ${weightText(sensor.weight)}, learned ${weightText(sensor.learned_weight)}`;
     const classes = ["driver"];
     if (sensor.active) classes.push("active");
     if (!sensor.available) classes.push("unavailable");

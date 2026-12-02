@@ -65,7 +65,9 @@ from .const import (
     GROUND_TRUTH_STORE_KEY_PREFIX,
     GROUND_TRUTH_STORE_VERSION,
     MAX_PRIOR,
+    MAX_PROBABILITY,
     MIN_PRIOR,
+    MIN_PROBABILITY,
     OBSERVED_GAP_TOLERANCE_SECONDS,
     PRESENCE_RELEASE_HALF_LIFE,
     PRIOR_FLOOR_THRESHOLD_MARGIN,
@@ -85,6 +87,7 @@ from .data.away import AwayPrior, AwayPriorState, Home, HouseholdAway, anyone_ho
 from .data.config import IntegrationConfig
 from .data.continuity_shadow import ContinuityShadow, ContinuityState
 from .data.door_hold import DOOR_HOLD_CONFIRMING_TYPES, DoorHold, DoorHoldState
+from .data.entity import entity_signature
 from .data.entity_type import (
     BINARY_INPUT_TYPES,
     GROUND_TRUTH_INPUT_TYPES,
@@ -126,7 +129,7 @@ from .data.trajectory import TrajectoryTracker
 from .data.transition_shadow import TransitionShadow, TransitionShadowState
 from .db.transitions import AdjacencySnapshot, load_adjacency_snapshot
 from .time_utils import to_local
-from .utils import clamp_probability, evidence_value, format_area_names, logit, sigmoid
+from .utils import evidence_value, format_area_names, logit, sigmoid
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1257,7 +1260,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ).append(
             FusionTick(
                 timestamp=now,
-                fixed_logit=logit(clamp_probability(probability)) - learnable,
+                # At a clamp the live logit beyond it is lost, so the
+                # offset is unknown: the tick is kept for its time only.
+                fixed_logit=(
+                    None
+                    if not MIN_PROBABILITY < probability < MAX_PROBABILITY
+                    else logit(probability) - learnable
+                ),
                 features=features,
                 truth=truth,
                 probability=probability,
@@ -2043,6 +2052,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         gate closed, or for a sensor not learned yet, it gets None and the
         configured weight applies. Motion and sleep are never learned.
 
+        First the learner forgets sensors that left the area or whose
+        active states changed, and records the fingerprints of the rest, so
+        a weight restored at startup or learned this hour never outlives a
+        change of meaning.
+
         Returns:
             Whether the gate is open.
         """
@@ -2050,7 +2064,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if area is None:
             return False
         learner = self._fusion_learners.get(area_name)
-        engaged = learner is not None and learner.gate()["open"]
+        if learner is not None:
+            dropped = learner.sync_entities(
+                {
+                    entity_id: entity_signature(entity)
+                    for entity_id, entity in area.entities.entities.items()
+                }
+            )
+            if dropped:
+                _LOGGER.debug("Fusion for area %s: forgot %s", area_name, dropped)
+        engaged = learner is not None and learner.gate(dt_util.utcnow())["open"]
         for entity_id, entity in area.entities.entities.items():
             learned = learner.state.weights.get(entity_id) if learner else None
             if (

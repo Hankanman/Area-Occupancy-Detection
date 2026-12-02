@@ -11,6 +11,7 @@ from custom_components.area_occupancy.const import (
     MAX_WEIGHT,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.entity import entity_signature
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.data.fusion import (
     CalibrationTally,
@@ -23,6 +24,7 @@ from custom_components.area_occupancy.panel import area_detail
 from custom_components.area_occupancy.preview import PreviewEntity
 from custom_components.area_occupancy.utils import clamp_probability, logit
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 T0 = datetime(2026, 9, 26, 12, 0, 0, tzinfo=UTC)
 
@@ -223,23 +225,23 @@ class TestGate:
             _tally(0.5, on=False, truth=True, seconds=WEEK),
             _tally(0.9, on=True, truth=True, seconds=WEEK),
         )
-        assert learner.gate() == {"open": True, "reason": "no_worse", "seconds": WEEK}
+        assert learner.gate(T0) == {"open": True, "reason": "no_worse", "seconds": WEEK}
 
     def test_waits_for_a_week_of_scores(self) -> None:
         learner = _gated(
             _tally(0.5, on=False, truth=True, seconds=WEEK - 10),
             _tally(0.9, on=True, truth=True, seconds=WEEK - 10),
         )
-        assert learner.gate()["open"] is False
-        assert learner.gate()["reason"] == "collecting"
+        assert learner.gate(T0)["open"] is False
+        assert learner.gate(T0)["reason"] == "collecting"
 
     def test_stays_shut_on_worse_agreement(self) -> None:
         learner = _gated(
             _tally(0.9, on=True, truth=True, seconds=WEEK),
             _tally(0.5, on=False, truth=True, seconds=WEEK),
         )
-        assert learner.gate()["reason"] == "worse_agreement"
-        assert learner.gate()["open"] is False
+        assert learner.gate(T0)["reason"] == "worse_agreement"
+        assert learner.gate(T0)["open"] is False
 
     def test_stays_shut_on_worse_calibration(self) -> None:
         """Both agree throughout; learned ECE 0.3 vs configured 0.1."""
@@ -247,7 +249,7 @@ class TestGate:
             _tally(0.9, on=True, truth=True, seconds=WEEK),
             _tally(0.7, on=True, truth=True, seconds=WEEK),
         )
-        assert learner.gate()["reason"] == "worse_calibration"
+        assert learner.gate(T0)["reason"] == "worse_calibration"
 
     def test_tolerates_a_hair_worse_calibration(self) -> None:
         """Learned ECE 0.105 vs configured 0.1 is inside the 0.01 tolerance."""
@@ -255,10 +257,73 @@ class TestGate:
             _tally(0.9, on=True, truth=True, seconds=WEEK),
             _tally(0.895, on=True, truth=True, seconds=WEEK),
         )
-        assert learner.gate()["open"] is True
+        assert learner.gate(T0)["open"] is True
 
     def test_an_empty_learner_is_shut(self) -> None:
-        assert FusionLearner().gate()["open"] is False
+        assert FusionLearner().gate(T0)["open"] is False
+
+
+class TestGateCalendar:
+    """Old scores don't keep the gate open."""
+
+    def test_scores_from_weeks_ago_expire(self) -> None:
+        """A week of good scores, then a month without any: shut again."""
+        learner = _gated(
+            _tally(0.5, on=False, truth=True, seconds=WEEK),
+            _tally(0.9, on=True, truth=True, seconds=WEEK),
+        )
+        assert learner.gate(T0 + timedelta(days=13))["open"] is True
+        assert learner.gate(T0 + timedelta(days=14))["reason"] == "collecting"
+        assert learner.gate(T0 + timedelta(days=30))["open"] is False
+
+
+class TestSaturatedTicks:
+    """At a clamp the offset is unknown: no training, no score."""
+
+    def test_saturated_ticks_are_not_trained_on(self) -> None:
+        learner = FusionLearner()
+        ticks = [
+            FusionTick(timestamp=T0, fixed_logit=None, features={"s.a": 1.9}),
+            _tick(10, {"s.a": 1.9}, logit(0.3)),
+        ]
+
+        assert learner.update(ticks, [], {"s.a": 0.5}) == 1
+        assert learner.state.samples == 1
+        assert learner.state.entity_samples == {"s.a": 1}
+        assert learner.state.trained_through == T0 + timedelta(seconds=10)
+
+    def test_saturated_ticks_are_not_scored(self) -> None:
+        """Three ticks 10 s apart, the middle one saturated: 20 s scored."""
+        learner = _past_min()
+        ticks = [
+            _scored_tick(0),
+            FusionTick(
+                timestamp=T0 + timedelta(seconds=10),
+                fixed_logit=None,
+                features={"binary_sensor.door": 1.0},
+                truth=True,
+            ),
+            _scored_tick(20),
+        ]
+        assert learner.score(ticks, [], {"binary_sensor.door": 1.0}, 0.6) == 2
+        assert learner.calibration()["configured"]["seconds"] == 20.0
+
+    async def test_a_clamped_tick_records_no_offset(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        motion = [
+            e
+            for e in area.entities.entities.values()
+            if e.type.input_type == InputType.MOTION
+        ]
+        if not motion:
+            pytest.skip("the fixture area has no motion sensor")
+        await coordinator.async_refresh()
+        for tick in coordinator.fusion_ticks_for(area_name):
+            if tick.probability is not None and not 0.01 < tick.probability < 0.99:
+                assert tick.fixed_logit is None
 
 
 class TestSnapshot:
@@ -268,7 +333,7 @@ class TestSnapshot:
         learner = FusionLearner(
             FusionState(weights={"s.a": 0.4}, samples=FUSION_MIN_SAMPLES - 1)
         )
-        block = learner.snapshot({"s.a": 0.5})
+        block = learner.snapshot({"s.a": 0.5}, T0)
         assert block["engaged"] is False
         assert block["gate"]["reason"] == "collecting"
         assert "shadow_mode" not in block
@@ -282,7 +347,7 @@ class TestSnapshot:
                 entity_samples={"s.a": FUSION_SHRINK_SAMPLES},
             )
         )
-        block = learner.snapshot({"s.a": 0.4})
+        block = learner.snapshot({"s.a": 0.4}, T0)
         assert block["weights"]["s.a"] == {
             "configured_weight": 0.4,
             "learned_weight": 0.9,
@@ -485,8 +550,9 @@ class TestScore:
 
 
 def _open_gate(learner: FusionLearner) -> None:
+    """A week of better learned scores, dated today (the gate reads the clock)."""
     learner.state.score_days = {
-        "2026-09-26": {
+        dt_util.now().date().isoformat(): {
             "configured": _tally(0.5, on=False, truth=True, seconds=WEEK),
             "learned": _tally(0.9, on=True, truth=True, seconds=WEEK),
         }
@@ -575,6 +641,37 @@ class TestCoordinatorWiring:
         learner.state.score_days = {}
         assert coordinator.apply_learned_fusion(area_name) is False
         assert entity.learned_fusion is None
+
+    async def test_a_changed_sensor_loses_its_weight_before_it_applies(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A weight restored or learned under other active states never applies."""
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        entity_id, entity = _learnable(area)
+        learner = coordinator.ensure_fusion_learner(area_name)
+        learner.state.weights = {entity_id: 0.9}
+        learner.state.entity_samples = {entity_id: FUSION_SHRINK_SAMPLES}
+        learner.state.signatures = {entity_id: "meant|something|else"}
+        _open_gate(learner)
+
+        assert coordinator.apply_learned_fusion(area_name) is True
+        assert entity.learned_fusion is None
+        assert entity_id not in learner.state.weights
+
+    async def test_apply_records_the_fingerprints(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A sensor first learned this hour has its fingerprint stored at once."""
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        entity_id, entity = _learnable(area)
+        learner = coordinator.ensure_fusion_learner(area_name)
+        learner.state.weights = {entity_id: 0.9}
+
+        coordinator.apply_learned_fusion(area_name)
+
+        assert learner.state.signatures == {entity_id: entity_signature(entity)}
 
     async def test_preview_blends_the_candidate_weight(
         self, coordinator: AreaOccupancyCoordinator
