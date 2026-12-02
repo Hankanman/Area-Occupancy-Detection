@@ -95,7 +95,7 @@ from .data.entity_type import (
 from .data.fusion import FusionLearner, FusionState, FusionTick
 from .data.ground_truth import LabelerState, LiveLabeler
 from .data.health import SensorHealthRepairs
-from .data.house_context import HOUSE_ZONE, HouseContext
+from .data.house_context import HOUSE_STATISTICS_KEY, HouseContext
 from .data.learned_state import (
     LearnedState,
     correlation_strength,
@@ -929,7 +929,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.prior_statistics.async_load(list(self.areas))
             await self.sensor_statistics.async_load(list(self.areas))
             # The house-wide context counts and hour in progress (#690)
-            await self.house_context.async_load(list(self.areas))
+            await self.house_context.async_load(self._area_statistics_keys())
 
             # Restore the daily accuracy tallies (#499) for known areas
             stored_accuracy = await self._accuracy_store.async_load() or {}
@@ -1116,10 +1116,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not labels:
             return
         # The house's state as the probability sees it: people moving about
-        # count as home even while the phones say away.
+        # count as home whatever the phones say (away, or nobody tracked).
         if self.household_away(now):
             home: Home = "away"
-        elif self.anyone_home() == "unknown":
+        elif self.anyone_home() == "unknown" and not self._household.overridden(now):
             home = "unknown"
         else:
             home = "home"
@@ -1129,7 +1129,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             observed=self._latest_observed,
             adjacency=self._adjacency_snapshot.adjacency_index,
             home=home,
-            stat_key=self.zone_statistics_key(HOUSE_ZONE),
+            stat_key=HOUSE_STATISTICS_KEY,
         )
 
     def _observe_zones(self, now: datetime) -> None:
@@ -1662,7 +1662,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "Could not prepare the zone statistics for %s: %s", key, err
                 )
         try:
-            await self.house_context.async_prepare(self.zone_statistics_key(HOUSE_ZONE))
+            await self.house_context.async_prepare(HOUSE_STATISTICS_KEY)
         except (HomeAssistantError, OSError, RuntimeError) as err:
             _LOGGER.warning("Could not prepare the house context statistics: %s", err)
 
@@ -1993,6 +1993,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             shifted = min(shifted, ceiling)
         return shifted
 
+    def _area_statistics_keys(self) -> dict[str, str]:
+        """Each area's name to its stable statistics key (its area id)."""
+        return {name: area.statistics_key for name, area in self.areas.items()}
+
+    async def async_save_house_context(self) -> None:
+        """Persist the house-wide context, keyed by each area's id (#690)."""
+        await self.house_context.async_save(self._area_statistics_keys())
+
     def _context_shifts(self) -> dict[str, float]:
         """Each area's current context shift, rounded, for change detection."""
         return {
@@ -2137,7 +2145,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("prior statistics", self.prior_statistics.async_save),
             ("sensor statistics", self.sensor_statistics.async_save),
             ("zone statistics", self.zone_statistics.async_save),
-            ("house context", self.house_context.async_save),
+            ("house context", self.async_save_house_context),
             ("live transition counts", self.async_save_transition_shadow),
             ("ground-truth labellers", self.async_save_ground_truth),
             ("continuity shadow", self.async_save_continuity),
@@ -2710,10 +2718,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # The house reading away (or no longer), or an area's context
             # shift changing (a neighbour band ticking over), changes priors
             # with no sensor event. Publish then, and only then, so a house
-            # without decay still gets just the refreshes it needs.
-            if (
-                self.household_away(now) != self._published_away
-                or self._context_shifts_changed()
+            # without decay still gets just the refreshes it needs. While it
+            # stays away, context isn't applied, so its changes don't count.
+            away = self.household_away(now)
+            if away != self._published_away or (
+                not away and self._context_shifts_changed()
             ):
                 await self.async_refresh()
 

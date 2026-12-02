@@ -27,6 +27,7 @@ from custom_components.area_occupancy.data.house_context import (
     parse_cell,
 )
 from custom_components.area_occupancy.data.occupancy_statistics import utc
+from custom_components.area_occupancy.db.transitions import AdjacencySnapshot
 from custom_components.area_occupancy.utils import logit
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -76,10 +77,22 @@ class TestFactor:
     """The logit shift a cell's history gives the prior."""
 
     def test_nothing_before_a_day_of_counted_time(self) -> None:
-        counts = ContextCounts(
-            cells={"home|0|3": [0.0, CONTEXT_MIN_OBSERVED_SECONDS - 1]}
-        )
-        assert counts.factor("home|0|3") == 0.0
+        """Same shares either side of the day gate: shifted only at a day.
+
+        The target cell is occupied half its time and the rest 10%, so it
+        would shift the prior well clear of zero if the gate weren't there.
+        """
+
+        def counts(total: float) -> ContextCounts:
+            return ContextCounts(
+                cells={
+                    "home|1|0": [0.25 * total, 0.5 * total],
+                    "home|0|3": [0.05 * total, 0.5 * total],
+                }
+            )
+
+        assert counts(CONTEXT_MIN_OBSERVED_SECONDS - 1).factor("home|1|0") == 0.0
+        assert counts(CONTEXT_MIN_OBSERVED_SECONDS).factor("home|1|0") > 0.1
 
     def test_hand_computed_shift(self) -> None:
         """Overall 20% occupied; a 10-hour cell occupied 50% of its time.
@@ -210,9 +223,7 @@ class TestObserve:
             "home|0|3"
         )
 
-    async def test_store_round_trip_keeps_known_areas(
-        self, hass: HomeAssistant
-    ) -> None:
+    async def _saved(self, hass: HomeAssistant) -> HouseContext:
         context = HouseContext(hass, "entry")
         for seconds in (0, 10):
             context.observe(
@@ -223,13 +234,62 @@ class TestObserve:
                 home="home",
                 stat_key=KEY,
             )
-        await context.async_save()
+        context._pending[utc(2026, 12, 1, 8)] = {COUNTED: 3600.0}  # noqa: SLF001
+        await context.async_save({"Hall": "hall_id", "Gone": "gone_id"})
+        return context
+
+    async def test_store_round_trip_keeps_known_areas(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Keyed by area id; recent occupancy and held hours come back."""
+        context = await self._saved(hass)
         restored = HouseContext(hass, "entry")
-        await restored.async_load(["Hall"])
-        assert restored.counts_for("Hall") == context.counts_for("Hall")
+        await restored.async_load({"Hall": "hall_id"}, now=_t(20))
+        assert restored.counts_for("Hall").cells == context.counts_for("Hall").cells
+        assert restored.counts_for("Hall").last_cell == "home|0|3"
         assert restored.counts_for("Gone") is None
+        assert restored._last_occupied["Hall"] == _t(10)  # noqa: SLF001
+        assert restored.snapshot()["pending_hours"] == 1
         restored.forget_area("Hall")
         assert restored.counts_for("Hall") is None
+
+    async def test_a_rename_keeps_counts_and_a_reused_name_inherits_none(
+        self, hass: HomeAssistant
+    ) -> None:
+        context = await self._saved(hass)
+        renamed = HouseContext(hass, "entry")
+        # The Hall was renamed, and a new area took its old name.
+        await renamed.async_load({"Landing": "hall_id", "Hall": "new_id"}, now=_t(20))
+        assert renamed.counts_for("Landing").cells == context.counts_for("Hall").cells
+        assert renamed.counts_for("Hall") is None
+
+    async def test_after_a_long_gap_the_cell_and_recency_are_dropped(
+        self, hass: HomeAssistant
+    ) -> None:
+        await self._saved(hass)
+        restored = HouseContext(hass, "entry")
+        await restored.async_load({"Hall": "hall_id"}, now=_t(3600))
+        counts = restored.counts_for("Hall")
+        assert counts.cells  # the learned counts stay
+        assert counts.last_cell is None  # but not as this tick's context
+        assert restored.factor_for("Hall") == 0.0
+        assert "Hall" not in restored._last_occupied  # noqa: SLF001
+
+    def test_an_older_sample_keeps_the_newest(self) -> None:
+        counts = ContextCounts()
+        counts.observe(_t(10), "home|1|0", occupied=True, observed=True)
+        counts.observe(_t(5), "away|0|3", occupied=False, observed=False)
+        assert counts.last_tick == _t(10)
+        assert counts.last_cell == "home|1|0"
+        hours = HouseHours()
+        hours.observe(_t(10), {COUNTED: 1.0, ROOMS_OCCUPIED: 2.0})
+        hours.observe(_t(5), {COUNTED: 1.0, ROOMS_OCCUPIED: 0.0})
+        assert hours.last_tick == _t(10)
+        assert hours.last_rates[ROOMS_OCCUPIED] == 2.0
+
+    def test_an_overflowing_stored_counter_is_dropped(self) -> None:
+        counts = ContextCounts.from_dict({"cells": {"home|0|0": [10**400, 10**400]}})
+        assert counts.cells == {"home|0|0": [0.0, 0.0]}
 
 
 class TestCoordinator:
@@ -321,6 +381,53 @@ class TestCoordinator:
             with patch.object(coordinator.house_context, "observe"):
                 await coordinator._handle_decay_timer(dt_util.utcnow())  # noqa: SLF001
             refresh.assert_awaited_once()
+
+    async def test_a_neighbour_band_ticking_over_publishes_once(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Through the real observe(): a quiet neighbour crosses one minute.
+
+        The area has learned that "neighbour under a minute ago" and "1-3
+        minutes ago" differ. With decay off, the tick that crosses the
+        boundary refreshes; the next, unchanged one doesn't.
+        """
+        area_name = coordinator.get_area_names()[0]
+        for area in coordinator.areas.values():
+            area.config.decay.enabled = False
+        context = coordinator.house_context
+        context._counts[area_name] = ContextCounts(  # noqa: SLF001
+            cells={
+                "home|0|0": [20 * HOUR, 24 * HOUR],
+                "home|0|1": [2 * HOUR, 24 * HOUR],
+            }
+        )
+        coordinator.hass.states.async_set("person.a", "home")
+        start = dt_util.utcnow()
+        context._last_occupied["Neighbour"] = start  # noqa: SLF001
+        timer = "custom_components.area_occupancy.coordinator.async_track_point_in_time"
+        coordinator._adjacency_snapshot = AdjacencySnapshot(  # noqa: SLF001
+            adjacency_index={area_name: {"Neighbour"}}
+        )
+        clock = {"now": start + timedelta(seconds=50)}
+        with (
+            patch("homeassistant.util.dt.utcnow", side_effect=lambda: clock["now"]),
+            patch.object(coordinator, "async_refresh") as refresh,
+            patch(timer, return_value=None),
+        ):
+            coordinator._latest_labels = {area_name: False}  # noqa: SLF001
+            await coordinator._handle_decay_timer(clock["now"])  # noqa: SLF001
+            coordinator._published_shifts = coordinator._context_shifts()  # noqa: SLF001
+            refresh.reset_mock()
+
+            clock["now"] = start + timedelta(seconds=70)  # under 1 min -> 1-3 min
+            await coordinator._handle_decay_timer(clock["now"])  # noqa: SLF001
+            refresh.assert_awaited_once()
+
+            coordinator._published_shifts = coordinator._context_shifts()  # noqa: SLF001
+            refresh.reset_mock()
+            clock["now"] = start + timedelta(seconds=80)
+            await coordinator._handle_decay_timer(clock["now"])  # noqa: SLF001
+            refresh.assert_not_awaited()
 
     async def test_update_counts_context_without_moving_a_cold_area(
         self, coordinator: AreaOccupancyCoordinator

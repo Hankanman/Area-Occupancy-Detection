@@ -43,12 +43,11 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 import logging
 import math
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
-from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from ..const import (
@@ -61,10 +60,14 @@ from ..const import (
 from ..time_utils import ensure_utc_datetime
 from ..utils import clamp_probability, logit
 from . import statistics_store
-from .away import Home
 from .occupancy_statistics import HOUR, hour_start
 from .prior_statistics import recorder_ready
 from .statistics_store import Series
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
+    from .away import Home
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -98,9 +101,12 @@ _HOUSE_NAMES: Final = {
     ANYONE_HOME: "anyone home time",
     PRESENCE_KNOWN: "presence known time",
 }
-# The zone key the series sit under (``zone_house``, stepping aside from
-# any area id, as the other zones do).
-HOUSE_ZONE: Final = "house"
+# The statistics key the house series sit under: fixed, so writing,
+# reading back and removal always agree, whatever areas come and go. A
+# clash needs an area whose id plus one of its own kinds spells one of
+# these ids exactly (an area with the id ``zone_house_rooms``), which no
+# Home Assistant area name produces in practice.
+HOUSE_STATISTICS_KEY: Final = "zone_house"
 
 
 def neighbour_bin(seconds: float | None) -> int:
@@ -141,7 +147,12 @@ def parse_cell(key: str) -> tuple[Home, int, int] | None:
 
 def _seconds(raw: object) -> float:
     """A stored seconds value, or 0 if it isn't a finite non-negative number."""
-    value = float(raw) if isinstance(raw, int | float) else 0.0
+    if not isinstance(raw, int | float) or isinstance(raw, bool):
+        return 0.0
+    try:
+        value = float(raw)
+    except OverflowError:  # an integer too large for a float
+        return 0.0
     return value if math.isfinite(value) and value >= 0 else 0.0
 
 
@@ -185,6 +196,10 @@ class ContextCounts:
         """
         now = ensure_utc_datetime(now)
         last = self.last_tick
+        if last is not None and now < last:
+            # Older than what's held (the clock stepped back): keep the
+            # newest sample's cell and label with its own timestamp.
+            return
         if last is not None and self.last_cell is not None:
             gap = (now - last).total_seconds()
             if 0 < gap <= MAX_TICK_GAP_SECONDS and (
@@ -194,8 +209,7 @@ class ContextCounts:
                 row[1] += gap
                 if self.last_occupied:
                     row[0] += gap
-        if last is None or now > last:
-            self.last_tick = now
+        self.last_tick = now
         self.last_cell = cell
         self.last_occupied = occupied
         self.last_observed = observed
@@ -340,11 +354,10 @@ class HouseHours:
         now = ensure_utc_datetime(now)
         completed: dict[datetime, dict[str, float]] = {}
         last = self.last_tick
-        if (
-            last is not None
-            and now > last
-            and (now - last).total_seconds() <= MAX_TICK_GAP_SECONDS
-        ):
+        if last is not None and now < last:
+            # The clock stepped back: keep the newest sample's rates.
+            return completed
+        if last is not None and (now - last).total_seconds() <= MAX_TICK_GAP_SECONDS:
             current = last
             while current < now:
                 bucket = hour_start(current)
@@ -355,8 +368,7 @@ class HouseHours:
                     self.totals[kind] = self.totals.get(kind, 0.0) + rate * seconds
                 current = step_end
         self._roll(hour_start(now), completed)
-        if last is None or now > last:
-            self.last_tick = now
+        self.last_tick = now
         self.last_rates = {kind: float(rates.get(kind, 0.0)) for kind in HOUSE_KINDS}
         return completed
 
@@ -424,8 +436,8 @@ class HouseContext:
         )
         self._counts: dict[str, ContextCounts] = {}
         # When each area's live label was last true, for the neighbour bins.
-        # Not persisted: after a restart no neighbour counts as recent until
-        # a room is seen occupied again.
+        # Saved, and restored only while still inside the longest bin, so a
+        # quick restart doesn't forget a neighbour that was just occupied.
         self._last_occupied: dict[str, datetime] = {}
         self.hours: HouseHours = HouseHours()
         self.last_context: dict[str, Any] = {}
@@ -449,28 +461,83 @@ class HouseContext:
         counts = self._counts.get(area_name)
         return counts.factor(counts.last_cell) if counts is not None else 0.0
 
-    async def async_load(self, area_names: Collection[str]) -> None:
-        """Restore the counts of known areas and the house hour in progress."""
+    async def async_load(
+        self, area_keys: Mapping[str, str], now: datetime | None = None
+    ) -> None:
+        """Restore known areas' counts, recent occupancy and pending hours.
+
+        Args:
+            area_keys: Each configured area's name to its stable statistics
+                key (its area id), which the Store is keyed by: a rename
+                keeps its counts, and a reused name doesn't inherit another
+                area's.
+            now: The time of the load (defaults to now).
+        """
+        now = ensure_utc_datetime(now or datetime.now(UTC))
         stored = await self._store.async_load() or {}
+        name_by_key = {key: name for name, key in area_keys.items()}
         areas = stored.get("areas")
         if isinstance(areas, dict):
-            for name, data in cast(dict[object, object], areas).items():
-                if name in area_names and isinstance(data, dict):
-                    self._counts[cast(str, name)] = ContextCounts.from_dict(
-                        cast(dict[str, Any], data)
-                    )
+            for key, data in cast(dict[object, object], areas).items():
+                name = name_by_key.get(key) if isinstance(key, str) else None
+                if name is None or not isinstance(data, dict):
+                    continue
+                payload = cast(dict[str, Any], data)
+                counts = ContextCounts.from_dict(payload)
+                # A cell from before a long gap isn't this tick's context:
+                # the first probability after it would use stale context.
+                if counts.last_tick is None or (
+                    (now - counts.last_tick).total_seconds() > MAX_TICK_GAP_SECONDS
+                ):
+                    counts.last_cell = None
+                self._counts[name] = counts
+                seen = _when(payload.get("last_occupied"))
+                if (
+                    seen is not None
+                    and 0 <= (now - seen).total_seconds() < (NEIGHBOUR_BINS[-1])
+                ):
+                    self._last_occupied[name] = seen
         hours = stored.get("hours")
         if isinstance(hours, dict):
             self.hours = HouseHours.from_dict(cast(dict[str, Any], hours))
+        pending = stored.get("pending")
+        if isinstance(pending, dict):
+            for raw_hour, raw_totals in cast(dict[object, object], pending).items():
+                hour = _when(raw_hour)
+                if hour is not None and isinstance(raw_totals, dict):
+                    totals = cast(dict[object, object], raw_totals)
+                    self._pending[hour] = {
+                        kind: _seconds(totals.get(kind)) for kind in HOUSE_KINDS
+                    }
+            for hour in sorted(self._pending)[:-MAX_PENDING_HOURS]:
+                del self._pending[hour]
 
-    async def async_save(self) -> None:
-        """Save the counts and the house hour in progress."""
+    async def async_save(self, area_keys: Mapping[str, str]) -> None:
+        """Save counts, recent occupancy, the hour in progress and held hours.
+
+        Args:
+            area_keys: Each configured area's name to its statistics key.
+        """
+        areas: dict[str, Any] = {}
+        for name, counts in self._counts.items():
+            key = area_keys.get(name)
+            if key is None:
+                continue
+            seen = self._last_occupied.get(name)
+            areas[key] = {
+                **counts.to_dict(),
+                "last_occupied": seen.isoformat() if seen else None,
+            }
         await self._store.async_save(
             {
-                "areas": {
-                    name: counts.to_dict() for name, counts in self._counts.items()
-                },
+                "areas": areas,
                 "hours": self.hours.to_dict(),
+                # Completed hours the recorder hasn't taken yet; written
+                # after a restart, skipping any already there.
+                "pending": {
+                    hour.isoformat(): dict(totals)
+                    for hour, totals in self._pending.items()
+                },
             }
         )
 

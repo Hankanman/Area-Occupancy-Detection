@@ -359,6 +359,8 @@ async def async_purge_area_data(
     coordinator.prior_statistics.remove(area_name, area.statistics_key)
     coordinator.sensor_statistics.remove(area_name, area.statistics_key, entity_ids)
     coordinator.transition_shadow.forget_area(area_name)
+    # Its house-wide context counts (#690) are learned history too.
+    coordinator.house_context.forget_area(area_name)
     # The live sensors forget too, or the next save would write their
     # learned likelihoods straight back into the learned state.
     area.entities.forget_learned()

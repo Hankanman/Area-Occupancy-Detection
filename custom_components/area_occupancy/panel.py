@@ -56,7 +56,7 @@ from .data.metrics import (
     pool_days,
 )
 from .data.prior import DEFAULT_SLOT_MINUTES
-from .utils import evidence_value
+from .utils import clamp_probability, evidence_value, logit
 
 if TYPE_CHECKING:
     from .area import Area
@@ -311,20 +311,28 @@ def area_detail(hass: HomeAssistant, area: Area) -> dict[str, Any]:
         },
         # House-wide context (#690): how much the rest of the house shifts
         # this area's prior right now, as a change in the odds.
-        "context": _context_detail(coordinator, area.area_name),
+        "context": _context_detail(area),
     }
 
 
-def _context_detail(
-    coordinator: AreaOccupancyCoordinator, area_name: str
-) -> dict[str, Any]:
-    """The area's current context cell and the odds change it gives."""
-    counts = coordinator.house_context.counts_for(area_name)
+def _context_detail(area: Area) -> dict[str, Any]:
+    """The area's current context cell and the odds change actually applied.
+
+    The applied change, not the raw cell shift: none while the house reads
+    away (the away prior applies instead), and a raise stopped short of the
+    threshold, as ``prior_in_force`` applies them.
+    """
+    coordinator = area.coordinator
+    counts = coordinator.house_context.counts_for(area.area_name)
     cell = counts.last_cell if counts is not None else None
     parsed = parse_cell(cell) if cell else None
-    offset = coordinator.house_context.factor_for(area_name)
+    odds = 1.0
+    if not coordinator.household_away():
+        home = clamp_probability(area.prior.value)
+        applied = clamp_probability(area.area_prior())
+        odds = math.exp(logit(applied) - logit(home))
     return {
-        "odds": round(math.exp(offset), 3),
+        "odds": round(odds, 3),
         "home": parsed[0] if parsed else None,
         "others_occupied": parsed[1] if parsed else None,
         "neighbour_since": NEIGHBOUR_BIN_LABELS[parsed[2]] if parsed else None,

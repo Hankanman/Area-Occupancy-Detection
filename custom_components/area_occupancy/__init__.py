@@ -60,7 +60,7 @@ from .const import (
 from .coordinator import AreaOccupancyCoordinator
 from .data.health import SensorHealthRepairs, delete_pipeline_repairs
 from .data.house_context import (
-    HOUSE_ZONE,
+    HOUSE_STATISTICS_KEY,
     STORE_KEY_PREFIX as HOUSE_CONTEXT_STORE_KEY_PREFIX,
     STORE_VERSION as HOUSE_CONTEXT_STORE_VERSION,
     house_statistic_ids,
@@ -393,13 +393,25 @@ async def _async_remove_prior_statistics(
             }
             for zone in floors:
                 clear_area_statistics(hass, zone_statistics_key(zone, area_keys))
-            # The house-wide context series (#690).
-            clear_series(
-                hass, house_statistic_ids(zone_statistics_key(HOUSE_ZONE, area_keys))
-            )
     except Exception:
         _LOGGER.exception(
             "Failed to remove prior statistics during entry removal %s",
+            entry.entry_id,
+        )
+
+
+def _remove_house_statistics(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove the house-wide context series (#690) of a removed entry.
+
+    On its own guard, so a failure removing the prior statistics or a
+    Store can't leave these behind. Never raises.
+    """
+    try:
+        if recorder_ready(hass):
+            clear_series(hass, house_statistic_ids(HOUSE_STATISTICS_KEY))
+    except Exception:
+        _LOGGER.exception(
+            "Failed to remove house context statistics during entry removal %s",
             entry.entry_id,
         )
 
@@ -470,6 +482,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 )
 
         await _async_remove_prior_statistics(hass, entry, area_configs)
+        _remove_house_statistics(hass, entry)
 
         # When no other entries remain, drop the whole database so a re-install
         # starts clean.

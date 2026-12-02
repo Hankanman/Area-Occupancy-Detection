@@ -33,9 +33,11 @@ Every room keeps a running tally of how often it was occupied in each *context*,
 
 When the room is in a context it has spent real time in, its baseline moves towards how often it was occupied in that context. A context it has rarely seen moves it hardly at all. The shift is bounded, and a room with less than a day of history isn't shifted at all, so a new install or a new room behaves exactly as without it.
 
-### Example: an empty house with the TV on
+### Example: the loft while everyone's downstairs
 
-Everyone has left for the day except the cat. In the living room, the context "nobody home, no other rooms occupied, no neighbour for over ten minutes" has, over the weeks, almost never coincided with someone actually being there. So that context lowers the living room's baseline, and a TV coming on by itself on a timer doesn't read as someone watching. Someone walking in shows at once: their motion is evidence, and the context changes too (another room was just occupied).
+It's a weekday evening and the family is downstairs: the living room and kitchen are occupied, and nobody has been on the landing for over ten minutes. Over the weeks, the loft has almost never been occupied in that context. So it lowers the loft's baseline, and a games PC left on up there doesn't read as someone playing. Someone going upstairs shows at once: their motion is evidence, and the context changes too (the landing was just occupied).
+
+When everyone has gone out, house context steps aside: [away mode](../getting-started/configuration.md) lowers every room to its away prior instead.
 
 ## Observing it
 
