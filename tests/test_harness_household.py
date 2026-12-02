@@ -728,6 +728,43 @@ class TestRealHomeEdges:
                 assert any(
                     r.active and r.start <= moment < r.end for r in sensor.runs
                 ), moment
+        # Runs and states stay paired for the plan.
+        assert not sensor.states or len(sensor.states) == len(sensor.runs)
+
+    def test_a_timer_keeps_the_states_outside_its_slots(self) -> None:
+        """Two evening sessions with a paused gap: still paused, not playing.
+
+        Only the idle stretch inside the timer slot turns on.
+        """
+        day = datetime(2026, 11, 9, tzinfo=UTC)
+
+        def at(hour: int, minute: int = 0) -> datetime:
+            return day.replace(hour=hour, minute=minute)
+
+        runs = [
+            history.Run(active=False, start=at(0), end=at(19)),
+            history.Run(active=True, start=at(19), end=at(20)),
+            history.Run(active=True, start=at(20), end=at(20, 5)),
+            history.Run(active=True, start=at(20, 5), end=at(21)),
+            history.Run(active=False, start=at(21), end=at(23)),
+        ]
+        states = ["off", "playing", "paused", "playing", "off"]
+
+        new_runs, new_states = history._switched_on(  # noqa: SLF001
+            runs, states, [(at(9, 30), at(11))], "playing"
+        )
+
+        assert list(
+            zip(new_states, [(r.start, r.end) for r in new_runs], strict=True)
+        ) == [
+            ("off", (at(0), at(9, 30))),
+            ("playing", (at(9, 30), at(11))),
+            ("off", (at(11), at(19))),
+            ("playing", (at(19), at(20))),
+            ("paused", (at(20), at(20, 5))),
+            ("playing", (at(20, 5), at(21))),
+            ("off", (at(21), at(23))),
+        ]
 
     def test_room_trackers_follow_phones_late(self) -> None:
         start = TERM_MONDAY.astimezone(UTC) + timedelta(hours=6)
