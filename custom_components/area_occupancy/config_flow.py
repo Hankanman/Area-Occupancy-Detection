@@ -111,6 +111,7 @@ from .const import (
     CONF_DOOR_ACTIVE_STATE,
     CONF_DOOR_SENSORS,
     CONF_EXCLUDE_FROM_ALL_AREAS,
+    CONF_HANDOFF_TOLERANCE,
     CONF_HEALTH_ENABLED,
     CONF_HUMIDITY_SENSORS,
     CONF_ILLUMINANCE_SENSORS,
@@ -123,6 +124,7 @@ from .const import (
     CONF_MOTION_PROB_GIVEN_TRUE,
     CONF_MOTION_SENSORS,
     CONF_MOTION_TIMEOUT,
+    CONF_OCCUPANT_COUNT,
     CONF_OPTION_PREFIX_AREA,
     CONF_PEOPLE,
     CONF_PERSON_CONFIDENCE_THRESHOLD,
@@ -137,6 +139,7 @@ from .const import (
     CONF_PRESSURE_SENSORS,
     CONF_PURPOSE,
     CONF_SENSOR_PRECISION,
+    CONF_SINGLE_ROOM_RULE,
     CONF_SLEEP_END,
     CONF_SLEEP_START,
     CONF_SOUND_PRESSURE_SENSORS,
@@ -171,14 +174,17 @@ from .const import (
     DEFAULT_DECAY_ENABLED,
     DEFAULT_DECAY_HALF_LIFE,
     DEFAULT_EXCLUDE_FROM_ALL_AREAS,
+    DEFAULT_HANDOFF_TOLERANCE,
     DEFAULT_HEALTH_ENABLED,
     DEFAULT_MEDIA_ACTIVE_STATES,
     DEFAULT_MIN_PRIOR_OVERRIDE,
     DEFAULT_MOTION_PROB_GIVEN_FALSE,
     DEFAULT_MOTION_PROB_GIVEN_TRUE,
     DEFAULT_MOTION_TIMEOUT,
+    DEFAULT_OCCUPANT_COUNT,
     DEFAULT_PURPOSE,
     DEFAULT_SENSOR_PRECISION,
+    DEFAULT_SINGLE_ROOM_RULE,
     DEFAULT_SLEEP_CONFIDENCE_THRESHOLD,
     DEFAULT_SLEEP_END,
     DEFAULT_SLEEP_START,
@@ -1870,6 +1876,39 @@ def _create_global_settings_schema(defaults: Mapping[str, Any]) -> vol.Schema:
                 ),
                 vol.Coerce(int),
             ),
+            vol.Required(
+                CONF_SINGLE_ROOM_RULE,
+                default=defaults.get(CONF_SINGLE_ROOM_RULE, DEFAULT_SINGLE_ROOM_RULE),
+            ): BooleanSelector(),
+            vol.Required(
+                CONF_OCCUPANT_COUNT,
+                default=defaults.get(CONF_OCCUPANT_COUNT, DEFAULT_OCCUPANT_COUNT),
+            ): vol.All(
+                NumberSelector(
+                    NumberSelectorConfig(
+                        min=1,
+                        max=10,
+                        step=1,
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Coerce(int),
+            ),
+            vol.Required(
+                CONF_HANDOFF_TOLERANCE,
+                default=defaults.get(CONF_HANDOFF_TOLERANCE, DEFAULT_HANDOFF_TOLERANCE),
+            ): vol.All(
+                NumberSelector(
+                    NumberSelectorConfig(
+                        min=10,
+                        max=600,
+                        step=10,
+                        unit_of_measurement="s",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Coerce(int),
+            ),
             # The current value is only suggested, not a default: a default
             # would refill the field whenever the user clears it.
             vol.Optional(
@@ -3317,6 +3356,15 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
             ),
             CONF_SENSOR_PRECISION: self.config_entry.options.get(
                 CONF_SENSOR_PRECISION, DEFAULT_SENSOR_PRECISION
+            ),
+            CONF_SINGLE_ROOM_RULE: self.config_entry.options.get(
+                CONF_SINGLE_ROOM_RULE, DEFAULT_SINGLE_ROOM_RULE
+            ),
+            CONF_OCCUPANT_COUNT: self.config_entry.options.get(
+                CONF_OCCUPANT_COUNT, DEFAULT_OCCUPANT_COUNT
+            ),
+            CONF_HANDOFF_TOLERANCE: self.config_entry.options.get(
+                CONF_HANDOFF_TOLERANCE, DEFAULT_HANDOFF_TOLERANCE
             ),
             CONF_AWAY_MODE_ENTITY: self.config_entry.options.get(CONF_AWAY_MODE_ENTITY),
         }

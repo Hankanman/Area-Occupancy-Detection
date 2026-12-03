@@ -309,7 +309,20 @@ class Area:
                 activity.occupancy_boost,
                 activity.confidence * activity_boost_fade(base, self.config.threshold),
             )
-        return self._apply_door_hold(result)
+        return self._apply_room_damp(self._apply_door_hold(result))
+
+    def _apply_room_damp(self, result: float) -> float:
+        """Apply the single-room handoff damp (data/handoff.py).
+
+        A negative logit offset, applied last and only while a confirmed
+        move out of another room is fresh and this area shows no live
+        ground-truth presence — real simultaneous occupancy is never
+        damped away.
+        """
+        damp = self.coordinator.handoff_damp_for(self.area_name)
+        if damp >= 0.0:
+            return result
+        return clamp_probability(sigmoid(logit(result) + damp))
 
     def _apply_door_hold(self, result: float) -> float:
         """Floor the probability while the closed-door hold is on (#558).

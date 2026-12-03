@@ -69,6 +69,11 @@ class Decay:
         # evidence fades over this half-life instead of the room's, when
         # the coordinator sets it (#697). None leaves the room's.
         self._release_half_life: float | None = None
+        # Single-room handoff (data/handoff.py): while a confirmed move
+        # out of this area is fresh, the coordinator sets a factor below
+        # 1 to shorten the half-life — the person is in another room, so
+        # the decay tail is mostly stale evidence.
+        self._departure_factor: float = 1.0
 
     @property
     def purpose(self) -> Purpose | None:
@@ -131,10 +136,36 @@ class Decay:
         """Current decay-modifier multiplier (1.0 = no change)."""
         return self._modifier_factor
 
+    def set_departure_factor(self, factor: float) -> None:
+        """Set a multiplier that shortens the half-life (handoff rule).
+
+        Unlike :meth:`set_modifier_factor`, values below 1 are the point:
+        a confirmed move out of the area means its evidence should fade
+        faster. Clamped to ``(0, 1]`` — 0 would decay instantly, which no
+        confirmed handoff should cause. Like the modifier, a change keeps
+        the decay already made (``_keep_progress``) so the factor never
+        jumps when the handoff window opens or closes.
+        """
+        new_factor = min(max(float(factor), 0.01), 1.0)
+        if new_factor == self._departure_factor:
+            return
+        old_half_life = self.half_life
+        self._departure_factor = new_factor
+        self._keep_progress(old_half_life)
+
+    @property
+    def departure_factor(self) -> float:
+        """Current handoff speed-up (1.0 = no change)."""
+        return self._departure_factor
+
     @property
     def half_life(self) -> float:
-        """Return the effective half-life based on purpose, sleep window, and modifier."""
-        base = self._resolve_purpose_half_life() * self._modifier_factor
+        """Return the effective half-life based on purpose, sleep window, and modifiers."""
+        base = (
+            self._resolve_purpose_half_life()
+            * self._modifier_factor
+            * self._departure_factor
+        )
         if self._release_half_life is not None:
             return min(base, self._release_half_life)
         return base

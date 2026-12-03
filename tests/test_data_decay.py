@@ -685,6 +685,67 @@ class TestDecayModifierFactor:
         assert decay.half_life == 150.0
 
 
+class TestDecayDepartureFactor:
+    """Tests for the single-room handoff departure speed-up."""
+
+    def test_default_factor_is_unity(self) -> None:
+        """A fresh Decay applies no speed-up (factor = 1.0)."""
+        decay = Decay(half_life=100.0)
+        assert decay.departure_factor == 1.0
+        assert decay.half_life == 100.0
+
+    def test_setting_factor_shortens_half_life(self) -> None:
+        """departure=0.2 yields half_life = base × 0.2 — decay runs 5x faster."""
+        decay = Decay(half_life=200.0)
+        decay.set_departure_factor(0.2)
+        assert decay.departure_factor == 0.2
+        assert decay.half_life == pytest.approx(40.0)
+
+    def test_factor_below_minimum_is_clamped(self) -> None:
+        """departure=0 would decay instantly; it clamps to 0.01."""
+        decay = Decay(half_life=100.0)
+        decay.set_departure_factor(0.0)
+        assert decay.departure_factor == 0.01
+        decay.set_departure_factor(-1.0)
+        assert decay.departure_factor == 0.01
+
+    def test_factor_above_one_is_clamped(self) -> None:
+        """departure>1 would slow decay; that is the modifier's job, clamp to 1."""
+        decay = Decay(half_life=100.0)
+        decay.set_departure_factor(2.0)
+        assert decay.departure_factor == 1.0
+        assert decay.half_life == 100.0
+
+    def test_factor_change_mid_decay_is_not_retroactive(self) -> None:
+        """Engaging the speed-up keeps the decay already made, then runs faster."""
+        start = dt_util.utcnow()
+        with patch("homeassistant.util.dt.utcnow") as mock_utcnow:
+            mock_utcnow.return_value = start
+            decay = Decay(half_life=60.0)
+            decay.start_decay()
+
+            mock_utcnow.return_value = start + timedelta(seconds=60)
+            before = decay.decay_factor
+            assert before == pytest.approx(0.5)
+
+            decay.set_departure_factor(0.5)
+            assert decay.half_life == 30.0
+            assert decay.decay_factor == pytest.approx(before)
+
+            mock_utcnow.return_value = start + timedelta(seconds=90)
+            # 30 more seconds at the halved half-life.
+            assert decay.decay_factor == pytest.approx(before * 0.5 ** (30 / 30.0))
+
+    def test_compounds_with_modifier_and_release(self) -> None:
+        """Departure multiplies alongside modifier_factor and release cap."""
+        decay = Decay(half_life=100.0)
+        decay.set_modifier_factor(1.5)
+        decay.set_departure_factor(0.5)
+        assert decay.half_life == pytest.approx(75.0)
+        decay.release_half_life = 50.0
+        assert decay.half_life == 50.0
+
+
 class TestDecaySleepOverride:
     """Tests for the sleep_override_provider parameter.
 

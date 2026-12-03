@@ -145,6 +145,12 @@ CONF_HEALTH_ENABLED: Final = "health_enabled"
 # it replaces person tracking and ``zone.home`` as the source for away mode.
 CONF_AWAY_MODE_ENTITY: Final = "away_mode_entity"
 
+# Single-room handoff: with few people home, a confirmed move from one room
+# to another speeds the first room's decay and damps the others.
+CONF_SINGLE_ROOM_RULE: Final = "single_room_rule"
+CONF_OCCUPANT_COUNT: Final = "occupant_count"
+CONF_HANDOFF_TOLERANCE: Final = "handoff_tolerance"
+
 # People configuration constants
 CONF_PEOPLE: Final = "people"
 CONF_PERSON_ENTITY: Final = "person_entity"
@@ -205,6 +211,18 @@ DEFAULT_EXCLUDE_FROM_ALL_AREAS: Final = False
 DEFAULT_SLEEP_START: Final = "23:00:00"
 DEFAULT_SLEEP_END: Final = "07:00:00"
 DEFAULT_HEALTH_ENABLED: Final = True
+# Single-room handoff settings (data/handoff.py). ``occupant_count`` is the
+# household size assumed when no person entities report a home count, and
+# the reference the live count is measured against.
+DEFAULT_SINGLE_ROOM_RULE: Final = True
+DEFAULT_OCCUPANT_COUNT: Final = 2
+DEFAULT_HANDOFF_TOLERANCE: Final = 90  # seconds, config-flow range 10-600
+# Handoff tuning: how long a confirmed departure speeds decay, how long the
+# damp on the other rooms fades, the decay speed-up and the damp's logit size.
+HANDOFF_DEPARTED_SECONDS: Final = 300.0
+HANDOFF_DAMP_SECONDS: Final = 120.0
+HANDOFF_DECAY_FACTOR: Final = 0.2
+HANDOFF_DAMP_LOGIT: Final = 1.0
 SENSOR_HEALTH_IGNORE_STORE_KEY: Final = f"{DOMAIN}.sensor_health_ignores"
 SENSOR_HEALTH_IGNORE_STORE_VERSION: Final = 1
 DEFAULT_SLEEP_CONFIDENCE_THRESHOLD: Final = 75

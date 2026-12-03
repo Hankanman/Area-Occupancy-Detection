@@ -39,6 +39,7 @@ from ..const import (
     CONF_DOOR_ACTIVE_STATE,
     CONF_DOOR_SENSORS,
     CONF_EXCLUDE_FROM_ALL_AREAS,
+    CONF_HANDOFF_TOLERANCE,
     CONF_HEALTH_ENABLED,
     CONF_HUMIDITY_SENSORS,
     CONF_ILLUMINANCE_SENSORS,
@@ -51,6 +52,7 @@ from ..const import (
     CONF_MOTION_PROB_GIVEN_TRUE,
     CONF_MOTION_SENSORS,
     CONF_MOTION_TIMEOUT,
+    CONF_OCCUPANT_COUNT,
     CONF_PEOPLE,
     CONF_PERSON_CONFIDENCE_THRESHOLD,
     CONF_PERSON_DEVICE_TRACKER,
@@ -64,6 +66,7 @@ from ..const import (
     CONF_PRESSURE_SENSORS,
     CONF_PURPOSE,
     CONF_SENSOR_PRECISION,
+    CONF_SINGLE_ROOM_RULE,
     CONF_SLEEP_END,
     CONF_SLEEP_START,
     CONF_SOUND_PRESSURE_SENSORS,
@@ -99,6 +102,7 @@ from ..const import (
     DEFAULT_DECAY_HALF_LIFE,
     DEFAULT_DOOR_ACTIVE_STATE,
     DEFAULT_EXCLUDE_FROM_ALL_AREAS,
+    DEFAULT_HANDOFF_TOLERANCE,
     DEFAULT_HEALTH_ENABLED,
     DEFAULT_LOCK_ACTIVE_STATE,
     DEFAULT_MEDIA_ACTIVE_STATES,
@@ -106,8 +110,10 @@ from ..const import (
     DEFAULT_MOTION_PROB_GIVEN_FALSE,
     DEFAULT_MOTION_PROB_GIVEN_TRUE,
     DEFAULT_MOTION_TIMEOUT,
+    DEFAULT_OCCUPANT_COUNT,
     DEFAULT_PURPOSE,
     DEFAULT_SENSOR_PRECISION,
+    DEFAULT_SINGLE_ROOM_RULE,
     DEFAULT_SLEEP_CONFIDENCE_THRESHOLD,
     DEFAULT_SLEEP_END,
     DEFAULT_SLEEP_START,
@@ -232,6 +238,44 @@ class IntegrationConfig:
         if not isinstance(entity_id, str):
             return None
         return entity_id.strip() or None
+
+    @property
+    def single_room_rule(self) -> bool:
+        """Whether the single-room handoff rule is enabled (data/handoff)."""
+        return bool(
+            self.config_entry.options.get(
+                CONF_SINGLE_ROOM_RULE, DEFAULT_SINGLE_ROOM_RULE
+            )
+        )
+
+    @property
+    def occupant_count(self) -> int:
+        """Standard resident count, used when no person entity reports home.
+
+        Clamped to ``[1, 10]``; malformed values fall back to the default.
+        """
+        try:
+            count = int(
+                self.config_entry.options.get(
+                    CONF_OCCUPANT_COUNT, DEFAULT_OCCUPANT_COUNT
+                )
+            )
+        except ValueError, TypeError, OverflowError:
+            return DEFAULT_OCCUPANT_COUNT
+        return max(1, min(10, count))
+
+    @property
+    def handoff_tolerance(self) -> float:
+        """Seconds the departure → door → arrival chain may span."""
+        try:
+            tolerance = float(
+                self.config_entry.options.get(
+                    CONF_HANDOFF_TOLERANCE, DEFAULT_HANDOFF_TOLERANCE
+                )
+            )
+        except ValueError, TypeError, OverflowError:
+            return float(DEFAULT_HANDOFF_TOLERANCE)
+        return max(10.0, min(600.0, tolerance))
 
     @property
     def sensor_precision(self) -> int:

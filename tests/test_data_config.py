@@ -20,10 +20,12 @@ from custom_components.area_occupancy.const import (
     CONF_CO_SENSORS,
     CONF_DECAY_HALF_LIFE,
     CONF_DOOR_SENSORS,
+    CONF_HANDOFF_TOLERANCE,
     CONF_LOCK_ACTIVE_STATE,
     CONF_LOCK_SENSORS,
     CONF_MEDIA_DEVICES,
     CONF_MOTION_SENSORS,
+    CONF_OCCUPANT_COUNT,
     CONF_PEOPLE,
     CONF_PERSON_CONFIDENCE_THRESHOLD,
     CONF_PERSON_ENTITY,
@@ -36,6 +38,7 @@ from custom_components.area_occupancy.const import (
     CONF_PRESSURE_SENSORS,
     CONF_PURPOSE,
     CONF_SENSOR_PRECISION,
+    CONF_SINGLE_ROOM_RULE,
     CONF_SLEEP_END,
     CONF_SLEEP_START,
     CONF_SOUND_PRESSURE_SENSORS,
@@ -983,6 +986,61 @@ class TestIntegrationConfig:
         mock_realistic_config_entry.options = {CONF_AWAY_MODE_ENTITY: stored}
         integration_config = IntegrationConfig(coordinator, mock_realistic_config_entry)
         assert integration_config.away_mode_entity == expected
+
+    @pytest.mark.parametrize(
+        ("property_name", "config_key", "default_value", "custom_value"),
+        [
+            ("single_room_rule", CONF_SINGLE_ROOM_RULE, True, False),
+            ("occupant_count", CONF_OCCUPANT_COUNT, 2, 4),
+            ("handoff_tolerance", CONF_HANDOFF_TOLERANCE, 90, 120),
+        ],
+    )
+    def test_handoff_properties(
+        self,
+        hass: HomeAssistant,
+        mock_realistic_config_entry: Mock,
+        property_name: str,
+        config_key: str,
+        default_value: Any,
+        custom_value: Any,
+    ) -> None:
+        """The single-room handoff settings read from options with defaults."""
+        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+        integration_config = IntegrationConfig(coordinator, mock_realistic_config_entry)
+        assert getattr(integration_config, property_name) == default_value
+
+        mock_realistic_config_entry.options = {config_key: custom_value}
+        integration_config = IntegrationConfig(coordinator, mock_realistic_config_entry)
+        assert getattr(integration_config, property_name) == custom_value
+
+    @pytest.mark.parametrize(
+        ("config_key", "bad", "expected"),
+        [
+            (CONF_OCCUPANT_COUNT, "many", 2),
+            (CONF_OCCUPANT_COUNT, 0, 1),
+            (CONF_OCCUPANT_COUNT, 99, 10),
+            (CONF_HANDOFF_TOLERANCE, "soon", 90.0),
+            (CONF_HANDOFF_TOLERANCE, 1, 10.0),
+            (CONF_HANDOFF_TOLERANCE, 9999, 600.0),
+        ],
+    )
+    def test_handoff_properties_clamp_and_fallback(
+        self,
+        hass: HomeAssistant,
+        mock_realistic_config_entry: Mock,
+        config_key: str,
+        bad: Any,
+        expected: Any,
+    ) -> None:
+        """Malformed or out-of-range handoff values fall back or clamp."""
+        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+        mock_realistic_config_entry.options = {config_key: bad}
+        integration_config = IntegrationConfig(coordinator, mock_realistic_config_entry)
+        property_name = {
+            CONF_OCCUPANT_COUNT: "occupant_count",
+            CONF_HANDOFF_TOLERANCE: "handoff_tolerance",
+        }[config_key]
+        assert getattr(integration_config, property_name) == expected
 
     def test_integration_name_from_config_entry(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
