@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.config_flow import _closed_door_hold_default
 from custom_components.area_occupancy.coordinator import (
@@ -14,8 +15,10 @@ from custom_components.area_occupancy.data.door_hold import (
     DoorHoldState,
     hold_logit,
 )
-from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.utils import logit, sigmoid
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_OPEN
+from tests.test_data_entity import create_test_entity
 
 T0 = datetime(2026, 10, 6, 12, 0, 0, tzinfo=UTC)
 WINDOW = 300.0
@@ -542,6 +545,182 @@ class TestAreaIntegration:
             area_name, area, now + timedelta(seconds=1)
         )
         assert label_on == label_off
+
+
+class TestDoorDeviceMotion:
+    """A door sensor's own motion channel never arms the hold.
+
+    A contact sensor's vibration ("door moving") entity, configured as
+    motion, fires as the door swings. Its timing from a real bedroom: on
+    0.4 s before the contact read closed, which the hold took for someone
+    arriving, so it held the room for whoever had just shut the door on
+    their way out.
+    """
+
+    DOOR = "binary_sensor.bedroom_door_contact"
+    DOOR_MOVING = "binary_sensor.bedroom_door_moving"
+    DOOR_PRESENCE = "binary_sensor.bedroom_door_presence"
+    ROOM_MOTION = "binary_sensor.bedroom_motion"
+
+    @pytest.fixture
+    def area_name(self, coordinator: AreaOccupancyCoordinator) -> str:
+        """The first area: a door device (contact, moving, presence), a PIR."""
+        from homeassistant.helpers import (  # noqa: PLC0415
+            device_registry as dr,
+            entity_registry as er,
+        )
+
+        hass = coordinator.hass
+        owner = MockConfigEntry(domain="test")
+        owner.add_to_hass(hass)
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=owner.entry_id, identifiers={("test", "bedroom_door")}
+        )
+        registry = er.async_get(hass)
+        for object_id in (
+            "bedroom_door_contact",
+            "bedroom_door_moving",
+            "bedroom_door_presence",
+        ):
+            registry.async_get_or_create(
+                "binary_sensor",
+                "test",
+                object_id,
+                suggested_object_id=object_id,
+                device_id=device.id,
+            )
+        door_type = EntityType(
+            input_type=InputType.DOOR,
+            weight=0.0,
+            prob_given_true=0.2,
+            prob_given_false=0.02,
+            active_states=[STATE_OPEN],
+        )
+        name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(name)
+        area.config.closed_door_hold = True
+        area.entities._entities = {  # noqa: SLF001
+            self.DOOR: create_test_entity(
+                entity_id=self.DOOR, entity_type=door_type, coordinator=coordinator
+            ),
+            self.DOOR_MOVING: create_test_entity(
+                entity_id=self.DOOR_MOVING, coordinator=coordinator
+            ),
+            self.DOOR_PRESENCE: create_test_entity(
+                entity_id=self.DOOR_PRESENCE, coordinator=coordinator
+            ),
+            self.ROOM_MOTION: create_test_entity(
+                entity_id=self.ROOM_MOTION, coordinator=coordinator
+            ),
+        }
+        assert area.entities.entities[self.DOOR_MOVING].device_id == device.id
+        assert area.entities.entities[self.DOOR_PRESENCE].device_id == device.id
+        assert area.entities.entities[self.ROOM_MOTION].device_id is None
+        return name
+
+    def _tick(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        area_name: str,
+        seconds: float,
+        *,
+        door: str,
+        moving: str = STATE_OFF,
+        motion: str = STATE_OFF,
+        presence: str = STATE_OFF,
+        presence_class: str = "presence",
+    ) -> None:
+        hass = coordinator.hass
+        hass.states.async_set(self.DOOR, door)
+        hass.states.async_set(self.DOOR_MOVING, moving, {"device_class": "motion"})
+        hass.states.async_set(
+            self.DOOR_PRESENCE, presence, {"device_class": presence_class}
+        )
+        hass.states.async_set(self.ROOM_MOTION, motion)
+        coordinator._observe_door_hold(  # noqa: SLF001
+            area_name,
+            coordinator.get_area(area_name),
+            T0 + timedelta(seconds=seconds),
+        )
+
+    def _held(self, coordinator: AreaOccupancyCoordinator, area_name: str) -> bool:
+        hold = coordinator.door_hold_for(area_name)
+        return hold is not None and hold.held
+
+    async def test_leaving_and_shutting_the_door_does_not_hold(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        """The recorded sequence: moving on at 0 s, door closed at 0.4 s."""
+        self._tick(coordinator, area_name, -60, door=STATE_ON)
+        self._tick(coordinator, area_name, 0, door=STATE_ON, moving=STATE_ON)
+        self._tick(coordinator, area_name, 0.4, door=STATE_OFF, moving=STATE_ON)
+        self._tick(coordinator, area_name, 14, door=STATE_OFF)
+        assert not self._held(coordinator, area_name)
+
+    async def test_door_moving_behind_a_closed_door_does_not_hold(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        """The moving channel coming on after the close arms nothing either."""
+        self._tick(coordinator, area_name, -60, door=STATE_ON)
+        self._tick(coordinator, area_name, 0, door=STATE_OFF)
+        self._tick(coordinator, area_name, 0.5, door=STATE_OFF, moving=STATE_ON)
+        self._tick(coordinator, area_name, 14, door=STATE_OFF)
+        assert not self._held(coordinator, area_name)
+
+    async def test_room_motion_then_door_shut_still_holds(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        """Someone seen by the room's own sensor, then the door shut: held."""
+        self._tick(coordinator, area_name, -60, door=STATE_ON)
+        self._tick(coordinator, area_name, 0, door=STATE_ON, motion=STATE_ON)
+        self._tick(
+            coordinator,
+            area_name,
+            5,
+            door=STATE_OFF,
+            moving=STATE_ON,
+            motion=STATE_ON,
+        )
+        assert self._held(coordinator, area_name)
+
+    @pytest.mark.parametrize("presence_class", ["presence", "occupancy"])
+    async def test_presence_channel_on_the_door_device_still_holds(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        area_name: str,
+        presence_class: str,
+    ) -> None:
+        """A room-presence channel sharing the door's device arms the hold."""
+        self._tick(coordinator, area_name, -60, door=STATE_ON)
+        self._tick(
+            coordinator,
+            area_name,
+            0,
+            door=STATE_ON,
+            presence=STATE_ON,
+            presence_class=presence_class,
+        )
+        self._tick(
+            coordinator,
+            area_name,
+            5,
+            door=STATE_OFF,
+            moving=STATE_ON,
+            presence=STATE_ON,
+            presence_class=presence_class,
+        )
+        assert self._held(coordinator, area_name)
+
+    async def test_door_moving_still_counts_as_motion_evidence(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        """Only the hold ignores it: the probability still rises with it."""
+        area = coordinator.get_area(area_name)
+        self._tick(coordinator, area_name, 0, door=STATE_ON)
+        before = area.probability()
+        self._tick(coordinator, area_name, 1, door=STATE_ON, moving=STATE_ON)
+        assert area.entities.entities[self.DOOR_MOVING].evidence is True
+        assert area.probability() > before
 
 
 class TestSettingDefaults:
