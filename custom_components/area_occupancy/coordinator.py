@@ -220,6 +220,24 @@ _DOOR_OPEN_STATES = frozenset({"on", "open"})
 _DOOR_CLOSED_STATES = frozenset({"off", "closed"})
 
 
+# Device classes of a motion channel that report the room itself, so one on
+# a door sensor's device is not that door's own swing detector.
+_ROOM_PRESENCE_DEVICE_CLASSES = frozenset({"presence", "occupancy"})
+
+
+def _is_door_motion_channel(entity: Any, door_devices: set[str]) -> bool:
+    """Whether a motion entity is a door sensor's own swing channel (#558).
+
+    It shares a device with one of the area's doors and does not report
+    room presence or occupancy (a "moving" or vibration entity does not).
+    """
+    return (
+        entity.type.input_type == InputType.MOTION
+        and entity.device_id in door_devices
+        and entity.ha_device_class not in _ROOM_PRESENCE_DEVICE_CLASSES
+    )
+
+
 def _doors_open(states: Iterable[str]) -> bool | None:
     """Whether an area's doors are open: True, False, or None if unreadable.
 
@@ -1404,6 +1422,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Doors are read by their raw state (``on``/``open`` is open), so the
         hold works whatever the door's configured active state is.
+
+        Motion channels of a door sensor itself (a contact sensor's
+        vibration or "moving" entity, configured as motion) are left out:
+        they fire whenever the door swings, so one going on just before the
+        door shuts looked like someone arriving, and the hold armed for
+        someone who had just left. They still count as motion evidence.
+        A presence or occupancy channel on the door's device reports the
+        room, not the door, so it still arms the hold.
         """
         doors = [
             entity
@@ -1413,19 +1439,25 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not area.config.closed_door_hold or not doors:
             self._door_holds.pop(area_name, None)
             return
+        door_devices = {
+            device_id for door in doors if (device_id := door.device_id) is not None
+        }
+        sensors = [
+            entity
+            for entity in area.entities.entities.values()
+            if getattr(entity, "is_stuck", False) is not True
+            and not _is_door_motion_channel(entity, door_devices)
+        ]
         decay = area.config.decay
         self._door_holds.setdefault(area_name, DoorHold()).observe(
             now,
             doors_open=_doors_open(str(door.state) for door in doors),
             motion_on=any(
-                entity.evidence is True
-                and entity.type.input_type == InputType.MOTION
-                and getattr(entity, "is_stuck", False) is not True
-                for entity in area.entities.entities.values()
+                entity.evidence is True and entity.type.input_type == InputType.MOTION
+                for entity in sensors
             ),
             presence_on=any(
                 entity.evidence is True
-                and getattr(entity, "is_stuck", False) is not True
                 and (
                     entity.type.input_type in DOOR_HOLD_CONFIRMING_TYPES
                     or (
@@ -1433,7 +1465,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         and entity.ha_device_class == "presence"
                     )
                 )
-                for entity in area.entities.entities.values()
+                for entity in sensors
             ),
             # The area's motion timeout, for every area (the Wasp in Box
             # timeout no longer feeds the hold).
