@@ -547,6 +547,42 @@ class TestAreaOccupancyCoordinator:
 
         mock_refresh.assert_awaited_once()
 
+    async def test_decay_timer_refreshes_while_a_handoff_damp_fades(
+        self,
+        hass: HomeAssistant,
+        mock_realistic_config_entry: Mock,
+    ) -> None:
+        """A fading handoff damp refreshes with decay off.
+
+        The tick it reaches zero refreshes once more, then the quiet
+        path resumes.
+        """
+        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+        coordinator._global_decay_timer = Mock()
+        area = create_test_area(coordinator, area_name="Test Area")
+        coordinator.get_area = Mock(return_value=area)
+        area.config.decay.enabled = False
+        now = dt_util.utcnow()
+        coordinator._handoff._damps["Test Area"] = (now, 1.0, "src", "other")
+
+        with (
+            patch.object(coordinator, "async_refresh", new=AsyncMock()) as mock_refresh,
+            patch(
+                "custom_components.area_occupancy.coordinator.async_track_point_in_time",
+                return_value=None,
+            ),
+        ):
+            # Damp nonzero: refresh so the suppressed probability updates.
+            await coordinator._handle_decay_timer(now)
+            mock_refresh.assert_awaited_once()
+            # Damp gone: the nonzero→zero transition refreshes once more.
+            coordinator._handoff._damps.clear()
+            await coordinator._handle_decay_timer(now)
+            assert mock_refresh.await_count == 2
+            # All zeros and unchanged: back to the quiet path.
+            await coordinator._handle_decay_timer(now)
+            assert mock_refresh.await_count == 2
+
     async def test_handle_decay_timer_checks_all_buttons_without_bypassing_occupied(
         self,
         hass: HomeAssistant,

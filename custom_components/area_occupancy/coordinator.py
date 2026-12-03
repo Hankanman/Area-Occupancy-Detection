@@ -15,7 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 # Home Assistant imports
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_ON
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_HOME, STATE_ON
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -97,6 +97,7 @@ from .data.entity_type import (
 )
 from .data.fusion import FusionLearner, FusionState, FusionTick
 from .data.ground_truth import LabelerState, LiveLabeler
+from .data.handoff import HandoffReading, HandoffTracker
 from .data.health import SensorHealthRepairs
 from .data.house_context import HOUSE_STATISTICS_KEY, HouseContext
 from .data.learned_state import (
@@ -345,6 +346,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # spots a departure.
         self._trajectory_tracker = TrajectoryTracker()
         self._ground_truth_presence: dict[str, bool] = {}
+        # The single-room handoff rule (data/handoff): a confirmed move
+        # out of one room speeds that room's decay and damps the rest,
+        # scaled down as more people or rooms are active.
+        self._handoff: HandoffTracker = HandoffTracker(
+            tolerance_seconds=self.integration_config.handoff_tolerance
+        )
+        # Last per-area damp each decay tick saw, so a fading handoff
+        # damp still triggers a refresh where decay is disabled.
+        self._last_handoff_damps: dict[str, float] = {}
         # In-memory adjacency index + transition counts. ``update`` runs on
         # every sensor state change, so it must not query SQLite; this is
         # reloaded by ``async_load_adjacency_snapshot`` whenever the
@@ -1094,6 +1104,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             self._ground_truth_presence[area_name] = present
 
+        self._observe_handoff(now)
+
         for area_name, area in self.areas.items():
             self._observe_door_hold(area_name, area, now)
 
@@ -1398,6 +1410,90 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def door_hold_for(self, area_name: str) -> DoorHold | None:
         """The area's closed-door hold, if it has one (#558)."""
         return self._door_holds.get(area_name)
+
+    def _handoff_floors(self) -> dict[str, str | None]:
+        """Each area's floor id via the floor aggregators (#557).
+
+        Reuses the same floor resolution the zone aggregators use, so a
+        floor reassignment needs the same reload either way; ``None``
+        means unassigned or not yet aggregated — both read as "unknown",
+        which the handoff rule treats permissively.
+        """
+        floors: dict[str, str | None] = dict.fromkeys(self.areas)
+        for floor in self._floor_aggregators.values():
+            for area in floor.areas():
+                floors[area.area_name] = floor.floor_id
+        return floors
+
+    def _observe_handoff(self, now: datetime) -> None:
+        """Feed this tick into the single-room handoff rule and apply it.
+
+        Reads ground-truth presence *without* stuck sensors: a flagged
+        sensor contributes no evidence, and an area with one freezes its
+        edges entirely (``presence_uncertain``) so a hanging sensor can
+        neither fake a departure nor an arrival. Afterwards every area's
+        entity decays get this tick's departure factor — 1.0 everywhere
+        the rule isn't active, which also undoes the speed-up once a
+        handoff window ends or the rule is disabled.
+        """
+        config = self.integration_config
+        if not config.single_room_rule:
+            self._handoff.reset()
+            factors = {}
+        else:
+            readings = {
+                name: HandoffReading(
+                    present=_ground_truth_present(area),
+                    motion=any(
+                        entity.evidence is True
+                        and entity.type.input_type == InputType.MOTION
+                        and getattr(entity, "is_stuck", False) is not True
+                        for entity in area.entities.entities.values()
+                    ),
+                    presence_uncertain=any(
+                        entity.evidence is True
+                        and entity.type.input_type in GROUND_TRUTH_INPUT_TYPES
+                        and getattr(entity, "is_stuck", False) is True
+                        for entity in area.entities.entities.values()
+                    ),
+                )
+                for name, area in self.areas.items()
+            }
+            persons_home = sum(
+                1
+                for state in self.hass.states.async_all("person")
+                if state.state == STATE_HOME
+            )
+            self._handoff.observe(
+                now,
+                readings,
+                persons_home=persons_home,
+                occupants=config.occupant_count,
+                neighbors=self._adjacency_snapshot.adjacency_index,
+                floors=self._handoff_floors(),
+            )
+            factors = {
+                name: self._handoff.departure_factor_for(name, now)
+                for name in self.areas
+            }
+        for name, area in self.areas.items():
+            factor = factors.get(name, 1.0)
+            for entity in area.entities.entities.values():
+                entity.decay.set_departure_factor(factor)
+
+    def update_handoff_tolerance(self) -> None:
+        """Apply a changed handoff tolerance without reloading the entry."""
+        self._handoff.tolerance_seconds = self.integration_config.handoff_tolerance
+
+    def handoff_damp_for(self, area_name: str) -> float:
+        """The logit offset the handoff rule puts on ``area_name`` (<= 0).
+
+        Zero while the area shows live ground-truth presence: a room with
+        real motion keeps its probability whatever the household size.
+        """
+        if self._ground_truth_presence.get(area_name, False):
+            return 0.0
+        return self._handoff.damp_logit_for(area_name, dt_util.utcnow())
 
     def _observe_door_hold(self, area_name: str, area: Area, now: datetime) -> None:
         """Update an area's closed-door hold from its doors and motion (#558).
@@ -2786,7 +2882,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             hold.state.held_from is not None or hold.state.fade_from is not None
             for hold in self._door_holds.values()
         )
-        if decay_enabled or hold_running:
+        # Handoff damping fades on wall-clock time, so it needs the same
+        # steady tick a door hold gets: refresh while any damp is nonzero,
+        # and once more on the tick it reaches zero so the suppressed
+        # probability comes back even where no area decays.
+        handoff_damps = {name: self.handoff_damp_for(name) for name in self.areas}
+        damp_changed = any(
+            damp != self._last_handoff_damps.get(name, 0.0)
+            for name, damp in handoff_damps.items()
+        )
+        self._last_handoff_damps = handoff_damps
+        damp_running = any(damp != 0.0 for damp in handoff_damps.values())
+        if decay_enabled or hold_running or damp_running or damp_changed:
             await self.async_refresh()
         else:
             # This path computes probabilities without update(), so a fusion
