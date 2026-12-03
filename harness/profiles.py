@@ -999,6 +999,18 @@ PROFILES: dict[str, Profile] = {
     ),
 }
 
+# The same family with no sleep trackers configured, the common case
+# (#734): in the PIR-only bedrooms a sleeper is seen only when they move.
+PROFILES["family-nosleep"] = replace(
+    PROFILES["family"],
+    name="family-nosleep",
+    description="The family profile with nobody's sleep tracked.",
+    household=replace(
+        FAMILY,
+        people=tuple(replace(person, sleep_sensor=None) for person in FAMILY.people),
+    ),
+)
+
 DEFAULT_PROFILE = "house"
 
 
