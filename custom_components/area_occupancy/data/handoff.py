@@ -1,40 +1,55 @@
 """Single-room handoff: a confirmed move speeds the room left behind.
 
 With one person in the house, only one room can be occupied at a time.
-When the sensors show the classic handoff — motion ends in room A, a door
-opens, and within a short tolerance motion starts in a room B that was
-quiet before — the person has moved, and room A's decay tail is mostly a
-lie: whoever was there has gone to B.
+When the sensors show the classic handoff — motion ends in room A and,
+within a short tolerance, motion starts in a room B that was quiet
+before — the person has moved, and room A's decay tail is mostly a lie:
+whoever was there has gone to B.
 
 The tracker is fed once per coordinator tick with a per-area reading
-(ground-truth presence, motion activity, door states) plus the household
-size, and answers two questions for the probability path:
+(ground-truth presence, motion activity, presence uncertainty) plus the
+household size, and answers two questions for the probability path:
 
 * :meth:`departure_factor_for` — a multiplier below 1 for the departed
   area's entity decays, so its evidence half-life shortens while the
-  departure is fresh.
-* :meth:`damp_logit_for` — a negative logit offset for every *other* area
-  without live ground-truth presence, fading out over
-  ``HANDOFF_DAMP_SECONDS``. A room that still shows real motion is never
-  damped: simultaneous presence stays possible (a guest, a second person).
+  departure is fresh. It only bites after a safety delay, and it scales
+  with ``influence``: at full influence the factor is
+  ``HANDOFF_DECAY_FACTOR``, at half influence it is halfway back to 1.
+* :meth:`damp_logit_for` — a negative logit offset for bystander rooms,
+  fading out over ``HANDOFF_DAMP_SECONDS``. A room that still shows real
+  ground-truth presence is never damped: simultaneous presence stays
+  possible (a guest, a second person).
 
 Everything scales with ``influence``: ``1/persons`` times an activity
 factor that shrinks it further while more rooms read occupied than there
 are people. One person and one occupied room gives full effect; every
 additional person or occupied room turns it down smoothly, so busy
 households are barely touched — no guest detection needed.
+
+Scope guards, all first-pass and deliberately conservative:
+
+* A handoff only confirms between rooms on the same floor (when floors
+  are known) — stairs and a 90-second tolerance don't mix.
+* The damp only reaches rooms adjacent to the source or target (when
+  adjacency is configured) on the target's floor; rooms whose adjacency
+  was never configured stay eligible, since there is no evidence they
+  are far away.
+* An area with a stuck ground-truth sensor has unknowable presence, so
+  its edges freeze until the sensor clears — a flagged sensor can
+  neither fake a departure nor an arrival.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from ..const import (
     DEFAULT_HANDOFF_TOLERANCE,
     HANDOFF_DAMP_LOGIT,
     HANDOFF_DAMP_SECONDS,
+    HANDOFF_DECAY_DELAY_SECONDS,
     HANDOFF_DECAY_FACTOR,
     HANDOFF_DEPARTED_SECONDS,
 )
@@ -47,15 +62,17 @@ class HandoffReading:
 
     Attributes:
         present: Ground-truth presence (motion, media or sleep evidence),
-            the same label the trajectory tracker uses.
+            excluding sensors flagged stuck — the same label style the
+            trajectory tracker uses, minus unreliable channels.
         motion: A non-stuck motion-type entity is active right now.
-        doors: Door entity_id -> open, for doors whose state reads
-            plainly (unreadable doors are left out by the caller).
+        presence_uncertain: A ground-truth sensor is flagged stuck, so
+            presence can't be trusted this tick; the tracker freezes the
+            area's edges instead of reading a fake departure or arrival.
     """
 
     present: bool
     motion: bool
-    doors: Mapping[str, bool] = field(default_factory=dict[str, bool])
+    presence_uncertain: bool = False
 
 
 class HandoffTracker:
@@ -70,23 +87,40 @@ class HandoffTracker:
         """Initialize an empty tracker.
 
         Args:
-            tolerance_seconds: The whole departure → door → arrival chain
-                must fit inside this window.
+            tolerance_seconds: The whole departure → arrival chain must
+                fit inside this window.
         """
         self._tolerance: timedelta = timedelta(seconds=tolerance_seconds)
         # area -> when its ground-truth presence last fell (pending handoff)
         self._departed_at: dict[str, datetime] = {}
         # area -> when its ground-truth presence was last seen true
         self._last_present_at: dict[str, datetime] = {}
-        # area -> when its confirmed departure stops speeding decay
-        self._departed_until: dict[str, datetime] = {}
-        # area -> (confirmation time, influence) for the damp on bystanders
-        self._damps: dict[str, tuple[datetime, float]] = {}
-        # entity_id -> door was open at the previous observation
-        self._prev_doors: dict[str, bool] = {}
-        self._last_door_open: datetime | None = None
+        # area -> (window end, influence, factor-active time) once a
+        # handoff out of it is confirmed
+        self._departed_until: dict[str, tuple[datetime, float, datetime]] = {}
+        # area -> (confirmation time, influence, source, target)
+        self._damps: dict[str, tuple[datetime, float, str, str]] = {}
         self._prev_present: dict[str, bool] = {}
         self._prev_motion: dict[str, bool] = {}
+        # Areas whose presence is unknowable while a sensor is stuck;
+        # their edges are frozen, not evaluated.
+        self._frozen: set[str] = set()
+        # Latest scope maps, refreshed on every observe(): adjacency
+        # (area name -> neighbour names) and floors (area name -> floor id
+        # or None). ``None`` means "no information", which is permissive.
+        self._neighbors: Mapping[str, Collection[str]] | None = None
+        self._adjacency_known: set[str] = set()
+        self._floors: Mapping[str, str | None] | None = None
+
+    @property
+    def tolerance_seconds(self) -> float:
+        """The current departure → arrival window in seconds."""
+        return self._tolerance.total_seconds()
+
+    @tolerance_seconds.setter
+    def tolerance_seconds(self, value: float) -> None:
+        """Update the window without dropping pending state."""
+        self._tolerance = timedelta(seconds=value)
 
     def observe(
         self,
@@ -95,6 +129,8 @@ class HandoffTracker:
         *,
         persons_home: int | None,
         occupants: int,
+        neighbors: Mapping[str, Collection[str]] | None = None,
+        floors: Mapping[str, str | None] | None = None,
     ) -> None:
         """Record one tick's readings and confirm any completed handoffs.
 
@@ -105,14 +141,38 @@ class HandoffTracker:
                 0 means unknown/empty and the configured ``occupants`` is
                 used instead.
             occupants: The configured standard resident count.
+            neighbors: Each area's configured neighbours by area name, or
+                ``None`` when adjacency isn't configured at all.
+            floors: Each area's Home Assistant floor id (``None`` when
+                unassigned), or ``None`` when floors aren't known.
         """
         now = ensure_utc_datetime(now)
         self._expire(now)
+        if neighbors is not None:
+            self._neighbors = neighbors
+            self._adjacency_known = set(neighbors) | {
+                name for group in neighbors.values() for name in group
+            }
+        if floors is not None:
+            self._floors = floors
         influence = self._influence(readings, persons_home, occupants)
 
         arrivals: list[tuple[str, datetime]] = []
         present_now: list[str] = []
         for name, reading in readings.items():
+            if reading.presence_uncertain:
+                self._frozen.add(name)
+                continue
+            if name in self._frozen:
+                # First certain reading after a stuck stretch: re-baseline
+                # silently. Whatever happened while the sensor was stuck
+                # can't be trusted as an edge.
+                self._frozen.discard(name)
+                self._prev_present[name] = reading.present
+                self._prev_motion[name] = reading.motion
+                if reading.present:
+                    self._last_present_at[name] = now
+                continue
             was_present = self._prev_present.get(name, False)
             was_motion = self._prev_motion.get(name, False)
             if was_present and not reading.present:
@@ -129,33 +189,29 @@ class HandoffTracker:
             if reading.present:
                 present_now.append(name)
 
-        self._observe_doors(now, readings)
-
         # A handoff confirms when, inside the tolerance window after the
-        # departure, a door opened and then a previously quiet room showed
-        # motion — in that order, as the spec requires.
+        # departure, a previously quiet room showed motion — the person
+        # left A and arrived in B. No door edge is required: plenty of
+        # homes have doors that stand open or report nothing, and the
+        # timing plus the quiet-room evidence carries the confirmation.
         for name, departed in list(self._departed_at.items()):
             if now - departed > self._tolerance:
                 del self._departed_at[name]
                 continue
-            door_at = self._last_door_open
-            if (
-                door_at is None
-                or door_at < departed
-                or door_at > departed + self._tolerance
-            ):
-                continue
-            target = self._confirmed_target(arrivals, departed, door_at, name)
-            if target is None:
+            target = self._confirmed_target(arrivals, departed, name)
+            if target is None or not self._same_floor(name, target):
                 continue
             del self._departed_at[name]
-            self._departed_until[name] = now + timedelta(
-                seconds=HANDOFF_DEPARTED_SECONDS
+            confirmed_at = now
+            self._departed_until[name] = (
+                confirmed_at + timedelta(seconds=HANDOFF_DEPARTED_SECONDS),
+                influence,
+                confirmed_at + timedelta(seconds=HANDOFF_DECAY_DELAY_SECONDS),
             )
             for other in readings:
                 if other in (name, target):
                     continue
-                self._damps[other] = (now, influence)
+                self._damps[other] = (now, influence, name, target)
 
         # Updated after confirmation so an arriving room's own tick doesn't
         # count as "recently present" and disqualify it as the target.
@@ -166,13 +222,12 @@ class HandoffTracker:
         self,
         arrivals: list[tuple[str, datetime]],
         departed: datetime,
-        door_at: datetime,
         source: str,
     ) -> str | None:
         """The room a pending departure moved into, if one qualifies."""
         window_end = departed + self._tolerance
         for name, at in arrivals:
-            if name == source or at < door_at or at > window_end:
+            if name == source or at < departed or at > window_end:
                 continue
             # "Previously quiet": no ground-truth presence for at least the
             # tolerance before the motion arrived.
@@ -181,26 +236,6 @@ class HandoffTracker:
                 continue
             return name
         return None
-
-    def _observe_doors(
-        self, now: datetime, readings: Mapping[str, HandoffReading]
-    ) -> None:
-        """Update door edges and remember when the last door opened."""
-        current: dict[str, bool] = {}
-        for reading in readings.values():
-            for entity_id, is_open in reading.doors.items():
-                current[entity_id] = is_open
-                was = self._prev_doors.get(entity_id)
-                if is_open and was is False:
-                    self._last_door_open = now
-        # Doors that vanished from the readings keep their last state so a
-        # config change can't fake an edge; a door first seen already open
-        # never produces an edge.
-        for entity_id in self._prev_doors:
-            if entity_id not in current:
-                current[entity_id] = self._prev_doors[entity_id]
-        for entity_id, is_open in current.items():
-            self._prev_doors[entity_id] = is_open
 
     def _influence(
         self,
@@ -217,35 +252,87 @@ class HandoffTracker:
         """
         persons = persons_home or occupants
         persons = max(persons, 1)
-        occupied_rooms = sum(1 for r in readings.values() if r.present)
+        occupied_rooms = sum(
+            1 for r in readings.values() if r.present and not r.presence_uncertain
+        )
         activity = min(1.0, persons / max(occupied_rooms, persons))
         return min(1.0, (1.0 / persons) * activity)
 
+    def _same_floor(self, first: str, second: str) -> bool:
+        """Whether two areas may share a handoff (floors unknown = yes)."""
+        if not self._floors:
+            return True
+        floor_first = self._floors.get(first)
+        floor_second = self._floors.get(second)
+        return (
+            floor_first is None or floor_second is None or floor_first == floor_second
+        )
+
+    def _damp_eligible(self, source: str, target: str, name: str) -> bool:
+        """Whether ``name`` is close enough to the handoff to be damped.
+
+        First-pass scoping: same floor as the target (when both floors
+        are known), and — once adjacency is configured — a neighbour of
+        the source or the target. Rooms whose adjacency was never
+        configured have no evidence of being far away, so they stay
+        eligible.
+        """
+        if self._floors:
+            target_floor = self._floors.get(target)
+            candidate_floor = self._floors.get(name)
+            if (
+                target_floor is not None
+                and candidate_floor is not None
+                and candidate_floor != target_floor
+            ):
+                return False
+        neighbors = self._neighbors
+        if neighbors and name in self._adjacency_known:
+            return name in neighbors.get(source, set()) or name in neighbors.get(
+                target, set()
+            )
+        return True
+
     def _expire(self, now: datetime) -> None:
         """Drop finished departures and stale damp entries."""
-        for name, until in list(self._departed_until.items()):
-            if now >= until:
+        for name, entry in list(self._departed_until.items()):
+            if now >= entry[0]:
                 del self._departed_until[name]
-        for name, (at, _influence) in list(self._damps.items()):
+        for name, (at, _influence, _source, _target) in list(self._damps.items()):
             if now - at >= timedelta(seconds=HANDOFF_DAMP_SECONDS):
                 del self._damps[name]
 
     def departure_factor_for(self, area_name: str, now: datetime) -> float:
-        """The decay speed-up for ``area_name``: <1 while departed."""
-        until = self._departed_until.get(area_name)
-        if until is None or ensure_utc_datetime(now) >= until:
+        """The decay speed-up for ``area_name``: <1 while departed.
+
+        Two guards before the scaled factor applies: nothing happens
+        during ``HANDOFF_DECAY_DELAY_SECONDS`` after confirmation (the
+        safety window where a missed presence must not be overwritten),
+        and the reduction itself scales with the handoff's influence —
+        ``1 - (1 - HANDOFF_DECAY_FACTOR) * influence``, so full influence
+        keeps the configured 0.2 and half influence only halves the
+        speed-up.
+        """
+        entry = self._departed_until.get(area_name)
+        if entry is None:
             return 1.0
-        return HANDOFF_DECAY_FACTOR
+        until, influence, active_at = entry
+        now = ensure_utc_datetime(now)
+        if now >= until or now < active_at:
+            return 1.0
+        return 1.0 - (1.0 - HANDOFF_DECAY_FACTOR) * influence
 
     def damp_logit_for(self, area_name: str, now: datetime) -> float:
         """The logit offset damping ``area_name``, ``<= 0``, fading out."""
         entry = self._damps.get(area_name)
         if entry is None:
             return 0.0
-        at, influence = entry
+        at, influence, source, target = entry
         elapsed = (ensure_utc_datetime(now) - at).total_seconds()
         if elapsed >= HANDOFF_DAMP_SECONDS:
             del self._damps[area_name]
+            return 0.0
+        if not self._damp_eligible(source, target, area_name):
             return 0.0
         fade = 1.0 - elapsed / HANDOFF_DAMP_SECONDS
         return -HANDOFF_DAMP_LOGIT * influence * fade
@@ -256,17 +343,20 @@ class HandoffTracker:
         self._last_present_at.clear()
         self._departed_until.clear()
         self._damps.clear()
-        self._prev_doors.clear()
-        self._last_door_open = None
         self._prev_present.clear()
         self._prev_motion.clear()
+        self._frozen.clear()
+        self._neighbors = None
+        self._adjacency_known.clear()
+        self._floors = None
 
     def snapshot(self) -> dict[str, object]:
         """Diagnostics: pending departures and active effects."""
         return {
             "pending_departures": sorted(self._departed_at),
             "departed_until": {
-                name: until.isoformat() for name, until in self._departed_until.items()
+                name: entry[0].isoformat()
+                for name, entry in self._departed_until.items()
             },
             "damped": sorted(self._damps),
         }

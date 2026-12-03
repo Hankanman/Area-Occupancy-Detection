@@ -219,8 +219,11 @@ DEFAULT_OCCUPANT_COUNT: Final = 2
 DEFAULT_HANDOFF_TOLERANCE: Final = 90  # seconds, config-flow range 10-600
 # Handoff tuning: how long a confirmed departure speeds decay, how long the
 # damp on the other rooms fades, the decay speed-up and the damp's logit size.
+# ``HANDOFF_DECAY_DELAY_SECONDS`` is the safety window after confirmation
+# before the departed room's decay actually speeds up.
 HANDOFF_DEPARTED_SECONDS: Final = 300.0
 HANDOFF_DAMP_SECONDS: Final = 120.0
+HANDOFF_DECAY_DELAY_SECONDS: Final = 60.0
 HANDOFF_DECAY_FACTOR: Final = 0.2
 HANDOFF_DAMP_LOGIT: Final = 1.0
 SENSOR_HEALTH_IGNORE_STORE_KEY: Final = f"{DOMAIN}.sensor_health_ignores"

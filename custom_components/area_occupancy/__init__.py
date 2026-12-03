@@ -627,6 +627,9 @@ async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 area.entities.refresh_from_config()
             except Exception:
                 _LOGGER.exception("Failed to update config for area %s", area_name)
+        # A changed handoff tolerance lives inside the tracker, so push it
+        # across without a reload; rule/count read live from the entry.
+        coordinator.update_handoff_tolerance()
         # Wasp in Box turned on or off: its sensor is added or removed by
         # the platform, so reload (#705). Duration-only edits stay here.
         wanted = {
