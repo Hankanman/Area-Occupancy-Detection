@@ -210,6 +210,22 @@ class TestEpisodes:
         _tick(learner, 30.0, present=True)
         assert len(learner.state.episodes) == SOJOURN_EPISODES_KEPT
 
+    def test_someone_coming_in_before_the_resume_is_recorded(self) -> None:
+        learner = SojournLearner()
+        _silence(learner, silence=600.0, before={560.0: {"neighbours": {"Hall": True}}})
+        assert learner.state.episodes[0].entry is True
+
+    def test_waking_up_inside_is_recorded(self) -> None:
+        learner = SojournLearner()
+        _silence(learner, silence=600.0)
+        assert learner.state.episodes[0].entry is False
+
+    def test_a_censored_silence_has_no_entry(self) -> None:
+        learner = SojournLearner()
+        _run(learner, -60.0, 120.0, at={-60.0: {"present": True}, 0.0: {}})
+        _tick(learner, 120.0 + MAX_TICK_GAP_SECONDS + 60.0)
+        assert learner.state.episodes[0].entry is None
+
     def test_eligibility_is_recorded(self) -> None:
         learner = SojournLearner()
         _tick(learner, 0.0, eligible=True)
@@ -338,6 +354,58 @@ class TestSurvival:
         assert learner.fit_for().weight > before
 
 
+def _night(entry: bool, *, signal: bool = False) -> SojournEpisode:
+    episode = _episode(5400.0, signal=signal, context="night")
+    episode.entry = entry
+    return episode
+
+
+class TestNightHold:
+    def test_it_is_the_share_that_woke_up_inside(self) -> None:
+        """18 nights woken from inside, 2 ended by someone coming in."""
+        episodes = [_night(False)] * 18 + [_night(True)] * 2
+        rate, weight = SojournLearner(SojournState(episodes=episodes)).night_hold()
+        assert rate == pytest.approx(19 / 22)
+        assert weight == pytest.approx(20.0, rel=1e-3)
+
+    def test_only_quiet_nights_with_nobody_seen_leaving_count(self) -> None:
+        episodes = [
+            _night(False, signal=True),
+            _episode(5400.0, context="day"),
+            _episode(5400.0, context="night", outcome="censored"),
+        ]
+        rate, weight = SojournLearner(SojournState(episodes=episodes)).night_hold()
+        assert (rate, weight) == (0.5, 0.0)
+
+    def test_a_quiet_night_follows_the_hold(self) -> None:
+        episodes = [_night(False)] * 60
+        learner = SojournLearner(SojournState(episodes=episodes))
+        rate, weight = learner.night_hold()
+        share = weight / (weight + SOJOURN_BLEND_PRIOR)
+        baseline = 0.5 ** (3600.0 / HALF_LIFE)
+        assert learner.survival_at(
+            3600.0, context="night", baseline_half_life=HALF_LIFE
+        ) == pytest.approx(share * rate + (1 - share) * baseline)
+
+    def test_a_night_with_a_signal_follows_the_fit(self) -> None:
+        episodes = [_night(False)] * 60
+        learner = SojournLearner(SojournState(episodes=episodes))
+        fit = learner.fit_for("night")
+        share = fit.weight / (fit.weight + SOJOURN_BLEND_PRIOR)
+        baseline = 0.5 ** (3600.0 / HALF_LIFE)
+        assert learner.survival_at(
+            3600.0, signal=True, context="night", baseline_half_life=HALF_LIFE
+        ) == pytest.approx(
+            share * fit.p_still(3600.0, signal=True) + (1 - share) * baseline
+        )
+
+    def test_a_weekend_night_counts_too(self) -> None:
+        episode = _episode(5400.0, context="night_weekend")
+        episode.entry = False
+        _, weight = SojournLearner(SojournState(episodes=[episode])).night_hold()
+        assert weight > 0.0
+
+
 class TestContext:
     def test_sojourn_context_sleep_window_and_weekend(self) -> None:
         # The sleep window is wall-clock local time; pin UTC so the
@@ -391,6 +459,7 @@ class TestSummary:
         assert summary["with_signal"] == 10
         assert summary["outcomes"] == {"resumed": 30, "censored": 0}
         assert set(summary["departure_chance"]) == {"no_signal", "signal"}
+        assert set(summary["night_hold"]) == {"rate", "weight"}
         assert set(summary["p_still"]["signal"]) == {"60s", "300s", "1800s"}
 
 
@@ -408,7 +477,10 @@ class TestPersistence:
             last_tick=T0,
             last_half_life=HALF_LIFE,
             eligible=True,
-            episodes=[_episode(120.0, signal=True), _episode(60.0, outcome="censored")],
+            episodes=[
+                _night(True, signal=True),
+                _episode(60.0, outcome="censored"),
+            ],
         )
         assert SojournState.from_dict(state.to_dict()) == state
 

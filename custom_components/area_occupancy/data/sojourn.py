@@ -37,6 +37,19 @@ person, and a signal is not assumed to be an exit. Then
     P(still here | silent s, signal) =
         (1 - q) S_stay(s) / ((1 - q) S_stay(s) + q S_return(s)).
 
+### Sleepers: the night hold (#734)
+
+A sleeper barely moves, so a bedroom's night silences are long and end
+with the room resuming in the morning, which by length alone looks just
+like someone who left and came back much later; the fit can't tell them
+apart. What does is how the silence ends: a sleeper wakes up inside the
+room, while someone returning comes in past a door or a neighbour first.
+At night the house is quiet enough for that to be reliable. So a silence
+in the sleep window with no onset signal follows the **night hold**: the
+share of such silences that resumed with no signal just before
+(``night_hold``). It needs no room purpose: a living room's night
+silences end with someone walking in, so its hold is learned low.
+
 ### Where it can be trusted
 
 The fit separates the causes when silences really are informative: a
@@ -231,6 +244,14 @@ class SojournEpisode:
     # The area's slowest effective decay half-life at the start: the
     # exponential baseline the curve is compared with.
     half_life_seconds: float
+    # For a resumed silence: whether a door or neighbour signal came just
+    # before it ended (someone coming in). None when censored.
+    entry: bool | None = None
+
+    @property
+    def night(self) -> bool:
+        """Whether the silence started in the sleep window."""
+        return self.context.startswith("night")
 
     @property
     def end(self) -> datetime:
@@ -258,6 +279,7 @@ class SojournEpisode:
             "signal": self.signal,
             "context": self.context,
             "half_life_seconds": self.half_life_seconds,
+            "entry": self.entry,
         }
 
     @classmethod
@@ -281,6 +303,7 @@ class SojournEpisode:
             signal=bool(data.get("signal", False)),
             context=str(data.get("context") or ""),
             half_life_seconds=half_life,
+            entry=None if data.get("entry") is None else bool(data["entry"]),
         )
 
 
@@ -510,6 +533,8 @@ class SojournLearner:
         # closes, each continuing from the one before (``_previous``).
         self._fits: dict[str, SojournFit] | None = None
         self._previous: dict[str, SojournFit] = {}
+        # The night hold, ``(rate, weight)``, rebuilt after an episode closes.
+        self._hold: tuple[float, float] | None = None
 
     def observe(
         self,
@@ -577,7 +602,9 @@ class SojournLearner:
         if state.episode_start is not None:
             silence = (now - state.episode_start).total_seconds()
             if present:
-                self._close(silence, "resumed")
+                # state.signals holds the last SOJOURN_LOOKBACK_SECONDS of
+                # door and neighbour edges, this tick's included.
+                self._close(silence, "resumed", entry=bool(state.signals))
             elif silence >= SOJOURN_EPISODE_MAX_SECONDS:
                 self._close(silence, "censored")
             elif signal and silence <= SOJOURN_SIGNAL_AFTER_SECONDS:
@@ -598,7 +625,7 @@ class SojournLearner:
         state.neighbours = dict(neighbours)
         state.last_tick = now
 
-    def _close(self, silence: float, outcome: str) -> None:
+    def _close(self, silence: float, outcome: str, entry: bool | None = None) -> None:
         """Record the open episode as finished."""
         state = self.state
         assert state.episode_start is not None
@@ -610,12 +637,14 @@ class SojournLearner:
                 signal=state.episode_signal,
                 context=state.episode_context,
                 half_life_seconds=state.episode_half_life,
+                entry=entry,
             )
         )
         del state.episodes[:-SOJOURN_EPISODES_KEPT]
         state.episode_start = None
         state.episode_signal = False
         self._fits = None
+        self._hold = None
 
     def _reference_now(self) -> datetime:
         """The clock the recency weights are measured against.
@@ -658,6 +687,33 @@ class SojournLearner:
         fits = self.fits()
         return fits.get(context or "", fits[""])
 
+    def night_hold(self) -> tuple[float, float]:
+        """How often a quiet night with nobody seen leaving holds a sleeper.
+
+        Over the silences that started in the sleep window with no onset
+        signal and later resumed: confirmed when the room woke up from
+        inside (no door or neighbour signal just before the resume), not
+        when someone came in. In the morning that tells a sleeper from an
+        empty room almost perfectly (#734), where silence lengths can't.
+
+        Returns:
+            ``(rate, weight)``: the confirmed share with a Beta(1, 1) prior,
+            and the recency-weighted silences behind it.
+        """
+        if self._hold is not None:
+            return self._hold
+        now = self._reference_now()
+        confirmed = total = 0.0
+        for episode in self.state.episodes:
+            if not episode.night or episode.signal or episode.entry is None:
+                continue
+            weight = episode.weight(now)
+            total += weight
+            if not episode.entry:
+                confirmed += weight
+        self._hold = ((confirmed + 1.0) / (total + 2.0), total)
+        return self._hold
+
     def survival_at(
         self,
         silence_seconds: float,
@@ -668,9 +724,11 @@ class SojournLearner:
     ) -> float:
         """P(still occupied | silent for ``silence_seconds``).
 
-        Blends the learned curve with the exponential baseline
-        ``2**(-s / half_life)`` by the episode weight behind it, so a room
-        with little history stays on today's decay.
+        A silence in the sleep window with nobody seen leaving follows the
+        night hold; any other follows the two-cause fit. Either is blended
+        with the exponential baseline ``2**(-s / half_life)`` by the
+        silences behind it, so a room with little history stays on today's
+        decay.
         """
         if silence_seconds <= 0.0:
             return 1.0
@@ -680,13 +738,17 @@ class SojournLearner:
             else self.state.last_half_life
         )
         baseline = 0.5 ** (silence_seconds / half_life) if half_life > 0 else None
-        fit = self.fit_for(context)
-        if fit.weight <= 0.0:
+        if context and context.startswith("night") and not signal:
+            learned, weight = self.night_hold()
+        else:
+            fit = self.fit_for(context)
+            weight = fit.weight
+            learned = fit.p_still(silence_seconds, signal) if weight > 0.0 else 0.5
+        if weight <= 0.0:
             return baseline if baseline is not None else 0.5
-        learned = fit.p_still(silence_seconds, signal)
         if baseline is None:
             return learned
-        share = fit.weight / (fit.weight + SOJOURN_BLEND_PRIOR)
+        share = weight / (weight + SOJOURN_BLEND_PRIOR)
         return share * learned + (1.0 - share) * baseline
 
     def summary(self) -> dict[str, Any] | None:
@@ -711,6 +773,7 @@ class SojournLearner:
             }
 
         fits = self.fits()
+        hold_rate, hold_weight = self.night_hold()
         outcomes: dict[str, int] = dict.fromkeys(_OUTCOMES, 0)
         for episode in self.state.episodes:
             outcomes[episode.outcome] += 1
@@ -722,6 +785,10 @@ class SojournLearner:
             "with_signal": sum(1 for e in self.state.episodes if e.signal),
             "outcomes": outcomes,
             **curve(fits[""]),
+            "night_hold": {
+                "rate": round(hold_rate, 4),
+                "weight": round(hold_weight, 1),
+            },
             "contexts": {
                 ctx: {
                     "episodes": sum(1 for e in self.state.episodes if e.context == ctx),
