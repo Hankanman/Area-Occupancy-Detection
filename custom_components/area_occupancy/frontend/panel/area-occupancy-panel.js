@@ -82,8 +82,13 @@ const TYPE_ICONS = {
 
 // Localised short weekday names, Monday first (AOD's day 0 is Monday).
 const DAYS = (() => {
+  // The dates below are midnight UTC, so they must be formatted in UTC too.
+  // In the browser's own timezone, anywhere west of UTC (all of the Americas)
+  // sees midnight Monday as Sunday evening, and every row is labelled one day
+  // early.
   const format = new Intl.DateTimeFormat(navigator.language || "en", {
     weekday: "short",
+    timeZone: "UTC",
   });
   return Array.from({ length: 7 }, (_, d) =>
     format.format(new Date(Date.UTC(2024, 0, 1 + d)))
