@@ -37,9 +37,11 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 # ruff: noqa: T201
+from harness.plugins.aod import occupancy_status as status_entity
+from harness.score import read_states
+
 from custom_components.area_occupancy.data import room_tracker as rt
-from harness.score import read_states, status_entity
-from harness.tracker_replay import RoomReplay, replay
+from harness_aod.tracker_replay import RoomReplay, replay
 
 DEFAULT_OUTPUT = (
     Path(__file__).resolve().parent.parent

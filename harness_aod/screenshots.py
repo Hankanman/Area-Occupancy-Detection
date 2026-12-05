@@ -19,8 +19,8 @@ from pathlib import Path
 import time
 from typing import Any
 
-from .client import ApiError
-from .instance import Instance
+from harness.client import ApiError
+from harness.instance import Instance
 
 #: Where the docs keep their images.
 DEFAULT_OUTPUT = Path("docs/docs/images")

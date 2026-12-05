@@ -55,6 +55,9 @@ dev = [
   "ruff==0.15.2",
   "basedpyright==1.40.2",
   "pre-commit",
+  # The test harness (scripts/harness), its own project. Its version is the
+  # Home Assistant release it targets, so it has to follow the pin above.
+  "ha-harness",
 ]
 test = [
   "pytest-homeassistant==2026.11.3",
@@ -74,6 +77,12 @@ shots = [
 # its dependencies leave open; without them the lock picks a yanked grpcio.
 constraint-dependencies = ["grpcio==1.83.1", "grpcio-status==1.83.1"]
 
+[tool.uv.sources]
+# ha-harness releases track the newest Home Assistant, and this integration's
+# minimum is older, so it follows the branch for Home Assistant 2026.11 until
+# the minimum moves; then use the release with the same number as that pin.
+ha-harness = { git = "https://github.com/Hankanman/ha-harness", branch = "ha-2026.11" }
+
 [project.urls]
 "Homepage" = "https://github.com/hankanman/Area-Occupancy-Detection" # Add your repo URL
 "Source Code" = "https://github.com/hankanman/Area-Occupancy-Detection" # Add your repo URL
@@ -87,6 +96,16 @@ include-package-data = true
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["custom_components.area_occupancy*"] # Find package within custom_components
+
+# The test harness (scripts/harness): what `new` installs without --with, and
+# this repo's own plugin, which replaces the harness's bundled `aod` with the
+# developer tooling in harness_aod/ (legacy entries, --seed-db, verify,
+# shots, upgrade testing). See docs/docs/technical/dev-harness.md.
+[tool.harness]
+integrations = ["aod"]
+
+[tool.harness.plugins]
+aod = "harness_aod:plugin"
 
 # Ruff is the primary linter for this project
 
@@ -368,9 +387,9 @@ split-on-trailing-comma = false
 # TID251: the shared fixtures live in tests/conftest.py, so test modules
 # importing helpers from it is the intended structure, not a layering breach.
 "tests/**" = ["PTH", "D101", "D102", "D103", "D104", "D105", "D106", "D107", "TID251"]
-# The harness is a developer CLI: printing is its output, and it launches and
-# signals a real Home Assistant process on purpose.
-"harness/**" = ["T20", "S603", "S606", "TID252"]
+# The harness tooling is a developer CLI: printing is its output, and it
+# launches and signals a real Home Assistant process on purpose.
+"harness_aod/**" = ["T20", "S603", "S606", "TID252"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 25

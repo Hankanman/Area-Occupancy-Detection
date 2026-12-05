@@ -74,6 +74,7 @@ scripts/harness profiles                      # what can be built
 scripts/harness new                           # five areas, 14 days lived through HA (backfill), started
 scripts/harness new --seed-db                 # the same in seconds: history written straight into the DB
 scripts/harness new --entry-version 18        # seed a pre-subentry entry so startup migrates
+scripts/harness new --name rel --with aod@latest   # the newest release instead of this checkout (@pre, @<tag>, @ref:next)
 scripts/harness new --name showcase --profile showcase --days 30 --detach  # faulty sensors + a month, for the Occupancy page
 #   new/start/restore keep the sensors moving through the routine while it runs
 #   (input_boolean.harness_pause_simulation pauses; --no-simulate opts out)
@@ -87,9 +88,13 @@ scripts/harness destroy --name dev            # or clean up by hand
 ```
 
 Instances live in `instances/` (gitignored) and are entirely self-contained;
-they never touch the repo's own `config/`. See
+they never touch the repo's own `config/`. The core is the separate
+[ha-harness](https://github.com/Hankanman/ha-harness) package (a dev
+dependency, versioned like Home Assistant); change it there with a PR and
+tests, not here. AOD-specific tooling goes in `harness_aod/`, registered as
+the `aod` plugin in `pyproject.toml`. See
 [`docs/docs/technical/dev-harness.md`](docs/docs/technical/dev-harness.md)
-for profiles, what gets seeded, and how to add a check.
+for what this repo adds and how to add a check.
 
 ### Development Environment
 
@@ -198,9 +203,9 @@ Tests use `pytest-homeassistant`, Home Assistant's official test package (its ve
 - Tests organized by component: area, coordinator, db, entities, config flow, etc.
 - Mock Home Assistant services, entity states, recorder data
 - Use `pytest-cov` for coverage reporting
-- `tests/test_harness.py` covers the deterministic parts of the harness
-  (profiles, generated YAML, seeded storage, synthesised history); the
-  instance-level checks run through `scripts/harness verify`, not pytest
+- `tests/test_harness_aod.py` covers the AOD plugin and tooling (the core's
+  own tests live in ha-harness). The instance-level checks run through
+  `scripts/harness verify`, not pytest
 
 ## Important Development Notes
 

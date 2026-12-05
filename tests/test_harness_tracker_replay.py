@@ -6,9 +6,10 @@ import json
 from pathlib import Path
 import sqlite3
 
-from custom_components.area_occupancy.data import room_tracker as rt
 from harness.score import TRUTH_FILE, TruthLog
-from harness.tracker_replay import _mark, replay
+
+from custom_components.area_occupancy.data import room_tracker as rt
+from harness_aod.tracker_replay import _mark, replay
 
 
 def test_replay_aligns_channels_edges_and_truth(tmp_path: Path) -> None:
