@@ -115,6 +115,7 @@ nav:
       - Sleep Presence: features/sleep-presence.md
       - Activity Detection: features/activity-detection.md
       - Bathrooms and Showers: features/bathrooms.md
+      - Room Tracker: features/room-tracker.md
       - Decay: features/decay.md
       - Entities: features/entities.md
       - Sensor Health: features/sensor-health.md
@@ -130,6 +131,7 @@ nav:
       - Time Prior Flow: technical/time-prior-flow.md
       - Occupancy Forecast: technical/occupancy-forecast.md
       - Transition Learning: technical/transition-learning.md
+      - "Room Tracker: the Sojourn Model": technical/room-tracker.md
       - Entity Evidence: technical/entity-evidence.md
       - Likelihood Calculation: technical/likelihood-calculation.md
       - Where Learning Is Kept: technical/learning-storage.md

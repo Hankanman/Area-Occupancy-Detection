@@ -1,5 +1,8 @@
 # Probability Decay
 
+!!! note "Decay is now the starting point"
+    From 2026.12.1 each room moves from decay to the [room tracker](room-tracker.md) by itself once it has learned enough (usually after a week). Decay is what a room uses until then, and what it falls back to. The half-life setting still applies to rooms on decay.
+
 To prevent the occupancy status from flickering `off` the instant sensors become inactive (e.g., if you sit still for a moment), the integration includes a probability decay mechanism.
 
 ## Purpose

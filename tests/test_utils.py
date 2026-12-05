@@ -22,6 +22,7 @@ from custom_components.area_occupancy.utils import (
     presence_probability,
     sigmoid,
     sigmoid_probability,
+    tracker_presence_probability,
 )
 
 
@@ -1262,3 +1263,54 @@ class TestOneDeviceCountsOnce:
             threshold=0.5,
         )
         assert with_door > alone
+
+
+class TestTrackerPresenceSleepFloor:
+    """An active sleep sensor keeps its floor on the room tracker's path (#743)."""
+
+    PRIOR = 0.5
+
+    @staticmethod
+    def _sleep(**overrides: Any) -> Mock:
+        params: dict[str, Any] = {
+            "evidence": True,
+            "prob_given_true": 0.95,
+            "prob_given_false": 0.005,
+            "weight": 1.0,
+            "input_type": InputType.SLEEP,
+        }
+        return _create_mock_entity(**(params | overrides))
+
+    def test_a_low_tracker_does_not_drown_a_sleeper(self) -> None:
+        alone = sigmoid_probability(
+            {"s": self._sleep()}, prior=self.PRIOR, threshold=0.5
+        )
+        result = tracker_presence_probability(
+            {"s": self._sleep()}, 0.01, [], prior=self.PRIOR, threshold=0.5
+        )
+        assert alone >= 0.75
+        assert result == pytest.approx(alone)
+
+    def test_a_high_tracker_still_adds_the_sleeper(self) -> None:
+        sleep = self._sleep()
+        expected = sigmoid(
+            logit(0.9)
+            + _evidence_logit_of({"s": sleep}, self.PRIOR)
+            - logit(self.PRIOR)
+        )
+        result = tracker_presence_probability(
+            {"s": sleep}, 0.9, [], prior=self.PRIOR, threshold=0.5
+        )
+        assert result == pytest.approx(clamp_probability(expected))
+
+    def test_an_idle_sleep_sensor_sets_no_floor(self) -> None:
+        result = tracker_presence_probability(
+            {"s": self._sleep(evidence=False)}, 0.01, [], prior=self.PRIOR
+        )
+        assert result < 0.05
+
+
+def _evidence_logit_of(entities: dict[str, Mock], prior: float) -> float:
+    from custom_components.area_occupancy.utils import evidence_logit  # noqa: PLC0415
+
+    return evidence_logit(entities, prior, None, 0.5)
