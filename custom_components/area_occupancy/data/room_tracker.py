@@ -139,8 +139,14 @@ _CLAMP = 1e-6
 
 HISTORY_DAYS = 14
 ENGAGE_DAYS = 7
-#: The share of labelled-empty steps the causal output must call empty.
-ENGAGE_EMPTY_AGREEMENT = 0.95
+#: Stuck on: the causal output calls the room occupied through more than
+#: this share of the past week's long silences (every channel quiet for
+#: ``QUIET_EMPTY_HOURS``, or ``QUIET_EMPTY_HOURS_SLEEPING`` in a sleeping
+#: room). Those are mostly real emptiness (79-100% on the harness), so a
+#: working tracker sits well under half of it and a stuck one near all of
+#: it. Agreement with the other hindsight labels isn't the test: in some
+#: rooms they are only 74-87% right, so a perfect tracker could fail it.
+STUCK_SHARE = 0.5
 #: A gap between ticks longer than this breaks the history.
 MAX_GAP_SECONDS = 60.0
 _HISTORY_STEPS = round(HISTORY_DAYS * 86400 / STEP_SECONDS)
@@ -784,7 +790,8 @@ class TrackerState:
     engaged: bool = False
     #: Why it isn't engaged ("" when it is).
     reason: str = "collecting history"
-    #: Last engagement check: share of labelled-empty steps called empty.
+    #: Last engagement check: share of the past week's long silences (all
+    #: channels quiet for hours) the tracker called empty.
     empty_agreement: float | None = None
     #: The learned switch-on and clear levels (#499), once learning has
     #: started; None until then (the slider and ``CLEAR_DEFAULT`` apply).
@@ -997,9 +1004,10 @@ def run_adapt(
     forward-backward pass over up to ``HISTORY_DAYS`` of steps per round,
     ``FIT_ITERATIONS`` rounds the first time, ``FIT_WARM_ITERATIONS`` after.
 
-    The room engages when it has ``ENGAGE_DAYS`` of history and its causal
-    output calls at least ``ENGAGE_EMPTY_AGREEMENT`` of the most recent
-    week's known-empty moments empty.
+    The room engages once it has ``ENGAGE_DAYS`` of history, unless it is
+    stuck on: its causal output calls the room occupied through more than
+    ``STUCK_SHARE`` of the past week's long silences (see
+    :func:`long_silences`).
     """
     channels = len(job.channels)
     if channels == 0:
@@ -1021,8 +1029,9 @@ def run_adapt(
     p_occ = occupied_probability(forward(fitted, _emission_matrix(fitted, steps), keys))
     recent = np.zeros(steps.length, dtype=bool)
     recent[max(steps.length - round(ENGAGE_DAYS * 86400 / STEP_SECONDS), 0) :] = True
-    labelled = (labels == 1) & recent
-    agreement = float((p_occ[labelled] < 0.5).mean()) if labelled.any() else None
+    silent = long_silences(steps, sleeping=job.group == GROUP_SLEEPING) & recent
+    # Share of the long silences the tracker called empty (diagnostics).
+    agreement = float((p_occ[silent] < 0.5).mean()) if silent.any() else None
     learned_on, learned_clear, threshold_reason = learn_levels(
         p_occ,
         occupied_probability(smoothed),
@@ -1045,11 +1054,31 @@ def run_adapt(
 
     if days < ENGAGE_DAYS:
         return result(False, f"collecting history ({days:.1f} of {ENGAGE_DAYS} days)")
-    if agreement is None:
-        return result(False, "no moments known to be empty yet")
-    if agreement < ENGAGE_EMPTY_AGREEMENT:
-        return result(False, f"says occupied when it is empty ({agreement:.0%} right)")
+    if agreement is not None and 1.0 - agreement > STUCK_SHARE:
+        return result(
+            False,
+            f"stuck on: held the room through {1.0 - agreement:.0%} of its long silences",
+        )
     return result(True, "")
+
+
+def long_silences(steps: Steps, *, sleeping: bool) -> np.ndarray:
+    """``(T,)`` bool: inside a long silence of every channel.
+
+    Silences of ``QUIET_EMPTY_HOURS`` or more (``QUIET_EMPTY_HOURS_SLEEPING``
+    in a sleeping room), trimmed by ``_QUIET_MARGIN_STEPS`` at each end.
+    """
+    total = steps.length
+    mask = np.zeros(total, dtype=bool)
+    any_on = np.asarray(
+        steps.on.any(axis=0) if steps.on.shape[0] else np.zeros(total), dtype=bool
+    )
+    hours = QUIET_EMPTY_HOURS_SLEEPING if sleeping else QUIET_EMPTY_HOURS
+    quiet_steps = round(hours * 3600 / STEP_SECONDS)
+    for start, end in _runs(~any_on & steps.observed.astype(bool)):
+        if end - start >= quiet_steps and start > 0 and end < total:
+            mask[start + _QUIET_MARGIN_STEPS : end - _QUIET_MARGIN_STEPS] = True
+    return mask
 
 
 class RoomTracker:

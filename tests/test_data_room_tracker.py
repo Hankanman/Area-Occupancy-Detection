@@ -404,6 +404,46 @@ class TestTracker:
         assert summary["reason"].startswith("collecting history")
         assert room.tracker.state.params is not None
 
+    @staticmethod
+    def _week_job() -> rt.AdaptJob:
+        """Eight days of a room: a visit, all quiet, and a visit at the end."""
+        steps_per_day = round(86400 / STEP)
+        visit = rt._record([True], False, False)  # noqa: SLF001
+        quiet = rt._record([False], False, False)  # noqa: SLF001
+        history = rt.History(
+            start=T0,
+            runs=[[quiet, 10], [visit, 30], [quiet, 8 * steps_per_day], [visit, 30]],
+        )
+        defaults = rt.default_params(rt.GROUP_OTHER, [rt.KIND_PIR])
+        return rt.AdaptJob(
+            channels=[PIR],
+            kinds=[rt.KIND_PIR],
+            group=rt.GROUP_OTHER,
+            history=history,
+            start=defaults.copy(),
+            prior=defaults,
+            warm=True,
+        )
+
+    def test_after_a_week_it_engages(self) -> None:
+        result = rt.run_adapt(self._week_job(), None, None)
+        assert result.engaged is True
+        assert result.empty_agreement is not None
+        assert result.empty_agreement > 1 - rt.STUCK_SHARE
+
+    def test_a_tracker_holding_a_silent_room_is_stuck(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def always_occupied(params, emissions, keys, belief=rt.INITIAL_BELIEF):
+            out = np.zeros((emissions.shape[0], rt.STATES))
+            out[:, rt.STILL] = 1.0
+            return out
+
+        monkeypatch.setattr(rt, "forward", always_occupied)
+        result = rt.run_adapt(self._week_job(), None, None)
+        assert result.engaged is False
+        assert result.reason.startswith("stuck on")
+
     def test_state_round_trip(self) -> None:
         room = Room()
         room.walk_in()

@@ -87,10 +87,19 @@ mislabelled either sleepers or phantoms), so it is left to the model.
 
 ## Engagement
 
-An area uses its tracker once it has 7 days of history and its causal
-output calls at least 95% of the past week's known-empty steps empty. The
-check reruns with each daily fit, so an area that stops passing goes back
-to decay. Areas with decay turned off never engage.
+An area uses its tracker once it has 7 days of history, unless it is
+**stuck on**: its causal output calls the room occupied through more than
+half of the past week's long silences (every channel quiet for 3 hours, 16
+in a sleeping room). Those silences are mostly real emptiness (79-100% on
+the harness), so a working tracker sits well under half and a stuck one
+near all of it. The check reruns with each daily fit, so an area that gets
+stuck goes back to decay. Areas with decay turned off never engage.
+
+An earlier design asked for 95% agreement with the hindsight empty labels.
+In some rooms those labels are only 74-87% right (two people sharing a
+bedroom, one leaving while the other sleeps), so even a perfect tracker
+failed it, and it kept exactly the bedrooms with the biggest gains on
+decay.
 
 ## In the probability
 
