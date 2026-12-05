@@ -1465,25 +1465,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     DoorHoldState.from_dict(stored_holds[area_name])
                 )
 
-    def _episode_inputs(
-        self, area: Area, neighbours: set[str]
-    ) -> tuple[bool, bool, dict[str, bool]]:
-        """Shared per-tick inputs: presence, doors and the neighbours' labels.
-
-        Returns ``(present, doors_open, neighbour_labels)``: whether any
-        ground-truth sensor is active, whether a door reads open, and each
-        adjacent area's latest ground-truth label.
-        """
-        return (
-            _ground_truth_present(area),
-            any(
-                str(entity.state) in ("on", "open")
-                for entity in area.entities.entities.values()
-                if entity.type.input_type == InputType.DOOR
-            ),
-            {n: self._latest_labels.get(n, False) for n in neighbours},
-        )
-
     # --- The room tracker (#743) ---
 
     def room_tracker_for(self, area_name: str) -> RoomTracker | None:
@@ -1569,7 +1550,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         pulse = labeler.state.pulse if labeler is not None else {}
         channels: list[str] = []
         kinds: list[str] = []
-        for entity_id in sorted(area.entities.entities):
+        # The tracker's own order first, so a renamed sensor keeps its
+        # column and the room's history; anything new after it, sorted.
+        tracker = self._room_trackers.get(area_name)
+        known = tracker.state.channels if tracker is not None else []
+        present = area.entities.entities
+        order = [c for c in known if c in present] + sorted(
+            c for c in present if c not in known
+        )
+        for entity_id in order:
             entity = area.entities.entities[entity_id]
             if entity.type.input_type == InputType.MOTION:
                 channels.append(entity_id)
@@ -1596,7 +1585,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         tracker = self._room_trackers.setdefault(area_name, RoomTracker())
         tracker.configure(channels, kinds, group)
         neighbours = self._adjacency_snapshot.adjacency_index.get(area_name, set())
-        _, doors_open, _ = self._episode_inputs(area, neighbours)
+        entities = area.entities.entities.values()
+        # None when a door can't be read: the tracker keeps the last known
+        # state rather than see an opening when it comes back.
+        doors_open = _doors_open(
+            str(e.state) for e in entities if e.type.input_type == InputType.DOOR
+        )
+        # Motion that can't be read is unseen, not quiet. Media players are
+        # often unavailable when off, so they don't count here.
+        motion = [e for e in entities if e.type.input_type == InputType.MOTION]
+        observed = not motion or any(
+            e.state not in (None, "unknown", "unavailable") for e in motion
+        )
         tracker.observe(
             now,
             channel_on={
@@ -1614,6 +1614,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.integration_config.sleep_start,
                 self.integration_config.sleep_end,
             ),
+            observed=observed,
         )
 
     def _maybe_adapt_room_tracker(
@@ -2728,6 +2729,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             correlations = self._cached_correlations.get(area_name)
             if correlations is not None and old in correlations:
                 correlations[new] = correlations.pop(old)
+            tracker = self._room_trackers.get(area_name)
+            if tracker is not None:
+                # Same column, same history: the room isn't started over.
+                tracker.state.channels = [
+                    new if c == old else c for c in tracker.state.channels
+                ]
             labeler = self._labelers.get(area_name)
             if labeler is not None:
                 state = labeler.state

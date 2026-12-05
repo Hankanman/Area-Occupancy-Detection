@@ -525,6 +525,66 @@ class TestTracker:
         assert mask.any()
         assert not mask[-rt._QUIET_MARGIN_STEPS :].any()  # noqa: SLF001
 
+    def test_an_unreadable_door_coming_back_open_is_not_an_opening(self) -> None:
+        room = Room()
+        room.step(door=True)
+        room.quiet(1, door=True)
+        for _ in range(3):
+            room.tracker.observe(
+                T0 + timedelta(seconds=room.t * STEP),
+                channel_on={PIR: False},
+                doors_open=None,
+                neighbour_present={"Hall": False},
+                night=False,
+            )
+            room.t += 1
+        room.step(door=True)
+        assert room.tracker.state.history.steps(1, None, None).edge[-1] == 0
+
+    def test_unreadable_motion_is_unseen_not_quiet(self) -> None:
+        room = Room()
+        room.walk_in()
+        length = room.tracker.state.history.length
+        room.tracker.observe(
+            T0 + timedelta(seconds=room.t * STEP),
+            channel_on={PIR: False},
+            doors_open=False,
+            neighbour_present={"Hall": False},
+            night=False,
+            observed=False,
+        )
+        history = room.tracker.state.history
+        assert history.length == length + 1
+        assert history.runs[-1] == [rt._BREAK, 1]  # noqa: SLF001
+
+    def test_a_fit_taken_before_the_kinds_changed_is_refused(self) -> None:
+        room = Room()
+        room.walk_in()
+        job = room.tracker.snapshot()
+        result = rt.run_adapt(job, None, None)
+        room.tracker.configure([PIR], [rt.KIND_PRESENCE], rt.GROUP_SLEEPING)
+        room.tracker.apply_adapt(job, result, T0)
+        assert room.tracker.state.params is None
+
+    def test_a_signal_never_makes_leaving_less_likely_than_quiet(self) -> None:
+        params = rt.default_params(rt.GROUP_OTHER, [rt.KIND_PIR])
+        # A start where the quiet departure rate is far above the signalled one.
+        params.transitions[0, rt.ACTIVE, rt.EMPTY] = 0.02
+        params.transitions[0, rt.ACTIVE, rt.ACTIVE] = 1.0 - (
+            params.transitions[0, rt.ACTIVE].sum()
+            - params.transitions[0, rt.ACTIVE, rt.ACTIVE]
+        )
+        params.transitions[2, rt.ACTIVE, rt.EMPTY] = 0.001
+        params.transitions[2, rt.ACTIVE, rt.ACTIVE] = 1.0 - (
+            params.transitions[2, rt.ACTIVE].sum()
+            - params.transitions[2, rt.ACTIVE, rt.ACTIVE]
+        )
+        steps = _steps([[0] * 50], [0] * 50)
+        fitted, _ = rt.fit(params, steps, None, iterations=1, prior=params)
+        t = fitted.transitions
+        assert t[2, rt.ACTIVE, rt.EMPTY] >= t[0, rt.ACTIVE, rt.EMPTY]
+        assert t[2, rt.ACTIVE].sum() == pytest.approx(1.0)
+
     def test_a_record_that_is_not_a_mapping_is_rejected(self) -> None:
         with pytest.raises(TypeError):
             rt.TrackerState.from_dict(None)  # type: ignore[arg-type]

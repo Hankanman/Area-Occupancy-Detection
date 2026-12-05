@@ -8,8 +8,10 @@ both, the way a person would: it keeps track of the room itself.
 
 ## What it does
 
-- **Someone came in, so the room is occupied** until they're seen leaving.
-  Sitting still, reading or sleeping doesn't clear the room.
+- **Someone came in, so the room is probably still occupied** until there
+  are signs they've left. Sitting still, reading or sleeping doesn't clear
+  the room. It's an estimate, not a promise: people do sometimes slip out
+  unseen, and each room learns how often that happens.
 - **People leave through a door or into another room.** The tracker watches
   for a door opening or a neighbouring room lighting up just as this room
   goes quiet. Someone walking past outside while you sit still doesn't
@@ -62,15 +64,18 @@ show both levels under `room_tracker`, as `on_threshold` and
 ## Your other sensors
 
 Appliances, doors, windows, environmental sensors and sleep sensors still
-count exactly as before, on top of what the tracker says. The **closed-door
-hold** (Wasp in Box) isn't needed for a room on the tracker, because a shut
-door already means nobody can have left; the setting stays and still works
-for rooms on decay.
+count as before, on top of what the tracker says, and an active sleep
+sensor still holds the room on its own. The **closed-door hold** (Wasp in
+Box) isn't needed for a room on the tracker: its doors are already part of
+what the tracker watches, and with them shut there's no opening to leave
+by. The setting stays and still works for rooms on decay.
 
 ## How well does it work?
 
-On the development harness's simulated homes, against the known truth,
-with nothing tuned to either home:
+On the development harness's simulated homes, against the known truth.
+The starting values were fitted on one recording of each home and graded
+on a second, separate recording (a different random seed), so these are
+held-out recordings of the same two homes, not homes it has never seen:
 
 | Home | | Accuracy | Phantom hours | False clears |
 |---|---|---|---|---|

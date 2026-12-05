@@ -652,12 +652,15 @@ def fit(
                         else budget * (counts[i, j] + pseudo[j]) / total
                     )
             if key >= 2:
-                # A signal can't make a departure or an arrival less likely.
+                # A signal can't make a departure or an arrival less likely
+                # than without one: not below the quiet rate just fitted for
+                # the same day or night (keys 0 and 1 come first).
+                quiet = new_t[key - 2]
                 for i, j, floor in (
                     (ACTIVE, EMPTY, _QUIET_LEAVE),
                     (EMPTY, ACTIVE, _QUIET_ENTER),
                 ):
-                    m[i, j] = max(m[i, j], floor)
+                    m[i, j] = max(m[i, j], floor, float(quiet[i, j]))
                     m[i, i] = 1.0 - (m[i].sum() - m[i, i])
             new_t[key] = m
         result.transitions = new_t
@@ -1190,9 +1193,12 @@ class RoomTracker:
         #: Bumped when the channels change, so a fit of the old room is refused.
         self._generation: int = 0
         #: The step in progress: the belief and inputs before it, and whether
-        #: it has an edge. None until this process has taken a step.
+        #: it has an edge. None when there's no step to redo.
         self._before: tuple[list[float], bool, dict[str, bool]] | None = None
         self._edge: bool = False
+        #: Whether this process has taken a step since it started (or since
+        #: the room was reconfigured): the first one counts as an edge.
+        self._started: bool = False
 
     # -- configuration --
 
@@ -1208,11 +1214,14 @@ class RoomTracker:
             self._belief = list(INITIAL_BELIEF)
             self._window.clear()
             self._before = None
+            self._started = False
             self._generation += 1
         if kinds != self.state.kinds or group != self.state.group:
             self.state.kinds = list(kinds)
             self.state.group = group
             self._defaults = None
+            # A fit running now used the old kinds' defaults and labels.
+            self._generation += 1
 
     @property
     def defaults(self) -> TrackerParams:
@@ -1233,9 +1242,10 @@ class RoomTracker:
         now: datetime,
         *,
         channel_on: dict[str, bool],
-        doors_open: bool,
+        doors_open: bool | None,
         neighbour_present: dict[str, bool],
         night: bool,
+        observed: bool = True,
     ) -> None:
         """Take one look: record the step and update the belief.
 
@@ -1247,8 +1257,21 @@ class RoomTracker:
         evidence, and the belief carries on across them. After a gap of more
         than ``MAX_GAP_SECONDS``, or on the first look after a restart, the
         step counts as an edge: a door may have opened unseen.
+
+        Args:
+            now: When.
+            channel_on: Each channel's state.
+            doors_open: Whether a door of the room reads open; None when no
+                door can be read, which keeps the last known state (an
+                unreadable door coming back open is not an opening).
+            neighbour_present: Each adjacent room's raw activity.
+            night: Whether it's in the sleep window.
+            observed: False when the room's motion sensors can't be read:
+                the step is recorded as unseen, not as quiet.
         """
         now = ensure_utc_datetime(now)
+        if doors_open is None:
+            doors_open = self._doors_open
         history = self.state.history
         on = [
             bool(channel_on.get(entity_id, False)) for entity_id in self.state.channels
@@ -1264,13 +1287,20 @@ class RoomTracker:
                     self._revise(on, doors_open, neighbour_present, night)
                 return
             missing = slot - last - 1
-            resumed = self._before is None or missing * STEP_SECONDS > MAX_GAP_SECONDS
+            if not observed:
+                # The motion sensors can't be read: an unseen step, like a gap.
+                self._skip(missing + 1, now, night)
+                return
+            resumed = not self._started or missing * STEP_SECONDS > MAX_GAP_SECONDS
             if missing >= _HISTORY_STEPS:
                 # Away for longer than the history holds: it starts over.
                 self.state.history = history = History()
             elif missing:
                 history.append(_BREAK, now, count=missing)
             self._coast(missing, night)
+        if not observed:
+            return
+        self._started = True
         edge = resumed or _rising(
             doors_open, neighbour_present, self._doors_open, self._neighbours
         )
@@ -1281,6 +1311,17 @@ class RoomTracker:
         history.append(_record(on, edge, any(neighbour_present.values())), now)
         self._window.append((on, edge))
         self._step(on, night)
+
+    def _skip(self, count: int, now: datetime, night: bool) -> None:
+        """Record ``count`` unseen steps ending now, and carry the belief on."""
+        history = self.state.history
+        if count >= _HISTORY_STEPS:
+            self.state.history = History()
+        else:
+            history.append(_BREAK, now, count=count)
+        self._coast(count, night)
+        # A later look in this step mustn't redo it from an older belief.
+        self._before = None
 
     def _revise(
         self,

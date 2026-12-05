@@ -130,11 +130,27 @@ class TestFeeding:
         self, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:
         area = coordinator.get_area(area_name)
-        for i in range(3):
-            coordinator._observe_room_tracker(
-                area_name, area, T0 + timedelta(seconds=i * rt.STEP_SECONDS)
-            )
+        entity_class = type(next(iter(area.entities.entities.values())))
+        with patch.object(entity_class, "state", "off"):  # readable motion
+            for i in range(3):
+                coordinator._observe_room_tracker(
+                    area_name, area, T0 + timedelta(seconds=i * rt.STEP_SECONDS)
+                )
         assert coordinator.room_tracker_for(area_name).state.history.length == 3
+
+    def test_motion_that_cannot_be_read_is_not_recorded_as_quiet(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        entity_class = type(next(iter(area.entities.entities.values())))
+        with patch.object(entity_class, "state", "off"):
+            coordinator._observe_room_tracker(area_name, area, T0)
+        with patch.object(entity_class, "state", None):  # unavailable
+            coordinator._observe_room_tracker(
+                area_name, area, T0 + timedelta(seconds=rt.STEP_SECONDS)
+            )
+        runs = coordinator.room_tracker_for(area_name).state.history.runs
+        assert runs[-1] == [rt._BREAK, 1]
 
     async def test_the_store_is_written_at_most_hourly(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
@@ -217,3 +233,16 @@ class TestReviewFixes:
         assert _channel_on(player) is False
         player.evidence, player.is_stuck = True, True
         assert _channel_on(player) is False
+
+    def test_channels_keep_the_trackers_order(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # A renamed sensor keeps its column (and the room its history),
+        # even when the new name sorts differently.
+        area = coordinator.get_area(area_name)
+        channels, kinds, group = coordinator._room_tracker_inputs(area_name, area)
+        tracker = rt.RoomTracker()
+        tracker.configure(list(reversed(channels)), list(reversed(kinds)), group)
+        coordinator._room_trackers[area_name] = tracker
+        ordered, _, _ = coordinator._room_tracker_inputs(area_name, area)
+        assert ordered == list(reversed(channels))

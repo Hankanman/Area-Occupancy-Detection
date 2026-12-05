@@ -161,9 +161,13 @@ vote: averaged per room, the couple's nearly-always-empty guest room
 pulled the sleeping defaults towards "empty" and sleepers cleared (false
 clears 265 and 132 on the same two recordings).
 
-These are model-only figures: one fit over the whole recording, then the
-causal filter and decision. The harness gate (in the pull request) is the
-test of live behaviour. Grade an instance yourself:
+These are model-only figures: one fit over the whole recording (not the
+daily fits in time order), then the causal filter and decision, scored on
+that same recording next to the instance's recorded Occupancy Status. That
+status is a decay baseline only if the recording was made with decay (an
+instance built before the tracker, or whose rooms never engaged). The
+harness gate (in the pull request) is the test of live behaviour. Grade an
+instance yourself:
 
 ```
 python scripts/fit_tracker_defaults.py evaluate instances/<name>

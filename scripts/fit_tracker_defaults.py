@@ -140,14 +140,21 @@ def _grade(
     accuracy = float((p == t).mean())
     recall = float((p & t).sum() / max(t.sum(), 1))
     phantom = float((p & (1 - t)).sum()) * rt.STEP_SECONDS / 3600
+    # A false clear is a minute or more off during a visit after it was
+    # detected; the wait for the first detection is a delay, not a clear.
     clears = run = 0
-    for missed in (t == 1) & (p == 0):
-        if missed:
+    detected = False
+    for occupied, on in zip(t, p, strict=True):
+        if not occupied:
+            clears += detected and run >= 6
+            run, detected = 0, False
+        elif on:
+            clears += detected and run >= 6
+            run, detected = 0, True
+        elif detected:
             run += 1
-        else:
-            clears += run >= 6
-            run = 0
-    return accuracy, recall, phantom, clears
+    clears += detected and run >= 6
+    return accuracy, recall, phantom, int(clears)
 
 
 def evaluate(instance: Path, defaults: Path, on: float, clear: float) -> None:
