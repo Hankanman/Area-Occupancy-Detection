@@ -313,13 +313,13 @@ def default_params(group: str, kinds: list[str]) -> TrackerParams:
     for anything the defaults file doesn't cover.
     """
     groups = _load_defaults().get("groups", {})
-    chosen = groups.get(group) or groups.get(GROUP_OTHER) or {}
+    chosen: dict[str, Any] = groups.get(group) or groups.get(GROUP_OTHER) or {}
     transitions = (
         np.asarray(chosen["transitions"], dtype=float)
         if "transitions" in chosen
         else initial_transitions()
     )
-    tables = chosen.get("emissions", {})
+    tables: dict[str, Any] = chosen.get("emissions", {})
     emissions = [
         np.asarray(tables[kind], dtype=float) if kind in tables else initial_emissions()
         for kind in kinds
@@ -720,7 +720,7 @@ class History:
             excess -= drop
             self.start = self.start + timedelta(seconds=drop * STEP_SECONDS)
             if first[1] == 0:
-                self.runs.pop(0)
+                _ = self.runs.pop(0)
 
     def steps(
         self, channels: int, sleep_start: str | None, sleep_end: str | None
@@ -912,8 +912,9 @@ def hysteresis(p_occ: np.ndarray, on: float, clear: float) -> np.ndarray:
     Returns:
         ``(T,)`` bool decisions, starting unoccupied.
     """
-    events = np.where(p_occ >= on, 1, np.where(p_occ < clear, -1, 0))
-    index = np.where(events != 0, np.arange(events.shape[0]), -1)
+    events: np.ndarray = np.where(p_occ >= on, 1, np.where(p_occ < clear, -1, 0))
+    steps: np.ndarray = np.arange(len(events))
+    index = np.where(events != 0, steps, -1)
     last = np.maximum.accumulate(index)
     filled = np.where(last >= 0, events[np.maximum(last, 0)], -1)
     return filled == 1
@@ -1091,11 +1092,11 @@ class RoomTracker:
 
     def __init__(self, state: TrackerState | None = None) -> None:
         """Initialise from saved state, or empty."""
-        self.state = state or TrackerState()
+        self.state: TrackerState = state or TrackerState()
         self._belief: list[float] = list(INITIAL_BELIEF)
         self._window: deque[tuple[list[bool], bool]] = deque(maxlen=SIGNAL_WINDOW_STEPS)
         self._last_step: datetime | None = None
-        self._doors_open = False
+        self._doors_open: bool = False
         self._neighbours: dict[str, bool] = {}
         self._defaults: TrackerParams | None = None
 

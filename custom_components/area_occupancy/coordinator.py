@@ -416,7 +416,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             f"{ROOM_TRACKER_STORE_KEY_PREFIX}.{self.entry_id}",
         )
         self._room_tracker_saved: datetime | None = None
-        self._room_tracker_adapting = False
+        self._room_tracker_adapting: bool = False
         # Each area's decision last tick: an engaged area stays occupied
         # until its probability falls below the clear level.
         self._occupied_latch: dict[str, bool] = {}
@@ -1634,7 +1634,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             finally:
                 self._room_tracker_adapting = False
 
-        self.hass.async_create_background_task(
+        _ = self.hass.async_create_background_task(
             _adapt(), f"{DOMAIN} room tracker fit {area_name}"
         )
 
