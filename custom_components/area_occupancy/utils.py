@@ -389,6 +389,11 @@ def tracker_presence_probability(
     Wi-Fi clients, sleep) add exactly what they add today, relative to the
     prior in force. With none, the presence probability is the tracker's.
 
+    An active sleep sensor is ground truth, so it keeps its floor: the area
+    reads at least what the active sleep sensors alone give it without the
+    tracker (``GROUND_TRUTH_ACTIVE_FLOOR``, and the threshold, at full
+    weight), however low the tracker is.
+
     Args:
         entities: The area's entities.
         tracker_probability: The tracker's P(occupied).
@@ -401,7 +406,7 @@ def tracker_presence_probability(
     Returns:
         Probability in range MIN_PROBABILITY to MAX_PROBABILITY
     """
-    from .data.entity_type import PRESENCE_INPUT_TYPES  # noqa: PLC0415
+    from .data.entity_type import PRESENCE_INPUT_TYPES, InputType  # noqa: PLC0415
 
     channels = set(tracker_channels)
     others = {
@@ -412,6 +417,13 @@ def tracker_presence_probability(
     z = logit(tracker_probability)
     if others:
         z += evidence_logit(others, prior, correlations, threshold) - logit(prior)
+        asleep = {
+            eid: e
+            for eid, e in others.items()
+            if e.type.input_type == InputType.SLEEP and e.evidence is True
+        }
+        if asleep:
+            z = max(z, evidence_logit(asleep, prior, correlations, threshold))
     return clamp_probability(sigmoid(z))
 
 

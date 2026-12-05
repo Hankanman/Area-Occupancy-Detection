@@ -26,7 +26,13 @@ room's state.
 ## The model
 
 A hidden Markov model per room, stepped every 10 s (the coordinator's
-tick).
+tick). Steps sit on a clock counted from the start of the room's history,
+so it keeps wall-clock time. A refresh between ticks (a sensor changing)
+redoes the step in progress with the latest states, so an arrival counts on
+the refresh it triggers. Steps missed while Home Assistant was busy or off
+are recorded as gaps, with no evidence, and the belief carries on across
+them. The step after a gap of over a minute, or the first after a restart,
+counts as a door opening: someone may have come or gone unseen.
 
 **States:** `active` (someone there, moving), `still` (someone there,
 quiet), `empty`, `phantom` (empty, but a sensor fires anyway).
@@ -88,10 +94,12 @@ mislabelled either sleepers or phantoms), so it is left to the model.
 
 ## Engagement
 
-An area uses its tracker once it has 7 days of history, unless it is
-**stuck on**: its causal output calls the room occupied through more than
-half of the past week's long silences (every channel quiet for 3 hours, 16
-in a sleeping room). Those silences are mostly real emptiness (79-100% on
+An area uses its tracker once it has seen 7 days (time Home Assistant was
+off doesn't count), unless it is **stuck on**: deciding as it does live
+(on at the threshold, held until below the clear level), it holds the room
+through more than half of the past week's long silences (every channel
+quiet for 3 hours, 16 in a sleeping room; a silence still going on counts
+once it is that long). Those silences are mostly real emptiness (79-100% on
 the harness), so a working tracker sits well under half and a stuck one
 near all of it. The check reruns with each daily fit, so an area that gets
 stuck goes back to decay. Areas with decay turned off never engage.
@@ -114,9 +122,12 @@ $$
 
 where *z*<sub>others</sub> is the usual evidence logit of the area's other
 presence sensors (appliances, doors, windows, covers, power, Wi-Fi, sleep)
-against the prior in force. Environmental evidence and the activity boost
-apply on top as before. The closed-door floor is skipped: a shut door is
-already in the tracker.
+against the prior in force. An active sleep sensor keeps its floor: the
+area reads at least what the active sleep sensors alone would give it. Media
+players count in any state configured active (playing and paused by
+default). Environmental evidence and the activity boost apply on top as
+before. The closed-door floor is skipped: a shut door is already in the
+tracker.
 
 **The decision** has hysteresis: occupied at the switch-on level, then held
 until the probability falls below the clear level. On the harness this
@@ -150,7 +161,9 @@ vote: averaged per room, the couple's nearly-always-empty guest room
 pulled the sleeping defaults towards "empty" and sleepers cleared (false
 clears 265 and 132 on the same two recordings).
 
-Grade an instance yourself:
+These are model-only figures: one fit over the whole recording, then the
+causal filter and decision. The harness gate (in the pull request) is the
+test of live behaviour. Grade an instance yourself:
 
 ```
 python scripts/fit_tracker_defaults.py evaluate instances/<name>
@@ -160,6 +173,7 @@ python scripts/fit_tracker_defaults.py evaluate instances/<name>
 
 `.storage/area_occupancy.room_tracker.<entry>`: per area, its channels and
 kinds, the last 14 days of steps (run-length encoded: channel bits, edge,
-neighbour activity), its fitted values and its engagement state. Written
-at most hourly and at shutdown. Changing an area's motion or media sensors
-starts its tracker over.
+neighbour activity), its fitted values, its engagement state and its
+belief, so a restart carries on where it left off. Written at most hourly
+and at shutdown. Changing an area's motion or media sensors, or resetting
+its learning, starts its tracker over.

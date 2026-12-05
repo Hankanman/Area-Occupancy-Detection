@@ -151,3 +151,69 @@ class TestFeeding:
             coordinator._stop_requested = True  # shutdown always writes
             await coordinator.async_save_room_trackers()
             assert save.call_count == 2
+
+
+class TestReviewFixes:
+    def test_decay_turned_off_keeps_the_single_threshold(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # Engaged but not in use (decay off): no hold at the clear level.
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.5)
+        decide = coordinator._decide_occupied
+        with patch.object(area.config.decay, "enabled", False):
+            assert decide(area_name, area, area.threshold())
+            assert not decide(area_name, area, ROOM_TRACKER_CLEAR_DEFAULT + 0.01)
+
+    def test_a_learning_reset_forgets_the_tracker(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.9)
+        coordinator._decide_occupied(area_name, area, 0.9)
+        coordinator._room_tracker_saved = T0
+        coordinator.forget_room_tracker(area_name)
+        assert coordinator.room_tracker_for(area_name) is None
+        assert coordinator.occupied_latch(area_name) is False
+        # The next save isn't held back by the hourly limit.
+        assert coordinator._room_tracker_saved is None
+
+    async def test_the_refresh_steps_the_tracker_before_reading_it(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # An arrival must count on the refresh it triggers: update() steps
+        # every tracker before it reads any area's probability.
+        order: list[str] = []
+        area = coordinator.get_area(area_name)
+        real_probability = type(area).probability
+
+        def read(self_area: object) -> float:
+            order.append("read")
+            return real_probability(self_area)
+
+        with (
+            patch.object(
+                coordinator,
+                "_observe_room_tracker",
+                side_effect=lambda *a: order.append("observe"),
+            ),
+            patch.object(type(area), "probability", read),
+        ):
+            await coordinator.update()
+        assert "observe" in order
+        assert "read" in order
+        assert order.index("read") > max(
+            i for i, what in enumerate(order) if what == "observe"
+        )
+
+    def test_a_paused_player_is_on_when_paused_is_active(self) -> None:
+        from custom_components.area_occupancy.coordinator import (  # noqa: PLC0415
+            _channel_on,
+        )
+
+        player = Mock(is_stuck=False, evidence=True)
+        assert _channel_on(player) is True
+        player.evidence = False
+        assert _channel_on(player) is False
+        player.evidence, player.is_stuck = True, True
+        assert _channel_on(player) is False

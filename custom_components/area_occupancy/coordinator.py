@@ -198,17 +198,16 @@ def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
 
 
 def _channel_on(entity: Any) -> bool:
-    """A room tracker channel's raw state: a motion sensor on, media playing.
+    """A room tracker channel's raw state: in one of its configured active states.
 
-    Raw, without the motion timeout, as the defaults were fitted. A sensor
-    flagged stuck active is off: a repair, not evidence.
+    Raw, without the motion timeout, as the defaults were fitted. A media
+    player counts in any state configured active (playing and paused by
+    default), as it did in the weighted sum. A sensor flagged stuck active
+    is off: a repair, not evidence.
     """
     if getattr(entity, "is_stuck", False) is True:
         return False
-    state = str(getattr(entity, "state", ""))
-    if entity.type.input_type == InputType.MEDIA:
-        return state == "playing"
-    return state == "on"
+    return entity.evidence is True
 
 
 def _raw_activity(area: Area) -> bool:
@@ -1099,6 +1098,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for area_name, area in self.areas.items():
             self._observe_door_hold(area_name, area, now)
 
+        # Step the room trackers before any probability is read, so this
+        # refresh's evidence (an arrival) counts on this refresh (#743).
+        for area_name, area in self.areas.items():
+            self._observe_room_tracker(area_name, area, now)
+
         result = {}
         for area_name, area in self.areas.items():
             probability = area.probability()
@@ -1194,7 +1198,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             labels=self._latest_labels,
             adjacency=self._adjacency_snapshot.adjacency_index,
         )
-        self._observe_room_tracker(area_name, area, now)
         self._accuracy_ticks.setdefault(
             area_name, deque(maxlen=ACCURACY_TICK_BUFFER_MAXLEN)
         ).append(
@@ -1453,7 +1456,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._room_trackers[area_name] = RoomTracker(
                     TrackerState.from_dict(data)
                 )
-            except (ValueError, KeyError, TypeError) as err:
+            except (ValueError, KeyError, TypeError, AttributeError) as err:
                 # A malformed store starts the room over (on decay meanwhile).
                 _LOGGER.warning("Room tracker for %s not restored: %s", area_name, err)
         for area_name in self.areas:
@@ -1486,6 +1489,17 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def room_tracker_for(self, area_name: str) -> RoomTracker | None:
         """The area's room tracker, if it has one."""
         return self._room_trackers.get(area_name)
+
+    def forget_room_tracker(self, area_name: str) -> None:
+        """Drop the area's room tracker and its decision (a learning reset).
+
+        The area goes back to decay and starts collecting history again. A
+        fit still running applies to the dropped tracker, not the new one,
+        and the next save isn't held back by the hourly limit.
+        """
+        _ = self._room_trackers.pop(area_name, None)
+        _ = self._occupied_latch.pop(area_name, None)
+        self._room_tracker_saved = None
 
     def room_tracker_engaged(self, area_name: str) -> bool:
         """Whether the area uses its room tracker in place of decay."""
@@ -1531,7 +1545,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if (
             not occupied
             and self._occupied_latch.get(area_name, False)
-            and self.room_tracker_engaged(area_name)
+            # In use, not just engaged: decay off keeps an area off it.
+            and area.room_tracker() is not None
         ):
             occupied = probability >= self.clear_threshold(area_name)
         self._occupied_latch[area_name] = occupied
@@ -2851,6 +2866,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # disabled decay to reduce state churn.
             now = dt_util.utcnow()
             self._observe_household_motion(now)
+            for area_name, area in self.areas.items():
+                self._observe_room_tracker(area_name, area, now)
             for area_name, area in self.areas.items():
                 probability = area.probability()
                 is_occupied = self._decide_occupied(area_name, area, probability)
