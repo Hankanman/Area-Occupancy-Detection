@@ -25,6 +25,7 @@ from ..data.analysis import start_prior_analysis
 from ..data.door_hold import DoorHold
 from ..data.entity_type import InputType
 from ..data.health import HealthMonitor, delete_pipeline_repairs
+from ..data.room_tracker import RoomTracker
 from ..utils import (
     activity_boost_fade,
     apply_activity_boost,
@@ -34,6 +35,7 @@ from ..utils import (
     logit,
     presence_probability as calc_presence,
     sigmoid,
+    tracker_presence_probability,
 )
 
 if TYPE_CHECKING:
@@ -319,6 +321,10 @@ class Area:
         """
         if not self.config.closed_door_hold:
             return result
+        if self.room_tracker() is not None:
+            # A shut door is already in the tracker: nobody leaves without
+            # it opening, which is a signal (#743).
+            return result
         hold = self.coordinator.door_hold_for(self.area_name)
         if not isinstance(hold, DoorHold):
             return result
@@ -350,13 +356,41 @@ class Area:
             return MIN_PROBABILITY
 
         correlations = self._get_entity_correlations()
+        prior_in_force = self.area_prior() if prior is None else prior
+        tracker = self.room_tracker()
+        if tracker is not None:
+            # On its room tracker (#743): the tracker stands in for the
+            # motion and media sensors, their fades and the prior.
+            return tracker_presence_probability(
+                entities,
+                tracker.probability,
+                tracker.state.channels,
+                prior=prior_in_force,
+                correlations=correlations,
+                threshold=self.config.threshold,
+            )
 
         return calc_presence(
             entities,
-            prior=self.area_prior() if prior is None else prior,
+            prior=prior_in_force,
             correlations=correlations,
             threshold=self.config.threshold,
         )
+
+    def room_tracker(self) -> RoomTracker | None:
+        """The area's room tracker when it is engaged, else None.
+
+        Engaged once it has a week of history and passes its own check
+        (see ``data/room_tracker.py``). Never for an area with decay turned
+        off: there the user has asked for the room not to be held.
+        """
+        if not self.config.decay.enabled:
+            return None
+        getter = getattr(self.coordinator, "room_tracker_for", None)
+        tracker = getter(self.area_name) if callable(getter) else None
+        if isinstance(tracker, RoomTracker) and tracker.engaged:
+            return tracker
+        return None
 
     def environmental_confidence(self) -> float:
         """Calculate environmental support confidence.
@@ -424,10 +458,21 @@ class Area:
     def occupied(self) -> bool:
         """Return the current occupancy state (True/False) for this area.
 
+        On its room tracker, an occupied area stays occupied until the
+        probability falls below the clear level (the coordinator's latch).
+
         Returns:
             True if occupied, False otherwise
         """
-        return self.probability() >= self.config.threshold
+        probability = self.probability()
+        if probability >= self.config.threshold:
+            return True
+        if self.room_tracker() is None:
+            return False
+        coordinator = self.coordinator
+        return coordinator.occupied_latch(self.area_name) and probability >= (
+            coordinator.clear_threshold(self.area_name)
+        )
 
     def _tick_entry(self) -> dict[str, Any] | None:
         """This area's figures from the coordinator's latest refresh, if any."""

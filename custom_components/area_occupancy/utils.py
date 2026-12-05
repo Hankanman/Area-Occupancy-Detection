@@ -26,6 +26,8 @@ _LOGGER = logging.getLogger(__name__)
 
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from .coordinator import AreaOccupancyCoordinator
     from .data.entity import Entity
 
@@ -365,6 +367,52 @@ def presence_probability(
         return clamp_probability(prior * 0.5)
 
     return sigmoid_probability(presence_entities, prior, correlations, threshold)
+
+
+def tracker_presence_probability(
+    entities: dict[str, Entity],
+    tracker_probability: float,
+    tracker_channels: Iterable[str],
+    prior: float = 0.5,
+    correlations: dict[str, float] | None = None,
+    threshold: float | None = None,
+) -> float:
+    """Presence probability for an area on its room tracker (#743).
+
+    The tracker's own channels (motion sensors and media players) are
+    already in its belief, so they leave the weighted sum, and the tracker
+    stands in for them and for the prior::
+
+        z = logit(P_tracker) + (evidence_logit(other presence sensors) - logit(prior))
+
+    The other presence sensors (appliances, doors, windows, covers, power,
+    Wi-Fi clients, sleep) add exactly what they add today, relative to the
+    prior in force. With none, the presence probability is the tracker's.
+
+    Args:
+        entities: The area's entities.
+        tracker_probability: The tracker's P(occupied).
+        tracker_channels: Its channel entity ids.
+        prior: The prior in force, which the other sensors' contributions
+            are measured against.
+        correlations: As :func:`presence_probability`.
+        threshold: As :func:`presence_probability`.
+
+    Returns:
+        Probability in range MIN_PROBABILITY to MAX_PROBABILITY
+    """
+    from .data.entity_type import PRESENCE_INPUT_TYPES  # noqa: PLC0415
+
+    channels = set(tracker_channels)
+    others = {
+        eid: e
+        for eid, e in entities.items()
+        if e.type.input_type in PRESENCE_INPUT_TYPES and eid not in channels
+    }
+    z = logit(tracker_probability)
+    if others:
+        z += evidence_logit(others, prior, correlations, threshold) - logit(prior)
+    return clamp_probability(sigmoid(z))
 
 
 def environmental_confidence(

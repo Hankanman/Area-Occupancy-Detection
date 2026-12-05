@@ -492,6 +492,20 @@ TRANSITION_DIFF_TOLERANCE: Final = 0.1
 SOJOURN_STORE_VERSION: Final = 1
 SOJOURN_STORE_KEY_PREFIX: Final = f"{DOMAIN}.sojourn_learner"
 
+# --- The room tracker (#743, data/room_tracker.py) ---
+# Each area's tracker: its recent steps and its own fitted values.
+ROOM_TRACKER_STORE_VERSION: Final = 1
+ROOM_TRACKER_STORE_KEY_PREFIX: Final = f"{DOMAIN}.room_tracker"
+# Its history is the largest thing the integration keeps, so it is written
+# at most this often (and at shutdown), not on every periodic save.
+ROOM_TRACKER_SAVE_INTERVAL_SECONDS: Final = 3600.0
+# Each area refits its own values this often, one area at a time.
+ROOM_TRACKER_ADAPT_INTERVAL_SECONDS: Final = 86400.0
+# An engaged area stays occupied until its probability falls below this
+# (it switches on at the threshold): the clear level until the learned
+# threshold (#499) has learned the area's own.
+ROOM_TRACKER_CLEAR_DEFAULT: Final = 0.05
+
 # --- Away mode lowering occupancy (#584) ---
 # Each area's learned away prior. The key keeps its shadow-era name so the
 # away time recorded in shadow mode carries over.
