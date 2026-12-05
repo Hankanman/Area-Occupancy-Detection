@@ -465,11 +465,11 @@ class Area:
             True if occupied, False otherwise
         """
         probability = self.probability()
-        if probability >= self.config.threshold:
-            return True
         if self.room_tracker() is None:
-            return False
+            return probability >= self.config.threshold
         coordinator = self.coordinator
+        if probability >= coordinator.on_threshold(self.area_name, self):
+            return True
         return coordinator.occupied_latch(self.area_name) and probability >= (
             coordinator.clear_threshold(self.area_name)
         )

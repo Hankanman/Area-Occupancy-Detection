@@ -248,6 +248,107 @@ class TestFit:
         assert (rt.occupied_probability(smoothed[50:100]) < 1e-3).all()
 
 
+def _fortnight(
+    p_occ_occupied: float, p_occ_quiet: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Two weeks of steps, occupied 18:00-23:00 each day.
+
+    Each visit has a quiet spell (someone still) in the middle.
+    """
+    day = round(86400 / STEP)
+    total = rt.THRESHOLD_LEARN_DAYS * day
+    hindsight = np.zeros(total)
+    p_occ = np.full(total, 0.01)
+    for d in range(rt.THRESHOLD_LEARN_DAYS):
+        visit = slice(d * day + 18 * 360, d * day + 23 * 360)
+        hindsight[visit] = 0.95
+        p_occ[visit] = p_occ_occupied
+        quiet = slice(d * day + 20 * 360, d * day + 21 * 360)
+        p_occ[quiet] = p_occ_quiet
+    return p_occ, hindsight
+
+
+class TestLearnedThreshold:
+    def test_hysteresis_holds_between_the_levels(self) -> None:
+        p = np.array([0.1, 0.6, 0.3, 0.06, 0.04, 0.3, 0.7])
+        assert rt.hysteresis(p, 0.5, 0.05).tolist() == [
+            False,
+            True,
+            True,
+            True,
+            False,
+            False,
+            True,
+        ]
+
+    def test_it_waits_for_a_fortnight(self) -> None:
+        p_occ, hindsight = _fortnight(0.9, 0.2)
+        half = p_occ.shape[0] // 2
+        on, clear, reason = rt.learn_levels(
+            p_occ[:half],
+            hindsight[:half],
+            np.ones(half),
+            slider=0.5,
+            current_on=None,
+            current_clear=None,
+        )
+        assert (on, clear) == (None, None)
+        assert reason.startswith("collecting history")
+
+    def test_a_quiet_spell_pulls_the_clear_level_down(self) -> None:
+        # Someone still reads 0.2 for an hour each evening: a clear level
+        # above that would clear them, so it steps down from the default.
+        p_occ, hindsight = _fortnight(0.9, 0.04)
+        on, clear, reason = rt.learn_levels(
+            p_occ,
+            hindsight,
+            np.ones(p_occ.shape[0]),
+            slider=0.5,
+            current_on=None,
+            current_clear=None,
+        )
+        assert reason == ""
+        assert clear == pytest.approx(rt.CLEAR_DEFAULT - rt.THRESHOLD_MAX_STEP)
+        assert on is not None
+        assert abs(on - 0.5) <= rt.THRESHOLD_MAX_STEP + 1e-9
+
+    def test_the_switch_on_level_stays_near_the_slider(self) -> None:
+        p_occ, hindsight = _fortnight(0.9, 0.2)
+        on = 0.5
+        for _ in range(8):  # beyond the band's reach at 0.02 a day
+            on, _, _ = rt.learn_levels(
+                p_occ,
+                hindsight,
+                np.ones(p_occ.shape[0]),
+                slider=0.5,
+                current_on=on,
+                current_clear=None,
+            )
+        assert on is not None
+        assert 0.35 - 1e-9 <= on <= 0.65 + 1e-9
+
+    def test_moving_the_slider_rebounds_but_does_not_reset(self) -> None:
+        p_occ, hindsight = _fortnight(0.9, 0.2)
+        on, _, _ = rt.learn_levels(
+            p_occ,
+            hindsight,
+            np.ones(p_occ.shape[0]),
+            slider=0.8,
+            current_on=0.4,
+            current_clear=0.05,
+        )
+        assert on == pytest.approx(0.8 - rt.THRESHOLD_BAND)
+
+    def test_levels_survive_a_restart(self) -> None:
+        state = rt.TrackerState(
+            learned_on=0.43, learned_clear=0.03, threshold_reason=""
+        )
+        restored = rt.TrackerState.from_dict(state.to_dict())
+        assert (restored.learned_on, restored.learned_clear) == (0.43, 0.03)
+        with pytest.raises(ValueError, match="malformed"):
+            rt.TrackerState.from_dict({**state.to_dict(), "learned_on": 1.5})
+
+
 class TestHistory:
     def test_runs_are_encoded_and_unpacked(self) -> None:
         history = rt.History()

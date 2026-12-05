@@ -786,6 +786,12 @@ class TrackerState:
     reason: str = "collecting history"
     #: Last engagement check: share of labelled-empty steps called empty.
     empty_agreement: float | None = None
+    #: The learned switch-on and clear levels (#499), once learning has
+    #: started; None until then (the slider and ``CLEAR_DEFAULT`` apply).
+    learned_on: float | None = None
+    learned_clear: float | None = None
+    #: Why the levels aren't learning yet ("" when they are).
+    threshold_reason: str = "collecting history"
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize (JSON-safe)."""
@@ -799,6 +805,9 @@ class TrackerState:
             "engaged": self.engaged,
             "reason": self.reason,
             "empty_agreement": self.empty_agreement,
+            "learned_on": self.learned_on,
+            "learned_clear": self.learned_clear,
+            "threshold_reason": self.threshold_reason,
         }
 
     @classmethod
@@ -820,7 +829,20 @@ class TrackerState:
             engaged=bool(data.get("engaged", False)),
             reason=str(data.get("reason", "collecting history")),
             empty_agreement=float(agreement) if agreement is not None else None,
+            learned_on=_optional_level(data.get("learned_on")),
+            learned_clear=_optional_level(data.get("learned_clear")),
+            threshold_reason=str(data.get("threshold_reason", "collecting history")),
         )
+
+
+def _optional_level(value: Any) -> float | None:
+    """A stored level in (0, 1), or None; raises ValueError on anything else."""
+    if value is None:
+        return None
+    level = float(value)
+    if not 0.0 < level < 1.0:
+        raise ValueError(f"malformed learned level: {value!r}")
+    return level
 
 
 @dataclass
@@ -834,6 +856,10 @@ class AdaptJob:
     start: TrackerParams
     prior: TrackerParams
     warm: bool
+    #: The area's configured threshold (the slider) and the learned levels.
+    slider: float = 0.5
+    learned_on: float | None = None
+    learned_clear: float | None = None
 
 
 @dataclass
@@ -844,6 +870,122 @@ class AdaptResult:
     empty_agreement: float | None
     engaged: bool
     reason: str
+    learned_on: float | None = None
+    learned_clear: float | None = None
+    threshold_reason: str = "collecting history"
+
+
+# --- The learned threshold (#499) ----------------------------------------
+
+#: The default clear level until one is learned.
+CLEAR_DEFAULT = 0.05
+#: Learning needs this much history...
+THRESHOLD_LEARN_DAYS = HISTORY_DAYS
+#: ...with at least this many hours each of occupied and empty.
+THRESHOLD_MIN_CLASS_HOURS = 12.0
+#: The switch-on level stays within this of the slider.
+THRESHOLD_BAND = 0.15
+#: Neither level moves more than this per daily fit.
+THRESHOLD_MAX_STEP = 0.02
+#: Candidates, finer than the slider's 0.1 steps.
+_ON_STEP = 0.01
+_CLEAR_CANDIDATES = tuple(round(0.01 * i, 2) for i in range(1, 21))
+#: A false clear (a minute or more) costs as much as this many minutes of
+#: the room held with nobody there: a light going off on someone is worse
+#: than one left on.
+FALSE_CLEAR_COST_MINUTES = 30.0
+_FALSE_CLEAR_MIN_STEPS = round(60 / STEP_SECONDS)
+
+
+def hysteresis(p_occ: np.ndarray, on: float, clear: float) -> np.ndarray:
+    """Occupied from ``on`` or above until below ``clear``, vectorised.
+
+    Returns:
+        ``(T,)`` bool decisions, starting unoccupied.
+    """
+    events = np.where(p_occ >= on, 1, np.where(p_occ < clear, -1, 0))
+    index = np.where(events != 0, np.arange(events.shape[0]), -1)
+    last = np.maximum.accumulate(index)
+    filled = np.where(last >= 0, events[np.maximum(last, 0)], -1)
+    return filled == 1
+
+
+def decision_cost(
+    decided: np.ndarray, occupied: np.ndarray, observed: np.ndarray
+) -> float:
+    """Minutes held with nobody there, plus ``FALSE_CLEAR_COST_MINUTES`` per false clear."""
+    seen = observed.astype(bool)
+    phantom = float((decided & ~occupied & seen).sum()) * STEP_SECONDS / 60.0
+    missed = occupied & ~decided & seen
+    clears = 0
+    for start, end in _runs(missed):
+        clears += end - start >= _FALSE_CLEAR_MIN_STEPS
+    return phantom + FALSE_CLEAR_COST_MINUTES * clears
+
+
+def learn_levels(
+    p_occ: np.ndarray,
+    hindsight: np.ndarray,
+    observed: np.ndarray,
+    *,
+    slider: float,
+    current_on: float | None,
+    current_clear: float | None,
+) -> tuple[float | None, float | None, str]:
+    """One day's step of the learned switch-on and clear levels.
+
+    Scores every (on, clear) pair on the tracker's own causal output
+    against its hindsight view of the history (occupied where its smoothed
+    belief says over 50%), picks the cheapest (:func:`decision_cost`), and
+    moves each level at most ``THRESHOLD_MAX_STEP`` towards it. The
+    switch-on level stays within ``THRESHOLD_BAND`` of the slider; moving
+    the slider doesn't reset it, only re-bounds it.
+
+    Returns:
+        ``(on, clear, reason)``: the new levels (the current ones, possibly
+        None, while the data isn't there yet) and why not, or "".
+    """
+    seen = observed.astype(bool)
+    days = float(seen.sum()) * STEP_SECONDS / 86400
+    occupied = (hindsight >= 0.5) & seen
+    occupied_hours = float(occupied.sum()) * STEP_SECONDS / 3600
+    empty_hours = float((~occupied & seen).sum()) * STEP_SECONDS / 3600
+    if days < THRESHOLD_LEARN_DAYS - 0.5:
+        return (
+            current_on,
+            current_clear,
+            f"collecting history ({days:.1f} of {THRESHOLD_LEARN_DAYS} days)",
+        )
+    if min(occupied_hours, empty_hours) < THRESHOLD_MIN_CLASS_HOURS:
+        return (
+            current_on,
+            current_clear,
+            f"needs {THRESHOLD_MIN_CLASS_HOURS:.0f} h each of occupied and empty "
+            f"(has {occupied_hours:.0f} h and {empty_hours:.0f} h)",
+        )
+    low = max(slider - THRESHOLD_BAND, 0.05)
+    high = min(slider + THRESHOLD_BAND, 0.95)
+    candidates_on = np.round(np.arange(low, high + 1e-9, _ON_STEP), 2)
+    best: tuple[float, float, float] | None = None
+    for on in candidates_on:
+        for clear in _CLEAR_CANDIDATES:
+            if clear >= on:
+                continue
+            cost = decision_cost(hysteresis(p_occ, float(on), clear), occupied, seen)
+            if best is None or cost < best[0]:
+                best = (cost, float(on), clear)
+    if best is None:
+        return current_on, current_clear, "no candidate levels"
+    _, best_on, best_clear = best
+    on = slider if current_on is None else current_on
+    clear = CLEAR_DEFAULT if current_clear is None else current_clear
+    on += float(np.clip(best_on - on, -THRESHOLD_MAX_STEP, THRESHOLD_MAX_STEP))
+    clear += float(np.clip(best_clear - clear, -THRESHOLD_MAX_STEP, THRESHOLD_MAX_STEP))
+    on = float(np.clip(on, low, high))
+    clear = float(
+        np.clip(clear, _CLEAR_CANDIDATES[0], min(_CLEAR_CANDIDATES[-1], on - 0.01))
+    )
+    return round(on, 4), round(clear, 4), ""
 
 
 def run_adapt(
@@ -866,7 +1008,7 @@ def run_adapt(
     steps = job.history.steps(channels, sleep_start, sleep_end)
     pir = [i for i, kind in enumerate(job.kinds) if kind == KIND_PIR]
     labels = empty_labels(steps, pir, sleeping=job.group == GROUP_SLEEPING)
-    fitted, _ = fit(
+    fitted, smoothed = fit(
         job.start,
         steps,
         labels,
@@ -881,23 +1023,33 @@ def run_adapt(
     recent[max(steps.length - round(ENGAGE_DAYS * 86400 / STEP_SECONDS), 0) :] = True
     labelled = (labels == 1) & recent
     agreement = float((p_occ[labelled] < 0.5).mean()) if labelled.any() else None
+    learned_on, learned_clear, threshold_reason = learn_levels(
+        p_occ,
+        occupied_probability(smoothed),
+        steps.observed,
+        slider=job.slider,
+        current_on=job.learned_on,
+        current_clear=job.learned_clear,
+    )
+
+    def result(engaged: bool, reason: str) -> AdaptResult:
+        return AdaptResult(
+            fitted,
+            agreement,
+            engaged,
+            reason,
+            learned_on=learned_on,
+            learned_clear=learned_clear,
+            threshold_reason=threshold_reason,
+        )
+
     if days < ENGAGE_DAYS:
-        return AdaptResult(
-            fitted,
-            agreement,
-            False,
-            f"collecting history ({days:.1f} of {ENGAGE_DAYS} days)",
-        )
+        return result(False, f"collecting history ({days:.1f} of {ENGAGE_DAYS} days)")
     if agreement is None:
-        return AdaptResult(fitted, None, False, "no moments known to be empty yet")
+        return result(False, "no moments known to be empty yet")
     if agreement < ENGAGE_EMPTY_AGREEMENT:
-        return AdaptResult(
-            fitted,
-            agreement,
-            False,
-            f"says occupied when it is empty ({agreement:.0%} right)",
-        )
-    return AdaptResult(fitted, agreement, True, "")
+        return result(False, f"says occupied when it is empty ({agreement:.0%} right)")
+    return result(True, "")
 
 
 class RoomTracker:
@@ -1029,14 +1181,20 @@ class RoomTracker:
 
     # -- daily --
 
-    def snapshot(self) -> AdaptJob:
+    def snapshot(self, slider: float = 0.5) -> AdaptJob:
         """What the daily fit needs, copied so live steps can carry on.
 
         Take it in the event loop, run :func:`run_adapt` on it in an
         executor, and hand the result back to :meth:`apply_adapt`.
+
+        Args:
+            slider: The area's configured threshold.
         """
         state = self.state
         return AdaptJob(
+            slider=slider,
+            learned_on=state.learned_on,
+            learned_clear=state.learned_clear,
             channels=list(state.channels),
             kinds=list(state.kinds),
             group=state.group,
@@ -1060,6 +1218,9 @@ class RoomTracker:
         state.empty_agreement = result.empty_agreement
         state.engaged = result.engaged
         state.reason = result.reason
+        state.learned_on = result.learned_on
+        state.learned_clear = result.learned_clear
+        state.threshold_reason = result.threshold_reason
 
     def adapt(
         self, now: datetime, sleep_start: str | None, sleep_end: str | None
@@ -1102,6 +1263,11 @@ class RoomTracker:
             "empty_agreement": None
             if state.empty_agreement is None
             else round(state.empty_agreement, 4),
+            "learned_threshold": {
+                "on": state.learned_on,
+                "clear": state.learned_clear,
+                "reason": state.threshold_reason,
+            },
             "probability": round(self.probability, 4),
             "belief": {
                 name: round(value, 4)

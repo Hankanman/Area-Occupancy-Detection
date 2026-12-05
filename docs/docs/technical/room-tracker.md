@@ -108,11 +108,24 @@ against the prior in force. Environmental evidence and the activity boost
 apply on top as before. The closed-door floor is skipped: a shut door is
 already in the tracker.
 
-**The decision** has hysteresis: occupied at the threshold, then held
-until the probability falls below the clear level (5%, until the learned
-threshold learns each area's own). On the harness this trade (switch on at
-the threshold, clear low) is what brought false clears below decay's while
-keeping most of the phantom-hour reduction.
+**The decision** has hysteresis: occupied at the switch-on level, then held
+until the probability falls below the clear level. On the harness this
+trade (switch on at the threshold, clear low) is what brought false clears
+below decay's while keeping most of the phantom-hour reduction.
+
+## The learned threshold (#499)
+
+The switch-on level starts at the slider and the clear level at 5%. Once a
+room has 14 days of history with at least 12 hours each of occupied and
+empty (by its hindsight belief), each daily fit scores every pair of
+levels, switch-on within ±0.15 of the slider in 0.01 steps and clear from
+0.01 to 0.20, by replaying the tracker's own causal output over the
+fortnight against its smoothed (forward-backward) belief, occupied above
+50%. The cost is the minutes held with nobody there plus 30 minutes for
+every false clear of a minute or longer. Each level then moves at most 0.02
+towards the cheapest pair. Moving the slider re-bounds the switch-on level
+but doesn't reset it. The levels apply only while the area is on its
+tracker; areas on decay keep the slider.
 
 ## Evidence
 

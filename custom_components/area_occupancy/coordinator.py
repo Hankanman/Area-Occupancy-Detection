@@ -1494,21 +1494,39 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def clear_threshold(self, area_name: str) -> float:
         """The level below which an engaged area's occupancy clears.
 
-        It switches on at the threshold. This is the default until the
-        learned threshold (#499) has learned the area's own.
+        It switches on at :meth:`on_threshold`. The learned level (#499)
+        once the area's tracker has learned one, else the default.
         """
+        tracker = self._room_trackers.get(area_name)
+        if tracker is not None and tracker.state.learned_clear is not None:
+            return tracker.state.learned_clear
         return ROOM_TRACKER_CLEAR_DEFAULT
+
+    def on_threshold(self, area_name: str, area: Area) -> float:
+        """The level at which the area switches on.
+
+        For an area on its room tracker, the learned level (#499) once it
+        has one (within 0.15 of the slider); otherwise the slider.
+        """
+        tracker = self._room_trackers.get(area_name)
+        if (
+            tracker is not None
+            and tracker.state.learned_on is not None
+            and area.room_tracker() is not None
+        ):
+            return tracker.state.learned_on
+        return area.threshold()
 
     def _decide_occupied(self, area_name: str, area: Area, probability: float) -> bool:
         """This tick's decision, remembered for the next.
 
-        Occupied at the threshold or above. An area on its room tracker
-        then stays occupied until the probability falls below the clear
-        level: its belief dips a little whenever the room goes quiet, and
-        that must not clear someone sitting still. Decay areas keep the
+        Occupied at the switch-on level or above. An area on its room
+        tracker then stays occupied until the probability falls below the
+        clear level: its belief dips a little whenever the room goes quiet,
+        and that must not clear someone sitting still. Decay areas keep the
         single threshold.
         """
-        occupied = probability >= area.threshold()
+        occupied = probability >= self.on_threshold(area_name, area)
         if (
             not occupied
             and self._occupied_latch.get(area_name, False)
@@ -1592,8 +1610,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and (now - fitted).total_seconds() < ROOM_TRACKER_ADAPT_INTERVAL_SECONDS
         ):
             return
+        area = self.areas.get(area_name)
+        if area is None:
+            return
         self._room_tracker_adapting = True
-        job = tracker.snapshot()
+        job = tracker.snapshot(slider=area.threshold())
         sleep_start = self.integration_config.sleep_start
         sleep_end = self.integration_config.sleep_end
 

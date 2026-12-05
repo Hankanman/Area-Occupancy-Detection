@@ -315,6 +315,7 @@ def _area_snapshot(
         if tracker is not None:
             current["room_tracker"] = {
                 **tracker.summary(),
+                "on_threshold": coordinator.on_threshold(area_name, area),
                 "clear_threshold": coordinator.clear_threshold(area_name),
                 # Engaged but decay turned off: the area keeps the old engine.
                 "in_use": area.room_tracker() is not None,
