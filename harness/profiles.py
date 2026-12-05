@@ -37,7 +37,7 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.data.entity_type import InputType
 
-from .household import FAMILY, Household
+from .household import COUPLE, FAMILY, Household
 
 #: Pulse triggers: someone walking in, or anyone crossing the threshold.
 PULSE_ENTRY = "entry"
@@ -900,6 +900,92 @@ _STUDY = AreaSpec(
     appliances=(APPLIANCE_SCREEN,),
 )
 
+# The couple's house (household.COUPLE): laid out and fitted out unlike the
+# family's, so what is learned in one can be tested in the other. Two
+# passageways, an open-plan room, an en suite reached only through the
+# bedroom, a guest room that's nearly always empty, and a different mix of
+# sensors: no mmWave downstairs, a PIR-only master bedroom with a day
+# sleeper in it, and an mmWave-only en suite.
+_COUPLE_AREAS = (
+    AreaSpec(
+        slug="hall",
+        name="Hall",
+        purpose="passageway",
+        volume_m3=20.0,
+        floor="ground_floor",
+        channels={"motion": 1, "door": 1},
+        adjacent=("living_kitchen", "wc", "landing"),
+        entrance=True,
+    ),
+    AreaSpec(
+        slug="living_kitchen",
+        name="Living Kitchen",
+        purpose="social",
+        volume_m3=90.0,
+        floor="ground_floor",
+        channels={"motion": 2, "media": 1, "appliance": 3, "door": 1, "temperature": 1},
+        adjacent=("hall",),
+        appliances=(APPLIANCE_KETTLE, APPLIANCE_OVEN, APPLIANCE_DISHWASHER),
+    ),
+    AreaSpec(
+        slug="wc",
+        name="WC",
+        purpose="bathroom",
+        volume_m3=4.0,
+        floor="ground_floor",
+        channels={"motion": 1, "door": 1},
+        adjacent=("hall",),
+    ),
+    AreaSpec(
+        slug="landing",
+        name="Landing",
+        purpose="passageway",
+        volume_m3=15.0,
+        floor="first_floor",
+        channels={"motion": 1},
+        adjacent=("hall", "bedroom", "office", "guest_room"),
+    ),
+    AreaSpec(
+        slug="bedroom",
+        name="Bedroom",
+        purpose="sleeping",
+        volume_m3=36.0,
+        floor="first_floor",
+        channels={"motion": 1, "media": 1, "door": 1, "temperature": 1},
+        adjacent=("landing", "ensuite"),
+    ),
+    AreaSpec(
+        slug="ensuite",
+        name="En Suite",
+        purpose="bathroom",
+        volume_m3=8.0,
+        floor="first_floor",
+        # Presence only: the PIR was moved out when it kept missing showers.
+        channels={"mmwave": 1, "door": 1, "humidity": 1},
+        adjacent=("bedroom",),
+    ),
+    AreaSpec(
+        slug="office",
+        name="Office",
+        purpose="working",
+        volume_m3=16.0,
+        floor="first_floor",
+        channels={"motion": 1, "mmwave": 1, "appliance": 1, "door": 1, "power": 1},
+        adjacent=("landing",),
+        devices=(("motion:1", "mmwave:1"),),
+        appliances=(APPLIANCE_SCREEN,),
+    ),
+    AreaSpec(
+        slug="guest_room",
+        name="Guest Room",
+        purpose="sleeping",
+        volume_m3=22.0,
+        floor="first_floor",
+        channels={"motion": 1, "door": 1},
+        adjacent=("landing",),
+    ),
+)
+
 _FAMILY_HALLWAY = replace(
     _HALLWAY,
     adjacent=(
@@ -997,6 +1083,16 @@ PROFILES: dict[str, Profile] = {
         household=FAMILY,
         away_mode=True,
     ),
+    "couple": Profile(
+        name="couple",
+        description=(
+            "A second home: a nurse on rotating day and night shifts, a "
+            "partner working from home and a dog, over eight rooms on two "
+            "floors with a different sensor mix."
+        ),
+        areas=_COUPLE_AREAS,
+        household=COUPLE,
+    ),
 }
 
 # The same family with no sleep trackers configured, the common case
@@ -1008,6 +1104,15 @@ PROFILES["family-nosleep"] = replace(
     household=replace(
         FAMILY,
         people=tuple(replace(person, sleep_sensor=None) for person in FAMILY.people),
+    ),
+)
+PROFILES["couple-nosleep"] = replace(
+    PROFILES["couple"],
+    name="couple-nosleep",
+    description="The couple profile with nobody's sleep tracked.",
+    household=replace(
+        COUPLE,
+        people=tuple(replace(person, sleep_sensor=None) for person in COUPLE.people),
     ),
 )
 
