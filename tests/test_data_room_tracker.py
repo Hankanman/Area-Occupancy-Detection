@@ -1,0 +1,319 @@
+"""Tests for the room tracker: is anyone still in this room? (#743)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+import pytest
+
+from custom_components.area_occupancy.data import room_tracker as rt
+from homeassistant.util import dt as dt_util
+
+T0 = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
+STEP = rt.STEP_SECONDS
+PIR = "binary_sensor.room_motion_1"
+
+
+def _steps(
+    on: list[list[int]], edge: list[int], neighbour: list[int] | None = None
+) -> rt.Steps:
+    total = len(edge)
+    return rt.Steps(
+        on=np.array(on, dtype=np.int8).reshape(len(on), total),
+        edge=np.array(edge, dtype=np.int8),
+        neighbour=np.array(neighbour or [0] * total, dtype=np.int8),
+        night=np.zeros(total, dtype=np.int8),
+        observed=np.ones(total, dtype=np.int8),
+    )
+
+
+class Room:
+    """Drive a one-PIR room next to a hall, a step at a time."""
+
+    def __init__(self, group: str = rt.GROUP_SLEEPING) -> None:
+        self.tracker = rt.RoomTracker()
+        self.tracker.configure([PIR], [rt.KIND_PIR], group)
+        self.t = 0
+        self.history: list[float] = []
+
+    def step(
+        self,
+        *,
+        pir: bool = False,
+        hall: bool = False,
+        door: bool = False,
+        night: bool = False,
+    ) -> float:
+        self.tracker.observe(
+            T0 + timedelta(seconds=self.t * STEP),
+            channel_on={PIR: pir},
+            doors_open=door,
+            neighbour_present={"Hall": hall},
+            night=night,
+        )
+        self.t += 1
+        self.history.append(self.tracker.probability)
+        return self.tracker.probability
+
+    def quiet(self, minutes: float, **kwargs: bool) -> None:
+        for _ in range(round(minutes * 60 / STEP)):
+            self.step(**kwargs)
+
+    def walk_in(self) -> None:
+        """Through the hall and in, moving about for a few minutes."""
+        self.step(hall=True)
+        self.step(hall=True, pir=True)
+        for i in range(30):  # 5 min of someone moving: the PIR on most of it
+            self.step(pir=i % 6 != 5)
+
+    def walk_out(self) -> None:
+        """Up, across the room and out into the hall."""
+        for _ in range(6):
+            self.step(pir=True)
+        self.step(pir=True, hall=True)
+        for _ in range(3):
+            self.step(hall=True)
+
+
+class TestNight:
+    def test_an_overnight_window_wraps_midnight(self) -> None:
+        local = dt_util.get_default_time_zone()
+        assert rt.is_night(
+            datetime(2026, 11, 20, 23, 30, tzinfo=local), "23:00:00", "07:00:00"
+        )
+        assert rt.is_night(
+            datetime(2026, 11, 21, 6, 30, tzinfo=local), "23:00:00", "07:00:00"
+        )
+        assert not rt.is_night(
+            datetime(2026, 11, 20, 12, 0, tzinfo=local), "23:00:00", "07:00:00"
+        )
+
+    @pytest.mark.parametrize(
+        ("start", "end"),
+        [(None, "07:00:00"), ("x", "07:00:00"), ("07:00:00", "07:00:00")],
+    )
+    def test_no_valid_window_is_never_night(self, start: str | None, end: str) -> None:
+        assert not rt.is_night(datetime(2026, 11, 20, 2, 0, tzinfo=UTC), start, end)
+
+
+class TestSignal:
+    def test_a_neighbour_lighting_up_counts_when_the_room_moved(self) -> None:
+        on = np.array([[1, 1, 0]], dtype=bool)
+        assert rt.signal_at(on, np.array([0, 0, 1], dtype=bool))
+
+    def test_someone_walking_past_a_still_room_does_not_count(self) -> None:
+        width = rt.SIGNAL_WINDOW_STEPS
+        on = np.zeros((1, width), dtype=bool)
+        edge = np.zeros(width, dtype=bool)
+        edge[-1] = True
+        assert not rt.signal_at(on, edge)
+
+    def test_leaving_after_sitting_still_counts_from_the_quiet_moment(self) -> None:
+        # Quiet for 150 s, then the hall lights up: the room went quiet
+        # within the last 180 s, but its own sensors were active only
+        # 150 s ago, beyond the 120 s gate.
+        on = np.zeros((1, rt.SIGNAL_WINDOW_STEPS), dtype=bool)
+        quiet_at = rt.SIGNAL_WINDOW_STEPS - 15
+        on[0, :quiet_at] = True
+        edge = np.zeros(rt.SIGNAL_WINDOW_STEPS, dtype=bool)
+        edge[-1] = True
+        assert not rt.signal_at(on, edge)
+        # Within the gate it counts.
+        on[0, : rt.SIGNAL_WINDOW_STEPS - 10] = True
+        assert rt.signal_at(on, edge)
+
+    def test_the_offline_series_matches_the_live_step(self) -> None:
+        rng = np.random.default_rng(7)
+        total = 600
+        on = (rng.random((2, total)) < 0.3).astype(np.int8)
+        edge = (rng.random(total) < 0.05).astype(np.int8)
+        series = rt.signal_series(_steps(on.tolist(), edge.tolist()))
+        for t in range(total):
+            lo = max(t + 1 - rt.SIGNAL_WINDOW_STEPS, 0)
+            assert series[t] == rt.signal_at(
+                on[:, lo : t + 1].astype(bool), edge[lo : t + 1].astype(bool)
+            )
+
+
+class TestEmptyLabels:
+    def test_between_a_departure_and_an_arrival_is_empty(self) -> None:
+        total = 400
+        pir = [0] * total
+        edge = [0] * total
+        for t in range(10, 20):  # a visit
+            pir[t] = 1
+        edge[22] = 1  # left
+        for t in range(300, 310):  # the next visit, someone coming in
+            pir[t] = 1
+        edge[299] = 1
+        labels = rt.empty_labels(_steps([pir], edge), [0], sleeping=False)
+        assert (labels[60:280] == 1).all()
+        assert (labels[:20] == -1).all()
+
+    def test_hours_of_silence_are_empty_but_not_a_night_in_a_bedroom(self) -> None:
+        hour = round(3600 / STEP)
+        total = 6 * hour
+        pir = [1] * 10 + [0] * (total - 20) + [1] * 10
+        living = rt.empty_labels(_steps([pir], [0] * total), [0], sleeping=False)
+        bedroom = rt.empty_labels(_steps([pir], [0] * total), [0], sleeping=True)
+        assert (living == 1).sum() > 4 * hour
+        assert not (bedroom == 1).any()
+
+    def test_empty_carries_across_a_phantom_until_someone_comes_in(self) -> None:
+        hour = round(3600 / STEP)
+        quiet = 4 * hour
+        total = quiet + 400
+        pir = [1] * 5 + [0] * quiet + [0] * 395
+        edge = [0] * total
+        phantom = 5 + quiet + 50
+        pir[phantom] = 1  # a stray trigger, no way in
+        arrival = 5 + quiet + 200
+        edge[arrival - 1] = 1
+        pir[arrival] = 1
+        labels = rt.empty_labels(_steps([pir], edge), [0], sleeping=False)
+        assert labels[phantom] == 1
+        assert labels[arrival] == -1
+
+
+class TestBehaviour:
+    """What the shipped defaults must do: the reasons the tracker exists."""
+
+    def test_someone_coming_in_occupies_the_room(self) -> None:
+        room = Room()
+        room.quiet(30)
+        room.walk_in()
+        assert room.tracker.probability > 0.5
+
+    def test_a_sleeper_holds_the_room_all_night(self) -> None:
+        room = Room()
+        room.quiet(30)
+        room.walk_in()
+        start = len(room.history)
+        room.quiet(6 * 60, night=True)  # six hours, not a twitch
+        assert min(room.history[start:]) > 0.5
+
+    def test_a_sleeper_holds_even_with_someone_moving_outside(self) -> None:
+        room = Room()
+        room.walk_in()
+        room.quiet(60, night=True)
+        start = len(room.history)
+        for _ in range(4):  # the hall lights up now and then
+            room.step(hall=True, night=True)
+            room.quiet(20, night=True)
+        assert min(room.history[start:]) > 0.5
+
+    def test_someone_leaving_clears_the_room(self) -> None:
+        room = Room(rt.GROUP_OTHER)
+        room.walk_in()
+        room.walk_out()
+        room.quiet(10)
+        assert room.tracker.probability < 0.05
+
+    def test_a_stray_trigger_in_an_empty_room_is_not_a_person(self) -> None:
+        room = Room(rt.GROUP_OTHER)
+        room.quiet(60)
+        for _ in range(5):  # one 45-50 s PIR hold, nobody came in
+            room.step(pir=True)
+        room.quiet(5)
+        assert max(room.history[-40:]) < 0.5
+
+
+class TestFit:
+    def test_fixed_transitions_stay_fixed(self) -> None:
+        rng = np.random.default_rng(3)
+        total = 2000
+        on = (rng.random((1, total)) < 0.2).astype(np.int8)
+        edge = (rng.random(total) < 0.02).astype(np.int8)
+        steps = _steps(on.tolist(), edge.tolist())
+        start = rt.TrackerParams(rt.initial_transitions(), [rt.initial_emissions()])
+        fitted, smoothed = rt.fit(start, steps, None, iterations=2)
+        for key in range(4):
+            fixed = rt._fixed_transitions(key, learn_quiet=True)  # noqa: SLF001
+            for (i, j), value in fixed.items():
+                assert fitted.transitions[key, i, j] == pytest.approx(value)
+            assert fitted.transitions[key].sum(axis=1) == pytest.approx(
+                np.ones(rt.STATES)
+            )
+        assert smoothed.shape == (total, rt.STATES)
+        assert smoothed.sum(axis=1) == pytest.approx(np.ones(total))
+
+    def test_labels_clamp_the_state(self) -> None:
+        total = 200
+        steps = _steps([[0] * total], [0] * total)
+        labels = np.full(total, -1, dtype=np.int8)
+        labels[50:100] = 1
+        start = rt.TrackerParams(rt.initial_transitions(), [rt.initial_emissions()])
+        _, smoothed = rt.fit(start, steps, labels, iterations=1)
+        assert (rt.occupied_probability(smoothed[50:100]) < 1e-3).all()
+
+
+class TestHistory:
+    def test_runs_are_encoded_and_unpacked(self) -> None:
+        history = rt.History()
+        quiet = rt._record([True, False], False, False)  # noqa: SLF001
+        busy = rt._record([False, True], True, True)  # noqa: SLF001
+        records = [quiet] * 3 + [busy]
+        for i, record in enumerate(records):
+            history.append(record, T0 + timedelta(seconds=i * STEP))
+        assert history.runs == [[1, 3], [2 | 4 | 8, 1]]
+        steps = history.steps(2, None, None)
+        assert steps.on.tolist() == [[1, 1, 1, 0], [0, 0, 0, 1]]
+        assert steps.edge.tolist() == [0, 0, 0, 1]
+        assert steps.neighbour.tolist() == [0, 0, 0, 1]
+
+    def test_only_the_last_fortnight_is_kept(self) -> None:
+        history = rt.History()
+        limit = round(rt.HISTORY_DAYS * 86400 / STEP)
+        history.runs = [[0, limit]]
+        history.start = T0
+        history.append(1, T0 + timedelta(seconds=limit * STEP))
+        assert history.length == limit
+        assert history.start == T0 + timedelta(seconds=STEP)
+
+    def test_round_trip(self) -> None:
+        history = rt.History(start=T0, runs=[[3, 10], [rt._BREAK, 2]])  # noqa: SLF001
+        assert rt.History.from_dict(history.to_dict()) == history
+
+
+class TestTracker:
+    def test_new_channels_start_the_room_over(self) -> None:
+        room = Room()
+        room.quiet(5)
+        assert room.tracker.state.history.length > 0
+        room.tracker.configure(
+            ["binary_sensor.other"], [rt.KIND_PIR], rt.GROUP_SLEEPING
+        )
+        assert room.tracker.state.history.length == 0
+
+    def test_a_restart_is_a_break_and_starts_the_belief_over(self) -> None:
+        room = Room()
+        room.walk_in()
+        room.t += round(600 / STEP)  # ten minutes unseen
+        room.step()
+        runs = room.tracker.state.history.runs
+        assert any(record == rt._BREAK for record, _ in runs)  # noqa: SLF001
+
+    def test_it_waits_for_a_week_of_history(self) -> None:
+        room = Room()
+        room.walk_in()
+        room.quiet(60)
+        summary = room.tracker.adapt(T0, "23:00:00", "07:00:00")
+        assert summary["engaged"] is False
+        assert summary["reason"].startswith("collecting history")
+        assert room.tracker.state.params is not None
+
+    def test_state_round_trip(self) -> None:
+        room = Room()
+        room.walk_in()
+        room.tracker.adapt(T0, None, None)
+        restored = rt.TrackerState.from_dict(room.tracker.state.to_dict())
+        assert restored.channels == [PIR]
+        assert restored.params is not None
+        assert restored.params.transitions == pytest.approx(
+            room.tracker.state.params.transitions
+        )
+
+    def test_malformed_params_are_rejected(self) -> None:
+        with pytest.raises(ValueError, match="malformed"):
+            rt.TrackerParams.from_dict({"transitions": [[0.5]], "emissions": []}, 1)
