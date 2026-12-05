@@ -7,7 +7,6 @@ to how scoring counts shows up as a wrong number, not a vague drift.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-import json
 import sqlite3
 
 import pytest
@@ -201,59 +200,3 @@ class TestInstance:
     def test_no_truth_is_an_error(self, tmp_path) -> None:
         with pytest.raises(FileNotFoundError):
             score.score_instance(tmp_path, [("kitchen", "Kitchen")])
-
-
-class TestSojournAudit:
-    def test_the_model_is_graded_against_the_truth(self, tmp_path) -> None:
-        """Kitchen occupied 0-10 and 40-50 min.
-
-        Two silences: 10 to 40 min (the room was empty: a departure) and
-        45 to 46 min (someone was in throughout). The first is graded at
-        the checkpoints 30 s .. 15 min (six), the second at 30 s (one).
-        """
-        log = score.TruthLog(tmp_path / score.TRUTH_FILE, reset=True)
-        log.window(_at(0), _at(60))
-        log("Kitchen", _at(0), _at(10))
-        log("Kitchen", _at(40), _at(50))
-        storage = tmp_path / ".storage"
-        storage.mkdir(exist_ok=True)
-
-        def episode(start: float, silence: float, signal: bool) -> dict:
-            return {
-                "start": _at(start).isoformat(),
-                "silence_seconds": silence,
-                "outcome": "resumed",
-                "signal": signal,
-                "context": "",
-                "half_life_seconds": 300.0,
-            }
-
-        (storage / "area_occupancy.sojourn_learner.entry").write_text(
-            json.dumps(
-                {
-                    "data": {
-                        "Kitchen": {
-                            "eligible": True,
-                            "episodes": [
-                                episode(10, 1800, True),
-                                episode(45, 60, False),
-                            ],
-                        }
-                    }
-                }
-            )
-        )
-        (audit,) = score.audit_sojourn(tmp_path, [("kitchen", "Kitchen")])
-        assert audit.eligible
-        assert (audit.episodes, audit.departures) == (2, 1)
-        assert audit.checks == 7
-        assert audit.departure_chance is not None
-        assert audit.learned_score is not None
-        assert audit.baseline_score is not None
-        assert "Kitchen" in score.format_audit([audit])
-
-    def test_no_store_is_an_error(self, tmp_path) -> None:
-        log = score.TruthLog(tmp_path / score.TRUTH_FILE, reset=True)
-        log.window(_at(0), _at(60))
-        with pytest.raises(FileNotFoundError):
-            score.audit_sojourn(tmp_path, [("kitchen", "Kitchen")])

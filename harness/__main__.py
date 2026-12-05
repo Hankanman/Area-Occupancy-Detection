@@ -461,7 +461,6 @@ def cmd_score(args: argparse.Namespace) -> int:
             last_hours=args.hours,
             min_visit_seconds=args.min_visit,
         )
-        audit = score.audit_sojourn(instance.path, areas) if args.sojourn else None
     except FileNotFoundError as err:
         print(
             f"nothing to score in {instance.path}: no {err.filename}. Scoring "
@@ -479,9 +478,6 @@ def cmd_score(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     print(score.scores_json(scores) if args.json else score.format_scores(scores))
-    if audit is not None:
-        print()
-        print(score.format_audit(audit))
     return 0
 
 
@@ -824,11 +820,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=0.0,
         help="leave out visits shorter than this many seconds (walks through)",
-    )
-    grade.add_argument(
-        "--sojourn",
-        action="store_true",
-        help="also grade the sojourn learner's fitted model against the truth",
     )
     grade.add_argument("--json", action="store_true", help="print JSON")
     grade.set_defaults(func=cmd_score)

@@ -311,12 +311,6 @@ def _area_snapshot(
             current["away"] = away_prior.snapshot(
                 area.prior.value, engaged=coordinator.household_away()
             )
-        continuity = coordinator.continuity_for(area_name)
-        if continuity is not None and (summary := continuity.summary()):
-            current["continuity"] = summary
-        sojourn = coordinator.sojourn_for(area_name)
-        if sojourn is not None and (summary := sojourn.summary()):
-            current["sojourn"] = summary
         tracker = coordinator.room_tracker_for(area_name)
         if tracker is not None:
             current["room_tracker"] = {
@@ -325,9 +319,6 @@ def _area_snapshot(
                 # Engaged but decay turned off: the area keeps the old engine.
                 "in_use": area.room_tracker() is not None,
             }
-        shower = coordinator.shower_shadow_for(area_name)
-        if shower is not None and (summary := shower.summary()):
-            current["shower_stretch"] = summary
         door_hold = coordinator.door_hold_for(area_name)
         current["door_hold"] = {
             "enabled": area.config.closed_door_hold,

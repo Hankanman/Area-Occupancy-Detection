@@ -491,21 +491,20 @@ scripts/harness score --name family             # everything it has lived
 scripts/harness score --name family --hours 24  # the last day
 scripts/harness score --name family --json      # to compare two runs
 scripts/harness score --name family --min-visit 60  # leave out walks through
-scripts/harness score --name family --sojourn   # grade the sojourn model
 ```
 
 `--hours` counts back from where the truth ends (not from now, which matters
-for a `--until` build). `--sojourn` fits each area's stored sojourn episodes
-with the integration's own code and grades the result against the truth
-(#743):
+for a `--until` build).
 
-| Column | Meaning |
-| --- | --- |
-| `use` | Whether the learned curve will be used in this room (`eligible`). |
-| `silences` / `left` | Episodes in the truth window, and how many of them the room really emptied in. |
-| `q none` / `q sig` | The fitted chance a silence is a departure, without and with a door or neighbour signal. |
-| `prec` / `recall` | Silences the fit judged departures (knowing how each ended) that really were, and real departures it judged as such. |
-| `brier` / `exp` | Mean squared error of P(still here) at checkpoints from 30 s to an hour into each silence: the learned curve, and the exponential decay it replaces. Lower is better. |
+To grade the [room tracker](room-tracker.md) on a recording as a home would
+run it (shipped defaults, its own daily fit, the live filter and the on/clear
+decision) next to the recorded Occupancy Status, and to refit the shipped
+defaults from instances' truth:
+
+```bash
+python scripts/fit_tracker_defaults.py evaluate instances/family
+python scripts/fit_tracker_defaults.py fit instances/a instances/b
+```
 
 | Column | Meaning |
 | --- | --- |

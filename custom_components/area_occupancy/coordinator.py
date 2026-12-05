@@ -8,7 +8,6 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 import contextlib
 from datetime import date, datetime, timedelta
 import logging
-import math
 from typing import Any, cast
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -53,8 +52,6 @@ from .const import (
     AWAY_STORE_KEY_PREFIX,
     AWAY_STORE_VERSION,
     CONF_AREA_ID,
-    CONTINUITY_STORE_KEY_PREFIX,
-    CONTINUITY_STORE_VERSION,
     DEFAULT_LOOKBACK_DAYS,
     DEFAULT_NAME,
     DOMAIN,
@@ -77,19 +74,13 @@ from .const import (
     ROOM_TRACKER_STORE_KEY_PREFIX,
     ROOM_TRACKER_STORE_VERSION,
     SAVE_INTERVAL,
-    SHOWER_SHADOW_STORE_KEY_PREFIX,
-    SHOWER_SHADOW_STORE_VERSION,
-    SOJOURN_STORE_KEY_PREFIX,
-    SOJOURN_STORE_VERSION,
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
     TRANSITION_SHADOW_STORE_VERSION,
 )
-from .data.activity import ActivityId
 from .data.adjacency import Trajectory
 from .data.analysis import run_full_analysis
 from .data.away import AwayPrior, AwayPriorState, Home, HouseholdAway, anyone_home
 from .data.config import IntegrationConfig
-from .data.continuity_shadow import ContinuityShadow, ContinuityState
 from .data.door_hold import DOOR_HOLD_CONFIRMING_TYPES, DoorHold, DoorHoldState
 from .data.entity import entity_signature
 from .data.entity_type import (
@@ -136,13 +127,6 @@ from .data.sensor_statistics import (
     SensorStatistics,
     learnable_sensors,
 )
-from .data.shower_shadow import ShowerShadow, ShowerState
-from .data.sojourn import (
-    SOJOURN_START_MIN_THRESHOLD_FRAC,
-    SojournLearner,
-    SojournState,
-    sojourn_context,
-)
 from .data.trajectory import TrajectoryTracker
 from .data.transition_shadow import TransitionShadow, TransitionShadowState
 from .db.transitions import AdjacencySnapshot, load_adjacency_snapshot
@@ -180,19 +164,6 @@ def _replace_strings(value: Any, old: str, new: str) -> Any:
             _replace_strings(item, old, new) for item in cast("tuple[Any, ...]", value)
         )
     return value
-
-
-def _max_reading(entities: list[Any]) -> float | None:
-    """The highest finite numeric state among ``entities``, or None."""
-    readings: list[float] = []
-    for entity in entities:
-        try:
-            value = float(entity.state)
-        except TypeError, ValueError:
-            continue
-        if math.isfinite(value):
-            readings.append(value)
-    return max(readings) if readings else None
 
 
 def _motion_active(area: Area) -> bool:
@@ -435,22 +406,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             GROUND_TRUTH_STORE_VERSION,
             f"{GROUND_TRUTH_STORE_KEY_PREFIX}.{self.entry_id}",
         )
-        # Presence-continuity shadow (#558) for open-plan rooms.
-        self._continuity: dict[str, ContinuityShadow] = {}
-        self._continuity_store: Store[dict[str, dict[str, Any]]] = Store(
-            hass,
-            CONTINUITY_STORE_VERSION,
-            f"{CONTINUITY_STORE_KEY_PREFIX}.{self.entry_id}",
-        )
-        # Sojourn (#743): learns P(still occupied | silent for s) per area
-        # from its silences, as "everyone left" vs "someone is still". Not
-        # read by the probability path until #745 step 5.
-        self._sojourn: dict[str, SojournLearner] = {}
-        self._sojourn_store: Store[dict[str, dict[str, Any]]] = Store(
-            hass,
-            SOJOURN_STORE_VERSION,
-            f"{SOJOURN_STORE_KEY_PREFIX}.{self.entry_id}",
-        )
         # The room tracker (#743): each area's "is anyone still here?" in
         # place of its decay, once engaged (data/room_tracker.py).
         self._room_trackers: dict[str, RoomTracker] = {}
@@ -464,13 +419,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Each area's decision last tick: an engaged area stays occupied
         # until its probability falls below the clear level.
         self._occupied_latch: dict[str, bool] = {}
-        # Showering decay-stretch shadow (#676).
-        self._shower_shadows: dict[str, ShowerShadow] = {}
-        self._shower_shadow_store: Store[dict[str, dict[str, Any]]] = Store(
-            hass,
-            SHOWER_SHADOW_STORE_VERSION,
-            f"{SHOWER_SHADOW_STORE_KEY_PREFIX}.{self.entry_id}",
-        )
         # Closed-door holds (#558), persisted so a restart keeps a hold.
         self._door_holds: dict[str, DoorHold] = {}
         # Areas whose Wasp in Box sensor the platform created; when the
@@ -1246,9 +1194,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             adjacency=self._adjacency_snapshot.adjacency_index,
         )
         self._observe_room_tracker(area_name, area, now)
-        self._observe_continuity(area_name, area, now, is_occupied)
-        self._observe_sojourn(area_name, area, now, probability, is_occupied)
-        self._observe_shower_shadow(area_name, area, now, is_occupied)
         self._accuracy_ticks.setdefault(
             area_name, deque(maxlen=ACCURACY_TICK_BUFFER_MAXLEN)
         ).append(
@@ -1497,11 +1442,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def _restore_door_state(self) -> None:
-        """Restore closed-door holds and the continuity shadow (#558)."""
+        """Restore closed-door holds (#558) and the room trackers (#743)."""
         stored_holds = await self._door_hold_store.async_load() or {}
-        stored_continuity = await self._continuity_store.async_load() or {}
-        stored_sojourn = await self._sojourn_store.async_load() or {}
-        stored_showers = await self._shower_shadow_store.async_load() or {}
         stored_trackers = await self._room_tracker_store.async_load() or {}
         for area_name, data in stored_trackers.items():
             if area_name not in self.areas:
@@ -1518,53 +1460,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._door_holds[area_name] = DoorHold(
                     DoorHoldState.from_dict(stored_holds[area_name])
                 )
-            if area_name in stored_continuity:
-                self._continuity[area_name] = ContinuityShadow(
-                    ContinuityState.from_dict(stored_continuity[area_name])
-                )
-            if area_name in stored_sojourn:
-                self._sojourn[area_name] = SojournLearner(
-                    SojournState.from_dict(stored_sojourn[area_name])
-                )
-            if area_name in stored_showers:
-                self._shower_shadows[area_name] = ShowerShadow(
-                    ShowerState.from_dict(stored_showers[area_name])
-                )
-
-    def continuity_for(self, area_name: str) -> ContinuityShadow | None:
-        """The area's presence-continuity shadow, if it has one (#558)."""
-        return self._continuity.get(area_name)
-
-    def _observe_continuity(
-        self, area_name: str, area: Area, now: datetime, is_occupied: bool
-    ) -> None:
-        """Record one tick of the presence-continuity shadow (#558).
-
-        Open-plan rooms only: a room with the closed-door hold already
-        holds, and one without decay never clears.
-        """
-        if area.config.closed_door_hold or not area.config.decay.enabled:
-            self._continuity.pop(area_name, None)
-            return
-        # The adjacency silence score that drove continuity's stretch went
-        # with the decay modifier (#690). Continuity folds into sojourn
-        # (#745), so until then its stretch is neutral.
-        ratio = 1.0
-        neighbours = self._adjacency_snapshot.adjacency_index.get(area_name, set())
-        present, doors_open, neighbour_labels = self._episode_inputs(area, neighbours)
-        self._continuity.setdefault(area_name, ContinuityShadow()).observe(
-            now,
-            present=present,
-            occupied=is_occupied,
-            doors_open=doors_open,
-            neighbours=neighbour_labels,
-            half_life_ratio=ratio,
-        )
 
     def _episode_inputs(
         self, area: Area, neighbours: set[str]
     ) -> tuple[bool, bool, dict[str, bool]]:
-        """Shared per-tick inputs for the episode-based shadows (#558/#sojourn).
+        """Shared per-tick inputs: presence, doors and the neighbours' labels.
 
         Returns ``(present, doors_open, neighbour_labels)``: whether any
         ground-truth sensor is active, whether a door reads open, and each
@@ -1578,67 +1478,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if entity.type.input_type == InputType.DOOR
             ),
             {n: self._latest_labels.get(n, False) for n in neighbours},
-        )
-
-    def _observe_sojourn(
-        self,
-        area_name: str,
-        area: Area,
-        now: datetime,
-        probability: float,
-        is_occupied: bool,
-    ) -> None:
-        """Record one tick of the sojourn learner (#743).
-
-        Open-plan rooms only: a room with the closed-door hold already
-        holds, and one without decay never clears, so neither produces
-        informative silences. Neighbours are read raw (their own sensors,
-        no motion timeout), so a busy neighbour's re-triggers still count
-        as someone arriving there.
-        """
-        if area.config.closed_door_hold or not area.config.decay.enabled:
-            _ = self._sojourn.pop(area_name, None)
-            return
-        neighbours = self._adjacency_snapshot.adjacency_index.get(area_name, set())
-        present, doors_open, _ = self._episode_inputs(area, neighbours)
-        neighbour_present = {
-            name: _ground_truth_present(self.areas[name])
-            for name in neighbours
-            if name in self.areas
-        }
-        # The baseline the learned curve is scored against: the slowest
-        # effective entity half-life — the fade that actually governs how
-        # long the room stays on once evidence stops (max, since the room
-        # clears when the LAST evidence decays out). getattr keeps
-        # attribute-stubbed entities in tests from breaking the shadow.
-        half_life = max(
-            (
-                hl
-                for entity in area.entities.entities.values()
-                if (hl := getattr(getattr(entity, "decay", None), "half_life", 0.0)) > 0
-            ),
-            default=float(area.config.decay.half_life),
-        )
-        # Episodes may start on a near-threshold probability too: the
-        # binary decision gives up before the person actually leaves,
-        # and those borderline silences are exactly what the learned
-        # curve exists to measure.
-        room_held = is_occupied or probability >= (
-            area.threshold() * SOJOURN_START_MIN_THRESHOLD_FRAC
-        )
-        self._sojourn.setdefault(area_name, SojournLearner()).observe(
-            now,
-            room_held=room_held,
-            present=present,
-            doors_open=doors_open,
-            neighbours=neighbour_present,
-            half_life_seconds=half_life,
-            context=sojourn_context(
-                now,
-                self.integration_config.sleep_start,
-                self.integration_config.sleep_end,
-            ),
-            eligible=self.sojourn_eligible(area_name, area),
         )
 
     # --- The room tracker (#743) ---
@@ -1789,78 +1628,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             {name: t.state.to_dict() for name, t in self._room_trackers.items()}
         )
         self._room_tracker_saved = now
-
-    def sojourn_eligible(self, area_name: str, area: Area) -> bool:
-        """Whether an area's silences say enough for the learned curve (#743).
-
-        A passageway is passed through, and a room with a presence-style
-        motion sensor (one that holds "on" while someone is there, by the
-        ground-truth labeller's PIR-or-presence call) goes quiet only when
-        it empties. In a PIR-only room, one person leaving while another
-        sits still looks the same as the room emptying, so it keeps the
-        exponential.
-        """
-        if area.purpose.purpose == AreaPurpose.PASSAGEWAY:
-            return True
-        labeler = self._labelers.get(area_name)
-        if labeler is None:
-            return False
-        return any(
-            entity.type.input_type == InputType.MOTION
-            and labeler.state.pulse.get(entity_id) is False
-            for entity_id, entity in area.entities.entities.items()
-        )
-
-    def sojourn_for(self, area_name: str) -> SojournLearner | None:
-        """The area's sojourn-time survival shadow, if it has one."""
-        return self._sojourn.get(area_name)
-
-    async def async_save_sojourn(self) -> None:
-        """Persist the sojourn shadows via the HA storage helper."""
-        await self._sojourn_store.async_save(
-            {name: s.state.to_dict() for name, s in self._sojourn.items()}
-        )
-
-    def shower_shadow_for(self, area_name: str) -> ShowerShadow | None:
-        """The area's showering decay-stretch shadow, if it has one (#676)."""
-        return self._shower_shadows.get(area_name)
-
-    def _observe_shower_shadow(
-        self, area_name: str, area: Area, now: datetime, is_occupied: bool
-    ) -> None:
-        """Record one tick of the showering decay-stretch shadow (#676).
-
-        Only areas with a humidity sensor and decay: showering is detected
-        from humidity, and a room that never decays never clears.
-        """
-        sensors = [
-            entity
-            for entity in area.entities.entities.values()
-            if entity.type.input_type == InputType.HUMIDITY
-        ]
-        if not sensors or not area.config.decay.enabled:
-            _ = self._shower_shadows.pop(area_name, None)
-            return
-        self._shower_shadows.setdefault(area_name, ShowerShadow()).observe(
-            now,
-            present=_ground_truth_present(area),
-            occupied=is_occupied,
-            showering=area.detected_activity().activity_id
-            in (ActivityId.SHOWERING, ActivityId.BATHING),
-            humidity=_max_reading(sensors),
-        )
-
-    async def async_save_shower_shadow(self) -> None:
-        """Persist the showering decay-stretch shadow via the HA storage helper."""
-        await self._shower_shadow_store.async_save(
-            {name: s.state.to_dict() for name, s in self._shower_shadows.items()}
-        )
-
-    async def async_save_continuity(self) -> None:
-        """Persist the presence-continuity shadow via the HA storage helper."""
-        await self._continuity_store.async_save(
-            {name: c.state.to_dict() for name, c in self._continuity.items()}
-        )
 
     async def async_save_door_holds(self) -> None:
         """Persist the closed-door holds via the HA storage helper."""
@@ -2492,9 +2259,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("house context", self.async_save_house_context),
             ("live transition counts", self.async_save_transition_shadow),
             ("ground-truth labellers", self.async_save_ground_truth),
-            ("continuity shadow", self.async_save_continuity),
-            ("shower shadow", self.async_save_shower_shadow),
-            ("sojourn shadow", self.async_save_sojourn),
             ("room trackers", self.async_save_room_trackers),
             ("closed-door holds", self.async_save_door_holds),
             ("away priors", self.async_save_away_priors),
