@@ -111,6 +111,7 @@ from .data.prior_statistics import (
 )
 from .data.purpose import AreaPurpose
 from .data.room_tracker import (
+    GROUP_BATHROOM,
     GROUP_OTHER,
     GROUP_PASSAGEWAY,
     GROUP_SLEEPING,
@@ -1568,6 +1569,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             group = GROUP_SLEEPING
         elif purpose == AreaPurpose.PASSAGEWAY:
             group = GROUP_PASSAGEWAY
+        elif purpose == AreaPurpose.BATHROOM:
+            group = GROUP_BATHROOM
         else:
             group = GROUP_OTHER
         return channels, kinds, group

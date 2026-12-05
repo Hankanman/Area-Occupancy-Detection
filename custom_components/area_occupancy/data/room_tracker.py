@@ -43,7 +43,7 @@ Where the numbers come from
 simulated households, where the truth is known
 (``scripts/fit_tracker_defaults.py``), and shipped in
 ``room_tracker_defaults.json``: transitions by room purpose group
-(sleeping, passageway, other) and emissions by sensor kind (PIR, presence,
+(sleeping, passageway, bathroom, other) and emissions by sensor kind (PIR, presence,
 media). **Each home then adapts them** once a day, on the last
 ``HISTORY_DAYS`` of its own steps, by expectation-maximisation pulled
 towards the defaults (a MAP fit). There are no labels in a real home, so
@@ -91,6 +91,8 @@ KIND_MEDIA = "media"
 KINDS = (KIND_PIR, KIND_PRESENCE, KIND_MEDIA)
 GROUP_SLEEPING = "sleeping"
 GROUP_PASSAGEWAY = "passageway"
+#: Short visits with long still spells (a shower, a bath).
+GROUP_BATHROOM = "bathroom"
 GROUP_OTHER = "other"
 
 # --- The signal ------------------------------------------------------------
@@ -1032,14 +1034,17 @@ def run_adapt(
     silent = long_silences(steps, sleeping=job.group == GROUP_SLEEPING) & recent
     # Share of the long silences the tracker called empty (diagnostics).
     agreement = float((p_occ[silent] < 0.5).mean()) if silent.any() else None
-    learned_on, learned_clear, threshold_reason = learn_levels(
-        p_occ,
-        occupied_probability(smoothed),
-        steps.observed,
-        slider=job.slider,
-        current_on=job.learned_on,
-        current_clear=job.learned_clear,
-    )
+    # The learned threshold (#499) is not applied yet. Scored against the
+    # tracker's own hindsight, it can't see false clears: wherever the
+    # tracker wrongly lets someone go, its hindsight agrees, so clearing
+    # early looked free and the clear level climbed to the top of its range
+    # (0.19 on the harness), doubling false clears in bathrooms and
+    # kitchens. It needs a label that sees them; until then the levels stay
+    # at the slider and CLEAR_DEFAULT. learn_levels() is kept for that.
+    learned_on: float | None = None
+    learned_clear: float | None = None
+    threshold_reason = "not learning yet (#499)"
+    del smoothed
 
     def result(engaged: bool, reason: str) -> AdaptResult:
         return AdaptResult(

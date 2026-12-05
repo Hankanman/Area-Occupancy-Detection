@@ -61,7 +61,8 @@ starting values, so a home where people often slip out unseen learns that.
 **Shipped defaults.** `scripts/fit_tracker_defaults.py` fits every room of
 the development harness's households against the truth the harness drove
 (expectation-maximisation with the truth clamping the state), then
-averages transitions per purpose group (sleeping, passageway, other) and
+averages transitions per purpose group (sleeping, passageway, bathroom,
+other) and
 emissions per sensor kind into `room_tracker_defaults.json`.
 
 **Each home adapts them** daily (one area at a time, in an executor, off
@@ -122,19 +123,16 @@ until the probability falls below the clear level. On the harness this
 trade (switch on at the threshold, clear low) is what brought false clears
 below decay's while keeping most of the phantom-hour reduction.
 
-## The learned threshold (#499)
+## The learned threshold (#499): not yet
 
-The switch-on level starts at the slider and the clear level at 5%. Once a
-room has 14 days of history with at least 12 hours each of occupied and
-empty (by its hindsight belief), each daily fit scores every pair of
-levels, switch-on within ±0.15 of the slider in 0.01 steps and clear from
-0.01 to 0.20, by replaying the tracker's own causal output over the
-fortnight against its smoothed (forward-backward) belief, occupied above
-50%. The cost is the minutes held with nobody there plus 30 minutes for
-every false clear of a minute or longer. Each level then moves at most 0.02
-towards the cheapest pair. Moving the slider re-bounds the switch-on level
-but doesn't reset it. The levels apply only while the area is on its
-tracker; areas on decay keep the slider.
+The switch-on level is the slider and the clear level 5%. Learning both
+per room is built (`learn_levels`) but not applied. It scored candidate
+levels against the tracker's own hindsight (smoothed) belief, and that
+can't see a false clear: wherever the tracker wrongly lets someone go, its
+hindsight agrees, so clearing early looked free. On the harness the clear
+level climbed to the top of its range (0.19) in most rooms and doubled
+false clears in bathrooms and kitchens. It needs a label that sees false
+clears before it can ship.
 
 ## Evidence
 

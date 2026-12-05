@@ -71,6 +71,8 @@ def group_of(purpose: str | None) -> str:
         return rt.GROUP_SLEEPING
     if purpose == "passageway":
         return rt.GROUP_PASSAGEWAY
+    if purpose == "bathroom":
+        return rt.GROUP_BATHROOM
     return rt.GROUP_OTHER
 
 

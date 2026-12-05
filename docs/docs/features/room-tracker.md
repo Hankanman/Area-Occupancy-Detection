@@ -54,16 +54,10 @@ under `room_tracker`: whether it's in use, and if not, why (for example
 
 An area on the room tracker turns **on** at your occupancy threshold, as
 before, and turns **off** only when the tracker is quite sure the room is
-empty (below 5% to start with), rather than the moment the probability
-dips under the threshold. That's what stops a still person being cleared.
-
-After **two weeks** of history the room also learns both levels for
-itself, from how its own days went: the switch-on level stays within 15
-points of your threshold slider, and each level moves at most 2 points a
-day. It weighs a light switching off on someone as worse than one left on
-for a while. Moving the slider doesn't throw away what it has learned; it
-just moves the range it learns within. The diagnostics show both levels
-under `room_tracker`, as `on_threshold` and `clear_threshold`.
+empty (below 5%), rather than the moment the probability dips under the
+threshold. That's what stops a still person being cleared. The diagnostics
+show both levels under `room_tracker`, as `on_threshold` and
+`clear_threshold`. Learning these per room is planned (#499).
 
 ## Your other sensors
 

@@ -204,10 +204,12 @@ class TestBehaviour:
         assert min(room.history[start:]) > 0.5
 
     def test_someone_leaving_clears_the_room(self) -> None:
+        # Below the clear level within a quarter of an hour of leaving (the
+        # shipped "other" defaults: about 10 minutes, 0.8% at 15).
         room = Room(rt.GROUP_OTHER)
         room.walk_in()
         room.walk_out()
-        room.quiet(10)
+        room.quiet(15)
         assert room.tracker.probability < 0.05
 
     def test_a_stray_trigger_in_an_empty_room_is_not_a_person(self) -> None:
@@ -430,6 +432,21 @@ class TestTracker:
         assert result.engaged is True
         assert result.empty_agreement is not None
         assert result.empty_agreement > 1 - rt.STUCK_SHARE
+
+    def test_levels_are_not_learned_yet(self) -> None:
+        # Learned against the tracker's own hindsight, the clear level
+        # climbed and doubled false clears; until #499 has a label that sees
+        # them, the daily fit leaves both levels alone.
+        job = self._week_job()
+        job.learned_on, job.learned_clear = 0.4, 0.19
+        result = rt.run_adapt(job, None, None)
+        assert (result.learned_on, result.learned_clear) == (None, None)
+        assert result.threshold_reason.startswith("not learning yet")
+
+    def test_bathrooms_have_their_own_defaults(self) -> None:
+        bathroom = rt.default_params(rt.GROUP_BATHROOM, [rt.KIND_PIR])
+        other = rt.default_params(rt.GROUP_OTHER, [rt.KIND_PIR])
+        assert not np.allclose(bathroom.transitions, other.transitions)
 
     def test_a_tracker_holding_a_silent_room_is_stuck(
         self, monkeypatch: pytest.MonkeyPatch
