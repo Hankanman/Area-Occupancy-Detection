@@ -252,7 +252,7 @@ def main() -> None:
     eval_cmd.add_argument("instance", type=Path)
     eval_cmd.add_argument("--defaults", type=Path, default=DEFAULT_OUTPUT)
     eval_cmd.add_argument("--on", type=float, default=0.5)
-    eval_cmd.add_argument("--clear", type=float, default=0.05)
+    eval_cmd.add_argument("--clear", type=float, default=rt.CLEAR_DEFAULT)
     args = parser.parse_args()
     if args.command == "fit":
         result = fit_defaults(args.instances, args.iterations)

@@ -79,6 +79,10 @@ class TestDecision:
         # Cleared: it takes the threshold again to switch on.
         assert not decide(area_name, area, on - 0.01)
 
+    def test_live_and_the_stuck_on_check_clear_at_the_same_level(self) -> None:
+        # The stuck-on check replays the decision as it runs live.
+        assert rt.CLEAR_DEFAULT == ROOM_TRACKER_CLEAR_DEFAULT
+
     def test_a_decay_area_keeps_the_single_threshold(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:

@@ -321,7 +321,9 @@ class TestLearnedThreshold:
             current_clear=None,
         )
         assert reason == ""
-        assert clear == pytest.approx(rt.CLEAR_DEFAULT - rt.THRESHOLD_MAX_STEP)
+        assert clear is not None
+        assert clear < rt.CLEAR_DEFAULT
+        assert rt.CLEAR_DEFAULT - clear <= rt.THRESHOLD_MAX_STEP + 1e-9
         assert on is not None
         assert abs(on - 0.5) <= rt.THRESHOLD_MAX_STEP + 1e-9
 

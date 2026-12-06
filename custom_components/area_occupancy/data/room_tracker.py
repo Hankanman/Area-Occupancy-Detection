@@ -969,8 +969,9 @@ class AdaptResult:
 
 # --- The learned threshold (#499) ----------------------------------------
 
-#: The default clear level until one is learned.
-CLEAR_DEFAULT = 0.05
+#: The default clear level until one is learned (matches the coordinator's
+#: ``ROOM_TRACKER_CLEAR_DEFAULT``).
+CLEAR_DEFAULT = 0.03
 #: Learning needs this much history...
 THRESHOLD_LEARN_DAYS = HISTORY_DAYS
 #: ...with at least this many hours each of occupied and empty.

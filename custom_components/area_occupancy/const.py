@@ -494,8 +494,11 @@ ROOM_TRACKER_SAVE_INTERVAL_SECONDS: Final = 3600.0
 ROOM_TRACKER_ADAPT_INTERVAL_SECONDS: Final = 86400.0
 # An engaged area stays occupied until its probability falls below this
 # (it switches on at the threshold): the clear level until the learned
-# threshold (#499) has learned the area's own.
-ROOM_TRACKER_CLEAR_DEFAULT: Final = 0.05
+# threshold (#499) has learned the area's own. 0.03 rather than 0.05: on the
+# harness it cut false clears by about a quarter (kitchens most, where
+# someone stands still while the next room is busy) for about 1 point of
+# accuracy, keeping every household ahead of decay on all three measures.
+ROOM_TRACKER_CLEAR_DEFAULT: Final = 0.03
 
 # --- Away mode lowering occupancy (#584) ---
 # Each area's learned away prior. The key keeps its shadow-era name so the

@@ -136,7 +136,11 @@ below decay's while keeping most of the phantom-hour reduction.
 
 ## The learned threshold (#499): not yet
 
-The switch-on level is the slider and the clear level 5%. Learning both
+The switch-on level is the slider and the clear level 3%. It was 5% until
+the release gate: at 3% false clears fell by about a quarter (most in
+kitchens, where someone stands still while the next room is busy) for
+about 1 point of accuracy and a little more phantom time, still ahead of
+decay on all three in every household. Learning both
 per room is built (`learn_levels`) but not applied. It scored candidate
 levels against the tracker's own hindsight (smoothed) belief, and that
 can't see a false clear: wherever the tracker wrongly lets someone go, its

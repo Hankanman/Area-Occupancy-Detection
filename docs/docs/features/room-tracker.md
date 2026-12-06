@@ -56,7 +56,7 @@ under `room_tracker`: whether it's in use, and if not, why (for example
 
 An area on the room tracker turns **on** at your occupancy threshold, as
 before, and turns **off** only when the tracker is quite sure the room is
-empty (below 5%), rather than the moment the probability dips under the
+empty (below 3%), rather than the moment the probability dips under the
 threshold. That's what stops a still person being cleared. The diagnostics
 show both levels under `room_tracker`, as `on_threshold` and
 `clear_threshold`. Learning these per room is planned (#499).
