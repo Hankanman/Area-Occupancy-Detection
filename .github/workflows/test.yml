@@ -20,8 +20,9 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
+      # The dev extra brings ha-harness, which the harness tests import.
       - name: Install dependencies
-        run: uv sync --extra test
+        run: uv sync --extra test --extra dev
 
       - name: Run tests with pytest
         run: |
