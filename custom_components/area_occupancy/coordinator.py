@@ -1388,6 +1388,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if area.config.closed_door_hold or not area.config.decay.enabled:
             _ = self._sojourn.pop(area_name, None)
+            self._apply_survival(area, None)
             return
         neighbours = self._adjacency_snapshot.adjacency_index.get(area_name, set())
         present, doors_open, neighbour_labels = self._episode_inputs(area, neighbours)
@@ -1411,19 +1412,34 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         room_held = is_occupied or probability >= (
             area.threshold() * SOJOURN_START_MIN_THRESHOLD_FRAC
         )
-        self._sojourn.setdefault(area_name, SojournShadow()).observe(
+        context = sojourn_context(
+            now,
+            self.integration_config.sleep_start,
+            self.integration_config.sleep_end,
+        )
+        sojourn = self._sojourn.setdefault(area_name, SojournShadow())
+        sojourn.observe(
             now,
             room_held=room_held,
             present=present,
             doors_open=doors_open,
             neighbours=neighbour_labels,
             half_life_seconds=half_life,
-            context=sojourn_context(
-                now,
-                self.integration_config.sleep_start,
-                self.integration_config.sleep_end,
-            ),
+            context=context,
         )
+        # Live: the sensors the silence is measured from fade along the
+        # learned curve (the exponential baseline until it has learned).
+        self._apply_survival(
+            area,
+            sojourn.survival_function(context=context, baseline_half_life=half_life),
+        )
+
+    @staticmethod
+    def _apply_survival(area: Area, survival: Callable[..., float] | None) -> None:
+        """Give the area's motion and media sensors the survival curve, or none."""
+        for entity in area.entities.entities.values():
+            if entity.type.input_type in (InputType.MOTION, InputType.MEDIA):
+                entity.decay.survival = survival
 
     def sojourn_for(self, area_name: str) -> SojournShadow | None:
         """The area's sojourn-time survival shadow, if it has one."""

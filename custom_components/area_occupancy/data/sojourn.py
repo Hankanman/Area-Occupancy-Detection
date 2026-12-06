@@ -91,6 +91,7 @@ observed days before ``brier_skill > 0`` means anything.
 from __future__ import annotations
 
 from bisect import bisect_left
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
 import math
@@ -167,7 +168,23 @@ SOJOURN_SUMMARY_DAYS = 30
 # keeps ruff's UP017 and basedpyright's ``datetime.UTC`` lookup happy.
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone(timedelta(0)))
 
-_OUTCOMES = ("resumed", "exits", "unexplained", "censored")
+_OUTCOMES = ("resumed", "exits", "unexplained", "censored", "ambiguous")
+# Outcomes that say nothing about how long the occupant stayed: left out of
+# the life table and the score (#743).
+_UNINFORMATIVE = frozenset({"ambiguous"})
+# A door opening or a neighbour coming on this long BEFORE the room went
+# quiet is the occupant leaving: a PIR holds "on" for a while after they
+# go, so the signal comes first (#743).
+SOJOURN_EXIT_LOOKBACK_S = 120.0
+# Evidence returning this soon after a door opened or a neighbour came on
+# is someone coming in, not the occupant stirring (#743)...
+SOJOURN_ENTRY_WINDOW_S = 60.0
+# ...unless the silence was this short (the same person between rooms).
+SOJOURN_ENTRY_MIN_SILENCE_S = 60.0
+# A resume after this many half-lives (and at least this many seconds) is
+# too long to be the same occupant sitting still: ambiguous (#743).
+SOJOURN_RESUME_MAX_HALF_LIVES = 2.0
+SOJOURN_RESUME_MAX_MIN_S = 600.0
 _SCORE_KEYS = (
     "episodes",
     "scored",
@@ -332,6 +349,15 @@ class SojournState:
     last_half_life: float = 0.0
     # Closed episodes, oldest first — the life table's raw material.
     episodes: list[SojournEpisode] = field(default_factory=list)
+    # Recent departure/arrival signals, for looking back from when the room
+    # goes quiet or forward to when it resumes (#743). Not persisted: a
+    # restart only loses a couple of minutes of them.
+    last_door_open: datetime | None = None
+    neighbour_rose: dict[str, datetime] = field(default_factory=dict)
+    neighbour_last: dict[str, bool] = field(default_factory=dict)
+    # When each neighbour was last active at all: someone arriving through
+    # a neighbour that was already on (a busy hallway) makes no rising edge.
+    neighbour_seen: dict[str, datetime] = field(default_factory=dict)
     # Local date -> outcome counts + prequential Brier sums.
     score_days: dict[str, dict[str, float]] = field(default_factory=dict)
 
@@ -442,7 +468,7 @@ def _life_table(
     events = [0.0] * n
     censored = [0.0] * n
     for episode in episodes:
-        if episode.outcome not in _OUTCOMES:
+        if episode.outcome not in _OUTCOMES or episode.outcome in _UNINFORMATIVE:
             continue
         weight = episode.weight(now)
         j = bisect_left(SOJOURN_BIN_EDGES, episode.silence_seconds)
@@ -503,6 +529,8 @@ class SojournShadow:
     def __init__(self, state: SojournState | None = None) -> None:
         """Initialize from persisted state (or empty)."""
         self.state: SojournState = state or SojournState()
+        self._curve_key: tuple[Any, ...] | None = None
+        self._curve: tuple[list[float], list[float], float] = ([], [], 0.0)
 
     def observe(
         self,
@@ -557,10 +585,18 @@ class SojournShadow:
         state.present = present
         door_opened = doors_open and state.doors_open is False
         state.doors_open = doors_open
+        if door_opened:
+            state.last_door_open = now
+        for name, on in neighbours.items():
+            if on and state.neighbour_last.get(name) is False:
+                state.neighbour_rose[name] = now
+            if on:
+                state.neighbour_seen[name] = now
+            state.neighbour_last[name] = on
         if state.episode_start is not None:
             silence = (now - state.episode_start).total_seconds()
             if present:
-                self._close(now, silence, "resumed", 0.0)
+                self._close(now, silence, self._resume_outcome(now, silence), 0.0)
             else:
                 self._update_exit(now, silence, door_opened, neighbours)
                 candidate = state.exit_candidate
@@ -594,7 +630,45 @@ class SojournShadow:
             state.episode_half_life = half_life_seconds
             state.episode_context = context
             state.quiet_neighbours = sorted(n for n, on in neighbours.items() if not on)
+            # The occupant usually left before the room went quiet (a PIR
+            # holds on after they go): a door or neighbour just before is
+            # their exit, at silence 0, unless they turn out to be here.
+            if self._signal_within(now, SOJOURN_EXIT_LOOKBACK_S):
+                state.exit_candidate = (now, 0.0, 1.0)
         state.last_tick = now
+
+    def _signal_within(self, now: datetime, seconds: float) -> bool:
+        """Whether a door opened or a neighbour came on in the last ``seconds``."""
+        state = self.state
+        signals = [*state.neighbour_rose.values()]
+        if state.last_door_open is not None:
+            signals.append(state.last_door_open)
+        return any(0.0 <= (now - at).total_seconds() <= seconds for at in signals)
+
+    def _resume_outcome(self, now: datetime, silence: float) -> str:
+        """``resumed``, or ``ambiguous`` when the evidence back may be someone new.
+
+        Evidence returning right after a door opened or a neighbour came on
+        is someone coming in; and a silence much longer than the room's
+        fade is too long to be the same person sitting still. Either way the
+        occupant may have left at some unknown time, which says nothing
+        about how long people stay (#743).
+        """
+        state = self.state
+        arrived_through_neighbour = any(
+            0.0 <= (now - at).total_seconds() <= SOJOURN_ENTRY_WINDOW_S
+            for at in state.neighbour_seen.values()
+        )
+        if silence > SOJOURN_ENTRY_MIN_SILENCE_S and (
+            arrived_through_neighbour
+            or self._signal_within(now, SOJOURN_ENTRY_WINDOW_S)
+        ):
+            return "ambiguous"
+        bound = max(
+            SOJOURN_RESUME_MAX_MIN_S,
+            SOJOURN_RESUME_MAX_HALF_LIVES * state.episode_half_life,
+        )
+        return "ambiguous" if silence > bound else "resumed"
 
     def _update_exit(
         self,
@@ -779,6 +853,71 @@ class SojournShadow:
         e_share = exit_evidence / (exit_evidence + SOJOURN_EXIT_EVIDENCE_PRIOR)
         alpha = n_share * e_share
         return alpha * learned_p + (1.0 - alpha) * baseline_p
+
+    def survival_function(
+        self, *, context: str | None = None, baseline_half_life: float
+    ) -> Callable[..., float]:
+        """``survival_at`` as a cheap function of the silence, for live decay.
+
+        The life table and the blend weight are worked out once and cached
+        until an episode closes, so the decay timer can read the curve for
+        every sensor on every tick. With nothing learned yet it is the
+        exponential baseline itself (``survival_at`` returns a neutral 0.5,
+        which suits diagnostics but would halve every fading sensor at once).
+        """
+        key = (
+            len(self.state.episodes),
+            self._last_close(),
+            context,
+            baseline_half_life,
+        )
+        if self._curve_key != key:
+            self._curve_key = key
+            self._curve = self._build_curve(context, baseline_half_life)
+        edges, values, alpha = self._curve
+
+        def survival(silence: float, half_life: float | None = None) -> float:
+            """S(silence), blended with and capped by the sensor's own fade.
+
+            ``half_life`` is the sensor's own (a bedroom's motion sensor
+            fades over its 620 s, not the Sleeping sensor's two hours);
+            the area's baseline when not given.
+            """
+            if silence <= 0.0:
+                return 1.0
+            own = half_life if half_life is not None else baseline_half_life
+            baseline = 0.5 ** (silence / own) if own > 0 else 0.0
+            if alpha <= 0.0:
+                return baseline
+            learned = _interp_survival(edges, values, silence)
+            blended = alpha * learned + (1.0 - alpha) * baseline
+            # Safety: never more than one half-life behind today's fade, so
+            # a learner with bad labels degrades towards today rather than
+            # holding a room for hours (#743).
+            return min(blended, 2.0 * baseline)
+
+        return survival
+
+    def _last_close(self) -> datetime | None:
+        episodes = self.state.episodes
+        return episodes[-1].end if episodes else None
+
+    def _build_curve(
+        self, context: str | None, baseline_half_life: float
+    ) -> tuple[list[float], list[float], float]:
+        """The learned points and their blend weight (see ``survival_at``)."""
+        episodes = self._episodes_for(context)
+        now = self._reference_now()
+        total_weight = sum(e.weight(now) for e in episodes)
+        if total_weight <= 0.0 or baseline_half_life <= 0.0:
+            return [], [], 0.0
+        exit_evidence = sum(
+            e.weight(now) * e.exit_weight for e in episodes if e.outcome == "exits"
+        )
+        n_share = total_weight / (total_weight + SOJOURN_BLEND_PRIOR)
+        e_share = exit_evidence / (exit_evidence + SOJOURN_EXIT_EVIDENCE_PRIOR)
+        edges, values = _survival_points(episodes, now)
+        return list(edges), list(values), n_share * e_share
 
     def _learned_only(
         self, episodes: list[SojournEpisode], now: datetime, silence: float

@@ -64,6 +64,13 @@ class Decay:
         # area has silent adjacent neighbours. Defaults to 1.0 (no
         # change). Multiplies the purpose/sleep-resolved half-life.
         self._modifier_factor: float = 1.0
+        # The area's learned survival curve, P(still occupied | silent for
+        # s seconds) (data.sojourn), when the coordinator sets one: the
+        # factor then follows it instead of the fixed exponential.
+        self.survival: Callable[..., float] | None = None
+        # Seconds the evidence counted in full before fading (a PIR's
+        # motion timeout), so survival is read from when it turned off.
+        self._delay: float = 0.0
 
     @property
     def purpose(self) -> Purpose | None:
@@ -190,6 +197,19 @@ class Decay:
         if age < 0:
             return 1.0
 
+        if self.survival is not None:
+            # Learned: the chance someone is still here, this long after the
+            # sensor went quiet, relative to when the fade began (so 1.0 at
+            # the end of a PIR's timeout, as before).
+            own = self.half_life
+            start = self.survival(self._delay, own)
+            factor = (
+                min(1.0, self.survival(age + self._delay, own) / start)
+                if start > 0
+                else 0.0
+            )
+            return 0.0 if factor < 0.05 else factor
+
         # Handle zero or negative half_life - prevent division by zero
         if self.half_life <= 0:
             _LOGGER.warning(
@@ -232,7 +252,8 @@ class Decay:
         """
         if not self.is_decaying:
             self.is_decaying = True
-            self.decay_start = dt_util.utcnow() + timedelta(seconds=max(delay, 0.0))
+            self._delay = max(delay, 0.0)
+            self.decay_start = dt_util.utcnow() + timedelta(seconds=self._delay)
 
     def stop_decay(self) -> None:
         """Stop decay **only if already running**."""

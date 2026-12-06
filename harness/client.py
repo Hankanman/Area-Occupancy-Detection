@@ -340,6 +340,8 @@ class Client:
                 "select_option",
                 {"entity_id": entity_id, "option": state},
             )
+        if domain == "input_button":
+            return self.call_service("input_button", "press", {"entity_id": entity_id})
         if domain == "input_number":
             return self.call_service(
                 "input_number",

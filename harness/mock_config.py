@@ -1,11 +1,20 @@
-"""Generation of a throwaway instance's ``configuration.yaml``.
+"""Generation of a throwaway instance's ``configuration.yaml`` and devices.
 
 The sensors an area config points at have to exist, or the integration loads
-with every entity unavailable and nothing can be exercised. This module
-renders a profile into real HA entities: an ``input_*`` helper per mock sensor
-as the knob, and a template (or universal media player) entity on top of it as
-the thing the integration watches. Flipping a knob moves the sensor the
-integration sees, which is what makes a seeded instance interactive.
+with every entity unavailable and nothing can be exercised. Each mock sensor
+is two things:
+
+- an ``input_*`` helper, the knob, which the harness moves (and which
+  anyone can flip in the UI);
+- a real entity on a real device, which the integration watches. These
+  come from the harness's own ``harness_devices`` integration
+  (``harness/integration``), described by :func:`device_spec` and stored
+  in its config entry. Templates did this job until devices mattered: a
+  template entity can't belong to a device, so a combined PIR and mmWave
+  sensor, an ``event`` button, a lock or a cover couldn't be built.
+
+The household's own sensors (presence, phones, sleep) are still templates:
+they describe people, not devices in rooms.
 
 Only the components the harness actually needs are configured -- no
 ``default_config`` -- so an instance boots in seconds and its log is not
@@ -18,10 +27,106 @@ from typing import Any
 
 import yaml
 
-from .profiles import CHANNELS, FAULT_OFFLINE, AreaSpec, ChannelSpec, Profile
+from .household import LATITUDE, LONGITUDE, SLEEP_CONFIDENCE, Person
+from .profiles import (
+    CHANNELS,
+    FAULT_OFFLINE,
+    FAULTS_WITH_ONLINE,
+    AreaSpec,
+    ChannelSpec,
+    Profile,
+    entity_id,
+)
 
 #: Prefix for the helper entities that drive the mock sensors.
 KNOB_PREFIX = "mock"
+
+#: The harness's own integration, which provides the mock devices.
+DEVICES_DOMAIN = "harness_devices"
+
+#: The helper behind ``household.VACATION_SENSOR``.
+VACATION_KNOB = f"input_boolean.{KNOB_PREFIX}_household_vacation"
+
+#: What each channel's device is, for the device registry.
+DEVICE_MODELS: dict[str, str] = {
+    "motion": "PIR motion sensor",
+    "mmwave": "mmWave presence sensor",
+    "mmwave_slow": "mmWave presence sensor",
+    "media": "TV",
+    "appliance": "Smart plug",
+    "door": "Contact sensor",
+    "window": "Contact sensor",
+    "custom_binary": "Generic binary sensor",
+    "custom_numeric": "Generic sensor",
+    "temperature": "Temperature sensor",
+    "humidity": "Humidity sensor",
+    "illuminance": "Light sensor",
+    "co2": "CO2 sensor",
+    "lock": "Smart lock",
+    "cover": "Motorised blind",
+    "button": "Wall switch",
+    "power": "Smart plug",
+    "wifi_clients": "Wi-Fi access point",
+}
+
+
+def person_knob(person: Person) -> str:
+    """Entity id of the helper that says whether a person is home."""
+    return f"input_boolean.{KNOB_PREFIX}_person_{person.slug}_home"
+
+
+def person_sensor(person: Person) -> str:
+    """Entity id of a person's presence sensor, e.g. ``binary_sensor.mia_home``."""
+    return f"binary_sensor.{person.slug}_home"
+
+
+def person_entity(person: Person) -> str:
+    """Entity id of a person's Home Assistant person, e.g. ``person.alex``."""
+    return f"person.{person.slug}"
+
+
+def tracker_entity(person: Person) -> str:
+    """Entity id of a person's phone tracker, e.g. ``device_tracker.alex_phone``."""
+    return f"device_tracker.{person.slug}_phone"
+
+
+def phone_knob(person: Person) -> str:
+    """Entity id of the helper behind a person's phone: on while it says home.
+
+    Separate from ``person_knob`` (where they really are), because a phone
+    notices comings and goings late.
+    """
+    return f"input_boolean.{KNOB_PREFIX}_person_{person.slug}_phone_home"
+
+
+def room_knob(person: Person) -> str:
+    """Entity id of the helper behind a person's room tracker."""
+    return f"input_select.{KNOB_PREFIX}_person_{person.slug}_area"
+
+
+def room_sensor(person: Person) -> str:
+    """Entity id of a person's room tracker, e.g. ``sensor.alex_area``."""
+    return f"sensor.{person.slug}_area"
+
+
+#: What a room tracker says when the phone is home but in no known area,
+#: and when it isn't home.
+ROOM_UNKNOWN = "Unknown"
+ROOM_AWAY = "Away"
+
+
+def sleep_knob(person: Person) -> str:
+    """Entity id of the helper behind a person's sleep sensor."""
+    if person.sleep_sensor == SLEEP_CONFIDENCE:
+        return f"input_number.{KNOB_PREFIX}_person_{person.slug}_sleep_confidence"
+    return f"input_boolean.{KNOB_PREFIX}_person_{person.slug}_asleep"
+
+
+def sleep_entity(person: Person) -> str:
+    """Entity id of a person's sleep sensor, as the integration is given it."""
+    if person.sleep_sensor == SLEEP_CONFIDENCE:
+        return f"sensor.{person.slug}_sleep_confidence"
+    return f"binary_sensor.{person.slug}_asleep"
 
 
 def knob_id(area: AreaSpec, channel: str, index: int) -> str:
@@ -38,6 +143,17 @@ def knob_id(area: AreaSpec, channel: str, index: int) -> str:
     return f"{KNOB_PREFIX}_{area.slug}_{channel}_{index}"
 
 
+def _knob_domain(spec: ChannelSpec) -> str:
+    """Which helper drives a channel."""
+    if spec.is_numeric:
+        return "input_number"
+    if spec.domain == "event":
+        return "input_button"
+    if spec.idle_state != "off" or spec.domain == "media_player":
+        return "input_select"
+    return "input_boolean"
+
+
 def knob_entity(area: AreaSpec, channel: str, index: int) -> str:
     """Full entity id of the helper that drives one mock sensor.
 
@@ -49,14 +165,7 @@ def knob_entity(area: AreaSpec, channel: str, index: int) -> str:
     Returns:
         The helper's entity id, e.g. ``input_boolean.mock_kitchen_motion_1``.
     """
-    spec = CHANNELS[channel]
-    if spec.is_numeric:
-        domain = "input_number"
-    elif spec.idle_state != "off" or spec.domain == "media_player":
-        domain = "input_select"
-    else:
-        domain = "input_boolean"
-    return f"{domain}.{knob_id(area, channel, index)}"
+    return f"{_knob_domain(CHANNELS[channel])}.{knob_id(area, channel, index)}"
 
 
 def online_knob(area: AreaSpec, channel: str, index: int) -> str:
@@ -93,8 +202,15 @@ def _numeric_bounds(spec: ChannelSpec) -> tuple[float, float, float]:
     model = spec.numeric
     if model is None:
         raise ValueError("channel is not numeric")
-    low = min(model.empty_mean, model.occupied_mean) - 6 * model.sd
-    high = max(model.empty_mean, model.occupied_mean) + 6 * model.sd
+    # A crowded room shifts readings up to twice one person's shift
+    # (NumericModel.mean), so the slider has to reach that far.
+    crowded = model.empty_mean + 2 * (model.occupied_mean - model.empty_mean)
+    low = min(model.empty_mean, crowded) - 6 * model.sd
+    high = max(model.empty_mean, crowded) + 6 * model.sd
+    if model.minimum is not None:
+        low = model.minimum
+    if model.maximum is not None:
+        high = model.maximum
     step = 1.0 if model.decimals == 0 else 10.0**-model.decimals
     return (round(low, model.decimals), round(high, model.decimals), step)
 
@@ -112,14 +228,17 @@ def _helpers(profile: Profile) -> dict[str, Any]:
     booleans: dict[str, Any] = {}
     selects: dict[str, Any] = {}
     numbers: dict[str, Any] = {}
+    buttons: dict[str, Any] = {}
 
     for area in profile.areas:
         for channel, count in area.channels.items():
             spec = CHANNELS[channel]
+            domain = _knob_domain(spec)
             for index in range(1, count + 1):
                 object_id = knob_id(area, channel, index)
                 name = f"{area.name}: {channel} {index}"
-                if spec.is_numeric:
+                if domain == "input_number":
+                    assert spec.numeric is not None
                     low, high, step = _numeric_bounds(spec)
                     numbers[object_id] = {
                         "name": name,
@@ -129,34 +248,78 @@ def _helpers(profile: Profile) -> dict[str, Any]:
                         "initial": spec.numeric.empty_mean,
                         "mode": "box",
                     }
-                elif spec.idle_state != "off":
-                    # A channel whose states are words rather than on/off
-                    # needs a picker, not a toggle.
-                    selects[object_id] = {
-                        "name": name,
-                        "options": [*spec.active_states, spec.idle_state],
-                        "initial": spec.idle_state,
-                    }
+                elif domain == "input_button":
+                    buttons[object_id] = {"name": name}
                 elif spec.domain == "media_player":
                     selects[object_id] = {
                         "name": name,
                         "options": [*spec.active_states, "idle", spec.idle_state],
                         "initial": spec.idle_state,
                     }
-                    numbers[f"{object_id}_volume"] = {
-                        "name": f"{name} volume",
-                        "min": 0,
-                        "max": 100,
-                        "step": 1,
-                        "initial": 40,
+                elif domain == "input_select":
+                    # A channel whose states are words rather than on/off
+                    # needs a picker, not a toggle.
+                    selects[object_id] = {
+                        "name": name,
+                        "options": [
+                            *spec.active_states,
+                            spec.idle_state,
+                            *spec.extra_states,
+                        ],
+                        "initial": spec.idle_state,
                     }
                 else:
                     booleans[object_id] = {"name": name, "initial": "off"}
-                if area.fault(channel, index) == FAULT_OFFLINE:
+                fault = area.fault(channel, index)
+                if fault in FAULTS_WITH_ONLINE:
+                    # Offline starts off; one that drops out starts on.
                     booleans[online_knob(area, channel, index)] = {
                         "name": f"{name} online",
-                        "initial": "off",
+                        "initial": "off" if fault == FAULT_OFFLINE else "on",
                     }
+
+    if profile.household is not None:
+        # No initial, like the pause switch: the simulation sets them, and
+        # a restart keeps what it last set.
+        for person in profile.household.people:
+            booleans[person_knob(person).split(".", 1)[1]] = {
+                "name": f"Household: {person.name} home",
+                "icon": "mdi:account",
+            }
+            if person.phone:
+                booleans[phone_knob(person).split(".", 1)[1]] = {
+                    "name": f"Household: {person.name}'s phone says home",
+                    "icon": "mdi:cellphone",
+                }
+                selects[room_knob(person).split(".", 1)[1]] = {
+                    "name": f"Household: {person.name}'s phone is in",
+                    "options": [
+                        *(area.name for area in profile.areas),
+                        ROOM_UNKNOWN,
+                        ROOM_AWAY,
+                    ],
+                    "initial": ROOM_UNKNOWN,
+                    "icon": "mdi:map-marker",
+                }
+            knob = sleep_knob(person).split(".", 1)[1]
+            if person.sleep_sensor == SLEEP_CONFIDENCE:
+                numbers[knob] = {
+                    "name": f"Household: {person.name} sleep confidence",
+                    "min": 0,
+                    "max": 100,
+                    "step": 1,
+                    "mode": "box",
+                    "icon": "mdi:sleep",
+                }
+            elif person.sleep_sensor is not None:
+                booleans[knob] = {
+                    "name": f"Household: {person.name} asleep",
+                    "icon": "mdi:sleep",
+                }
+        booleans[VACATION_KNOB.split(".", 1)[1]] = {
+            "name": "Household: vacation mode",
+            "icon": "mdi:airplane",
+        }
 
     # The live simulation's pause switch (harness.simulate.PAUSE_SWITCH).
     # Off (a new helper's state) simulates; on leaves the sensors to be
@@ -173,108 +336,190 @@ def _helpers(profile: Profile) -> dict[str, Any]:
         sections["input_select"] = selects
     if numbers:
         sections["input_number"] = numbers
+    if buttons:
+        sections["input_button"] = buttons
     return sections
 
 
-def _template_entities(profile: Profile) -> list[dict[str, Any]]:
-    """Build the ``template:`` blocks mirroring each knob as a real sensor.
+def device_spec(profile: Profile) -> dict[str, Any]:
+    """Every mock device and entity, for the ``harness_devices`` config entry.
+
+    Each sensor is its own device unless its area groups it with others
+    (``AreaSpec.devices``), and each device is placed in its area.
 
     Args:
         profile: The profile being rendered.
 
     Returns:
-        A list suitable for the top-level ``template`` key, with one
-        ``binary_sensor`` block and one ``sensor`` block where needed.
+        ``{"devices": {key: device}, "entities": [entity, ...]}``, the
+        entry's data.
     """
-    binary: list[dict[str, Any]] = []
-    numeric: list[dict[str, Any]] = []
-
+    devices: dict[str, dict[str, Any]] = {}
+    entities: list[dict[str, Any]] = []
     for area in profile.areas:
         for channel, count in area.channels.items():
             spec = CHANNELS[channel]
-            if spec.domain == "media_player":
-                continue
             for index in range(1, count + 1):
-                object_id = knob_id(area, channel, index)
+                key = area.device_key(channel, index)
+                model = DEVICE_MODELS[channel]
+                if key in devices:
+                    if model not in devices[key]["model"]:
+                        devices[key]["model"] += f" + {model}"
+                else:
+                    shared = key != f"{area.slug}_{channel}_{index}"
+                    devices[key] = {
+                        "name": (
+                            f"{area.name} Multisensor {key.rsplit('_', 1)[1]}"
+                            if shared
+                            else _friendly(area, channel, index)
+                        ),
+                        "model": model,
+                        "manufacturer": "Harness",
+                        "area": area.name,
+                    }
                 entity: dict[str, Any] = {
-                    "name": _friendly(area, channel, index),
+                    "platform": spec.domain,
+                    "entity_id": entity_id(area, channel, index),
                     "unique_id": f"{area.slug}_{channel}_{index}",
+                    "name": _friendly(area, channel, index),
+                    "device": key,
+                    "knob": knob_entity(area, channel, index),
                 }
                 if spec.device_class:
                     entity["device_class"] = spec.device_class
-                if area.fault(channel, index) == FAULT_OFFLINE:
-                    online = online_knob(area, channel, index)
-                    entity["availability"] = (
-                        f"{{{{ is_state('input_boolean.{online}', 'on') }}}}"
+                if spec.unit:
+                    entity["unit"] = spec.unit
+                if spec.numeric is not None:
+                    entity["decimals"] = spec.numeric.decimals
+                if area.fault(channel, index) in FAULTS_WITH_ONLINE:
+                    entity["online"] = (
+                        f"input_boolean.{online_knob(area, channel, index)}"
                     )
-                if spec.is_numeric:
-                    # A unitless channel (the custom numeric escape hatch)
-                    # must not emit a null unit -- template setup rejects it.
-                    if spec.unit is not None:
-                        entity["unit_of_measurement"] = spec.unit
-                    entity["state"] = f"{{{{ states('input_number.{object_id}') }}}}"
-                    entity["state_class"] = "measurement"
-                    numeric.append(entity)
-                elif spec.idle_state != "off":
-                    # A channel whose states are words rather than on/off is
-                    # a plain sensor with no device class.
-                    entity.pop("device_class", None)
-                    entity["state"] = f"{{{{ states('input_select.{object_id}') }}}}"
-                    numeric.append(entity)
-                else:
-                    entity["state"] = f"{{{{ states('input_boolean.{object_id}') }}}}"
-                    binary.append(entity)
-
-    blocks: list[dict[str, Any]] = []
-    if binary:
-        blocks.append({"binary_sensor": binary})
-    if numeric:
-        blocks.append({"sensor": numeric})
-    return blocks
+                entities.append(entity)
+    return {"devices": devices, "entities": entities}
 
 
-def _media_players(profile: Profile) -> list[dict[str, Any]]:
-    """Build ``media_player:`` universal platforms backed by input helpers.
+def _template_entities(profile: Profile) -> list[dict[str, Any]]:
+    """The household's template sensors: presence, phones, sleep.
 
     Args:
         profile: The profile being rendered.
 
     Returns:
-        A list of universal media player platform configs, empty when the
-        profile has no media channels.
+        A list for the top-level ``template`` key, empty without a
+        household.
     """
-    players: list[dict[str, Any]] = []
-    for area in profile.areas:
-        for channel, count in area.channels.items():
-            if CHANNELS[channel].domain != "media_player":
-                continue
-            for index in range(1, count + 1):
-                object_id = knob_id(area, channel, index)
-                state_select = f"input_select.{object_id}"
-                volume = f"input_number.{object_id}_volume"
-                players.append(
-                    {
-                        "platform": "universal",
-                        "name": _friendly(area, channel, index),
-                        "unique_id": f"{area.slug}_{channel}_{index}",
-                        "state_template": f"{{{{ states('{state_select}') }}}}",
-                        "volume_level": f"{{{{ states('{volume}') | float / 100 }}}}",
-                        "commands": {
-                            command: {
-                                "action": "input_select.select_option",
-                                "data": {"entity_id": state_select, "option": option},
-                            }
-                            for command, option in (
-                                ("turn_on", "idle"),
-                                ("turn_off", "off"),
-                                ("media_play", "playing"),
-                                ("media_pause", "paused"),
-                                ("media_stop", "idle"),
-                            )
-                        },
-                    }
-                )
-    return players
+    if profile.household is None:
+        return []
+    binary = _household_sensors(profile)
+    # Room trackers (as Bermuda's BLE area sensors give): which area each
+    # phone is in.
+    numeric: list[dict[str, Any]] = [
+        {
+            "name": f"{person.name} Area",
+            "unique_id": f"person_{person.slug}_area",
+            "state": f"{{{{ states('{room_knob(person)}') }}}}",
+        }
+        for person in profile.household.people
+        if person.phone
+    ]
+    for person in profile.household.people:
+        if person.sleep_sensor == SLEEP_CONFIDENCE:
+            numeric.append(
+                {
+                    "name": f"{person.name} Sleep Confidence",
+                    "unique_id": f"person_{person.slug}_sleep_confidence",
+                    "unit_of_measurement": "%",
+                    "state_class": "measurement",
+                    "state": f"{{{{ states('{sleep_knob(person)}') }}}}",
+                }
+            )
+        elif person.sleep_sensor is not None:
+            binary.append(
+                {
+                    "name": f"{person.name} Asleep",
+                    "unique_id": f"person_{person.slug}_asleep",
+                    "state": f"{{{{ states('{sleep_knob(person)}') }}}}",
+                }
+            )
+
+    blocks: list[dict[str, Any]] = [{"binary_sensor": binary}]
+    if numeric:
+        blocks.append({"sensor": numeric})
+    if trackers := _phone_trackers(profile):
+        blocks.append({"device_tracker": trackers})
+    return blocks
+
+
+def _phone_trackers(profile: Profile) -> list[dict[str, Any]]:
+    """A template device tracker per phone, in the home zone while its helper is on."""
+    assert profile.household is not None
+    return [
+        {
+            "name": f"{person.name} Phone",
+            "unique_id": f"person_{person.slug}_phone",
+            "in_zones": (
+                f"{{{{ ['zone.home'] if is_state('{phone_knob(person)}', 'on') "
+                "else [] }}"
+            ),
+        }
+        for person in profile.household.people
+        if person.phone
+    ]
+
+
+def _people(profile: Profile) -> list[dict[str, Any]]:
+    """Home Assistant persons for the household, each tracked by their phone.
+
+    Someone without a phone gets a person with no trackers, which Home
+    Assistant reports as ``unknown`` -- as a young child's would be.
+    """
+    assert profile.household is not None
+    return [
+        {
+            "id": person.slug,
+            "name": person.name,
+            "device_trackers": [tracker_entity(person)] if person.phone else [],
+        }
+        for person in profile.household.people
+    ]
+
+
+def _household_sensors(profile: Profile) -> list[dict[str, Any]]:
+    """Presence sensors for the household: each person, anyone, vacation.
+
+    What a real home has from phones and a manual switch: who is home,
+    whether anyone is, and the switch the family flips when they go away.
+    The anyone-home sensor is worked out from the people, so it can't
+    disagree with them.
+    """
+    assert profile.household is not None
+    sensors: list[dict[str, Any]] = [
+        {
+            "name": f"{person.name} Home",
+            "unique_id": f"person_{person.slug}_home",
+            "device_class": "presence",
+            "state": f"{{{{ states('{person_knob(person)}') }}}}",
+        }
+        for person in profile.household.people
+    ]
+    knobs = ", ".join(f"'{person_knob(p)}'" for p in profile.household.people)
+    sensors.append(
+        {
+            "name": "Anyone Home",
+            "unique_id": "household_anyone_home",
+            "device_class": "presence",
+            "state": f"{{{{ [{knobs}] | select('is_state', 'on') | list | count > 0 }}}}",
+        }
+    )
+    sensors.append(
+        {
+            "name": "Vacation Mode",
+            "unique_id": "household_vacation_mode",
+            "state": f"{{{{ states('{VACATION_KNOB}') }}}}",
+        }
+    )
+    return sensors
 
 
 def build(
@@ -312,9 +557,9 @@ def build(
             "unit_system": "metric",
             "country": "GB",
             "currency": "GBP",
-            # Positioned so sun/elevation templates behave sensibly.
-            "latitude": 51.5,
-            "longitude": -0.12,
+            # The household's sunrise and sunset come from the same place.
+            "latitude": LATITUDE,
+            "longitude": LONGITUDE,
             "elevation": 25,
         },
         # The recorder is not optional: the analysis pipeline's first step
@@ -346,8 +591,8 @@ def build(
     config.update(_helpers(profile))
     if templates := _template_entities(profile):
         config["template"] = templates
-    if players := _media_players(profile):
-        config["media_player"] = players
+    if profile.household is not None:
+        config["person"] = _people(profile)
     return config
 
 
@@ -384,7 +629,7 @@ def render(
         f"# Profile: {profile.name} ({profile.description})\n"
         f"# Listens on port {port}, pinned in .storage/http.\n"
         "#\n"
-        "# Each mock sensor is a template entity over an input helper. Flip the\n"
-        "# input_boolean / input_select / input_number to move what the\n"
-        "# integration sees.\n\n"
+        "# Each mock sensor is an entity of the harness_devices integration that\n"
+        "# mirrors an input helper. Flip the input_boolean / input_select /\n"
+        "# input_number / input_button to move what the integration sees.\n\n"
     ) + body

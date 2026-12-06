@@ -6,6 +6,11 @@ relative to occupancy. Every other module derives its output from it --
 ``mock_config`` renders the entities into YAML, ``storage`` writes the config
 entry that points at them, and ``history`` synthesises intervals that match
 the declared correlations. Change a profile and all three follow.
+
+A profile with a ``household`` is lived in by people (``household.py``):
+areas are occupied by whoever is in them, so the house empties when
+everyone is out, sleep is quiet, and doors open as people pass. A profile
+without one gives each area its own routine chain, the original model.
 """
 
 from __future__ import annotations
@@ -14,35 +19,114 @@ from dataclasses import dataclass, field, replace
 
 from custom_components.area_occupancy.const import (
     CONF_APPLIANCES,
+    CONF_BUTTON_SENSORS,
     CONF_CO2_SENSORS,
+    CONF_COVER_SENSORS,
     CONF_CUSTOM_BINARY_SENSORS,
     CONF_CUSTOM_NUMERIC_SENSORS,
     CONF_DOOR_SENSORS,
     CONF_HUMIDITY_SENSORS,
     CONF_ILLUMINANCE_SENSORS,
+    CONF_LOCK_SENSORS,
     CONF_MEDIA_DEVICES,
     CONF_MOTION_SENSORS,
+    CONF_POWER_SENSORS,
     CONF_TEMPERATURE_SENSORS,
+    CONF_WIFI_CLIENTS_SENSORS,
     CONF_WINDOW_SENSORS,
 )
 from custom_components.area_occupancy.data.entity_type import InputType
+
+from .household import FAMILY, Household
+
+#: Pulse triggers: someone walking in, or anyone crossing the threshold.
+PULSE_ENTRY = "entry"
+PULSE_CROSSING = "crossing"
+
+#: How a binary channel's history is generated: a chain conditioned on
+#: occupancy, a PIR's fixed-length detections, or an mmWave's presence.
+MODEL_CHAIN = "chain"
+MODEL_PIR = "pir"
+MODEL_MMWAVE = "mmwave"
+#: Household-driven models (each falls back to the chain without a
+#: household): the front door lock, blinds, a light switch button, a PC's
+#: power draw, and the phones on an access point.
+MODEL_LOCK = "lock"
+MODEL_COVER = "cover"
+MODEL_BUTTON = "button"
+MODEL_POWER = "power"
+MODEL_WIFI = "wifi"
+MODEL_DOOR = "door"
+MODEL_APPLIANCE = "appliance"
+MODEL_MEDIA = "media"
+
+#: Floors an area can be on: id -> (name, level).
+FLOORS: dict[str, tuple[str, int]] = {
+    "ground_floor": ("Ground Floor", 0),
+    "first_floor": ("First Floor", 1),
+    "loft": ("Loft", 2),
+}
+
+#: What an appliance sensor is (``AreaSpec.appliances``), with a household.
+APPLIANCE_KETTLE = "kettle"
+APPLIANCE_OVEN = "oven"
+APPLIANCE_DISHWASHER = "dishwasher"
+APPLIANCE_LAMP = "lamp"
+APPLIANCE_SCREEN = "screen"
+#: Environmental physics (``environment.py``), with a household: CO2 that
+#: builds and clears, heating-led temperature, shower-led humidity, and
+#: daylight plus room lights.
+MODEL_CO2 = "co2"
+MODEL_TEMPERATURE = "temperature"
+MODEL_HUMIDITY = "humidity"
+MODEL_LIGHT = "light"
 
 
 @dataclass(frozen=True, slots=True)
 class NumericModel:
     """How a numeric sensor's readings differ between empty and occupied.
 
+    With a household, ``occupied_mean`` is the reading for one person; more
+    people push it further from ``empty_mean`` (two give 1.5 times the
+    shift, three 1.75 times), as a crowded room is warmer and stuffier.
+
     Attributes:
         empty_mean: Mean reading while the area is empty.
-        occupied_mean: Mean reading while the area is occupied.
+        occupied_mean: Mean reading while one person is there.
         sd: Standard deviation applied to both means.
         decimals: Rounding applied to generated readings.
+        awake_only: Only people awake count (light: a sleeper is in the
+            dark). Otherwise sleepers count too (CO2 rises all night).
+        minimum: Lowest value the helper accepts, when the means don't say
+            (a count).
+        maximum: Highest value the helper accepts, likewise.
     """
 
     empty_mean: float
     occupied_mean: float
     sd: float
     decimals: int = 1
+    awake_only: bool = False
+    minimum: float | None = None
+    maximum: float | None = None
+
+    def mean(self, awake: int, asleep: int) -> float:
+        """The mean reading with this many people present.
+
+        Args:
+            awake: People there and awake.
+            asleep: People there and asleep.
+
+        Returns:
+            The mean to draw a reading around.
+        """
+        people = awake if self.awake_only else awake + asleep
+        if people <= 0:
+            return self.empty_mean
+        if people == 1:
+            return self.occupied_mean
+        scale = 2.0 * (1.0 - 0.5**people)
+        return self.empty_mean + (self.occupied_mean - self.empty_mean) * scale
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +152,29 @@ class ChannelSpec:
             generated history has realistic dwell times rather than a state
             change every slot.
         numeric: Reading model for numeric channels, ``None`` for binary ones.
+        p_active_asleep: Target P(active) while everyone there is asleep;
+            ``None`` treats a sleeper like an empty room. Household
+            profiles only.
+        pulse_on: ``PULSE_ENTRY`` (a PIR catching someone walking in) or
+            ``PULSE_CROSSING`` (a door opened on the way in or out), when
+            the sensor also fires on movement through the area's
+            threshold. Household profiles only.
+        pulse_seconds: How long one pulse holds the sensor on.
+        pulse_probability: Chance one crossing fires it (a door left open
+            doesn't).
+        model: ``MODEL_CHAIN``, ``MODEL_PIR`` or ``MODEL_MMWAVE``. For a
+            PIR, ``p_active_*`` and ``mean_active_minutes`` describe
+            someone moving about, not the sensor being on.
+        trigger_rate: PIR triggers per minute per person moving.
+        hold_seconds: How long one PIR detection holds it on.
+        blind_seconds: How long a PIR is blind after a detection.
+        release_seconds: How long an mmWave sensor stays on after the
+            room empties (its "unoccupied delay").
+        phantoms_per_hour: Brief false mmWave detections in an empty room.
+        sleeper_dropouts_per_hour: mmWave losing a sleeper for a minute or
+            few.
+        extra_states: Other idle states the helper offers (a blind is
+            ``closed`` or ``open``).
     """
 
     conf_key: str
@@ -81,11 +188,45 @@ class ChannelSpec:
     p_active_empty: float = 0.02
     mean_active_minutes: float = 5.0
     numeric: NumericModel | None = None
+    p_active_asleep: float | None = None
+    pulse_on: str | None = None
+    pulse_seconds: float = 0.0
+    pulse_probability: float = 1.0
+    model: str = MODEL_CHAIN
+    trigger_rate: float = 1.5
+    hold_seconds: float = 45.0
+    blind_seconds: float = 15.0
+    release_seconds: float = 30.0
+    phantoms_per_hour: float = 0.0
+    sleeper_dropouts_per_hour: float = 0.0
+    extra_states: tuple[str, ...] = ()
 
     @property
     def is_numeric(self) -> bool:
         """Whether this channel produces numeric readings rather than states."""
         return self.numeric is not None
+
+    def p_active(self, awake: int, asleep: int) -> float:
+        """Target P(active) with this many people present.
+
+        Each person awake is another chance to trip the sensor, so two
+        people in a room keep a PIR busier than one. A room of sleepers is
+        nearly still.
+
+        Args:
+            awake: People there and awake.
+            asleep: People there and asleep.
+
+        Returns:
+            The stationary probability for the sensor's chain.
+        """
+        if awake == 1:
+            return self.p_active_occupied
+        if awake > 1:
+            return 1.0 - (1.0 - self.p_active_occupied) ** awake
+        if asleep > 0 and self.p_active_asleep is not None:
+            return self.p_active_asleep
+        return self.p_active_empty
 
 
 # The channels a profile can ask for. Deliberately a useful subset rather than
@@ -97,9 +238,46 @@ CHANNELS: dict[str, ChannelSpec] = {
         input_type=InputType.MOTION,
         domain="binary_sensor",
         device_class="motion",
-        p_active_occupied=0.75,
-        p_active_empty=0.01,
-        mean_active_minutes=2.5,
+        model=MODEL_PIR,
+        # Someone is moving about for about half the time they are in a
+        # room, in bouts of a few minutes; with more people awake, more.
+        p_active_occupied=0.55,
+        # A pet or a sunbeam now and then.
+        p_active_empty=0.005,
+        mean_active_minutes=3.0,
+        # Rolling over in bed now and then.
+        p_active_asleep=0.03,
+        pulse_on=PULSE_ENTRY,
+        pulse_probability=0.97,
+        trigger_rate=1.5,
+        hold_seconds=45.0,
+        blind_seconds=15.0,
+    ),
+    # A 60 GHz presence sensor: sees people sitting still and sleepers
+    # breathing, clears half a minute after the room empties, and has the
+    # odd phantom (a fan, a curtain) and the odd dropout on a sleeper.
+    "mmwave": ChannelSpec(
+        conf_key=CONF_MOTION_SENSORS,
+        input_type=InputType.MOTION,
+        domain="binary_sensor",
+        device_class="occupancy",
+        model=MODEL_MMWAVE,
+        release_seconds=30.0,
+        phantoms_per_hour=0.15,
+        sleeper_dropouts_per_hour=0.3,
+    ),
+    # The same sensor with a long unoccupied delay, as users set to stop
+    # lights going off on them: it holds a room for ten minutes after it
+    # empties (#697).
+    "mmwave_slow": ChannelSpec(
+        conf_key=CONF_MOTION_SENSORS,
+        input_type=InputType.MOTION,
+        domain="binary_sensor",
+        device_class="occupancy",
+        model=MODEL_MMWAVE,
+        release_seconds=600.0,
+        phantoms_per_hour=0.15,
+        sleeper_dropouts_per_hour=0.3,
     ),
     "media": ChannelSpec(
         conf_key=CONF_MEDIA_DEVICES,
@@ -107,15 +285,19 @@ CHANNELS: dict[str, ChannelSpec] = {
         domain="media_player",
         active_states=("playing", "paused"),
         idle_state="off",
+        model=MODEL_MEDIA,
         p_active_occupied=0.35,
         p_active_empty=0.02,
         mean_active_minutes=50.0,
+        # Falling asleep to something.
+        p_active_asleep=0.05,
     ),
     "appliance": ChannelSpec(
         conf_key=CONF_APPLIANCES,
         input_type=InputType.APPLIANCE,
         domain="binary_sensor",
         device_class="power",
+        model=MODEL_APPLIANCE,
         p_active_occupied=0.3,
         p_active_empty=0.06,
         mean_active_minutes=25.0,
@@ -125,9 +307,15 @@ CHANNELS: dict[str, ChannelSpec] = {
         input_type=InputType.DOOR,
         domain="binary_sensor",
         device_class="door",
+        # With a household, where the door rests (history._door_runs);
+        # without, a chain.
+        model=MODEL_DOOR,
         p_active_occupied=0.12,
         p_active_empty=0.04,
         mean_active_minutes=1.5,
+        pulse_on=PULSE_CROSSING,
+        pulse_seconds=25.0,
+        pulse_probability=0.6,
     ),
     "window": ChannelSpec(
         conf_key=CONF_WINDOW_SENSORS,
@@ -165,7 +353,10 @@ CHANNELS: dict[str, ChannelSpec] = {
         domain="sensor",
         device_class="temperature",
         unit="°C",
-        numeric=NumericModel(empty_mean=20.4, occupied_mean=21.6, sd=0.3),
+        model=MODEL_TEMPERATURE,
+        numeric=NumericModel(
+            empty_mean=20.4, occupied_mean=21.6, sd=0.3, minimum=0.0, maximum=40.0
+        ),
     ),
     "humidity": ChannelSpec(
         conf_key=CONF_HUMIDITY_SENSORS,
@@ -173,7 +364,10 @@ CHANNELS: dict[str, ChannelSpec] = {
         domain="sensor",
         device_class="humidity",
         unit="%",
-        numeric=NumericModel(empty_mean=45.0, occupied_mean=52.0, sd=2.0),
+        model=MODEL_HUMIDITY,
+        numeric=NumericModel(
+            empty_mean=45.0, occupied_mean=52.0, sd=2.0, minimum=0.0, maximum=100.0
+        ),
     ),
     "illuminance": ChannelSpec(
         conf_key=CONF_ILLUMINANCE_SENSORS,
@@ -181,7 +375,16 @@ CHANNELS: dict[str, ChannelSpec] = {
         domain="sensor",
         device_class="illuminance",
         unit="lx",
-        numeric=NumericModel(empty_mean=6.0, occupied_mean=120.0, sd=25.0, decimals=0),
+        model=MODEL_LIGHT,
+        numeric=NumericModel(
+            empty_mean=6.0,
+            occupied_mean=120.0,
+            sd=25.0,
+            decimals=0,
+            awake_only=True,
+            minimum=0.0,
+            maximum=5000.0,
+        ),
     ),
     "co2": ChannelSpec(
         conf_key=CONF_CO2_SENSORS,
@@ -189,8 +392,84 @@ CHANNELS: dict[str, ChannelSpec] = {
         domain="sensor",
         device_class="carbon_dioxide",
         unit="ppm",
+        model=MODEL_CO2,
         numeric=NumericModel(
-            empty_mean=450.0, occupied_mean=720.0, sd=45.0, decimals=0
+            empty_mean=450.0,
+            occupied_mean=720.0,
+            sd=45.0,
+            decimals=0,
+            minimum=300.0,
+            maximum=5000.0,
+        ),
+    ),
+    # A smart lock on the front door: unlocked while someone is home and up
+    # in the day, locked overnight and whenever the house empties, and
+    # unlocked for a moment at every coming and going.
+    "lock": ChannelSpec(
+        conf_key=CONF_LOCK_SENSORS,
+        input_type=InputType.LOCK,
+        domain="lock",
+        active_states=("unlocked",),
+        idle_state="locked",
+        model=MODEL_LOCK,
+        p_active_occupied=0.4,
+        p_active_empty=0.02,
+        mean_active_minutes=30.0,
+    ),
+    # Motorised blinds: opened once someone is up, closed when someone goes
+    # up for the night (bedroom) or at dusk (anywhere else). Moving takes
+    # twenty seconds, which is all the integration counts.
+    "cover": ChannelSpec(
+        conf_key=CONF_COVER_SENSORS,
+        input_type=InputType.COVER,
+        domain="cover",
+        active_states=("opening", "closing"),
+        idle_state="closed",
+        extra_states=("open",),
+        model=MODEL_COVER,
+        p_active_occupied=0.02,
+        p_active_empty=0.001,
+        mean_active_minutes=0.4,
+    ),
+    # A wall switch for the lights, pressed on the way in after dark.
+    "button": ChannelSpec(
+        conf_key=CONF_BUTTON_SENSORS,
+        input_type=InputType.BUTTON,
+        domain="event",
+        model=MODEL_BUTTON,
+        p_active_occupied=0.02,
+        p_active_empty=0.0,
+        mean_active_minutes=0.02,
+        pulse_probability=0.6,
+    ),
+    # A smart plug under a desk: a PC drawing around 110 W while in use,
+    # 2.5 W on standby, sometimes left on. Reported as it changes, as a
+    # plug does, rather than on a clock.
+    "power": ChannelSpec(
+        conf_key=CONF_POWER_SENSORS,
+        input_type=InputType.POWER,
+        domain="sensor",
+        device_class="power",
+        unit="W",
+        model=MODEL_POWER,
+        p_active_occupied=0.85,
+        p_active_empty=0.03,
+        p_active_asleep=0.05,
+        mean_active_minutes=40.0,
+        numeric=NumericModel(empty_mean=2.5, occupied_mean=110.0, sd=20.0),
+    ),
+    # A Wi-Fi access point's connected clients: the phones within its
+    # reach (one downstairs, one up), counted as they come and go.
+    "wifi_clients": ChannelSpec(
+        conf_key=CONF_WIFI_CLIENTS_SENSORS,
+        input_type=InputType.WIFI_CLIENTS,
+        domain="sensor",
+        model=MODEL_WIFI,
+        p_active_occupied=0.9,
+        p_active_empty=0.0,
+        mean_active_minutes=30.0,
+        numeric=NumericModel(
+            empty_mean=0.0, occupied_mean=1.0, sd=0.0, decimals=0, maximum=10.0
         ),
     ),
 }
@@ -263,9 +542,20 @@ def _routine(
 
 #: Never active: seeded idle all along, so it reads as never triggered.
 FAULT_SILENT = "silent"
-#: Unavailable: its template entity starts offline (a repair after an hour);
-#: turn on its ``<knob>_online`` helper to bring it back.
+#: Unavailable: its entity starts offline (a repair after an hour); turn on
+#: its ``<knob>_online`` helper to bring it back.
 FAULT_OFFLINE = "offline"
+#: Drops off the network now and then: unavailable for half a minute to ten
+#: minutes, a couple of times a day (its ``_online`` helper is moved).
+FAULT_DROPOUTS = "dropouts"
+#: Sticks on for hours every few days, then recovers.
+FAULT_STUCK = "stuck"
+#: Flaps on and off every few seconds for a few minutes, a couple of times
+#: a day (interference, a failing contact).
+FAULT_FLAPPING = "flapping"
+
+#: Faults whose sensor needs an availability switch.
+FAULTS_WITH_ONLINE = frozenset({FAULT_OFFLINE, FAULT_DROPOUTS})
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,7 +565,7 @@ class Fault:
     Attributes:
         channel: Channel name.
         index: 1-based index within the channel.
-        kind: ``FAULT_SILENT`` or ``FAULT_OFFLINE``.
+        kind: One of the ``FAULT_*`` kinds.
     """
 
     channel: str
@@ -292,22 +582,60 @@ class AreaSpec:
         name: Human-readable area name.
         purpose: Area purpose, which sets the decay defaults.
         channels: Channel name to how many sensors of it to create.
-        occupancy: The routine synthetic history is generated from.
+        occupancy: The routine synthetic history is generated from when
+            the profile has no household. Ignored when it has one: the
+            area is then occupied by whoever's place matches its slug.
         adjacent: Slugs of adjacent areas, applied symmetrically.
         threshold: Occupancy threshold as a percentage.
         wasp_enabled: Whether to turn on wasp-in-box for this area.
         faults: Sensors that misbehave on purpose, to raise health issues.
+        entrance: The way in and out of the house: with a household, its
+            first door sensor is the front door, opening whenever someone
+            leaves or comes home rather than as people pass through.
+        devices: Sensors that share one physical device, as groups of
+            ``"channel:index"`` (``("motion:1", "mmwave:1")`` is a combined
+            PIR and mmWave sensor). Every other sensor is its own device.
+        wifi_covers: The places whose phones its Wi-Fi access point sees,
+            defaulting to the area itself.
+        volume_m3: The room's volume, which sets how fast people raise its
+            CO2 and humidity.
+        appliances: What each of its appliance sensors is, by index
+            (``APPLIANCE_*``), with a household; one not named is a chain.
+        floor: The floor it is on, a key of ``FLOORS``, or ``None``. The
+            integration builds floor-wide sensors from floors.
     """
 
     slug: str
     name: str
     purpose: str
     channels: dict[str, int]
-    occupancy: OccupancySpec
+    occupancy: OccupancySpec | None = None
     adjacent: tuple[str, ...] = ()
     threshold: float = 50.0
     wasp_enabled: bool = False
     faults: tuple[Fault, ...] = ()
+    entrance: bool = False
+    devices: tuple[tuple[str, ...], ...] = ()
+    wifi_covers: tuple[str, ...] = ()
+    volume_m3: float = 40.0
+    appliances: tuple[str, ...] = ()
+    floor: str | None = None
+
+    def device_key(self, channel: str, index: int) -> str:
+        """The device a sensor belongs to, as a key unique in the profile.
+
+        Args:
+            channel: Channel name.
+            index: 1-based index within the channel.
+
+        Returns:
+            ``<slug>_device_<n>`` for a shared device, else the sensor's
+            own ``<slug>_<channel>_<index>``.
+        """
+        for number, group in enumerate(self.devices, start=1):
+            if f"{channel}:{index}" in group:
+                return f"{self.slug}_device_{number}"
+        return f"{self.slug}_{channel}_{index}"
 
     def fault(self, channel: str, index: int) -> str | None:
         """The fault a sensor has, if any.
@@ -333,11 +661,29 @@ class Profile:
         name: Profile name, as passed to ``--profile``.
         description: One-line summary shown by ``scripts/harness profiles``.
         areas: The areas to create.
+        household: The people who live there, or ``None`` for one routine
+            chain per area.
+        away_mode: Point the integration's away-mode option at the
+            household's vacation-mode sensor (needs a household).
     """
 
     name: str
     description: str
     areas: tuple[AreaSpec, ...] = field(default_factory=tuple)
+    household: Household | None = None
+    away_mode: bool = False
+
+    def __post_init__(self) -> None:
+        """Reject areas that have nothing to generate occupancy from."""
+        if self.away_mode and self.household is None:
+            raise ValueError(f"{self.name}: away_mode needs a household")
+        if self.household is None:
+            for area in self.areas:
+                if area.occupancy is None:
+                    raise ValueError(
+                        f"{self.name}: {area.slug} needs an occupancy routine "
+                        "when the profile has no household"
+                    )
 
     def area(self, slug: str) -> AreaSpec:
         """Return the area with this slug.
@@ -361,8 +707,12 @@ _LIVING_ROOM = AreaSpec(
     slug="living_room",
     name="Living Room",
     purpose="social",
+    volume_m3=60.0,
+    floor="ground_floor",
     channels={
         "motion": 2,
+        # Someone on the sofa for a film: the PIRs go quiet, this doesn't.
+        "mmwave": 1,
         "media": 1,
         "appliance": 2,
         "door": 1,
@@ -372,6 +722,8 @@ _LIVING_ROOM = AreaSpec(
         "humidity": 1,
         "illuminance": 1,
         "co2": 1,
+        "cover": 1,
+        "wifi_clients": 1,
     },
     occupancy=OccupancySpec(
         hourly=_routine(night=0.02, morning=0.25, day=0.2, evening=0.72),
@@ -379,15 +731,24 @@ _LIVING_ROOM = AreaSpec(
         weekend_scale=1.4,
     ),
     adjacent=("hallway", "kitchen"),
+    # One device with a PIR and an mmWave in it, which the integration
+    # counts once.
+    devices=(("motion:1", "mmwave:1"),),
+    # The downstairs access point.
+    wifi_covers=("living_room", "kitchen", "hallway", "study"),
+    # A lamp on a smart plug, and the games console.
+    appliances=(APPLIANCE_LAMP, APPLIANCE_SCREEN),
 )
 
 _KITCHEN = AreaSpec(
     slug="kitchen",
     name="Kitchen",
     purpose="food_prep",
+    volume_m3=35.0,
+    floor="ground_floor",
     channels={
         "motion": 2,
-        "appliance": 2,
+        "appliance": 3,
         "door": 1,
         "temperature": 1,
         "humidity": 1,
@@ -397,13 +758,18 @@ _KITCHEN = AreaSpec(
         mean_visit_minutes=20.0,
     ),
     adjacent=("hallway", "living_room"),
+    # The dishwasher runs on after dinner, often in an empty kitchen.
+    appliances=(APPLIANCE_KETTLE, APPLIANCE_OVEN, APPLIANCE_DISHWASHER),
 )
 
 _BATHROOM = AreaSpec(
     slug="bathroom",
     name="Bathroom",
     purpose="bathroom",
-    channels={"motion": 1, "door": 1, "humidity": 1},
+    volume_m3=12.0,
+    floor="first_floor",
+    # mmWave sees through the shower screen that blinds the PIR (#676).
+    channels={"motion": 1, "mmwave": 1, "door": 1, "humidity": 1},
     occupancy=OccupancySpec(
         hourly=_routine(night=0.02, morning=0.3, day=0.06, evening=0.18),
         mean_visit_minutes=11.0,
@@ -416,7 +782,19 @@ _BEDROOM = AreaSpec(
     slug="bedroom",
     name="Bedroom",
     purpose="sleeping",
-    channels={"motion": 1, "media": 1, "door": 1, "window": 1, "temperature": 1},
+    volume_m3=32.0,
+    floor="first_floor",
+    # mmWave sees sleepers the PIR can't (#734); the children's rooms have
+    # PIRs only, as most homes' do.
+    channels={
+        "motion": 1,
+        "mmwave": 1,
+        "media": 1,
+        "door": 1,
+        "window": 1,
+        "temperature": 1,
+        "cover": 1,
+    },
     occupancy=OccupancySpec(
         hourly=(
             *(0.95,) * 6,
@@ -438,12 +816,93 @@ _HALLWAY = AreaSpec(
     slug="hallway",
     name="Hallway",
     purpose="passageway",
-    channels={"motion": 1, "door": 2},
+    volume_m3=30.0,
+    floor="ground_floor",
+    # The front door (door 1) and its smart lock, a back door, and the
+    # landing light switch.
+    channels={"motion": 1, "door": 2, "lock": 1, "button": 1},
     occupancy=OccupancySpec(
         hourly=_routine(night=0.01, morning=0.12, day=0.05, evening=0.12),
         mean_visit_minutes=3.0,
     ),
     adjacent=("living_room", "kitchen", "bathroom", "bedroom"),
+    entrance=True,
+)
+
+# The family's own rooms, which the five-area house has no sensors in.
+_SMALL_BEDROOM = AreaSpec(
+    slug="small_bedroom",
+    name="Small Bedroom",
+    purpose="sleeping",
+    volume_m3=20.0,
+    floor="first_floor",
+    channels={"motion": 1, "door": 1, "temperature": 1},
+    adjacent=("hallway",),
+)
+
+_BACK_BEDROOM = AreaSpec(
+    slug="back_bedroom",
+    name="Back Bedroom",
+    purpose="sleeping",
+    volume_m3=25.0,
+    floor="first_floor",
+    channels={"motion": 1, "media": 1, "door": 1, "co2": 1},
+    adjacent=("hallway",),
+)
+
+_LOFT_ROOM = AreaSpec(
+    slug="loft_room",
+    name="Loft Room",
+    purpose="sleeping",
+    volume_m3=35.0,
+    floor="loft",
+    channels={
+        "motion": 1,
+        "media": 1,
+        "appliance": 1,
+        "door": 1,
+        "co2": 1,
+        "power": 1,
+        "wifi_clients": 1,
+    },
+    adjacent=("hallway",),
+    # The upstairs access point, in the loft.
+    wifi_covers=("loft_room", "bedroom", "small_bedroom", "back_bedroom", "bathroom"),
+    appliances=(APPLIANCE_SCREEN,),
+)
+
+_STUDY = AreaSpec(
+    slug="study",
+    name="Study",
+    purpose="working",
+    volume_m3=18.0,
+    floor="ground_floor",
+    # Someone at a desk barely moves; the mmWave's long unoccupied delay
+    # holds the room ten minutes after they leave (#697).
+    channels={
+        "motion": 1,
+        "mmwave_slow": 1,
+        "appliance": 1,
+        "door": 1,
+        "illuminance": 1,
+        "power": 1,
+    },
+    adjacent=("hallway",),
+    appliances=(APPLIANCE_SCREEN,),
+)
+
+_FAMILY_HALLWAY = replace(
+    _HALLWAY,
+    adjacent=(
+        "living_room",
+        "kitchen",
+        "bathroom",
+        "bedroom",
+        "small_bedroom",
+        "back_bedroom",
+        "loft_room",
+        "study",
+    ),
 )
 
 
@@ -471,8 +930,12 @@ PROFILES: dict[str, Profile] = {
     ),
     "house": Profile(
         name="house",
-        description="Five adjacent areas covering every purpose -- the default.",
+        description=(
+            "Five adjacent areas covering every purpose, lived in by a family "
+            "of five -- the default."
+        ),
         areas=(_LIVING_ROOM, _KITCHEN, _BATHROOM, _BEDROOM, _HALLWAY),
+        household=FAMILY,
     ),
     # The house with a real home's rough edges, for the Occupancy page:
     # health issues to list. Kept apart from "house" so verify and the
@@ -480,16 +943,41 @@ PROFILES: dict[str, Profile] = {
     "showcase": Profile(
         name="showcase",
         description=(
-            "The house plus two faulty sensors (one silent, one offline) -- "
-            "for the Occupancy page. Pair with --days 30 and simulate."
+            "The house with faulty sensors (silent, offline, dropping out, "
+            "stuck on, flapping) -- for the Occupancy page. Pair with "
+            "--days 30 and simulate."
         ),
         areas=(
-            _LIVING_ROOM,
-            _KITCHEN,
-            _BATHROOM,
+            replace(_LIVING_ROOM, faults=(Fault("appliance", 2, FAULT_STUCK),)),
+            replace(_KITCHEN, faults=(Fault("motion", 2, FAULT_DROPOUTS),)),
+            replace(_BATHROOM, faults=(Fault("door", 1, FAULT_FLAPPING),)),
             replace(_BEDROOM, faults=(Fault("window", 1, FAULT_OFFLINE),)),
             replace(_HALLWAY, faults=(Fault("door", 2, FAULT_SILENT),)),
         ),
+        household=FAMILY,
+    ),
+    # Every room the family uses, and vacation mode wired to away mode, so
+    # the children's rooms, the study and the away-mode shadow have data.
+    "family": Profile(
+        name="family",
+        description=(
+            "Nine areas, one per room the family of five uses, with away mode "
+            "on the household's vacation switch."
+        ),
+        areas=(
+            _LIVING_ROOM,
+            # Every real home has a Zigbee sensor that drops out.
+            replace(_KITCHEN, faults=(Fault("motion", 2, FAULT_DROPOUTS),)),
+            _BATHROOM,
+            _BEDROOM,
+            _FAMILY_HALLWAY,
+            _SMALL_BEDROOM,
+            _BACK_BEDROOM,
+            _LOFT_ROOM,
+            _STUDY,
+        ),
+        household=FAMILY,
+        away_mode=True,
     ),
 }
 

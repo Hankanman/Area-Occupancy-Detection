@@ -127,8 +127,16 @@ class TestEpisodes:
         assert episode.silence_seconds == pytest.approx(120)
         assert episode.exit_weight == pytest.approx(1.0)
 
-    def test_door_open_then_return_is_resumed(self) -> None:
-        """Evidence back inside the grace period: the room never emptied."""
+    def test_door_open_then_return_is_ambiguous(self) -> None:
+        """Evidence back right after the door opened: someone came in.
+
+        It used to count as "resumed": the occupant still there at 150 s.
+        But evidence returning just after a door opens is someone coming in
+        (the occupant back, or someone else). Either way the room may have
+        emptied, so it says nothing about how long people stay. In the dev
+        harness, treating these as "still here" was most of why the learned
+        curve never let a room clear (#743).
+        """
         shadow = SojournShadow()
         _run(
             shadow,
@@ -140,8 +148,61 @@ class TestEpisodes:
             ],
             tail=TICK_STEP,
         )
-        assert shadow.state.episodes[-1].outcome == "resumed"
+        assert shadow.state.episodes[-1].outcome == "ambiguous"
         assert shadow.state.episodes[-1].silence_seconds == pytest.approx(150)
+
+    def test_stirring_without_a_door_is_resumed(self) -> None:
+        """Evidence back with no door or neighbour in between: still here."""
+        shadow = SojournShadow()
+        _run(
+            shadow,
+            [
+                (-TICK_STEP, {"present": True}),
+                (0.0, {}),
+                (150.0, {"present": True}),
+            ],
+            tail=TICK_STEP,
+        )
+        assert shadow.state.episodes[-1].outcome == "resumed"
+
+    def test_a_door_just_before_quiet_is_the_exit(self) -> None:
+        """A PIR holds on after they go, so the door comes first.
+
+        The door opens 60 s before the room goes quiet; with nothing after,
+        that is the exit, at silence 0.
+        """
+        shadow = SojournShadow()
+        _run(
+            shadow,
+            [
+                (-90.0, {"present": True}),
+                (-60.0, {"present": True, "doors_open": True}),
+                (-30.0, {"present": True, "doors_open": False}),
+                (0.0, {}),
+                (SOJOURN_EXIT_GRACE_SECONDS + TICK_STEP, {}),
+            ],
+            tail=TICK_STEP,
+        )
+        episode = shadow.state.episodes[-1]
+        assert episode.outcome == "exits"
+        assert episode.silence_seconds == pytest.approx(0.0)
+
+    def test_ambiguous_episodes_teach_nothing(self) -> None:
+        """An ambiguous resume adds nothing to the survival curve."""
+        shadow = SojournShadow()
+        before = shadow.survival_function(baseline_half_life=300.0)(600.0)
+        _run(
+            shadow,
+            [
+                (-TICK_STEP, {"present": True}),
+                (0.0, {}),
+                (120.0, {"doors_open": True}),
+                (150.0, {"present": True, "doors_open": False}),
+            ],
+            tail=TICK_STEP,
+        )
+        after = shadow.survival_function(baseline_half_life=300.0)(600.0)
+        assert after == pytest.approx(before)
 
     def test_grace_expiry_confirms_exit(self) -> None:
         """No evidence back within the grace period: the exit stands."""
