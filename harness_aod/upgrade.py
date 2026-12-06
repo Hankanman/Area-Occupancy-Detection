@@ -40,14 +40,19 @@ import time
 from typing import Any
 
 import aiohttp
+from harness import history, mock_config, sources, storage
+from harness.client import ApiError, Client
+from harness.instance import MARKER, Instance, InstanceError, free_port
+from harness.plugins.aod import AodPlugin, area_config
+from harness.profiles import CHANNELS, Profile, get_profile
 
 from custom_components.area_occupancy.const import DOMAIN
 from homeassistant.helpers import floor_registry as ha_floor_registry
 
-from . import history, mock_config, storage
-from .client import ApiError, Client
-from .instance import MARKER, REPO_ROOT, Instance, InstanceError, free_port, link_code
-from .profiles import CHANNELS, Profile, get_profile
+from . import entry_id as entry_id_of, read_entry, wait_for_entry
+
+#: The checkout this tooling belongs to, whose refs are installed.
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 #: Snapshot the baseline is stored under, next to the instance directory.
 BASELINE = "baseline"
@@ -192,8 +197,8 @@ def _stored_entry_version(instance: Instance, timeout: float = 60.0) -> int | No
     """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        entry = storage.read_config_entry(instance.path)
-        if entry and entry.get("entry_id") == instance.entry_id:
+        entry = read_entry(instance.path)
+        if entry and entry.get("entry_id") == entry_id_of(instance):
             return int(entry["version"])
         time.sleep(1.0)
     return None
@@ -202,10 +207,10 @@ def _stored_entry_version(instance: Instance, timeout: float = 60.0) -> int | No
 def install_code(instance: Instance, ref: str) -> str:
     """Point the instance's ``custom_components`` at a ref's integration code.
 
-    ``working`` restores the harness's usual symlink to the working tree; any
-    other ref is extracted as a real copy, so later edits to the checkout
-    cannot leak into it. Either way the harness's mock devices stay linked
-    to this checkout: they are the test bench, not the code under test.
+    ``working`` links the working tree, as every other instance does; any
+    other ref is extracted as a real copy (``harness.sources``), so later
+    edits to the checkout cannot leak into it. Either way the harness's mock
+    devices stay linked: they are the test bench, not the code under test.
 
     Args:
         instance: The (stopped) instance.
@@ -215,34 +220,22 @@ def install_code(instance: Instance, ref: str) -> str:
         A one-line description of what was installed.
     """
     sha, version = resolve_ref(ref)
-    target = instance.path / "custom_components"
-    if target.is_symlink() or target.is_file():
-        target.unlink()
-    elif target.exists():
-        shutil.rmtree(target)
-
     if ref == "working":
-        link_code(instance.path)
-    else:
-        target.mkdir()
-        archive = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(REPO_ROOT),
-                "archive",
-                ref,
-                f"custom_components/{DOMAIN}",
-            ],
-            capture_output=True,
-            check=True,
-        ).stdout
-        subprocess.run(
-            ["tar", "-x", "-C", str(instance.path)],
-            input=archive,
-            check=True,
+        source = sources.Source(
+            sources.LOCAL, str(REPO_ROOT / "custom_components" / DOMAIN)
         )
-        link_code(instance.path, integration=False)
+    else:
+        source = sources.Source(sources.REF, ref, str(REPO_ROOT))
+    notes = instance.meta.setdefault("integrations", {}).setdefault("aod", {})
+    notes.update(
+        {
+            "domain": DOMAIN,
+            "asset": AodPlugin.release_asset,
+            "source": source.to_meta(),
+            "local": False,
+        }
+    )
+    instance.install_code()
 
     instance.meta["code"] = {
         "ref": ref,
@@ -268,7 +261,7 @@ def _write_floors(instance: Instance, profile: Profile) -> None:
         instance: The instance being built.
         profile: Its profile.
     """
-    now = storage._now()  # noqa: SLF001
+    now = storage.now()
     floors = [
         {
             "aliases": [],
@@ -285,9 +278,9 @@ def _write_floors(instance: Instance, profile: Profile) -> None:
             ("first_floor", "First Floor", 1),
         )
     ]
-    storage._write(  # noqa: SLF001
+    storage.write(
         instance.path / ".storage" / ha_floor_registry.STORAGE_KEY,
-        storage._store(  # noqa: SLF001
+        storage.store(
             ha_floor_registry.STORAGE_KEY,
             ha_floor_registry.STORAGE_VERSION_MAJOR,
             ha_floor_registry.STORAGE_VERSION_MINOR,
@@ -414,7 +407,7 @@ def _fill_form(form: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
 def _base_area_config(profile: Profile) -> list[dict[str, Any]]:
     """Area configs to enter, with the customisations the base exercises.
 
-    Starts from the harness's own ``storage.area_config`` so the base means
+    Starts from the harness's own ``harness.plugins.aod.area_config`` so the base means
     the same house as every other instance, then adds the settings a user
     changes by hand and a migration has to carry: a custom decay half-life
     and motion timeout, a threshold, a minimum prior, exclusion from "All
@@ -428,7 +421,7 @@ def _base_area_config(profile: Profile) -> list[dict[str, Any]]:
     """
     configs = []
     for area in profile.areas:
-        config = storage.area_config(area, profile)
+        config = area_config(area, profile)
         if area.purpose == "social":
             config |= {"decay_half_life": 300, "threshold": 60.0}
         if area.purpose == "food_prep":
@@ -817,7 +810,9 @@ def capture(instance: Instance, label: str) -> dict[str, Any]:
     ours = [entry for entry in registry if entry["platform"] == DOMAIN]
     ids = {entry["entity_id"] for entry in ours}
     try:
-        diagnostics = client.get(f"/api/diagnostics/config_entry/{instance.entry_id}")
+        diagnostics = client.get(
+            f"/api/diagnostics/config_entry/{entry_id_of(instance)}"
+        )
         diagnostics_ok = True
     except ApiError as err:
         diagnostics, diagnostics_ok = str(err), False
@@ -825,7 +820,7 @@ def capture(instance: Instance, label: str) -> dict[str, Any]:
         (d["services"] for d in client.get("/api/services") if d["domain"] == DOMAIN),
         {},
     )
-    entry = storage.read_config_entry(instance.path) or {}
+    entry = read_entry(instance.path) or {}
     stores = {
         path.name: json.loads(path.read_text(encoding="utf-8"))
         for path in sorted((instance.path / ".storage").glob(f"{DOMAIN}.*"))
@@ -860,7 +855,7 @@ def capture(instance: Instance, label: str) -> dict[str, Any]:
         "devices": sorted(
             (d.get("name_by_user") or d.get("name") or "?", d.get("sw_version"))
             for d in devices
-            if instance.entry_id in (d.get("config_entries") or [])
+            if entry_id_of(instance) in (d.get("config_entries") or [])
         ),
         "states": {
             s["entity_id"]: {"state": s["state"], "attributes": sorted(s["attributes"])}
@@ -1257,19 +1252,20 @@ def build_base(
 
     path.mkdir(parents=True)
     (path / "configuration.yaml").write_text(
-        mock_config.render(profile, time_zone=time_zone, frontend=True, port=port),
+        mock_config.render(
+            profile, time_zone=time_zone, frontend=True, port=port, domains=[DOMAIN]
+        ),
         encoding="utf-8",
     )
     storage.write_http_config(path, port)
     storage.write_area_registry(path, profile)
     # The mock devices the config flow picks the sensors from.
-    storage.write_devices_entry(path, profile)
+    storage.write_config_entries(path, [storage.devices_entry(profile)])
     instance = Instance(
         path=path,
         meta={
             "profile": profile.name,
-            "entry_id": None,
-            "entry_version": None,
+            "integrations": {"aod": {"entry_id": None, "entry_version": None}},
             "days": days,
             "seed": seed,
             "time_zone": time_zone,
@@ -1300,9 +1296,9 @@ def build_base(
     client = instance.start()
     instance.wait_for_running()
     entry_id, notes = run_config_flow(client, profile)
-    instance.meta["entry_id"] = entry_id
+    instance.meta["integrations"]["aod"]["entry_id"] = entry_id
     instance.save()
-    entry = instance.wait_for_entry()
+    entry = wait_for_entry(instance)
     version = _stored_entry_version(instance)
     expected = conf_version(ref)
     if version != expected:
@@ -1310,20 +1306,20 @@ def build_base(
             f"the config flow created a v{version} entry but {ref} writes "
             f"v{expected}: Home Assistant is not running the installed code"
         )
-    instance.meta["entry_version"] = version
+    instance.meta["integrations"]["aod"]["entry_version"] = version
     instance.save()
     log(f"config flow created entry v{version} ({entry.get('state')})")
     for note in notes:
         log(f"  {note}")
 
     add_person(client, entry_id, profile)
-    instance.wait_for_entry()
+    wait_for_entry(instance)
     log("added a person with sleep detection")
     for change in customise(instance, client):
         log(change)
     # Enabling entities schedules an entry reload about 30s later.
     time.sleep(40)
-    instance.wait_for_entry()
+    wait_for_entry(instance)
 
     log(f"walking the house live ({laps} laps)")
     walk(client, profile, laps=laps)
@@ -1376,7 +1372,7 @@ def run_upgrade(
         (instance.path / name).unlink(missing_ok=True)
 
     instance.start()
-    entry = instance.wait_for_entry()
+    entry = wait_for_entry(instance)
     instance.wait_for_running()
     log(f"entry {entry.get('state')} after upgrade; settling {settle:.0f}s")
     time.sleep(settle)

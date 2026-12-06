@@ -20,6 +20,12 @@ from pathlib import Path
 import time
 from typing import Any
 
+from harness import mock_config
+from harness.client import ApiError, Client
+from harness.instance import Instance
+from harness.plugins.aod import SECTIONS
+from harness.profiles import area_entities
+
 from custom_components.area_occupancy.const import (
     CONF_AREA_ID,
     CONF_AREAS,
@@ -32,10 +38,7 @@ from custom_components.area_occupancy.data.learned_state import (
     STORE_KEY_PREFIX as LEARNED_STATE_STORE_KEY_PREFIX,
 )
 
-from . import mock_config, storage
-from .client import ApiError, Client
-from .instance import Instance
-from .profiles import CHANNELS, area_entities
+from . import entry_id, read_entry
 
 #: Entities every configured area must expose, by the name they carry after
 #: the device name. Matched on friendly name rather than entity id on
@@ -111,7 +114,7 @@ def check_entry_loaded(instance: Instance, client: Client) -> Result:
     entries = [
         entry
         for entry in client.config_entries(DOMAIN)
-        if entry["entry_id"] == instance.entry_id
+        if entry["entry_id"] == entry_id(instance)
     ]
     if not entries:
         return _fail("entry_loaded", "the seeded config entry is not present")
@@ -143,11 +146,11 @@ def check_migration(instance: Instance, client: Client) -> Result:
     Returns:
         The result.
     """
-    seeded = int(instance.meta["entry_version"])
+    seeded = int(instance.integration("aod")["entry_version"])
     if seeded == CONF_VERSION:
         return _ok("migration", f"seeded at v{CONF_VERSION}, nothing to migrate")
 
-    entry = storage.read_config_entry(instance.path)
+    entry = read_entry(instance.path)
     if entry is None:
         return _fail("migration", "no config entry on disk")
 
@@ -466,7 +469,7 @@ def check_options_flow(instance: Instance, client: Client) -> Result:
     """
     nodes = _walk_flow(
         client,
-        start=lambda: client.start_options_flow(instance.entry_id),
+        start=lambda: client.start_options_flow(entry_id(instance)),
         advance=client.advance_options_flow,
         abort=client.abort_options_flow,
     )
@@ -483,7 +486,7 @@ def check_subentry_flow(instance: Instance, client: Client) -> Result:
     Returns:
         The result.
     """
-    entry = storage.read_config_entry(instance.path)
+    entry = read_entry(instance.path)
     subentries = [
         sub
         for sub in (entry or {}).get("subentries", [])
@@ -496,7 +499,7 @@ def check_subentry_flow(instance: Instance, client: Client) -> Result:
     nodes = _walk_flow(
         client,
         start=lambda: client.start_subentry_flow(
-            instance.entry_id, SUBENTRY_TYPE_AREA, subentry_id=subentry_id
+            entry_id(instance), SUBENTRY_TYPE_AREA, subentry_id=subentry_id
         ),
         advance=client.advance_subentry_flow,
         abort=client.abort_subentry_flow,
@@ -641,9 +644,7 @@ def check_export_config(instance: Instance, client: Client) -> Result:
             f"exported areas {sorted(found)} do not match {sorted(expected)}"
         )
     if not any(
-        area.get(CHANNELS["motion"].conf_key)
-        for area in areas
-        if isinstance(area, dict)
+        area.get(SECTIONS["motion"]) for area in areas if isinstance(area, dict)
     ):
         problems.append("no area exported its motion sensors")
 
@@ -670,7 +671,7 @@ def check_subentry_linkage(instance: Instance) -> Result:
     if not registry.is_file():
         return _fail("subentry_linkage", "no entity registry was written")
 
-    entry = storage.read_config_entry(instance.path)
+    entry = read_entry(instance.path)
     subentry_by_area = {
         sub["unique_id"]: sub["subentry_id"]
         for sub in (entry or {}).get("subentries", [])

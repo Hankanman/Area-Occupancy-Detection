@@ -20,6 +20,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from harness.score import TRUTH_FILE, intersect, read_truth
 import numpy as np
 
 from custom_components.area_occupancy.const import (
@@ -27,8 +28,6 @@ from custom_components.area_occupancy.const import (
     DEFAULT_SLEEP_START,
 )
 from custom_components.area_occupancy.data import room_tracker as rt
-
-from .score import TRUTH_FILE, _intersect, read_truth
 
 Span = tuple[datetime, datetime]
 
@@ -198,7 +197,7 @@ def replay(config_dir: Path) -> list[RoomReplay]:
             else np.zeros((0, total), dtype=np.int8)
         )
         occupied = _mark(
-            _intersect(truth.occupied.get(name, []), truth.covered), start, total
+            intersect(truth.occupied.get(name, []), truth.covered), start, total
         )
         rooms.append(
             RoomReplay(
