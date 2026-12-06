@@ -444,12 +444,19 @@ MAX_TICK_GAP_SECONDS: Final = 60.0
 # --- Stores retired in 2026.12.1 (#745) ---
 # The online prior (#500) and the shadow likelihoods (#603) duplicated what
 # the statistics learn live. The shadow fusion learner's weights were learned
-# on the wrong model (#501) and start again under a new key. Their Stores
-# are deleted at startup and on entry removal: (version, key prefix).
+# on the wrong model (#501) and start again under a new key. The sojourn
+# learner, presence continuity (#558) and the showering stretch (#676) were
+# superseded by the room tracker (#743), which holds a still person, a shut
+# door and a shower by modelling the room. Their Stores are deleted at
+# startup and on entry removal: (version, key prefix).
 RETIRED_STORES: Final[tuple[tuple[int, str], ...]] = (
     (2, f"{DOMAIN}.online_prior"),
     (1, f"{DOMAIN}.likelihood_shadow"),
     (1, f"{DOMAIN}.fusion"),
+    (1, f"{DOMAIN}.sojourn"),
+    (1, f"{DOMAIN}.sojourn_learner"),
+    (1, f"{DOMAIN}.continuity"),
+    (1, f"{DOMAIN}.shower_shadow"),
 )
 
 # --- Accuracy history (#499, shadow mode) ---
@@ -473,22 +480,25 @@ DOOR_HOLD_STORE_KEY_PREFIX: Final = f"{DOMAIN}.door_hold"
 # --- Shadow area transitions without the database (#603) ---
 TRANSITION_SHADOW_STORE_VERSION: Final = 1
 TRANSITION_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.transition_shadow"
-
-# --- Shadow presence continuity for open-plan rooms (#558) ---
-CONTINUITY_STORE_VERSION: Final = 1
-CONTINUITY_STORE_KEY_PREFIX: Final = f"{DOMAIN}.continuity"
-# --- Shadow showering decay stretch (#676) ---
-SHOWER_SHADOW_STORE_VERSION: Final = 1
-SHOWER_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.shower_shadow"
 # Largest gap in any next-room share that counts as agreeing.
 TRANSITION_DIFF_TOLERANCE: Final = 0.1
 
-# --- Shadow sojourn-time survival model (decay-replacement candidate) ---
-# Store version and key prefix for the per-entry learned dwell/survival
-# state, shared between the coordinator (persistence) and __init__.py
-# (removal cleanup), mirroring the continuity pair above.
-SOJOURN_STORE_VERSION: Final = 1
-SOJOURN_STORE_KEY_PREFIX: Final = f"{DOMAIN}.sojourn"
+# --- The room tracker (#743, data/room_tracker.py) ---
+# Each area's tracker: its recent steps and its own fitted values.
+ROOM_TRACKER_STORE_VERSION: Final = 1
+ROOM_TRACKER_STORE_KEY_PREFIX: Final = f"{DOMAIN}.room_tracker"
+# Its history is the largest thing the integration keeps, so it is written
+# at most this often (and at shutdown), not on every periodic save.
+ROOM_TRACKER_SAVE_INTERVAL_SECONDS: Final = 3600.0
+# Each area refits its own values this often, one area at a time.
+ROOM_TRACKER_ADAPT_INTERVAL_SECONDS: Final = 86400.0
+# An engaged area stays occupied until its probability falls below this
+# (it switches on at the threshold): the clear level until the learned
+# threshold (#499) has learned the area's own. 0.03 rather than 0.05: on the
+# harness it cut false clears by about a quarter (kitchens most, where
+# someone stands still while the next room is busy) for about 1 point of
+# accuracy, keeping every household ahead of decay on all three measures.
+ROOM_TRACKER_CLEAR_DEFAULT: Final = 0.03
 
 # --- Away mode lowering occupancy (#584) ---
 # Each area's learned away prior. The key keeps its shadow-era name so the

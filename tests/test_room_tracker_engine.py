@@ -1,0 +1,450 @@
+"""The room tracker in the engine: what changes for an area once engaged (#743)."""
+
+# ruff: noqa: SLF001
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, Mock, patch
+
+import pytest
+
+from custom_components.area_occupancy.const import ROOM_TRACKER_CLEAR_DEFAULT
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data import room_tracker as rt
+from custom_components.area_occupancy.utils import clamp_probability
+from homeassistant.util import dt as dt_util
+
+T0 = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
+
+
+def _engage(
+    coordinator: AreaOccupancyCoordinator, area_name: str, probability: float
+) -> rt.RoomTracker:
+    """Give the area an engaged tracker whose belief says ``probability``."""
+    area = coordinator.get_area(area_name)
+    channels, kinds, group = coordinator._room_tracker_inputs(area_name, area)
+    tracker = rt.RoomTracker()
+    tracker.configure(channels, kinds, group)
+    tracker.state.engaged = True
+    tracker.state.reason = ""
+    tracker._belief = [probability, 0.0, 1.0 - probability, 0.0]
+    coordinator._room_trackers[area_name] = tracker
+    return tracker
+
+
+@pytest.fixture
+def area_name(coordinator: AreaOccupancyCoordinator) -> str:
+    return coordinator.get_area_names()[0]
+
+
+class TestPresence:
+    def test_an_engaged_tracker_stands_in_for_motion_and_the_prior(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # The area's only presence sensor is its motion sensor, a tracker
+        # channel, so nothing else adds: presence is the tracker's belief.
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.83)
+        assert area.presence_probability() == pytest.approx(clamp_probability(0.83))
+
+    def test_a_tracker_that_is_not_engaged_changes_nothing(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        before = area.presence_probability()
+        tracker = _engage(coordinator, area_name, 0.83)
+        tracker.state.engaged = False
+        assert area.presence_probability() == pytest.approx(before)
+
+    def test_decay_turned_off_keeps_the_old_engine(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.83)
+        with patch.object(area.config.decay, "enabled", False):
+            assert area.room_tracker() is None
+
+
+class TestDecision:
+    @pytest.mark.parametrize(
+        ("probability", "latched", "occupied"),
+        [
+            pytest.param(0.029, True, False, id="below-clear"),
+            pytest.param(0.03, True, True, id="at-clear-held"),
+            pytest.param(0.03, False, False, id="at-clear-vacant"),
+        ],
+    )
+    def test_area_occupied_respects_the_clear_boundary(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        area_name: str,
+        probability: float,
+        latched: bool,
+        occupied: bool,
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.5)
+        coordinator._occupied_latch[area_name] = latched
+
+        with patch.object(type(area), "probability", return_value=probability):
+            assert area.occupied() is occupied
+        assert coordinator._decide_occupied(area_name, area, probability) is occupied
+
+    def test_an_engaged_area_holds_until_the_clear_level(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.5)
+        on = area.threshold()
+        decide = coordinator._decide_occupied
+        assert decide(area_name, area, on)
+        assert decide(area_name, area, ROOM_TRACKER_CLEAR_DEFAULT + 0.01)
+        assert not decide(area_name, area, ROOM_TRACKER_CLEAR_DEFAULT - 0.01)
+        # Cleared: it takes the threshold again to switch on.
+        assert not decide(area_name, area, on - 0.01)
+
+    def test_live_and_the_stuck_on_check_clear_at_the_same_level(self) -> None:
+        # The stuck-on check replays the decision as it runs live.
+        assert rt.CLEAR_DEFAULT == ROOM_TRACKER_CLEAR_DEFAULT
+
+    def test_a_decay_area_keeps_the_single_threshold(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        decide = coordinator._decide_occupied
+        assert decide(area_name, area, area.threshold())
+        assert not decide(area_name, area, area.threshold() - 0.01)
+
+
+class TestDoorHold:
+    def test_the_door_hold_floor_steps_aside(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.2)
+        door_hold_for = Mock()
+        with (
+            patch.object(area.config, "closed_door_hold", True),
+            patch.object(coordinator, "door_hold_for", door_hold_for),
+        ):
+            assert area._apply_door_hold(0.2) == 0.2
+        door_hold_for.assert_not_called()
+
+
+class TestFeeding:
+    def test_presence_like_motion_is_a_presence_channel(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        channels, kinds, _ = coordinator._room_tracker_inputs(area_name, area)
+        motion = [c for c, k in zip(channels, kinds, strict=True) if k != rt.KIND_MEDIA]
+        assert motion
+        assert all(
+            k == rt.KIND_PIR
+            for c, k in zip(channels, kinds, strict=True)
+            if c in motion
+        )
+        labeler = Mock()
+        labeler.state.pulse = dict.fromkeys(motion, False)
+        coordinator._labelers[area_name] = labeler
+        channels, kinds, _ = coordinator._room_tracker_inputs(area_name, area)
+        assert all(
+            k == rt.KIND_PRESENCE
+            for c, k in zip(channels, kinds, strict=True)
+            if c in motion
+        )
+
+    def test_each_tick_is_a_step(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        entity_class = type(next(iter(area.entities.entities.values())))
+        with patch.object(entity_class, "state", "off"):  # readable motion
+            for i in range(3):
+                coordinator._observe_room_tracker(
+                    area_name, area, T0 + timedelta(seconds=i * rt.STEP_SECONDS)
+                )
+        assert coordinator.room_tracker_for(area_name).state.history.length == 3
+
+    def test_motion_that_cannot_be_read_is_not_recorded_as_quiet(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        entity_class = type(next(iter(area.entities.entities.values())))
+        with patch.object(entity_class, "state", "off"):
+            coordinator._observe_room_tracker(area_name, area, T0)
+        with patch.object(entity_class, "state", None):  # unavailable
+            coordinator._observe_room_tracker(
+                area_name, area, T0 + timedelta(seconds=rt.STEP_SECONDS)
+            )
+        runs = coordinator.room_tracker_for(area_name).state.history.runs
+        assert runs[-1] == [rt._BREAK, 1]
+
+    async def test_the_store_is_written_at_most_hourly(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        save = Mock()
+
+        async def _save(data: object) -> None:
+            save(data)
+
+        with patch.object(coordinator._room_tracker_store, "async_save", _save):
+            await coordinator.async_save_room_trackers()
+            await coordinator.async_save_room_trackers()
+            assert save.call_count == 1
+            coordinator._stop_requested = True  # shutdown always writes
+            await coordinator.async_save_room_trackers()
+            assert save.call_count == 2
+
+
+class TestReviewFixes:
+    async def test_a_malformed_saved_room_does_not_block_other_restores(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        tracker = _engage(coordinator, area_name, 0.2)
+        tracker.state.belief = list(tracker.belief)
+        saved = {**tracker.state.to_dict(), "occupied": True}
+        damaged_name = "Damaged room"
+        removed_name = "Removed room"
+        coordinator._room_trackers.clear()
+        coordinator._occupied_latch.clear()
+
+        with (
+            patch.object(
+                coordinator._room_tracker_store,
+                "async_load",
+                return_value={damaged_name: [], removed_name: saved, area_name: saved},
+            ),
+            patch.object(coordinator._door_hold_store, "async_load", return_value={}),
+            patch.dict(
+                coordinator.areas, {damaged_name: coordinator.get_area(area_name)}
+            ),
+        ):
+            await coordinator._restore_door_state()
+
+        assert coordinator.room_tracker_for(damaged_name) is None
+        assert coordinator.room_tracker_for(removed_name) is None
+        restored = coordinator.room_tracker_for(area_name)
+        assert restored is not None
+        assert restored.engaged
+        assert restored.probability == pytest.approx(0.2)
+        assert coordinator.occupied_latch(area_name)
+
+    async def test_a_source_rename_persists_the_same_tracker_history(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        tracker = _engage(coordinator, area_name, 0.9)
+        old, *other_channels = tracker.state.channels
+        new = f"{old}_renamed"
+        tracker.observe(
+            T0,
+            channel_on={old: True},
+            doors_open=False,
+            neighbour_present={},
+            night=False,
+        )
+        assert tracker.state.history.length == 1
+        history = tracker.state.history.to_dict()
+        coordinator._room_tracker_saved = dt_util.utcnow()
+
+        with (
+            patch.object(
+                coordinator.sensor_statistics, "async_rename_entity", AsyncMock()
+            ),
+            patch.object(coordinator, "_rewrite_config_entity_id"),
+            patch.object(
+                coordinator,
+                "async_save_stores",
+                side_effect=coordinator.async_save_room_trackers,
+            ),
+            patch.object(coordinator._room_tracker_store, "async_save") as save,
+        ):
+            await coordinator.async_rename_source_entity(old, new)
+
+        save.assert_awaited_once()
+        saved = save.call_args.args[0][area_name]
+        assert saved["channels"] == [new, *other_channels]
+        assert saved["history"] == history
+        channels, kinds, group = coordinator._room_tracker_inputs(area_name, area)
+        tracker.configure(channels, kinds, group)
+        assert tracker.engaged
+        assert tracker.state.history.to_dict() == history
+
+    def test_decay_turned_off_keeps_the_single_threshold(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # Engaged but not in use (decay off): no hold at the clear level.
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.5)
+        decide = coordinator._decide_occupied
+        with patch.object(area.config.decay, "enabled", False):
+            assert decide(area_name, area, area.threshold())
+            assert not decide(area_name, area, ROOM_TRACKER_CLEAR_DEFAULT + 0.01)
+
+    def test_a_learning_reset_forgets_the_tracker(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.9)
+        coordinator._decide_occupied(area_name, area, 0.9)
+        coordinator._room_tracker_saved = T0
+        coordinator.forget_room_tracker(area_name)
+        assert coordinator.room_tracker_for(area_name) is None
+        assert coordinator.occupied_latch(area_name) is False
+        # The next save isn't held back by the hourly limit.
+        assert coordinator._room_tracker_saved is None
+
+    async def test_a_restart_keeps_a_held_room_occupied(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # Belief between the clear and switch-on levels: still held.
+        tracker = _engage(coordinator, area_name, 0.2)
+        tracker.state.belief = list(tracker._belief)
+        stored = {area_name: tracker.state.to_dict()}
+        coordinator._room_trackers.clear()
+        coordinator._occupied_latch.clear()
+        with (
+            patch.object(
+                coordinator._room_tracker_store, "async_load", return_value=stored
+            ),
+            patch.object(coordinator._door_hold_store, "async_load", return_value={}),
+        ):
+            await coordinator._restore_door_state()
+        assert coordinator.occupied_latch(area_name) is True
+
+    async def test_the_refresh_steps_the_tracker_before_reading_it(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # An arrival must count on the refresh it triggers: update() steps
+        # every tracker before it reads any area's probability.
+        order: list[str] = []
+        area = coordinator.get_area(area_name)
+        real_probability = type(area).probability
+
+        def read(self_area: object) -> float:
+            order.append("read")
+            return real_probability(self_area)
+
+        with (
+            patch.object(
+                coordinator,
+                "_observe_room_tracker",
+                side_effect=lambda *a: order.append("observe"),
+            ),
+            patch.object(type(area), "probability", read),
+        ):
+            await coordinator.update()
+        assert "observe" in order
+        assert "read" in order
+        assert order.index("read") > max(
+            i for i, what in enumerate(order) if what == "observe"
+        )
+
+    def test_a_paused_player_is_on_when_paused_is_active(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        from custom_components.area_occupancy.coordinator import (  # noqa: PLC0415
+            _channel_on,
+        )
+
+        # A real entity: the configured active states decide, not a flag.
+        entity = next(iter(coordinator.get_area(area_name).entities.entities.values()))
+        entity_class = type(entity)
+        with (
+            patch.object(entity_class, "state", "paused"),
+            patch.object(entity.type, "active_states", ["playing", "paused"]),
+        ):
+            assert _channel_on(entity) is True
+        with (
+            patch.object(entity_class, "state", "paused"),
+            patch.object(entity.type, "active_states", ["playing"]),
+        ):
+            assert _channel_on(entity) is False
+        with (
+            patch.object(entity_class, "state", "playing"),
+            patch.object(entity.type, "active_states", ["playing"]),
+            patch.object(entity_class, "is_stuck", True),
+        ):
+            assert _channel_on(entity) is False
+
+    def test_a_zero_weight_sensor_is_not_a_channel(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        channels, _, _ = coordinator._room_tracker_inputs(area_name, area)
+        assert channels
+        target = channels[0]
+        entity = area.entities.entities[target]
+        with patch.object(type(entity), "weight", 0.0):
+            silenced, _, _ = coordinator._room_tracker_inputs(area_name, area)
+        assert target not in silenced
+
+    async def test_a_restart_restores_the_saved_decision(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # Belief 0.2 is above the clear level, but the room was never held:
+        # the saved decision says vacant, and restore must not guess.
+        tracker = _engage(coordinator, area_name, 0.2)
+        tracker.state.belief = list(tracker._belief)
+        stored = {area_name: {**tracker.state.to_dict(), "occupied": False}}
+        coordinator._room_trackers.clear()
+        coordinator._occupied_latch.clear()
+        with (
+            patch.object(
+                coordinator._room_tracker_store, "async_load", return_value=stored
+            ),
+            patch.object(coordinator._door_hold_store, "async_load", return_value={}),
+        ):
+            await coordinator._restore_door_state()
+        assert coordinator.occupied_latch(area_name) is False
+
+    async def test_the_latch_is_saved_with_the_trackers(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        _engage(coordinator, area_name, 0.9)
+        coordinator._occupied_latch[area_name] = True
+        saved: list[dict] = []
+
+        async def _save(data: dict) -> None:
+            saved.append(data)
+
+        with patch.object(coordinator._room_tracker_store, "async_save", _save):
+            await coordinator.async_save_room_trackers()
+        assert saved[0][area_name]["occupied"] is True
+
+    async def test_any_failed_fit_waits_a_day(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        tracker = _engage(coordinator, area_name, 0.9)
+        tasks: list = []
+
+        def _capture(coro, _name):
+            tasks.append(coro)
+            return Mock()
+
+        with (
+            patch.object(coordinator.hass, "async_create_background_task", _capture),
+            patch(
+                "custom_components.area_occupancy.coordinator.run_adapt",
+                side_effect=RuntimeError("boom"),
+            ),
+        ):
+            coordinator._maybe_adapt_room_tracker(area_name, tracker, T0)
+            await tasks[0]
+        assert tracker.state.fitted_at is not None
+        assert coordinator._room_tracker_adapting is False
+
+    def test_channels_keep_the_trackers_order(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # A renamed sensor keeps its column (and the room its history),
+        # even when the new name sorts differently.
+        area = coordinator.get_area(area_name)
+        channels, kinds, group = coordinator._room_tracker_inputs(area_name, area)
+        tracker = rt.RoomTracker()
+        tracker.configure(list(reversed(channels)), list(reversed(kinds)), group)
+        coordinator._room_trackers[area_name] = tracker
+        ordered, _, _ = coordinator._room_tracker_inputs(area_name, area)
+        assert ordered == list(reversed(channels))

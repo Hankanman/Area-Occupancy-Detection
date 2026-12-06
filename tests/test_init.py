@@ -23,6 +23,8 @@ from custom_components.area_occupancy.const import (
     DOMAIN as DOMAIN_CONST,
     PLATFORMS,
     RETIRED_STORES,
+    ROOM_TRACKER_STORE_KEY_PREFIX,
+    ROOM_TRACKER_STORE_VERSION,
     SENSOR_HEALTH_IGNORE_STORE_KEY,
     SENSOR_HEALTH_IGNORE_STORE_VERSION,
     WASP_IN_BOX_DEPRECATION_ISSUE,
@@ -917,13 +919,13 @@ class TestAsyncRemoveEntry:
         assert _path_exists(isolated_db)
         assert _read_bytes(isolated_db) == before
 
-    async def test_removes_retired_stores(
+    async def test_removes_retired_stores_and_room_tracker(
         self,
         hass: HomeAssistant,
         mock_config_entry: Mock,
         isolated_db: Path,
     ) -> None:
-        """Removal deletes the retired online-prior and likelihood Stores (#745).
+        """Removal clears the room tracker Store and its retired predecessors.
 
         An entry removed before it ever started on 2026.12.1 still has
         them on disk; HA's storage files survive unless deleted explicitly.
@@ -934,7 +936,15 @@ class TestAsyncRemoveEntry:
         object.__setattr__(mock_config_entry, "options", {})
         hass.config_entries.async_entries = Mock(return_value=[mock_config_entry])
 
-        for version, prefix in RETIRED_STORES:
+        stores = {
+            *RETIRED_STORES,
+            (ROOM_TRACKER_STORE_VERSION, ROOM_TRACKER_STORE_KEY_PREFIX),
+            (1, f"{DOMAIN_CONST}.sojourn"),
+            (1, f"{DOMAIN_CONST}.sojourn_learner"),
+            (1, f"{DOMAIN_CONST}.continuity"),
+            (1, f"{DOMAIN_CONST}.shower_shadow"),
+        }
+        for version, prefix in stores:
             store_key = f"{prefix}.{entry_id}"
             await Store(hass, version, store_key).async_save({"Kitchen": {"k": 1}})
             # A fresh Store instance avoids Store's own load-result cache.
@@ -942,7 +952,7 @@ class TestAsyncRemoveEntry:
 
         await async_remove_entry(hass, mock_config_entry)
 
-        for version, prefix in RETIRED_STORES:
+        for version, prefix in stores:
             store = Store(hass, version, f"{prefix}.{entry_id}")
             assert await store.async_load() is None, prefix
 

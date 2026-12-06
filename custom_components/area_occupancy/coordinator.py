@@ -8,7 +8,6 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 import contextlib
 from datetime import date, datetime, timedelta
 import logging
-import math
 from typing import Any, cast
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -53,8 +52,6 @@ from .const import (
     AWAY_STORE_KEY_PREFIX,
     AWAY_STORE_VERSION,
     CONF_AREA_ID,
-    CONTINUITY_STORE_KEY_PREFIX,
-    CONTINUITY_STORE_VERSION,
     DEFAULT_LOOKBACK_DAYS,
     DEFAULT_NAME,
     DOMAIN,
@@ -71,20 +68,19 @@ from .const import (
     PRESENCE_RELEASE_HALF_LIFE,
     PRIOR_FLOOR_THRESHOLD_MARGIN,
     RETIRED_STORES,
+    ROOM_TRACKER_ADAPT_INTERVAL_SECONDS,
+    ROOM_TRACKER_CLEAR_DEFAULT,
+    ROOM_TRACKER_SAVE_INTERVAL_SECONDS,
+    ROOM_TRACKER_STORE_KEY_PREFIX,
+    ROOM_TRACKER_STORE_VERSION,
     SAVE_INTERVAL,
-    SHOWER_SHADOW_STORE_KEY_PREFIX,
-    SHOWER_SHADOW_STORE_VERSION,
-    SOJOURN_STORE_KEY_PREFIX,
-    SOJOURN_STORE_VERSION,
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
     TRANSITION_SHADOW_STORE_VERSION,
 )
-from .data.activity import ActivityId
 from .data.adjacency import Trajectory
 from .data.analysis import run_full_analysis
 from .data.away import AwayPrior, AwayPriorState, Home, HouseholdAway, anyone_home
 from .data.config import IntegrationConfig
-from .data.continuity_shadow import ContinuityShadow, ContinuityState
 from .data.door_hold import DOOR_HOLD_CONFIRMING_TYPES, DoorHold, DoorHoldState
 from .data.entity import entity_signature
 from .data.entity_type import (
@@ -113,17 +109,24 @@ from .data.prior_statistics import (
     PriorStatistics,
     zone_statistics_key,
 )
+from .data.purpose import AreaPurpose
+from .data.room_tracker import (
+    GROUP_BATHROOM,
+    GROUP_OTHER,
+    GROUP_PASSAGEWAY,
+    GROUP_SLEEPING,
+    KIND_MEDIA,
+    KIND_PIR,
+    KIND_PRESENCE,
+    RoomTracker,
+    TrackerState,
+    is_night,
+    run_adapt,
+)
 from .data.sensor_statistics import (
     LearnableSensors,
     SensorStatistics,
     learnable_sensors,
-)
-from .data.shower_shadow import ShowerShadow, ShowerState
-from .data.sojourn import (
-    SOJOURN_START_MIN_THRESHOLD_FRAC,
-    SojournShadow,
-    SojournState,
-    sojourn_context,
 )
 from .data.trajectory import TrajectoryTracker
 from .data.transition_shadow import TransitionShadow, TransitionShadowState
@@ -164,19 +167,6 @@ def _replace_strings(value: Any, old: str, new: str) -> Any:
     return value
 
 
-def _max_reading(entities: list[Any]) -> float | None:
-    """The highest finite numeric state among ``entities``, or None."""
-    readings: list[float] = []
-    for entity in entities:
-        try:
-            value = float(entity.state)
-        except TypeError, ValueError:
-            continue
-        if math.isfinite(value):
-            readings.append(value)
-    return max(readings) if readings else None
-
-
 def _motion_active(area: Area) -> bool:
     """Whether a non-stuck motion or presence sensor of the area is on (#584)."""
     return any(
@@ -204,6 +194,28 @@ def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
         and entity.type.input_type in GROUND_TRUTH_INPUT_TYPES
         and (include_stuck or getattr(entity, "is_stuck", False) is not True)
         for entity in area.entities.entities.values()
+    )
+
+
+def _channel_on(entity: Any) -> bool:
+    """A room tracker channel's raw state: in one of its configured active states.
+
+    Raw, without the motion timeout, as the defaults were fitted. A media
+    player counts in any state configured active (playing and paused by
+    default), as it did in the weighted sum. A sensor flagged stuck active
+    is off: a repair, not evidence.
+    """
+    if getattr(entity, "is_stuck", False) is True:
+        return False
+    return entity.evidence is True
+
+
+def _raw_activity(area: Area) -> bool:
+    """Whether any of an area's tracker channels is on (a neighbour's view)."""
+    return any(
+        _channel_on(entity)
+        for entity in area.entities.entities.values()
+        if entity.type.input_type in (InputType.MOTION, InputType.MEDIA)
     )
 
 
@@ -394,30 +406,19 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             GROUND_TRUTH_STORE_VERSION,
             f"{GROUND_TRUTH_STORE_KEY_PREFIX}.{self.entry_id}",
         )
-        # Presence-continuity shadow (#558) for open-plan rooms.
-        self._continuity: dict[str, ContinuityShadow] = {}
-        self._continuity_store: Store[dict[str, dict[str, Any]]] = Store(
+        # The room tracker (#743): each area's "is anyone still here?" in
+        # place of its decay, once engaged (data/room_tracker.py).
+        self._room_trackers: dict[str, RoomTracker] = {}
+        self._room_tracker_store: Store[dict[str, dict[str, Any]]] = Store(
             hass,
-            CONTINUITY_STORE_VERSION,
-            f"{CONTINUITY_STORE_KEY_PREFIX}.{self.entry_id}",
+            ROOM_TRACKER_STORE_VERSION,
+            f"{ROOM_TRACKER_STORE_KEY_PREFIX}.{self.entry_id}",
         )
-        # Sojourn-time survival shadow: learns P(still occupied | silent
-        # for s) per area from episode outcomes — the empirical decay
-        # curve the fixed exponential only approximates. Never read by
-        # the probability path.
-        self._sojourn: dict[str, SojournShadow] = {}
-        self._sojourn_store: Store[dict[str, dict[str, Any]]] = Store(
-            hass,
-            SOJOURN_STORE_VERSION,
-            f"{SOJOURN_STORE_KEY_PREFIX}.{self.entry_id}",
-        )
-        # Showering decay-stretch shadow (#676).
-        self._shower_shadows: dict[str, ShowerShadow] = {}
-        self._shower_shadow_store: Store[dict[str, dict[str, Any]]] = Store(
-            hass,
-            SHOWER_SHADOW_STORE_VERSION,
-            f"{SHOWER_SHADOW_STORE_KEY_PREFIX}.{self.entry_id}",
-        )
+        self._room_tracker_saved: datetime | None = None
+        self._room_tracker_adapting: bool = False
+        # Each area's decision last tick: an engaged area stays occupied
+        # until its probability falls below the clear level.
+        self._occupied_latch: dict[str, bool] = {}
         # Closed-door holds (#558), persisted so a restart keeps a hold.
         self._door_holds: dict[str, DoorHold] = {}
         # Areas whose Wasp in Box sensor the platform created; when the
@@ -1097,10 +1098,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for area_name, area in self.areas.items():
             self._observe_door_hold(area_name, area, now)
 
+        # Step the room trackers before any probability is read, so this
+        # refresh's evidence (an arrival) counts on this refresh (#743).
+        for area_name, area in self.areas.items():
+            self._observe_room_tracker(area_name, area, now)
+
         result = {}
         for area_name, area in self.areas.items():
             probability = area.probability()
-            is_occupied = probability >= area.threshold()
+            is_occupied = self._decide_occupied(area_name, area, probability)
             self._record_shadow_tick(area_name, area, now, probability, is_occupied)
             result[area_name] = {
                 "probability": probability,
@@ -1192,9 +1198,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             labels=self._latest_labels,
             adjacency=self._adjacency_snapshot.adjacency_index,
         )
-        self._observe_continuity(area_name, area, now, is_occupied)
-        self._observe_sojourn(area_name, area, now, probability, is_occupied)
-        self._observe_shower_shadow(area_name, area, now, is_occupied)
         self._accuracy_ticks.setdefault(
             area_name, deque(maxlen=ACCURACY_TICK_BUFFER_MAXLEN)
         ).append(
@@ -1443,181 +1446,249 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def _restore_door_state(self) -> None:
-        """Restore closed-door holds and the continuity shadow (#558)."""
+        """Restore closed-door holds (#558) and the room trackers (#743)."""
         stored_holds = await self._door_hold_store.async_load() or {}
-        stored_continuity = await self._continuity_store.async_load() or {}
-        stored_sojourn = await self._sojourn_store.async_load() or {}
-        stored_showers = await self._shower_shadow_store.async_load() or {}
+        stored_trackers = await self._room_tracker_store.async_load() or {}
+        for area_name, data in stored_trackers.items():
+            if area_name not in self.areas:
+                continue
+            try:
+                restored = RoomTracker(TrackerState.from_dict(data))
+                self._room_trackers[area_name] = restored
+                # A room held between the clear and switch-on levels must
+                # not read vacant after a restart: bring back the decision
+                # saved with the belief (an older save has none, so infer it).
+                saved = data.get("occupied")
+                if isinstance(saved, bool):
+                    self._occupied_latch[area_name] = saved
+                elif restored.engaged:
+                    self._occupied_latch[area_name] = (
+                        restored.probability >= self.clear_threshold(area_name)
+                    )
+            except (ValueError, KeyError, TypeError, AttributeError) as err:
+                # A malformed store starts the room over (on decay meanwhile).
+                _LOGGER.warning("Room tracker for %s not restored: %s", area_name, err)
         for area_name in self.areas:
             if area_name in stored_holds:
                 self._door_holds[area_name] = DoorHold(
                     DoorHoldState.from_dict(stored_holds[area_name])
                 )
-            if area_name in stored_continuity:
-                self._continuity[area_name] = ContinuityShadow(
-                    ContinuityState.from_dict(stored_continuity[area_name])
-                )
-            if area_name in stored_sojourn:
-                self._sojourn[area_name] = SojournShadow(
-                    SojournState.from_dict(stored_sojourn[area_name])
-                )
-            if area_name in stored_showers:
-                self._shower_shadows[area_name] = ShowerShadow(
-                    ShowerState.from_dict(stored_showers[area_name])
-                )
 
-    def continuity_for(self, area_name: str) -> ContinuityShadow | None:
-        """The area's presence-continuity shadow, if it has one (#558)."""
-        return self._continuity.get(area_name)
+    # --- The room tracker (#743) ---
 
-    def _observe_continuity(
-        self, area_name: str, area: Area, now: datetime, is_occupied: bool
-    ) -> None:
-        """Record one tick of the presence-continuity shadow (#558).
+    def room_tracker_for(self, area_name: str) -> RoomTracker | None:
+        """The area's room tracker, if it has one."""
+        return self._room_trackers.get(area_name)
 
-        Open-plan rooms only: a room with the closed-door hold already
-        holds, and one without decay never clears.
+    def forget_room_tracker(self, area_name: str) -> None:
+        """Drop the area's room tracker and its decision (a learning reset).
+
+        The area goes back to decay and starts collecting history again. A
+        fit still running applies to the dropped tracker, not the new one,
+        and the next save isn't held back by the hourly limit.
         """
-        if area.config.closed_door_hold or not area.config.decay.enabled:
-            self._continuity.pop(area_name, None)
-            return
-        # The adjacency silence score that drove continuity's stretch went
-        # with the decay modifier (#690). Continuity folds into sojourn
-        # (#745), so until then its stretch is neutral.
-        ratio = 1.0
+        _ = self._room_trackers.pop(area_name, None)
+        _ = self._occupied_latch.pop(area_name, None)
+        self._room_tracker_saved = None
+
+    def room_tracker_engaged(self, area_name: str) -> bool:
+        """Whether the area uses its room tracker in place of decay."""
+        tracker = self._room_trackers.get(area_name)
+        return tracker is not None and tracker.engaged
+
+    def clear_threshold(self, area_name: str) -> float:
+        """The level below which an engaged area's occupancy clears.
+
+        It switches on at :meth:`on_threshold`. The learned level (#499)
+        once the area's tracker has learned one, else the default.
+        """
+        tracker = self._room_trackers.get(area_name)
+        if tracker is not None and tracker.state.learned_clear is not None:
+            return tracker.state.learned_clear
+        return ROOM_TRACKER_CLEAR_DEFAULT
+
+    def on_threshold(self, area_name: str, area: Area) -> float:
+        """The level at which the area switches on.
+
+        For an area on its room tracker, the learned level (#499) once it
+        has one (within 0.15 of the slider); otherwise the slider.
+        """
+        tracker = self._room_trackers.get(area_name)
+        if (
+            tracker is not None
+            and tracker.state.learned_on is not None
+            and area.room_tracker() is not None
+        ):
+            return tracker.state.learned_on
+        return area.threshold()
+
+    def _decide_occupied(self, area_name: str, area: Area, probability: float) -> bool:
+        """This tick's decision, remembered for the next.
+
+        Occupied at the switch-on level or above. An area on its room
+        tracker then stays occupied until the probability falls below the
+        clear level: its belief dips a little whenever the room goes quiet,
+        and that must not clear someone sitting still. Decay areas keep the
+        single threshold.
+        """
+        occupied = probability >= self.on_threshold(area_name, area)
+        if (
+            not occupied
+            and self._occupied_latch.get(area_name, False)
+            # In use, not just engaged: decay off keeps an area off it.
+            and area.room_tracker() is not None
+        ):
+            occupied = probability >= self.clear_threshold(area_name)
+        self._occupied_latch[area_name] = occupied
+        return occupied
+
+    def occupied_latch(self, area_name: str) -> bool:
+        """The area's decision as of the last tick."""
+        return self._occupied_latch.get(area_name, False)
+
+    def _room_tracker_inputs(
+        self, area_name: str, area: Area
+    ) -> tuple[list[str], list[str], str]:
+        """The area's tracker channels, their kinds, and its purpose group.
+
+        Channels are its motion sensors and media players. A motion sensor
+        the ground-truth labeller has found holds "on" while someone is
+        there (mmWave and the like) is a presence channel, otherwise PIR.
+        """
+        labeler = self._labelers.get(area_name)
+        pulse = labeler.state.pulse if labeler is not None else {}
+        channels: list[str] = []
+        kinds: list[str] = []
+        # The tracker's own order first, so a renamed sensor keeps its
+        # column and the room's history; anything new after it, sorted.
+        tracker = self._room_trackers.get(area_name)
+        known = tracker.state.channels if tracker is not None else []
+        present = area.entities.entities
+        order = [c for c in known if c in present] + sorted(
+            c for c in present if c not in known
+        )
+        for entity_id in order:
+            entity = area.entities.entities[entity_id]
+            if entity.weight <= 0:
+                # Weight 0 excludes a sensor, as it does in the weighted sum.
+                continue
+            if entity.type.input_type == InputType.MOTION:
+                channels.append(entity_id)
+                kinds.append(
+                    KIND_PRESENCE if pulse.get(entity_id) is False else KIND_PIR
+                )
+            elif entity.type.input_type == InputType.MEDIA:
+                channels.append(entity_id)
+                kinds.append(KIND_MEDIA)
+        purpose = area.purpose.purpose
+        if purpose == AreaPurpose.SLEEPING:
+            group = GROUP_SLEEPING
+        elif purpose == AreaPurpose.PASSAGEWAY:
+            group = GROUP_PASSAGEWAY
+        elif purpose == AreaPurpose.BATHROOM:
+            group = GROUP_BATHROOM
+        else:
+            group = GROUP_OTHER
+        return channels, kinds, group
+
+    def _observe_room_tracker(self, area_name: str, area: Area, now: datetime) -> None:
+        """Step the area's room tracker, and start its daily fit when due."""
+        channels, kinds, group = self._room_tracker_inputs(area_name, area)
+        tracker = self._room_trackers.setdefault(area_name, RoomTracker())
+        tracker.configure(channels, kinds, group)
         neighbours = self._adjacency_snapshot.adjacency_index.get(area_name, set())
-        present, doors_open, neighbour_labels = self._episode_inputs(area, neighbours)
-        self._continuity.setdefault(area_name, ContinuityShadow()).observe(
+        entities = area.entities.entities.values()
+        # None when a door can't be read: the tracker keeps the last known
+        # state rather than see an opening when it comes back.
+        doors_open = _doors_open(
+            str(e.state) for e in entities if e.type.input_type == InputType.DOOR
+        )
+        # Motion that can't be read is unseen, not quiet. Media players are
+        # often unavailable when off, so they don't count here.
+        motion = [e for e in entities if e.type.input_type == InputType.MOTION]
+        observed = not motion or any(
+            e.state not in (None, "unknown", "unavailable") for e in motion
+        )
+        tracker.observe(
             now,
-            present=present,
-            occupied=is_occupied,
+            channel_on={
+                entity_id: _channel_on(area.entities.entities[entity_id])
+                for entity_id in channels
+            },
             doors_open=doors_open,
-            neighbours=neighbour_labels,
-            half_life_ratio=ratio,
-        )
-
-    def _episode_inputs(
-        self, area: Area, neighbours: set[str]
-    ) -> tuple[bool, bool, dict[str, bool]]:
-        """Shared per-tick inputs for the episode-based shadows (#558/#sojourn).
-
-        Returns ``(present, doors_open, neighbour_labels)``: whether any
-        ground-truth sensor is active, whether a door reads open, and each
-        adjacent area's latest ground-truth label.
-        """
-        return (
-            _ground_truth_present(area),
-            any(
-                str(entity.state) in ("on", "open")
-                for entity in area.entities.entities.values()
-                if entity.type.input_type == InputType.DOOR
-            ),
-            {n: self._latest_labels.get(n, False) for n in neighbours},
-        )
-
-    def _observe_sojourn(
-        self,
-        area_name: str,
-        area: Area,
-        now: datetime,
-        probability: float,
-        is_occupied: bool,
-    ) -> None:
-        """Record one tick of the sojourn-time survival shadow.
-
-        Same episode gating as continuity: open-plan rooms only — a room
-        with the closed-door hold already holds, and one without decay
-        never clears, so neither produces informative silence episodes.
-        """
-        if area.config.closed_door_hold or not area.config.decay.enabled:
-            _ = self._sojourn.pop(area_name, None)
-            return
-        neighbours = self._adjacency_snapshot.adjacency_index.get(area_name, set())
-        present, doors_open, neighbour_labels = self._episode_inputs(area, neighbours)
-        # The baseline the learned curve is scored against: the slowest
-        # effective entity half-life — the fade that actually governs how
-        # long the room stays on once evidence stops (max, since the room
-        # clears when the LAST evidence decays out). getattr keeps
-        # attribute-stubbed entities in tests from breaking the shadow.
-        half_life = max(
-            (
-                hl
-                for entity in area.entities.entities.values()
-                if (hl := getattr(getattr(entity, "decay", None), "half_life", 0.0)) > 0
-            ),
-            default=float(area.config.decay.half_life),
-        )
-        # Episodes may start on a near-threshold probability too: the
-        # binary decision gives up before the person actually leaves,
-        # and those borderline silences are exactly what the learned
-        # curve exists to measure.
-        room_held = is_occupied or probability >= (
-            area.threshold() * SOJOURN_START_MIN_THRESHOLD_FRAC
-        )
-        self._sojourn.setdefault(area_name, SojournShadow()).observe(
-            now,
-            room_held=room_held,
-            present=present,
-            doors_open=doors_open,
-            neighbours=neighbour_labels,
-            half_life_seconds=half_life,
-            context=sojourn_context(
+            neighbour_present={
+                name: _raw_activity(self.areas[name])
+                for name in neighbours
+                if name in self.areas
+            },
+            night=is_night(
                 now,
                 self.integration_config.sleep_start,
                 self.integration_config.sleep_end,
             ),
+            observed=observed,
         )
 
-    def sojourn_for(self, area_name: str) -> SojournShadow | None:
-        """The area's sojourn-time survival shadow, if it has one."""
-        return self._sojourn.get(area_name)
-
-    async def async_save_sojourn(self) -> None:
-        """Persist the sojourn shadows via the HA storage helper."""
-        await self._sojourn_store.async_save(
-            {name: s.state.to_dict() for name, s in self._sojourn.items()}
-        )
-
-    def shower_shadow_for(self, area_name: str) -> ShowerShadow | None:
-        """The area's showering decay-stretch shadow, if it has one (#676)."""
-        return self._shower_shadows.get(area_name)
-
-    def _observe_shower_shadow(
-        self, area_name: str, area: Area, now: datetime, is_occupied: bool
+    def _maybe_adapt_room_tracker(
+        self, area_name: str, tracker: RoomTracker, now: datetime
     ) -> None:
-        """Record one tick of the showering decay-stretch shadow (#676).
-
-        Only areas with a humidity sensor and decay: showering is detected
-        from humidity, and a room that never decays never clears.
-        """
-        sensors = [
-            entity
-            for entity in area.entities.entities.values()
-            if entity.type.input_type == InputType.HUMIDITY
-        ]
-        if not sensors or not area.config.decay.enabled:
-            _ = self._shower_shadows.pop(area_name, None)
+        """Start the area's daily fit if it's due and no other is running."""
+        if self._room_tracker_adapting or self._stop_requested:
             return
-        self._shower_shadows.setdefault(area_name, ShowerShadow()).observe(
-            now,
-            present=_ground_truth_present(area),
-            occupied=is_occupied,
-            showering=area.detected_activity().activity_id
-            in (ActivityId.SHOWERING, ActivityId.BATHING),
-            humidity=_max_reading(sensors),
+        fitted = tracker.state.fitted_at
+        if (
+            fitted is not None
+            and (now - fitted).total_seconds() < ROOM_TRACKER_ADAPT_INTERVAL_SECONDS
+        ):
+            return
+        area = self.areas.get(area_name)
+        if area is None:
+            return
+        self._room_tracker_adapting = True
+        job = tracker.snapshot(slider=area.threshold())
+        sleep_start = self.integration_config.sleep_start
+        sleep_end = self.integration_config.sleep_end
+
+        async def _adapt() -> None:
+            try:
+                result = await self.hass.async_add_executor_job(
+                    run_adapt, job, sleep_start, sleep_end
+                )
+                tracker.apply_adapt(job, result, dt_util.utcnow())
+            except Exception as err:  # noqa: BLE001
+                # Best effort, whatever went wrong: a failure that left
+                # fitted_at alone would repeat the fit every tick and starve
+                # the rooms after this one.
+                _LOGGER.warning("Room tracker fit failed for %s: %s", area_name, err)
+                # Try again tomorrow, not every tick.
+                tracker.state.fitted_at = dt_util.utcnow()
+            finally:
+                self._room_tracker_adapting = False
+
+        _ = self.hass.async_create_background_task(
+            _adapt(), f"{DOMAIN} room tracker fit {area_name}"
         )
 
-    async def async_save_shower_shadow(self) -> None:
-        """Persist the showering decay-stretch shadow via the HA storage helper."""
-        await self._shower_shadow_store.async_save(
-            {name: s.state.to_dict() for name, s in self._shower_shadows.items()}
+    async def async_save_room_trackers(self) -> None:
+        """Persist the room trackers, at most hourly (and at shutdown)."""
+        now = dt_util.utcnow()
+        if (
+            not self._stop_requested
+            and self._room_tracker_saved is not None
+            and (now - self._room_tracker_saved).total_seconds()
+            < ROOM_TRACKER_SAVE_INTERVAL_SECONDS
+        ):
+            return
+        await self._room_tracker_store.async_save(
+            {
+                name: {
+                    **t.state.to_dict(),
+                    "occupied": self._occupied_latch.get(name, False),
+                }
+                for name, t in self._room_trackers.items()
+            }
         )
-
-    async def async_save_continuity(self) -> None:
-        """Persist the presence-continuity shadow via the HA storage helper."""
-        await self._continuity_store.async_save(
-            {name: c.state.to_dict() for name, c in self._continuity.items()}
-        )
+        self._room_tracker_saved = now
 
     async def async_save_door_holds(self) -> None:
         """Persist the closed-door holds via the HA storage helper."""
@@ -2249,9 +2320,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ("house context", self.async_save_house_context),
             ("live transition counts", self.async_save_transition_shadow),
             ("ground-truth labellers", self.async_save_ground_truth),
-            ("continuity shadow", self.async_save_continuity),
-            ("shower shadow", self.async_save_shower_shadow),
-            ("sojourn shadow", self.async_save_sojourn),
+            ("room trackers", self.async_save_room_trackers),
             ("closed-door holds", self.async_save_door_holds),
             ("away priors", self.async_save_away_priors),
             ("accuracy history", self.async_save_accuracy_history),
@@ -2681,6 +2750,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             correlations = self._cached_correlations.get(area_name)
             if correlations is not None and old in correlations:
                 correlations[new] = correlations.pop(old)
+            tracker = self._room_trackers.get(area_name)
+            if tracker is not None:
+                # Same column, same history: the room isn't started over.
+                tracker.state.channels = [
+                    new if c == old else c for c in tracker.state.channels
+                ]
+                # Save it with the new config, not up to an hour later: a
+                # crash in between would read the new id as a new channel.
+                self._room_tracker_saved = None
             labeler = self._labelers.get(area_name)
             if labeler is not None:
                 state = labeler.state
@@ -2739,6 +2817,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         # A power cut skips the stop event: this bounds what it can lose.
         await self.async_save_stores()
+        # Room tracker fits are started from here, off the refresh path
+        # (refreshes never touch the executor): one area at a time, each
+        # once a day.
+        now = dt_util.utcnow()
+        for area_name, tracker in self._room_trackers.items():
+            self._maybe_adapt_room_tracker(area_name, tracker, now)
 
         # Reschedule the timer — but not if shutdown was signalled while
         # the Stores saved. Otherwise we leak a registered callback that
@@ -2814,8 +2898,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now = dt_util.utcnow()
             self._observe_household_motion(now)
             for area_name, area in self.areas.items():
+                self._observe_room_tracker(area_name, area, now)
+            for area_name, area in self.areas.items():
                 probability = area.probability()
-                is_occupied = probability >= area.threshold()
+                is_occupied = self._decide_occupied(area_name, area, probability)
                 self._record_shadow_tick(area_name, area, now, probability, is_occupied)
             self._observe_zones(now)
             self._observe_house_context(now)

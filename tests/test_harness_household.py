@@ -829,3 +829,91 @@ class TestSimulation:
             assert restated.state == (
                 "on" if _at(people[person.slug], seam).home else "off"
             )
+
+
+def _couple(days: int, seed: str = "test") -> tuple[datetime, datetime, dict]:
+    start = TERM_MONDAY.astimezone(UTC)
+    end = start + timedelta(days=days)
+    people = household.timelines(
+        household.COUPLE, start=start, end=end, time_zone=TZ_NAME, seed=seed
+    )
+    return start, end, people
+
+
+class TestCoupleLife:
+    """The second household: different people, rooms and layout."""
+
+    def test_everyone_is_somewhere_all_the_time(self) -> None:
+        start, end, people = _couple(21)
+        for slug, timeline in people.items():
+            assert timeline[0].start == start, slug
+            assert timeline[-1].end == end, slug
+            for before, after in pairwise(timeline):
+                assert before.end == after.start, slug
+
+    def test_every_place_is_one_of_its_rooms(self) -> None:
+        # The place map turns the plans' kitchen, bathroom and hallway into
+        # this house's rooms; nothing is left pointing at the family's.
+        rooms = {area.slug for area in get_profile("couple").areas}
+        _, _, people = _couple(21)
+        pet = household.pet_timeline(
+            household.COUPLE,
+            start=TERM_MONDAY.astimezone(UTC),
+            end=TERM_MONDAY.astimezone(UTC) + timedelta(days=21),
+            time_zone=TZ_NAME,
+            seed="test",
+        )
+        places = {s.place for timeline in [*people.values(), pet] for s in timeline}
+        assert places <= rooms | {OUT, household.ELSEWHERE}
+        assert {"living_kitchen", "ensuite", "office", "landing"} <= places
+
+    def test_walks_follow_the_house_plan(self) -> None:
+        # Room to room only through a door: the en suite through the
+        # bedroom, upstairs through the hall and the landing.
+        doors = {frozenset(pair) for pair in household.COUPLE.doors}
+        _, _, people = _couple(21)
+        moves = jumps = 0
+        for timeline in people.values():
+            for before, after in pairwise(timeline):
+                if before.home and after.home and before.place != after.place:
+                    moves += 1
+                    jumps += frozenset((before.place, after.place)) not in doors
+        # A stay too short to walk out of skips its walk; that's all.
+        assert moves > 1000
+        assert jumps / moves < 0.01
+
+    def test_after_a_night_shift_she_sleeps_through_the_day(self) -> None:
+        _, _, people = _couple(21)
+        priya = people["priya"]
+        mornings = {
+            s.end.astimezone(TZ).date()
+            for s in priya
+            if s.label == "night shift" and s.end.astimezone(TZ).hour < 12
+        }
+        assert mornings, "three weeks should include a run of nights"
+        for day in mornings:
+            noon = datetime.combine(day, datetime.min.time(), TZ) + timedelta(hours=12)
+            segment = _at(priya, noon.astimezone(UTC))
+            assert (segment.place, segment.asleep) == ("bedroom", True), day
+
+    def test_he_works_upstairs_on_weekdays(self) -> None:
+        _, _, people = _couple(7)
+        tuesday = TERM_MONDAY + timedelta(days=1)
+        assert _at(people["tom"], _local(tuesday, 10.5)).place == "office"
+
+    def test_the_dog_is_out_only_with_tom(self) -> None:
+        start, end, people = _couple(14)
+        dog = household.pet_timeline(
+            household.COUPLE, start=start, end=end, time_zone=TZ_NAME, seed="test"
+        )
+        assert "biscuit" not in people
+        for stay in dog:
+            if stay.place == OUT and stay.label == "walk":
+                middle = stay.start + (stay.end - stay.start) / 2
+                assert _at(people["tom"], middle).place == OUT
+
+    def test_the_family_house_is_unchanged(self) -> None:
+        # A household without a room plan keeps every walk through the
+        # hallway, so adding the couple's house changed nothing here.
+        assert not FAMILY.doors
+        assert not FAMILY.places

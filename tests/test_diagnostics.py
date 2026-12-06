@@ -8,6 +8,11 @@ from unittest.mock import patch
 import pytest
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.room_tracker import (
+    GROUP_OTHER,
+    KIND_PIR,
+    RoomTracker,
+)
 from custom_components.area_occupancy.diagnostics import (
     async_get_config_entry_diagnostics,
 )
@@ -30,6 +35,38 @@ def entry_with_runtime_data(
 
 class TestDiagnosticsExport:
     """Cover the public async_get_config_entry_diagnostics entry point."""
+
+    @pytest.mark.parametrize("decay_enabled", [True, False])
+    async def test_room_tracker_distinguishes_engagement_from_use(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        entry_with_runtime_data,
+        decay_enabled: bool,
+    ) -> None:
+        """An engaged tracker is visible even when decay is disabled."""
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        tracker = RoomTracker()
+        tracker.configure(["binary_sensor.room_motion"], [KIND_PIR], GROUP_OTHER)
+        tracker.state.engaged = True
+        with (
+            patch.object(area.config.decay, "enabled", decay_enabled),
+            patch.object(coordinator, "room_tracker_for", return_value=tracker),
+        ):
+            result = await async_get_config_entry_diagnostics(
+                hass, entry_with_runtime_data
+            )
+
+        snapshot = next(a for a in result["areas"] if a["area_name"] == area_name)
+        block = snapshot["current"]["room_tracker"]
+        assert block["engaged"] is True
+        assert block["in_use"] is decay_enabled
+        assert block["channels"] == {"binary_sensor.room_motion": KIND_PIR}
+        assert block["on_threshold"] == area.threshold()
+        assert block["clear_threshold"] == 0.03
+        assert block["learned_threshold"]["on"] is None
+        assert block["learned_threshold"]["clear"] is None
 
     @pytest.mark.asyncio
     async def test_returns_full_snapshot(

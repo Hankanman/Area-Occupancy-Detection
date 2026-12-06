@@ -7,7 +7,6 @@ to how scoring counts shows up as a wrong number, not a vague drift.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-import json
 import sqlite3
 
 import pytest
@@ -201,52 +200,3 @@ class TestInstance:
     def test_no_truth_is_an_error(self, tmp_path) -> None:
         with pytest.raises(FileNotFoundError):
             score.score_instance(tmp_path, [("kitchen", "Kitchen")])
-
-
-class TestSojournAudit:
-    def test_labels_are_checked_against_the_truth(self, tmp_path) -> None:
-        """Kitchen occupied 0-10 and 40-50 min.
-
-        Three episodes: an exit at 10 min (right), an exit at 45 min (wrong:
-        someone was in), and a resume from 10 to 40 min (the room emptied
-        in between: a missed exit). Precision 1/2, recall 1/(1 + 1).
-        """
-        log = score.TruthLog(tmp_path / score.TRUTH_FILE, reset=True)
-        log.window(_at(0), _at(60))
-        log("Kitchen", _at(0), _at(10))
-        log("Kitchen", _at(40), _at(50))
-        storage = tmp_path / ".storage"
-        storage.mkdir(exist_ok=True)
-
-        def episode(start: float, silence: float, outcome: str) -> dict:
-            return {
-                "start": _at(start).isoformat(),
-                "end": _at(start + silence / 60).isoformat(),
-                "silence_seconds": silence,
-                "outcome": outcome,
-                "exit_weight": 1.0 if outcome == "exits" else 0.0,
-                "context": "",
-                "half_life_seconds": 300.0,
-            }
-
-        (storage / "area_occupancy.sojourn.entry").write_text(
-            json.dumps(
-                {
-                    "data": {
-                        "Kitchen": {
-                            "episodes": [
-                                episode(9, 60, "exits"),
-                                episode(44, 60, "exits"),
-                                episode(10, 1800, "resumed"),
-                            ]
-                        }
-                    }
-                }
-            )
-        )
-        (audit,) = score.audit_sojourn(tmp_path, [("kitchen", "Kitchen")])
-        assert (audit.exits, audit.exits_right) == (2, 1)
-        assert (audit.resumed, audit.resumed_emptied) == (1, 1)
-        assert audit.exit_precision == 0.5
-        assert audit.exit_recall == 0.5
-        assert "Kitchen" in score.format_audit([audit])
