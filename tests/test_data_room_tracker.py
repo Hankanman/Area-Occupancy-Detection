@@ -559,6 +559,62 @@ class TestTracker:
         assert history.length == length + 1
         assert history.runs[-1] == [rt._BREAK, 1]  # noqa: SLF001
 
+    def test_an_unreadable_look_in_a_step_already_taken_leaves_it(self) -> None:
+        room = Room()
+        room.walk_in()
+        before = [list(run) for run in room.tracker.state.history.runs]
+        belief = room.tracker.belief
+        room.tracker.observe(
+            T0 + timedelta(seconds=(room.t - 1) * STEP),
+            channel_on={PIR: False},
+            doors_open=False,
+            neighbour_present={"Hall": False},
+            night=False,
+            observed=False,
+        )
+        assert room.tracker.state.history.runs == before
+        assert room.tracker.belief == belief
+
+    def test_a_quiet_floor_never_breaks_a_row(self) -> None:
+        room = Room()
+        room.walk_in()
+        room.quiet(5)
+        steps = room.tracker.state.history.steps(1, None, None)
+        prior = rt.default_params(rt.GROUP_OTHER, [rt.KIND_PIR])
+        for key in range(4):
+            row = prior.transitions[key, rt.ACTIVE]
+            # No-signal keys: a very high quiet departure. Signal keys: a
+            # row with little room left for the floor to rise into.
+            row[:] = [0.05, 0.05, 0.9, 1e-7] if key < 2 else [0.0999, 0.8, 0.1, 1e-7]
+        fitted, _ = rt.fit(
+            prior.copy(),
+            steps,
+            None,
+            iterations=1,
+            prior=prior,
+            transition_prior=1e9,
+        )
+        assert (fitted.transitions >= 0).all()
+        assert fitted.transitions.sum(axis=2) == pytest.approx(1.0)
+
+    def test_a_rejected_fit_keeps_an_engaged_room(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        real_fit = rt.fit
+
+        def broken(*args, **kwargs):
+            fitted, smoothed = real_fit(*args, **kwargs)
+            fitted.transitions[0, 0, 0] = np.nan
+            return fitted, smoothed
+
+        monkeypatch.setattr(rt, "fit", broken)
+        job = self._week_job()
+        job.engaged = True
+        result = rt.run_adapt(job, None, None)
+        assert result.params is None
+        assert result.engaged is True
+        assert result.reason == ""
+
     def test_a_fit_taken_before_the_kinds_changed_is_refused(self) -> None:
         room = Room()
         room.walk_in()

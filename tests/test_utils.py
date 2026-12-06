@@ -1303,6 +1303,23 @@ class TestTrackerPresenceSleepFloor:
         )
         assert result == pytest.approx(clamp_probability(expected))
 
+    def test_a_hand_worked_case(self) -> None:
+        # An idle sensor adds nothing to the weighted sum beyond the prior's
+        # own bias, so the other sensors read exactly the prior and the
+        # tracker stands alone, whatever the prior. Worked by hand, with a
+        # tracker at 0.9 and a prior of 0.2:
+        #   z = logit(0.9) + (logit(0.2) + 0) - logit(0.2) = logit(0.9)
+        #   probability = 0.9
+        # A wrong sign or a missing prior term would move it off 0.9.
+        result = tracker_presence_probability(
+            {"s": self._sleep(evidence=False)},
+            0.9,
+            [],
+            prior=0.2,
+            threshold=0.5,
+        )
+        assert result == pytest.approx(0.9)
+
     def test_an_idle_sleep_sensor_sets_no_floor(self) -> None:
         result = tracker_presence_probability(
             {"s": self._sleep(evidence=False)}, 0.01, [], prior=self.PRIOR

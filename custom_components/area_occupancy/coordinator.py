@@ -1455,10 +1455,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             try:
                 restored = RoomTracker(TrackerState.from_dict(data))
                 self._room_trackers[area_name] = restored
-                # The latch isn't stored: a room the tracker still holds
-                # (belief between the clear and switch-on levels) must not
-                # read vacant after a restart.
-                if restored.engaged:
+                # A room held between the clear and switch-on levels must
+                # not read vacant after a restart: bring back the decision
+                # saved with the belief (an older save has none, so infer it).
+                saved = data.get("occupied")
+                if isinstance(saved, bool):
+                    self._occupied_latch[area_name] = saved
+                elif restored.engaged:
                     self._occupied_latch[area_name] = (
                         restored.probability >= self.clear_threshold(area_name)
                     )
@@ -1566,6 +1569,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         for entity_id in order:
             entity = area.entities.entities[entity_id]
+            if entity.weight <= 0:
+                # Weight 0 excludes a sensor, as it does in the weighted sum.
+                continue
             if entity.type.input_type == InputType.MOTION:
                 channels.append(entity_id)
                 kinds.append(
@@ -1649,7 +1655,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     run_adapt, job, sleep_start, sleep_end
                 )
                 tracker.apply_adapt(job, result, dt_util.utcnow())
-            except (ValueError, FloatingPointError, MemoryError) as err:
+            except Exception as err:  # noqa: BLE001
+                # Best effort, whatever went wrong: a failure that left
+                # fitted_at alone would repeat the fit every tick and starve
+                # the rooms after this one.
                 _LOGGER.warning("Room tracker fit failed for %s: %s", area_name, err)
                 # Try again tomorrow, not every tick.
                 tracker.state.fitted_at = dt_util.utcnow()
@@ -1671,7 +1680,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             return
         await self._room_tracker_store.async_save(
-            {name: t.state.to_dict() for name, t in self._room_trackers.items()}
+            {
+                name: {
+                    **t.state.to_dict(),
+                    "occupied": self._occupied_latch.get(name, False),
+                }
+                for name, t in self._room_trackers.items()
+            }
         )
         self._room_tracker_saved = now
 
@@ -2741,6 +2756,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 tracker.state.channels = [
                     new if c == old else c for c in tracker.state.channels
                 ]
+                # Save it with the new config, not up to an hour later: a
+                # crash in between would read the new id as a new channel.
+                self._room_tracker_saved = None
             labeler = self._labelers.get(area_name)
             if labeler is not None:
                 state = labeler.state

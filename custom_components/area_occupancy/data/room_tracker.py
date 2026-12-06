@@ -665,8 +665,11 @@ def fit(
                     (ACTIVE, EMPTY, _QUIET_LEAVE),
                     (EMPTY, ACTIVE, _QUIET_ENTER),
                 ):
-                    m[i, j] = max(m[i, j], floor, float(quiet[i, j]))
-                    m[i, i] = 1.0 - (m[i].sum() - m[i, i])
+                    # Never more than the row has left: the diagonal stays a
+                    # probability.
+                    room = 1.0 - (m[i].sum() - m[i, i] - m[i, j])
+                    m[i, j] = min(max(m[i, j], floor, float(quiet[i, j])), room)
+                    m[i, i] = max(1.0 - (m[i].sum() - m[i, i]), 0.0)
             new_t[key] = m
         result.transitions = new_t
         # Emissions.
@@ -1128,9 +1131,14 @@ def run_adapt(
         emission_prior=ADAPT_EMISSION_PRIOR,
     )
     if not _finite(fitted):
-        # A degenerate fit must never be stored or engage the room.
+        # A degenerate fit is never stored and never engages a room, but it
+        # doesn't drop one already engaged: it keeps its last good values.
         return AdaptResult(
-            None, None, False, "fit failed: non-finite values", stuck_days=stuck_days
+            None,
+            None,
+            job.engaged,
+            "" if job.engaged else "fit failed: non-finite values",
+            stuck_days=stuck_days,
         )
     keys = _keys(signal_series(steps), steps)
     p_occ = occupied_probability(forward(fitted, _emission_matrix(fitted, steps), keys))
@@ -1314,7 +1322,9 @@ class RoomTracker:
             slot = history.slot_of(now)
             last = history.length - 1
             if slot <= last:
-                if slot == last and self._before is not None:
+                # An unreadable look doesn't revise the step: the last
+                # readable one stands (unseen, not quiet).
+                if observed and slot == last and self._before is not None:
                     self._revise(on, doors_open, neighbour_present, night)
                 return
             missing = slot - last - 1
