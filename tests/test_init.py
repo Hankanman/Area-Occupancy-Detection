@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -103,6 +104,37 @@ class TestAsyncSetupEntry:
                 pytest.raises(ConfigEntryNotReady),
             ):
                 await async_setup_entry(hass, mock_config_entry)
+
+    async def test_setup_reads_the_tracker_defaults_off_the_event_loop(
+        self, hass: HomeAssistant, mock_config_entry: Mock
+    ) -> None:
+        """The defaults file is read in the executor, before the first refresh."""
+        self._ensure_domain_not_in_hass_data(hass)
+        order: list[str] = []
+        thread_names: list[str] = []
+
+        def preload() -> None:
+            order.append("preload")
+            thread_names.append(threading.current_thread().name)
+
+        async def refresh() -> None:
+            order.append("refresh")
+            raise RuntimeError("stop after the first refresh")
+
+        with (
+            patch("custom_components.area_occupancy.preload_defaults", new=preload),
+            patch(
+                "custom_components.area_occupancy.AreaOccupancyCoordinator"
+            ) as mock_coordinator_class,
+        ):
+            mock_coordinator = Mock()
+            mock_coordinator.async_config_entry_first_refresh = refresh
+            mock_coordinator_class.return_value = mock_coordinator
+            with pytest.raises(ConfigEntryNotReady):
+                await async_setup_entry(hass, mock_config_entry)
+
+        assert order == ["preload", "refresh"]
+        assert thread_names != [threading.main_thread().name]
 
     async def test_async_setup_entry_success(
         self, hass: HomeAssistant, mock_config_entry: Mock

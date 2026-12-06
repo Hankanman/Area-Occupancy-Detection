@@ -314,6 +314,16 @@ def _load_defaults() -> dict[str, Any]:
         return {}
 
 
+def preload_defaults() -> None:
+    """Read the shipped defaults now.
+
+    The file is read once and cached, and the first read is blocking I/O, so
+    setup calls this in the executor before the first refresh rather than
+    letting a tracker's first step do it on the event loop.
+    """
+    _ = _load_defaults()
+
+
 def default_params(group: str, kinds: list[str]) -> TrackerParams:
     """The shipped starting values for a room of ``group`` with these channels.
 

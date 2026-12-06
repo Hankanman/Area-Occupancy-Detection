@@ -799,3 +799,24 @@ class TestTracker:
     def test_malformed_params_are_rejected(self) -> None:
         with pytest.raises(ValueError, match="malformed"):
             rt.TrackerParams.from_dict({"transitions": [[0.5]], "emissions": []}, 1)
+
+
+class TestDefaultsFile:
+    def test_preloading_is_the_only_read(self, monkeypatch) -> None:
+        """Once preloaded, a tracker's first step reads nothing from disk."""
+        reads: list[str] = []
+
+        class Fake:
+            def read_text(self) -> str:
+                reads.append("read")
+                return '{"groups": {}}'
+
+        monkeypatch.setattr(rt, "_DEFAULTS_FILE", Fake())
+        rt._load_defaults.cache_clear()  # noqa: SLF001
+        try:
+            rt.preload_defaults()
+            rt.default_params("living", [PIR])
+            rt.default_params("living", [PIR])
+            assert reads == ["read"]
+        finally:
+            rt._load_defaults.cache_clear()  # noqa: SLF001

@@ -72,6 +72,7 @@ from .data.prior_statistics import (
     recorder_ready,
     zone_statistics_key,
 )
+from .data.room_tracker import preload_defaults
 from .data.sensor_statistics import (
     STORE_KEY_PREFIX as SENSOR_STATISTICS_STORE_KEY_PREFIX,
     STORE_VERSION as SENSOR_STATISTICS_STORE_VERSION,
@@ -177,6 +178,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except Exception as err:
             _LOGGER.error("Failed to create coordinator: %s", err)
             raise ConfigEntryNotReady(f"Failed to create coordinator: {err}") from err
+
+        # The room tracker's shipped defaults are a file; read it off the loop.
+        await hass.async_add_executor_job(preload_defaults)
 
         # Use modern coordinator setup pattern
         try:
