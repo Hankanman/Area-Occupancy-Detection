@@ -23,6 +23,7 @@ from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.prior import DEFAULT_SLOT_MINUTES
 from custom_components.area_occupancy.data.purpose import get_default_decay_half_life
+from custom_components.area_occupancy.data.room_tracker import RoomTracker
 from custom_components.area_occupancy.data.types import GaussianParams
 from custom_components.area_occupancy.service import (
     SET_AREA_OPTION_SCHEMA,
@@ -722,6 +723,32 @@ class TestPurgeAreaHistory:
 
         snapshot = coordinator._adjacency_snapshot  # noqa: SLF001
         assert snapshot.counts == {}
+
+    async def test_purge_removes_only_the_target_rooms_tracker(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: Mock,
+        coordinator: AreaOccupancyCoordinator,
+    ) -> None:
+        """The purge resets the target's tracker and occupancy decision."""
+        _setup_coordinator_test(hass, mock_config_entry, coordinator)
+        target = coordinator.get_area_names()[0]
+        area = coordinator.get_area(target)
+        other = RoomTracker()
+        coordinator._room_trackers.update(  # noqa: SLF001
+            {target: RoomTracker(), "Other": other}
+        )
+        coordinator._occupied_latch.update({target: True, "Other": True})  # noqa: SLF001
+        coordinator.async_request_refresh = AsyncMock()
+
+        await _purge_area_history(
+            hass, _create_service_call(area_id=area.config.area_id)
+        )
+
+        assert coordinator.room_tracker_for(target) is None
+        assert not coordinator.occupied_latch(target)
+        assert coordinator.room_tracker_for("Other") is other
+        assert coordinator.occupied_latch("Other")
 
     def test_find_area_by_area_id_returns_match(
         self,

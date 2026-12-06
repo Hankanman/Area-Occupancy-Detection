@@ -520,6 +520,21 @@ class TestTracker:
         assert result.engaged is False
         assert result.reason.startswith("stuck on")
 
+    @pytest.mark.parametrize(
+        ("sleeping", "hours"), [(False, 3), (True, 16)], ids=["daytime", "bedroom"]
+    )
+    def test_an_unobserved_step_breaks_a_long_silence(
+        self, sleeping: bool, hours: int
+    ) -> None:
+        quiet_steps = round(hours * 3600 / rt.STEP_SECONDS)
+        steps = _steps([[1, *([0] * quiet_steps)]], [0] * (quiet_steps + 1))
+        assert rt.long_silences(steps, sleeping=sleeping).any()
+
+        # Neither quiet spell on its own is long enough. Time offline must
+        # not stitch them together and count against the room's tracker.
+        steps.observed[quiet_steps // 2] = 0
+        assert not rt.long_silences(steps, sleeping=sleeping).any()
+
     def test_a_silence_still_going_on_is_checked(self) -> None:
         total = round(5 * 3600 / STEP)
         steps = _steps([[1] * 10 + [0] * (total - 10)], [0] * total)
