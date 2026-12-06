@@ -101,8 +101,10 @@ through more than half of the past week's long silences (every channel
 quiet for 3 hours, 16 in a sleeping room; a silence still going on counts
 once it is that long). Those silences are mostly real emptiness (79-100% on
 the harness), so a working tracker sits well under half and a stuck one
-near all of it. The check reruns with each daily fit, so an area that gets
-stuck goes back to decay. Areas with decay turned off never engage.
+near all of it. The check reruns with each daily fit. A room that is not yet
+engaged waits for one clean check; an engaged room goes back to decay only
+after two stuck checks in a row (`STUCK_DAYS_TO_DISENGAGE`), so one odd day
+doesn't flip it. Areas with decay turned off never engage.
 
 An earlier design asked for 95% agreement with the hindsight empty labels.
 In some rooms those labels are only 74-87% right (two people sharing a

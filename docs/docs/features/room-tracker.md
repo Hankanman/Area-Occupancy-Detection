@@ -42,8 +42,8 @@ tracker by itself once it has learned enough:
 2. After that week the room switches over, and refits what it has learned
    every day.
 3. Each day it also checks it isn't stuck: if it kept the room occupied
-   through hours when every sensor was silent, it goes back to decay on its
-   own until it stops doing that.
+   through hours when every sensor was silent on two days running, it goes
+   back to decay on its own until it stops doing that.
 
 A room with **decay turned off** keeps working as before: turning decay
 off asks for a room not to be held, and the tracker respects that.

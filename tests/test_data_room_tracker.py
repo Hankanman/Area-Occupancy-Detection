@@ -659,6 +659,61 @@ class TestTracker:
         assert result.engaged is False
         assert result.reason.startswith("stuck on")
 
+    def test_one_stuck_day_does_not_drop_an_engaged_room(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def always_occupied(params, emissions, keys, belief=rt.INITIAL_BELIEF):
+            out = np.zeros((emissions.shape[0], rt.STATES))
+            out[:, rt.STILL] = 1.0
+            return out
+
+        monkeypatch.setattr(rt, "forward", always_occupied)
+        job = self._week_job()
+        job.engaged = True
+        first = rt.run_adapt(job, None, None)
+        assert first.engaged is True
+        assert first.stuck_days == 1
+        job.stuck_days = first.stuck_days
+        second = rt.run_adapt(job, None, None)
+        assert second.engaged is False
+        assert second.reason.startswith("stuck on")
+
+    def test_a_good_day_resets_the_stuck_run(self) -> None:
+        job = self._week_job()
+        job.engaged = True
+        job.stuck_days = 1
+        result = rt.run_adapt(job, None, None)
+        assert result.engaged is True
+        assert result.stuck_days == 0
+
+    def test_a_non_finite_fit_is_not_stored_or_engaged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        real_fit = rt.fit
+
+        def broken(*args, **kwargs):
+            fitted, smoothed = real_fit(*args, **kwargs)
+            fitted.transitions[0, 0, 0] = np.nan
+            return fitted, smoothed
+
+        monkeypatch.setattr(rt, "fit", broken)
+        result = rt.run_adapt(self._week_job(), None, None)
+        assert result.params is None
+        assert result.engaged is False
+        assert "non-finite" in result.reason
+
+    def test_stuck_days_round_trip(self) -> None:
+        state = rt.TrackerState(stuck_days=1)
+        assert rt.TrackerState.from_dict(state.to_dict()).stuck_days == 1
+
+    def test_the_saved_belief_follows_a_coast(self) -> None:
+        room = Room()
+        room.walk_in()
+        before = list(room.tracker.state.belief or [])
+        room.tracker._coast(500, False)  # noqa: SLF001
+        assert tuple(room.tracker.state.belief or []) == room.tracker.belief
+        assert room.tracker.state.belief != before
+
     def test_state_round_trip(self) -> None:
         room = Room()
         room.walk_in()

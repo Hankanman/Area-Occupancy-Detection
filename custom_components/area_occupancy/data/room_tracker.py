@@ -50,11 +50,12 @@ towards the defaults (a MAP fit). There are no labels in a real home, so
 the fit uses only the moments the room is known to be empty from hindsight
 (:func:`empty_labels`): a gap between two visits that started with someone
 coming in and ended with someone leaving, or hours of complete silence.
-Those were right 95-100% of the time in both harness households.
+Those were right 79-100% of the time in the harness households.
 
-Until a room has ``ENGAGE_DAYS`` of history and its own output agrees with
-those labels (:meth:`RoomTracker.adapt`), the area keeps the half-life
-decay: the cold-start curve and the fallback.
+Until a room has ``ENGAGE_DAYS`` of history, and while it is stuck on (it
+calls the room occupied through most of its long silences,
+:func:`run_adapt`), the area keeps the half-life decay: the cold-start
+curve and the fallback.
 """
 
 from __future__ import annotations
@@ -149,6 +150,9 @@ ENGAGE_DAYS = 7
 #: it. Agreement with the other hindsight labels isn't the test: in some
 #: rooms they are only 74-87% right, so a perfect tracker could fail it.
 STUCK_SHARE = 0.5
+#: An engaged room falls back to decay only after being stuck on at this
+#: many daily fits in a row, so one odd week doesn't flip it back and forth.
+STUCK_DAYS_TO_DISENGAGE = 2
 #: A gap between looks longer than this (a restart) counts as an edge on
 #: the step after it: a door may have opened unseen.
 MAX_GAP_SECONDS = 60.0
@@ -415,7 +419,8 @@ def empty_labels(steps: Steps, pir: list[int], *, sleeping: bool) -> np.ndarray:
     1 where empty, -1 where unknown (never "occupied": the occupied side
     can't be told reliably from the sensors, see the module docstring).
 
-    Three rules, each right 95-100% of the time on both harness households:
+    Three rules, right 79-100% of the time on the harness households
+    (shared bedrooms are the low end):
 
     1. **Between two visits.** Visits are clusters of PIR runs (a new one
        starts at a way in). The gap between a visit that ended with an
@@ -852,6 +857,8 @@ class TrackerState:
     #: Last engagement check: share of the past week's long silences (all
     #: channels quiet for hours) the tracker called empty.
     empty_agreement: float | None = None
+    #: Daily fits in a row that found the room stuck on.
+    stuck_days: int = 0
     #: The learned switch-on and clear levels (#499), once learning has
     #: started; None until then (the slider and ``CLEAR_DEFAULT`` apply).
     learned_on: float | None = None
@@ -873,6 +880,7 @@ class TrackerState:
             "engaged": self.engaged,
             "reason": self.reason,
             "empty_agreement": self.empty_agreement,
+            "stuck_days": self.stuck_days,
             "learned_on": self.learned_on,
             "learned_clear": self.learned_clear,
             "threshold_reason": self.threshold_reason,
@@ -901,6 +909,7 @@ class TrackerState:
             engaged=bool(data.get("engaged", False)),
             reason=str(data.get("reason", "collecting history")),
             empty_agreement=float(agreement) if agreement is not None else None,
+            stuck_days=max(int(data.get("stuck_days", 0)), 0),
             learned_on=_optional_level(data.get("learned_on")),
             learned_clear=_optional_level(data.get("learned_clear")),
             threshold_reason=str(data.get("threshold_reason", "collecting history")),
@@ -946,6 +955,9 @@ class AdaptJob:
     start: TrackerParams
     prior: TrackerParams
     warm: bool
+    #: Whether the room is engaged now, and its run of stuck-on fits.
+    engaged: bool = False
+    stuck_days: int = 0
     #: The area's configured threshold (the slider) and the learned levels.
     slider: float = 0.5
     learned_on: float | None = None
@@ -965,6 +977,7 @@ class AdaptResult:
     learned_on: float | None = None
     learned_clear: float | None = None
     threshold_reason: str = "collecting history"
+    stuck_days: int = 0
 
 
 # --- The learned threshold (#499) ----------------------------------------
@@ -1103,6 +1116,7 @@ def run_adapt(
     days = job.history.observed_steps * STEP_SECONDS / 86400
     steps = job.history.steps(channels, sleep_start, sleep_end)
     pir = [i for i, kind in enumerate(job.kinds) if kind == KIND_PIR]
+    stuck_days = job.stuck_days
     labels = empty_labels(steps, pir, sleeping=job.group == GROUP_SLEEPING)
     fitted, smoothed = fit(
         job.start,
@@ -1113,6 +1127,11 @@ def run_adapt(
         transition_prior=ADAPT_TRANSITION_PRIOR,
         emission_prior=ADAPT_EMISSION_PRIOR,
     )
+    if not _finite(fitted):
+        # A degenerate fit must never be stored or engage the room.
+        return AdaptResult(
+            None, None, False, "fit failed: non-finite values", stuck_days=stuck_days
+        )
     keys = _keys(signal_series(steps), steps)
     p_occ = occupied_probability(forward(fitted, _emission_matrix(fitted, steps), keys))
     recent = np.zeros(steps.length, dtype=bool)
@@ -1138,7 +1157,7 @@ def run_adapt(
     threshold_reason = "not learning yet (#499)"
     del smoothed
 
-    def result(engaged: bool, reason: str) -> AdaptResult:
+    def result(engaged: bool, reason: str, stuck: int = 0) -> AdaptResult:
         return AdaptResult(
             fitted,
             agreement,
@@ -1147,16 +1166,27 @@ def run_adapt(
             learned_on=learned_on,
             learned_clear=learned_clear,
             threshold_reason=threshold_reason,
+            stuck_days=stuck,
         )
 
     if days < ENGAGE_DAYS:
         return result(False, f"collecting history ({days:.1f} of {ENGAGE_DAYS} days)")
     if agreement is not None and 1.0 - agreement > STUCK_SHARE:
-        return result(
-            False,
-            f"stuck on: held the room through {1.0 - agreement:.0%} of its long silences",
-        )
+        stuck_days += 1
+        message = f"stuck on: held the room through {1.0 - agreement:.0%} of its long silences"
+        if job.engaged and stuck_days < STUCK_DAYS_TO_DISENGAGE:
+            # Already on the tracker: one bad day isn't enough to drop it.
+            return result(True, "", stuck_days)
+        return result(False, message, stuck_days)
     return result(True, "")
+
+
+def _finite(params: TrackerParams) -> bool:
+    """Whether every transition and emission value is a finite number."""
+    return bool(
+        np.isfinite(params.transitions).all()
+        and all(np.isfinite(t).all() for t in params.emissions)
+    )
 
 
 def long_silences(steps: Steps, *, sleeping: bool) -> np.ndarray:
@@ -1364,6 +1394,8 @@ class RoomTracker:
         self._belief = (
             [x / total for x in belief] if total > 0 else list(INITIAL_BELIEF)
         )
+        # What is saved must follow the belief across an unseen stretch too.
+        self.state.belief = self._belief
 
     def _step(self, on: list[bool], night: bool) -> None:
         params = self.params
@@ -1429,6 +1461,8 @@ class RoomTracker:
             start=(state.params or self.defaults).copy(),
             prior=self.defaults.copy(),
             warm=state.params is not None,
+            engaged=state.engaged,
+            stuck_days=state.stuck_days,
             generation=self._generation,
         )
 
@@ -1443,6 +1477,7 @@ class RoomTracker:
         state.empty_agreement = result.empty_agreement
         state.engaged = result.engaged
         state.reason = result.reason
+        state.stuck_days = result.stuck_days
         state.learned_on = result.learned_on
         state.learned_clear = result.learned_clear
         state.threshold_reason = result.threshold_reason

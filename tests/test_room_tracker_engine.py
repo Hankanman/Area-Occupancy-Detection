@@ -198,6 +198,24 @@ class TestReviewFixes:
         # The next save isn't held back by the hourly limit.
         assert coordinator._room_tracker_saved is None
 
+    async def test_a_restart_keeps_a_held_room_occupied(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # Belief between the clear and switch-on levels: still held.
+        tracker = _engage(coordinator, area_name, 0.2)
+        tracker.state.belief = list(tracker._belief)
+        stored = {area_name: tracker.state.to_dict()}
+        coordinator._room_trackers.clear()
+        coordinator._occupied_latch.clear()
+        with (
+            patch.object(
+                coordinator._room_tracker_store, "async_load", return_value=stored
+            ),
+            patch.object(coordinator._door_hold_store, "async_load", return_value={}),
+        ):
+            await coordinator._restore_door_state()
+        assert coordinator.occupied_latch(area_name) is True
+
     async def test_the_refresh_steps_the_tracker_before_reading_it(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:

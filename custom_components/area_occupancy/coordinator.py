@@ -1453,9 +1453,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if area_name not in self.areas:
                 continue
             try:
-                self._room_trackers[area_name] = RoomTracker(
-                    TrackerState.from_dict(data)
-                )
+                restored = RoomTracker(TrackerState.from_dict(data))
+                self._room_trackers[area_name] = restored
+                # The latch isn't stored: a room the tracker still holds
+                # (belief between the clear and switch-on levels) must not
+                # read vacant after a restart.
+                if restored.engaged:
+                    self._occupied_latch[area_name] = (
+                        restored.probability >= self.clear_threshold(area_name)
+                    )
             except (ValueError, KeyError, TypeError, AttributeError) as err:
                 # A malformed store starts the room over (on decay meanwhile).
                 _LOGGER.warning("Room tracker for %s not restored: %s", area_name, err)
