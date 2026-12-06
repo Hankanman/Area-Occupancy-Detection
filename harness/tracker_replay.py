@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 import json
+import math
 from pathlib import Path
 import sqlite3
 from typing import Any
@@ -126,10 +127,11 @@ def _spans(recorder: Path, entity_ids: Iterable[str]) -> dict[str, list[Span]]:
 def _mark(spans: Iterable[Span], start: datetime, total: int) -> np.ndarray:
     series = np.zeros(total, dtype=np.int8)
     for a, b in spans:
-        lo = max(int((a - start).total_seconds() // rt.STEP_SECONDS), 0)
-        hi = min(int((b - start).total_seconds() // rt.STEP_SECONDS), total - 1)
-        if hi >= lo:
-            series[lo : hi + 1] = 1
+        # Half-open [a, b): the first sample at or after each boundary.
+        lo = max(math.ceil((a - start).total_seconds() / rt.STEP_SECONDS), 0)
+        hi = min(math.ceil((b - start).total_seconds() / rt.STEP_SECONDS), total)
+        if hi > lo:
+            series[lo:hi] = 1
     return series
 
 

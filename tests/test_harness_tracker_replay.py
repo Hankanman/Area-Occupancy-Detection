@@ -8,7 +8,7 @@ import sqlite3
 
 from custom_components.area_occupancy.data import room_tracker as rt
 from harness.score import TRUTH_FILE, TruthLog
-from harness.tracker_replay import replay
+from harness.tracker_replay import _mark, replay
 
 
 def test_replay_aligns_channels_edges_and_truth(tmp_path: Path) -> None:
@@ -107,3 +107,16 @@ def test_replay_aligns_channels_edges_and_truth(tmp_path: Path) -> None:
     assert room.occupied.tolist() == [0, 1, 1, 0, 0, 0]
     assert rooms["Hall"].kinds == [rt.KIND_PRESENCE]
     assert rooms["Spare"].steps.on.shape == (0, 6)
+
+
+def test_spans_are_half_open_on_the_ten_second_grid() -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    step = rt.STEP_SECONDS
+
+    def marked(a: float, b: float) -> list[int]:
+        span = (start + timedelta(seconds=a), start + timedelta(seconds=b))
+        return list(_mark([span], start, 4))
+
+    assert marked(0, step) == [1, 0, 0, 0]  # ends before the next sample
+    assert marked(step / 2, 2 * step) == [0, 1, 0, 0]  # starts after sample 0
+    assert marked(step, step) == [0, 0, 0, 0]  # empty
