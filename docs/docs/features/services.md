@@ -236,7 +236,7 @@ data:
 
 The response lists each area with `backfilled` and, when it was, the tracker's summary: `engaged`, `reason` (why not, if it isn't), `history_days` and the rest.
 
-A room keeps its live history if that is already as long as what the recorder holds. If the recorder holds more, the replay replaces it, and a replay can miss what live ticks caught between steps (a door opened and closed within a few seconds), so run it once on a room rather than repeatedly. A purge during a backfill wins: the backfill doesn't install. The replay reads raw recorded states, so a sensor that was stuck on in that time counts as active, where live it would have been ignored. Each room takes a few seconds to replay and fit, longer on slow hardware.
+A room keeps its live history if that is already as long as what the recorder holds. If the recorder holds more, the replay replaces it, and a replay can miss what live ticks caught between steps (a door opened and closed within a few seconds), so run it once on a room rather than repeatedly. A purge during a backfill wins: the backfill doesn't install. The replay reads raw recorded states, so a sensor that was stuck on in that time counts as active, where live it would have been ignored. Rooms run one after another. For 10 days, each takes about 7 seconds on a desktop (half replay, half fit) and several times that on a small server or a Raspberry Pi, so a dozen rooms can take a few minutes. The action returns when all are done.
 
 ## `area_occupancy.set_area_option`
 

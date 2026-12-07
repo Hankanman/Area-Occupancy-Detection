@@ -188,8 +188,13 @@ _DEFAULTS_FILE = Path(__file__).with_name("room_tracker_defaults.json")
 # --- Night -------------------------------------------------------------------
 
 
+@cache
 def parse_time(value: str | None) -> time | None:
-    """Parse an ``HH:MM:SS`` config string into a ``time``, or None."""
+    """Parse an ``HH:MM:SS`` config string into a ``time``, or None.
+
+    Cached: it runs for every step (twice), and there are only ever a
+    couple of distinct values (the sleep window's ends).
+    """
     if not value:
         return None
     try:
@@ -748,11 +753,21 @@ class History:
 
     start: datetime | None = None
     runs: list[list[int]] = field(default_factory=list)
+    #: ``length``, kept up to date by the methods below so a step doesn't
+    #: re-sum the whole history (once per tick live, and 86,400 times in a
+    #: 10-day backfill). Recounted if ``runs`` is replaced.
+    _length: int = field(default=0, init=False, repr=False, compare=False)
+    _counted: list[list[int]] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     @property
     def length(self) -> int:
         """Steps held."""
-        return sum(count for _, count in self.runs)
+        if self._counted is not self.runs:
+            self._length = sum(count for _, count in self.runs)
+            self._counted = self.runs
+        return self._length
 
     @property
     def observed_steps(self) -> int:
@@ -783,16 +798,19 @@ class History:
             return
         if self.start is None:
             self.start = at
+        length = self.length  # brings the count up to date first
         if self.runs and self.runs[-1][0] == record:
             self.runs[-1][1] += count
         else:
             self.runs.append([record, count])
-        excess = self.length - _HISTORY_STEPS
+        self._length = length + count
+        excess = self._length - _HISTORY_STEPS
         while excess > 0 and self.runs:
             first = self.runs[0]
             drop = min(first[1], excess)
             first[1] -= drop
             excess -= drop
+            self._length -= drop
             self.start = self.start + timedelta(seconds=drop * STEP_SECONDS)
             if first[1] == 0:
                 _ = self.runs.pop(0)
@@ -1188,7 +1206,9 @@ def run_adapt(
         )
 
     if days < ENGAGE_DAYS:
-        return result(False, f"collecting history ({days:.1f} of {ENGAGE_DAYS} days)")
+        # Rounded down, so 6.96 days doesn't read as "7.0 of 7".
+        shown = math.floor(days * 10) / 10
+        return result(False, f"collecting history ({shown:.1f} of {ENGAGE_DAYS} days)")
     if agreement is not None and 1.0 - agreement > STUCK_SHARE:
         stuck_days += 1
         message = f"stuck on: held the room through {1.0 - agreement:.0%} of its long silences"
