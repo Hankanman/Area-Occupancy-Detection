@@ -18,6 +18,7 @@ from custom_components.area_occupancy.panel import (
     PANEL_COMPONENT,
     PANEL_TITLE,
     PANEL_URL_PATH,
+    PanelFilesView,
     _probability_entity_id,
     _saved_measured,
     _saved_rooms,
@@ -108,6 +109,37 @@ def test_tracker_status_reads_the_room_tracker(
     assert status["holding"] is True
 
 
+async def test_page_modules_are_revalidated_on_each_load(
+    hass: HomeAssistant, hass_client_no_auth: Any
+) -> None:
+    """An upgrade can't pair the new entry module with a stale sibling."""
+    assert await async_setup_component(hass, "http", {})
+    with patch(
+        "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+        AsyncMock(),
+    ):
+        await async_register_panel(hass)
+    client = await hass_client_no_auth()
+    base = f"/{DOMAIN}/frontend/panel"
+
+    reply = await client.get(f"{base}/floor-layout.js")
+    assert reply.status == 200
+    assert reply.headers["Cache-Control"] == "no-cache"
+    assert reply.headers["Content-Type"].startswith("text/javascript")
+    assert "export function layoutHome" in await reply.text()
+    # Unchanged since: the browser keeps its copy, no body sent.
+    again = await client.get(
+        f"{base}/floor-layout.js",
+        headers={"If-None-Match": reply.headers["ETag"]},
+    )
+    assert again.status == 304
+
+    # Only the page's modules: not its notes, nothing outside the folder.
+    # (Home Assistant's own filter turns away the "..": 400 before the view.)
+    for name in ("STYLE_GUIDE.md", "demo.html", "..%2Fpanel.py", "nope.js"):
+        assert (await client.get(f"{base}/{name}")).status in (400, 404), name
+
+
 def test_overview_covers_every_area(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:
@@ -123,9 +155,7 @@ async def test_overview_subscription_sends_now_and_on_refresh(
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data[DOMAIN] = coordinator
     with (
-        patch.object(
-            hass.http, "async_register_static_paths", AsyncMock(), create=True
-        ),
+        patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             AsyncMock(),
@@ -153,9 +183,7 @@ async def test_overview_without_the_integration_is_an_error(
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data.pop(DOMAIN, None)
     with (
-        patch.object(
-            hass.http, "async_register_static_paths", AsyncMock(), create=True
-        ),
+        patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             AsyncMock(),
@@ -171,9 +199,9 @@ async def test_overview_without_the_integration_is_an_error(
 
 async def test_register_adds_the_sidebar_page(hass: HomeAssistant) -> None:
     register = AsyncMock()
-    static = AsyncMock()
+    view = Mock()
     with (
-        patch.object(hass, "http", Mock(async_register_static_paths=static)),
+        patch.object(hass, "http", Mock(register_view=view)),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             register,
@@ -181,7 +209,8 @@ async def test_register_adds_the_sidebar_page(hass: HomeAssistant) -> None:
     ):
         await async_register_panel(hass)
 
-    static.assert_awaited_once()
+    view.assert_called_once()
+    assert isinstance(view.call_args.args[0], PanelFilesView)
     kwargs = register.await_args.kwargs
     assert kwargs["frontend_url_path"] == PANEL_URL_PATH
     assert kwargs["webcomponent_name"] == PANEL_COMPONENT
@@ -327,9 +356,7 @@ async def test_home_command(
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data[DOMAIN] = coordinator
     with (
-        patch.object(
-            hass.http, "async_register_static_paths", AsyncMock(), create=True
-        ),
+        patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             AsyncMock(),
@@ -353,9 +380,7 @@ async def test_area_command(
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data[DOMAIN] = coordinator
     with (
-        patch.object(
-            hass.http, "async_register_static_paths", AsyncMock(), create=True
-        ),
+        patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             AsyncMock(),
@@ -392,9 +417,7 @@ async def test_area_command_keeps_the_details_to_admins(
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data[DOMAIN] = coordinator
     with (
-        patch.object(
-            hass.http, "async_register_static_paths", AsyncMock(), create=True
-        ),
+        patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             AsyncMock(),
@@ -550,9 +573,7 @@ async def test_accuracy_and_health_commands(
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data[DOMAIN] = coordinator
     with (
-        patch.object(
-            hass.http, "async_register_static_paths", AsyncMock(), create=True
-        ),
+        patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             AsyncMock(),
@@ -639,9 +660,7 @@ async def test_floor_plan_save_round_trip(
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data[DOMAIN] = coordinator
     with (
-        patch.object(
-            hass.http, "async_register_static_paths", AsyncMock(), create=True
-        ),
+        patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             AsyncMock(),

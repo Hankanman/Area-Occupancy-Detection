@@ -7,9 +7,8 @@ and theme variables. The page also reads AOD's entities live through ``hass``;
 the commands carry what entities don't.
 
 The panel exists while at least one config entry is loaded: it is added
-with the first and removed with the last. The module itself is a static
-path, which Home Assistant can't unregister, so that part is done once per
-start.
+with the first and removed with the last. The modules are served by a view,
+which Home Assistant can't unregister, so that part is done once per start.
 """
 
 from __future__ import annotations
@@ -19,12 +18,13 @@ from datetime import timedelta
 import logging
 import math
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING, Any, Final, cast
 
+from aiohttp import web
 import probatio as vol
 
 from homeassistant.components import frontend, panel_custom, websocket_api
-from homeassistant.components.http import StaticPathConfig
 
 # Home Assistant types these two with probatio's ``All`` left generic, which
 # the checker reads as partly unknown. That gap is upstream, so it is named
@@ -40,6 +40,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     floor_registry as fr,
 )
+from homeassistant.helpers.http import HomeAssistantView
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import VolDictType
 from homeassistant.loader import async_get_integration
@@ -115,10 +116,8 @@ async def async_register_panel(hass: HomeAssistant) -> None:
         return
     base = f"{FRONTEND_URL_BASE}/{PANEL_DIR}"
     if not hass.data.get(_STATIC_KEY):
-        # The whole directory: the entry module imports its siblings.
-        await hass.http.async_register_static_paths(
-            [StaticPathConfig(base, str(panel_dir), cache_headers=False)]
-        )
+        # Every module in the directory: the entry module imports its siblings.
+        hass.http.register_view(PanelFilesView(hass, base, panel_dir))
         hass.data[_STATIC_KEY] = True
 
     integration = await async_get_integration(hass, DOMAIN)
@@ -149,6 +148,44 @@ def _panel_registered(hass: HomeAssistant) -> bool:
     """Whether the Occupancy page is in the sidebar."""
     panels = hass.data.get(frontend.DATA_PANELS)
     return panels is not None and PANEL_URL_PATH in panels
+
+
+# A module of the page: a plain file name, nothing that could leave the folder.
+_PANEL_MODULE = re.compile(r"[a-z0-9][a-z0-9-]*\.js")
+
+
+class PanelFilesView(HomeAssistantView):
+    """The page's modules, which the browser checks are current on each load.
+
+    Only the entry module has the version in its URL; the modules it imports
+    don't. Left to its own cache rules a browser could pair a new entry module
+    with an old sibling after an upgrade, and the page wouldn't load.
+    ``no-cache`` makes it ask first: an unchanged file is a 304, no body.
+    """
+
+    requires_auth: bool = False  # like any frontend file: the data needs a login
+    name: str | None = f"{DOMAIN}:panel_files"
+
+    def __init__(self, hass: HomeAssistant, base: str, folder: Path) -> None:
+        """Serve ``folder``'s modules under ``base``."""
+        self.url: str = f"{base}/{{filename}}"
+        self._hass: HomeAssistant = hass
+        self._folder: Path = folder
+
+    async def get(self, _request: web.Request, filename: str) -> web.StreamResponse:
+        """One module, or 404."""
+        path = self._folder / filename
+        if not _PANEL_MODULE.fullmatch(filename) or not (
+            await self._hass.async_add_executor_job(path.is_file)
+        ):
+            raise web.HTTPNotFound
+        return web.FileResponse(
+            path,
+            headers={
+                "Cache-Control": "no-cache",
+                "Content-Type": "text/javascript; charset=utf-8",
+            },
+        )
 
 
 # --- Data for the page ---
