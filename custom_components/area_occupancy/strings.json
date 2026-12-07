@@ -1506,6 +1506,20 @@
                 }
             }
         },
+        "backfill_room_tracker": {
+            "name": "Backfill Room Tracker",
+            "description": "Rebuild the room tracker's history from the recorder and fit it now, so a room can switch from decay to its tracker without waiting a week of live history. A room's live history is kept if it is already longer.",
+            "fields": {
+                "area_id": {
+                    "name": "Area",
+                    "description": "The area to backfill. Leave empty for every area."
+                },
+                "days": {
+                    "name": "Days",
+                    "description": "Days of recorder history to replay (1 to 14). The recorder keeps 10 days unless configured otherwise."
+                }
+            }
+        },
         "get_time_priors": {
             "name": "Get Time Priors",
             "description": "Return the learned weekly occupancy-prior forecast for each area: for every weekly slot (day of week x time of day) the probability that the area tends to be occupied. Unlike the occupancy probability sensor (a current-state estimate), this exposes priors for future slots so other integrations can build a forward-looking occupancy profile, for example to pre-heat a room before its habitual occupancy. Returns response data only.",
