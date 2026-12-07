@@ -1691,7 +1691,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # The live tracker stays: show its state, so the response still
             # says whether the room is engaged and how (its fit, coverage).
             live = self._room_trackers.get(area_name)
-            summary = live.summary() if live is not None else {}
+            # Only a tracker on the same sensors: one left over from before a
+            # settings change would describe the old set (live_days() is 0).
+            summary = (
+                live.summary()
+                if live is not None and live.state.channels == channels
+                else {}
+            )
             # "reason" below says why there was no backfill; the tracker's
             # own (why it isn't engaged) moves aside rather than being lost.
             if "reason" in summary:

@@ -365,6 +365,16 @@ class TestLearnedThreshold:
 
 
 class TestHistory:
+    def test_the_night_mask_ends_where_the_sleep_window_does(self) -> None:
+        """The window's edge lands within a step, not up to a minute late."""
+        local = dt_util.get_default_time_zone()
+        history = rt.History()
+        start = datetime(2026, 11, 21, 6, 59, 35, tzinfo=local)
+        history.append(0, start, count=12)
+        steps = history.steps(1, "23:00:00", "07:00:00")
+        # 06:59:35, :45, :55 are night; 07:00:05 onwards isn't.
+        assert steps.night.tolist() == [1, 1, 1] + [0] * 9
+
     def test_runs_are_encoded_and_unpacked(self) -> None:
         history = rt.History()
         quiet = rt._record([True, False], False, False)  # noqa: SLF001

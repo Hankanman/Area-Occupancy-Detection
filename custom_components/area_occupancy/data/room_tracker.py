@@ -902,9 +902,15 @@ class History:
         neighbour = ((clean >> (channels + 1)) & 1).astype(np.int8)
         night = np.zeros(total, dtype=np.int8)
         if self.start is not None and total:
-            # The sleep window by minute of the day, local time.
+            # The sleep window by minute of the day, local time. Once a
+            # minute is plenty, on the clock's minutes so the window's edges
+            # land within a step of where they are (#770 review).
             base = self.start
-            for t in range(0, total, 6):  # once a minute is plenty
+            into = base.second + base.microsecond / 1e6
+            first = math.ceil((60 - into) / STEP_SECONDS) % 6 if into else 0
+            if first:
+                night[:first] = is_night(base, sleep_start, sleep_end)
+            for t in range(first, total, 6):
                 night[t : t + 6] = is_night(
                     base + timedelta(seconds=t * STEP_SECONDS), sleep_start, sleep_end
                 )

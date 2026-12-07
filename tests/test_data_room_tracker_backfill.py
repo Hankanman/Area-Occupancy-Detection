@@ -310,6 +310,31 @@ class TestCoordinatorBackfill:
         assert "engaged" in result
         assert result["engagement_reason"] == live.summary()["reason"]
 
+    async def test_a_tracker_on_old_sensors_is_not_reported(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """After a settings change, the old tracker's summary isn't mixed in."""
+        area_name = coordinator.get_area_names()[0]
+        channels = _motion_of(coordinator, area_name)
+        old = rt.RoomTracker()
+        old.configure(["binary_sensor.removed"], [rt.KIND_PIR], rt.GROUP_OTHER)
+        old.state.history.append(0, dt_util.utcnow(), count=int(86400 / 10 * 5))
+        coordinator._room_trackers[area_name] = old  # noqa: SLF001
+        coordinator.hass.async_add_executor_job = AsyncMock(
+            side_effect=lambda fn, *args: fn(*args)
+        )
+        start = dt_util.utcnow() - timedelta(days=3)
+        recorder_patch, instance_patch = _recorder(
+            {eid: [(start, STATE_UNAVAILABLE)] for eid in channels}
+        )
+        with recorder_patch, instance_patch:
+            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+
+        assert result["backfilled"] is False
+        assert result["history_days_before"] == 0
+        assert "history_days" not in result
+        assert "engaged" not in result
+
     async def test_unreadable_history_backfills_nothing(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
