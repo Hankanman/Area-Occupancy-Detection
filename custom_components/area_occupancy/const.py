@@ -38,7 +38,7 @@ FRONTEND_REGISTERED_KEY: Final = f"{DOMAIN}_frontend_registered"
 # Device information
 DEVICE_MANUFACTURER: Final = "Hankanman"
 DEVICE_MODEL: Final = "Area Occupancy Detector"
-DEVICE_SW_VERSION: Final = "2026.12.1-pre2"
+DEVICE_SW_VERSION: Final = "2026.12.1-pre3"
 # Oldest Home Assistant this release runs on; keep in step with hacs.json.
 # The Marketplace enforces that file, but a manual install doesn't, so the
 # package checks it on import (_ha_version.py) and the migration checks too.

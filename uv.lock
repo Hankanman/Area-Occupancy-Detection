@@ -270,7 +270,7 @@ wheels = [
 
 [[package]]
 name = "area-occupancy-detection"
-version = "2026.12.1rc2"
+version = "2026.12.1rc3"
 source = { editable = "." }
 dependencies = [
     { name = "gazetteer-matcher" },
