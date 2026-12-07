@@ -9,7 +9,12 @@
  * Tabs:
  *   Overview  every area, live (`area_occupancy/overview` subscription:
  *             a snapshot now, then one on every coordinator refresh).
- *   Area      one area in detail (`area_occupancy/area`): its typical week,
+ *   Floor plan  a schematic of the home from the areas' neighbours, one per
+ *             HA floor, coloured live by what each room's tracker thinks
+ *             (floor-plan.js; `area_occupancy/floor_plan`, fetched when
+ *             shown). Admins can arrange the rooms
+ *             (`area_occupancy/floor_plan/save`).
+ *   Area     one area in detail (`area_occupancy/area`): its typical week,
  *             each sensor's learned figures, decay and neighbours, its room
  *             tracker (#743: state, coverage, stuck-on check, backfill) and
  *             every diagnostics field in collapsed sections. Fetched
@@ -35,8 +40,11 @@ import {
   timelineStyle,
   tooltipHtml,
 } from "./timeline.js";
+import "./floor-plan.js";
 
 const OVERVIEW = "area_occupancy/overview";
+const FLOOR_PLAN = "area_occupancy/floor_plan";
+const FLOOR_PLAN_SAVE = "area_occupancy/floor_plan/save";
 const AREA = "area_occupancy/area";
 const HOME = "area_occupancy/home";
 const AREA_REFRESH_MS = 15000;
@@ -276,6 +284,10 @@ class AreaOccupancyPanel extends HTMLElement {
     // Sections the user opened (expansion panels and nested folds, by key),
     // so the refresh every few seconds doesn't close them again.
     this._open = new Set();
+    // The floor plan: its rooms and saved layout, and whether rooms are
+    // being arranged. `saveError`: the last save failed (the plan shows
+    // where the rooms were moved to regardless).
+    this._plan = { data: null, error: null, loading: false, editing: false, saveError: null };
     this._insights = {
       accuracy: { data: null, error: null, at: 0, tried: 0, loading: false },
       health: { data: null, error: null, at: 0, tried: 0, loading: false },
@@ -557,6 +569,7 @@ class AreaOccupancyPanel extends HTMLElement {
         <div slot="title">Occupancy</div>
         <ha-tab-group slot="subRow" class="page-tabs">
           <ha-tab-group-tab slot="nav" panel="overview" active>Overview</ha-tab-group-tab>
+          <ha-tab-group-tab slot="nav" panel="plan">Floor plan</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="area">Area</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="accuracy">Accuracy</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="health">Health</ha-tab-group-tab>
@@ -614,6 +627,16 @@ class AreaOccupancyPanel extends HTMLElement {
     this._content.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") this._onClick(event);
     });
+    // The floor plan: a room opens its area; a moved room is saved.
+    this._content.addEventListener("area-select", (event) => {
+      const name = event.detail?.area_name;
+      if (!name) return;
+      this._selectArea(name);
+      this._showTab("area");
+    });
+    this._content.addEventListener("rooms-changed", (event) =>
+      this._savePlan(event.detail?.rooms ?? {})
+    );
     this._content.addEventListener("wa-tab-show", (event) => {
       if (!event.target.classList.contains("area-picker")) return;
       this._selectArea(event.detail?.name);
@@ -631,6 +654,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._renderContent();
     if (name === "overview") this._fetchHome();
     if (name === "area") this._fetchArea(true);
+    if (name === "plan") this._fetchPlan();
     if (name in INSIGHTS) this._fetchInsight(name, true);
     // Each tab's timeline has its own history; fetch it if it is ready to.
     if (name === "overview" || name === "area") this._fetchTimeline();
@@ -648,7 +672,15 @@ class AreaOccupancyPanel extends HTMLElement {
   _renderContent() {
     const content = this._content;
     if (!content) return;
+    // The floor plan keeps its element across refreshes, so a drag, the
+    // focus and a running pulse survive: only its data is handed on.
+    const notice = this._renderNotice();
+    if (this._tab === "plan" && !notice && this._planElement()?.plan === this._plan.data) {
+      this._planElement().areas = this._data?.areas ?? [];
+      return;
+    }
     const render = {
+      plan: () => this._renderPlan(),
       area: () => this._renderArea(),
       accuracy: () => this._renderAccuracy(),
       health: () => this._renderHealth(),
@@ -656,7 +688,14 @@ class AreaOccupancyPanel extends HTMLElement {
     // Redrawing replaces every control, so keyboard focus would fall back to
     // the page: note which control had it and give it to its replacement.
     const focused = this._focusedControl();
-    content.innerHTML = this._renderNotice() ?? render();
+    content.innerHTML = notice ?? render();
+    const plan = this._planElement();
+    if (plan) {
+      // Areas first: a plan given its rooms then notes no movement.
+      plan.areas = this._data?.areas ?? [];
+      plan.plan = this._plan.data;
+      plan.editing = this._plan.editing;
+    }
     this._updateLiveProperties();
     // The timeline's SVG mirrors in a right-to-left layout (see timelineCss).
     // Read from the content, which is always rendered: a chart inside a
@@ -1526,6 +1565,92 @@ class AreaOccupancyPanel extends HTMLElement {
 
   // --- Health tab ---
 
+  // --- Floor plan ---
+
+  _planElement() {
+    return this._content?.querySelector("aod-floor-plan") ?? null;
+  }
+
+  /** Rooms, floors, neighbours and the saved layout (when the tab opens). */
+  async _fetchPlan() {
+    const state = this._plan;
+    if (!this._hass || state.loading) return;
+    state.loading = true;
+    try {
+      state.data = await this._hass.callWS({ type: FLOOR_PLAN });
+      state.error = null;
+    } catch (err) {
+      state.error = err?.message || err?.code || String(err);
+    } finally {
+      state.loading = false;
+    }
+    if (this._tab === "plan") this._renderContent();
+  }
+
+  /** Keep where the rooms are now; {} goes back to the automatic layout. */
+  async _savePlan(rooms) {
+    const state = this._plan;
+    // In place: the element has drawn the move already, and keeping the
+    // same object keeps it (and the focus on the moved room) on the next
+    // refresh. Only a change in the save's outcome redraws the card.
+    if (state.data) state.data.rooms = rooms;
+    const before = state.saveError;
+    try {
+      await this._hass.callWS({ type: FLOOR_PLAN_SAVE, rooms });
+      state.saveError = null;
+    } catch (err) {
+      state.saveError = err?.message || err?.code || String(err);
+    }
+    if (this._tab === "plan" && state.saveError !== before) this._renderPlanFrame();
+  }
+
+  /** Redraw the plan's card around a fresh element (its buttons changed). */
+  _renderPlanFrame() {
+    const plan = this._planElement();
+    if (plan) plan.remove(); // the fast path in _renderContent no longer applies
+    this._renderContent();
+  }
+
+  _renderPlan() {
+    const state = this._plan;
+    if (!state.data) {
+      if (state.error) {
+        return `<ha-alert alert-type="error" title="Could not load the floor plan">${escape(state.error)}</ha-alert>`;
+      }
+      return `<div class="loading"><ha-spinner size="medium"></ha-spinner><span>Loading…</span></div>`;
+    }
+    const admin = Boolean(this._hass?.user?.is_admin);
+    const noNeighbours = state.data.areas.every((a) => !a.neighbours.length);
+    const actions = admin
+      ? `
+        <div class="card-actions">
+          <ha-button appearance="plain" data-plan-action="arrange">${state.editing ? "Done" : "Arrange rooms"}</ha-button>
+          <ha-button appearance="plain" data-plan-action="auto"
+            title="Forget where rooms were moved and lay the plan out again">Auto arrange</ha-button>
+        </div>`
+      : "";
+    return `
+      <div class="section">
+        <ha-card>
+          <div class="card-header">Floor plan</div>
+          <div class="card-content">
+            <p class="description">
+              A sketch of the home from each area's purpose and neighbours: rooms
+              are the size a room of that kind usually is, not measured. Rooms
+              are coloured by what decides them now; a dot runs between
+              neighbours when someone moves from one into the other. Select a
+              room for its details.
+            </p>
+            ${state.editing ? `<ha-alert alert-type="info">Drag a room onto another, or focus it and use the arrow keys, to swap the two. A swap that would part neighbours is refused. The layout is saved for everyone.</ha-alert>` : ""}
+            ${state.saveError ? `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
+            ${noNeighbours ? `<ha-alert alert-type="info">No area has neighbours set, so the rooms stand apart. Set them in each area's options under Adjacent Areas.</ha-alert>` : ""}
+            <aod-floor-plan></aod-floor-plan>
+          </div>
+          ${actions}
+        </ha-card>
+      </div>`;
+  }
+
   _renderHealth() {
     const notice = this._insightNotice("health", "Could not load health");
     if (notice) return notice;
@@ -1685,6 +1810,20 @@ class AreaOccupancyPanel extends HTMLElement {
       event.preventDefault();
       history.pushState(null, "", link.getAttribute("href"));
       window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+      return;
+    }
+    const planAction = event.target.closest("[data-plan-action]");
+    if (planAction) {
+      if (event.type !== "click") return;
+      if (planAction.dataset.planAction === "arrange") {
+        this._plan.editing = !this._plan.editing;
+        this._renderPlanFrame();
+      } else if (planAction.dataset.planAction === "auto") {
+        // The automatic layout is what an unarranged plan shows: forget the
+        // saved rooms.
+        this._plan.editing = false;
+        this._savePlan({}).then(() => this._renderPlanFrame());
+      }
       return;
     }
     const rangeButton = event.target.closest("button[data-range]");

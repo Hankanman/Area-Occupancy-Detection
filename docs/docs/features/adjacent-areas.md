@@ -50,6 +50,8 @@ The [Diagnostics export](../technical/diagnostics.md) includes a `house_context`
 
 The Occupancy page's area view shows the shift as a change in the odds, under **House context**, whenever it is noticeable.
 
+The page's **Floor plan** tab sketches the home from these neighbours and each area's purpose, one plan per Home Assistant floor. Each room is the size a room of its kind usually is (AOD doesn't know the real sizes), every pair of neighbours shares a wall with a door in it, gardens go behind the house and driveways in front, and the stairs line up between floors. Each room is coloured by what decides it now, and a dot runs between neighbours when someone moves from one into the other. An admin can choose **Arrange rooms** and drag one room onto another to swap them; the layout is saved for everyone, in centimetres (it is not part of any area's settings).
+
 ## FAQ
 
 **Does this work immediately after I configure two areas as adjacent?**
