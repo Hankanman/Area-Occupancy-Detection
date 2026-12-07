@@ -303,6 +303,12 @@ class TestCoordinatorBackfill:
 
         assert result["backfilled"] is False
         assert coordinator.room_tracker_for(area_name) is live
+        # The live tracker's state is reported, as for a backfilled room.
+        assert result["reason"] == "the live history is already as long"
+        assert result["history_days"] == live.summary()["history_days"]
+        assert "partial" in result
+        assert "engaged" in result
+        assert result["engagement_reason"] == live.summary()["reason"]
 
     async def test_unreadable_history_backfills_nothing(
         self, coordinator: AreaOccupancyCoordinator

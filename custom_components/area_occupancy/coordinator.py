@@ -1554,7 +1554,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Returns:
             What happened: ``backfilled`` (bool), the history's days before
-            and after, and the tracker's summary when it was replaced.
+            and after, and the tracker's summary: the new one when it was
+            replaced, the live one when the live history was already longer.
         """
         # Lazy import: recorder history is only needed here and for the seed.
         from homeassistant.components.recorder.history import (  # noqa: PLC0415
@@ -1687,7 +1688,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         days_before = live_days()
         new_days = tracker.state.history.observed_steps * STEP_SECONDS / 86400
         if new_days <= days_before:
+            # The live tracker stays: show its state, so the response still
+            # says whether the room is engaged and how (its fit, coverage).
+            live = self._room_trackers.get(area_name)
+            summary = live.summary() if live is not None else {}
+            # "reason" below says why there was no backfill; the tracker's
+            # own (why it isn't engaged) moves aside rather than being lost.
+            if "reason" in summary:
+                summary["engagement_reason"] = summary.pop("reason")
             return {
+                **summary,
                 "backfilled": False,
                 "reason": "the live history is already as long",
                 "history_days_before": round(days_before, 2),
