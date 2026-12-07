@@ -43,9 +43,10 @@ const WC_M2 = 1.8;
 const DEFAULT_M2 = 10;
 
 // Open ground drawn around the house, front to back in metres. Not to scale
-// (gardens vary far more than rooms); measured plans will say.
-const GARDEN_DEPTH = 5;
-const DRIVEWAY_DEPTH = 4;
+// (gardens vary far more than rooms), so only deep enough to read as a strip:
+// the house is the point of the plan.
+const GARDEN_DEPTH = 3;
+const DRIVEWAY_DEPTH = 2.5;
 // Space between separate buildings, and under the plan for loose rooms.
 const APART = 1;
 

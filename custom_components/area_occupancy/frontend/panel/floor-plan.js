@@ -50,6 +50,8 @@ const GAP = 8;
 const NO_FLOOR = "__no_floor__";
 // A plan wider than the card shrinks to this at least; below, it scrolls.
 const MIN_SCALE = 0.55;
+// Between floors drawn side by side.
+const ROW_GAP_PX = 32;
 // Narrower than this (px), a room shows its name without the icon.
 const SLIM_PX = 120;
 
@@ -105,6 +107,13 @@ const planStyle = sheet(`
   border-radius: var(--ha-border-radius-md, 8px); font-size: var(--ha-font-size-s, 12px);
   background: color-mix(in srgb, var(--warning-color, #ffa600) 14%, transparent); color: var(--primary-text-color); }
 .floor + .floor { margin-block-start: var(--ha-space-6, 24px); }
+/* Wide enough for every floor at full size: side by side, the ground floor
+   first (row-reverse, as they're listed top floor first), each plan dropped
+   by its lead so the houses share rows and the stairs line up across. */
+.floors[data-row] { display: flex; flex-direction: row-reverse; justify-content: flex-end;
+  align-items: flex-start; gap: ${ROW_GAP_PX}px; }
+.floors[data-row] .floor + .floor { margin-block-start: 0; }
+.floors[data-row] .plan { margin-block-start: calc(var(--lead, 0) * 1px); }
 .floor-title {
   display: flex; align-items: center; gap: var(--ha-space-2, 8px);
   font-size: var(--ha-font-size-l, 16px); font-weight: var(--ha-font-weight-medium, 500);
@@ -255,8 +264,12 @@ class AodFloorPlan extends HTMLElement {
     // One scale for every floor, so the floors still line up.
     const plans = [...this.shadowRoot.querySelectorAll(".plan")];
     if (!plans.length) return;
-    const natural = Math.max(...plans.map((plan) => Number(plan.dataset.width)));
-    const scale = Math.max(MIN_SCALE, Math.min(1, width / natural));
+    const widths = plans.map((plan) => Number(plan.dataset.width));
+    // Every floor fits across at full size: side by side, unscaled.
+    const across = widths.reduce((sum, w) => sum + w, 0) + ROW_GAP_PX * (plans.length - 1);
+    const row = plans.length > 1 && across <= width;
+    this.shadowRoot.querySelector(".floors")?.toggleAttribute("data-row", row);
+    const scale = row ? 1 : Math.max(MIN_SCALE, Math.min(1, width / Math.max(...widths)));
     for (const plan of plans) {
       plan.style.zoom = String(scale);
       plan.dataset.scale = String(scale);
@@ -363,10 +376,12 @@ class AodFloorPlan extends HTMLElement {
     for (const f of floors) for (const r of f.rooms) this._floorOf.set(r.area_id, f.floor_id);
     this._rects = {};
     for (const rects of layouts.values()) Object.assign(this._rects, rects);
-    // Every floor shares the left edge, so the floors line up across; each
-    // starts at its own top.
+    // Every floor shares the left edge, so stacked floors line up; each
+    // starts at its own top, and side by side drops by its lead (how far its
+    // top is below the highest floor's) so the houses share rows.
     const all = Object.values(this._rects);
     const left = all.length ? Math.min(...all.map((r) => r.x)) : 0;
+    const top = all.length ? Math.min(...all.map((r) => r.y)) : 0;
 
     const html = floors.map((floor) => {
       const rects = layouts.get(floor.floor_id) || {};
@@ -465,7 +480,7 @@ class AodFloorPlan extends HTMLElement {
         <section class="floor">
           ${title}
           <div class="scroller">
-            <div class="plan" data-floor="${escape(floor.floor_id)}" data-width="${width}" style="width:${width}px; height:${height}px">
+            <div class="plan" data-floor="${escape(floor.floor_id)}" data-width="${width}" style="width:${width}px; height:${height}px; --lead:${(origin.y - top) * PX_PER_M}">
               <svg class="links" width="${width}" height="${height}" aria-hidden="true">${lines.join("")}</svg>
               ${tiles}
               ${handles ? `<svg class="links handles" width="${width}" height="${height}" aria-hidden="true">${handles}</svg>` : ""}
@@ -487,7 +502,7 @@ class AodFloorPlan extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <div class="note" role="status">${escape(this._note || "")}</div>
       ${this._editor(nameOf, measuredSet)}
-      ${html.join("")}
+      <div class="floors">${html.join("")}</div>
       <div class="legend">
         <span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Moving</span>
         <span><i class="tile s-still" style="position:static;width:14px;height:10px;padding:0"></i>Still or occupied</span>
