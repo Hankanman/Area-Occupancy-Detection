@@ -51,6 +51,7 @@ from ..const import (
     CONF_MOTION_PROB_GIVEN_TRUE,
     CONF_MOTION_SENSORS,
     CONF_MOTION_TIMEOUT,
+    CONF_PARTIAL_COVERAGE_SENSORS,
     CONF_PEOPLE,
     CONF_PERSON_CONFIDENCE_THRESHOLD,
     CONF_PERSON_DEVICE_TRACKER,
@@ -85,6 +86,7 @@ from ..const import (
     CONF_WEIGHT_POWER,
     CONF_WEIGHT_WIFI_CLIENTS,
     CONF_WEIGHT_WINDOW,
+    CONF_WHOLE_ROOM_SENSORS,
     CONF_WIFI_CLIENTS_SENSORS,
     CONF_WINDOW_ACTIVE_STATE,
     CONF_WINDOW_SENSORS,
@@ -314,6 +316,9 @@ class Sensors:
     """Sensors configuration."""
 
     motion: list[str] = field(default_factory=list)
+    #: Coverage overrides for the room tracker (#767), subsets of ``motion``.
+    partial_coverage: list[str] = field(default_factory=list)
+    whole_room: list[str] = field(default_factory=list)
     motion_timeout: int = DEFAULT_MOTION_TIMEOUT
     motion_prob_given_true: float = DEFAULT_MOTION_PROB_GIVEN_TRUE
     motion_prob_given_false: float = DEFAULT_MOTION_PROB_GIVEN_FALSE
@@ -525,6 +530,8 @@ class AreaConfig:
 
         self.sensors = Sensors(
             motion=data.get(CONF_MOTION_SENSORS, []),
+            partial_coverage=list(data.get(CONF_PARTIAL_COVERAGE_SENSORS, [])),
+            whole_room=list(data.get(CONF_WHOLE_ROOM_SENSORS, [])),
             motion_timeout=int(data.get(CONF_MOTION_TIMEOUT, DEFAULT_MOTION_TIMEOUT)),
             motion_prob_given_true=float(
                 data.get(CONF_MOTION_PROB_GIVEN_TRUE, DEFAULT_MOTION_PROB_GIVEN_TRUE)

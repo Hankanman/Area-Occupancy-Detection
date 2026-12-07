@@ -93,6 +93,12 @@ CONF_ADJACENT_AREAS: Final = (
     "adjacent_areas"  # JSON list of adjacent area_ids; consumed by AreaRelationships
 )
 CONF_MOTION_SENSORS: Final = "motion_sensors"
+# Motion sensors whose coverage the room tracker should take as given,
+# overriding what it learns (#767): partial covers a bed, a chair or a desk
+# (its "off" isn't evidence the room is empty); whole room covers it all.
+# Optional; absent means learned, so no migration is needed.
+CONF_PARTIAL_COVERAGE_SENSORS: Final = "partial_coverage_sensors"
+CONF_WHOLE_ROOM_SENSORS: Final = "whole_room_sensors"
 CONF_MOTION_PROB_GIVEN_TRUE: Final = "motion_prob_given_true"
 CONF_MOTION_PROB_GIVEN_FALSE: Final = "motion_prob_given_false"
 CONF_MEDIA_DEVICES: Final = "media_devices"

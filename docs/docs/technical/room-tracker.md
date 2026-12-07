@@ -45,6 +45,18 @@ how readily a quiet channel turns on is what separates the states. Kinds:
 PIR, presence (a motion sensor the ground-truth labeller finds holds "on"
 while someone is there, such as mmWave) and media.
 
+**Partial coverage (#767):** a presence channel may see only part of the
+room: a bed or chair sensor. Its "off" then says nothing about the room,
+only that nobody is in the bed, so for such a channel an "off" step
+contributes a factor of 1 in every state; its "on" still counts. Without
+this, two bed sensors reading off (P(off | active) ≈ 0.0006 each in a
+sleeping room) veto any arrival the PIR sees: a real bedroom stayed at the
+1% floor through a daytime visit. At each daily fit a presence channel is judged against
+the room's PIR onsets: on at fewer than half of them (and at least 30
+onsets seen) it is partial; between 35% and 65% it keeps its last answer.
+The area's "covers part of the room" and "covers the whole room" lists
+override what is learned; both are empty by default.
+
 **The signal:** a door of the room opened, or an adjacent room's sensors
 came on, within the last 120 s; or the room went quiet within the last
 180 s with such an edge from 120 s before that until now. It counts only

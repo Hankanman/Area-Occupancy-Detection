@@ -105,6 +105,8 @@ class RoomInputs:
     motion: list[Series[bool | None]]
     doors: list[Series[str]] = field(default_factory=list)
     neighbours: dict[str, list[Series[bool | None]]] = field(default_factory=dict)
+    #: The area's coverage settings (#767): channel -> partial.
+    partial_override: dict[str, bool] = field(default_factory=dict)
 
 
 def replay(
@@ -135,7 +137,12 @@ def replay(
     start = ensure_utc_datetime(start)
     end = ensure_utc_datetime(end)
     tracker = RoomTracker()
-    tracker.configure(list(inputs.channels), list(inputs.kinds), inputs.group)
+    tracker.configure(
+        list(inputs.channels),
+        list(inputs.kinds),
+        inputs.group,
+        dict(inputs.partial_override),
+    )
 
     channels = {
         entity_id: _Cursor(inputs.channel_on.get(entity_id, Series()))
