@@ -427,3 +427,32 @@ def test_series_at_reads_the_value_in_force() -> None:
     assert series.at(T0 - timedelta(seconds=1)) is None
     assert series.at(T0) is True
     assert series.at(T0 + timedelta(minutes=6)) is False
+
+
+def test_history_length_stays_counted() -> None:
+    """The cached length matches a recount through appends, trims, swaps."""
+    history = rt.History()
+    limit = round(rt.HISTORY_DAYS * 86400 / rt.STEP_SECONDS)
+
+    def recount() -> int:
+        return sum(count for _, count in history.runs)
+
+    history.append(0, T0, count=10)
+    history.append(rt._BREAK, T0, count=5)  # noqa: SLF001
+    history.replace_last(1)
+    assert history.length == recount() == 15
+    history.append(1, T0, count=limit)  # trims the oldest
+    assert history.length == recount() == limit
+    history.runs = [[0, 7]]  # replaced wholesale: recounted
+    assert history.length == 7
+    history.append(0, T0, count=3)
+    assert history.length == recount() == 10
+
+
+def test_short_history_message_rounds_down() -> None:
+    """6.96 days reads as 6.9 of 7, not as a met 7.0 of 7."""
+    tracker = rt.RoomTracker()
+    tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
+    tracker.state.history.append(0, T0, count=round(6.96 * 86400 / rt.STEP_SECONDS))
+    tracker.adapt(T0 + timedelta(days=7), None, None)
+    assert tracker.state.reason == "collecting history (6.9 of 7 days)"
