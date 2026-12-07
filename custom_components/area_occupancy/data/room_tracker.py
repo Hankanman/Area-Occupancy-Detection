@@ -748,13 +748,16 @@ def learn_partial(
         previous: Each channel's last answer, for the hysteresis band.
     """
     observed = steps.observed.astype(bool)
+    # An onset needs the step before seen too: a PIR already on when a break
+    # ends didn't just switch on.
+    seen_before = np.concatenate(([False], observed[:-1]))
     onsets = np.zeros(steps.length, dtype=bool)
     for c, kind in enumerate(kinds):
         if kind != KIND_PIR:
             continue
         on = steps.on[c].astype(bool)
         prev = np.concatenate(([False], on[:-1]))
-        onsets |= on & ~prev & observed
+        onsets |= on & ~prev & observed & seen_before
     out: list[bool | None] = []
     for c, kind in enumerate(kinds):
         last = previous[c] if c < len(previous) else None
@@ -1370,6 +1373,8 @@ class RoomTracker:
         self._started: bool = False
         #: The area's partial-coverage settings (#767): channel -> partial.
         self._partial_override: dict[str, bool] = {}
+        #: Whether ``configure`` has run (the first call sets, not changes).
+        self._configured: bool = False
 
     # -- configuration --
 
@@ -1387,9 +1392,16 @@ class RoomTracker:
         Kinds and group only change which defaults apply. The partial-coverage
         settings (#767) apply from the next step; the history is kept.
         """
-        self._partial_override = {
+        override = {
             c: bool(v) for c, v in (partial_override or {}).items() if c in channels
         }
+        if self._configured and override != self._partial_override:
+            # A changed setting: the stored fit and any fit running now
+            # assumed the old coverage, so refit on the next tick.
+            self._generation += 1
+            self.state.fitted_at = None
+        self._partial_override = override
+        self._configured = True
         if channels != self.state.channels:
             self.state = TrackerState(channels=list(channels))
             self._belief = list(INITIAL_BELIEF)

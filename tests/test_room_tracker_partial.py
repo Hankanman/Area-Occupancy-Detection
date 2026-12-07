@@ -161,6 +161,12 @@ class TestLearnPartial:
         # First answer uses the midline.
         assert rt.learn_partial(_onsets(40, 22), KINDS_2, [None, None]) == [None, False]
 
+    def test_pir_on_after_a_break_is_not_an_onset(self) -> None:
+        steps = _onsets(40, 5)
+        # Every onset step follows an unseen one: none count, too few to judge.
+        steps.observed[0::4] = 0
+        assert rt.learn_partial(steps, KINDS_2, [None, None]) == [None, None]
+
     def test_no_pir_judges_nothing(self) -> None:
         steps = _onsets(40, 5)
         assert rt.learn_partial(
@@ -192,6 +198,29 @@ class TestPersistence:
         assert tracker.summary()["partial"] == {}
         tracker.configure([PIR, BED_A], KINDS_2, rt.GROUP_SLEEPING, {BED_A: True})
         assert tracker.summary()["partial"] == {BED_A: "setting"}
+
+
+class TestSettingChange:
+    def test_change_discards_running_fit_and_refits(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, BED_A], KINDS_2, rt.GROUP_SLEEPING)
+        tracker.state.fitted_at = T0
+        generation = tracker._generation
+        # Same settings again (every tick): nothing changes.
+        tracker.configure([PIR, BED_A], KINDS_2, rt.GROUP_SLEEPING)
+        assert (tracker._generation, tracker.state.fitted_at) == (generation, T0)
+        tracker.configure([PIR, BED_A], KINDS_2, rt.GROUP_SLEEPING, {BED_A: True})
+        assert tracker._generation > generation
+        assert tracker.state.fitted_at is None
+
+    def test_first_configure_after_restart_keeps_the_fit(self) -> None:
+        state = rt.TrackerState(channels=[PIR, BED_A], kinds=KINDS_2)
+        state.group = rt.GROUP_SLEEPING
+        state.fitted_at = T0
+        tracker = rt.RoomTracker()
+        tracker.state = state
+        tracker.configure([PIR, BED_A], KINDS_2, rt.GROUP_SLEEPING, {BED_A: True})
+        assert tracker.state.fitted_at == T0
 
 
 class TestConfig:

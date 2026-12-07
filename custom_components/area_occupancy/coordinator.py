@@ -1645,6 +1645,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or area_name not in self.areas
             or self._room_tracker_inputs(area_name, self.areas[area_name])[0]
             != channels
+            or self._partial_override(self.areas[area_name]) != inputs.partial_override
         ):
             return {
                 "backfilled": False,
