@@ -56,6 +56,8 @@ from .data.metrics import (
     pool_days,
 )
 from .data.prior import DEFAULT_SLOT_MINUTES
+from .data.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
+from .diagnostics import area_snapshot
 from .utils import clamp_probability, evidence_value, logit
 
 if TYPE_CHECKING:
@@ -156,7 +158,11 @@ def area_overview(hass: HomeAssistant, area: Area) -> dict[str, Any]:
         )
     drivers.sort(key=lambda d: (-d["evidence"], -d["weight"]))
     hold = area.coordinator.door_hold_for(area.area_name)
+    tracker = _tracker_status(area)
     return {
+        # How the probability is made: "tracker" (#743) or "decay".
+        "method": "tracker" if tracker and tracker["in_use"] else "decay",
+        "tracker": tracker,
         "area_name": area.area_name,
         "area_id": area.config.area_id,
         "purpose": str(area.config.purpose),
@@ -169,6 +175,50 @@ def area_overview(hass: HomeAssistant, area: Area) -> dict[str, Any]:
         "held": bool(hold is not None and hold.held),
         "occupancy_entity_id": area.occupancy_entity_id,
         "drivers": drivers,
+    }
+
+
+def _tracker_status(area: Area) -> dict[str, Any] | None:
+    """The area's room tracker (#743) at a glance, or None without one.
+
+    ``holding``: in use, occupied and below the switch-on level, so kept on
+    by the clear level (the band between the two).
+    """
+    coordinator = area.coordinator
+    name = area.area_name
+    tracker = coordinator.room_tracker_for(name)
+    if tracker is None:
+        return None
+    in_use = area.room_tracker() is not None
+    on = coordinator.on_threshold(name, area)
+    clear = coordinator.clear_threshold(name)
+    state = tracker.state
+    return {
+        "in_use": in_use,
+        "engaged": state.engaged,
+        "reason": state.reason,
+        "history_days": round(state.history.observed_steps * STEP_SECONDS / 86400, 2),
+        "engage_days": ENGAGE_DAYS,
+        "on_threshold": round(on, 4),
+        "clear_threshold": round(clear, 4),
+        "holding": bool(
+            in_use and area.tick_occupied() and area.tick_probability() < on
+        ),
+    }
+
+
+def _tracker_detail(area: Area) -> dict[str, Any] | None:
+    """Everything the area tab's room tracker card shows, or None."""
+    tracker = area.coordinator.room_tracker_for(area.area_name)
+    status = _tracker_status(area)
+    if tracker is None or status is None:
+        return None
+    return {
+        **tracker.summary(),
+        **status,
+        # The stuck-on test: the share of long silences it must let go of.
+        "stuck_share": STUCK_SHARE,
+        "stuck_days": tracker.state.stuck_days,
     }
 
 
@@ -304,6 +354,7 @@ def area_detail(hass: HomeAssistant, area: Area) -> dict[str, Any]:
         **area_overview(hass, area),
         "half_life": area.config.decay.half_life,
         "decay_enabled": area.config.decay.enabled,
+        "tracker_detail": _tracker_detail(area),
         "weekly": {
             "slots": weekly["slots_baseline"],
             "data_points": weekly["data_points"],
@@ -534,6 +585,9 @@ async def ws_area(
     result = await hass.async_add_executor_job(area_detail, hass, area)
     # The registry is read on the event loop, not in the executor job.
     result["probability_entity_id"] = _probability_entity_id(hass, area)
+    # Everything the diagnostics hold for the area, for the page's
+    # drill-down sections; on the loop, as the diagnostics build it.
+    result["details"] = area_snapshot(coordinator, area.area_name, area)
     connection.send_result(msg["id"], result)
 
 

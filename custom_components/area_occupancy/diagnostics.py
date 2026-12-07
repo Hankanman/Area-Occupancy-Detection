@@ -245,7 +245,7 @@ def _accuracy_days(
     }
 
 
-def _area_snapshot(
+def area_snapshot(
     coordinator: AreaOccupancyCoordinator, area_name: str, area: Area
 ) -> dict[str, Any]:
     """Capture a snapshot for a single area, defending each subsection.
@@ -446,7 +446,7 @@ async def async_get_config_entry_diagnostics(
         integration_section["config_error"] = repr(err)
 
     areas_section = [
-        _area_snapshot(coordinator, area_name, area)
+        area_snapshot(coordinator, area_name, area)
         for area_name, area in coordinator.areas.items()
     ]
 
