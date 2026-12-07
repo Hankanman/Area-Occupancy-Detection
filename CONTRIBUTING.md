@@ -11,13 +11,25 @@ Contributing to this project should be as easy and transparent as possible, whet
 
 Github is used to host code, to track issues and feature requests, as well as accept pull requests.
 
-Pull requests are the best way to propose changes to the codebase.
+## Start with an issue
 
-1. Fork the repo and create your branch from `main`.
-2. If you've changed something, update the documentation.
-3. Make sure your code lints (using `scripts/lint`).
-4. Test your contribution.
-5. Issue that pull request!
+**Every pull request needs an issue first.** The code moves quickly, and a pull request written before the idea is agreed often has to be redone, or conflicts with work already under way. An issue lets us agree what to build and how before anyone writes code.
+
+- **A new feature or a change in behaviour:** open a [feature request](../../issues/new/choose) describing the problem, what you'd like and any alternatives. Wait until it's discussed and the approach is agreed before you start on a pull request.
+- **A bug:** open a [bug report](../../issues/new/choose), even a short one, so the fix has a record of what was wrong.
+- **Something already has an issue:** search first. If one exists, comment there rather than opening another.
+
+The pull request then links its issue (`Closes #123`, or `Part of #123` when it's one step of several). Dependabot updates and the maintainer's release PRs are the only exceptions.
+
+## Opening a pull request
+
+1. Fork the repo and create your branch from `next`. Pull requests go to `next`; `main` only holds the current stable release.
+2. Link the issue the pull request is for.
+3. If you've changed something, update the documentation.
+4. Make sure your code lints (using `scripts/lint`).
+5. Test your contribution.
+6. If it changes anything you can see (the Occupancy page, a card, the config flow), add screenshots at 1080p (a 1920×1080 window) to the pull request.
+7. Issue that pull request!
 
 ## Any contributions you make will be under the MIT Software License
 

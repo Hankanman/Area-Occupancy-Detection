@@ -255,6 +255,16 @@ The integration uses timezone-aware datetimes throughout:
 - Database retention policies automatically prune old data
 - Correlation analysis requires minimum 50 samples for reliability
 
+### Issues Before Pull Requests
+
+Every pull request needs an issue first (see `CONTRIBUTING.md`). For agents this means:
+
+- **Don't open a pull request for work that has no issue.** Search the open issues first, and if one fits, work from it and link it in the PR body (`Closes #N`, or `Part of #N` for one step of several).
+- **A new feature or behaviour change: propose it, then stop.** Draft a feature-request issue (the problem, the proposed solution, alternatives, open questions) and leave it for the maintainer to discuss. Don't write the code until the approach is agreed in the issue. If you're asked to build something that conflicts with an open pull request or issue, say so before starting.
+- **A bug fix:** a bug issue, however short, comes first, so the fix has a record of what was wrong.
+- **Exceptions:** Dependabot updates and the maintainer's release PRs.
+- **UI changes:** add screenshots at 1080p (a 1920×1080 viewport) to the PR body.
+
 ### Branch and Release Strategy
 
 - Two-line model since 2026-07: `main` holds the current stable release only; `next` is the integration branch

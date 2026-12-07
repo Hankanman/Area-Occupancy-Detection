@@ -4,7 +4,10 @@ description: "Suggest an idea for this project"
 body:
   - type: markdown
     attributes:
-      value: Before you open a new feature request, search through the existing feature requests to see if others have had the same idea.
+      value: |
+        Before you open a new feature request, search through the existing feature requests to see if others have had the same idea.
+
+        Planning to build it yourself? Great. Open this first and wait until the approach is agreed here before opening a pull request: every pull request needs an issue (see CONTRIBUTING.md).
   - type: checkboxes
     attributes:
       label: Checklist
