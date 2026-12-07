@@ -217,6 +217,10 @@ def _channel_on(entity: Any) -> bool:
     return entity.evidence is True
 
 
+#: Recorded states that read as unreadable, as ``Entity.state`` treats them.
+_UNREADABLE_STATES = frozenset({STATE_UNKNOWN, STATE_UNAVAILABLE, "", "NaN", "nan"})
+
+
 def _raw_activity(area: Area) -> bool:
     """Whether any of an area's tracker channels is on (a neighbour's view)."""
     return any(
@@ -423,6 +427,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._room_tracker_saved: datetime | None = None
         self._room_tracker_adapting: bool = False
+        #: Per area, how many times its tracker was reset (so a backfill
+        #: started before a reset doesn't install after it).
+        self._room_tracker_resets: dict[str, int] = {}
         # Each area's decision last tick: an engaged area stays occupied
         # until its probability falls below the clear level.
         self._occupied_latch: dict[str, bool] = {}
@@ -1497,6 +1504,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _ = self._room_trackers.pop(area_name, None)
         _ = self._occupied_latch.pop(area_name, None)
         self._room_tracker_saved = None
+        # A backfill already running for the area mustn't install after this.
+        self._room_tracker_resets[area_name] = (
+            self._room_tracker_resets.get(area_name, 0) + 1
+        )
 
     async def async_backfill_room_tracker(
         self, area_name: str, days: float
@@ -1521,17 +1532,21 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         area = self.areas[area_name]
         channels, kinds, group = self._room_tracker_inputs(area_name, area)
-        live = self._room_trackers.get(area_name)
-        live_days = (
-            live.state.history.observed_steps * STEP_SECONDS / 86400
-            if live is not None and live.state.channels == channels
-            else 0.0
-        )
+        # A reset (purge) while this runs must not be undone by it.
+        resets = self._room_tracker_resets.get(area_name, 0)
+
+        def live_days() -> float:
+            live = self._room_trackers.get(area_name)
+            if live is None or live.state.channels != channels:
+                return 0.0
+            return live.state.history.observed_steps * STEP_SECONDS / 86400
+
+        days_before = live_days()
         if not channels:
             return {
                 "backfilled": False,
                 "reason": "no motion sensors or media players to track",
-                "history_days_before": round(live_days, 2),
+                "history_days_before": round(days_before, 2),
             }
 
         entities = area.entities.entities
@@ -1539,6 +1554,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             entity_id
             for entity_id, entity in entities.items()
             if entity.type.input_type == InputType.DOOR
+        ]
+        # Every motion sensor, weighted or not, decides whether a step was
+        # seen, as it does live.
+        motion = [
+            entity_id
+            for entity_id, entity in entities.items()
+            if entity.type.input_type == InputType.MOTION
         ]
         neighbour_channels = {
             name: [
@@ -1550,7 +1572,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if name in self.areas
         }
         wanted = sorted(
-            {*channels, *doors}
+            {*channels, *doors, *motion}
             | {e.entity_id for es in neighbour_channels.values() for e in es}
         )
 
@@ -1570,12 +1592,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
         def active(entity: Any, entity_id: str) -> Series[bool | None]:
-            # Unreadable stays None (unseen), as it does live.
+            # Unreadable stays None (unseen), as Entity.state makes it live.
             return Series[bool | None].from_changes(
                 (
                     at,
                     None
-                    if state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+                    if state in _UNREADABLE_STATES
                     else entity.evidence_for(state) is True,
                 )
                 for at, state in changes[entity_id]
@@ -1586,11 +1608,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             kinds=kinds,
             group=group,
             channel_on={eid: active(entities[eid], eid) for eid in channels},
-            motion=[
-                eid
-                for eid in channels
-                if entities[eid].type.input_type == InputType.MOTION
-            ],
+            motion=[active(entities[eid], eid) for eid in motion],
             doors=[Series[str].from_changes(changes[eid]) for eid in doors],
             neighbours={
                 name: [active(e, e.entity_id) for e in es]
@@ -1619,12 +1637,26 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return tracker
 
         tracker = await self.hass.async_add_executor_job(_build)
+        # Read again: the room may have been reset, reconfigured or
+        # backfilled by another call while this one waited.
+        if (
+            self._room_tracker_resets.get(area_name, 0) != resets
+            or area_name not in self.areas
+            or self._room_tracker_inputs(area_name, self.areas[area_name])[0]
+            != channels
+        ):
+            return {
+                "backfilled": False,
+                "reason": "the area was reset or reconfigured during the backfill",
+                "history_days_before": round(days_before, 2),
+            }
+        days_before = live_days()
         new_days = tracker.state.history.observed_steps * STEP_SECONDS / 86400
-        if new_days <= live_days:
+        if new_days <= days_before:
             return {
                 "backfilled": False,
                 "reason": "the live history is already as long",
-                "history_days_before": round(live_days, 2),
+                "history_days_before": round(days_before, 2),
                 "history_days_recorded": round(new_days, 2),
             }
         self._room_trackers[area_name] = tracker
@@ -1636,7 +1668,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_save_room_trackers()
         return {
             "backfilled": True,
-            "history_days_before": round(live_days, 2),
+            "history_days_before": round(days_before, 2),
             **tracker.summary(),
         }
 

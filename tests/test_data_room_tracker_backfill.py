@@ -78,15 +78,16 @@ def _inputs(end: datetime) -> RoomInputs:
     def readable(on: Callable[[datetime], bool]) -> Callable[[datetime], object]:
         return lambda at: on(at) if PIR_READABLE(at) else None
 
+    pir = Series.from_changes(_changes(readable(PIR_ON), end))
     return RoomInputs(
         channels=[PIR, MEDIA],
         kinds=[rt.KIND_PIR, rt.KIND_MEDIA],
         group=rt.GROUP_OTHER,
         channel_on={
-            PIR: Series.from_changes(_changes(readable(PIR_ON), end)),
+            PIR: pir,
             MEDIA: Series.from_changes(_changes(MEDIA_ON, end)),
         },
-        motion=[PIR],
+        motion=[pir],
         doors=[
             Series.from_changes(
                 _changes(lambda at: "on" if DOOR_OPEN(at) else "off", end)
@@ -153,12 +154,38 @@ def test_replay_with_no_recorded_motion_records_nothing() -> None:
         kinds=[rt.KIND_PIR],
         group=rt.GROUP_OTHER,
         channel_on={PIR: Series()},
-        motion=[PIR],
+        motion=[Series()],
     )
     rebuilt = replay(
         inputs, T0, end, doors_open=_doors_open, sleep_start=None, sleep_end=None
     )
     assert rebuilt.state.history.observed_steps == 0
+
+
+def test_unreadable_zero_weight_motion_still_breaks_the_history() -> None:
+    """A media-only room's steps are unseen while its motion sensor is out.
+
+    The motion sensor (weighted 0) isn't a channel, but live it still says
+    whether a step was seen.
+    """
+    end = T0 + timedelta(hours=1)
+    motion = Series.from_changes(
+        [(T0, False), (T0 + timedelta(minutes=20), None)], before=None
+    )
+    inputs = RoomInputs(
+        channels=[MEDIA],
+        kinds=[rt.KIND_MEDIA],
+        group=rt.GROUP_OTHER,
+        channel_on={MEDIA: Series.from_changes([(T0, False)])},
+        motion=[motion],
+    )
+    rebuilt = replay(
+        inputs, T0, end, doors_open=_doors_open, sleep_start=None, sleep_end=None
+    )
+    history = rebuilt.state.history
+    assert history.observed_steps == 20 * 6
+    # The last 40 minutes, the window's end step included.
+    assert history.length - history.observed_steps == 40 * 6 + 1
 
 
 def test_replayed_week_engages_on_fit() -> None:
@@ -182,7 +209,7 @@ def test_replayed_week_engages_on_fit() -> None:
         kinds=[rt.KIND_PIR],
         group=rt.GROUP_OTHER,
         channel_on={PIR: Series.from_changes(changes, before=False)},
-        motion=[PIR],
+        motion=[Series.from_changes(changes, before=False)],
         neighbours={"Hall": [Series.from_changes(hall, before=False)]},
     )
     tracker = replay(
@@ -294,6 +321,51 @@ class TestCoordinatorBackfill:
 
         assert result["backfilled"] is False
         assert coordinator.room_tracker_for(area_name) is None
+
+    async def test_a_reset_during_the_backfill_wins(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A purge while the replay runs isn't undone when it finishes."""
+        area_name = coordinator.get_area_names()[0]
+        channels = _motion_of(coordinator, area_name)
+
+        def replay_then_reset(fn, *args):
+            result = fn(*args)
+            coordinator.forget_room_tracker(area_name)  # the purge lands now
+            return result
+
+        coordinator.hass.async_add_executor_job = AsyncMock(
+            side_effect=replay_then_reset
+        )
+        coordinator.async_save_room_trackers = AsyncMock()
+        start = dt_util.utcnow() - timedelta(days=3)
+        recorder_patch, instance_patch = _recorder(
+            {eid: [(start, "off")] for eid in channels}
+        )
+        with recorder_patch, instance_patch:
+            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+
+        assert result["backfilled"] is False
+        assert coordinator.room_tracker_for(area_name) is None
+        coordinator.async_save_room_trackers.assert_not_awaited()
+
+    async def test_nan_states_are_unseen(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """``""``, ``NaN`` and ``nan`` are unreadable, as they are live."""
+        area_name = coordinator.get_area_names()[0]
+        channels = _motion_of(coordinator, area_name)
+        coordinator.hass.async_add_executor_job = AsyncMock(
+            side_effect=lambda fn, *args: fn(*args)
+        )
+        start = dt_util.utcnow() - timedelta(days=3)
+        recorder_patch, instance_patch = _recorder(
+            {eid: [(start, "nan")] for eid in channels}
+        )
+        with recorder_patch, instance_patch:
+            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+
+        assert result["backfilled"] is False
 
 
 class TestBackfillService:

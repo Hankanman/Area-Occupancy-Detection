@@ -91,8 +91,9 @@ class RoomInputs:
         group: The room's purpose group.
         channel_on: Per channel: active (True), inactive (False), or
             unreadable (None: unknown, unavailable or not yet recorded).
-        motion: The channels that are motion sensors; when none of them can
-            be read, the step is unseen (as it is live).
+        motion: Every motion sensor of the room, channel or not (a sensor
+            weighted 0 isn't a channel), read as for ``channel_on``; when
+            none of them can be read, the step is unseen (as it is live).
         doors: Each door's raw state string.
         neighbours: Per adjacent room, its channels' active flags.
     """
@@ -101,7 +102,7 @@ class RoomInputs:
     kinds: list[str]
     group: str
     channel_on: dict[str, Series[bool | None]]
-    motion: list[str]
+    motion: list[Series[bool | None]]
     doors: list[Series[str]] = field(default_factory=list)
     neighbours: dict[str, list[Series[bool | None]]] = field(default_factory=dict)
 
@@ -145,7 +146,7 @@ def replay(
         name: [_Cursor(series) for series in series_list]
         for name, series_list in inputs.neighbours.items()
     }
-    motion = [m for m in inputs.motion if m in channels]
+    motion = [_Cursor(series) for series in inputs.motion]
     step = timedelta(seconds=STEP_SECONDS)
 
     now = start
@@ -165,7 +166,8 @@ def replay(
             name: any(cursor.advance(now) is True for cursor in cursors)
             for name, cursors in neighbours.items()
         }
-        observed = not motion or any(values[m] is not None for m in motion)
+        readable = [cursor.advance(now) is not None for cursor in motion]
+        observed = not motion or any(readable)
         tracker.observe(
             now,
             channel_on={
