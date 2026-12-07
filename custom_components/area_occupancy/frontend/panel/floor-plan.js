@@ -180,7 +180,7 @@ svg.pulses { z-index: 3; }
 .tile .size ha-icon { --mdc-icon-size: 11px; margin-inline-end: 2px; color: var(--primary-color); }
 /* Walls that can be dragged: an invisible wide line over each, showing on hover. */
 svg.handles { z-index: 2; }
-.handle { stroke: var(--primary-color); stroke-width: 14; stroke-opacity: 0; pointer-events: stroke; stroke-linecap: round; }
+.handle { stroke: var(--primary-color); stroke-width: var(--handle-width, 14); stroke-opacity: 0; pointer-events: stroke; stroke-linecap: butt; touch-action: none; }
 .handle.v { cursor: col-resize; }
 .handle.h { cursor: row-resize; }
 .handle:hover, .handle.dragging { stroke-opacity: 0.35; }
@@ -260,6 +260,9 @@ class AodFloorPlan extends HTMLElement {
     for (const plan of plans) {
       plan.style.zoom = String(scale);
       plan.dataset.scale = String(scale);
+      // A wall's grab line stays a finger wide (28 px) on screen, however
+      // far the plan is zoomed out.
+      plan.style.setProperty("--handle-width", String(Math.max(14, 28 / scale)));
     }
   }
 
