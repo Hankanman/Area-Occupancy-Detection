@@ -4532,6 +4532,14 @@
                     "endColumn": 32,
                     "lineCount": 1
                 }
+            },
+            {
+                "code": "reportUnknownMemberType",
+                "range": {
+                    "startColumn": 4,
+                    "endColumn": 32,
+                    "lineCount": 1
+                }
             }
         ],
         "./custom_components/area_occupancy/utils.py": [

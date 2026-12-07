@@ -69,8 +69,8 @@ class _Cursor(Generic[T]):
     """Walks a :class:`Series` forward in time without searching it again."""
 
     def __init__(self, series: Series[T]) -> None:
-        self._series = series
-        self._next = 0
+        self._series: Series[T] = series
+        self._next: int = 0
         self.value: T | None = series.before
 
     def advance(self, when: datetime) -> T | None:
@@ -100,10 +100,10 @@ class RoomInputs:
     channels: list[str]
     kinds: list[str]
     group: str
-    channel_on: dict[str, Series[bool]]
+    channel_on: dict[str, Series[bool | None]]
     motion: list[str]
     doors: list[Series[str]] = field(default_factory=list)
-    neighbours: dict[str, list[Series[bool]]] = field(default_factory=dict)
+    neighbours: dict[str, list[Series[bool | None]]] = field(default_factory=dict)
 
 
 def replay(

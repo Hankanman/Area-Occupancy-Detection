@@ -1569,9 +1569,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for entity_id in wanted
         }
 
-        def active(entity: Any, entity_id: str) -> Series[bool]:
+        def active(entity: Any, entity_id: str) -> Series[bool | None]:
             # Unreadable stays None (unseen), as it does live.
-            return Series.from_changes(
+            return Series[bool | None].from_changes(
                 (
                     at,
                     None
@@ -1591,7 +1591,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 for eid in channels
                 if entities[eid].type.input_type == InputType.MOTION
             ],
-            doors=[Series.from_changes(changes[eid]) for eid in doors],
+            doors=[Series[str].from_changes(changes[eid]) for eid in doors],
             neighbours={
                 name: [active(e, e.entity_id) for e in es]
                 for name, es in neighbour_channels.items()
