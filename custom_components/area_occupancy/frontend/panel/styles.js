@@ -183,6 +183,12 @@ export const occupancyCss = `
   border-radius: 1px;
   background: var(--primary-text-color, #141414);
 }
+/* The room tracker's clear level: a fainter, shorter marker. */
+.meter-threshold.meter-clear {
+  inset-block: -2px;
+  opacity: .5;
+}
+.method { margin-block-start: var(--ha-space-2, 8px); }
 .meter-scale {
   display: flex;
   justify-content: space-between;
@@ -481,7 +487,34 @@ export const areaCss = `
   margin: 0;
 }
 .facts dt { color: var(--secondary-text-color, #5e5e5e); }
-.facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.facts dd { margin: 0; font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
+
+/* Room tracker card: the belief and the sensors side by side */
+.tracker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--ha-space-4, 16px);
+  margin-block: var(--ha-space-4, 16px);
+}
+.subheader {
+  margin: 0 0 var(--ha-space-2, 8px);
+  font-size: var(--ha-font-size-m, 14px);
+  font-weight: var(--ha-font-weight-medium, 500);
+  color: var(--secondary-text-color, #5e5e5e);
+}
+ha-alert + ha-alert { display: block; margin-block-start: var(--ha-space-2, 8px); }
+ha-expansion-panel { display: block; margin-block-start: var(--ha-space-2, 8px); }
+ha-expansion-panel > .facts { padding-block: var(--ha-space-2, 8px); }
+
+/* All details: nested folds inside the expansion panels */
+details.nested > summary {
+  cursor: pointer;
+  color: var(--secondary-text-color, #5e5e5e);
+}
+details.nested[open] > summary { margin-block-end: var(--ha-space-2, 8px); }
+details.nested { margin-block: 2px; }
+.muted { color: var(--secondary-text-color, #5e5e5e); }
+.table-scroll { overflow-x: auto; max-inline-size: 100%; }
 `;
 
 /* ------------------------------------------------------------------ */

@@ -470,6 +470,7 @@ export function timelineHtml(
   model,
   {
     threshold, // null: no threshold line (the home has none of its own)
+    clear = null, // the room tracker's clear level: a second line, the band between shaded
     rangeKey,
     hidden,
     areaName = "",
@@ -504,6 +505,14 @@ export function timelineHtml(
   const probability = stepPath(model.probability, model, probabilityY);
   const hasThreshold = threshold !== null && threshold !== undefined;
   const th = (100 - Math.min(1, Math.max(0, Number(threshold) || 0)) * 100).toFixed(2);
+  // Between the clear and switch-on levels the room keeps its last state.
+  // Only when clear sits below switch-on: equal or reversed levels hold nothing.
+  const hasClear = hasThreshold && clear !== null && clear !== undefined && Number(clear) < Number(threshold);
+  const cl = (100 - Math.min(1, Math.max(0, Number(clear) || 0)) * 100).toFixed(2);
+  const holdBand = hasClear
+    ? `<div class="hold-band" style="inset-block-start: ${th}%; block-size: ${(cl - th).toFixed(2)}%"></div>
+       <div class="threshold-line clear-line" style="inset-block-start: ${cl}%"></div>`
+    : "";
   const legend = model.series
     .map((s) => {
       const on = !hidden.has(s.sensor.entity_id);
@@ -520,6 +529,7 @@ export function timelineHtml(
         ${strips}
         ${bands}
         <div class="gridline" style="inset-block-start: 50%"></div>
+        ${holdBand}
         ${hasThreshold ? `<div class="threshold-line" style="inset-block-start: ${th}%"></div>` : ""}
         <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
           ${lines}
@@ -534,7 +544,15 @@ export function timelineHtml(
     </div>
     <div class="series-legend">
       <span class="fixed"><span class="key line probability"></span>${escape(probabilityLabel)}</span>
-      ${hasThreshold ? `<span class="fixed"><span class="key threshold"></span>Threshold</span>` : ""}
+      ${
+        hasClear
+          ? `<span class="fixed"><span class="key threshold"></span>Switch on</span>
+             <span class="fixed" title="Once occupied, the room stays occupied until the probability falls below the clear level"><span class="key hold"></span>Holds occupied</span>
+             <span class="fixed"><span class="key threshold clear"></span>Clear</span>`
+          : hasThreshold
+            ? `<span class="fixed"><span class="key threshold"></span>Threshold</span>`
+            : ""
+      }
       ${legend}
     </div>
     ${
@@ -708,6 +726,13 @@ export const timelineCss = `
 .gridline, .threshold-line { position: absolute; inset-inline: 0; pointer-events: none; }
 .gridline { border-block-start: 1px solid var(--divider-color, #0000001f); }
 .threshold-line { border-block-start: 1px dashed var(--primary-text-color, #141414); opacity: .55; }
+/* The room tracker's clear level: dotted, and the band up to the switch-on
+   level (where the room keeps its last state) faintly shaded. */
+.threshold-line.clear-line { border-block-start-style: dotted; }
+.hold-band {
+  position: absolute; inset-inline: 0; pointer-events: none;
+  background: var(--primary-color, #009ac7); opacity: .07;
+}
 
 /* Each on/off series has its own strip (top and height set inline), so
    bands never overlap and can be stronger than a full-height wash */
@@ -806,6 +831,8 @@ export const timelineCss = `
 .key.line { height: 0; border-block-start: 2px solid var(--c); }
 .key.line.probability { border-block-start: 3px solid var(--primary-color, #009ac7); }
 .key.threshold { height: 0; border-block-start: 1px dashed var(--primary-text-color, #141414); }
+.key.threshold.clear { border-block-start-style: dotted; }
+.key.hold { height: 8px; background: var(--primary-color, #009ac7); opacity: .25; }
 `;
 
 export const timelineStyle = sheet(timelineCss);

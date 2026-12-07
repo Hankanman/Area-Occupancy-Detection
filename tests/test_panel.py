@@ -11,6 +11,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data import room_tracker as rt
 from custom_components.area_occupancy.data.health import HealthIssue, HealthIssueType
 from custom_components.area_occupancy.data.metrics import AccuracyTally
 from custom_components.area_occupancy.panel import (
@@ -45,6 +46,8 @@ OVERVIEW_KEYS = {
     "held",
     "occupancy_entity_id",
     "drivers",
+    "method",
+    "tracker",
 }
 
 
@@ -70,6 +73,36 @@ def test_area_overview_lists_what_drives_the_area(
     assert data["drivers"][0]["decaying"] is False
     assert data["drivers"][1]["decaying"] is True
     assert data["drivers"][1]["evidence"] == 0.4
+
+
+def test_tracker_status_reads_the_room_tracker(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    name = coordinator.get_area_names()[0]
+    area = coordinator.get_area(name)
+    # No tracker yet: decay, no status.
+    coordinator._room_trackers.pop(name, None)  # noqa: SLF001
+    data = area_overview(hass, area)
+    assert data["method"] == "decay"
+    assert data["tracker"] is None
+
+    tracker = rt.RoomTracker()
+    tracker.configure(["binary_sensor.motion"], [rt.KIND_PIR], rt.GROUP_OTHER)
+    tracker.state.engaged = True
+    coordinator._room_trackers[name] = tracker  # noqa: SLF001
+    with (
+        patch.object(area, "room_tracker", return_value=tracker),
+        patch.object(area, "tick_occupied", return_value=True),
+        patch.object(area, "tick_probability", return_value=0.4),
+    ):
+        data = area_overview(hass, area)
+    assert data["method"] == "tracker"
+    status = data["tracker"]
+    assert status["in_use"] is True
+    assert status["clear_threshold"] == rt.CLEAR_DEFAULT
+    # Occupied at 40%, under the switch-on level: held by the clear level.
+    assert status["on_threshold"] > 0.4
+    assert status["holding"] is True
 
 
 def test_overview_covers_every_area(
@@ -334,11 +367,46 @@ async def test_area_command(
     assert reply["success"] is True
     assert reply["result"]["area_name"] == name
     assert "probability_entity_id" in reply["result"]
+    # The drill-down sections: the diagnostics' own snapshot of the area.
+    details = reply["result"]["details"]
+    assert details["area_name"] == name
+    assert "current" in details
+    assert "tracker_detail" in reply["result"]
 
     await client.send_json({"id": 2, "type": f"{DOMAIN}/area", "area_name": "Nope"})
     reply = await client.receive_json()
     assert reply["success"] is False
     assert reply["error"]["code"] == "not_found"
+
+
+async def test_area_command_keeps_the_details_to_admins(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_admin_user: Any,
+) -> None:
+    """The diagnostics snapshot is admin-only in HA, so it is here too."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(
+            hass.http, "async_register_static_paths", AsyncMock(), create=True
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    hass_admin_user.groups = []  # the test client's user, no longer an admin
+    client = await hass_ws_client(hass)
+    name = coordinator.get_area_names()[0]
+
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/area", "area_name": name})
+    reply = await client.receive_json()
+    assert reply["success"] is True
+    assert "details" not in reply["result"]
+    assert "tracker_detail" in reply["result"]
 
 
 def test_area_accuracy_pools_the_month_and_lists_each_day(

@@ -10,7 +10,9 @@
  *   Overview  every area, live (`area_occupancy/overview` subscription:
  *             a snapshot now, then one on every coordinator refresh).
  *   Area      one area in detail (`area_occupancy/area`): its typical week,
- *             each sensor's learned figures, decay and neighbours. Fetched
+ *             each sensor's learned figures, decay and neighbours, its room
+ *             tracker (#743: state, coverage, stuck-on check, backfill) and
+ *             every diagnostics field in collapsed sections. Fetched
  *             when shown, then again on overview updates, at most every
  *             AREA_REFRESH_MS.
  *   Accuracy  each area's last month against the ground truth, and its
@@ -160,6 +162,86 @@ const daysBefore = (iso, back) => {
   return d.toISOString().slice(0, 10);
 };
 
+/**
+ * The levels an area decides by: on its room tracker, switch-on and clear
+ * (it holds its last state between them); on decay, the one threshold.
+ */
+const levels = (area) => {
+  const tracker = area?.method === "tracker" ? area.tracker : null;
+  return tracker
+    ? { threshold: tracker.on_threshold, clear: tracker.clear_threshold }
+    : { threshold: area?.threshold ?? null, clear: null };
+};
+
+/** "4.2 of 7 days" for a room still collecting history. */
+const historyText = (tracker) =>
+  `${(Math.floor((Number(tracker.history_days) || 0) * 10) / 10).toFixed(1)} of ${Number(tracker.engage_days) || 7} days`;
+
+/**
+ * Turn a snake_case key into a label ("history_days" → "History days").
+ * Used by the details drill-down, which shows every diagnostics field.
+ */
+const keyLabel = (key) =>
+  // Entity ids and dates as keys stay exactly as written.
+  /[.:]/.test(String(key))
+    ? String(key)
+    : String(key)
+        .replace(/_/g, " ")
+        .replace(/^./, (c) => c.toUpperCase());
+
+/**
+ * One value of the details drill-down, as HTML (escaped). `path` keys each
+ * fold, and `open` holds the keys of folds to render open.
+ */
+const valueHtml = (value, depth, path = "", open = new Set()) => {
+  const fold = (key, summary, inner) =>
+    `<details class="nested" data-key="${escape(key)}"${open.has(key) ? " open" : ""}><summary>${summary}</summary>${inner}</details>`;
+  if (value === null || value === undefined) return `<span class="muted">–</span>`;
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "number") {
+    if (Number.isInteger(value)) return String(value);
+    return Math.abs(value) < 1 ? value.toFixed(4) : value.toFixed(2);
+  }
+  if (typeof value !== "object") return escape(value) || `<span class="muted">(empty)</span>`;
+  if (Array.isArray(value)) {
+    if (!value.length) return `<span class="muted">none</span>`;
+    if (value.every((v) => v === null || typeof v !== "object")) {
+      return value.map((v) => valueHtml(v, depth + 1, path, open)).join(", ");
+    }
+    // A list of records: a table when they share their keys.
+    const keys = [...new Set(value.flatMap((v) => (v && typeof v === "object" ? Object.keys(v) : [])))];
+    const flat = value.every(
+      (v) => v && typeof v === "object" && Object.values(v).every((x) => x === null || typeof x !== "object")
+    );
+    if (flat && keys.length <= 8) {
+      return `<div class="table-scroll"><table class="data-table"><thead><tr>${keys
+        .map((k) => `<th>${escape(keyLabel(k))}</th>`)
+        .join("")}</tr></thead><tbody>${value
+        .map((v) => `<tr>${keys.map((k) => `<td>${valueHtml(v[k], depth + 1, path, open)}</td>`).join("")}</tr>`)
+        .join("")}</tbody></table></div>`;
+    }
+    return value
+      .map((v, i) => {
+        const key = `${path}/${i}`;
+        return fold(key, escape(v?.name || v?.entity_id || `#${i + 1}`), valueHtml(v, depth + 1, key, open));
+      })
+      .join("");
+  }
+  const entries = Object.entries(value);
+  if (!entries.length) return `<span class="muted">none</span>`;
+  return `<dl class="facts">${entries
+    .map(([k, v]) => {
+      // Deep or large values fold away, so a section opens to its outline.
+      const big = v && typeof v === "object" && (depth >= 1 || Object.keys(v).length > 6);
+      const key = `${path}/${k}`;
+      const inner = valueHtml(v, depth + 1, key, open);
+      return `<dt>${escape(keyLabel(k))}</dt><dd>${
+        big ? fold(key, Array.isArray(v) ? `${v.length} items` : `${Object.keys(v).length} fields`, inner) : inner
+      }</dd>`;
+    })
+    .join("")}</dl>`;
+};
+
 const shortDate = (iso) =>
   new Intl.DateTimeFormat(navigator.language || "en", {
     day: "numeric",
@@ -188,6 +270,12 @@ class AreaOccupancyPanel extends HTMLElement {
     this._detailError = null;
     this._detailFetchedAt = 0;
     this._detailLoading = false;
+    this._detailRefetch = false;
+    // The tracker card's backfill: the area it runs for, and its outcome.
+    this._backfillState = { running: null, area: null, result: null, error: null };
+    // Sections the user opened (expansion panels and nested folds, by key),
+    // so the refresh every few seconds doesn't close them again.
+    this._open = new Set();
     this._insights = {
       accuracy: { data: null, error: null, at: 0, tried: 0, loading: false },
       health: { data: null, error: null, at: 0, tried: 0, loading: false },
@@ -308,7 +396,13 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   async _fetchArea(force = false) {
-    if (!this._hass || !this._areaName || this._detailLoading) return;
+    if (!this._hass || !this._areaName) return;
+    if (this._detailLoading) {
+      // A forced refresh (after a backfill) runs once the pending one lands,
+      // which may have read the old state.
+      if (force) this._detailRefetch = true;
+      return;
+    }
     const fresh = Date.now() - this._detailFetchedAt < AREA_REFRESH_MS;
     if (!force && fresh && this._detail?.area_name === this._areaName) return;
     this._detailLoading = true;
@@ -324,6 +418,11 @@ class AreaOccupancyPanel extends HTMLElement {
       this._detailError = err?.message || err?.code || String(err);
     } finally {
       this._detailLoading = false;
+    }
+    if (this._detailRefetch) {
+      this._detailRefetch = false;
+      this._fetchArea(true);
+      return;
     }
     if (this._tab === "area") this._renderContent();
     this._fetchTimeline();
@@ -471,6 +570,24 @@ class AreaOccupancyPanel extends HTMLElement {
       this._showTab(event.detail?.name)
     );
     this._content.addEventListener("click", (event) => this._onClick(event));
+    // Remember what is open: HA's expansion panels say so with
+    // expanded-changed; <details> with toggle, which doesn't bubble.
+    const remember = (key, open) => {
+      if (!key) return;
+      if (open) this._open.add(key);
+      else this._open.delete(key);
+    };
+    this._content.addEventListener("expanded-changed", (event) => {
+      const panel = event.target.closest?.("ha-expansion-panel[data-key]");
+      if (panel) remember(panel.dataset.key, Boolean(event.detail?.expanded));
+    });
+    this._content.addEventListener(
+      "toggle",
+      (event) => {
+        if (event.target.matches?.("details[data-key]")) remember(event.target.dataset.key, event.target.open);
+      },
+      true
+    );
     // The timeline's date field sits outside the content, so the refreshes
     // that redraw the content never close its picker.
     this._dateProxy = document.createElement("input");
@@ -577,6 +694,9 @@ class AreaOccupancyPanel extends HTMLElement {
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
       }
     }
+    // A details fold's summary: found again by its fold's stable key.
+    const fold = el.matches("summary") ? el.parentElement?.closest("details[data-key]") : null;
+    if (fold) return `details[data-key="${CSS.escape(fold.dataset.key)}"] > summary`;
     return null;
   }
 
@@ -664,8 +784,26 @@ class AreaOccupancyPanel extends HTMLElement {
 
   _areaCard(area, linkToDetail, extraClass = "") {
     const probability = percent(area.probability);
-    const threshold = percent(area.threshold);
+    const { threshold: onLevel, clear } = levels(area);
+    const threshold = percent(onLevel);
     const occupied = Boolean(area.occupied);
+    const tracker = area.tracker;
+    // How the probability is made, and the room tracker's progress if not yet.
+    const method =
+      area.method === "tracker"
+        ? `<ha-label class="status" dense title="The room tracker learns how this room is used and decides from that"><ha-icon slot="icon" icon="mdi:state-machine"></ha-icon>Room tracker</ha-label>`
+        : tracker && !tracker.engaged
+          ? `<ha-label class="status" dense title="${escape(tracker.reason || "Collecting history")}"><ha-icon slot="icon" icon="mdi:timer-sand"></ha-icon>Decay · tracker ${escape(historyText(tracker))}</ha-label>`
+          : `<ha-label class="status" dense><ha-icon slot="icon" icon="mdi:chart-bell-curve-cumulative"></ha-icon>Decay</ha-label>`;
+    const holding = tracker?.holding
+      ? `<ha-label class="status" dense title="Below the switch-on level but above the clear level: the room stays occupied until the probability falls below ${percent(clear)}%"><ha-icon slot="icon" icon="mdi:pause-circle-outline"></ha-icon>Holding</ha-label>`
+      : "";
+    const scale =
+      clear !== null
+        ? `<span>0%</span><span>On ${threshold}% · clear ${percent(clear)}%</span><span>100%</span>`
+        : `<span>0%</span><span>Threshold ${threshold}%</span><span>100%</span>`;
+    const clearMarker =
+      clear !== null ? `<div class="meter-threshold meter-clear" style="--threshold: ${Number(clear) || 0}"></div>` : "";
     const status = occupied
       ? `<ha-label class="status occupied" dense><ha-icon slot="icon" icon="mdi:account"></ha-icon>Occupied</ha-label>`
       : `<ha-label class="status" dense><ha-icon slot="icon" icon="mdi:account-off-outline"></ha-icon>Clear</ha-label>`;
@@ -684,16 +822,18 @@ class AreaOccupancyPanel extends HTMLElement {
         <div class="card-content">
           <div class="summary">
             <div class="probability-value">${probability}<span class="unit">%</span></div>
-            <span>${held}${status}</span>
+            <span>${held}${holding}${status}</span>
           </div>
           <div class="meter${occupied ? " occupied" : ""}" role="meter"
                aria-label="Occupancy probability" aria-valuemin="0" aria-valuemax="100"
                aria-valuenow="${probability}"
-               style="--value: ${Number(area.probability) || 0}; --threshold: ${Number(area.threshold) || 0}">
+               style="--value: ${Number(area.probability) || 0}; --threshold: ${Number(onLevel) || 0}">
             <div class="meter-fill"></div>
             <div class="meter-threshold"></div>
+            ${clearMarker}
           </div>
-          <div class="meter-scale"><span>0%</span><span>Threshold ${threshold}%</span><span>100%</span></div>
+          <div class="meter-scale">${scale}</div>
+          <div class="method">${method}</div>
           <p class="caption">Learned baseline ${percent(area.prior)}% for this time of week.</p>
           ${drivers}
         </div>
@@ -747,13 +887,15 @@ class AreaOccupancyPanel extends HTMLElement {
     return `
       ${picker}
       <div class="cards">
-        ${this._timelineCard({ name: detail.area_name, detail }, { threshold: live.threshold })}
+        ${this._timelineCard({ name: detail.area_name, detail }, levels(live))}
         <div class="span-all card-row">
           ${this._areaCard(live, false)}
           ${this._behaviourCard(detail, live)}
         </div>
+        ${this._trackerCard(detail, live)}
         ${this._weekCard(detail)}
         ${this._sensorsCard(detail)}
+        ${this._detailsCard(detail)}
       </div>`;
   }
 
@@ -765,6 +907,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const { detail } = source;
     const {
       threshold = null,
+      clear = null,
       title = "Timeline",
       description = "The occupancy probability and every sensor that feeds it, in one graph. Each on/off sensor has its own strip, shaded while it was active as AOD reads it; hover to read a moment.",
       probabilityLabel,
@@ -788,6 +931,7 @@ class AreaOccupancyPanel extends HTMLElement {
     };
     const { picker, nav, body } = timelineHtml(this._timelineModel, {
       threshold,
+      clear,
       rangeKey: this._range,
       hidden: this._hiddenSeries(),
       areaName: this._timelineOptions.areaName,
@@ -930,10 +1074,16 @@ class AreaOccupancyPanel extends HTMLElement {
     const neighbours = (adjacency.neighbours || []).length
       ? adjacency.neighbours.map(escape).join(", ")
       : "None set";
+    const { threshold, clear } = levels(live);
+    const decay = detail.decay_enabled ? `half-life ${duration(detail.half_life)}` : "off";
     const rows = [
       ["Purpose", escape(typeLabel(detail.purpose))],
-      ["Threshold", `${percent(live.threshold)}%`],
-      ["Decay", detail.decay_enabled ? `Half-life ${duration(detail.half_life)}` : "Off"],
+      clear !== null
+        ? ["Levels", `On at ${percent(threshold)}%, clears below ${percent(clear)}%`]
+        : ["Threshold", `${percent(threshold)}%`],
+      live.method === "tracker"
+        ? ["Decided by", "Room tracker (decay set aside)"]
+        : ["Decided by", `Decay, ${decay}`],
       ["Wasp in Box", live.held ? "Holding: the door has been closed since someone arrived" : "Not holding"],
       ["Neighbours", neighbours],
     ];
@@ -954,6 +1104,194 @@ class AreaOccupancyPanel extends HTMLElement {
           <dl class="facts">
             ${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}
           </dl>
+        </div>
+      </ha-card>`;
+  }
+
+  /**
+   * The room tracker (#743): whether it decides the area and why, how sure
+   * it is of each state, its stuck-on check, its sensors' coverage (#767),
+   * and a backfill from the recorder.
+   */
+  _trackerCard(detail, live) {
+    const t = detail.tracker_detail;
+    const areaId = escape(detail.area_id);
+    // One backfill at a time across the home (_backfill refuses a second).
+    const running = this._backfillState.running === detail.area_id;
+    const busy = Boolean(this._backfillState.running);
+    const button = `<ha-button appearance="plain" data-backfill="${areaId}"${busy ? " disabled" : ""}${
+      busy && !running ? ` title="Another room is backfilling"` : ""}>
+      ${running ? "Backfilling…" : "Backfill from recorder"}</ha-button>`;
+    const outcome = this._backfillOutcome(detail.area_id);
+    if (!t) {
+      return `
+        <ha-card class="span-all">
+          <h1 class="card-header">Room tracker</h1>
+          <div class="card-content">
+            <p class="secondary">The room tracker hasn't started for this area yet: it needs motion sensors or media players, and starts on the next update.</p>
+            ${outcome}
+          </div>
+          <div class="card-actions">${button}</div>
+        </ha-card>`;
+    }
+    let status;
+    if (live.method === "tracker") {
+      status = `<ha-alert alert-type="success" title="Deciding this area">The room tracker has replaced decay here. It learns how the room is used: how long visits last, how people arrive and leave, and which sensor readings to trust.</ha-alert>`;
+    } else if (t.engaged) {
+      status = `<ha-alert alert-type="info" title="Ready, but not in use">Decay is turned off for this area, so it keeps the original engine.</ha-alert>`;
+    } else if (String(t.reason).startsWith("collecting")) {
+      status = `<ha-alert alert-type="info" title="Collecting history: ${escape(historyText(t))}">The room tracker takes over from decay once it has seen a week of this room. Backfilling from the recorder can get it there today.</ha-alert>`;
+    } else {
+      status = `<ha-alert alert-type="warning" title="Not in use">${escape(t.reason)}</ha-alert>`;
+    }
+
+    const stuck =
+      t.empty_agreement === null || t.empty_agreement === undefined
+        ? "Not checked yet: no long quiet spell in the past week"
+        : `Let the room go through ${percent(t.empty_agreement)}% of the past week's long quiet spells (needs over ${percent(1 - t.stuck_share)}%)${
+            t.stuck_days ? `; stuck on at ${t.stuck_days} daily fit${t.stuck_days === 1 ? "" : "s"} in a row` : ""
+          }`;
+    const learned = t.learned_threshold || {};
+    const facts = [
+      ["Purpose group", escape(typeLabel(t.group))],
+      ["History", `${number(t.history_days)} days (needs ${Number(t.engage_days) || 7})`],
+      ["Last fit", t.fitted_at ? escape(agoText(t.fitted_at)) : "Not yet"],
+      ["Stuck-on check", escape(stuck)],
+      ["Levels", `On at ${percent(t.on_threshold)}%, clears below ${percent(t.clear_threshold)}%`],
+      ["Learned levels", escape(learned.on == null ? learned.reason || "Not learned" : `on ${percent(learned.on)}%, clear ${percent(learned.clear)}%`)],
+    ];
+
+    // How sure it is of each state now.
+    const belief = t.belief || {};
+    const states = [
+      ["active", "Someone moving", "mdi:walk"],
+      ["still", "Someone still", "mdi:seat-recline-normal"],
+      ["empty", "Empty", "mdi:account-off-outline"],
+      ["phantom", "Motion it doesn't trust", "mdi:ghost-outline"],
+    ];
+    const beliefRows = states
+      .map(
+        ([key, label, icon]) => `
+        <li class="driver${key === "active" || key === "still" ? " active" : ""}">
+          <ha-icon class="driver-icon" icon="${icon}"></ha-icon>
+          <div class="driver-text"><div class="driver-name">${label}</div>
+            <div class="driver-type">${percent(belief[key])}%</div></div>
+          <div class="driver-evidence"><div class="meter" style="--value: ${Number(belief[key]) || 0}"><div class="meter-fill"></div></div></div>
+        </li>`
+      )
+      .join("");
+
+    // Its sensors: kind, and whether each sees the whole room (#767).
+    const KINDS = { pir: "Motion (pulses)", presence: "Presence (holds on)", media: "Media" };
+    const names = Object.fromEntries((detail.sensors || []).map((s) => [s.entity_id, s.name]));
+    const partial = t.partial || {};
+    const channelRows = Object.entries(t.channels || {})
+      .map(([entityId, kind]) => {
+        const coverage = partial[entityId]
+          ? `part of the room (${partial[entityId] === "setting" ? "your setting" : "learned"})`
+          : kind === "presence"
+            ? "whole room"
+            : "";
+        return `
+          <li class="driver" data-entity="${escape(entityId)}">
+            ${this._icon({ entity_id: entityId, input_type: kind === "media" ? "media" : "motion" })}
+            <div class="driver-text"><div class="driver-name">${escape(names[entityId] || entityId)}</div>
+              <div class="driver-type">${escape(KINDS[kind] || kind)}${coverage ? ` · ${escape(coverage)}` : ""}</div></div>
+          </li>`;
+      })
+      .join("");
+
+    return `
+      <ha-card class="span-all">
+        <h1 class="card-header">Room tracker</h1>
+        <div class="card-content">
+          ${status}
+          ${outcome}
+          <div class="tracker-grid">
+            <div>
+              <h3 class="subheader">Now</h3>
+              <ul class="drivers">${beliefRows}</ul>
+              <p class="caption">Occupied is "moving" plus "still": ${percent(t.probability)}%. Below the switch-on level the room keeps its last state until it falls under the clear level.</p>
+            </div>
+            <div>
+              <h3 class="subheader">Sensors it reads</h3>
+              <ul class="drivers">${channelRows}</ul>
+              <p class="caption">A presence sensor that covers part of the room, such as a bed sensor, counts when it's on, but its "off" doesn't mean the room is empty.</p>
+            </div>
+          </div>
+          <ha-expansion-panel outlined header="How it's doing" data-key="tracker-facts"${this._open.has("tracker-facts") ? " expanded" : ""}>
+            <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+          </ha-expansion-panel>
+        </div>
+        <div class="card-actions">${button}</div>
+      </ha-card>`;
+  }
+
+  /** The last backfill's outcome for this area, if it was this area's. */
+  _backfillOutcome(areaId) {
+    const state = this._backfillState;
+    if (state.area !== areaId) return "";
+    if (state.error) {
+      return `<ha-alert alert-type="error" title="Backfill failed">${escape(state.error)}</ha-alert>`;
+    }
+    const result = state.result;
+    if (!result) return "";
+    if (result.backfilled) {
+      return `<ha-alert alert-type="success" title="Backfilled">${number(result.history_days)} days of history replayed from the recorder and fitted.</ha-alert>`;
+    }
+    return `<ha-alert alert-type="info" title="Nothing to backfill">${escape(result.reason || "")}</ha-alert>`;
+  }
+
+  /**
+   * Everything the diagnostics hold for the area, in collapsed sections:
+   * nothing is hidden, but nothing crowds the page either.
+   */
+  _detailsCard(detail) {
+    const details = detail.details;
+    if (!details) return "";
+    const TITLES = {
+      area: "Area",
+      prior: "Baseline (prior)",
+      config: "Settings",
+      entities: "Every sensor, in full",
+      health: "Health checks",
+      room_tracker: "Room tracker, in full",
+      prior_statistics: "Baseline learning",
+      sensor_statistics: "Sensor learning",
+      house_context: "House context",
+      accuracy: "Accuracy (shadow)",
+      away: "Away mode",
+      door_hold: "Wasp in Box",
+      fusion: "Learned sensor weights",
+    };
+    // "current" is a bag of sections; lift them to the top level, and gather
+    // single values (anywhere at the top) into one "Area" section.
+    const { current = {}, ...rest } = details;
+    const area = {};
+    const sections = {};
+    for (const [key, value] of Object.entries({ ...current, ...rest })) {
+      if (value !== null && typeof value === "object") sections[key] = value;
+      else area[key] = value;
+    }
+    const all = { area, ...sections };
+    const panels = Object.entries(all)
+      .filter(([, value]) => value !== undefined && value !== null)
+      .map(([key, value]) => {
+        // Keyed by area too: an open section stays with its own area.
+        const id = `details/${detail.area_name}/${key}`;
+        return `
+        <ha-expansion-panel outlined data-key="${escape(id)}"${this._open.has(id) ? " expanded" : ""}
+          header="${escape(TITLES[key] || keyLabel(key))}">
+          ${valueHtml(value, 0, id, this._open)}
+        </ha-expansion-panel>`;
+      })
+      .join("");
+    return `
+      <ha-card class="span-all">
+        <h1 class="card-header">All details</h1>
+        <div class="card-content details">
+          <p class="secondary">Everything AOD knows about this area, as in its diagnostics download. Open a section to look inside.</p>
+          ${panels}
         </div>
       </ha-card>`;
   }
@@ -1210,6 +1548,7 @@ class AreaOccupancyPanel extends HTMLElement {
         <div class="cards">
           ${status}
           ${withIssues.map((a) => this._healthCard(a)).join("")}
+          ${this._trackerProblemsCard()}
           ${this._learningCard(areas)}
         </div>
       </section>`;
@@ -1245,6 +1584,44 @@ class AreaOccupancyPanel extends HTMLElement {
       </li>`;
   }
 
+  /** A room tracker's state in a few words, from the overview's status. */
+  _trackerText(name) {
+    const area = (this._data?.areas || []).find((a) => a.area_name === name);
+    const t = area?.tracker;
+    if (!t) return "Not started";
+    if (area.method === "tracker") return "Deciding";
+    if (t.engaged) return "Ready (decay is off)";
+    if (String(t.reason).startsWith("collecting")) return `Collecting, ${historyText(t)}`;
+    return t.reason || "Not in use";
+  }
+
+  /** Rooms whose tracker can't take over for a reason other than history. */
+  _trackerProblemsCard() {
+    const problems = (this._data?.areas || []).filter(
+      (a) => a.tracker && !a.tracker.engaged && !String(a.tracker.reason).startsWith("collecting")
+    );
+    if (!problems.length) return "";
+    return `
+      <ha-card class="span-all">
+        <h1 class="card-header">Room tracker</h1>
+        <div class="card-content">
+          <ul class="drivers">${problems
+            .map(
+              (a) => `
+            <li class="driver" data-area="${escape(a.area_name)}" role="button" tabindex="0">
+              <ha-icon class="driver-icon" icon="mdi:state-machine"></ha-icon>
+              <div class="driver-text">
+                <div class="driver-name">${escape(a.area_name)}</div>
+                <div class="driver-type">Using decay instead</div>
+                <div class="issue-details">${escape(a.tracker.reason)}</div>
+              </div>
+            </li>`
+            )
+            .join("")}</ul>
+        </div>
+      </ha-card>`;
+  }
+
   _learningCard(areas) {
     const rows = areas
       .map((a) => {
@@ -1265,6 +1642,7 @@ class AreaOccupancyPanel extends HTMLElement {
             <td>${escape(a.area_name)}</td>
             <td>${escape(baseline)}</td>
             <td>${escape(sensors)}</td>
+            <td>${escape(this._trackerText(a.area_name))}</td>
             <td class="wide">${escape(agoText(a.last_check))}</td>
           </tr>`;
       })
@@ -1273,11 +1651,11 @@ class AreaOccupancyPanel extends HTMLElement {
       <ha-card class="span-all">
         <h1 class="card-header">Learning</h1>
         <div class="card-content">
-          <p class="secondary">Where each area's learned baseline comes from, and how many of its other sensors have learned figures (motion and sleep sensors are the ground truth, so they are not counted).</p>
-          <table class="data-table">
-            <thead><tr><th>Area</th><th>Baseline</th><th>Sensors learned</th><th class="wide">Last checked</th></tr></thead>
+          <p class="secondary">Where each area's learned baseline comes from, how many of its other sensors have learned figures (motion and sleep sensors are the ground truth, so they are not counted), and where its room tracker has got to.</p>
+          <div class="table-scroll"><table class="data-table">
+            <thead><tr><th>Area</th><th>Baseline</th><th>Sensors learned</th><th>Room tracker</th><th class="wide">Last checked</th></tr></thead>
             <tbody>${rows}</tbody>
-          </table>
+          </table></div>
         </div>
       </ha-card>`;
   }
@@ -1353,6 +1731,11 @@ class AreaOccupancyPanel extends HTMLElement {
       if (event.type === "click") this._toggleSeries(seriesToggle.dataset.seriesToggle);
       return;
     }
+    const backfill = event.target.closest("[data-backfill]");
+    if (backfill) {
+      if (event.type === "click") this._backfill(backfill.dataset.backfill);
+      return;
+    }
     const areaLink = event.target.closest("[data-area]");
     if (areaLink) {
       event.preventDefault();
@@ -1363,6 +1746,31 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     const row = event.target.closest("li[data-entity]");
     if (row && event.type === "click") this._moreInfo(row.dataset.entity);
+  }
+
+  /**
+   * Run the backfill action for one area (by HA area id) and show what it
+   * did in the tracker card. Its replay and fit take seconds per room.
+   */
+  async _backfill(areaId) {
+    if (this._backfillState.running) return;
+    this._backfillState = { running: areaId, result: null, error: null };
+    this._renderContent();
+    try {
+      const reply = await this._hass.callWS({
+        type: "call_service",
+        domain: "area_occupancy",
+        service: "backfill_room_tracker",
+        service_data: { area_id: areaId },
+        return_response: true,
+      });
+      const areas = reply?.response?.areas || {};
+      this._backfillState = { running: null, area: areaId, result: Object.values(areas)[0] || null, error: null };
+    } catch (err) {
+      this._backfillState = { running: null, area: areaId, result: null, error: err?.message || String(err) };
+    }
+    this._fetchArea(true); // show the new tracker straight away
+    this._renderContent();
   }
 
   _moreInfo(entityId) {
