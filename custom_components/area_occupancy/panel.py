@@ -587,7 +587,11 @@ async def ws_area(
     result["probability_entity_id"] = _probability_entity_id(hass, area)
     # Everything the diagnostics hold for the area, for the page's
     # drill-down sections; on the loop, as the diagnostics build it.
-    result["details"] = area_snapshot(coordinator, area.area_name, area)
+    # The full snapshot is the diagnostics download, which HA keeps to
+    # admins (it carries error text and every entity id); the page is open
+    # to every user, so only admins get it.
+    if connection.user.is_admin:
+        result["details"] = area_snapshot(coordinator, area.area_name, area)
     connection.send_result(msg["id"], result)
 
 

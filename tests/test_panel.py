@@ -379,6 +379,36 @@ async def test_area_command(
     assert reply["error"]["code"] == "not_found"
 
 
+async def test_area_command_keeps_the_details_to_admins(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_admin_user: Any,
+) -> None:
+    """The diagnostics snapshot is admin-only in HA, so it is here too."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(
+            hass.http, "async_register_static_paths", AsyncMock(), create=True
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    hass_admin_user.groups = []  # the test client's user, no longer an admin
+    client = await hass_ws_client(hass)
+    name = coordinator.get_area_names()[0]
+
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/area", "area_name": name})
+    reply = await client.receive_json()
+    assert reply["success"] is True
+    assert "details" not in reply["result"]
+    assert "tracker_detail" in reply["result"]
+
+
 def test_area_accuracy_pools_the_month_and_lists_each_day(
     coordinator: AreaOccupancyCoordinator,
 ) -> None:
