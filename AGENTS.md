@@ -255,6 +255,22 @@ The integration uses timezone-aware datetimes throughout:
 - Database retention policies automatically prune old data
 - Correlation analysis requires minimum 50 samples for reliability
 
+### Issues Before Pull Requests
+
+Every pull request needs an issue first (see `CONTRIBUTING.md`). For agents this means:
+
+- **Don't open a pull request for work that has no issue.** Search the open issues first, and if one fits, work from it and link it in the PR body (`Closes #N`, or `Part of #N` for one step of several).
+- **A new feature or behaviour change with no agreed issue: propose it, then stop.** Draft a feature-request issue (the problem, the proposed solution, alternatives, open questions) and leave it for the maintainer to discuss. Don't write the code until the approach is agreed in the issue. If you're asked to build something that conflicts with an open pull request or issue, say so before starting.
+- **A bug fix:** a bug issue, however short, comes first, so the fix has a record of what was wrong.
+- **Exceptions:** Dependabot updates and the maintainer's release PRs (which merge `next` into `main`).
+- **UI changes:** add screenshots at 1080p (a 1920×1080 viewport) to the PR body.
+- **Keep each pull request to one concern and a few hundred changed lines of code** (tests and lock files aside). Past about 500, split it.
+  - **A larger feature is a series of PRs**, each `Part of #N`, each working on its own and leaving `next` releasable. Plan the steps in the issue before starting.
+  - **A bug found along the way** gets its own issue and PR, not a commit in an unrelated one.
+  - **Don't mix in refactors, renames, reformatting or dependency bumps.**
+
+  Check the size before opening a PR (`git diff --stat origin/next...HEAD`; in a fork, fetch the upstream repository's `next` and compare with that), and split rather than explain.
+
 ### Branch and Release Strategy
 
 - Two-line model since 2026-07: `main` holds the current stable release only; `next` is the integration branch
