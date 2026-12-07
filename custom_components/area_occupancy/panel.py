@@ -354,7 +354,6 @@ def area_detail(hass: HomeAssistant, area: Area) -> dict[str, Any]:
         **area_overview(hass, area),
         "half_life": area.config.decay.half_life,
         "decay_enabled": area.config.decay.enabled,
-        "tracker_detail": _tracker_detail(area),
         "weekly": {
             "slots": weekly["slots_baseline"],
             "data_points": weekly["data_points"],
@@ -583,6 +582,9 @@ async def ws_area(
         )
         return
     result = await hass.async_add_executor_job(area_detail, hass, area)
+    # On the event loop: the tracker's summary reads its state twice, and
+    # configure() replaces that state on the loop, so it can't land between.
+    result["tracker_detail"] = _tracker_detail(area)
     # The registry is read on the event loop, not in the executor job.
     result["probability_entity_id"] = _probability_entity_id(hass, area)
     # Everything the diagnostics hold for the area, for the page's

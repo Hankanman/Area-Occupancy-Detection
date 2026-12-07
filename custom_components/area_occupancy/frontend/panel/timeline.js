@@ -506,7 +506,8 @@ export function timelineHtml(
   const hasThreshold = threshold !== null && threshold !== undefined;
   const th = (100 - Math.min(1, Math.max(0, Number(threshold) || 0)) * 100).toFixed(2);
   // Between the clear and switch-on levels the room keeps its last state.
-  const hasClear = hasThreshold && clear !== null && clear !== undefined;
+  // Only when clear sits below switch-on: equal or reversed levels hold nothing.
+  const hasClear = hasThreshold && clear !== null && clear !== undefined && Number(clear) < Number(threshold);
   const cl = (100 - Math.min(1, Math.max(0, Number(clear) || 0)) * 100).toFixed(2);
   const holdBand = hasClear
     ? `<div class="hold-band" style="inset-block-start: ${th}%; block-size: ${(cl - th).toFixed(2)}%"></div>

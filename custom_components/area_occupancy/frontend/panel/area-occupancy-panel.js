@@ -270,6 +270,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._detailError = null;
     this._detailFetchedAt = 0;
     this._detailLoading = false;
+    this._detailRefetch = false;
     // The tracker card's backfill: the area it runs for, and its outcome.
     this._backfillState = { running: null, area: null, result: null, error: null };
     // Sections the user opened (expansion panels and nested folds, by key),
@@ -395,7 +396,13 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   async _fetchArea(force = false) {
-    if (!this._hass || !this._areaName || this._detailLoading) return;
+    if (!this._hass || !this._areaName) return;
+    if (this._detailLoading) {
+      // A forced refresh (after a backfill) runs once the pending one lands,
+      // which may have read the old state.
+      if (force) this._detailRefetch = true;
+      return;
+    }
     const fresh = Date.now() - this._detailFetchedAt < AREA_REFRESH_MS;
     if (!force && fresh && this._detail?.area_name === this._areaName) return;
     this._detailLoading = true;
@@ -411,6 +418,11 @@ class AreaOccupancyPanel extends HTMLElement {
       this._detailError = err?.message || err?.code || String(err);
     } finally {
       this._detailLoading = false;
+    }
+    if (this._detailRefetch) {
+      this._detailRefetch = false;
+      this._fetchArea(true);
+      return;
     }
     if (this._tab === "area") this._renderContent();
     this._fetchTimeline();
@@ -682,6 +694,9 @@ class AreaOccupancyPanel extends HTMLElement {
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
       }
     }
+    // A details fold's summary: found again by its fold's stable key.
+    const fold = el.matches("summary") ? el.parentElement?.closest("details[data-key]") : null;
+    if (fold) return `details[data-key="${CSS.escape(fold.dataset.key)}"] > summary`;
     return null;
   }
 
@@ -1101,8 +1116,11 @@ class AreaOccupancyPanel extends HTMLElement {
   _trackerCard(detail, live) {
     const t = detail.tracker_detail;
     const areaId = escape(detail.area_id);
+    // One backfill at a time across the home (_backfill refuses a second).
     const running = this._backfillState.running === detail.area_id;
-    const button = `<ha-button appearance="plain" data-backfill="${areaId}"${running ? " disabled" : ""}>
+    const busy = Boolean(this._backfillState.running);
+    const button = `<ha-button appearance="plain" data-backfill="${areaId}"${busy ? " disabled" : ""}${
+      busy && !running ? ` title="Another room is backfilling"` : ""}>
       ${running ? "Backfilling…" : "Backfill from recorder"}</ha-button>`;
     const outcome = this._backfillOutcome(detail.area_id);
     if (!t) {
