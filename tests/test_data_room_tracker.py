@@ -365,6 +365,16 @@ class TestLearnedThreshold:
 
 
 class TestHistory:
+    def test_the_night_mask_ends_where_the_sleep_window_does(self) -> None:
+        """The window's edge lands within a step, not up to a minute late."""
+        local = dt_util.get_default_time_zone()
+        history = rt.History()
+        start = datetime(2026, 11, 21, 6, 59, 35, tzinfo=local)
+        history.append(0, start, count=12)
+        steps = history.steps(1, "23:00:00", "07:00:00")
+        # 06:59:35, :45, :55 are night; 07:00:05 onwards isn't.
+        assert steps.night.tolist() == [1, 1, 1] + [0] * 9
+
     def test_runs_are_encoded_and_unpacked(self) -> None:
         history = rt.History()
         quiet = rt._record([True, False], False, False)  # noqa: SLF001
@@ -528,12 +538,28 @@ class TestTracker:
     ) -> None:
         quiet_steps = round(hours * 3600 / rt.STEP_SECONDS)
         steps = _steps([[1, *([0] * quiet_steps)]], [0] * (quiet_steps + 1))
+        if sleeping:
+            steps.night[:] = 1  # a bedroom's long silence spans the night
         assert rt.long_silences(steps, sleeping=sleeping).any()
 
         # Neither quiet spell on its own is long enough. Time offline must
         # not stitch them together and count against the room's tracker.
         steps.observed[quiet_steps // 2] = 0
         assert not rt.long_silences(steps, sleeping=sleeping).any()
+
+    def test_bedroom_daytime_silence_counts_after_three_hours(self) -> None:
+        """#767: a lived-in bedroom never goes 16 h quiet; daytime 3 h does."""
+        total = round(4 * 3600 / STEP)
+        steps = _steps([[1] + [0] * (total - 1)], [0] * total)
+        assert rt.long_silences(steps, sleeping=True).any()
+
+    def test_bedroom_silence_touching_the_night_needs_sixteen_hours(self) -> None:
+        """A sleeper lying still all night isn't an empty room."""
+        total = round(10 * 3600 / STEP)
+        steps = _steps([[1] + [0] * (total - 1)], [0] * total)
+        steps.night[total // 2 :] = 1
+        assert not rt.long_silences(steps, sleeping=True).any()
+        assert rt.long_silences(steps, sleeping=False).any()
 
     def test_a_silence_still_going_on_is_checked(self) -> None:
         total = round(5 * 3600 / STEP)

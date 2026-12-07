@@ -145,7 +145,7 @@ ENGAGE_DAYS = 7
 #: Stuck on: the causal output calls the room occupied through more than
 #: this share of the past week's long silences (every channel quiet for
 #: ``QUIET_EMPTY_HOURS``, or ``QUIET_EMPTY_HOURS_SLEEPING`` in a sleeping
-#: room). Those are mostly real emptiness (79-100% on the harness), so a
+#: room when the silence touches the sleep window). Those are mostly real emptiness (79-100% on the harness), so a
 #: working tracker sits well under half of it and a stuck one near all of
 #: it. Agreement with the other hindsight labels isn't the test: in some
 #: rooms they are only 74-87% right, so a perfect tracker could fail it.
@@ -176,8 +176,9 @@ _EPISODE_MIN_STEPS = round(60 / STEP_SECONDS)
 _SETTLE_STEPS = round(300 / STEP_SECONDS)
 #: ...when what is left is at least this long.
 _MIN_EMPTY_STEPS = round(600 / STEP_SECONDS)
-#: Hours of silence on every channel that mean empty; a sleeper is still
-#: for a night, never this long.
+#: Hours of silence on every channel that mean empty; in a sleeping room a
+#: silence touching the sleep window needs the longer time, since a sleeper
+#: is still for a night, never this long.
 QUIET_EMPTY_HOURS = 3.0
 QUIET_EMPTY_HOURS_SLEEPING = 16.0
 _QUIET_MARGIN_STEPS = round(1800 / STEP_SECONDS)
@@ -901,9 +902,15 @@ class History:
         neighbour = ((clean >> (channels + 1)) & 1).astype(np.int8)
         night = np.zeros(total, dtype=np.int8)
         if self.start is not None and total:
-            # The sleep window by minute of the day, local time.
+            # The sleep window by minute of the day, local time. Once a
+            # minute is plenty, on the clock's minutes so the window's edges
+            # land within a step of where they are (#770 review).
             base = self.start
-            for t in range(0, total, 6):  # once a minute is plenty
+            into = base.second + base.microsecond / 1e6
+            first = math.ceil((60 - into) / STEP_SECONDS) % 6 if into else 0
+            if first:
+                night[:first] = is_night(base, sleep_start, sleep_end)
+            for t in range(first, total, 6):
                 night[t : t + 6] = is_night(
                     base + timedelta(seconds=t * STEP_SECONDS), sleep_start, sleep_end
                 )
@@ -1344,20 +1351,28 @@ def _finite(params: TrackerParams) -> bool:
 def long_silences(steps: Steps, *, sleeping: bool) -> np.ndarray:
     """``(T,)`` bool: inside a long silence of every channel.
 
-    Silences of ``QUIET_EMPTY_HOURS`` or more (``QUIET_EMPTY_HOURS_SLEEPING``
-    in a sleeping room), trimmed by ``_QUIET_MARGIN_STEPS`` at each end. A
-    silence still going on counts once it is long enough, so a tracker stuck
-    on through it is caught before anything moves again.
+    Silences of ``QUIET_EMPTY_HOURS`` or more, trimmed by
+    ``_QUIET_MARGIN_STEPS`` at each end. In a sleeping room a silence that
+    touches the sleep window must last ``QUIET_EMPTY_HOURS_SLEEPING``, since
+    a sleeper is still for hours; one wholly outside it needs only
+    ``QUIET_EMPTY_HOURS`` (#767). A lived-in bedroom never goes 16 hours
+    quiet, so with the long rule alone it was never checked. A silence still
+    going on counts once it is long enough, so a tracker stuck on through it
+    is caught before anything moves again.
     """
     total = steps.length
     mask = np.zeros(total, dtype=bool)
     any_on = np.asarray(
         steps.on.any(axis=0) if steps.on.shape[0] else np.zeros(total), dtype=bool
     )
-    hours = QUIET_EMPTY_HOURS_SLEEPING if sleeping else QUIET_EMPTY_HOURS
-    quiet_steps = round(hours * 3600 / STEP_SECONDS)
+    night = steps.night.astype(bool)
+    short = round(QUIET_EMPTY_HOURS * 3600 / STEP_SECONDS)
+    long = round(QUIET_EMPTY_HOURS_SLEEPING * 3600 / STEP_SECONDS)
     for start, end in _runs(~any_on & steps.observed.astype(bool)):
-        if end - start >= quiet_steps and start > 0:
+        if start == 0:
+            continue
+        needed = long if sleeping and night[start:end].any() else short
+        if end - start >= needed:
             mask[start + _QUIET_MARGIN_STEPS : end - _QUIET_MARGIN_STEPS] = True
     return mask
 

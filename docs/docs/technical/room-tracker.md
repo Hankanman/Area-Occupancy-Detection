@@ -110,10 +110,17 @@ An area uses its tracker once it has seen 7 days (time Home Assistant was
 off doesn't count), unless it is **stuck on**: deciding as it does live
 (on at the threshold, held until below the clear level), it holds the room
 through more than half of the past week's long silences (every channel
-quiet for 3 hours, 16 in a sleeping room; a silence still going on counts
-once it is that long). Those silences are mostly real emptiness (79-100% on
-the harness), so a working tracker sits well under half and a stuck one
-near all of it. The check reruns with each daily fit. A room that is not yet
+quiet for 3 hours; in a sleeping room, 16 if the silence touches the sleep
+window; a silence still going on counts once it is that long). Those
+silences are mostly real emptiness (79-100% on the harness), so a working
+tracker sits well under half and a stuck one near all of it.
+
+A lived-in bedroom never goes 16 hours quiet, so until #767 sleeping rooms
+counted only nights-long silences and in practice were never checked (11 of
+12 bedrooms across the harness households had none). Daytime silences of 3
+hours wholly outside the sleep window are 90-100% truly empty in those
+bedrooms, and the shipped defaults let go of the room through 86-100% of
+them, well clear of the stuck line. The check reruns with each daily fit. A room that is not yet
 engaged waits for one clean check; an engaged room goes back to decay only
 after two stuck checks in a row (`STUCK_DAYS_TO_DISENGAGE`), so one odd day
 doesn't flip it. Areas with decay turned off never engage.
