@@ -106,6 +106,11 @@ engaged waits for one clean check; an engaged room goes back to decay only
 after two stuck checks in a row (`STUCK_DAYS_TO_DISENGAGE`), so one odd day
 doesn't flip it. Areas with decay turned off never engage.
 
+The week can come from the recorder instead: the `backfill_room_tracker`
+service replays the room's recorded states through the same live step, one
+10 s step at a time, and fits the result at once
+(`data/room_tracker_backfill.py`).
+
 An earlier design asked for 95% agreement with the hindsight empty labels.
 In some rooms those labels are only 74-87% right (two people sharing a
 bedroom, one leaving while the other sleeps), so even a perfect tracker

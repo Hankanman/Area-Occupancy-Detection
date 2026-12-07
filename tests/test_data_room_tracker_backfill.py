@@ -1,0 +1,357 @@
+"""Tests for rebuilding a room tracker's history from the recorder (#743)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
+
+import pytest
+import voluptuous as vol
+
+from custom_components.area_occupancy.const import DOMAIN
+from custom_components.area_occupancy.coordinator import (
+    AreaOccupancyCoordinator,
+    _doors_open,
+)
+from custom_components.area_occupancy.data import room_tracker as rt
+from custom_components.area_occupancy.data.room_tracker_backfill import (
+    RoomInputs,
+    Series,
+    replay,
+)
+from custom_components.area_occupancy.service import (
+    BACKFILL_ROOM_TRACKER_SCHEMA,
+    _backfill_room_tracker,
+)
+from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant, ServiceCall, State
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util import dt as dt_util
+
+T0 = datetime(2026, 11, 20, 12, 0, 3, tzinfo=UTC)
+STEP = timedelta(seconds=rt.STEP_SECONDS)
+PIR = "binary_sensor.room_motion"
+MEDIA = "media_player.room_tv"
+DOOR = "binary_sensor.room_door"
+HALL = "binary_sensor.hall_motion"
+
+
+def _spans(*spans: tuple[float, float]) -> Callable[[datetime], bool]:
+    """On between each ``(start, end)`` pair of minutes after T0."""
+
+    def value(at: datetime) -> bool:
+        minutes = (at - T0).total_seconds() / 60
+        return any(lo <= minutes < hi for lo, hi in spans)
+
+    return value
+
+
+def _changes(
+    value: Callable[[datetime], object], end: datetime
+) -> list[tuple[datetime, object]]:
+    """The value's change points, read every second (finer than a step)."""
+    out: list[tuple[datetime, object]] = []
+    at = T0 - timedelta(minutes=1)
+    last: object = object()
+    while at <= end:
+        current = value(at)
+        if current != last:
+            out.append((at, current))
+            last = current
+        at += timedelta(seconds=1)
+    return out
+
+
+# A visit: the hall lights up, the door opens, the room's PIR fires a few
+# times, the TV runs, then they leave the way they came. Change points fall
+# between steps, as they do in a real recorder.
+PIR_ON = _spans((10.1, 10.6), (11.3, 12.05), (14.2, 14.4), (47.7, 48.3))
+MEDIA_ON = _spans((12.5, 46.9))
+HALL_ON = _spans((9.4, 10.2), (48.1, 48.9), (90.0, 90.5))
+DOOR_OPEN = _spans((9.9, 10.4), (48.2, 48.7))
+PIR_READABLE = _spans((0, 60.0), (75.0, 200.0))  # a 15 min outage
+
+
+def _inputs(end: datetime) -> RoomInputs:
+    def readable(on: Callable[[datetime], bool]) -> Callable[[datetime], object]:
+        return lambda at: on(at) if PIR_READABLE(at) else None
+
+    return RoomInputs(
+        channels=[PIR, MEDIA],
+        kinds=[rt.KIND_PIR, rt.KIND_MEDIA],
+        group=rt.GROUP_OTHER,
+        channel_on={
+            PIR: Series.from_changes(_changes(readable(PIR_ON), end)),
+            MEDIA: Series.from_changes(_changes(MEDIA_ON, end)),
+        },
+        motion=[PIR],
+        doors=[
+            Series.from_changes(
+                _changes(lambda at: "on" if DOOR_OPEN(at) else "off", end)
+            )
+        ],
+        neighbours={"Hall": [Series.from_changes(_changes(HALL_ON, end))]},
+    )
+
+
+def _live(end: datetime) -> rt.RoomTracker:
+    """The same room, ticked live as the coordinator does."""
+    tracker = rt.RoomTracker()
+    tracker.configure([PIR, MEDIA], [rt.KIND_PIR, rt.KIND_MEDIA], rt.GROUP_OTHER)
+    now = T0
+    while now <= end:
+        readable = PIR_READABLE(now)
+        tracker.observe(
+            now,
+            channel_on={PIR: readable and PIR_ON(now), MEDIA: MEDIA_ON(now)},
+            doors_open=_doors_open(["on" if DOOR_OPEN(now) else "off"]),
+            neighbour_present={"Hall": HALL_ON(now)},
+            night=False,
+            observed=readable,
+        )
+        now += STEP
+    return tracker
+
+
+def test_replay_matches_live_ticks() -> None:
+    """A replayed history is the one the live ticks would have stored."""
+    end = T0 + timedelta(hours=2)
+    live = _live(end)
+    rebuilt = replay(
+        _inputs(end),
+        T0,
+        end,
+        doors_open=_doors_open,
+        sleep_start=None,
+        sleep_end=None,
+    )
+
+    assert rebuilt.state.history.start == live.state.history.start
+    assert rebuilt.state.history.runs == live.state.history.runs
+    assert rebuilt.belief == pytest.approx(live.belief)
+    # The outage is a break, not quiet: 15 minutes of the 2 hours unseen.
+    unseen = rebuilt.state.history.length - rebuilt.state.history.observed_steps
+    assert unseen == pytest.approx(15 * 60 / rt.STEP_SECONDS, abs=1)
+
+
+def test_replay_keeps_wall_clock_steps() -> None:
+    """The history spans the window, one step per 10 s."""
+    end = T0 + timedelta(hours=2)
+    rebuilt = replay(
+        _inputs(end), T0, end, doors_open=_doors_open, sleep_start=None, sleep_end=None
+    )
+    assert rebuilt.state.history.length == int(2 * 3600 / rt.STEP_SECONDS) + 1
+
+
+def test_replay_with_no_recorded_motion_records_nothing() -> None:
+    """A room whose motion sensor was never readable has no history."""
+    end = T0 + timedelta(hours=1)
+    inputs = RoomInputs(
+        channels=[PIR],
+        kinds=[rt.KIND_PIR],
+        group=rt.GROUP_OTHER,
+        channel_on={PIR: Series()},
+        motion=[PIR],
+    )
+    rebuilt = replay(
+        inputs, T0, end, doors_open=_doors_open, sleep_start=None, sleep_end=None
+    )
+    assert rebuilt.state.history.observed_steps == 0
+
+
+def test_replayed_week_engages_on_fit() -> None:
+    """Seven days of a plausible room are enough for the fit to engage it."""
+    days = 8
+    end = T0 + timedelta(days=days)
+    changes: list[tuple[datetime, bool]] = []
+    hall: list[tuple[datetime, bool]] = []
+    for day in range(days):
+        base = T0 + timedelta(days=day)
+        for hour in (8, 13, 19):
+            visit = base + timedelta(hours=hour)
+            hall += [(visit - timedelta(seconds=40), True), (visit, False)]
+            for minute in range(0, 40, 3):
+                at = visit + timedelta(minutes=minute)
+                changes += [(at, True), (at + timedelta(seconds=30), False)]
+            leave = visit + timedelta(minutes=41)
+            hall += [(leave, True), (leave + timedelta(seconds=40), False)]
+    inputs = RoomInputs(
+        channels=[PIR],
+        kinds=[rt.KIND_PIR],
+        group=rt.GROUP_OTHER,
+        channel_on={PIR: Series.from_changes(changes, before=False)},
+        motion=[PIR],
+        neighbours={"Hall": [Series.from_changes(hall, before=False)]},
+    )
+    tracker = replay(
+        inputs, T0, end, doors_open=_doors_open, sleep_start=None, sleep_end=None
+    )
+    tracker.adapt(end, None, None)
+
+    assert tracker.summary()["history_days"] == pytest.approx(days, abs=0.01)
+    assert tracker.engaged, tracker.state.reason
+
+
+def _recorder(states: dict[str, list[tuple[datetime, str]]]) -> Any:
+    """Patch the recorder to return ``states`` (entity -> (when, state))."""
+
+    def significant(_hass, _start, _end, entity_ids, **_kwargs):
+        return {
+            eid: [
+                State(eid, value, last_changed=at, last_updated=at)
+                for at, value in states.get(eid, [])
+            ]
+            for eid in entity_ids
+        }
+
+    instance = Mock()
+
+    async def run(job):
+        return job()
+
+    instance.async_add_executor_job = run
+    return (
+        patch(
+            "homeassistant.components.recorder.history.get_significant_states",
+            significant,
+        ),
+        patch("homeassistant.helpers.recorder.get_instance", return_value=instance),
+    )
+
+
+def _motion_of(coordinator: AreaOccupancyCoordinator, area_name: str) -> list[str]:
+    channels, _kinds, _group = coordinator._room_tracker_inputs(  # noqa: SLF001
+        area_name, coordinator.get_area(area_name)
+    )
+    return channels
+
+
+class TestCoordinatorBackfill:
+    """``async_backfill_room_tracker`` reads the recorder and installs."""
+
+    async def test_backfill_installs_a_longer_history(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        channels = _motion_of(coordinator, area_name)
+        assert channels
+        start = dt_util.utcnow() - timedelta(days=3, minutes=1)
+        recorded = {eid: [(start, "off")] for eid in channels}
+        coordinator.hass.async_add_executor_job = AsyncMock(  # run inline
+            side_effect=lambda fn, *args: fn(*args)
+        )
+        coordinator.async_save_room_trackers = AsyncMock()
+        recorder_patch, instance_patch = _recorder(recorded)
+        with recorder_patch, instance_patch:
+            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+
+        assert result["backfilled"] is True
+        assert result["history_days"] == pytest.approx(2, abs=0.01)
+        tracker = coordinator.room_tracker_for(area_name)
+        assert tracker is not None
+        assert tracker.state.fitted_at is not None  # fitted straight away
+        assert tracker.state.channels == channels
+        coordinator.async_save_room_trackers.assert_awaited_once()
+
+    async def test_backfill_keeps_a_longer_live_history(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        channels = _motion_of(coordinator, area_name)
+        live = rt.RoomTracker()
+        live.configure(channels, [rt.KIND_PIR] * len(channels), rt.GROUP_OTHER)
+        live.state.history.append(0, dt_util.utcnow(), count=int(86400 / 10 * 5))
+        coordinator._room_trackers[area_name] = live  # noqa: SLF001
+        coordinator.hass.async_add_executor_job = AsyncMock(
+            side_effect=lambda fn, *args: fn(*args)
+        )
+        start = dt_util.utcnow() - timedelta(days=3)
+        recorder_patch, instance_patch = _recorder(
+            {eid: [(start, "off")] for eid in channels}
+        )
+        with recorder_patch, instance_patch:
+            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+
+        assert result["backfilled"] is False
+        assert coordinator.room_tracker_for(area_name) is live
+
+    async def test_unreadable_history_backfills_nothing(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area_name = coordinator.get_area_names()[0]
+        channels = _motion_of(coordinator, area_name)
+        coordinator.hass.async_add_executor_job = AsyncMock(
+            side_effect=lambda fn, *args: fn(*args)
+        )
+        start = dt_util.utcnow() - timedelta(days=3)
+        recorder_patch, instance_patch = _recorder(
+            {eid: [(start, STATE_UNAVAILABLE)] for eid in channels}
+        )
+        with recorder_patch, instance_patch:
+            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+
+        assert result["backfilled"] is False
+        assert coordinator.room_tracker_for(area_name) is None
+
+
+class TestBackfillService:
+    """The ``backfill_room_tracker`` service."""
+
+    async def test_unknown_area_is_rejected(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        hass.data[DOMAIN] = coordinator
+        hass.config.components.add("recorder")
+        call = Mock(spec=ServiceCall)
+        call.data = {"area_id": "nowhere", "days": 10.0}
+        with pytest.raises(ServiceValidationError, match="nowhere"):
+            await _backfill_room_tracker(hass, call)
+
+    async def test_without_an_area_every_area_is_backfilled(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        hass.data[DOMAIN] = coordinator
+        hass.config.components.add("recorder")
+        coordinator.async_backfill_room_tracker = AsyncMock(
+            side_effect=[{"backfilled": True}, RuntimeError("boom")]
+            + [{"backfilled": True}] * 10
+        )
+        coordinator.async_request_refresh = AsyncMock()
+        call = Mock(spec=ServiceCall)
+        call.data = {"days": 7.0}
+        result = await _backfill_room_tracker(hass, call)
+
+        names = coordinator.get_area_names()
+        assert set(result["areas"]) == set(names)
+        assert coordinator.async_backfill_room_tracker.await_count == len(names)
+        if len(names) > 1:
+            # One area failing doesn't stop the rest.
+            assert result["areas"][names[1]]["backfilled"] is False
+
+    async def test_needs_the_recorder(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        hass.data[DOMAIN] = coordinator
+        if "recorder" in hass.config.components:
+            hass.config.components.remove("recorder")
+        call = Mock(spec=ServiceCall)
+        call.data = {"days": 7.0}
+        with pytest.raises(ServiceValidationError, match="recorder"):
+            await _backfill_room_tracker(hass, call)
+
+    def test_schema_defaults_and_bounds(self) -> None:
+        assert BACKFILL_ROOM_TRACKER_SCHEMA({})["days"] == 10
+        with pytest.raises(vol.Invalid):
+            BACKFILL_ROOM_TRACKER_SCHEMA({"days": 30})
+
+
+def test_series_at_reads_the_value_in_force() -> None:
+    """Before the first change it's ``before``; then the latest change."""
+    series = Series.from_changes(
+        [(T0 + timedelta(minutes=5), False), (T0, True)], before=None
+    )
+    assert series.at(T0 - timedelta(seconds=1)) is None
+    assert series.at(T0) is True
+    assert series.at(T0 + timedelta(minutes=6)) is False

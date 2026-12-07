@@ -34,6 +34,8 @@ from .const import (
     DEFAULT_PURPOSE,
     DEVICE_SW_VERSION,
     DOMAIN,
+    ROOM_TRACKER_BACKFILL_DAYS,
+    ROOM_TRACKER_BACKFILL_MAX_DAYS,
 )
 from .data.forecast import build_aggregate_time_priors, build_area_time_priors
 from .data.prior import DEFAULT_SLOT_MINUTES, PRIOR_FACTOR
@@ -49,6 +51,15 @@ _LOGGER = logging.getLogger(__name__)
 PURGE_AREA_HISTORY_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
+    }
+)
+
+BACKFILL_ROOM_TRACKER_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
+        vol.Optional("days", default=ROOM_TRACKER_BACKFILL_DAYS): vol.All(
+            vol.Coerce(float), vol.Range(min=1, max=ROOM_TRACKER_BACKFILL_MAX_DAYS)
+        ),
     }
 )
 
@@ -432,6 +443,49 @@ async def _purge_area_history(hass: HomeAssistant, call: ServiceCall) -> dict[st
     return await async_purge_area_data(hass, coordinator, area_name, area)
 
 
+async def _backfill_room_tracker(
+    hass: HomeAssistant, call: ServiceCall
+) -> dict[str, Any]:
+    """Service handler: rebuild room tracker history from the recorder (#743).
+
+    One area with ``area_id``, else every area, one after another (each
+    replay and fit runs in the executor). A failure in one area is reported
+    in its result and doesn't stop the rest.
+    """
+    coordinator = get_coordinator(hass)
+    if "recorder" not in hass.config.components:
+        raise ServiceValidationError("The recorder isn't loaded: no history to replay")
+    days = float(call.data["days"])
+    area_id = call.data.get(CONF_AREA_ID)
+    if area_id is not None:
+        area_name, area = _find_area_by_area_id(coordinator, area_id)
+        if area_name is None or area is None:
+            known = sorted(
+                a.config.area_id
+                for a in coordinator.areas.values()
+                if isinstance(a.config.area_id, str)
+            )
+            raise ServiceValidationError(
+                f"No configured area found for area_id '{area_id}'. "
+                f"Known area_ids: {', '.join(known) if known else '(none)'}"
+            )
+        names = [area_name]
+    else:
+        names = list(coordinator.areas)
+
+    results: dict[str, Any] = {}
+    for name in names:
+        _LOGGER.info("Backfilling the room tracker for '%s' from %s days", name, days)
+        try:
+            results[name] = await coordinator.async_backfill_room_tracker(name, days)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Room tracker backfill failed for %s", name, exc_info=True)
+            results[name] = {"backfilled": False, "reason": f"failed: {err}"}
+    with contextlib.suppress(Exception):
+        await coordinator.async_request_refresh()
+    return {"days": days, "areas": results}
+
+
 async def _get_time_priors(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
     """Return the learned weekly occupancy-prior forecast per area.
 
@@ -601,6 +655,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     async def handle_purge_area_history(call: ServiceCall) -> dict[str, Any]:
         return await _purge_area_history(hass, call)
 
+    async def handle_backfill_room_tracker(call: ServiceCall) -> dict[str, Any]:
+        return await _backfill_room_tracker(hass, call)
+
     async def handle_get_time_priors(call: ServiceCall) -> dict[str, Any]:
         return await _get_time_priors(hass, call)
 
@@ -634,6 +691,14 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     hass.services.async_register(
         DOMAIN,
+        "backfill_room_tracker",
+        handle_backfill_room_tracker,
+        schema=BACKFILL_ROOM_TRACKER_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
+    hass.services.async_register(
+        DOMAIN,
         "get_time_priors",
         handle_get_time_priors,
         schema=GET_TIME_PRIORS_SCHEMA,
@@ -659,6 +724,7 @@ def async_unload_services(hass: HomeAssistant) -> None:
         "run_analysis",
         "export_config",
         "purge_area_history",
+        "backfill_room_tracker",
         "get_time_priors",
         "set_area_option",
     ):

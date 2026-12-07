@@ -218,6 +218,26 @@ data:
 
 The same purge is available without writing a service call. Open the integration's options (**Settings → Devices & Services → Area Occupancy Detection → Configure**), pick **Manage Areas**, choose the area, and click **Reset Learning**. A yes/no confirmation appears before anything is deleted, and you'll land back on the area's management menu when it's done. Same destructive behaviour — same trade-offs as the service call above.
 
+## `area_occupancy.backfill_room_tracker`
+
+A room switches from decay to its [room tracker](../technical/room-tracker.md) once it has 7 days of history, which it normally collects live. This service rebuilds that history from Home Assistant's recorder instead, then runs the room's fit straight away, so a new install or a room you just reset can use its tracker the same day.
+
+| Field | Required | Default | Description |
+|---|---|---|---|
+| `area_id` | No | every area | The area to backfill. |
+| `days` | No | `10` | Days of recorder history to replay, 1 to 14. The recorder keeps 10 days unless you've changed `purge_keep_days`. |
+
+```yaml
+service: area_occupancy.backfill_room_tracker
+data:
+  area_id: living_room
+  days: 10
+```
+
+The response lists each area with `backfilled` and, when it was, the tracker's summary: `engaged`, `reason` (why not, if it isn't), `history_days` and the rest.
+
+A room keeps its live history if that is already longer than what the recorder holds, so running it again does nothing harmful. The replay reads raw recorded states, so a sensor that was stuck on in that time counts as active, where live it would have been ignored. Each room takes a few seconds to replay and fit, longer on slow hardware.
+
 ## `area_occupancy.set_area_option`
 
 Change one area's detection tunables from an automation or script. This is the only automatable way into an area's configuration, and it applies exactly the same validation and purpose-default handling as the configuration UI, so an automation cannot leave an area in a state the UI would reject.

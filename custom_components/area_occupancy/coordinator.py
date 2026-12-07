@@ -14,7 +14,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 # Home Assistant imports
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_ON
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STOP,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -118,11 +123,13 @@ from .data.room_tracker import (
     KIND_MEDIA,
     KIND_PIR,
     KIND_PRESENCE,
+    STEP_SECONDS,
     RoomTracker,
     TrackerState,
     is_night,
     run_adapt,
 )
+from .data.room_tracker_backfill import RoomInputs, Series, replay
 from .data.sensor_statistics import (
     LearnableSensors,
     SensorStatistics,
@@ -1490,6 +1497,148 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _ = self._room_trackers.pop(area_name, None)
         _ = self._occupied_latch.pop(area_name, None)
         self._room_tracker_saved = None
+
+    async def async_backfill_room_tracker(
+        self, area_name: str, days: float
+    ) -> dict[str, Any]:
+        """Rebuild the area's tracker history from the recorder, then fit it.
+
+        Replays the last ``days`` of the room's entities through a new
+        tracker (:mod:`.data.room_tracker_backfill`) and runs the daily fit
+        on it straight away, so the room can engage now rather than after a
+        week of live history. The result replaces the live tracker only if
+        it holds more history than the live one already does.
+
+        Returns:
+            What happened: ``backfilled`` (bool), the history's days before
+            and after, and the tracker's summary when it was replaced.
+        """
+        # Lazy import: recorder history is only needed here and for the seed.
+        from homeassistant.components.recorder.history import (  # noqa: PLC0415
+            get_significant_states,
+        )
+        from homeassistant.helpers.recorder import get_instance  # noqa: PLC0415
+
+        area = self.areas[area_name]
+        channels, kinds, group = self._room_tracker_inputs(area_name, area)
+        live = self._room_trackers.get(area_name)
+        live_days = (
+            live.state.history.observed_steps * STEP_SECONDS / 86400
+            if live is not None and live.state.channels == channels
+            else 0.0
+        )
+        if not channels:
+            return {
+                "backfilled": False,
+                "reason": "no motion sensors or media players to track",
+                "history_days_before": round(live_days, 2),
+            }
+
+        entities = area.entities.entities
+        doors = [
+            entity_id
+            for entity_id, entity in entities.items()
+            if entity.type.input_type == InputType.DOOR
+        ]
+        neighbour_channels = {
+            name: [
+                entity
+                for entity in self.areas[name].entities.entities.values()
+                if entity.type.input_type in (InputType.MOTION, InputType.MEDIA)
+            ]
+            for name in self._adjacency_snapshot.adjacency_index.get(area_name, set())
+            if name in self.areas
+        }
+        wanted = sorted(
+            {*channels, *doors}
+            | {e.entity_id for es in neighbour_channels.values() for e in es}
+        )
+
+        end = dt_util.utcnow()
+        start = end - timedelta(days=days)
+        history = await get_instance(self.hass).async_add_executor_job(
+            lambda: get_significant_states(
+                self.hass, start, end, wanted, minimal_response=False
+            )
+        )
+        changes: dict[str, list[tuple[datetime, str]]] = {
+            entity_id: [
+                (st.last_changed, st.state)
+                for st in cast("list[State]", (history or {}).get(entity_id, []))
+            ]
+            for entity_id in wanted
+        }
+
+        def active(entity: Any, entity_id: str) -> Series[bool]:
+            # Unreadable stays None (unseen), as it does live.
+            return Series.from_changes(
+                (
+                    at,
+                    None
+                    if state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+                    else entity.evidence_for(state) is True,
+                )
+                for at, state in changes[entity_id]
+            )
+
+        inputs = RoomInputs(
+            channels=channels,
+            kinds=kinds,
+            group=group,
+            channel_on={eid: active(entities[eid], eid) for eid in channels},
+            motion=[
+                eid
+                for eid in channels
+                if entities[eid].type.input_type == InputType.MOTION
+            ],
+            doors=[Series.from_changes(changes[eid]) for eid in doors],
+            neighbours={
+                name: [active(e, e.entity_id) for e in es]
+                for name, es in neighbour_channels.items()
+            },
+        )
+        sleep_start = self.integration_config.sleep_start
+        sleep_end = self.integration_config.sleep_end
+        slider = area.threshold()
+
+        def _build() -> RoomTracker:
+            tracker = replay(
+                inputs,
+                start,
+                end,
+                doors_open=_doors_open,
+                sleep_start=sleep_start,
+                sleep_end=sleep_end,
+            )
+            if not tracker.state.history.observed_steps:
+                return tracker  # nothing to fit (and it won't be installed)
+            job = tracker.snapshot(slider=slider)
+            tracker.apply_adapt(
+                job, run_adapt(job, sleep_start, sleep_end), dt_util.utcnow()
+            )
+            return tracker
+
+        tracker = await self.hass.async_add_executor_job(_build)
+        new_days = tracker.state.history.observed_steps * STEP_SECONDS / 86400
+        if new_days <= live_days:
+            return {
+                "backfilled": False,
+                "reason": "the live history is already as long",
+                "history_days_before": round(live_days, 2),
+                "history_days_recorded": round(new_days, 2),
+            }
+        self._room_trackers[area_name] = tracker
+        if tracker.engaged:
+            self._occupied_latch[area_name] = (
+                tracker.probability >= self.clear_threshold(area_name)
+            )
+        self._room_tracker_saved = None
+        await self.async_save_room_trackers()
+        return {
+            "backfilled": True,
+            "history_days_before": round(live_days, 2),
+            **tracker.summary(),
+        }
 
     def room_tracker_engaged(self, area_name: str) -> bool:
         """Whether the area uses its room tracker in place of decay."""

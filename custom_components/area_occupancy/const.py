@@ -499,6 +499,10 @@ ROOM_TRACKER_ADAPT_INTERVAL_SECONDS: Final = 86400.0
 # someone stands still while the next room is busy) for about 1 point of
 # accuracy, keeping every household ahead of decay on all three measures.
 ROOM_TRACKER_CLEAR_DEFAULT: Final = 0.03
+#: Days of recorder history the backfill service replays by default (the
+#: recorder's own default keep), and the most it will (the tracker's).
+ROOM_TRACKER_BACKFILL_DAYS: Final = 10
+ROOM_TRACKER_BACKFILL_MAX_DAYS: Final = 14
 
 # --- Away mode lowering occupancy (#584) ---
 # Each area's learned away prior. The key keeps its shadow-era name so the

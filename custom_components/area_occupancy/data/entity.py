@@ -585,18 +585,25 @@ class Entity:
             age = (dt_util.utcnow() - self.press_recorded_at).total_seconds()
             return 0 <= age <= self.button_pulse_duration
 
-        if self.state is None:
+        return self.evidence_for(self.state)
+
+    def evidence_for(self, state: Any) -> bool | None:
+        """Whether ``state`` would count as active for this entity.
+
+        The state-based part of :attr:`evidence`, for any state, such as one
+        read back from the recorder (#743 backfill). Buttons aren't covered:
+        their evidence is a pulse after a press, not a state.
+        """
+        if state is None:
             return None
 
         if self.active_states:
-            mapped_state = map_binary_state_to_semantic(
-                str(self.state), self.active_states
-            )
+            mapped_state = map_binary_state_to_semantic(str(state), self.active_states)
             return mapped_state in self.active_states
         if self.active_range:
             min_val, max_val = self.active_range
             try:
-                return min_val <= float(self.state) <= max_val
+                return min_val <= float(state) <= max_val
             except ValueError, TypeError:
                 return False
 
