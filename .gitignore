@@ -53,3 +53,7 @@ tmp/
 # Throwaway Home Assistant instances built by scripts/harness
 instances/
 .playwright-mcp/
+
+# Local tooling
+.repowise
+.mcp.json
