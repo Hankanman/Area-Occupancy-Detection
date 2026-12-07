@@ -22,6 +22,7 @@ this section. -->
 ## Checklist
 
 - [ ] There's an issue for this, linked above, and for a feature the approach was agreed there
+- [ ] It does one thing, in a few hundred changed lines of code at most (tests aside); larger work is split into a series
 - [ ] The branch is from `next` and the pull request targets `next`
 - [ ] `scripts/lint` and `scripts/test` pass
 - [ ] Docs updated where behaviour changed

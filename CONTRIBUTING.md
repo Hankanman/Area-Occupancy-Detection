@@ -21,6 +21,17 @@ Github is used to host code, to track issues and feature requests, as well as ac
 
 The pull request then links its issue (`Closes #123`, or `Part of #123` when it's one step of several). Dependabot updates and the maintainer's release PRs are the only exceptions.
 
+## Keep each pull request small
+
+A pull request should do one thing, small enough to review properly in one sitting.
+
+- **One concern per pull request.** Don't mix a feature with a refactor, a rename, reformatting or a dependency bump. Each of those is its own pull request.
+- **Aim for a few hundred changed lines of code**, not counting tests and lock files. Past about 500, split it.
+- **Ship a big feature as a series.** Agree the steps in the issue, then open one pull request per step, each marked `Part of #123`. Each step should work on its own and leave `next` releasable. For example: the data first, then the view, then editing.
+- **A fix found along the way** gets its own issue and pull request, rather than riding along in an unrelated one.
+
+If something can't be split, say why in the issue before starting.
+
 ## Opening a pull request
 
 1. Fork the repo and create your branch from `next`. Pull requests go to `next`; `main` only holds the current stable release.

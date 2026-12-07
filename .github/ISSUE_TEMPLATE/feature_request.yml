@@ -7,7 +7,7 @@ body:
       value: |
         Before you open a new feature request, search through the existing feature requests to see if others have had the same idea.
 
-        Planning to build it yourself? Great. Open this first and wait until the approach is agreed here before opening a pull request: every pull request needs an issue (see CONTRIBUTING.md).
+        Planning to build it yourself? Great. Open this first and wait until the approach is agreed here before opening a pull request: every pull request needs an issue (see CONTRIBUTING.md). If it's big, suggest how to split it into small pull requests.
   - type: checkboxes
     attributes:
       label: Checklist

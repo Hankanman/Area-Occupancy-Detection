@@ -264,6 +264,12 @@ Every pull request needs an issue first (see `CONTRIBUTING.md`). For agents this
 - **A bug fix:** a bug issue, however short, comes first, so the fix has a record of what was wrong.
 - **Exceptions:** Dependabot updates and the maintainer's release PRs.
 - **UI changes:** add screenshots at 1080p (a 1920×1080 viewport) to the PR body.
+- **Keep each pull request to one concern and a few hundred changed lines of code** (tests and lock files aside). Past about 500, split it.
+  - **A larger feature is a series of PRs**, each `Part of #N`, each working on its own and leaving `next` releasable. Plan the steps in the issue before starting.
+  - **A bug found along the way** gets its own issue and PR, not a commit in an unrelated one.
+  - **Don't mix in refactors, renames, reformatting or dependency bumps.**
+
+  Check the size before opening a PR (`git diff --stat origin/next...HEAD`), and split rather than explain.
 
 ### Branch and Release Strategy
 
