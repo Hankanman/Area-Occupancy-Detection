@@ -55,6 +55,39 @@ export const DOOR_WIDTH = 0.8;
 const COMFORTABLE_DOOR_WALL = 1.4;
 const EPS = 1e-6;
 
+// What a room's name says it is, for an area left on the default purpose
+// ("social", which a new area gets): most homes name their rooms plainly.
+// Only the plan reads this; the area's own purpose is never changed. A
+// name that also says it's a living space ("Kitchen / living") stays social.
+const DEFAULT_PURPOSE = "social";
+const SOCIAL_NAME = /\b(living|lounge|sitting|family|snug|reception|tv|play)/;
+const NAMED_PURPOSES = [
+  [/\b(garden|yard|patio|lawn|terrace|back ?yard)/, "garden"],
+  [/\b(drive|street|parking|front ?path)/, "driveway"],
+  [/\b(garage|car ?port)/, "garage"],
+  [/\b(hall|landing|corridor|stair|entrance|porch|foyer|passage)/, "passageway"],
+  [/\b(en.?suite|bath|shower|wc|toilet|loo|cloak)/, "bathroom"],
+  [/\b(utility|laundry|boot ?room|pantry|larder|plant ?room)/, "utility"],
+  [/\b(kitchen|galley)/, "food_prep"],
+  [/\b(dining|breakfast)/, "eating"],
+  [/\b(bed|nursery|guest ?room|master)/, "sleeping"],
+  [/\b(office|study|den|workshop)/, "working"],
+];
+
+/** The purpose the plan lays a room out by: its own, or its name's when left on the default. */
+export function planPurpose(room) {
+  const purpose = room.purpose || DEFAULT_PURPOSE;
+  if (purpose !== DEFAULT_PURPOSE) return purpose;
+  const name = String(room.area_name || room.area_id || "")
+    .toLowerCase()
+    .replace(/_/g, " ");
+  if (SOCIAL_NAME.test(name)) return purpose;
+  return NAMED_PURPOSES.find(([pattern]) => pattern.test(name))?.[1] ?? purpose;
+}
+
+/** The rooms with the purposes the plan lays them out by. */
+const resolved = (rooms) => rooms.map((r) => ({ ...r, purpose: planPurpose(r) }));
+
 /** Whether score `a` beats `b`, comparing entry by entry. */
 const lessThan = (a, b) => {
   for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return a[i] < b[i];
@@ -81,7 +114,8 @@ function neighbourMap(rooms) {
  * garage off the driveway, an annex at the bottom of the garden), or
  * "indoor" (the house). A garage with a door into the house is indoor.
  */
-export function kinds(rooms) {
+export function kinds(given) {
+  const rooms = resolved(given);
   const nbrs = neighbourMap(rooms);
   const outdoor = new Set(rooms.filter((r) => OUTDOOR_PURPOSES.has(r.purpose)).map((r) => r.area_id));
   const out = new Map();
@@ -95,7 +129,8 @@ export function kinds(rooms) {
 }
 
 /** The bedrooms with an en suite: a sleeping room beside a bathroom whose only door is into it. */
-export function mainBedrooms(rooms) {
+export function mainBedrooms(given) {
+  const rooms = resolved(given);
   const nbrs = neighbourMap(rooms);
   const purposeOf = new Map(rooms.map((r) => [r.area_id, r.purpose]));
   const out = new Set();
@@ -113,7 +148,8 @@ export function mainBedrooms(rooms) {
  * the main one (and larger), an en suite and a WC (a bathroom named so, or
  * off a hall alone) are small, and a hall grows with the doors off it.
  */
-export function targetAreas(rooms) {
+export function targetAreas(given) {
+  const rooms = resolved(given);
   const nbrs = neighbourMap(rooms);
   const purposeOf = new Map(rooms.map((r) => [r.area_id, r.purpose]));
   const main = mainBedrooms(rooms);
@@ -352,7 +388,7 @@ function costOf(rects, ctx) {
     if (shape.corridor) {
       // Halls: long and narrow, about a metre and a bit across.
       if (long / short < 2) cost += 40 * (2 - long / short);
-      if (short > shape.maxWidth) cost += 60 * (short - shape.maxWidth);
+      if (short > shape.maxWidth) cost += 200 * (short - shape.maxWidth);
       // A hall runs from the door to the rooms off it, not the length of
       // the house.
       if (long > 5.5) cost += 120 * (long - 5.5);
@@ -379,8 +415,10 @@ function divide(rooms, areas, W, H, ctx, seed) {
   const finalists = [];
   // About a third of a second for a sixteen-room home, once per page load
   // (the layout is kept until the rooms change).
-  const RESTARTS = 8;
-  const STEPS = 5000;
+  // Many short searches find a good division more surely than a few long
+  // ones: a search that settles on a poor arrangement early rarely leaves it.
+  const RESTARTS = 16;
+  const STEPS = 2500;
   for (let restart = 0; restart < RESTARTS; restart += 1) {
     // A start: the rooms in a shuffled order, cut alternately.
     const order = ids.slice();
@@ -401,7 +439,7 @@ function divide(rooms, areas, W, H, ctx, seed) {
         if (!best || cost < best.cost) best = { expr, cost };
         if (!restartBest || cost < restartBest.cost) restartBest = { expr, cost };
       }
-      temperature *= 0.9985;
+      temperature *= 0.997;
     }
     if (!best) best = { expr, cost };
     // Each restart's best, its dividing lines settled, competes.
@@ -453,6 +491,8 @@ function shapes(rooms, areas, stairs = new Set()) {
       if (r.purpose === "passageway")
         return [r.area_id, { corridor: true, minSide: 0.9, maxRatio: Infinity, maxWidth: stairs.has(r.area_id) ? 2.2 : 1.6 }];
       if (area <= 4) return [r.area_id, { corridor: false, minSide: 0.9, maxRatio: 2.6 }];
+      // A garage is as long as a car and a bit: about 2.6 by 5.5 m.
+      if (r.purpose === "garage") return [r.area_id, { corridor: false, minSide: 2.4, maxRatio: 3 }];
       return [r.area_id, { corridor: false, minSide: Math.min(2.4, Math.sqrt(area) * 0.75), maxRatio: 1.9 }];
     })
   );
@@ -536,7 +576,8 @@ function row(ids, rects, areas) {
  * @param saved {area_id: [x, y, w, h]} in centimetres
  * @returns {Map<string, Record<string, {x, y, w, h}>>} floor_id -> rooms
  */
-export function layoutHome(floors, saved = {}) {
+export function layoutHome(given, saved = {}) {
+  const floors = given.map((f) => ({ ...f, rooms: resolved(f.rooms) }));
   const everyone = floors.flatMap((f) => f.rooms);
   const homeIds = new Set(everyone.map((r) => r.area_id));
   const areas = targetAreas(everyone);
@@ -575,9 +616,20 @@ export function layoutHome(floors, saved = {}) {
     const nbrs = neighbourMap(f.rooms);
     let rects = {};
     if (house.length) {
-      // This floor's rooms grow to fill the shared outline.
+      // A floor smaller than the outline grows to fill it: its main rooms
+      // take the extra, as real ones would; halls, bathrooms and the like
+      // keep their usual size (all grow if there are no main rooms).
       const sum = house.reduce((s, r) => s + areas.get(r.area_id), 0);
-      const scaled = new Map(house.map((r) => [r.area_id, (areas.get(r.area_id) * biggest) / sum]));
+      const main = house.filter((r) => r.purpose !== "passageway" && areas.get(r.area_id) >= 8);
+      const growing = main.length ? main : house;
+      const growingSum = growing.reduce((s, r) => s + areas.get(r.area_id), 0);
+      const grows = new Set(growing.map((r) => r.area_id));
+      const scaled = new Map(
+        house.map((r) => {
+          const area = areas.get(r.area_id);
+          return [r.area_id, grows.has(r.area_id) ? area + ((biggest - sum) * area) / growingSum : area];
+        })
+      );
       const doorTo = (purpose) =>
         house
           .filter((r) => [...nbrs.get(r.area_id)].some((n) => f.rooms.find((o) => o.area_id === n)?.purpose === purpose))
@@ -605,6 +657,11 @@ export function layoutHome(floors, saved = {}) {
         hubs: house.filter((r) => r.purpose === "passageway" && r.neighbours.length >= 4).map((r) => r.area_id),
         // Only where the floor has a garden or a front door to face.
         zones: house.flatMap((r) => {
+          // The name says so ("Front bedroom", "Rear porch"), on any floor:
+          // every floor's front is the same side.
+          const name = String(r.area_name || r.area_id).toLowerCase().replace(/_/g, " ");
+          if (/\bfront\b/.test(name)) return [[r.area_id, "front"]];
+          if (/\b(back|rear)\b/.test(name)) return [[r.area_id, "back"]];
           if (!doorTo("garden").length && !doorTo("driveway").length) return [];
           if (BACK_PURPOSES.has(r.purpose)) return [[r.area_id, "back"]];
           if (r.purpose === "bathroom" && [...nbrs.get(r.area_id)].every((n) => f.rooms.find((o) => o.area_id === n)?.purpose === "passageway"))
@@ -620,10 +677,12 @@ export function layoutHome(floors, saved = {}) {
       const seed = house.map((r) => r.area_id).sort().join("|");
       let best = null;
       // The first floor laid out chooses the outline's shape; the rest share it.
-      // Wider than deep, as most houses are: room for a hall in the middle
-      // with rooms either side. A narrow house would need its hall down one
-      // side, as a terrace's is.
-      const ratios = outline ? [outline.W / outline.H] : [1.15, 1.35, 1.6];
+      // Its shape follows its size, as houses' do: a small floor is a
+      // terrace's (narrow and deep, the hall down one side), a middling one
+      // a semi's, a large one a detached house's (wider than deep, room for
+      // a hall in the middle with rooms either side).
+      const usual = biggest < 42 ? 0.55 : biggest < 50 ? 0.85 : 1.3;
+      const ratios = outline ? [outline.W / outline.H] : [usual * 0.85, usual, usual * 1.2];
       for (const ratio of ratios) {
         const W = outline ? outline.W : Math.sqrt(biggest * ratio);
         const H = outline ? outline.H : biggest / W;

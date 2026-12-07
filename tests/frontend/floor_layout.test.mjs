@@ -9,41 +9,21 @@ import {
   layoutHome,
   mainBedrooms,
   overlaps,
+  planPurpose,
   sharedWall,
   swapRooms,
   targetAreas,
   toSaved,
 } from "../../custom_components/area_occupancy/frontend/panel/floor-layout.js";
+import { DETACHED, HOMES, NO_PURPOSES, OPEN_PLAN, TERRACE } from "./homes.mjs";
 
 const room = (area_id, purpose, neighbours, area_name = area_id) => ({ area_id, area_name, purpose, neighbours });
 
-// A detached family house: hall, three reception rooms, kitchen and utility,
-// a WC off the hall; four rooms upstairs off the landing, one with an en
-// suite; a garden behind with an annex, a driveway in front with a garage.
-const ground = [
-  room("hallway", "passageway", ["living_room", "kitchen", "wc", "driveway", "landing"]),
-  room("living_room", "social", ["hallway", "dining_room"]),
-  room("dining_room", "eating", ["living_room", "kitchen"]),
-  room("kitchen", "food_prep", ["hallway", "dining_room", "utility", "garden"]),
-  room("utility", "utility", ["kitchen"]),
-  room("wc", "bathroom", ["hallway"], "WC"),
-  room("driveway", "driveway", ["hallway", "garage"]),
-  room("garage", "garage", ["driveway"]),
-  room("garden", "garden", ["kitchen", "annex"]),
-  room("annex", "sleeping", ["garden"]),
-];
-const first = [
-  room("landing", "passageway", ["hallway", "main_bedroom", "bedroom_2", "bedroom_3", "bathroom"]),
-  room("main_bedroom", "sleeping", ["landing", "ensuite"]),
-  room("ensuite", "bathroom", ["main_bedroom"]),
-  room("bedroom_2", "sleeping", ["landing"]),
-  room("bedroom_3", "sleeping", ["landing"]),
-  room("bathroom", "bathroom", ["landing"]),
-];
-const HOUSE = [
-  { floor_id: "first", level: 1, rooms: first },
-  { floor_id: "ground", level: 0, rooms: ground },
-];
+// The detached house (homes.mjs) is checked closely; every home is checked
+// for the rules that hold in all of them.
+const HOUSE = DETACHED;
+const first = DETACHED[0].rooms;
+const ground = DETACHED[1].rooms;
 
 const area = (r) => r.w * r.h;
 const near = (a, b, tolerance = 0.01) => Math.abs(a - b) <= tolerance;
@@ -111,11 +91,18 @@ test("rooms are near their usual sizes, and the main bedroom is the biggest bedr
   assert.ok(area(all.living_room) > area(all.wc) * 4);
 });
 
-test("the hall is in the middle of the house, not down one side", () => {
+test("a detached house's hall isn't a passage down one side, and its doors aren't in corners", () => {
   const rects = layouts.get("ground");
   const { outline } = house(ground, rects);
   const hall = rects.hallway;
-  assert.ok(hall.x > outline.x + 0.5 && hall.x + hall.w < outline.x + outline.w - 0.5, `hall at x ${hall.x.toFixed(1)}`);
+  const alongSide = near(hall.x, outline.x) || near(hall.x + hall.w, outline.x + outline.w);
+  assert.ok(!(alongSide && hall.h > outline.h * 0.7), `hall ${hall.w.toFixed(1)} x ${hall.h.toFixed(1)} m down a side`);
+  // Every door off the hall has wall either side of it.
+  for (const n of ground.find((r) => r.area_id === "hallway").neighbours) {
+    if (!rects[n] || kinds(ground).get(n) !== "indoor") continue;
+    const wall = sharedWall(hall, rects[n]);
+    assert.ok(wall.to - wall.from >= 1.2, `the door to ${n} is in ${(wall.to - wall.from).toFixed(1)} m of wall`);
+  }
 });
 
 test("the garden is behind the house and the driveway in front, outbuildings beyond", () => {
@@ -195,4 +182,90 @@ test("a swap that parts neighbours is refused, one that doesn't is made", () => 
   const swapped = swapRooms(first, rects, "bedroom_2", "bedroom_3");
   assert.deepEqual(swapped.rects.bedroom_2, rects.bedroom_3);
   assert.deepEqual(swapped.rects.bedroom_3, rects.bedroom_2);
+});
+
+// --- Every home ---------------------------------------------------------------
+
+/** Each home laid out once, for the tests below. */
+const homeLayouts = Object.fromEntries(Object.entries(HOMES).map(([name, floors]) => [name, layoutHome(floors)]));
+
+for (const [name, floors] of Object.entries(HOMES)) {
+  test(`${name}: neighbours have doors, floors are solid and share one outline, outside doors face out`, () => {
+    const layout = homeLayouts[name];
+    let outline = null;
+    for (const f of floors) {
+      const rects = layout.get(f.floor_id);
+      assert.deepEqual(apart(f.rooms, rects), [], `${f.floor_id}: neighbours without a door`);
+      const here = house(f.rooms, rects);
+      for (let i = 0; i < here.inside.length; i += 1) {
+        for (let j = i + 1; j < here.inside.length; j += 1) assert.ok(!overlaps(here.inside[i], here.inside[j]), `${f.floor_id}: rooms overlap`);
+      }
+      assert.ok(near(here.inside.reduce((s, r) => s + area(r), 0), area(here.outline)), `${f.floor_id}: gaps in the house`);
+      if (outline) for (const k of ["x", "y", "w", "h"]) assert.ok(near(outline[k], here.outline[k]), `${f.floor_id}: outline ${k} differs`);
+      outline = here.outline;
+      // A room with a garden door is on the back; one with a front door
+      // (the driveway, the street) on the front.
+      const purposeOf = new Map(f.rooms.map((r) => [r.area_id, planPurpose(r)]));
+      for (const r of f.rooms) {
+        if (kinds(f.rooms).get(r.area_id) !== "indoor") continue;
+        const rect = rects[r.area_id];
+        if (r.neighbours.some((n) => purposeOf.get(n) === "garden")) assert.ok(near(rect.y, here.outline.y), `${r.area_id} reaches the garden`);
+        if (r.neighbours.some((n) => purposeOf.get(n) === "driveway"))
+          assert.ok(near(rect.y + rect.h, here.outline.y + here.outline.h), `${r.area_id} reaches the front`);
+      }
+    }
+  });
+
+  test(`${name}: rooms are believable sizes and shapes`, () => {
+    for (const f of floors) {
+      const rects = homeLayouts[name].get(f.floor_id);
+      for (const r of f.rooms) {
+        if (kinds(f.rooms).get(r.area_id) !== "indoor") continue;
+        const rect = rects[r.area_id];
+        const [short, long] = [Math.min(rect.w, rect.h), Math.max(rect.w, rect.h)];
+        assert.ok(short >= 0.8, `${r.area_id} is ${rect.w.toFixed(1)} x ${rect.h.toFixed(1)} m`);
+        const limit = planPurpose(r) === "garage" ? 3.2 : 2.8;
+        if (planPurpose(r) !== "passageway" && area(rect) >= 8) assert.ok(long / short <= limit, `${r.area_id} is ${rect.w.toFixed(1)} x ${rect.h.toFixed(1)} m`);
+        if (planPurpose(r) === "bathroom" || planPurpose(r) === "utility") assert.ok(area(rect) <= 7.5, `${r.area_id} is ${area(rect).toFixed(1)} m²`);
+      }
+    }
+  });
+}
+
+test("a terrace is narrow and deep, its hall down one side", () => {
+  const rects = homeLayouts.TERRACE.get("downstairs");
+  const { outline } = house(TERRACE[1].rooms, rects);
+  assert.ok(outline.w < outline.h, `${outline.w.toFixed(1)} wide, ${outline.h.toFixed(1)} deep`);
+  const hall = rects.hall;
+  assert.ok(near(hall.x, outline.x) || near(hall.x + hall.w, outline.x + outline.w), "the hall is along a side");
+  // Named front and back, they are.
+  const up = homeLayouts.TERRACE.get("upstairs");
+  assert.ok(up.front_bedroom.y > up.back_bedroom.y);
+});
+
+test("a detached house is wider than deep", () => {
+  const { outline } = house(ground, homeLayouts.DETACHED.get("ground"));
+  assert.ok(outline.w > outline.h);
+});
+
+test("a floor smaller than the one above gives its spare room to the main rooms", () => {
+  const rects = homeLayouts.OPEN_PLAN.get("ground");
+  const areas = targetAreas(OPEN_PLAN.flatMap((f) => f.rooms));
+  assert.ok(area(rects.utility) < areas.get("utility") * 1.3, `utility ${area(rects.utility).toFixed(1)} m²`);
+  assert.ok(area(rects.kitchen_living) > areas.get("kitchen_living") * 1.3, "the open-plan room grows");
+});
+
+test("an area left on the default purpose is laid out by its name", () => {
+  assert.equal(planPurpose(room("x", "social", [], "WC")), "bathroom");
+  assert.equal(planPurpose(room("x", "social", [], "Back garden")), "garden");
+  assert.equal(planPurpose(room("x", "social", [], "Landing")), "passageway");
+  assert.equal(planPurpose(room("en_suite", "social", [])), "bathroom");
+  // Its own purpose, when set, wins; a living space stays social.
+  assert.equal(planPurpose(room("x", "working", [], "Garden office")), "working");
+  assert.equal(planPurpose(room("x", "social", [], "Kitchen / living")), "social");
+  assert.equal(planPurpose(room("x", "social", [], "Snug")), "social");
+  // So a new install's plan reads as the house it is.
+  const named = homeLayouts.NO_PURPOSES;
+  assert.deepEqual([...kinds(NO_PURPOSES[1].rooms)], [...kinds(ground)]);
+  assert.ok(area(named.get("first").ensuite) < 6);
 });
