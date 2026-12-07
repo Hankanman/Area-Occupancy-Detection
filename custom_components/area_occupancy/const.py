@@ -489,6 +489,12 @@ TRANSITION_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.transition_shadow"
 # Largest gap in any next-room share that counts as agreeing.
 TRANSITION_DIFF_TOLERANCE: Final = 0.1
 
+# --- The Occupancy page's floor plan ---
+# Each room's rectangle in centimetres, as arranged on the page: the page's
+# own layout, not area config (no options flow reads it).
+FLOOR_PLAN_STORE_VERSION: Final = 1
+FLOOR_PLAN_STORE_KEY: Final = f"{DOMAIN}.floor_plan"
+
 # --- The room tracker (#743, data/room_tracker.py) ---
 # Each area's tracker: its recent steps and its own fitted values.
 ROOM_TRACKER_STORE_VERSION: Final = 1

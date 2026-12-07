@@ -19,7 +19,7 @@ from datetime import timedelta
 import logging
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import probatio as vol
 
@@ -34,7 +34,13 @@ from homeassistant.components.websocket_api import (
     websocket_command,  # pyright: ignore[reportUnknownVariableType]
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+    floor_registry as fr,
+)
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import VolDictType
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
@@ -43,6 +49,8 @@ from .const import (
     ACCURACY_SUMMARY_DAYS,
     ALL_AREAS_IDENTIFIER,
     DOMAIN,
+    FLOOR_PLAN_STORE_KEY,
+    FLOOR_PLAN_STORE_VERSION,
     FRONTEND_DIR,
     FRONTEND_URL_BASE,
 )
@@ -83,7 +91,15 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     must never stop the integration loading.
     """
     if not hass.data.get(_COMMANDS_KEY):
-        for command in (ws_overview, ws_area, ws_home, ws_accuracy, ws_health):
+        for command in (
+            ws_overview,
+            ws_area,
+            ws_home,
+            ws_accuracy,
+            ws_health,
+            ws_floor_plan,
+            ws_floor_plan_save,
+        ):
             async_register_command(hass, command)
         hass.data[_COMMANDS_KEY] = True
 
@@ -204,6 +220,8 @@ def _tracker_status(area: Area) -> dict[str, Any] | None:
         "holding": bool(
             in_use and area.tick_occupied() and area.tick_probability() < on
         ),
+        # What it thinks the room is doing now: the floor plan's colours.
+        "belief": tracker.summary().get("belief"),
     }
 
 
@@ -649,3 +667,153 @@ def ws_health(
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     connection.send_result(msg["id"], health(hass, coordinator))
+
+
+# --- Floor plan ---
+#
+# AOD knows which areas are next to each other, not their shapes, so the
+# page lays the plan out itself (a schematic, one per HA floor). Where the
+# user moved rooms is the page's own layout, kept in a Store: it is never
+# area config, and nothing but the page reads it.
+
+_FLOOR_PLAN_DATA: Final = f"{DOMAIN}_floor_plan_store"
+# Rooms are kept in centimetres, as they would be measured: up to 200 m,
+# generous, but a bound on what a client can store.
+_PLAN_LIMIT_CM: Final = 20000
+
+
+def _floor_plan_store(hass: HomeAssistant) -> Store[dict[str, Any]]:
+    store: Store[dict[str, Any]] | None = hass.data.get(_FLOOR_PLAN_DATA)
+    if store is None:
+        store = Store(hass, FLOOR_PLAN_STORE_VERSION, FLOOR_PLAN_STORE_KEY)
+        hass.data[_FLOOR_PLAN_DATA] = store
+    return store
+
+
+def _saved_rooms(data: Any) -> dict[str, list[int]]:
+    """The stored room rectangles, keeping only well-formed ones.
+
+    Each is ``[x, y, width, depth]`` in centimetres, from the plan's top
+    left (width and depth at least 1). Anything else, including the tile
+    cells an earlier version kept under ``positions``, is dropped, so that
+    plan is laid out afresh.
+    """
+    raw: object = (
+        cast("dict[str, object]", data).get("rooms") if isinstance(data, dict) else None
+    )
+    if not isinstance(raw, dict):
+        return {}
+    rooms: dict[str, list[int]] = {}
+    for area_id, rect in cast("dict[object, object]", raw).items():
+        if not isinstance(area_id, str) or not isinstance(rect, list):
+            continue
+        values = cast("list[object]", rect)
+        # bool is an int to Python, never a measurement.
+        ints = [
+            v
+            for v in values
+            if isinstance(v, int)
+            and not isinstance(v, bool)
+            and 0 <= v <= _PLAN_LIMIT_CM
+        ]
+        if len(values) == len(ints) == 4 and ints[2] >= 1 and ints[3] >= 1:
+            rooms[area_id] = ints
+    return rooms
+
+
+def floor_plan(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    rooms: dict[str, list[int]],
+) -> dict[str, Any]:
+    """The areas, their floors and neighbours, and where the user put them.
+
+    Neighbours are kept only when both ends are AOD areas, so every edge
+    joins two rooms the plan draws. Areas on no floor share one plan.
+    """
+    area_reg = ar.async_get(hass)
+    floor_reg = fr.async_get(hass)
+    areas: list[dict[str, Any]] = []
+    for name, area in coordinator.areas.items():
+        area_id = area.config.area_id
+        if not area_id or area_id == ALL_AREAS_IDENTIFIER:
+            continue
+        entry = area_reg.async_get_area(area_id)
+        areas.append(
+            {
+                "area_id": area_id,
+                "area_name": name,
+                "floor_id": entry.floor_id if entry else None,
+                "icon": entry.icon if entry else None,
+                # Garden and driveway are outdoors on the plan.
+                "purpose": str(area.config.purpose),
+                "neighbours": list(area.config.adjacent_areas),
+            }
+        )
+    known = {a["area_id"] for a in areas}
+    for a in areas:
+        a["neighbours"] = sorted({n for n in a["neighbours"] if n in known})
+    floor_ids = {a["floor_id"] for a in areas if a["floor_id"]}
+    # Highest level first, as a building reads top-down.
+    listed = sorted(
+        (f for f in floor_reg.async_list_floors() if f.floor_id in floor_ids),
+        key=lambda f: (-(f.level or 0), f.name),
+    )
+    floors = [
+        {
+            "floor_id": floor.floor_id,
+            "name": floor.name,
+            "level": floor.level,
+            "icon": floor.icon,
+        }
+        for floor in listed
+    ]
+    return {
+        "floors": floors,
+        "areas": areas,
+        "rooms": {k: v for k, v in rooms.items() if k in known},
+    }
+
+
+_FLOOR_PLAN_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/floor_plan"}
+
+
+@websocket_command(_FLOOR_PLAN_SCHEMA)
+@websocket_api.async_response
+async def ws_floor_plan(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """The floor plan's rooms, floors, neighbours and saved rectangles."""
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
+    rooms = _saved_rooms(await _floor_plan_store(hass).async_load())
+    connection.send_result(msg["id"], floor_plan(hass, coordinator, rooms))
+
+
+_RECT_CM = vol.All(
+    [vol.All(int, vol.Range(min=0, max=_PLAN_LIMIT_CM))], vol.Length(min=4, max=4)
+)
+_FLOOR_PLAN_SAVE_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/floor_plan/save",
+    # Every room's rectangle, replacing the stored ones; {} resets to the
+    # automatic layout.
+    vol.Required("rooms"): vol.All({str: _RECT_CM}, vol.Length(max=500)),
+}
+
+
+@websocket_command(_FLOOR_PLAN_SAVE_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_floor_plan_save(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Keep where the user put the rooms (admins: it is everyone's plan)."""
+    rooms = _saved_rooms({"rooms": msg["rooms"]})
+    await _floor_plan_store(hass).async_save({"rooms": rooms})
+    connection.send_result(msg["id"], {"rooms": rooms})

@@ -19,12 +19,14 @@ from custom_components.area_occupancy.panel import (
     PANEL_TITLE,
     PANEL_URL_PATH,
     _probability_entity_id,
+    _saved_rooms,
     area_accuracy,
     area_detail,
     area_health,
     area_overview,
     async_register_panel,
     async_unregister_panel,
+    floor_plan,
     home,
     overview,
 )
@@ -575,3 +577,93 @@ async def test_accuracy_and_health_commands(
     await client.send_json({"id": 3, "type": f"{DOMAIN}/health"})
     reply = await client.receive_json()
     assert reply["error"]["code"] == "not_loaded"
+
+
+# --- Floor plan ---
+
+
+def test_floor_plan_keeps_neighbours_that_are_aod_areas(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    area = coordinator.areas[coordinator.get_area_names()[0]]
+    area.config.adjacent_areas = ["not_an_aod_area"]
+    plan = floor_plan(hass, coordinator, {"gone": [0, 0, 300, 300]})
+    mine = next(a for a in plan["areas"] if a["area_id"] == area.config.area_id)
+    # An edge to a room the plan doesn't draw is dropped, and so is a saved
+    # rectangle for an area that no longer exists.
+    assert mine["neighbours"] == []
+    assert mine["purpose"] == str(area.config.purpose)
+    assert plan["rooms"] == {}
+    assert plan["floors"] == []
+
+
+def test_saved_rooms_drops_malformed_rectangles() -> None:
+    assert _saved_rooms(None) == {}
+    assert _saved_rooms({"rooms": "x"}) == {}
+    # The tile cells an earlier version kept are not rooms: laid out afresh.
+    assert _saved_rooms({"positions": {"a": [1, 2, 2, 1]}}) == {}
+    assert _saved_rooms(
+        {
+            "rooms": {
+                "a": [0, 0, 420, 380],
+                "b": [1, 2],
+                "c": [-1, 0, 100, 100],
+                "d": ["1", 2, 100, 100],
+                "e": [True, 0, 100, 100],
+                "f": [0, 0, 0, 100],
+                "g": [0, 0, 100, 20001],
+            }
+        }
+    ) == {"a": [0, 0, 420, 380]}
+
+
+async def test_floor_plan_save_round_trip(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_admin_user: Any,
+) -> None:
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(
+            hass.http, "async_register_static_paths", AsyncMock(), create=True
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+
+    await client.send_json(
+        {
+            "id": 1,
+            "type": f"{DOMAIN}/floor_plan/save",
+            "rooms": {area_id: [120, 0, 420, 380]},
+        }
+    )
+    assert (await client.receive_json())["success"] is True
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/floor_plan"})
+    reply = await client.receive_json()
+    assert reply["result"]["rooms"] == {area_id: [120, 0, 420, 380]}
+
+    # Beyond 200 m, or not a rectangle: refused, nothing stored.
+    for msg_id, rect in ((3, [0, 0, 100, 20001]), (4, [0, 0])):
+        await client.send_json(
+            {
+                "id": msg_id,
+                "type": f"{DOMAIN}/floor_plan/save",
+                "rooms": {area_id: rect},
+            }
+        )
+        assert (await client.receive_json())["success"] is False
+
+    # Only admins move rooms: it is everyone's plan.
+    hass_admin_user.groups = []
+    await client.send_json({"id": 5, "type": f"{DOMAIN}/floor_plan/save", "rooms": {}})
+    reply = await client.receive_json()
+    assert reply["success"] is False
+    assert reply["error"]["code"] == "unauthorized"
