@@ -15,9 +15,10 @@ Github is used to host code, to track issues and feature requests, as well as ac
 
 **Every pull request needs an issue first.** The code moves quickly, and a pull request written before the idea is agreed often has to be redone, or conflicts with work already under way. An issue lets us agree what to build and how before anyone writes code.
 
-- **A new feature or a change in behaviour:** open a [feature request](../../issues/new/choose) describing the problem, what you'd like and any alternatives. Wait until it's discussed and the approach is agreed before you start on a pull request.
+- **A new feature or a change in behaviour:** open a [feature request](../../issues/new/choose) describing the problem, what you'd like and any alternatives. Wait until it's discussed and the approach is agreed before you start writing code.
 - **A bug:** open a [bug report](../../issues/new/choose), even a short one, so the fix has a record of what was wrong.
-- **Something already has an issue:** search first. If one exists, comment there rather than opening another.
+- **Something already has an issue:** search first. If one exists, comment there rather than opening another. If its approach is already agreed, you can work from it.
+- **Check open pull requests too.** If your change would touch the same code as one, say so in the issue before starting.
 
 The pull request then links its issue (`Closes #123`, or `Part of #123` when it's one step of several). Dependabot updates and the maintainer's release PRs are the only exceptions.
 
@@ -34,7 +35,7 @@ If something can't be split, say why in the issue before starting.
 
 ## Opening a pull request
 
-1. Fork the repo and create your branch from `next`. Pull requests go to `next`; `main` only holds the current stable release.
+1. Fork the repo and create your branch from `next`. Pull requests go to `next`; `main` only holds the current stable release (only the maintainer's release pull requests, `next` into `main`, target it).
 2. Link the issue the pull request is for.
 3. If you've changed something, update the documentation.
 4. Make sure your code lints (using `scripts/lint`).
