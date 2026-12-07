@@ -968,6 +968,9 @@ class TrackerState:
     #: Per channel, whether the daily fit found it covers only part of the
     #: room (#767); absent until it has enough PIR onsets to tell.
     partial_learned: dict[str, bool] = field(default_factory=dict)
+    #: The area's coverage settings the fit was made under, so a change
+    #: (even across a restart) is noticed and refits.
+    partial_override: dict[str, bool] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize (JSON-safe)."""
@@ -987,6 +990,7 @@ class TrackerState:
             "threshold_reason": self.threshold_reason,
             "belief": self.belief,
             "partial_learned": self.partial_learned,
+            "partial_override": self.partial_override,
         }
 
     @classmethod
@@ -1020,6 +1024,13 @@ class TrackerState:
                 str(k): bool(v)
                 for k, v in cast(
                     "dict[Any, Any]", data.get("partial_learned") or {}
+                ).items()
+                if str(k) in channels
+            },
+            partial_override={
+                str(k): bool(v)
+                for k, v in cast(
+                    "dict[Any, Any]", data.get("partial_override") or {}
                 ).items()
                 if str(k) in channels
             },
@@ -1371,10 +1382,11 @@ class RoomTracker:
         #: Whether this process has taken a step since it started (or since
         #: the room was reconfigured): the first one counts as an edge.
         self._started: bool = False
-        #: The area's partial-coverage settings (#767): channel -> partial.
-        self._partial_override: dict[str, bool] = {}
-        #: Whether ``configure`` has run (the first call sets, not changes).
-        self._configured: bool = False
+
+    @property
+    def _partial_override(self) -> dict[str, bool]:
+        """The area's partial-coverage settings (#767): channel -> partial."""
+        return self.state.partial_override
 
     # -- configuration --
 
@@ -1395,15 +1407,18 @@ class RoomTracker:
         override = {
             c: bool(v) for c, v in (partial_override or {}).items() if c in channels
         }
-        if self._configured and override != self._partial_override:
-            # A changed setting: the stored fit and any fit running now
-            # assumed the old coverage, so refit on the next tick.
+        if override != self.state.partial_override:
+            # A changed setting (compared with the one saved alongside the
+            # fit, so a change across a restart counts too): the stored fit
+            # and any fit running now assumed the old coverage; refit on the
+            # next tick.
             self._generation += 1
             self.state.fitted_at = None
-        self._partial_override = override
-        self._configured = True
+            self.state.partial_override = override
         if channels != self.state.channels:
-            self.state = TrackerState(channels=list(channels))
+            self.state = TrackerState(
+                channels=list(channels), partial_override=override
+            )
             self._belief = list(INITIAL_BELIEF)
             self._window.clear()
             self._before = None

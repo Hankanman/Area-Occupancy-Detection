@@ -213,14 +213,26 @@ class TestSettingChange:
         assert tracker._generation > generation
         assert tracker.state.fitted_at is None
 
-    def test_first_configure_after_restart_keeps_the_fit(self) -> None:
-        state = rt.TrackerState(channels=[PIR, BED_A], kinds=KINDS_2)
-        state.group = rt.GROUP_SLEEPING
-        state.fitted_at = T0
-        tracker = rt.RoomTracker()
-        tracker.state = state
+    def _restored(self, saved: dict[str, bool]) -> rt.RoomTracker:
+        state = rt.TrackerState(
+            channels=[PIR, BED_A],
+            kinds=KINDS_2,
+            group=rt.GROUP_SLEEPING,
+            fitted_at=T0,
+            partial_override=saved,
+        )
+        return rt.RoomTracker(rt.TrackerState.from_dict(state.to_dict()))
+
+    def test_restart_with_same_setting_keeps_the_fit(self) -> None:
+        tracker = self._restored({BED_A: True})
         tracker.configure([PIR, BED_A], KINDS_2, rt.GROUP_SLEEPING, {BED_A: True})
         assert tracker.state.fitted_at == T0
+
+    def test_setting_changed_across_restart_refits(self) -> None:
+        tracker = self._restored({})
+        tracker.configure([PIR, BED_A], KINDS_2, rt.GROUP_SLEEPING, {BED_A: True})
+        assert tracker.state.fitted_at is None
+        assert tracker.partial == [False, True]
 
 
 class TestConfig:
