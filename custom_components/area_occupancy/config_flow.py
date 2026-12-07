@@ -71,6 +71,7 @@ from .config_helpers import (
     WEIGHT_MIN,
     WEIGHT_STEP,
     apply_purpose_based_decay_default,
+    coverage_error,
     find_area_by_id,
     find_area_subentry_id,
     flatten_sectioned_input,
@@ -124,6 +125,7 @@ from .const import (
     CONF_MOTION_SENSORS,
     CONF_MOTION_TIMEOUT,
     CONF_OPTION_PREFIX_AREA,
+    CONF_PARTIAL_COVERAGE_SENSORS,
     CONF_PEOPLE,
     CONF_PERSON_CONFIDENCE_THRESHOLD,
     CONF_PERSON_DEVICE_TRACKER,
@@ -159,6 +161,7 @@ from .const import (
     CONF_WEIGHT_POWER,
     CONF_WEIGHT_WIFI_CLIENTS,
     CONF_WEIGHT_WINDOW,
+    CONF_WHOLE_ROOM_SENSORS,
     CONF_WIFI_CLIENTS_SENSORS,
     CONF_WINDOW_ACTIVE_STATE,
     CONF_WINDOW_SENSORS,
@@ -1221,6 +1224,19 @@ def _create_motion_step_schema(
                 multiple=True,
             )
         ),
+        # Coverage overrides for the room tracker (#767). Empty: learned.
+        vol.Optional(CONF_PARTIAL_COVERAGE_SENSORS, default=[]): EntitySelector(
+            EntitySelectorConfig(
+                include_entities=include_entities["motion"],
+                multiple=True,
+            )
+        ),
+        vol.Optional(CONF_WHOLE_ROOM_SENSORS, default=[]): EntitySelector(
+            EntitySelectorConfig(
+                include_entities=include_entities["motion"],
+                multiple=True,
+            )
+        ),
         vol.Optional(CONF_WEIGHT_MOTION, default=DEFAULT_WEIGHT_MOTION): NumberSelector(
             NumberSelectorConfig(
                 min=WEIGHT_MIN,
@@ -1417,6 +1433,8 @@ def _nest_config_for_sections(flat_config: dict[str, Any]) -> dict[str, Any]:  #
     motion: dict[str, Any] = {}
     for key in (
         CONF_MOTION_SENSORS,
+        CONF_PARTIAL_COVERAGE_SENSORS,
+        CONF_WHOLE_ROOM_SENSORS,
         CONF_WEIGHT_MOTION,
         CONF_MOTION_TIMEOUT,
         CONF_MOTION_PROB_GIVEN_TRUE,
@@ -2372,6 +2390,9 @@ class BaseOccupancyFlow(_FlowBase):
             if prob_true <= prob_false:
                 errors["base"] = "prob_true_must_exceed_false"
 
+            if coverage := coverage_error(flattened):
+                errors["base"] = coverage
+
             if not errors:
                 if self._editing_single_section:
                     errors, result = await self._complete_section_edit(flattened)
@@ -2387,6 +2408,8 @@ class BaseOccupancyFlow(_FlowBase):
         # Suggested values
         motion_keys = {
             CONF_MOTION_SENSORS,
+            CONF_PARTIAL_COVERAGE_SENSORS,
+            CONF_WHOLE_ROOM_SENSORS,
             CONF_WEIGHT_MOTION,
             CONF_MOTION_TIMEOUT,
             CONF_MOTION_PROB_GIVEN_TRUE,

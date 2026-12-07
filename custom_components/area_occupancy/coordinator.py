@@ -1646,6 +1646,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 name: [active(e, e.entity_id) for e in es]
                 for name, es in neighbour_channels.items()
             },
+            partial_override=self._partial_override(area),
         )
         sleep_start = self.integration_config.sleep_start
         sleep_end = self.integration_config.sleep_end
@@ -1676,6 +1677,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or area_name not in self.areas
             or self._room_tracker_inputs(area_name, self.areas[area_name])[0]
             != channels
+            or self._partial_override(self.areas[area_name]) != inputs.partial_override
         ):
             return {
                 "backfilled": False,
@@ -1804,11 +1806,23 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             group = GROUP_OTHER
         return channels, kinds, group
 
+    @staticmethod
+    def _partial_override(area: Area) -> dict[str, bool]:
+        """The area's coverage settings for its tracker (#767): id -> partial.
+
+        A sensor in both lists (the config flow refuses that) counts as
+        partial: ignoring its "off" is the cautious reading.
+        """
+        sensors = area.config.sensors
+        override = dict.fromkeys(sensors.whole_room, False)
+        override.update(dict.fromkeys(sensors.partial_coverage, True))
+        return override
+
     def _observe_room_tracker(self, area_name: str, area: Area, now: datetime) -> None:
         """Step the area's room tracker, and start its daily fit when due."""
         channels, kinds, group = self._room_tracker_inputs(area_name, area)
         tracker = self._room_trackers.setdefault(area_name, RoomTracker())
-        tracker.configure(channels, kinds, group)
+        tracker.configure(channels, kinds, group, self._partial_override(area))
         neighbours = self._adjacency_snapshot.adjacency_index.get(area_name, set())
         entities = area.entities.entities.values()
         # None when a door can't be read: the tracker keeps the last known

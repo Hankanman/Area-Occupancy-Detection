@@ -40,6 +40,7 @@ from .const import (
     CONF_MOTION_PROB_GIVEN_FALSE,
     CONF_MOTION_PROB_GIVEN_TRUE,
     CONF_MOTION_SENSORS,
+    CONF_PARTIAL_COVERAGE_SENSORS,
     CONF_PERSON_CONFIDENCE_THRESHOLD,
     CONF_PERSON_DEVICE_TRACKER,
     CONF_PERSON_ENTITY,
@@ -60,6 +61,7 @@ from .const import (
     CONF_WEIGHT_POWER,
     CONF_WEIGHT_WIFI_CLIENTS,
     CONF_WEIGHT_WINDOW,
+    CONF_WHOLE_ROOM_SENSORS,
     CONF_WINDOW_ACTIVE_STATE,
     CONF_WINDOW_SENSORS,
     DEFAULT_APPLIANCE_ACTIVE_STATES,
@@ -327,6 +329,22 @@ def validate_sensor_states(data: dict[str, Any]) -> dict[str, str]:
     return errors
 
 
+def coverage_error(data: dict[str, Any]) -> str | None:
+    """The error key for bad room-tracker coverage settings (#767), or None.
+
+    Both lists must name the area's own motion sensors, and no sensor can be
+    in both.
+    """
+    motion = set(data.get(CONF_MOTION_SENSORS) or [])
+    partial = set(data.get(CONF_PARTIAL_COVERAGE_SENSORS) or [])
+    whole = set(data.get(CONF_WHOLE_ROOM_SENSORS) or [])
+    if partial & whole:
+        return "coverage_in_both"
+    if not (partial | whole) <= motion:
+        return "coverage_not_motion"
+    return None
+
+
 def validate_area_config(data: dict[str, Any]) -> dict[str, str]:
     """Validate a flat area configuration dict.
 
@@ -361,6 +379,9 @@ def validate_area_config(data: dict[str, Any]) -> dict[str, str]:
     )
     if prob_given_true <= prob_given_false:
         errors.setdefault("base", "prob_true_must_exceed_false")
+
+    if coverage := coverage_error(data):
+        _ = errors.setdefault("base", coverage)
 
     threshold = data.get(CONF_THRESHOLD)
     if threshold is not None and (error := validate_threshold(threshold)):

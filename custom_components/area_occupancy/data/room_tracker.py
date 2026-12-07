@@ -527,19 +527,25 @@ def empty_labels(steps: Steps, pir: list[int], *, sleeping: bool) -> np.ndarray:
 # --- Filtering and fitting ---------------------------------------------------
 
 
-def _emission_matrix(params: TrackerParams, steps: Steps) -> np.ndarray:
+def _emission_matrix(
+    params: TrackerParams, steps: Steps, partial: list[bool] | None = None
+) -> np.ndarray:
     """``(T, STATES)`` likelihood of each step's observation in each state.
 
-    Unobserved steps (breaks) carry no evidence.
+    Unobserved steps (breaks) carry no evidence, and nor does a partial
+    channel (#767) reading off: a bed sensor off doesn't mean the room is
+    empty, only that nobody is in the bed.
     """
     log_l = np.zeros((steps.length, STATES))
     night = steps.night.astype(int)
-    for table, on in zip(params.emissions, steps.on, strict=True):
+    flags = partial or [False] * len(params.emissions)
+    for table, on, part in zip(params.emissions, steps.on, flags, strict=True):
         on = on.astype(int)
         prev = np.concatenate(([0], on[:-1]))
         for state in range(STATES):
             p = table[state][night, prev]
-            log_l[:, state] += np.log(np.where(on == 1, p, 1.0 - p))
+            off = 1.0 if part else 1.0 - p
+            log_l[:, state] += np.log(np.where(on == 1, p, off))
     log_l[~steps.observed.astype(bool)] = 0.0
     log_l -= log_l.max(axis=1, keepdims=True)
     return np.exp(log_l)
@@ -611,6 +617,7 @@ def fit(
     transition_prior: float = TRAIN_TRANSITION_PRIOR,
     emission_prior: float | None = None,
     learn_quiet: bool = True,
+    partial: list[bool] | None = None,
 ) -> tuple[TrackerParams, np.ndarray]:
     """Expectation-maximisation, optionally pulled towards ``prior`` (MAP).
 
@@ -625,6 +632,8 @@ def fit(
         emission_prior: Pseudo-steps of pull per emission cell; ``None``
             for the light, uninformative pull used when fitting the truth.
         learn_quiet: Learn the no-signal departure and arrival rates.
+        partial: Per channel, whether it covers part of the room (its "off"
+            carries no evidence; its on-rate is still learned).
 
     Returns:
         ``(fitted params, smoothed belief (T, STATES))``. The smoothed
@@ -638,7 +647,7 @@ def fit(
     night = steps.night.astype(int)
     smoothed = np.zeros((steps.length, STATES))
     for _ in range(iterations):
-        em = _emission_matrix(result, steps)
+        em = _emission_matrix(result, steps, partial)
         if labels is not None:
             em = em.copy()
             em[labels == 0, EMPTY] *= _CLAMP
@@ -708,6 +717,64 @@ def fit(
                                 weight + emission_prior
                             )
     return result, smoothed
+
+
+# --- Partial coverage (#767) ------------------------------------------------
+
+#: A presence channel covers part of the room (a bed, a chair) when it is on
+#: at fewer than this share of the room's PIR onsets: someone walking about
+#: the room isn't in the bed. A room-wide sensor (mmWave) is on at nearly
+#: all of them. Inside the band a channel keeps its last answer, so one
+#: near the line doesn't flip from day to day.
+PARTIAL_MAX_SHARE = 0.5
+PARTIAL_BAND_LOW = 0.35
+PARTIAL_BAND_HIGH = 0.65
+#: PIR onsets needed before the share decides; until then a channel is
+#: treated as room-wide, as it always was.
+PARTIAL_MIN_ONSETS = 30
+
+
+def learn_partial(
+    steps: Steps, kinds: list[str], previous: list[bool | None]
+) -> list[bool | None]:
+    """Which presence channels cover only part of the room, from history.
+
+    Only presence channels are judged, and only in a room with a PIR to
+    judge them against. ``None`` means not known (treated as room-wide).
+
+    Args:
+        steps: The room's history.
+        kinds: Each channel's sensor kind.
+        previous: Each channel's last answer, for the hysteresis band.
+    """
+    observed = steps.observed.astype(bool)
+    # An onset needs the step before seen too: a PIR already on when a break
+    # ends didn't just switch on.
+    seen_before = np.concatenate(([False], observed[:-1]))
+    onsets = np.zeros(steps.length, dtype=bool)
+    for c, kind in enumerate(kinds):
+        if kind != KIND_PIR:
+            continue
+        on = steps.on[c].astype(bool)
+        prev = np.concatenate(([False], on[:-1]))
+        onsets |= on & ~prev & observed & seen_before
+    out: list[bool | None] = []
+    for c, kind in enumerate(kinds):
+        last = previous[c] if c < len(previous) else None
+        count = int(onsets.sum())
+        if kind != KIND_PRESENCE or count < PARTIAL_MIN_ONSETS:
+            out.append(last if kind == KIND_PRESENCE else None)
+            continue
+        share = float(steps.on[c][onsets].mean())
+        if last is None:
+            out.append(share < PARTIAL_MAX_SHARE)
+        elif share < PARTIAL_BAND_LOW:
+            out.append(True)
+        elif share > PARTIAL_BAND_HIGH:
+            out.append(False)
+        else:
+            out.append(last)
+    return out
 
 
 def occupied_probability(belief: np.ndarray) -> np.ndarray:
@@ -898,6 +965,12 @@ class TrackerState:
     threshold_reason: str = "collecting history"
     #: The live belief as of the last step, so a restart carries it on.
     belief: list[float] | None = None
+    #: Per channel, whether the daily fit found it covers only part of the
+    #: room (#767); absent until it has enough PIR onsets to tell.
+    partial_learned: dict[str, bool] = field(default_factory=dict)
+    #: The area's coverage settings the fit was made under, so a change
+    #: (even across a restart) is noticed and refits.
+    partial_override: dict[str, bool] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize (JSON-safe)."""
@@ -916,6 +989,8 @@ class TrackerState:
             "learned_clear": self.learned_clear,
             "threshold_reason": self.threshold_reason,
             "belief": self.belief,
+            "partial_learned": self.partial_learned,
+            "partial_override": self.partial_override,
         }
 
     @classmethod
@@ -945,6 +1020,20 @@ class TrackerState:
             learned_clear=_optional_level(data.get("learned_clear")),
             threshold_reason=str(data.get("threshold_reason", "collecting history")),
             belief=_valid_belief(data.get("belief")),
+            partial_learned={
+                str(k): bool(v)
+                for k, v in cast(
+                    "dict[Any, Any]", data.get("partial_learned") or {}
+                ).items()
+                if str(k) in channels
+            },
+            partial_override={
+                str(k): bool(v)
+                for k, v in cast(
+                    "dict[Any, Any]", data.get("partial_override") or {}
+                ).items()
+                if str(k) in channels
+            },
         )
 
 
@@ -995,6 +1084,10 @@ class AdaptJob:
     learned_clear: float | None = None
     #: The tracker's configuration generation when the job was taken.
     generation: int = 0
+    #: Partial coverage (#767): what the last fit learned, and the area's
+    #: overrides (channel -> partial), which win.
+    partial_learned: dict[str, bool] = field(default_factory=dict)
+    partial_override: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -1009,6 +1102,8 @@ class AdaptResult:
     learned_clear: float | None = None
     threshold_reason: str = "collecting history"
     stuck_days: int = 0
+    #: Partial coverage as learned by this fit (#767); None keeps the last.
+    partial_learned: dict[str, bool] | None = None
 
 
 # --- The learned threshold (#499) ----------------------------------------
@@ -1149,6 +1244,20 @@ def run_adapt(
     pir = [i for i, kind in enumerate(job.kinds) if kind == KIND_PIR]
     stuck_days = job.stuck_days
     labels = empty_labels(steps, pir, sleeping=job.group == GROUP_SLEEPING)
+    # Partial coverage (#767): learned from the history, overridden by the
+    # area's settings.
+    learned = learn_partial(
+        steps, job.kinds, [job.partial_learned.get(c) for c in job.channels]
+    )
+    partial_learned = {
+        c: flag
+        for c, flag in zip(job.channels, learned, strict=True)
+        if flag is not None
+    }
+    partial = [
+        job.partial_override.get(c, bool(flag))
+        for c, flag in zip(job.channels, learned, strict=True)
+    ]
     fitted, smoothed = fit(
         job.start,
         steps,
@@ -1157,6 +1266,7 @@ def run_adapt(
         prior=job.prior,
         transition_prior=ADAPT_TRANSITION_PRIOR,
         emission_prior=ADAPT_EMISSION_PRIOR,
+        partial=partial,
     )
     if not _finite(fitted):
         # A degenerate fit is never stored and never engages a room, but it
@@ -1167,9 +1277,12 @@ def run_adapt(
             job.engaged,
             "" if job.engaged else "fit failed: non-finite values",
             stuck_days=stuck_days,
+            partial_learned=partial_learned,
         )
     keys = _keys(signal_series(steps), steps)
-    p_occ = occupied_probability(forward(fitted, _emission_matrix(fitted, steps), keys))
+    p_occ = occupied_probability(
+        forward(fitted, _emission_matrix(fitted, steps, partial), keys)
+    )
     recent = np.zeros(steps.length, dtype=bool)
     recent[max(steps.length - round(ENGAGE_DAYS * 86400 / STEP_SECONDS), 0) :] = True
     silent = long_silences(steps, sleeping=job.group == GROUP_SLEEPING) & recent
@@ -1203,6 +1316,7 @@ def run_adapt(
             learned_clear=learned_clear,
             threshold_reason=threshold_reason,
             stuck_days=stuck,
+            partial_learned=partial_learned,
         )
 
     if days < ENGAGE_DAYS:
@@ -1269,17 +1383,42 @@ class RoomTracker:
         #: the room was reconfigured): the first one counts as an edge.
         self._started: bool = False
 
+    @property
+    def _partial_override(self) -> dict[str, bool]:
+        """The area's partial-coverage settings (#767): channel -> partial."""
+        return self.state.partial_override
+
     # -- configuration --
 
-    def configure(self, channels: list[str], kinds: list[str], group: str) -> None:
-        """Set the room's channels and purpose group.
+    def configure(
+        self,
+        channels: list[str],
+        kinds: list[str],
+        group: str,
+        partial_override: dict[str, bool] | None = None,
+    ) -> None:
+        """Set the room's channels, purpose group and partial-coverage settings.
 
         A change of channels makes the history and fitted values meaningless,
         so both are dropped and the room starts over (on decay meanwhile).
-        Kinds and group only change which defaults apply.
+        Kinds and group only change which defaults apply. The partial-coverage
+        settings (#767) apply from the next step; the history is kept.
         """
+        override = {
+            c: bool(v) for c, v in (partial_override or {}).items() if c in channels
+        }
+        if override != self.state.partial_override:
+            # A changed setting (compared with the one saved alongside the
+            # fit, so a change across a restart counts too): the stored fit
+            # and any fit running now assumed the old coverage; refit on the
+            # next tick.
+            self._generation += 1
+            self.state.fitted_at = None
+            self.state.partial_override = override
         if channels != self.state.channels:
-            self.state = TrackerState(channels=list(channels))
+            self.state = TrackerState(
+                channels=list(channels), partial_override=override
+            )
             self._belief = list(INITIAL_BELIEF)
             self._window.clear()
             self._before = None
@@ -1303,6 +1442,19 @@ class RoomTracker:
     def params(self) -> TrackerParams:
         """The values in use: the room's own once fitted, else the defaults."""
         return self.state.params or self.defaults
+
+    @property
+    def partial(self) -> list[bool]:
+        """Per channel, whether it covers only part of the room (#767).
+
+        The area's setting if it has one, else what the fit learned, else
+        room-wide.
+        """
+        learned = self.state.partial_learned
+        return [
+            self._partial_override.get(c, learned.get(c, False))
+            for c in self.state.channels
+        ]
 
     # -- live --
 
@@ -1451,7 +1603,10 @@ class RoomTracker:
             sum(self._belief[i] * m[i][j] for i in range(STATES)) for j in range(STATES)
         ]
         prev = self._window[-2][0] if width > 1 else [False] * len(on)
+        partial = self.partial
         for c, value in enumerate(on):
+            if not value and partial[c]:
+                continue  # a bed sensor off says nothing about the room (#767)
             table = params.emissions[c]
             for state in range(STATES):
                 p = table[state, int(night), int(prev[c])]
@@ -1504,6 +1659,8 @@ class RoomTracker:
             engaged=state.engaged,
             stuck_days=state.stuck_days,
             generation=self._generation,
+            partial_learned=dict(state.partial_learned),
+            partial_override=dict(self._partial_override),
         )
 
     def apply_adapt(self, job: AdaptJob, result: AdaptResult, now: datetime) -> None:
@@ -1521,6 +1678,8 @@ class RoomTracker:
         state.learned_on = result.learned_on
         state.learned_clear = result.learned_clear
         state.threshold_reason = result.threshold_reason
+        if result.partial_learned is not None:
+            state.partial_learned = dict(result.partial_learned)
 
     def adapt(
         self, now: datetime, sleep_start: str | None, sleep_end: str | None
@@ -1543,7 +1702,7 @@ class RoomTracker:
         )
         keys = _keys(signal_series(steps), steps)
         params = self.params
-        em = _emission_matrix(params, steps)
+        em = _emission_matrix(params, steps, self.partial)
         alpha = forward(params, em, keys)
         beta = _backward(params, em, keys)
         smoothed = alpha * beta
@@ -1558,6 +1717,12 @@ class RoomTracker:
             "reason": state.reason,
             "group": state.group,
             "channels": dict(zip(state.channels, state.kinds, strict=False)),
+            # Channels covering only part of the room, and why (#767).
+            "partial": {
+                c: "setting" if c in self._partial_override else "learned"
+                for c, flag in zip(state.channels, self.partial, strict=True)
+                if flag
+            },
             "history_days": round(
                 state.history.observed_steps * STEP_SECONDS / 86400, 2
             ),
