@@ -19,6 +19,7 @@ from custom_components.area_occupancy.panel import (
     PANEL_TITLE,
     PANEL_URL_PATH,
     _probability_entity_id,
+    _saved_measured,
     _saved_rooms,
     area_accuracy,
     area_detail,
@@ -594,6 +595,7 @@ def test_floor_plan_keeps_neighbours_that_are_aod_areas(
     assert mine["neighbours"] == []
     assert mine["purpose"] == str(area.config.purpose)
     assert plan["rooms"] == {}
+    assert plan["measured"] == []
     assert plan["floors"] == []
 
 
@@ -615,6 +617,17 @@ def test_saved_rooms_drops_malformed_rectangles() -> None:
             }
         }
     ) == {"a": [0, 0, 420, 380]}
+
+
+def test_saved_measured_keeps_only_rooms_with_a_rectangle() -> None:
+    rooms = {"a": [0, 0, 420, 380], "b": [420, 0, 300, 380]}
+    assert _saved_measured(None, rooms) == []
+    assert _saved_measured({"measured": "a"}, rooms) == []
+    # Unknown rooms, non-strings and repeats are dropped; sorted.
+    assert _saved_measured({"measured": ["b", "gone", 3, "a", "b"]}, rooms) == [
+        "a",
+        "b",
+    ]
 
 
 async def test_floor_plan_save_round_trip(
@@ -643,12 +656,15 @@ async def test_floor_plan_save_round_trip(
             "id": 1,
             "type": f"{DOMAIN}/floor_plan/save",
             "rooms": {area_id: [120, 0, 420, 380]},
+            # A room with no rectangle can't be measured: dropped.
+            "measured": [area_id, "no_such_room"],
         }
     )
     assert (await client.receive_json())["success"] is True
     await client.send_json({"id": 2, "type": f"{DOMAIN}/floor_plan"})
     reply = await client.receive_json()
     assert reply["result"]["rooms"] == {area_id: [120, 0, 420, 380]}
+    assert reply["result"]["measured"] == [area_id]
 
     # Beyond 200 m, or not a rectangle: refused, nothing stored.
     for msg_id, rect in ((3, [0, 0, 100, 20001]), (4, [0, 0])):

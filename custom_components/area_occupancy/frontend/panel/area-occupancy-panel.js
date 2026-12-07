@@ -635,7 +635,7 @@ class AreaOccupancyPanel extends HTMLElement {
       this._showTab("area");
     });
     this._content.addEventListener("rooms-changed", (event) =>
-      this._savePlan(event.detail?.rooms ?? {})
+      this._savePlan(event.detail?.rooms ?? {}, event.detail?.measured ?? [])
     );
     this._content.addEventListener("wa-tab-show", (event) => {
       if (!event.target.classList.contains("area-picker")) return;
@@ -1588,15 +1588,18 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   /** Keep where the rooms are now; {} goes back to the automatic layout. */
-  async _savePlan(rooms) {
+  async _savePlan(rooms, measured = []) {
     const state = this._plan;
     // In place: the element has drawn the move already, and keeping the
     // same object keeps it (and the focus on the moved room) on the next
     // refresh. Only a change in the save's outcome redraws the card.
-    if (state.data) state.data.rooms = rooms;
+    if (state.data) {
+      state.data.rooms = rooms;
+      state.data.measured = measured;
+    }
     const before = state.saveError;
     try {
-      await this._hass.callWS({ type: FLOOR_PLAN_SAVE, rooms });
+      await this._hass.callWS({ type: FLOOR_PLAN_SAVE, rooms, measured });
       state.saveError = null;
     } catch (err) {
       state.saveError = err?.message || err?.code || String(err);
@@ -1626,7 +1629,7 @@ class AreaOccupancyPanel extends HTMLElement {
         <div class="card-actions">
           <ha-button appearance="plain" data-plan-action="arrange">${state.editing ? "Done" : "Arrange rooms"}</ha-button>
           <ha-button appearance="plain" data-plan-action="auto"
-            title="Forget where rooms were moved and lay the plan out again">Auto arrange</ha-button>
+            title="Forget the arrangement and any measurements, and sketch the plan again">Auto arrange</ha-button>
         </div>`
       : "";
     return `
@@ -1636,12 +1639,12 @@ class AreaOccupancyPanel extends HTMLElement {
           <div class="card-content">
             <p class="description">
               A sketch of the home from each area's purpose and neighbours: rooms
-              are the size a room of that kind usually is, not measured. Rooms
-              are coloured by what decides them now; a dot runs between
+              are the size a room of that kind usually is until you measure them.
+              Rooms are coloured by what decides them now; a dot runs between
               neighbours when someone moves from one into the other. Select a
               room for its details.
             </p>
-            ${state.editing ? `<ha-alert alert-type="info">Drag a room onto another, or focus it and use the arrow keys, to swap the two. A swap that would part neighbours is refused. The layout is saved for everyone.</ha-alert>` : ""}
+            ${state.editing ? `<ha-alert alert-type="info">Drag a wall to resize the rooms either side of it. Select a room to type in its measured width and depth; a measured room keeps its size. Drag a room onto another, or focus it and use the arrow keys, to swap the two. Changes that would part neighbours are refused. The plan is saved for everyone.</ha-alert>` : ""}
             ${state.saveError ? `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
             ${noNeighbours ? `<ha-alert alert-type="info">No area has neighbours set, so the rooms stand apart. Set them in each area's options under Adjacent Areas.</ha-alert>` : ""}
             <aod-floor-plan></aod-floor-plan>

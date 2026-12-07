@@ -721,10 +721,28 @@ def _saved_rooms(data: Any) -> dict[str, list[int]]:
     return rooms
 
 
+def _saved_measured(data: Any, rooms: dict[str, list[int]]) -> list[str]:
+    """The rooms whose size was measured (typed in), not estimated.
+
+    Only rooms with a stored rectangle: a measurement is of one.
+    """
+    raw: object = (
+        cast("dict[str, object]", data).get("measured")
+        if isinstance(data, dict)
+        else None
+    )
+    if not isinstance(raw, list):
+        return []
+    return sorted(
+        {v for v in cast("list[object]", raw) if isinstance(v, str) and v in rooms}
+    )
+
+
 def floor_plan(
     hass: HomeAssistant,
     coordinator: AreaOccupancyCoordinator,
     rooms: dict[str, list[int]],
+    measured: list[str] | None = None,
 ) -> dict[str, Any]:
     """The areas, their floors and neighbours, and where the user put them.
 
@@ -772,6 +790,7 @@ def floor_plan(
         "floors": floors,
         "areas": areas,
         "rooms": {k: v for k, v in rooms.items() if k in known},
+        "measured": [k for k in measured or [] if k in known],
     }
 
 
@@ -790,8 +809,10 @@ async def ws_floor_plan(
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
-    rooms = _saved_rooms(await _floor_plan_store(hass).async_load())
-    connection.send_result(msg["id"], floor_plan(hass, coordinator, rooms))
+    stored = await _floor_plan_store(hass).async_load()
+    rooms = _saved_rooms(stored)
+    measured = _saved_measured(stored, rooms)
+    connection.send_result(msg["id"], floor_plan(hass, coordinator, rooms, measured))
 
 
 _RECT_CM = vol.All(
@@ -802,6 +823,8 @@ _FLOOR_PLAN_SAVE_SCHEMA: VolDictType = {
     # Every room's rectangle, replacing the stored ones; {} resets to the
     # automatic layout.
     vol.Required("rooms"): vol.All({str: _RECT_CM}, vol.Length(max=500)),
+    # The rooms among them whose size was measured, not estimated.
+    vol.Optional("measured", default=list): vol.All([str], vol.Length(max=500)),
 }
 
 
@@ -815,5 +838,6 @@ async def ws_floor_plan_save(
 ) -> None:
     """Keep where the user put the rooms (admins: it is everyone's plan)."""
     rooms = _saved_rooms({"rooms": msg["rooms"]})
-    await _floor_plan_store(hass).async_save({"rooms": rooms})
-    connection.send_result(msg["id"], {"rooms": rooms})
+    measured = _saved_measured({"measured": msg["measured"]}, rooms)
+    await _floor_plan_store(hass).async_save({"rooms": rooms, "measured": measured})
+    connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})

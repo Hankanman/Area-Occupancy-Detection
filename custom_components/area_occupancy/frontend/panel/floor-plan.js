@@ -16,7 +16,19 @@
 // one into the other.
 
 import { sheet } from "./styles.js";
-import { DOOR_WIDTH, apart, kinds, layoutHome, sharedWall, swapRooms, toSaved } from "./floor-layout.js";
+import {
+  DOOR_WIDTH,
+  MIN_ROOM_SIDE,
+  apart,
+  kinds,
+  layoutHome,
+  moveWall,
+  resizeRoom,
+  sharedWall,
+  swapRooms,
+  toSaved,
+  walls,
+} from "./floor-layout.js";
 
 const escape = (text) =>
   String(text ?? "")
@@ -129,8 +141,11 @@ svg.pulses { z-index: 3; }
 .tile .state { font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A narrow room (a WC, a hall): the name alone on top, the figure under it. */
-.tile[data-slim] { padding-inline: var(--ha-space-2, 8px); }
-.tile[data-slim] .top ha-icon { display: none; }
+.tile[data-slim] { padding-inline: var(--ha-space-1, 4px); }
+.tile[data-slim] .top > ha-icon:first-child { display: none; }
+/* The whole name, on two lines if need be, rather than "Hallw…". */
+.tile[data-slim] .name { white-space: normal; overflow-wrap: anywhere; font-size: var(--ha-font-size-s, 12px); line-height: 1.2; }
+.tile .top .stairs-icon { --mdc-icon-size: 14px; }
 .tile[data-slim] .top { flex-wrap: wrap; row-gap: 0; }
 .tile[data-slim] .pct { margin-inline-start: 0; }
 .tile .pct { margin-inline-start: auto; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
@@ -161,6 +176,30 @@ svg.pulses { z-index: 3; }
 .tile.dragging { cursor: grabbing; z-index: 2; transition: none; opacity: 0.85;
   box-shadow: var(--ha-card-box-shadow, 0 4px 12px rgba(0,0,0,0.25)); }
 .tile.drop { outline: 2px dashed var(--primary-color); outline-offset: -4px; }
+.tile.selected { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+.tile .size ha-icon { --mdc-icon-size: 11px; margin-inline-end: 2px; color: var(--primary-color); }
+/* Walls that can be dragged: an invisible wide line over each, showing on hover. */
+svg.handles { z-index: 2; }
+.handle { stroke: var(--primary-color); stroke-width: 14; stroke-opacity: 0; pointer-events: stroke; stroke-linecap: round; }
+.handle.v { cursor: col-resize; }
+.handle.h { cursor: row-resize; }
+.handle:hover, .handle.dragging { stroke-opacity: 0.35; }
+.editor { display: flex; flex-wrap: wrap; align-items: end; gap: var(--ha-space-3, 12px);
+  margin-block-end: var(--ha-space-4, 16px); background: var(--card-background-color, transparent); padding: var(--ha-space-3, 12px);
+  border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px); }
+.editor .what { flex-basis: 100%; font-weight: var(--ha-font-weight-medium, 500); color: var(--primary-text-color);
+  display: flex; align-items: center; gap: var(--ha-space-2, 8px); }
+.editor .what .hint { font-weight: normal; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
+.editor label { display: flex; flex-direction: column; gap: 4px; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
+.editor input { width: 7em; box-sizing: border-box; padding: 6px 8px; font: inherit; font-size: var(--ha-font-size-m, 14px);
+  color: var(--primary-text-color); background: var(--card-background-color, transparent);
+  border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-sm, 4px); }
+.editor input:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+.editor button { font: inherit; font-size: var(--ha-font-size-m, 14px); padding: 6px 14px; cursor: pointer;
+  border-radius: var(--ha-border-radius-sm, 4px); border: 1px solid var(--primary-color);
+  background: var(--primary-color); color: var(--text-primary-color, #fff); }
+.editor button.plain { background: transparent; color: var(--primary-color); border-color: transparent; }
+.editor button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
 .legend { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-4, 16px);
   margin-block-start: var(--ha-space-4, 16px); font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
@@ -191,7 +230,9 @@ class AodFloorPlan extends HTMLElement {
     this._origin = {}; // floor_id -> the metres drawn at the plan's top left
     this._floorOf = new Map(); // area_id -> floor_id as drawn
     this._layoutKey = "";
-    this._note = ""; // why the last swap was refused, if it was
+    this._note = ""; // why the last change was refused, if it was
+    this._selected = null; // the room whose measurements are being edited
+    this._walls = {}; // floor_id -> the movable walls drawn, by index
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("keydown", (e) => this._onKey(e));
     this.shadowRoot.addEventListener("pointerdown", (e) => this._onPointerDown(e));
@@ -257,11 +298,13 @@ class AodFloorPlan extends HTMLElement {
   }
 
   set editing(value) {
-    this._editing = Boolean(value);
-    this.toggleAttribute("editing", this._editing);
-    for (const tile of this.shadowRoot.querySelectorAll(".tile")) {
-      tile.setAttribute("aria-roledescription", this._editing ? "movable room" : "room");
-    }
+    const editing = Boolean(value);
+    if (editing === this._editing) return;
+    this._editing = editing;
+    this.toggleAttribute("editing", editing);
+    if (!editing) this._selected = null;
+    // The walls to drag and the measurements form come and go.
+    if (this._plan) this._render();
   }
 
   get editing() {
@@ -271,6 +314,11 @@ class AodFloorPlan extends HTMLElement {
   /** Every room's rectangle as drawn now, in centimetres: what "save" keeps. */
   get rooms() {
     return toSaved(this._layouts);
+  }
+
+  /** The rooms whose size was measured (typed in), not estimated. */
+  _measured() {
+    return new Set(this._plan?.measured || []);
   }
 
   // --- Drawing ---
@@ -307,6 +355,7 @@ class AodFloorPlan extends HTMLElement {
     const floors = this._floors();
     const layouts = this._layout(floors);
     const nameOf = new Map(plan.areas.map((r) => [r.area_id, r.area_name]));
+    const measuredSet = this._measured();
     this._floorOf = new Map();
     for (const f of floors) for (const r of f.rooms) this._floorOf.set(r.area_id, f.floor_id);
     this._rects = {};
@@ -365,20 +414,45 @@ class AodFloorPlan extends HTMLElement {
           const rect = rects[r.area_id];
           const b = box(rect, origin);
           const elsewhere = r.neighbours.filter((n) => this._floorOf.get(n) && !floorIds.has(n));
-          const stairs = elsewhere.length
-            ? `<div class="stairs" title="${escape(`Next to ${elsewhere.map((n) => nameOf.get(n)).join(", ")} on another floor`)}"><ha-icon icon="mdi:stairs"></ha-icon>${escape(elsewhere.map((n) => nameOf.get(n)).join(", "))}</div>`
+          const upDown = elsewhere.map((n) => nameOf.get(n)).join(", ");
+          const stairsTitle = escape(`Next to ${upDown} on another floor`);
+          // What fits under the name and state (about 62 px with the bar):
+          // a line for the stairs, then one for the size. A short room shows
+          // the stairs as an icon beside its name instead.
+          const room = b.height - 62;
+          const stairsLine = elsewhere.length && room >= 16;
+          const stairs = stairsLine
+            ? `<div class="stairs" title="${stairsTitle}"><ha-icon icon="mdi:stairs"></ha-icon>${escape(upDown)}</div>`
             : "";
-          const size = kindOf.get(r.area_id) === "outdoor" ? "" : `<div class="size">${rect.w.toFixed(1)} × ${rect.h.toFixed(1)} m</div>`;
+          const stairsIcon =
+            elsewhere.length && !stairsLine ? `<ha-icon class="stairs-icon" icon="mdi:stairs" title="${stairsTitle}"></ha-icon>` : "";
+          const showSize = room >= (stairsLine ? 32 : 16);
+          const isMeasured = measuredSet.has(r.area_id);
+          const size =
+            kindOf.get(r.area_id) === "outdoor"
+              ? ""
+              : `<div class="size">${isMeasured ? `<ha-icon icon="mdi:ruler" title="Measured"></ha-icon>${rect.w.toFixed(2)} × ${rect.h.toFixed(2)} m` : `${rect.w.toFixed(1)} × ${rect.h.toFixed(1)} m`}</div>`;
           return `
-          <div class="tile" tabindex="0" role="button" data-area-id="${escape(r.area_id)}" data-area-name="${escape(r.area_name)}" data-kind="${kindOf.get(r.area_id)}"${b.width < SLIM_PX ? " data-slim" : ""}
+          <div class="tile${this._selected === r.area_id ? " selected" : ""}" tabindex="0" role="button" data-area-id="${escape(r.area_id)}" data-area-name="${escape(r.area_name)}" data-kind="${kindOf.get(r.area_id)}"${b.width < SLIM_PX ? " data-slim" : ""}
             aria-roledescription="${this._editing ? "movable room" : "room"}"
             style="inset-inline-start:${b.left}px; inset-block-start:${b.top}px; width:${b.width}px; height:${b.height}px">
-            <div class="top"><ha-icon icon="${escape(r.icon || "mdi:texture-box")}"></ha-icon><span class="name">${escape(r.area_name)}</span><span class="pct"></span></div>
+            <div class="top"><ha-icon icon="${escape(r.icon || "mdi:texture-box")}"></ha-icon><span class="name">${escape(r.area_name)}</span>${stairsIcon}<span class="pct"></span></div>
             <div class="state"></div>
             ${stairs}
-            ${b.height >= 90 ? size : ""}
+            ${showSize ? size : ""}
             <div class="bar"><div class="fill"></div><div class="mark on"></div><div class="mark clear"></div></div>
           </div>`;
+        })
+        .join("");
+      // While arranging: every run of wall can be dragged (a wider, invisible
+      // line over it to catch the pointer).
+      this._walls[floor.floor_id] = this._editing ? walls(floor.rooms, rects) : [];
+      const handles = this._walls[floor.floor_id]
+        .map((w, i) => {
+          const at = px(w.at, w.vertical ? "x" : "y");
+          const [s, e] = [px(w.from, w.vertical ? "y" : "x") + GAP / 2, px(w.to, w.vertical ? "y" : "x") - GAP / 2];
+          const [x1, y1, x2, y2] = w.vertical ? [at, s, at, e] : [s, at, e, at];
+          return `<line class="handle ${w.vertical ? "v" : "h"}" data-wall="${i}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"></line>`;
         })
         .join("");
       const title = floor.name
@@ -391,15 +465,25 @@ class AodFloorPlan extends HTMLElement {
             <div class="plan" data-floor="${escape(floor.floor_id)}" data-width="${width}" style="width:${width}px; height:${height}px">
               <svg class="links" width="${width}" height="${height}" aria-hidden="true">${lines.join("")}</svg>
               ${tiles}
+              ${handles ? `<svg class="links handles" width="${width}" height="${height}" aria-hidden="true">${handles}</svg>` : ""}
               <svg class="links pulses" width="${width}" height="${height}" aria-hidden="true"></svg>
             </div>
           </div>
         </section>`;
     });
-    const anyOutdoor = plan.areas.some((a) => kinds(plan.areas).get(a.area_id) === "outdoor");
-    const measured = Object.keys(plan.rooms || {}).length;
+    const kindsAll = kinds(plan.areas);
+    const anyOutdoor = plan.areas.some((a) => kindsAll.get(a.area_id) === "outdoor");
+    const indoorIds = plan.areas.filter((a) => kindsAll.get(a.area_id) !== "outdoor").map((a) => a.area_id);
+    const measuredCount = indoorIds.filter((id) => measuredSet.has(id)).length;
+    const arranged = Object.keys(plan.rooms || {}).length;
+    const scale = measuredCount
+      ? `${measuredCount} of ${indoorIds.length} rooms measured${measuredCount < indoorIds.length ? "; the rest are typical sizes" : ""}`
+      : arranged
+        ? "Arranged by hand; sizes are typical, not measured"
+        : "Sizes are typical for each kind of room, not measured";
     this.shadowRoot.innerHTML = `
       <div class="note" role="status">${escape(this._note || "")}</div>
+      ${this._editor(nameOf, measuredSet)}
       ${html.join("")}
       <div class="legend">
         <span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Moving</span>
@@ -411,7 +495,7 @@ class AodFloorPlan extends HTMLElement {
         <span><i class="k-door"></i>Door</span>
         ${anyOutdoor ? `<span><i class="k-out"></i>Outdoors</span><span><i class="k-shed"></i>Outbuilding</span>` : ""}
         ${html.some((h) => h.includes('class="link"')) ? `<span><i class="k-link"></i>Neighbours it couldn't give a door</span>` : ""}
-        <span class="scale">${measured ? "Arranged by hand" : "Sizes are typical for each kind of room, not measured"}</span>
+        <span class="scale">${escape(scale)}</span>
       </div>`;
     this._fit();
     this._update();
@@ -472,6 +556,13 @@ class AodFloorPlan extends HTMLElement {
   // --- Interaction ---
 
   _onClick(event) {
+    const action = event.target.closest?.("[data-edit-action]")?.dataset.editAction;
+    if (action) {
+      if (action === "apply") this._applyMeasurements();
+      else if (action === "estimate") this._setMeasured(this._selected, false);
+      else if (action === "close") this._select(null);
+      return;
+    }
     const tile = event.target.closest?.(".tile[data-area-id]");
     if (!tile || this._editing) return;
     this.dispatchEvent(new CustomEvent("area-select", { detail: { area_name: tile.dataset.areaName }, bubbles: true, composed: true }));
@@ -484,8 +575,23 @@ class AodFloorPlan extends HTMLElement {
   }
 
   _onKey(event) {
+    if (event.target.closest?.(".editor")) {
+      if (event.key === "Enter" && event.target.matches("input")) {
+        event.preventDefault();
+        this._applyMeasurements();
+      } else if (event.key === "Escape") {
+        this._select(null);
+      }
+      return;
+    }
     const tile = event.target.closest?.(".tile[data-area-id]");
     if (!tile) return;
+    // While arranging, Enter opens a room's measurements.
+    if (this._editing && event.key === "Enter") {
+      event.preventDefault();
+      this._select(tile.dataset.areaId);
+      return;
+    }
     if (!this._editing) {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
@@ -512,6 +618,11 @@ class AodFloorPlan extends HTMLElement {
 
   _onPointerDown(event) {
     if (!this._editing || event.button !== 0) return;
+    const handle = event.target.closest?.(".handle[data-wall]");
+    if (handle) {
+      this._dragWall(event, handle);
+      return;
+    }
     const tile = event.target.closest?.(".tile[data-area-id]");
     if (!tile) return;
     event.preventDefault();
@@ -539,8 +650,10 @@ class AodFloorPlan extends HTMLElement {
       return [origin.x + px / PX_PER_M, origin.y + py / PX_PER_M, dx, dy];
     };
     let target = null;
+    let travelled = 0;
     const move = (e) => {
       const [x, y, dx, dy] = at(e);
+      travelled = Math.max(travelled, Math.hypot(dx, dy));
       tile.style.insetInlineStart = `${left + dx}px`;
       tile.style.insetBlockStart = `${top + dy}px`;
       const over = this._roomAt(floor, x, y);
@@ -562,6 +675,8 @@ class AodFloorPlan extends HTMLElement {
       } else {
         tile.style.insetInlineStart = `${left}px`;
         tile.style.insetBlockStart = `${top}px`;
+        // Pressed and let go where it was: open its measurements.
+        if (travelled < 4) this._select(id);
       }
     };
     tile.addEventListener("pointermove", move);
@@ -575,24 +690,178 @@ class AodFloorPlan extends HTMLElement {
    */
   _swap(a, b) {
     const floor = this._floorOf.get(a);
-    const rooms = this._plan.areas.filter((r) => this._floorOf.get(r.area_id) === floor);
-    const nameOf = new Map(rooms.map((r) => [r.area_id, r.area_name]));
-    const result = swapRooms(rooms, this._layouts.get(floor), a, b);
+    const rooms = this._floorRooms(floor);
+    const result = swapRooms(rooms, this._layouts.get(floor), a, b, this._measured());
+    if (result.measured) {
+      this._refuse({ refused: "measured", ids: result.measured });
+      return;
+    }
     if (result.refused) {
-      this._note = `Neighbours need a wall to share: ${result.refused
-        .map(([p, q]) => `${nameOf.get(p)} must stay beside ${nameOf.get(q)}`)
-        .join("; ")}.`;
+      this._refuse({ refused: "parted", pairs: result.refused });
+      return;
+    }
+    this._commit(floor, result.rects);
+  }
+
+  /** The rooms drawn on a floor. */
+  _floorRooms(floor) {
+    return this._plan.areas.filter((r) => this._floorOf.get(r.area_id) === floor);
+  }
+
+  /** Say why a change wasn't made (from moveWall, resizeRoom or a swap). */
+  _refuse(result) {
+    const nameOf = new Map(this._plan.areas.map((r) => [r.area_id, r.area_name]));
+    const names = (ids) => (ids || []).map((id) => nameOf.get(id) ?? id).join(" and ");
+    const reasons = {
+      measured: () => `${names(result.ids)} ${result.ids?.length > 1 ? "are" : "is"} measured: change ${result.ids?.length > 1 ? "their" : "its"} measurements instead.`,
+      thin: () => `${names(result.ids)} can't be narrower than ${MIN_ROOM_SIDE.toFixed(1)} m.`,
+      overlap: () => `${names(result.ids)} would overlap.`,
+      parted: () =>
+        `Neighbours need a wall to share: ${(result.pairs || [])
+          .map(([p, q]) => `${nameOf.get(p)} must stay beside ${nameOf.get(q)}`)
+          .join("; ")}.`,
+      stuck: () => `There's no wall to move to resize ${names(result.ids)}.`,
+    };
+    this._note = (reasons[result.refused] ?? reasons.stuck)();
+    this._render();
+  }
+
+  /**
+   * Keep a floor's new rooms (and which are measured): draw them, and tell
+   * the page, which saves them for everyone.
+   */
+  _commit(floor, rects, measured = this._measured()) {
+    this._note = "";
+    this._layouts.set(floor, rects);
+    const rooms = this.rooms;
+    // In place: the page holds the same plan object, which is how it knows
+    // this element still shows it. Drawn from what is saved from now on.
+    this._plan.rooms = rooms;
+    this._plan.measured = [...measured].sort();
+    this._render();
+    this.dispatchEvent(
+      new CustomEvent("rooms-changed", { detail: { rooms, measured: this._plan.measured }, bubbles: true, composed: true })
+    );
+  }
+
+  // --- Walls and measurements ---
+
+  /** Drag a run of wall: the rooms either side resize as it goes, in 5 cm steps. */
+  _dragWall(event, handle) {
+    event.preventDefault();
+    const plan = handle.closest(".plan");
+    const floor = plan.dataset.floor;
+    const wall = this._walls[floor]?.[Number(handle.dataset.wall)];
+    if (!wall) return;
+    const rooms = this._floorRooms(floor);
+    const start = this._layouts.get(floor);
+    const measured = this._measured();
+    const scale = Number(plan.dataset.scale) || 1;
+    const rtl = getComputedStyle(plan).direction === "rtl";
+    const from = wall.vertical ? event.clientX : event.clientY;
+    let last = { rects: start };
+    let pending = null;
+    handle.classList.add("dragging");
+    // The drawing is rebuilt as the wall moves, so follow the pointer on the
+    // window rather than on the handle.
+    const move = (e) => {
+      const pixels = ((wall.vertical ? e.clientX : e.clientY) - from) * (wall.vertical && rtl ? -1 : 1);
+      const delta = Math.round(pixels / scale / PX_PER_M / 0.05) * 0.05;
+      if (pending) return;
+      pending = requestAnimationFrame(() => {
+        pending = null;
+        const result = delta ? moveWall(rooms, start, wall, delta, measured) : { rects: start };
+        if (result.rects) {
+          // Drawn, not yet kept: it is kept when the wall is let go.
+          last = result;
+          this._note = "";
+          this._layouts.set(floor, result.rects);
+          this._render();
+        } else {
+          // The wall stays where it last could be, and the note says why.
+          this._layouts.set(floor, last.rects);
+          this._refuse(result);
+        }
+        this.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(floor)}"] .handle[data-wall="${handle.dataset.wall}"]`)?.classList.add("dragging");
+      });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (pending) cancelAnimationFrame(pending);
+      if (last.rects !== start) {
+        const note = this._note;
+        this._commit(floor, last.rects);
+        // A refusal on the way still says why the wall stopped.
+        if (note) {
+          this._note = note;
+          this._render();
+        }
+      } else {
+        this._render();
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  }
+
+  /** Open (or close, with null) a room's measurements. */
+  _select(id) {
+    this._selected = id;
+    this._note = "";
+    this._render();
+    if (id) this.shadowRoot.querySelector(".editor input")?.focus();
+  }
+
+  /** The measurements form for the selected room, while arranging. */
+  _editor(nameOf, measured) {
+    const id = this._selected;
+    const rect = id && this._rects[id];
+    if (!this._editing || !rect) return "";
+    const isMeasured = measured.has(id);
+    return `
+      <div class="editor" role="group" aria-label="${escape(`Measurements of ${nameOf.get(id)}`)}">
+        <div class="what">${escape(nameOf.get(id))}
+          <span class="hint">${isMeasured ? "Measured" : "Estimated: type in what you measured"}</span></div>
+        <label>Width (m)<input name="width" type="number" inputmode="decimal" min="${MIN_ROOM_SIDE}" max="50" step="0.01" value="${rect.w.toFixed(2)}"></label>
+        <label>Depth (m)<input name="depth" type="number" inputmode="decimal" min="${MIN_ROOM_SIDE}" max="50" step="0.01" value="${rect.h.toFixed(2)}"></label>
+        <button type="button" data-edit-action="apply">${isMeasured ? "Update" : "Set as measured"}</button>
+        ${isMeasured ? `<button type="button" class="plain" data-edit-action="estimate">Mark as estimated</button>` : ""}
+        <button type="button" class="plain" data-edit-action="close">Close</button>
+      </div>`;
+  }
+
+  /** Give the selected room the width and depth typed in, and mark it measured. */
+  _applyMeasurements() {
+    const id = this._selected;
+    if (!id) return;
+    const read = (name) => Number(String(this.shadowRoot.querySelector(`.editor input[name="${name}"]`)?.value).replace(",", "."));
+    const [width, depth] = [read("width"), read("depth")];
+    if (!(width >= MIN_ROOM_SIDE && depth >= MIN_ROOM_SIDE && width <= 50 && depth <= 50)) {
+      this._note = `Measurements go from ${MIN_ROOM_SIDE.toFixed(1)} m to 50 m.`;
       this._render();
       return;
     }
-    this._note = "";
-    this._layouts.set(floor, result.rects);
-    const rooms_cm = this.rooms;
-    // In place: the page holds the same plan object, which is how it knows
-    // this element still shows it. Drawn from what is saved from now on.
-    this._plan.rooms = rooms_cm;
-    this._render();
-    this.dispatchEvent(new CustomEvent("rooms-changed", { detail: { rooms: rooms_cm }, bubbles: true, composed: true }));
+    const floor = this._floorOf.get(id);
+    const measured = this._measured();
+    const result = resizeRoom(this._floorRooms(floor), this._layouts.get(floor), id, width, depth, measured);
+    if (!result.rects) {
+      this._refuse(result);
+      return;
+    }
+    measured.add(id);
+    this._commit(floor, result.rects, measured);
+  }
+
+  /** Mark a room measured or estimated, without changing its size. */
+  _setMeasured(id, value) {
+    if (!id) return;
+    const measured = this._measured();
+    if (value) measured.add(id);
+    else measured.delete(id);
+    this._commit(this._floorOf.get(id), this._layouts.get(this._floorOf.get(id)), measured);
   }
 }
 

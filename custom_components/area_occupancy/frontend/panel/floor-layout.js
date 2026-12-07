@@ -181,7 +181,8 @@ export function targetAreas(given) {
  * least `min` long count.
  */
 export function sharedWall(a, b, min = EPS) {
-  const near = (p, q) => Math.abs(p - q) < 1e-6;
+  // Within half a centimetre: saved plans are in whole centimetres.
+  const near = (p, q) => Math.abs(p - q) < 0.005;
   if (near(a.x + a.w, b.x) || near(b.x + b.w, a.x)) {
     const from = Math.max(a.y, b.y);
     const to = Math.min(a.y + a.h, b.y + b.h);
@@ -709,25 +710,177 @@ export function toSaved(layouts) {
   const minX = Math.min(...all.map((r) => r.x));
   const minY = Math.min(...all.map((r) => r.y));
   const out = {};
+  // Each edge is rounded, not each size: two rooms sharing a wall keep
+  // sharing it to the centimetre.
+  const cm = (m) => Math.round(m * 100);
   for (const rects of layouts.values()) {
     for (const [id, r] of Object.entries(rects)) {
-      out[id] = [
-        Math.round((r.x - minX) * 100),
-        Math.round((r.y - minY) * 100),
-        Math.max(1, Math.round(r.w * 100)),
-        Math.max(1, Math.round(r.h * 100)),
-      ];
+      const [x0, y0] = [cm(r.x - minX), cm(r.y - minY)];
+      const [x1, y1] = [cm(r.x + r.w - minX), cm(r.y + r.h - minY)];
+      out[id] = [x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)];
     }
   }
   return out;
 }
 
+// --- Editing ----------------------------------------------------------------
+
+// The thinnest a room can be dragged to, in metres.
+export const MIN_ROOM_SIDE = 0.8;
+
+/**
+ * The walls of a floor's house that can be moved: each straight run of wall
+ * where indoor rooms meet (or meet the outside), as {vertical, at, from, to}
+ * in metres. A run is one wall however many rooms line it: moving it moves
+ * every room along it, so the house stays solid.
+ */
+export function walls(rooms, rects) {
+  const kindOf = kinds(rooms);
+  const lines = new Map(); // "V|x" or "H|y" -> [[from, to], ...]
+  const add = (vertical, at, from, to) => {
+    const key = `${vertical ? "V" : "H"}|${Math.round(at * 1000)}`;
+    if (!lines.has(key)) lines.set(key, { vertical, at, spans: [] });
+    lines.get(key).spans.push([from, to]);
+  };
+  for (const r of rooms) {
+    if (kindOf.get(r.area_id) !== "indoor" || !rects[r.area_id]) continue;
+    const { x, y, w, h } = rects[r.area_id];
+    add(true, x, y, y + h);
+    add(true, x + w, y, y + h);
+    add(false, y, x, x + w);
+    add(false, y + h, x, x + w);
+  }
+  const out = [];
+  for (const { vertical, at, spans } of lines.values()) {
+    spans.sort((a, b) => a[0] - b[0]);
+    let [from, to] = spans[0];
+    for (const [a, b] of spans.slice(1)) {
+      if (a <= to + WALL_EPS) to = Math.max(to, b);
+      else {
+        out.push({ vertical, at, from, to });
+        [from, to] = [a, b];
+      }
+    }
+    out.push({ vertical, at, from, to });
+  }
+  return out;
+}
+
+const WALL_EPS = 0.005;
+
+/**
+ * Move a wall (one of walls()) by `delta` metres: rooms on its near side
+ * (left or behind) grow or shrink with it, rooms on its far side the
+ * other way. A wall on the outside of the house moves the outside too:
+ * open ground and outbuildings beyond it keep their place against it.
+ *
+ * Refused, with why, if a room would get thinner than MIN_ROOM_SIDE, a
+ * measured room would change size, rooms would overlap, or neighbours
+ * would lose their door.
+ *
+ * @returns {{rects} | {refused: string, ids?: string[]}}
+ */
+export function moveWall(rooms, rects, wall, delta, measured = new Set()) {
+  const kindOf = kinds(rooms);
+  const { vertical, at, from, to } = wall;
+  const lo = (r) => (vertical ? r.y : r.x);
+  const hi = (r) => (vertical ? r.y + r.h : r.x + r.w);
+  const start = (r) => (vertical ? r.x : r.y);
+  const end = (r) => (vertical ? r.x + r.w : r.y + r.h);
+  const along = (r) => Math.min(hi(r), to) - Math.max(lo(r), from) > WALL_EPS;
+  const near = [];
+  const far = [];
+  for (const r of rooms) {
+    const rect = rects[r.area_id];
+    if (!rect || kindOf.get(r.area_id) !== "indoor" || !along(rect)) continue;
+    if (Math.abs(end(rect) - at) < WALL_EPS) near.push(r.area_id);
+    else if (Math.abs(start(rect) - at) < WALL_EPS) far.push(r.area_id);
+  }
+  const changed = [...near, ...far].filter((id) => measured.has(id));
+  if (changed.length) return { refused: "measured", ids: changed };
+  const next = { ...rects };
+  for (const id of near) {
+    const r = rects[id];
+    next[id] = vertical ? { ...r, w: r.w + delta } : { ...r, h: r.h + delta };
+  }
+  for (const id of far) {
+    const r = rects[id];
+    next[id] = vertical ? { ...r, x: r.x + delta, w: r.w - delta } : { ...r, y: r.y + delta, h: r.h - delta };
+  }
+  // An outside wall: what stands beyond it (a garden, a garage) moves with it.
+  if (!near.length || !far.length) {
+    const outward = near.length ? 1 : -1;
+    for (const r of rooms) {
+      const rect = rects[r.area_id];
+      if (!rect || kindOf.get(r.area_id) === "indoor") continue;
+      const beyond = outward > 0 ? start(rect) >= at - WALL_EPS : end(rect) <= at + WALL_EPS;
+      if (beyond) next[r.area_id] = vertical ? { ...rect, x: rect.x + delta } : { ...rect, y: rect.y + delta };
+    }
+  }
+  const thin = [...near, ...far].filter((id) => Math.min(next[id].w, next[id].h) < MIN_ROOM_SIDE - 1e-9);
+  if (thin.length) return { refused: "thin", ids: thin };
+  const ids = Object.keys(next);
+  for (let i = 0; i < ids.length; i += 1) {
+    for (let j = i + 1; j < ids.length; j += 1) {
+      if (overlaps(next[ids[i]], next[ids[j]])) return { refused: "overlap", ids: [ids[i], ids[j]] };
+    }
+  }
+  const before = apart(rooms, rects);
+  const after = apart(rooms, next);
+  if (after.length > before.length) {
+    const parted = after.filter(([p, q]) => !before.some(([c, d]) => c === p && d === q));
+    return { refused: "parted", ids: parted.flat(), pairs: parted };
+  }
+  return { rects: next };
+}
+
+/**
+ * Give a room its measured width and depth by moving its walls: for each
+ * direction, a wall inside the house where there is one (the room's right
+ * or front, else its left or back), else an outside wall.
+ *
+ * @returns {{rects} | {refused, ids}} as moveWall
+ */
+export function resizeRoom(rooms, rects, id, width, depth, measured = new Set()) {
+  const others = new Set([...measured].filter((m) => m !== id));
+  let current = rects;
+  for (const vertical of [true, false]) {
+    const r = current[id];
+    const want = vertical ? width : depth;
+    const have = vertical ? r.w : r.h;
+    const delta = want - have;
+    if (Math.abs(delta) < 0.0005) continue;
+    const all = walls(rooms, current);
+    const wallAt = (at) =>
+      all.find((w) => w.vertical === vertical && Math.abs(w.at - at) < WALL_EPS && w.from <= (vertical ? r.y : r.x) + WALL_EPS && w.to >= (vertical ? r.y + r.h : r.x + r.w) - WALL_EPS);
+    const farWall = wallAt(vertical ? r.x + r.w : r.y + r.h);
+    const nearWall = wallAt(vertical ? r.x : r.y);
+    // Try the far wall, then the near one (moving it the other way), and
+    // keep the first that works.
+    let result = null;
+    for (const [wall, d] of [
+      [farWall, delta],
+      [nearWall, -delta],
+    ]) {
+      if (!wall) continue;
+      result = moveWall(rooms, current, wall, d, others);
+      if (result.rects) break;
+    }
+    if (!result?.rects) return result ?? { refused: "stuck", ids: [id] };
+    current = result.rects;
+  }
+  return { rects: current };
+}
+
 /**
  * Two rooms on a floor change places (each takes the other's rectangle).
  * Returns the new rooms, or why not: a swap that parts neighbours (more than
- * are parted now) is refused.
+ * are parted now) is refused, and so is one that moves a measured room (it
+ * would take the other's size).
  */
-export function swapRooms(rooms, rects, a, b) {
+export function swapRooms(rooms, rects, a, b, measured = new Set()) {
+  const fixed = [a, b].filter((id) => measured.has(id));
+  if (fixed.length) return { refused: [], measured: fixed };
   const next = { ...rects, [a]: rects[b], [b]: rects[a] };
   const before = apart(rooms, rects);
   const after = apart(rooms, next);
