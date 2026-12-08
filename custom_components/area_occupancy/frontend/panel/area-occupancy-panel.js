@@ -1686,6 +1686,14 @@ class AreaOccupancyPanel extends HTMLElement {
     const tags = Number(c.tags);
     const periods = Number(c.checked_seconds) > 0;
     const moments = Number(c.moments) > 0 ? ` · ${c.moments_agreed} of ${c.moments} moment${c.moments === 1 ? "" : "s"} right` : "";
+    // Accepted suggestions only repeat what AOD said, so they sit apart (#788).
+    const a = c.accepted;
+    const accepted = a && Number(a.tags) > 0
+      ? `<p class="caption checked-by-you">Also ${Number(a.tags)} accepted suggestion${Number(a.tags) === 1 ? "" : "s"}${Number(a.checked_seconds) > 0 ? `, ${escape(mins(a.checked_seconds))}` : ""}: not counted above, since accepting only confirms what AOD said.</p>`
+      : "";
+    if (tags === 0) {
+      return `<p class="caption checked-by-you">Checked by you: no tags of your own or corrected in the last month.</p>${accepted}`;
+    }
     return `
       <div class="checked-by-you">
         <div class="figures">
@@ -1702,7 +1710,7 @@ class AreaOccupancyPanel extends HTMLElement {
             <div class="label"><span class="swatch false-off"></span>Clear when you said occupied</div>
           </div>
         </div>
-      </div>`;
+      </div>${accepted}`;
   }
 
   /** Wrong minutes per day over the last CHART_DAYS days, oldest first. */

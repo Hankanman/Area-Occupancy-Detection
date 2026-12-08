@@ -14,10 +14,14 @@ from custom_components.area_occupancy.data.purpose import AreaPurpose
 from custom_components.area_occupancy.data.tags import (
     ACTIVITIES,
     MAX_TAGS_PER_AREA,
+    SOURCE_ACCEPTED,
+    SOURCE_CORRECTED,
+    SOURCE_MANUAL,
     Tag,
     TagError,
     TagStore,
     activities_for,
+    score_tags_by_source,
 )
 from custom_components.area_occupancy.panel import async_register_panel
 from homeassistant.core import HomeAssistant
@@ -489,3 +493,117 @@ class TestScoreTags:
         assert score_tags([], [], _ago(hours=1)) is None
         tag = Tag("a", _ago(hours=2), _ago(hours=1), True)
         assert score_tags([tag], [(_ago(hours=3), None)], dt_util.utcnow()) is None
+
+
+class TestTagSource:
+    """Where each tag came from (#788)."""
+
+    async def test_new_tags_are_manual_and_a_source_survives_a_reload(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        manual = await store.async_save(
+            AREA, start=_ago(hours=4), end=_ago(hours=3), occupied=True
+        )
+        accepted = await store.async_save(
+            AREA,
+            start=_ago(hours=3),
+            end=_ago(hours=2),
+            occupied=True,
+            activities=["watching_tv"],
+            source=SOURCE_ACCEPTED,
+        )
+        assert manual.source == SOURCE_MANUAL
+        assert accepted.as_dict()["source"] == SOURCE_ACCEPTED
+        await hass.async_block_till_done()
+        reloaded = await TagStore(hass).async_list(AREA)
+        assert [t.source for t in reloaded] == [SOURCE_MANUAL, SOURCE_ACCEPTED]
+
+    def test_tags_stored_before_788_read_as_manual(self) -> None:
+        raw = {"id": "a", "start": _ago(hours=2), "end": _ago(hours=1)}
+        old = Tag.from_dict({**raw, "occupied": True})
+        odd = Tag.from_dict({**raw, "occupied": True, "source": "robot"})
+        assert old is not None and old.source == SOURCE_MANUAL
+        assert odd is not None and odd.source == SOURCE_MANUAL
+
+    async def test_an_unknown_source_is_refused(self, hass: HomeAssistant) -> None:
+        with pytest.raises(TagError) as err:
+            await TagStore(hass).async_save(
+                AREA, start=_ago(hours=2), end=None, occupied=True, source="robot"
+            )
+        assert err.value.code == "invalid_source"
+
+    async def test_changing_an_accepted_suggestion_makes_it_corrected(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        start = _ago(hours=3).replace(microsecond=123456)
+        end = _ago(hours=2).replace(microsecond=654321)
+        tag = await store.async_save(
+            AREA,
+            start=start,
+            end=end,
+            occupied=True,
+            activities=["watching_tv"],
+            source=SOURCE_ACCEPTED,
+        )
+        # Only the note changed, times back at the page's millisecond
+        # precision: still what AOD said.
+        noted = await store.async_save(
+            AREA,
+            tag_id=tag.tag_id,
+            start=start.replace(microsecond=123000),
+            end=end.replace(microsecond=654000),
+            occupied=True,
+            activities=["watching_tv"],
+            note="film night",
+        )
+        assert noted.source == SOURCE_ACCEPTED
+        fixed = await store.async_save(
+            AREA,
+            tag_id=tag.tag_id,
+            start=start,
+            end=end,
+            occupied=True,
+            activities=["gaming"],
+        )
+        assert fixed.source == SOURCE_CORRECTED
+        # A manual tag edited stays manual.
+        manual = await store.async_save(
+            AREA, start=_ago(hours=6), end=_ago(hours=5), occupied=True
+        )
+        edited = await store.async_save(
+            AREA,
+            tag_id=manual.tag_id,
+            start=_ago(hours=6),
+            end=_ago(hours=4, minutes=30),
+            occupied=False,
+        )
+        assert edited.source == SOURCE_MANUAL
+
+    def test_accepted_tags_are_scored_apart(self) -> None:
+        t0 = _ago(hours=10)
+        at = lambda minutes: t0 + timedelta(minutes=minutes)  # noqa: E731
+        states = [(at(0), True), (at(60), False)]
+        tags = [
+            Tag("m", at(0), at(30), True),  # manual, right: 30 min
+            Tag("c", at(30), at(90), True, source=SOURCE_CORRECTED),  # 30 right, 30 off
+            Tag("a", at(90), at(120), False, source=SOURCE_ACCEPTED),  # 30 right
+        ]
+        score = score_tags_by_source(tags, states, _ago(hours=1))
+        assert score is not None
+        assert score["tags"] == 2
+        assert score["agreed_seconds"] == 60 * 60
+        assert score["false_off_seconds"] == 30 * 60
+        assert score["accepted"]["tags"] == 1
+        assert score["accepted"]["agreed_seconds"] == 30 * 60
+
+    def test_only_accepted_tags_still_scores_them(self) -> None:
+        t0 = _ago(hours=10)
+        tag = Tag("a", t0, t0 + timedelta(hours=1), False, source=SOURCE_ACCEPTED)
+        score = score_tags_by_source([tag], [(t0, False)], _ago(hours=1))
+        assert score is not None
+        assert score["tags"] == 0
+        assert score["agreement"] is None
+        assert score["accepted"]["agreement"] == 1.0
+        assert score_tags_by_source([], [], _ago(hours=1)) is None

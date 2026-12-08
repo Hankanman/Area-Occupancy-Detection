@@ -73,9 +73,10 @@ from .data.tags import (
     ACTIVITIES,
     MAX_ACTIVITIES,
     MAX_NOTE_LENGTH,
+    TAG_SOURCES,
     TagError,
     activities_for,
-    score_tags,
+    score_tags_by_source,
     tag_store,
 )
 from .diagnostics import area_snapshot
@@ -744,7 +745,7 @@ async def checked_by_you(hass: HomeAssistant, area: Area) -> dict[str, Any] | No
         )
         for s in changes.get(entity_id, [])
     ]
-    return score_tags(tags, states, now)
+    return score_tags_by_source(tags, states, now)
 
 
 _HEALTH_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/health"}
@@ -1020,6 +1021,9 @@ _TAGS_SAVE_SCHEMA: VolDictType = {
         [vol.In(list(ACTIVITIES))], vol.Length(max=MAX_ACTIVITIES)
     ),
     vol.Optional("note", default=""): vol.All(str, vol.Length(max=MAX_NOTE_LENGTH)),
+    # Leave out for the household's own tag (or to keep a changed tag's);
+    # "accepted"/"corrected" when the tag comes from a suggestion (#788).
+    vol.Optional("source"): vol.In(TAG_SOURCES),
 }
 
 
@@ -1042,6 +1046,7 @@ async def ws_tags_save(
             activities=msg["activities"],
             note=msg["note"],
             tag_id=msg.get("tag_id"),
+            source=msg.get("source"),
         )
     except TagError as err:
         connection.send_error(msg["id"], err.code, str(err))
