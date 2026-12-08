@@ -14,6 +14,7 @@ suggestion becomes a tag only when it is accepted or corrected.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -24,6 +25,8 @@ from .activity import NON_ACTIVITY_STATES
 from .tags import ACTIVITIES, Tag
 
 MIN_RUN: Final = timedelta(minutes=5)
+# Widest window suggested at once: the timeline's widest view is a day.
+MAX_SUGGEST_WINDOW: Final = timedelta(days=2)
 _NON_ACTIVITIES: Final = frozenset(a.value for a in NON_ACTIVITY_STATES)
 
 
@@ -53,12 +56,9 @@ class Suggestion:
 
 
 def _value_at(states: list[tuple[datetime, Any]], when: datetime) -> Any:
-    current: Any = None
-    for at, value in states:
-        if at > when:
-            break
-        current = value
-    return current
+    """The value in force at ``when``; ``states`` is sorted by time."""
+    i = bisect_right(states, when, key=lambda p: p[0])
+    return states[i - 1][1] if i else None
 
 
 def _cuts(

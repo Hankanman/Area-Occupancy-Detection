@@ -69,7 +69,7 @@ from .data.metrics import (
 )
 from .data.prior import DEFAULT_SLOT_MINUTES
 from .data.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
-from .data.suggestions import suggest_tags
+from .data.suggestions import MAX_SUGGEST_WINDOW, suggest_tags
 from .data.tags import (
     ACTIVITIES,
     MAX_ACTIVITIES,
@@ -1034,6 +1034,8 @@ async def _suggestions(
         }
     ids = [occ_id, *by_key.values()]
     start, end = dt_util.as_utc(start), min(dt_util.as_utc(end), dt_util.utcnow())
+    # The timeline shows at most a day: a wider ask is cut to the latest part.
+    start = max(start, end - MAX_SUGGEST_WINDOW)
     if end <= start:
         return []
     history_by_id = await get_instance(hass).async_add_executor_job(
@@ -1079,12 +1081,18 @@ async def _suggestions(
     confidence = sorted(
         series(by_key.get("activity_confidence"), as_float), key=lambda p: p[0]
     )
-    return [
-        s.as_dict()
-        for s in suggest_tags(
-            occupied, activity, start, end, tags=tags, confidence=confidence or None
+    built = await hass.async_add_executor_job(
+        partial(
+            suggest_tags,
+            occupied,
+            activity,
+            start,
+            end,
+            tags=tags,
+            confidence=confidence or None,
         )
-    ]
+    )
+    return [s.as_dict() for s in built]
 
 
 _TAGS_SAVE_SCHEMA: VolDictType = {
