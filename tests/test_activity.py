@@ -486,12 +486,30 @@ class TestGracefulDegradation:
             },
         )
         result = detect_activity(area)
-        # Without humidity signal, showering still possible from motion+door,
-        # but humidity indicator scores 0 (has sensors but no params).
-        assert result.activity_id in (
-            ActivityId.SHOWERING,
-            ActivityId.BATHING,
+        # The humidity indicator scores 0 (no learned params), and door plus
+        # motion alone don't name a wet-room activity (#791).
+        assert result.activity_id == ActivityId.IDLE
+
+    def test_a_toilet_with_door_and_motion_is_idle(self) -> None:
+        """#791: no humidity or temperature sensor, so never bathing."""
+        motion = _make_entity("binary_sensor.m1", InputType.MOTION, evidence=True)
+        door = _make_entity("binary_sensor.door", InputType.DOOR, evidence=True)
+        area = _make_area(
+            purpose=AreaPurpose.BATHROOM,
+            entities_by_type={InputType.MOTION: [motion], InputType.DOOR: [door]},
         )
+        assert detect_activity(area).activity_id == ActivityId.IDLE
+
+    def test_wet_rooms_need_wet_evidence(self) -> None:
+        """Only the bathroom rules require humidity or temperature."""
+        required = {
+            d.activity_id: d.requires_any
+            for d in ACTIVITY_DEFINITIONS
+            if d.requires_any
+        }
+        assert set(required) == {ActivityId.SHOWERING, ActivityId.BATHING}
+        for types in required.values():
+            assert types == {InputType.HUMIDITY, InputType.TEMPERATURE}
 
     def test_missing_sensors_reduce_confidence(self) -> None:
         """Missing sensor types reduce confidence via total weight normalization."""
