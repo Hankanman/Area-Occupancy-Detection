@@ -343,3 +343,67 @@ async def test_services_tag_and_end(
                 {"area_id": "nowhere", "occupied": True},
                 blocking=True,
             )
+
+
+class TestTagStoreReview:
+    """#781 review: stored booleans, the first load, bounds, limits, open tags."""
+
+    async def test_a_stored_occupied_string_is_dropped(
+        self, hass: HomeAssistant, hass_storage: dict[str, Any]
+    ) -> None:
+        bad = Tag("a", _ago(hours=2), _ago(hours=1), False).as_dict()
+        bad["occupied"] = "false"
+        hass_storage[TAGS_STORE_KEY] = {
+            "version": 1,
+            "key": TAGS_STORE_KEY,
+            "data": {"areas": {AREA: [bad]}},
+        }
+        assert await TagStore(hass).async_list(AREA) == []
+
+    async def test_a_listing_racing_the_first_save_keeps_the_tag(
+        self, hass: HomeAssistant
+    ) -> None:
+        import asyncio  # noqa: PLC0415
+
+        store = TagStore(hass)
+        saved, _ = await asyncio.gather(
+            store.async_save(
+                AREA, start=_ago(hours=2), end=_ago(hours=1), occupied=True
+            ),
+            store.async_list(AREA),
+        )
+        assert [t.tag_id for t in await store.async_list(AREA)] == [saved.tag_id]
+
+    async def test_naive_bounds_are_local_time(self, hass: HomeAssistant) -> None:
+        store = TagStore(hass)
+        await store.async_save(
+            AREA, start=_ago(hours=2), end=_ago(hours=1), occupied=True
+        )
+        naive = dt_util.as_local(_ago(hours=3)).replace(tzinfo=None)
+        assert len(await store.async_list(AREA, start=naive)) == 1
+
+    async def test_closing_an_old_open_tag_keeps_it_within_a_week(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        old = await store.async_save(AREA, start=_ago(days=6), end=None, occupied=True)
+        old.start = _ago(days=9)  # left open for nine days
+        ended = await store.async_end(AREA)
+        assert ended is not None
+        assert ended.end is not None
+        assert ended.end - ended.start == timedelta(days=7)
+
+    async def test_an_open_tag_cant_start_before_a_later_tag(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        await store.async_save(
+            AREA, start=_ago(minutes=20), end=_ago(minutes=10), occupied=True
+        )
+        with pytest.raises(TagError) as err:
+            await store.async_save(
+                AREA, start=_ago(minutes=30), end=None, occupied=True
+            )
+        assert err.value.code == "overlap"
+        # After it, it's fine.
+        await store.async_save(AREA, start=_ago(minutes=10), end=None, occupied=False)

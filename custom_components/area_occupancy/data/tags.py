@@ -142,8 +142,10 @@ class Tag:
     updated: datetime = field(default_factory=dt_util.utcnow)
 
     def ends(self, now: datetime) -> datetime:
-        """When the tag ends; an open tag runs until now."""
-        return self.end if self.end is not None else max(now, self.start)
+        """When the tag ends; an open tag runs until now, for at most a week."""
+        if self.end is not None:
+            return self.end
+        return min(max(now, self.start), self.start + MAX_TAG_DURATION)
 
     def as_dict(self) -> dict[str, Any]:
         """For the Store and the page."""
@@ -164,6 +166,9 @@ class Tag:
         if not isinstance(data, dict):
             return None
         raw = cast("dict[str, Any]", data)
+        # "false" is truthy: anything but a real bool is a malformed tag.
+        if not isinstance(raw.get("occupied"), bool):
+            return None
         try:
             start = _parse(raw["start"])
             end = _parse(raw["end"]) if raw.get("end") is not None else None
@@ -171,7 +176,7 @@ class Tag:
                 tag_id=str(raw["id"]),
                 start=start,
                 end=end,
-                occupied=bool(raw["occupied"]),
+                occupied=raw["occupied"],
                 activities=[a for a in raw.get("activities", []) if a in ACTIVITIES],
                 note=str(raw.get("note", ""))[:MAX_NOTE_LENGTH],
                 created=_parse(raw.get("created", raw["start"])),
@@ -272,7 +277,12 @@ class TagStore:
     ) -> list[Tag]:
         """The area's tags that touch ``start``..``end``, oldest first."""
         now = dt_util.utcnow()
-        tags = (await self._load()).get(area_id, [])
+        start = _parse(start) if start is not None else None
+        end = _parse(end) if end is not None else None
+        # Under the lock: a first load racing a save could otherwise put the
+        # older stored snapshot back over the saved tag.
+        async with self._lock:
+            tags = list((await self._load()).get(area_id, []))
         return [
             t
             for t in tags
@@ -345,8 +355,11 @@ class TagStore:
             for other in tags:
                 if other.end is None and other.start < tag.start:
                     closed.append((other, other.end))
-                    other.end = tag.start
+                    other.end = min(tag.start, other.start + MAX_TAG_DURATION)
             clash = next((t for t in tags if _overlaps(t, tag, now)), None)
+            if clash is None and tag.end is None:
+                # An open tag runs until the area's next tag: none may follow it.
+                clash = next((t for t in tags if t.start >= tag.start), None)
             if clash is not None:
                 for other, old_end in closed:
                     other.end = old_end
@@ -371,7 +384,7 @@ class TagStore:
             tag = next((t for t in areas.get(area_id, []) if t.end is None), None)
             if tag is None:
                 return None
-            tag.end = max(min(at, now), tag.start)
+            tag.end = max(min(at, now, tag.start + MAX_TAG_DURATION), tag.start)
             tag.updated = now
             await self._save(areas)
             return tag
