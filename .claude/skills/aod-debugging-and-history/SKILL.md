@@ -307,7 +307,7 @@ Evidence: issue #439 (closed 2026-04-17); PR #440 (merged 2026-04-17); issue #48
 **Root cause (found by the reporter, @mscharwere, and confirmed by direct code read):** `PriorAnalyzer.calculate_and_update_prior()` in `data/analysis.py` contained:
 ```python
 if (now - last_interval_end).total_seconds() > 3600:
-    actual_period_end = last_interval_end   # drops the quiet tail from the denominator
+    actual_period_end = last_interval_end  # drops the quiet tail from the denominator
 else:
     actual_period_end = now
 ```
@@ -492,9 +492,9 @@ The end-to-end loop for diagnosing and fixing bad learned values on a **real** H
    from datetime import timedelta
    from zoneinfo import ZoneInfo
 
-   TZ = ZoneInfo("<HA_INSTANCE_TIMEZONE>")   # from Settings > System > General
+   TZ = ZoneInfo("<HA_INSTANCE_TIMEZONE>")  # from Settings > System > General
    AREA = "<AREA_NAME>"
-   DOW, HOUR = 0, 8   # Monday 08:00-09:00 local, e.g.
+   DOW, HOUR = 0, 8  # Monday 08:00-09:00 local, e.g.
 
    con = sqlite3.connect("area_occupancy.db")
    rows = con.execute(

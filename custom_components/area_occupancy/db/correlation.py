@@ -1961,7 +1961,7 @@ async def run_correlation_analysis(
     # surface the mismatch loudly rather than silently dropping results.
     for area_name, area_result in zip(area_names, area_results, strict=True):
         if isinstance(area_result, BaseException):
-            _LOGGER.exception(
+            _LOGGER.error(
                 "Sensor analysis raised for area '%s'",
                 area_name,
                 exc_info=area_result,

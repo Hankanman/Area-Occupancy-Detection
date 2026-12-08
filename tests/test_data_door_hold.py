@@ -565,10 +565,7 @@ class TestDoorDeviceMotion:
     @pytest.fixture
     def area_name(self, coordinator: AreaOccupancyCoordinator) -> str:
         """The first area: a door device (contact, moving, presence), a PIR."""
-        from homeassistant.helpers import (  # noqa: PLC0415
-            device_registry as dr,
-            entity_registry as er,
-        )
+        from homeassistant.helpers import device_registry as dr, entity_registry as er  # noqa: PLC0415
 
         hass = coordinator.hass
         owner = MockConfigEntry(domain="test")

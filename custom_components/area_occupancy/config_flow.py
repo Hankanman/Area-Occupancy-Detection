@@ -3251,7 +3251,7 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
         """
         # Lazy import to avoid pulling service.py into the config-flow load path.
         from .service import (  # noqa: PLC0415
-            _find_area_by_area_id,
+            _find_area_by_area_id,  # pyright: ignore[reportPrivateUsage]
             async_purge_area_data,
         )
 

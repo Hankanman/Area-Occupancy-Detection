@@ -1055,8 +1055,10 @@ def diff(before: dict[str, Any], after: dict[str, Any]) -> Report:
 
     old, new = before["entry"], after["entry"]
     lines = [
-        f"- version {old['version']}.{old['minor_version']} -> "
-        f"{new['version']}.{new['minor_version']}; {new['subentries']} subentries"
+        (
+            f"- version {old['version']}.{old['minor_version']} -> "
+            f"{new['version']}.{new['minor_version']}; {new['subentries']} subentries"
+        )
     ]
     for area_id in sorted(set(old["areas"]) | set(new["areas"])):
         if area_id not in new["areas"]:
@@ -1137,8 +1139,10 @@ def diff(before: dict[str, Any], after: dict[str, Any]) -> Report:
 
     code_before, code_after = before["code"] or {}, after["code"] or {}
     head = [
-        f"# Upgrade {code_before.get('ref')} ({code_before.get('version')}) -> "
-        f"{code_after.get('ref')} ({code_after.get('version')}, {code_after.get('sha')})",
+        (
+            f"# Upgrade {code_before.get('ref')} ({code_before.get('version')}) -> "
+            f"{code_after.get('ref')} ({code_after.get('version')}, {code_after.get('sha')})"
+        ),
         "",
         f"**{len(flags)} red flag(s)**",
         *(f"- {flag}" for flag in flags),

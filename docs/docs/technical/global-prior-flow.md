@@ -148,13 +148,10 @@ actual_period_duration = (actual_period_end - first_interval_start).total_second
 
 ```python
 occupied_duration = sum(
-    (end - start).total_seconds()
-    for start, end in occupied_intervals
+    (end - start).total_seconds() for start, end in occupied_intervals
 )
 
-global_prior = max(
-    0.01, min(0.99, occupied_duration / actual_period_duration)
-)
+global_prior = max(0.01, min(0.99, occupied_duration / actual_period_duration))
 ```
 
 **Calculation**: Simple ratio of occupied time to total period duration.
@@ -239,9 +236,7 @@ success = self.db.save_global_prior(
 **Location**: `custom_components/area_occupancy/db/operations.py:223-228`
 
 ```python
-global_prior_data = await db.hass.async_add_executor_job(
-    db.get_global_prior, area_name
-)
+global_prior_data = await db.hass.async_add_executor_job(db.get_global_prior, area_name)
 if global_prior_data:
     area_data.prior.set_global_prior(global_prior_data["prior_value"])
 ```

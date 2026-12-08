@@ -1267,8 +1267,10 @@ def learn_levels(
         return (
             current_on,
             current_clear,
-            f"needs {THRESHOLD_MIN_CLASS_HOURS:.0f} h each of occupied and empty "
-            f"(has {occupied_hours:.0f} h and {empty_hours:.0f} h)",
+            (
+                f"needs {THRESHOLD_MIN_CLASS_HOURS:.0f} h each of occupied and empty "
+                f"(has {occupied_hours:.0f} h and {empty_hours:.0f} h)"
+            ),
         )
     low = max(slider - THRESHOLD_BAND, 0.05)
     high = min(slider + THRESHOLD_BAND, 0.95)
