@@ -20,7 +20,13 @@ from ..const import (
     DOMAIN,
     MIN_PROBABILITY,
 )
-from ..data.activity import ActivityId, DetectedActivity, detect_activity
+from ..data.activity import (
+    ActivityId,
+    DetectedActivity,
+    activity_fits_purpose,
+    detect_activity,
+)
+from ..data.activity_learning import ActivityModel
 from ..data.analysis import start_prior_analysis
 from ..data.door_hold import DoorHold
 from ..data.entity_type import InputType
@@ -145,10 +151,19 @@ class Area:
         self.occupancy_entity_id: str | None = None
         self.sleep_entity_id: str | None = None
 
+        # Learned from the area's tags (#788); None until a fit finds an
+        # activity ready, and the rules alone decide.
+        self.activity_model: ActivityModel | None = None
         # Activity detection cache
         self._activity_cache: DetectedActivity | None = None
         self._activity_cache_key: (
-            tuple[frozenset[str], float, frozenset[tuple[str, str | None, bool]]] | None
+            tuple[
+                frozenset[str],
+                float,
+                frozenset[tuple[str, str | None, bool]],
+                tuple[int, frozenset[tuple[str, bool]]] | None,
+            ]
+            | None
         ) = None
 
     @property
@@ -527,7 +542,15 @@ class Area:
         )
         base = self._base_probability()
         prob = round(base, 4)
-        cache_key = (active_ids, prob, media)
+        model = self.activity_model
+        # The learned model reads every sensor it knows, unknown left out:
+        # that whole snapshot is part of the key (an inactive sensor going
+        # unavailable changes the answer, not the active set).
+        evidence = self._learned_evidence(model) if model is not None else None
+        learned_key = (
+            (id(model), frozenset(evidence.items())) if evidence is not None else None
+        )
+        cache_key = (active_ids, prob, media, learned_key)
 
         if self._activity_cache_key == cache_key and self._activity_cache is not None:
             return self._activity_cache
@@ -535,9 +558,48 @@ class Area:
         result = detect_activity(
             self, base_probability=base, is_occupied=base >= self.config.threshold
         )
+        if (
+            model is not None
+            and evidence is not None
+            and result.activity_id != ActivityId.UNOCCUPIED
+        ):
+            result = self._learned_activity(model, evidence, result)
         self._activity_cache = result
         self._activity_cache_key = cache_key
         return result
+
+    def _learned_evidence(self, model: ActivityModel) -> dict[str, bool]:
+        """Each sensor the model knows: active or not, unknown left out."""
+        evidence: dict[str, bool] = {}
+        for entity_id in model.entity_types:
+            entity = self.entities.entities.get(entity_id)
+            active = entity.evidence if entity is not None else None
+            if active is not None:
+                evidence[entity_id] = active
+        return evidence
+
+    def _learned_activity(
+        self, model: ActivityModel, evidence: dict[str, bool], rule: DetectedActivity
+    ) -> DetectedActivity:
+        """The tags' answer where it is confident, else the rules' (#788).
+
+        Only for the sensor: the probability takes its boost from the rules
+        in :meth:`_probability_from_base`, so learning never moves occupancy.
+        """
+        purpose = self.purpose.purpose
+        allowed = [
+            a for a in model.ready if activity_fits_purpose(ActivityId(a), purpose)
+        ]
+        learned = model.predict(evidence, allowed)
+        if learned is None:
+            return rule
+        return DetectedActivity(
+            activity_id=ActivityId(learned.activity_id),
+            confidence=learned.confidence,
+            matching_indicators=learned.matching,
+            # Not applied anywhere: occupancy reads the rules' boost.
+            occupancy_boost=0.0,
+        )
 
     def threshold(self) -> float:
         """Return the current occupancy threshold (0.0-1.0) for this area.

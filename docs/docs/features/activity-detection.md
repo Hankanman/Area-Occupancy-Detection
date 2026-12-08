@@ -59,6 +59,19 @@ Restart Home Assistant afterwards; the class appears on the entity's next state 
 
 Some indicators check whether an environmental sensor reading is **elevated** or **suppressed** relative to learned Gaussian parameters, rather than using hardcoded thresholds. For example, the "Showering" activity checks for elevated humidity — what counts as "elevated" is learned from historical data specific to your home.
 
+## Learning from your tags
+
+The rules above are where every area starts. Once you tag what was happening on an area's timeline (or accept and correct AOD's suggested tags), the area learns your activities from your own sensors:
+
+- For each tagged activity, AOD learns how often each of the area's sensors is active while you do it, compared with the other times you tagged the area as occupied.
+- An activity is learned in an area after **3 tags, 1 hour and 2 different days** of it there, so a few tags can't swing it. Until then the rules decide.
+- The learned answer is used only when AOD is at least 50% sure; otherwise the rules' answer stands. An activity your sensors can't tell apart is never named.
+- Your own tags and the ones you correct count fully. Suggestions you accept unchanged teach nothing new, since they repeat what AOD already said.
+- "Other" is never learned.
+- Learning happens in the regular analysis run, from the last 60 days of tags.
+
+Learning only changes what the **Detected Activity** sensor reports. The occupancy probability still takes its activity boost from the rules, so tagging never changes when an area is occupied.
+
 ## Created Entities
 
 Activity detection creates two entities per area:
