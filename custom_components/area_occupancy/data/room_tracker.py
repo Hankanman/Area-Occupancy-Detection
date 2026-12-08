@@ -705,6 +705,7 @@ def fit(
                     m[i, i] = max(1.0 - (m[i].sum() - m[i, i]), 0.0)
             new_t[key] = m
         result.transitions = new_t
+        _ = floor_arrival(result)
         # Emissions.
         for c, on in enumerate(steps.on):
             on = on.astype(int)
@@ -730,6 +731,41 @@ def fit(
     return result, smoothed
 
 
+#: The least chance per step, with no entry cue, that an empty room has
+#: someone arrive (#778). Below it, an arrival the cues miss is explained as a
+#: phantom for minutes; at it, the room's own sensors switch it on.
+ARRIVAL_FLOOR = 0.001
+
+
+def floor_arrival(params: TrackerParams) -> TrackerParams:
+    """Raise empty -> active and phantom -> active to ``ARRIVAL_FLOOR``, in place.
+
+    For every key (#778), so a cue never makes an arrival less likely than
+    no cue does. The second lets someone first taken for a phantom be
+    recognised once their activity goes on: without it, a fitted 0 made the
+    mistake permanent. Staying put gives up the difference, and only what it
+    can't cover comes from the rest of the row in proportion, so the row
+    still sums to 1 (a never-transition stays 0).
+    """
+    for m in params.transitions:
+        for source in (EMPTY, PHANTOM):
+            short = ARRIVAL_FLOOR - m[source, ACTIVE]
+            if short <= 0:
+                continue
+            m[source, ACTIVE] = ARRIVAL_FLOOR
+            # From staying put first, which leaves the fixed rates as they
+            # are; only what that can't cover comes from the rest.
+            take = min(short, m[source, source])
+            m[source, source] -= take
+            left = short - take
+            if left > 0:
+                others = [j for j in range(STATES) if j not in (source, ACTIVE)]
+                pool = sum(m[source, j] for j in others)
+                for j in others:
+                    m[source, j] -= left * m[source, j] / pool if pool > 0 else 0.0
+    return params
+
+
 def tie_phantom(params: TrackerParams, kinds: list[str]) -> TrackerParams:
     """Read a presence channel in the phantom state as in empty (#777), in place.
 
@@ -739,8 +775,15 @@ def tie_phantom(params: TrackerParams, kinds: list[str]) -> TrackerParams:
     quiet drains into phantom and the room clears under them.
     """
     for c, kind in enumerate(kinds):
-        if kind == KIND_PRESENCE and c < len(params.emissions):
-            params.emissions[c][PHANTOM] = params.emissions[c][EMPTY]
+        if c >= len(params.emissions):
+            break
+        table = params.emissions[c]
+        if kind == KIND_PRESENCE:
+            table[PHANTOM] = table[EMPTY]
+        else:
+            # A fault doesn't hold a sensor on longer than a person moving
+            # does (#778): continued activity must never favour phantom.
+            table[PHANTOM, :, 1] = np.minimum(table[PHANTOM, :, 1], table[ACTIVE, :, 1])
     return params
 
 
@@ -1490,7 +1533,9 @@ class RoomTracker:
     def params(self) -> TrackerParams:
         """The values in use: the room's own once fitted, else the defaults."""
         # Tied in place (idempotent): a fit stored before #777 is read the same way.
-        return tie_phantom(self.state.params or self.defaults, self.state.kinds)
+        return floor_arrival(
+            tie_phantom(self.state.params or self.defaults, self.state.kinds)
+        )
 
     @property
     def partial(self) -> list[bool]:
