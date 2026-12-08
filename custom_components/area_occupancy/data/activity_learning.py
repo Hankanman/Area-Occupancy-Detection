@@ -33,6 +33,7 @@ import math
 from typing import TYPE_CHECKING, Final
 
 from homeassistant.components.recorder import get_instance, history
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 _MINUTE: Final = timedelta(minutes=1)
+_NO_OBSERVATION: Final = frozenset({STATE_UNAVAILABLE, STATE_UNKNOWN, ""})
 # Tags older than this aren't learned from: the household changes.
 LEARN_DAYS: Final = 60
 # At most this many tagged minutes per area per fit (about three weeks of
@@ -98,23 +100,16 @@ class _Stats:
     def add(self, sample: Sample) -> None:
         self.minutes += sample.weight
         self.tags.add(sample.tag_id)
-        self.days.add(sample.at.date())
+        self.days.add(_local_day(sample.at))
         for entity_id, active in sample.evidence.items():
             self.seen[entity_id] += sample.weight
             if active:
                 self.active[entity_id] += sample.weight
 
 
-def _merge(parts: Iterable[_Stats]) -> _Stats:
-    """One class from several: minutes and per-sensor counts summed."""
-    out = _Stats()
-    for stats in parts:
-        out.minutes += stats.minutes
-        for entity_id, value in stats.active.items():
-            out.active[entity_id] += value
-        for entity_id, value in stats.seen.items():
-            out.seen[entity_id] += value
-    return out
+def _local_day(at: datetime) -> object:
+    """The household's own calendar day, not UTC's."""
+    return dt_util.as_local(at).date()
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,9 +133,12 @@ class ActivityModel:
         self.entity_types: dict[str, InputType] = dict(entity_types)
         self._by_activity: dict[str, _Stats] = defaultdict(_Stats)
         self._pooled: _Stats = _Stats()
+        self._samples: list[Sample] = []
+        self._rest_cache: dict[frozenset[str], _Stats] = {}
         for sample in samples:
             if sample.weight <= 0:
                 continue
+            self._samples.append(sample)
             self._pooled.add(sample)
             for activity in sample.activities or ("",):
                 self._by_activity[activity].add(sample)
@@ -152,9 +150,6 @@ class ActivityModel:
             and len(s.tags) >= MIN_TAGS
             and s.minutes >= MIN_MINUTES
             and len(s.days) >= MIN_DAYS
-        )
-        self._rest: _Stats = _merge(
-            s for a, s in self._by_activity.items() if a not in self.ready
         )
         self._rule_types: dict[str, frozenset[InputType]] = {
             d.activity_id.value: frozenset(i.input_type for i in d.indicators)
@@ -174,6 +169,21 @@ class ActivityModel:
                 for a, s in sorted(self._by_activity.items())
             },
         }
+
+    def _rest_for(self, candidates: frozenset[str]) -> _Stats:
+        """Everything else: tagged minutes carrying none of ``candidates``.
+
+        Each minute counts once however many activities it carries, and a
+        minute tagged with a candidate is never evidence against it.
+        """
+        rest = self._rest_cache.get(candidates)
+        if rest is None:
+            rest = _Stats()
+            for sample in self._samples:
+                if not candidates.intersection(sample.activities):
+                    rest.add(sample)
+            self._rest_cache[candidates] = rest
+        return rest
 
     def _pooled_rate(self, entity_id: str) -> float:
         seen = self._pooled.seen.get(entity_id, 0.0)
@@ -207,11 +217,8 @@ class ActivityModel:
             (a, self._by_activity[a]) for a in candidates
         ]
         # Ready activities that can't be named here still happened here:
-        # they count with everything else, against the candidates.
-        rest = self._rest
-        excluded = [a for a in self.ready if a not in candidates]
-        if excluded:
-            rest = _merge([self._rest, *(self._by_activity[a] for a in excluded)])
+        # their minutes count with everything else, against the candidates.
+        rest = self._rest_for(frozenset(candidates))
         classes.append(("", rest))
         # "Everything else" weighs at least the prior's minutes, even when
         # every tagged activity here is learned.
@@ -249,12 +256,15 @@ def samples_from_history(
     history: Mapping[str, list[tuple[datetime, str]]],
     evidence_for: Mapping[str, Callable[[str], bool | None]],
     now: datetime,
+    since: datetime | None = None,
 ) -> list[Sample]:
     """One sample per minute of each occupied tag, from recorded states.
 
     ``history``: each entity's ``(when, state)``, oldest first, including the
     state in force at the earliest tag's start. ``evidence_for``: each
-    entity's own reading of a state as active or not.
+    entity's own reading of a state as active or not. Tags are clipped to
+    start no earlier than ``since``. An unavailable or unknown state is no
+    observation, as it is live, not a sensor seen inactive.
     """
     samples: list[Sample] = []
     # Newest first, so the cap keeps the most recent tagging.
@@ -265,6 +275,8 @@ def samples_from_history(
         if not tag.occupied or weight <= 0:
             continue
         at, end = tag.start, min(tag.ends(now), now)
+        if since is not None:
+            at = max(at, since)
         acts = tuple(a for a in tag.activities if a not in _NOT_LEARNED)
         while at < end and len(samples) < MAX_SAMPLES:
             evidence: dict[str, bool] = {}
@@ -273,7 +285,10 @@ def samples_from_history(
                 i = bisect_right(states, at, key=lambda p: p[0])
                 if reader is None or not i:
                     continue
-                active = reader(states[i - 1][1])
+                state = states[i - 1][1]
+                if state in _NO_OBSERVATION:
+                    continue
+                active = reader(state)
                 if active is not None:
                     evidence[entity_id] = active
             samples.append(Sample(at, acts, weight, evidence, tag.tag_id))
@@ -291,19 +306,16 @@ async def async_fit_area(hass: HomeAssistant, area: Area) -> ActivityModel | Non
     if not area_id:
         return None
     now = dt_util.utcnow()
+    cutoff = now - timedelta(days=LEARN_DAYS)
+    all_tags = await tag_store(hass).async_list(area_id, start=cutoff)
     tags = [
         t
-        for t in await tag_store(hass).async_list(
-            area_id, start=now - timedelta(days=LEARN_DAYS)
-        )
+        for t in all_tags
         if t.occupied and t.activities and SOURCE_WEIGHTS.get(t.source, 0.0) > 0
     ]
     # Readiness needs MIN_TAGS of one activity: fewer tags can't make one.
     if len(tags) < MIN_TAGS:
         return None
-    all_tags = await tag_store(hass).async_list(
-        area_id, start=now - timedelta(days=LEARN_DAYS)
-    )
     entities = {
         entity_id: entity
         for entity_id, entity in area.entities.entities.items()
@@ -311,7 +323,7 @@ async def async_fit_area(hass: HomeAssistant, area: Area) -> ActivityModel | Non
     }
     if not entities:
         return None
-    start = min(t.start for t in all_tags)
+    start = max(min(t.start for t in all_tags), cutoff)
     raw = await get_instance(hass).async_add_executor_job(
         partial(
             history.get_significant_states,
@@ -334,7 +346,7 @@ async def async_fit_area(hass: HomeAssistant, area: Area) -> ActivityModel | Non
     }
     readers = {entity_id: e.evidence_for for entity_id, e in entities.items()}
     samples = await hass.async_add_executor_job(
-        samples_from_history, all_tags, states, readers, now
+        samples_from_history, all_tags, states, readers, now, cutoff
     )
     model = await hass.async_add_executor_job(
         ActivityModel,
@@ -349,25 +361,35 @@ def leave_one_day_out(
     samples: list[Sample],
     entity_types: Mapping[str, InputType],
     rules: Mapping[datetime, str],
+    allowed: Iterable[str] | None = None,
 ) -> dict[str, float | int]:
     """Law 1 measure: learned vs rules on held-out tagged days.
 
-    Each tagged day is held out in turn; a model fitted on the other days
-    names each held-out minute that carries an activity. ``rules`` is what
-    the rules said at each minute (the recorded Detected activity). A
-    minute is right when the named activity is one of those tagged; a
-    learned "nothing" falls back to the rules, as it does live.
+    Each tagged (local) day is held out in turn; a model fitted on the other
+    days names each held-out minute that carries an activity. ``rules`` is
+    what the rules said at each minute (the recorded Detected activity).
+    ``allowed``: the activities that fit the area's purpose, as live. A
+    minute is right when the named activity is one of those tagged. As
+    live, a learned "nothing" falls back to the rules, and learning never
+    overrides a minute the rules had as unoccupied.
     """
-    days = sorted({s.at.date() for s in samples})
+    allowed = list(allowed) if allowed is not None else None
+    days = sorted({_local_day(s.at) for s in samples}, key=str)
     scored = rules_right = learned_right = 0
     for day in days:
-        held = [s for s in samples if s.at.date() == day and s.activities]
+        held = [s for s in samples if _local_day(s.at) == day and s.activities]
         if not held:
             continue
-        model = ActivityModel((s for s in samples if s.at.date() != day), entity_types)
+        model = ActivityModel(
+            (s for s in samples if _local_day(s.at) != day), entity_types
+        )
         for sample in held:
             rule = rules.get(sample.at, ActivityId.IDLE.value)
-            learned = model.predict(sample.evidence)
+            learned = (
+                None
+                if rule == ActivityId.UNOCCUPIED.value
+                else model.predict(sample.evidence, allowed)
+            )
             named = learned.activity_id if learned else rule
             scored += 1
             rules_right += int(rule in sample.activities)

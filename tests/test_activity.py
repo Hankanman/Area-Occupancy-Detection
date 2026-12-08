@@ -554,7 +554,7 @@ class TestAreaDetectedActivityCache:
 
         # Now set up a cached result.
         # The last part is the learned model in use (#788): none here.
-        cache_key = (frozenset(), round(0.3, 4), frozenset(), id(None))
+        cache_key = (frozenset(), round(0.3, 4), frozenset(), None)
         area._activity_cache_key = cache_key
         area._activity_cache = result1
 

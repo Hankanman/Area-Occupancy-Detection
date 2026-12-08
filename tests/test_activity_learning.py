@@ -88,6 +88,42 @@ def test_purpose_and_ambiguity_leave_it_to_the_rules() -> None:
     assert model.predict(blank) is None
 
 
+def test_extra_activities_on_a_tag_are_not_evidence_against_it() -> None:
+    """Review on #795: reading + relaxing minutes mustn't count against reading."""
+    samples = []
+    for d in range(3):
+        acts = ("reading", "relaxing") if d < 2 else ("reading",)
+        samples += [
+            Sample(T0 + timedelta(days=d, minutes=i), acts, 1.0, READ, f"r{d}")
+            for i in range(30)
+        ]
+    model = ActivityModel(samples, TYPES)
+    assert model.ready == {"reading"}  # relaxing: two tags only
+    learned = model.predict(READ)
+    assert learned is not None and learned.activity_id == "reading"
+
+
+def test_days_are_local_days() -> None:
+    """Three short tags either side of UTC midnight are not three days."""
+    from homeassistant.util import dt as dt_util  # noqa: PLC0415
+
+    zone = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(dt_util.get_time_zone("America/New_York"))
+    try:
+        # 23:00, 00:00 and 01:00 UTC: all the evening of one New York day.
+        base = datetime(2026, 12, 1, 23, 0, tzinfo=UTC)
+        samples = [
+            Sample(
+                base + timedelta(hours=h, minutes=i), ("reading",), 1.0, READ, f"t{h}"
+            )
+            for h in range(3)
+            for i in range(30)
+        ]
+        assert ActivityModel(samples, TYPES).ready == frozenset()
+    finally:
+        dt_util.set_default_time_zone(zone)
+
+
 def test_other_is_never_learned() -> None:
     samples = []
     for d in range(3):
@@ -114,6 +150,27 @@ def test_samples_from_history_reads_each_minute() -> None:
         True,
     ]
     assert all(s.activities == ("reading",) for s in samples)
+
+
+def test_samples_skip_outages_and_clip_to_the_window() -> None:
+    tag = Tag("t", T0, T0 + timedelta(minutes=4), True, ["reading"])
+    history = {
+        "light.lamp": [
+            (T0, "on"),
+            (T0 + timedelta(minutes=1), "unavailable"),
+            (T0 + timedelta(minutes=2), "off"),
+        ]
+    }
+    readers = {"light.lamp": lambda s: s == "on"}
+    samples = samples_from_history(
+        [tag], history, readers, T0 + timedelta(days=1), since=T0 + timedelta(minutes=1)
+    )
+    # Minute 0 is before the window; minute 1 is an outage, not "off".
+    assert [dict(s.evidence) for s in sorted(samples, key=lambda s: s.at)] == [
+        {},
+        {"light.lamp": False},
+        {"light.lamp": False},
+    ]
 
 
 async def test_fit_area_from_tags_and_recorder(hass, coordinator) -> None:
@@ -193,3 +250,9 @@ def test_leave_one_day_out_beats_rules_that_only_know_tv() -> None:
     result = leave_one_day_out(samples, TYPES, rules)
     assert result["rules"] == 0.5
     assert result["learned"] == 1.0
+    # As live: reading can't be named where the purpose rules it out ...
+    narrow = leave_one_day_out(samples, TYPES, rules, allowed=["watching_tv"])
+    assert narrow["learned"] == 0.5
+    # ... and learning never overrides a minute the rules had as unoccupied.
+    empty = dict.fromkeys(rules, "unoccupied")
+    assert leave_one_day_out(samples, TYPES, empty)["learned"] == 0.0

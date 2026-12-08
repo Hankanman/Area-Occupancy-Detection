@@ -161,7 +161,7 @@ class Area:
                 frozenset[str],
                 float,
                 frozenset[tuple[str, str | None, bool]],
-                int,
+                tuple[int, frozenset[tuple[str, bool]]] | None,
             ]
             | None
         ) = None
@@ -543,7 +543,14 @@ class Area:
         base = self._base_probability()
         prob = round(base, 4)
         model = self.activity_model
-        cache_key = (active_ids, prob, media, id(model))
+        # The learned model reads every sensor it knows, unknown left out:
+        # that whole snapshot is part of the key (an inactive sensor going
+        # unavailable changes the answer, not the active set).
+        evidence = self._learned_evidence(model) if model is not None else None
+        learned_key = (
+            (id(model), frozenset(evidence.items())) if evidence is not None else None
+        )
+        cache_key = (active_ids, prob, media, learned_key)
 
         if self._activity_cache_key == cache_key and self._activity_cache is not None:
             return self._activity_cache
@@ -551,26 +558,34 @@ class Area:
         result = detect_activity(
             self, base_probability=base, is_occupied=base >= self.config.threshold
         )
-        if model is not None and result.activity_id != ActivityId.UNOCCUPIED:
-            result = self._learned_activity(model, result)
+        if (
+            model is not None
+            and evidence is not None
+            and result.activity_id != ActivityId.UNOCCUPIED
+        ):
+            result = self._learned_activity(model, evidence, result)
         self._activity_cache = result
         self._activity_cache_key = cache_key
         return result
 
-    def _learned_activity(
-        self, model: ActivityModel, rule: DetectedActivity
-    ) -> DetectedActivity:
-        """The tags' answer where it is confident, else the rules' (#788).
-
-        Only for the sensor: the probability takes its boost from the rules
-        in :meth:`_probability_from_base`, so learning never moves occupancy.
-        """
+    def _learned_evidence(self, model: ActivityModel) -> dict[str, bool]:
+        """Each sensor the model knows: active or not, unknown left out."""
         evidence: dict[str, bool] = {}
         for entity_id in model.entity_types:
             entity = self.entities.entities.get(entity_id)
             active = entity.evidence if entity is not None else None
             if active is not None:
                 evidence[entity_id] = active
+        return evidence
+
+    def _learned_activity(
+        self, model: ActivityModel, evidence: dict[str, bool], rule: DetectedActivity
+    ) -> DetectedActivity:
+        """The tags' answer where it is confident, else the rules' (#788).
+
+        Only for the sensor: the probability takes its boost from the rules
+        in :meth:`_probability_from_base`, so learning never moves occupancy.
+        """
         purpose = self.purpose.purpose
         allowed = [
             a for a in model.ready if activity_fits_purpose(ActivityId(a), purpose)
