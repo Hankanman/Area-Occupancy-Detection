@@ -18,13 +18,17 @@ from custom_components.area_occupancy.panel import (
     PANEL_COMPONENT,
     PANEL_TITLE,
     PANEL_URL_PATH,
+    PanelFilesView,
     _probability_entity_id,
+    _saved_measured,
+    _saved_rooms,
     area_accuracy,
     area_detail,
     area_health,
     area_overview,
     async_register_panel,
     async_unregister_panel,
+    floor_plan,
     home,
     overview,
 )
@@ -105,6 +109,37 @@ def test_tracker_status_reads_the_room_tracker(
     assert status["holding"] is True
 
 
+async def test_page_modules_are_revalidated_on_each_load(
+    hass: HomeAssistant, hass_client_no_auth: Any
+) -> None:
+    """An upgrade can't pair the new entry module with a stale sibling."""
+    assert await async_setup_component(hass, "http", {})
+    with patch(
+        "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+        AsyncMock(),
+    ):
+        await async_register_panel(hass)
+    client = await hass_client_no_auth()
+    base = f"/{DOMAIN}/frontend/panel"
+
+    reply = await client.get(f"{base}/floor-layout.js")
+    assert reply.status == 200
+    assert reply.headers["Cache-Control"] == "no-cache"
+    assert reply.headers["Content-Type"].startswith("text/javascript")
+    assert "export function layoutHome" in await reply.text()
+    # Unchanged since: the browser keeps its copy, no body sent.
+    again = await client.get(
+        f"{base}/floor-layout.js",
+        headers={"If-None-Match": reply.headers["ETag"]},
+    )
+    assert again.status == 304
+
+    # Only the page's modules: not its notes, nothing outside the folder.
+    # (Home Assistant's own filter turns away the "..": 400 before the view.)
+    for name in ("STYLE_GUIDE.md", "demo.html", "..%2Fpanel.py", "nope.js"):
+        assert (await client.get(f"{base}/{name}")).status in (400, 404), name
+
+
 def test_overview_covers_every_area(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:
@@ -120,9 +155,7 @@ async def test_overview_subscription_sends_now_and_on_refresh(
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data[DOMAIN] = coordinator
     with (
-        patch.object(
-            hass.http, "async_register_static_paths", AsyncMock(), create=True
-        ),
+        patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             AsyncMock(),
@@ -150,9 +183,7 @@ async def test_overview_without_the_integration_is_an_error(
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data.pop(DOMAIN, None)
     with (
-        patch.object(
-            hass.http, "async_register_static_paths", AsyncMock(), create=True
-        ),
+        patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             AsyncMock(),
@@ -168,9 +199,9 @@ async def test_overview_without_the_integration_is_an_error(
 
 async def test_register_adds_the_sidebar_page(hass: HomeAssistant) -> None:
     register = AsyncMock()
-    static = AsyncMock()
+    view = Mock()
     with (
-        patch.object(hass, "http", Mock(async_register_static_paths=static)),
+        patch.object(hass, "http", Mock(register_view=view)),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             register,
@@ -178,7 +209,8 @@ async def test_register_adds_the_sidebar_page(hass: HomeAssistant) -> None:
     ):
         await async_register_panel(hass)
 
-    static.assert_awaited_once()
+    view.assert_called_once()
+    assert isinstance(view.call_args.args[0], PanelFilesView)
     kwargs = register.await_args.kwargs
     assert kwargs["frontend_url_path"] == PANEL_URL_PATH
     assert kwargs["webcomponent_name"] == PANEL_COMPONENT
@@ -324,9 +356,7 @@ async def test_home_command(
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data[DOMAIN] = coordinator
     with (
-        patch.object(
-            hass.http, "async_register_static_paths", AsyncMock(), create=True
-        ),
+        patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             AsyncMock(),
@@ -350,9 +380,7 @@ async def test_area_command(
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data[DOMAIN] = coordinator
     with (
-        patch.object(
-            hass.http, "async_register_static_paths", AsyncMock(), create=True
-        ),
+        patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             AsyncMock(),
@@ -389,9 +417,7 @@ async def test_area_command_keeps_the_details_to_admins(
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data[DOMAIN] = coordinator
     with (
-        patch.object(
-            hass.http, "async_register_static_paths", AsyncMock(), create=True
-        ),
+        patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             AsyncMock(),
@@ -547,9 +573,7 @@ async def test_accuracy_and_health_commands(
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data[DOMAIN] = coordinator
     with (
-        patch.object(
-            hass.http, "async_register_static_paths", AsyncMock(), create=True
-        ),
+        patch.object(hass.http, "register_view", Mock(), create=True),
         patch(
             "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
             AsyncMock(),
@@ -575,3 +599,117 @@ async def test_accuracy_and_health_commands(
     await client.send_json({"id": 3, "type": f"{DOMAIN}/health"})
     reply = await client.receive_json()
     assert reply["error"]["code"] == "not_loaded"
+
+
+# --- Floor plan ---
+
+
+def test_floor_plan_keeps_neighbours_that_are_aod_areas(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    names = coordinator.get_area_names()
+    area = coordinator.areas[names[0]]
+    other = next(
+        (coordinator.areas[n] for n in names[1:]),
+        None,
+    )
+    kept = [other.config.area_id] if other is not None else []
+    area.config.adjacent_areas = [*kept, "not_an_aod_area"]
+    plan = floor_plan(hass, coordinator, {"gone": [0, 0, 300, 300]})
+    mine = next(a for a in plan["areas"] if a["area_id"] == area.config.area_id)
+    # An edge to a room the plan doesn't draw is dropped (a real one stays),
+    # and so is a saved rectangle for an area that no longer exists.
+    assert mine["neighbours"] == kept
+    assert mine["purpose"] == str(area.config.purpose)
+    assert plan["rooms"] == {}
+    assert plan["measured"] == []
+    assert plan["floors"] == []
+
+
+def test_saved_rooms_drops_malformed_rectangles() -> None:
+    assert _saved_rooms(None) == {}
+    assert _saved_rooms({"rooms": "x"}) == {}
+    # The tile cells an earlier version kept are not rooms: laid out afresh.
+    assert _saved_rooms({"positions": {"a": [1, 2, 2, 1]}}) == {}
+    assert _saved_rooms(
+        {
+            "rooms": {
+                "a": [0, 0, 420, 380],
+                "b": [1, 2],
+                "c": [-1, 0, 100, 100],
+                "d": ["1", 2, 100, 100],
+                "e": [True, 0, 100, 100],
+                "f": [0, 0, 0, 100],
+                "g": [0, 0, 100, 20001],
+            }
+        }
+    ) == {"a": [0, 0, 420, 380]}
+
+
+def test_saved_measured_keeps_only_rooms_with_a_rectangle() -> None:
+    rooms = {"a": [0, 0, 420, 380], "b": [420, 0, 300, 380]}
+    assert _saved_measured(None, rooms) == []
+    assert _saved_measured({"measured": "a"}, rooms) == []
+    # Unknown rooms, non-strings and repeats are dropped; sorted.
+    assert _saved_measured({"measured": ["b", "gone", 3, "a", "b"]}, rooms) == [
+        "a",
+        "b",
+    ]
+
+
+async def test_floor_plan_save_round_trip(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_admin_user: Any,
+) -> None:
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+
+    await client.send_json(
+        {
+            "id": 1,
+            "type": f"{DOMAIN}/floor_plan/save",
+            "rooms": {area_id: [120, 0, 420, 380]},
+            # A room with no rectangle can't be measured: dropped.
+            "measured": [area_id, "no_such_room"],
+        }
+    )
+    assert (await client.receive_json())["success"] is True
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/floor_plan"})
+    reply = await client.receive_json()
+    assert reply["result"]["rooms"] == {area_id: [120, 0, 420, 380]}
+    assert reply["result"]["measured"] == [area_id]
+
+    # Beyond 200 m, or not a rectangle: refused, nothing stored.
+    # A zero-depth room fails the whole save rather than losing its place.
+    for msg_id, rect in ((3, [0, 0, 100, 20001]), (4, [0, 0]), (5, [0, 0, 100, 0])):
+        await client.send_json(
+            {
+                "id": msg_id,
+                "type": f"{DOMAIN}/floor_plan/save",
+                "rooms": {area_id: rect},
+            }
+        )
+        assert (await client.receive_json())["success"] is False
+    await client.send_json({"id": 6, "type": f"{DOMAIN}/floor_plan"})
+    assert (await client.receive_json())["result"]["rooms"] == {
+        area_id: [120, 0, 420, 380]
+    }
+
+    # Only admins move rooms: it is everyone's plan.
+    hass_admin_user.groups = []
+    await client.send_json({"id": 7, "type": f"{DOMAIN}/floor_plan/save", "rooms": {}})
+    reply = await client.receive_json()
+    assert reply["success"] is False
+    assert reply["error"]["code"] == "unauthorized"

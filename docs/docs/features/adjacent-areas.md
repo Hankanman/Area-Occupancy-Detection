@@ -50,6 +50,16 @@ The [Diagnostics export](../technical/diagnostics.md) includes a `house_context`
 
 The Occupancy page's area view shows the shift as a change in the odds, under **House context**, whenever it is noticeable.
 
+The page's **Floor plan** tab sketches the home from these neighbours and each area's purpose, one plan per Home Assistant floor. Each room starts at the size a room of its kind usually is, every pair of neighbours shares a wall with a door in it (a room added after the plan was saved goes in a row below it, joined to its neighbours by a dashed line until it's arranged), gardens go behind the house and driveways in front, and the stairs line up between floors. Each room is coloured by what decides it now, and a dot runs between neighbours when someone moves from one into the other.
+
+An admin can choose **Arrange rooms** to turn the sketch into the real plan:
+
+- **Drag a wall** to resize the rooms either side of it; the house stays in one piece, and anything outside an outer wall moves with it.
+- **Select a room** to type in its measured width and depth. Its neighbours give way, and the room is marked as measured (a ruler beside its size): walls and swaps then go round it.
+- **Drag one room onto another**, or use the arrow keys, to swap them.
+
+A change that would leave two neighbours without a wall for their door is refused, with the reason. The plan is saved for everyone, in centimetres; it is not part of any area's settings. **Auto arrange** forgets it, measurements included, and sketches the plan again.
+
 ## FAQ
 
 **Does this work immediately after I configure two areas as adjacent?**

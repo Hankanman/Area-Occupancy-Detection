@@ -177,3 +177,33 @@ def test_manifest_declares_http_and_frontend() -> None:
     manifest = json.loads((COMPONENT_DIR / "manifest.json").read_text())
     assert manifest["domain"] == DOMAIN
     assert {"http", "frontend"} <= set(manifest["dependencies"])
+
+
+def test_floor_plan_layout() -> None:
+    """The floor plan's layout rules (tests/frontend/*.test.mjs, in Node).
+
+    Neighbours share a wall for a door, each floor's house is solid and the
+    same outline as the others, the garden is behind and the driveway in
+    front, stairs are above stairs, and saved rooms (centimetres) are drawn
+    as saved.
+    """
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    # The panel's modules are plain ES modules with no package.json; Node
+    # detects that from their syntax only since 22.7.
+    version = subprocess.run(
+        [node, "--version"], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    major, minor = (int(p) for p in version.lstrip("v").split(".")[:2])
+    if (major, minor) < (22, 7):
+        pytest.skip(f"node {version} is too old (22.7 or later)")
+    tests = Path(__file__).parent / "frontend"
+    result = subprocess.run(
+        [node, "--test", *sorted(str(p) for p in tests.glob("*.test.mjs"))],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
