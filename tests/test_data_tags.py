@@ -537,7 +537,8 @@ class TestTagSource:
         self, hass: HomeAssistant
     ) -> None:
         store = TagStore(hass)
-        start, end = _ago(hours=3), _ago(hours=2)
+        start = _ago(hours=3).replace(microsecond=123456)
+        end = _ago(hours=2).replace(microsecond=654321)
         tag = await store.async_save(
             AREA,
             start=start,
@@ -546,12 +547,13 @@ class TestTagSource:
             activities=["watching_tv"],
             source=SOURCE_ACCEPTED,
         )
-        # Only the note changed: still what AOD said.
+        # Only the note changed, times back at the page's millisecond
+        # precision: still what AOD said.
         noted = await store.async_save(
             AREA,
             tag_id=tag.tag_id,
-            start=start,
-            end=end,
+            start=start.replace(microsecond=123000),
+            end=end.replace(microsecond=654000),
             occupied=True,
             activities=["watching_tv"],
             note="film night",

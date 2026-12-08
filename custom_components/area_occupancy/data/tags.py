@@ -218,6 +218,10 @@ def _parse(value: Any) -> datetime:
     return dt_util.as_utc(parsed)
 
 
+def _secs(when: datetime | None) -> datetime | None:
+    return when.replace(microsecond=0) if when is not None else None
+
+
 def _overlaps(a: Tag, b: Tag, now: datetime) -> bool:
     """Whether two tags share any time. Touching ends don't overlap.
 
@@ -369,8 +373,10 @@ class TagStore:
                     previous is not None
                     and source == SOURCE_ACCEPTED
                     and (
-                        (previous.start, previous.end, previous.occupied)
-                        != (start, end, occupied)
+                        # To the second: the page sends milliseconds, so an
+                        # untouched time can come back a few µs different.
+                        (_secs(previous.start), _secs(previous.end), previous.occupied)
+                        != (_secs(start), _secs(end), occupied)
                         or set(previous.activities) != set(acts)
                     )
                 ):
