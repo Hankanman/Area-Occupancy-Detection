@@ -1469,6 +1469,8 @@ class RoomTracker:
             self._window.clear()
             self._before = None
             self._started = False
+            self._quiet_run = 0
+            self._quiet_before = 0
             self._generation += 1
         if kinds != self.state.kinds or group != self.state.group:
             self.state.kinds = list(kinds)

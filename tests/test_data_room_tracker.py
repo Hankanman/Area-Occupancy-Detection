@@ -930,7 +930,37 @@ class TestNoDoorOnsetEdges:
         for i in range(10):
             self._look(tracker, i * STEP, False, has_doors=True)
         self._look(tracker, 10 * STEP, False, has_doors=True)
+        length = tracker.state.history.length
         # Later in the same step: the door sensor was removed, and motion starts.
-        self._look(tracker, 10 * STEP + 5, True, has_doors=False)
+        self._look(tracker, 10 * STEP + 3, True, has_doors=False)
+        assert tracker.state.history.length == length  # revised, not a new step
         steps = tracker.state.history.steps(1, None, None)
         assert steps.edge.tolist()[-1] == 1
+
+    def test_new_channels_start_the_quiet_count_again(self) -> None:
+        tracker = self._tracker()
+        for i in range(8):
+            self._look(tracker, i * STEP, False, has_doors=False)
+        tracker.configure(
+            [PIR, "binary_sensor.other"], [rt.KIND_PIR] * 2, rt.GROUP_OTHER
+        )
+        on = {PIR: False, "binary_sensor.other": False}
+        tracker.observe(
+            T0 + timedelta(seconds=8 * STEP),
+            channel_on=on,
+            doors_open=None,
+            neighbour_present={},
+            night=False,
+            has_doors=False,
+        )
+        on[PIR] = True
+        tracker.observe(
+            T0 + timedelta(seconds=9 * STEP),
+            channel_on=on,
+            doors_open=None,
+            neighbour_present={},
+            night=False,
+            has_doors=False,
+        )
+        steps = tracker.state.history.steps(2, None, None)
+        assert steps.edge.tolist()[-1] == 0
