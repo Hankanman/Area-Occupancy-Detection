@@ -37,7 +37,7 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
-from .activity import ACTIVITY_DEFINITIONS, ActivityId
+from .activity import ACTIVITY_DEFINITIONS, ActivityId, activity_fits_purpose
 from .entity_type import InputType
 from .tags import SOURCE_ACCEPTED, SOURCE_CORRECTED, SOURCE_MANUAL, Tag, tag_store
 
@@ -184,6 +184,17 @@ class ActivityModel:
                     rest.add(sample)
             self._rest_cache[candidates] = rest
         return rest
+
+    def prepare(self, allowed: Iterable[str] | None) -> None:
+        """Build "everything else" for the live candidates ahead of time.
+
+        Called in the executor after a fit, so the first live prediction
+        doesn't scan every sample on the event loop.
+        """
+        allowed = set(allowed) if allowed is not None else None
+        _ = self._rest_for(
+            frozenset(a for a in self.ready if allowed is None or a in allowed)
+        )
 
     def _pooled_rate(self, entity_id: str) -> float:
         seen = self._pooled.seen.get(entity_id, 0.0)
@@ -354,7 +365,12 @@ async def async_fit_area(hass: HomeAssistant, area: Area) -> ActivityModel | Non
         {entity_id: e.type.input_type for entity_id, e in entities.items()},
     )
     _LOGGER.debug("Activity model for %s: %s", area.area_name, model.summary())
-    return model if model.ready else None
+    if not model.ready:
+        return None
+    purpose = area.purpose.purpose
+    allowed = [a for a in model.ready if activity_fits_purpose(ActivityId(a), purpose)]
+    await hass.async_add_executor_job(model.prepare, allowed)
+    return model
 
 
 def leave_one_day_out(

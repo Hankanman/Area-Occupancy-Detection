@@ -229,6 +229,8 @@ async def test_fit_area_from_tags_and_recorder(hass, coordinator) -> None:
         model = await async_fit_area(hass, area)
     assert model is not None
     assert model.ready == {"reading"}
+    # "Everything else" was built in the fit, not on the first live read.
+    assert frozenset({"reading"}) in model._rest_cache  # noqa: SLF001
     learned = model.predict({"light.lamp": True})
     assert learned is not None and learned.activity_id == "reading"
     assert model.predict({"light.lamp": False}) is None
