@@ -40,6 +40,7 @@ from .const import (
 from .data.forecast import build_aggregate_time_priors, build_area_time_priors
 from .data.prior import DEFAULT_SLOT_MINUTES, PRIOR_FACTOR
 from .data.purpose import get_default_decay_half_life
+from .data.tags import ACTIVITIES, MAX_ACTIVITIES, MAX_NOTE_LENGTH, TagError, tag_store
 from .utils import get_coordinator
 
 if TYPE_CHECKING:
@@ -66,6 +67,26 @@ BACKFILL_ROOM_TRACKER_SCHEMA = vol.Schema(
 GET_TIME_PRIORS_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
+    }
+)
+
+TAG_AREA_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
+        vol.Required("occupied"): cv.boolean,
+        vol.Optional("activities", default=list): vol.All(
+            cv.ensure_list, [vol.In(list(ACTIVITIES))], vol.Length(max=MAX_ACTIVITIES)
+        ),
+        vol.Optional("note", default=""): vol.All(str, vol.Length(max=MAX_NOTE_LENGTH)),
+        vol.Optional("start"): cv.datetime,
+        vol.Optional("end"): cv.datetime,
+    }
+)
+
+END_AREA_TAG_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
+        vol.Optional("at"): cv.datetime,
     }
 )
 
@@ -642,6 +663,47 @@ async def _set_area_option(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
     }
 
 
+def _tag_area_id(hass: HomeAssistant, area_id: str) -> str:
+    """The area id if it names an AOD area; otherwise a validation error."""
+    _, area = _find_area_by_area_id(get_coordinator(hass), area_id)
+    if area is None:
+        raise ServiceValidationError(
+            f"No configured area found for area_id '{area_id}'"
+        )
+    return area_id
+
+
+async def _tag_area(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    """Tag a period in an area (#773): reference data, never the live state.
+
+    With no start the tag starts now; with no end it stays open until
+    ``end_area_tag`` or the area's next tag.
+    """
+    area_id = _tag_area_id(hass, call.data[CONF_AREA_ID])
+    try:
+        tag = await tag_store(hass).async_save(
+            area_id,
+            start=call.data.get("start") or dt_util.utcnow(),
+            end=call.data.get("end"),
+            occupied=call.data["occupied"],
+            activities=call.data["activities"],
+            note=call.data["note"],
+        )
+    except TagError as err:
+        raise ServiceValidationError(str(err)) from err
+    return tag.as_dict()
+
+
+async def _end_area_tag(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    """End the area's open tag, now or at ``at``."""
+    area_id = _tag_area_id(hass, call.data[CONF_AREA_ID])
+    try:
+        tag = await tag_store(hass).async_end(area_id, call.data.get("at"))
+    except TagError as err:
+        raise ServiceValidationError(str(err)) from err
+    return {"ended": tag.as_dict() if tag is not None else None}
+
+
 async def async_setup_services(hass: HomeAssistant) -> None:
     """Register custom services for area occupancy."""
 
@@ -663,6 +725,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_set_area_option(call: ServiceCall) -> dict[str, Any]:
         return await _set_area_option(hass, call)
+
+    async def handle_tag_area(call: ServiceCall) -> dict[str, Any]:
+        return await _tag_area(hass, call)
+
+    async def handle_end_area_tag(call: ServiceCall) -> dict[str, Any]:
+        return await _end_area_tag(hass, call)
 
     # Register service with async wrapper function
     hass.services.async_register(
@@ -713,6 +781,22 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         supports_response=SupportsResponse.OPTIONAL,
     )
 
+    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
+        DOMAIN,
+        "tag_area",
+        handle_tag_area,
+        schema=TAG_AREA_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
+    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
+        DOMAIN,
+        "end_area_tag",
+        handle_end_area_tag,
+        schema=END_AREA_TAG_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
 
 def async_unload_services(hass: HomeAssistant) -> None:
     """Remove the domain services.
@@ -727,5 +811,7 @@ def async_unload_services(hass: HomeAssistant) -> None:
         "backfill_room_tracker",
         "get_time_priors",
         "set_area_option",
+        "tag_area",
+        "end_area_tag",
     ):
         hass.services.async_remove(DOMAIN, service)

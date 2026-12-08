@@ -73,10 +73,6 @@
                         "description": "Configure motion and presence sensors",
                         "data": {
                             "motion_sensors": "Motion/Presence Sensors",
-                        "partial_coverage_sensors": "Sensors covering part of the room",
-                        "whole_room_sensors": "Sensors covering the whole room",
-                    "partial_coverage_sensors": "Sensors covering part of the room",
-                    "whole_room_sensors": "Sensors covering the whole room",
                             "partial_coverage_sensors": "Sensors covering part of the room",
                             "whole_room_sensors": "Sensors covering the whole room",
                             "weight_motion": "Motion Weight",
@@ -86,10 +82,6 @@
                         },
                         "data_description": {
                             "motion_sensors": "These will be used to detect occupancy and presence. They can be motion sensors, occupancy sensors, or presence sensors.",
-                        "partial_coverage_sensors": "Optional. Sensors above that only see part of the room, such as a bed or chair sensor. When one is off, the room tracker doesn't take that as the room being empty. Leave empty and it learns this itself.",
-                        "whole_room_sensors": "Optional. Sensors above that see the whole room, such as a ceiling mmWave sensor, for when the room tracker wrongly learns one covers only part of it.",
-                    "partial_coverage_sensors": "Optional. Sensors above that only see part of the room, such as a bed or chair sensor. When one is off, the room tracker doesn't take that as the room being empty. Leave empty and it learns this itself.",
-                    "whole_room_sensors": "Optional. Sensors above that see the whole room, such as a ceiling mmWave sensor, for when the room tracker wrongly learns one covers only part of it.",
                             "partial_coverage_sensors": "Optional. Sensors above that only see part of the room, such as a bed or chair sensor. When one is off, the room tracker doesn't take that as the room being empty. Leave empty and it learns this itself.",
                             "whole_room_sensors": "Optional. Sensors above that see the whole room, such as a ceiling mmWave sensor, for when the room tracker wrongly learns one covers only part of it.",
                             "weight_motion": "The weight given to motion sensor inputs in the occupancy calculation.",
@@ -607,10 +599,6 @@
                         "description": "Configure motion and presence sensors",
                         "data": {
                             "motion_sensors": "Motion/Presence Sensors",
-                        "partial_coverage_sensors": "Sensors covering part of the room",
-                        "whole_room_sensors": "Sensors covering the whole room",
-                    "partial_coverage_sensors": "Sensors covering part of the room",
-                    "whole_room_sensors": "Sensors covering the whole room",
                             "partial_coverage_sensors": "Sensors covering part of the room",
                             "whole_room_sensors": "Sensors covering the whole room",
                             "weight_motion": "Motion Weight",
@@ -620,10 +608,6 @@
                         },
                         "data_description": {
                             "motion_sensors": "These will be used to detect occupancy and presence. They can be motion sensors, occupancy sensors, or presence sensors.",
-                        "partial_coverage_sensors": "Optional. Sensors above that only see part of the room, such as a bed or chair sensor. When one is off, the room tracker doesn't take that as the room being empty. Leave empty and it learns this itself.",
-                        "whole_room_sensors": "Optional. Sensors above that see the whole room, such as a ceiling mmWave sensor, for when the room tracker wrongly learns one covers only part of it.",
-                    "partial_coverage_sensors": "Optional. Sensors above that only see part of the room, such as a bed or chair sensor. When one is off, the room tracker doesn't take that as the room being empty. Leave empty and it learns this itself.",
-                    "whole_room_sensors": "Optional. Sensors above that see the whole room, such as a ceiling mmWave sensor, for when the room tracker wrongly learns one covers only part of it.",
                             "partial_coverage_sensors": "Optional. Sensors above that only see part of the room, such as a bed or chair sensor. When one is off, the room tracker doesn't take that as the room being empty. Leave empty and it learns this itself.",
                             "whole_room_sensors": "Optional. Sensors above that see the whole room, such as a ceiling mmWave sensor, for when the room tracker wrongly learns one covers only part of it.",
                             "weight_motion": "The weight given to motion sensor inputs in the occupancy calculation.",
@@ -1275,6 +1259,50 @@
                     "description": "The same switch as wasp_enabled, under its configuration key."
                 }
             }
+        },
+        "tag_area": {
+            "name": "Tag area",
+            "description": "Record that an area was occupied or clear over a period, and what was happening. Tags are reference data for checking accuracy; they never change the area's occupancy.",
+            "fields": {
+                "area_id": {
+                    "name": "Area",
+                    "description": "The area to tag."
+                },
+                "occupied": {
+                    "name": "Occupied",
+                    "description": "Whether someone was in the area."
+                },
+                "activities": {
+                    "name": "Activities",
+                    "description": "What was happening, if anything."
+                },
+                "note": {
+                    "name": "Note",
+                    "description": "Anything else worth remembering about this period."
+                },
+                "start": {
+                    "name": "Start",
+                    "description": "When the period started. Leave empty for now."
+                },
+                "end": {
+                    "name": "End",
+                    "description": "When the period ended. Leave empty to keep the tag open until End area tag is called or the area's next tag starts."
+                }
+            }
+        },
+        "end_area_tag": {
+            "name": "End area tag",
+            "description": "End the area's open tag.",
+            "fields": {
+                "area_id": {
+                    "name": "Area",
+                    "description": "The area whose open tag to end."
+                },
+                "at": {
+                    "name": "At",
+                    "description": "When it ended. Leave empty for now."
+                }
+            }
         }
     },
     "issues": {
@@ -1364,8 +1392,6 @@
                         "motion_sensors": "Motion/Presence Sensors",
                         "partial_coverage_sensors": "Sensors covering part of the room",
                         "whole_room_sensors": "Sensors covering the whole room",
-                    "partial_coverage_sensors": "Sensors covering part of the room",
-                    "whole_room_sensors": "Sensors covering the whole room",
                         "weight_motion": "Motion Weight",
                         "motion_timeout": "Motion Timeout",
                         "motion_prob_given_true": "P(Active | Occupied)",
@@ -1375,8 +1401,6 @@
                         "motion_sensors": "These will be used to detect occupancy and presence. They can be motion sensors, occupancy sensors, or presence sensors.",
                         "partial_coverage_sensors": "Optional. Sensors above that only see part of the room, such as a bed or chair sensor. When one is off, the room tracker doesn't take that as the room being empty. Leave empty and it learns this itself.",
                         "whole_room_sensors": "Optional. Sensors above that see the whole room, such as a ceiling mmWave sensor, for when the room tracker wrongly learns one covers only part of it.",
-                    "partial_coverage_sensors": "Optional. Sensors above that only see part of the room, such as a bed or chair sensor. When one is off, the room tracker doesn't take that as the room being empty. Leave empty and it learns this itself.",
-                    "whole_room_sensors": "Optional. Sensors above that see the whole room, such as a ceiling mmWave sensor, for when the room tracker wrongly learns one covers only part of it.",
                         "weight_motion": "The weight given to motion sensor inputs in the occupancy calculation.",
                         "motion_timeout": "For PIR-style motion sensors, which pulse briefly per detection and go quiet while someone sits still, each detection keeps counting in full for this long after the sensor turns off, before the area starts to clear, and is learned as occupied time. That bridges the gaps between detections instead of treating them as empty. Sensors that hold \"on\" while someone is there (most mmWave presence sensors) aren't extended; the integration tells the two apart from each sensor's own history.",
                         "motion_prob_given_true": "The probability that a motion sensor is active when the area is actually occupied. Higher values (closer to 1.0) mean the motion sensor is more reliable when the area is occupied. Default: 0.95 (95%).",
@@ -1590,8 +1614,6 @@
                 "prob_true_must_exceed_false": "P(Active | Occupied) must be greater than P(Active | Not Occupied).",
                 "coverage_in_both": "A sensor can't cover both part of the room and the whole room.",
                 "coverage_not_motion": "Coverage settings can only name this area's own motion/presence sensors.",
-            "coverage_in_both": "A sensor can't cover both part of the room and the whole room.",
-            "coverage_not_motion": "Coverage settings can only name this area's own motion/presence sensors.",
                 "invalid_threshold": "Threshold must be between 1 and 100.",
                 "invalid_weight": "Weight must be between 0 and 1.",
                 "invalid_decay_half_life": "Decay half-life must be 0 (use purpose default) or between 10 seconds and 1 hour.",
@@ -1610,6 +1632,47 @@
                 "area_required": "Select a Home Assistant area first.",
                 "area_already_configured": "That area is already configured.",
                 "reconfigure_successful": "The area's settings were saved."
+            }
+        }
+    },
+    "selector": {
+        "activity": {
+            "options": {
+                "sleeping": "Sleeping",
+                "napping": "Napping",
+                "relaxing": "Relaxing",
+                "reading": "Reading",
+                "watching_tv": "Watching TV",
+                "listening_to_music": "Listening to music",
+                "gaming": "Gaming",
+                "working": "Working",
+                "studying": "Studying",
+                "call": "Phone or video call",
+                "cooking": "Cooking",
+                "barbecue": "Barbecue",
+                "eating": "Eating",
+                "washing_up": "Washing up",
+                "showering": "Showering",
+                "bathing": "Bathing",
+                "using_the_toilet": "Using the toilet",
+                "getting_ready": "Getting ready",
+                "guests": "Guests",
+                "socialising": "Socialising",
+                "playing": "Playing",
+                "childcare": "Childcare",
+                "pets": "Pets",
+                "exercising": "Exercising",
+                "hobby": "Hobby",
+                "diy": "DIY",
+                "gardening": "Gardening",
+                "car": "Working on or with the car",
+                "cleaning": "Cleaning",
+                "tidying": "Tidying",
+                "laundry": "Laundry",
+                "storage": "Fetching or storing things",
+                "passing_through": "Passing through",
+                "arriving_or_leaving": "Arriving or leaving",
+                "other": "Other (see note)"
             }
         }
     }
