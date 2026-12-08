@@ -14,7 +14,7 @@ which Home Assistant can't unregister, so that part is done once per start.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 import logging
 import math
@@ -35,7 +35,7 @@ from homeassistant.components.websocket_api import (
     async_register_command,  # pyright: ignore[reportUnknownVariableType]
     websocket_command,  # pyright: ignore[reportUnknownVariableType]
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import (
     area_registry as ar,
     config_validation as cv,
@@ -69,11 +69,13 @@ from .data.metrics import (
 )
 from .data.prior import DEFAULT_SLOT_MINUTES
 from .data.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
+from .data.suggestions import suggest_tags
 from .data.tags import (
     ACTIVITIES,
     MAX_ACTIVITIES,
     MAX_NOTE_LENGTH,
     TAG_SOURCES,
+    Tag,
     TagError,
     activities_for,
     score_tags_by_source,
@@ -982,6 +984,8 @@ _TAGS_SCHEMA: VolDictType = {
     vol.Required("area_id"): str,
     vol.Optional("start"): cv.datetime,
     vol.Optional("end"): cv.datetime,
+    # Also suggest tags from AOD's own history over start..end (#788).
+    vol.Optional("suggest", default=False): bool,
 }
 
 
@@ -999,13 +1003,88 @@ async def ws_tags(
     tags = await tag_store(hass).async_list(
         msg["area_id"], msg.get("start"), msg.get("end")
     )
+    suggestions: list[dict[str, Any]] = []
+    if msg.get("suggest") and msg.get("start") and msg.get("end"):
+        suggestions = await _suggestions(hass, area, msg["start"], msg["end"], tags)
     connection.send_result(
         msg["id"],
         {
             "tags": [t.as_dict() for t in tags],
             "activities": activities_for(str(area.config.purpose)),
+            "suggestions": suggestions,
         },
     )
+
+
+async def _suggestions(
+    hass: HomeAssistant, area: Area, start: datetime, end: datetime, tags: list[Tag]
+) -> list[dict[str, Any]]:
+    """Suggested tags (#788) from the area's recorded state and activity."""
+    occ_id = area.occupancy_entity_id
+    if occ_id is None:
+        return []
+    registry = er.async_get(hass)
+    occ_entry = registry.async_get(occ_id)
+    by_key: dict[str, str] = {}
+    if occ_entry is not None and occ_entry.device_id:
+        by_key = {
+            e.translation_key: e.entity_id
+            for e in er.async_entries_for_device(registry, occ_entry.device_id)
+            if e.translation_key in ("detected_activity", "activity_confidence")
+        }
+    ids = [occ_id, *by_key.values()]
+    start, end = dt_util.as_utc(start), min(dt_util.as_utc(end), dt_util.utcnow())
+    if end <= start:
+        return []
+    history_by_id = await get_instance(hass).async_add_executor_job(
+        partial(
+            history.get_significant_states,
+            hass,
+            start,
+            end,
+            ids,
+            include_start_time_state=True,
+            significant_changes_only=False,
+            minimal_response=True,
+            no_attributes=True,
+        )
+    )
+
+    def series(entity_id: str | None, parse: Callable[[str], Any]) -> list[Any]:
+        if entity_id is None:
+            return []
+        return [
+            (dt_util.as_utc(s.last_changed), parse(s.state))
+            for s in history_by_id.get(entity_id, [])
+            if isinstance(s, State)
+        ] + [
+            (dt_util.parse_datetime(s["last_changed"]), parse(s["state"]))
+            for s in history_by_id.get(entity_id, [])
+            if isinstance(s, dict)
+        ]
+
+    def as_float(value: str) -> float | None:
+        try:
+            return float(value)
+        except ValueError:
+            return None
+
+    occupied = sorted(
+        series(occ_id, lambda v: True if v == "on" else False if v == "off" else None),
+        key=lambda p: p[0],
+    )
+    activity = sorted(
+        series(by_key.get("detected_activity"), lambda v: v), key=lambda p: p[0]
+    )
+    confidence = sorted(
+        series(by_key.get("activity_confidence"), as_float), key=lambda p: p[0]
+    )
+    return [
+        s.as_dict()
+        for s in suggest_tags(
+            occupied, activity, start, end, tags=tags, confidence=confidence or None
+        )
+    ]
 
 
 _TAGS_SAVE_SCHEMA: VolDictType = {

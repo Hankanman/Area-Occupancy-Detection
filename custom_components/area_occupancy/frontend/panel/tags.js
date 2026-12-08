@@ -72,8 +72,26 @@ export function tagSummary(tag) {
  * The band of tags under the time axis, over the window `start`..`end`
  * (epoch ms). Each tag is a button that opens it; a moment is a narrow mark.
  */
-export function tagRowHtml(tags, start, end, now = Date.now()) {
+export function tagRowHtml(tags, start, end, now = Date.now(), suggestions = []) {
   const span = end - start;
+  // AOD's own suggestions (#788): dashed and faded, under any real tag.
+  const suggested = (suggestions || [])
+    .map((s, i) => {
+      const from = Date.parse(s.start);
+      const to = Date.parse(s.end);
+      if (!(to >= start && from <= end)) return "";
+      const left = Math.max(0, ((from - start) / span) * 100);
+      const width = Math.max(0, Math.min(100, ((to - start) / span) * 100) - left);
+      const unsure = s.confidence !== null && s.confidence !== undefined && s.confidence < 0.5;
+      const label = unsure ? "What was this?" : tagSummary(s);
+      const confidence = s.confidence !== null && s.confidence !== undefined
+        ? ` · AOD ${Math.round(s.confidence * 100)}% sure` : "";
+      return `<button type="button" class="tag-pill suggested ${s.occupied ? "occupied" : "clear"}${unsure ? " unsure" : ""}"
+        data-suggestion="${i}" title="Suggested: ${escape(tagSummary(s))}${confidence}. Click to accept or correct."
+        style="inset-inline-start: ${left.toFixed(3)}%; width: max(6px, ${width.toFixed(3)}%)">
+        <span>${escape(label)}</span></button>`;
+    })
+    .join("");
   const pills = (tags || [])
     .map((tag) => {
       const from = Date.parse(tag.start);
@@ -90,7 +108,8 @@ export function tagRowHtml(tags, start, end, now = Date.now()) {
         <span>${escape(label)}</span></button>`;
     })
     .join("");
-  return `<div class="tag-row" aria-label="Tags">${pills || `<span class="tag-empty">Drag across the graph to tag a period</span>`}</div>`;
+  const all = suggested + pills;
+  return `<div class="tag-row" aria-label="Tags">${all || `<span class="tag-empty">Drag across the graph to tag a period</span>`}</div>`;
 }
 
 // <input type="datetime-local"> works in local time, without a zone.
@@ -209,9 +228,32 @@ class TagEditor extends HTMLElement {
     this.dispatchEvent(new CustomEvent("tag-close", { bubbles: true, composed: true }));
   }
 
+  /** Whether a suggestion's draft differs from what AOD said (#788). */
+  _corrected() {
+    const d = this._draft;
+    const s = d.suggestion;
+    if (!s) return false;
+    const minute = (ms) => Math.round(ms / 60e3);
+    const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+    return (
+      minute(d.start) !== minute(Date.parse(s.start)) ||
+      d.end === null || minute(d.end) !== minute(Date.parse(s.end)) ||
+      d.occupied !== s.occupied ||
+      !same(d.activities, s.activities || [])
+    );
+  }
+
   _render() {
     const d = this._draft;
     const editing = Boolean(d.tag_id);
+    const suggestion = d.suggestion;
+    const sure = suggestion && suggestion.confidence !== null && suggestion.confidence !== undefined
+      ? ` AOD was ${Math.round(suggestion.confidence * 100)}% sure of the activity.` : "";
+    const title = editing ? "Edit tag" : suggestion ? "Suggested tag" : "Tag a period";
+    const intro = suggestion
+      ? `What AOD detected in ${escape(this._areaName)}.${escape(sure)} Accept it if it's right, or change it first.`
+      : `What really happened in ${escape(this._areaName)}. Tags are kept to check AOD against; they never change its occupancy.`;
+    const saveLabel = suggestion ? (this._corrected() ? "Save correction" : "Accept") : "Save";
     const offered = this._activities.filter((a) => this._showAll || a.suggested || d.activities.includes(a.id));
     const hiddenCount = this._activities.length - offered.length;
     const chips = offered
@@ -223,8 +265,8 @@ class TagEditor extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <div class="backdrop" data-close></div>
       <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="tag-title">
-        <h2 id="tag-title">${editing ? "Edit tag" : "Tag a period"}</h2>
-        <p class="secondary">What really happened in ${escape(this._areaName)}. Tags are kept to check AOD against; they never change its occupancy.</p>
+        <h2 id="tag-title">${title}</h2>
+        <p class="secondary">${intro}</p>
         <fieldset>
           <legend>Was anyone there?</legend>
           <div class="choice" role="group">
@@ -255,7 +297,7 @@ class TagEditor extends HTMLElement {
           ${editing ? `<ha-button appearance="plain" variant="danger" data-delete${this._busy ? " disabled" : ""}>Delete</ha-button>` : ""}
           <span class="spacer"></span>
           <ha-button appearance="plain" data-close>Cancel</ha-button>
-          <ha-button data-save${this._busy ? " disabled" : ""}>Save</ha-button>
+          <ha-button data-save${this._busy ? " disabled" : ""}>${saveLabel}</ha-button>
         </div>
         ${this._error ? `<p class="error" role="alert">${escape(this._error)}</p>` : ""}
       </div>`;
@@ -272,6 +314,10 @@ class TagEditor extends HTMLElement {
     if (field === "start") d.start = fromLocalValue(event.target.value);
     else if (field === "end") d.end = fromLocalValue(event.target.value);
     else if (field === "note") d.note = event.target.value;
+    if (d.suggestion && (field === "start" || field === "end")) {
+      const save = this.shadowRoot.querySelector("[data-save]");
+      if (save) save.textContent = this._corrected() ? "Save correction" : "Accept";
+    }
     else if (field === "open") {
       d.end = event.target.checked ? null : Date.now();
       this._render();
@@ -330,6 +376,7 @@ class TagEditor extends HTMLElement {
       note: d.note.trim(),
     };
     if (d.tag_id) payload.tag_id = d.tag_id;
+    if (d.suggestion) payload.source = this._corrected() ? "corrected" : "accepted";
     this.dispatchEvent(new CustomEvent("tag-save", { bubbles: true, composed: true, detail: payload }));
   }
 }
@@ -360,6 +407,9 @@ export const tagsCss = `
 .tag-pill.clear { --tag-c: var(--secondary-text-color, #5e5e5e); background: repeating-linear-gradient(45deg,
   color-mix(in srgb, var(--tag-c) 16%, var(--card-background-color, #fff)) 0 4px, var(--card-background-color, #fff) 4px 8px); }
 .tag-pill.open { border-inline-end-style: dashed; }
+.tag-pill.suggested { border-style: dashed; opacity: .6; background: var(--card-background-color, #fff); }
+.tag-pill.suggested.unsure { --tag-c: var(--warning-color, #ffa600); opacity: .8; }
+.tag-pill.suggested:hover, .tag-pill.suggested:focus-visible { opacity: 1; }
 .tag-pill:hover, .tag-pill:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 0; z-index: 1; }
 .tag-selection {
   position: absolute; inset-block: 0; pointer-events: none; display: none;
