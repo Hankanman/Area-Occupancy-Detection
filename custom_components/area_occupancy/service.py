@@ -697,7 +697,10 @@ async def _tag_area(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
 async def _end_area_tag(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
     """End the area's open tag, now or at ``at``."""
     area_id = _tag_area_id(hass, call.data[CONF_AREA_ID])
-    tag = await tag_store(hass).async_end(area_id, call.data.get("at"))
+    try:
+        tag = await tag_store(hass).async_end(area_id, call.data.get("at"))
+    except TagError as err:
+        raise ServiceValidationError(str(err)) from err
     return {"ended": tag.as_dict() if tag is not None else None}
 
 

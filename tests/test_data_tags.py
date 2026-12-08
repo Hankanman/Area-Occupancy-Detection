@@ -436,3 +436,17 @@ async def test_earlier_history_can_be_tagged_before_an_open_tag(
             AREA, start=_ago(hours=4), end=_ago(minutes=30), occupied=False
         )
     assert len(await store.async_list(AREA)) == 3
+
+
+async def test_ending_an_open_tag_checks_for_overlap(hass: HomeAssistant) -> None:
+    """#781 review: ending at the start can't land on a moment already there."""
+    store = TagStore(hass)
+    start = _ago(hours=1)
+    await store.async_save(AREA, start=start, end=None, occupied=True)
+    await store.async_save(AREA, start=start, end=start, occupied=False)
+    with pytest.raises(TagError) as err:
+        await store.async_end(AREA, start)
+    assert err.value.code == "overlap"
+    # Ending later is fine.
+    ended = await store.async_end(AREA, _ago(minutes=30))
+    assert ended is not None

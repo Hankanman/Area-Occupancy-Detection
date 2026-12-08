@@ -389,7 +389,10 @@ class TagStore:
             return tag
 
     async def async_end(self, area_id: str, at: datetime | None = None) -> Tag | None:
-        """End the area's open tag at ``at`` (now); None if none is open."""
+        """End the area's open tag at ``at`` (now); None if none is open.
+
+        Raises :class:`TagError` if the ended tag would overlap another.
+        """
         now = dt_util.utcnow()
         at = _parse(at) if at is not None else now
         async with self._lock:
@@ -397,7 +400,21 @@ class TagStore:
             tag = next((t for t in areas.get(area_id, []) if t.end is None), None)
             if tag is None:
                 return None
-            tag.end = max(min(at, now, tag.start + MAX_TAG_DURATION), tag.start)
+            end = max(min(at, now, tag.start + MAX_TAG_DURATION), tag.start)
+            ended = Tag(tag.tag_id, tag.start, end, tag.occupied)
+            clash = next(
+                (
+                    t
+                    for t in areas.get(area_id, [])
+                    if t is not tag and _overlaps(t, ended, now)
+                ),
+                None,
+            )
+            if clash is not None:
+                raise TagError(
+                    "overlap", f"Overlaps the tag from {clash.start.isoformat()}"
+                )
+            tag.end = end
             tag.updated = now
             await self._save(areas)
             return tag
