@@ -233,11 +233,11 @@ class TagEditor extends HTMLElement {
     const d = this._draft;
     const s = d.suggestion;
     if (!s) return false;
-    const minute = (ms) => Math.round(ms / 60e3);
+    // Exact: an untouched time is the parsed original; any edit changes it.
     const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
     return (
-      minute(d.start) !== minute(Date.parse(s.start)) ||
-      d.end === null || minute(d.end) !== minute(Date.parse(s.end)) ||
+      d.start !== Date.parse(s.start) ||
+      d.end === null || d.end !== Date.parse(s.end) ||
       d.occupied !== s.occupied ||
       !same(d.activities, s.activities || [])
     );
@@ -376,7 +376,14 @@ class TagEditor extends HTMLElement {
       note: d.note.trim(),
     };
     if (d.tag_id) payload.tag_id = d.tag_id;
-    if (d.suggestion) payload.source = this._corrected() ? "corrected" : "accepted";
+    if (d.suggestion) {
+      const s = d.suggestion;
+      payload.source = this._corrected() ? "corrected" : "accepted";
+      // An untouched end keeps the server's own precision (µs), so it can't
+      // overlap the real tag it was cut against by a rounding error.
+      if (d.start === Date.parse(s.start)) payload.start = s.start;
+      if (d.end !== null && d.end === Date.parse(s.end)) payload.end = s.end;
+    }
     this.dispatchEvent(new CustomEvent("tag-save", { bubbles: true, composed: true, detail: payload }));
   }
 }

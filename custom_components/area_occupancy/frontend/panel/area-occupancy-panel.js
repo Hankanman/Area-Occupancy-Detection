@@ -591,6 +591,9 @@ class AreaOccupancyPanel extends HTMLElement {
     // A live window moves: keyed to the minute so it refetches as it does.
     const key = `${areaId}|${this._range}|${this._timelineEnd ?? Math.floor(end / 60e3)}`;
     if (!force && key === this._tags.key) return;
+    // Another area: its predecessor's suggestions must not be acted on
+    // while (or if) this one's load is pending or fails.
+    if (this._tags.suggestionsArea !== areaId) this._tags.suggestions = [];
     this._tags.key = key;
     try {
       const reply = await this._hass.callWS({
@@ -606,11 +609,13 @@ class AreaOccupancyPanel extends HTMLElement {
         list: reply.tags || [],
         activities: reply.activities || [],
         suggestions: reply.suggestions || [],
+        suggestionsArea: areaId,
         error: null,
       });
     } catch (err) {
       if (key !== this._tags.key) return;
       this._tags.error = err?.message || String(err);
+      this._tags.suggestions = [];
     }
     this._renderContent();
   }
@@ -653,7 +658,8 @@ class AreaOccupancyPanel extends HTMLElement {
   async _acceptAll() {
     const areaId = this._timelineSource()?.detail?.area_id;
     const suggestions = [...this._tags.suggestions];
-    if (!areaId || !suggestions.length || this._acceptingAll) return;
+    if (!areaId || areaId !== this._tags.suggestionsArea) return;
+    if (!suggestions.length || this._acceptingAll) return;
     this._acceptingAll = true;
     this._renderContent();
     let failed = 0;
@@ -2060,7 +2066,7 @@ class AreaOccupancyPanel extends HTMLElement {
     if (suggestion) {
       if (event.type !== "click") return;
       const s = this._tags.suggestions[Number(suggestion.dataset.suggestion)];
-      if (s) {
+      if (s && this._timelineSource()?.detail?.area_id === this._tags.suggestionsArea) {
         this._openTagEditor({
           start: Date.parse(s.start),
           end: Date.parse(s.end),
