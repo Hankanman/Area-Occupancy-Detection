@@ -246,6 +246,9 @@ class TestFit:
         for key in range(4):
             fixed = rt._fixed_transitions(key, learn_quiet=True)  # noqa: SLF001
             for (i, j), value in fixed.items():
+                # Arrivals with no cue are floored (#778), above the fixed value.
+                if key < 2 and j == rt.ACTIVE and i in (rt.EMPTY, rt.PHANTOM):
+                    value = max(value, rt.ARRIVAL_FLOOR)
                 assert fitted.transitions[key, i, j] == pytest.approx(value)
             assert fitted.transitions[key].sum(axis=1) == pytest.approx(
                 np.ones(rt.STATES)
@@ -964,3 +967,38 @@ class TestNoDoorOnsetEdges:
         )
         steps = tracker.state.history.steps(2, None, None)
         assert steps.edge.tolist()[-1] == 0
+
+
+class TestPhantomBounds:
+    """#778: phantom can't hold a person, and a missed arrival is recoverable."""
+
+    def _params(self) -> rt.TrackerParams:
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
+        params = tracker.params.copy()
+        params.transitions[0][rt.EMPTY] = [0.0, 0.0, 0.999, 0.001]
+        params.transitions[0][rt.PHANTOM] = [0.0, 0.0, 0.02, 0.98]
+        params.emissions[0][rt.PHANTOM, 0, 1] = 0.95  # fitted above active's
+        return params
+
+    def test_arrivals_are_floored_and_rows_still_sum_to_one(self) -> None:
+        params = rt.floor_arrival(self._params())
+        for key in (0, 1):
+            m = params.transitions[key]
+            assert m[rt.EMPTY, rt.ACTIVE] >= rt.ARRIVAL_FLOOR
+            assert m[rt.PHANTOM, rt.ACTIVE] >= rt.ARRIVAL_FLOOR
+            assert np.allclose(m.sum(axis=1), 1.0)
+
+    def test_continued_activity_never_favours_phantom(self) -> None:
+        params = rt.tie_phantom(self._params(), [rt.KIND_PIR])
+        table = params.emissions[0]
+        assert (table[rt.PHANTOM, :, 1] <= table[rt.ACTIVE, :, 1]).all()
+
+    def test_a_tracker_uses_the_bounded_values(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
+        tracker.state.params = self._params()
+        params = tracker.params
+        assert params.transitions[0][rt.EMPTY, rt.ACTIVE] >= rt.ARRIVAL_FLOOR
+        table = params.emissions[0]
+        assert table[rt.PHANTOM, 0, 1] <= table[rt.ACTIVE, 0, 1]
