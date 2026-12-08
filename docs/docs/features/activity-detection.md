@@ -8,13 +8,15 @@ The system evaluates a set of predefined activities against the current sensor s
 
 ## Available Activities
 
+The sensor shares one list of activities with tags (the Occupancy page's timeline and the `tag_area` action): every activity you can tag is a state the sensor can take. Today only the activities below have built-in rules, so only they are detected; the rest are listed so the sensor's states, history and automations already cover them as later releases add detection.
+
 | Activity | Description | Allowed Room Purposes |
 | --- | --- | --- |
 | **Showering** | Hot water running in a bathroom | Bathroom |
 | **Bathing** | Extended bathroom use with door closed | Bathroom |
 | **Cooking** | Active kitchen use with appliances and environmental changes | Kitchen |
 | **Watching TV** | Media playback on a TV or receiver | Living Room, Media Room, Bedroom |
-| **Listening to Music** | Audio playback on a speaker | Living Room, Media Room, Office |
+| **Listening to music** | Audio playback on a speaker | Living Room, Media Room, Office |
 | **Working** | Desk work with computer/appliance use | Office |
 | **Eating** | Seated meal time with environmental cues | Dining Room |
 | **Sleeping** | Sleep detected via sleep presence sensor | Bedroom |

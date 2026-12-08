@@ -20,6 +20,7 @@ from ..const import (
 )
 from .entity_type import InputType
 from .purpose import AreaPurpose
+from .tags import ACTIVITIES
 
 if TYPE_CHECKING:
     from ..area.area import Area
@@ -41,18 +42,76 @@ _MIN_SEPARATION_IN_STD = 0.5
 
 
 class ActivityId(StrEnum):
-    """Detectable activities."""
+    """The Detected activity sensor's states (#788).
 
-    BATHING = "bathing"
-    COOKING = "cooking"
-    EATING = "eating"
+    One list with tags: every activity in ``data.tags.ACTIVITIES``, plus
+    ``idle`` (occupied, no activity recognised) and ``unoccupied``, the two
+    states that aren't activities. Only activities with a rule in
+    ``ACTIVITY_DEFINITIONS`` are detected today; the rest are states the
+    sensor can take once an area's tags teach it them.
+    """
+
     IDLE = "idle"
-    LISTENING_TO_MUSIC = "listening_to_music"
-    SHOWERING = "showering"
-    SLEEPING = "sleeping"
     UNOCCUPIED = "unoccupied"
+    # Rest
+    SLEEPING = "sleeping"
+    NAPPING = "napping"
+    RELAXING = "relaxing"
+    READING = "reading"
     WATCHING_TV = "watching_tv"
+    LISTENING_TO_MUSIC = "listening_to_music"
+    GAMING = "gaming"
+    # Work and study
     WORKING = "working"
+    STUDYING = "studying"
+    CALL = "call"
+    # Food
+    COOKING = "cooking"
+    BARBECUE = "barbecue"
+    EATING = "eating"
+    WASHING_UP = "washing_up"
+    # Personal care
+    SHOWERING = "showering"
+    BATHING = "bathing"
+    USING_THE_TOILET = "using_the_toilet"
+    GETTING_READY = "getting_ready"
+    # People
+    GUESTS = "guests"
+    SOCIALISING = "socialising"
+    PLAYING = "playing"
+    CHILDCARE = "childcare"
+    PETS = "pets"
+    # Activity
+    EXERCISING = "exercising"
+    HOBBY = "hobby"
+    DIY = "diy"
+    GARDENING = "gardening"
+    CAR = "car"
+    # Housework
+    CLEANING = "cleaning"
+    TIDYING = "tidying"
+    LAUNDRY = "laundry"
+    STORAGE = "storage"
+    # Movement
+    PASSING_THROUGH = "passing_through"
+    ARRIVING_OR_LEAVING = "arriving_or_leaving"
+    # Anything else
+    OTHER = "other"
+
+
+# The two states that aren't activities.
+NON_ACTIVITY_STATES: frozenset[ActivityId] = frozenset(
+    {ActivityId.IDLE, ActivityId.UNOCCUPIED}
+)
+
+
+def activity_fits_purpose(activity_id: ActivityId, purpose: AreaPurpose) -> bool:
+    """Whether ``activity_id`` may be detected in an area with ``purpose``.
+
+    The purposes come from the tag list (``data.tags.ACTIVITIES``), so tags
+    and detection agree on where an activity can happen.
+    """
+    return purpose in ACTIVITIES.get(activity_id.value, frozenset())
 
 
 class EnvironmentalCondition(StrEnum):

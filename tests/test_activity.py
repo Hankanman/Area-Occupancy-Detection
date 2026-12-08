@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -15,17 +17,20 @@ from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinato
 from custom_components.area_occupancy.data import activity as activity_module
 from custom_components.area_occupancy.data.activity import (
     ACTIVITY_DEFINITIONS,
+    NON_ACTIVITY_STATES,
     ActivityDefinition,
     ActivityId,
     DetectedActivity,
     Indicator,
     _environmental_signal_strength,
+    activity_fits_purpose,
     detect_activity,
 )
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
+from custom_components.area_occupancy.data.tags import ACTIVITIES
 from custom_components.area_occupancy.data.types import GaussianParams
 
 # ruff: noqa: SLF001
@@ -819,9 +824,15 @@ class TestActivityIdEnum:
             assert isinstance(activity.value, str)
             assert len(activity.value) > 0
 
-    def test_expected_members(self) -> None:
-        """Verify expected members exist."""
-        expected = {
+    def test_one_list_with_tags(self) -> None:
+        """The sensor's states are the tag activities plus idle and unoccupied."""
+        actual = {a.value for a in ActivityId}
+        assert actual == set(ACTIVITIES) | {"idle", "unoccupied"}
+        assert {a.value for a in NON_ACTIVITY_STATES} == {"idle", "unoccupied"}
+
+    def test_existing_states_keep_their_values(self) -> None:
+        """States from before #788 keep their values: history and automations."""
+        before = {
             "bathing",
             "cooking",
             "eating",
@@ -833,8 +844,31 @@ class TestActivityIdEnum:
             "watching_tv",
             "working",
         }
-        actual = {a.value for a in ActivityId}
-        assert actual == expected
+        assert before <= {a.value for a in ActivityId}
+
+    def test_every_state_has_a_label(self) -> None:
+        """strings.json and en.json label every state the sensor can take."""
+        root = Path(activity_module.__file__).parent.parent
+        for rel in ("strings.json", "translations/en.json"):
+            data = json.loads((root / rel).read_text(encoding="utf-8"))
+            states = data["entity"]["sensor"]["detected_activity"]["state"]
+            assert set(states) == {a.value for a in ActivityId}, rel
+
+    def test_rules_fit_their_tag_purposes(self) -> None:
+        """A rule is only offered where the tag list says the activity fits."""
+        for defn in ACTIVITY_DEFINITIONS:
+            assert defn.purposes, defn.activity_id
+            for purpose in defn.purposes:
+                assert activity_fits_purpose(defn.activity_id, purpose), (
+                    defn.activity_id,
+                    purpose,
+                )
+
+    def test_fits_purpose(self) -> None:
+        """Purposes come from the tag list; idle and unoccupied fit nowhere."""
+        assert activity_fits_purpose(ActivityId.BARBECUE, AreaPurpose.GARDEN)
+        assert not activity_fits_purpose(ActivityId.BARBECUE, AreaPurpose.BATHROOM)
+        assert not activity_fits_purpose(ActivityId.IDLE, AreaPurpose.SOCIAL)
 
 
 # ─── Device Class Filtering ─────────────────────────────────────────
