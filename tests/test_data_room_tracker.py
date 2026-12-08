@@ -982,8 +982,15 @@ class TestPhantomBounds:
         return params
 
     def test_arrivals_are_floored_and_rows_still_sum_to_one(self) -> None:
-        params = rt.floor_arrival(self._params())
-        for key in (0, 1):
+        params = self._params()
+        params.transitions[1][rt.EMPTY] = [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+        ]  # nothing on the diagonal
+        params = rt.floor_arrival(params)
+        for key in range(4):
             m = params.transitions[key]
             assert m[rt.EMPTY, rt.ACTIVE] >= rt.ARRIVAL_FLOOR
             assert m[rt.PHANTOM, rt.ACTIVE] >= rt.ARRIVAL_FLOOR
@@ -1002,3 +1009,10 @@ class TestPhantomBounds:
         assert params.transitions[0][rt.EMPTY, rt.ACTIVE] >= rt.ARRIVAL_FLOOR
         table = params.emissions[0]
         assert table[rt.PHANTOM, 0, 1] <= table[rt.ACTIVE, 0, 1]
+
+    def test_a_cue_never_makes_an_arrival_less_likely(self) -> None:
+        params = rt.floor_arrival(self._params())
+        for night in (0, 1):
+            quiet, cued = params.transitions[night], params.transitions[2 + night]
+            for source in (rt.EMPTY, rt.PHANTOM):
+                assert cued[source, rt.ACTIVE] >= quiet[source, rt.ACTIVE]

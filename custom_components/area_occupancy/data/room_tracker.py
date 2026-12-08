@@ -738,19 +738,31 @@ ARRIVAL_FLOOR = 0.001
 
 
 def floor_arrival(params: TrackerParams) -> TrackerParams:
-    """Raise empty -> active and phantom -> active, with no cue, to ``ARRIVAL_FLOOR``.
+    """Raise empty -> active and phantom -> active to ``ARRIVAL_FLOOR``, in place.
 
-    In place (#778). The second lets someone first taken for a phantom be
+    For every key (#778), so a cue never makes an arrival less likely than
+    no cue does. The second lets someone first taken for a phantom be
     recognised once their activity goes on: without it, a fitted 0 made the
-    mistake permanent.
+    mistake permanent. Staying put gives up the difference, and only what it
+    can't cover comes from the rest of the row in proportion, so the row
+    still sums to 1 (a never-transition stays 0).
     """
-    for key in (0, 1):  # no signal, day and night
-        m = params.transitions[key]
+    for m in params.transitions:
         for source in (EMPTY, PHANTOM):
             short = ARRIVAL_FLOOR - m[source, ACTIVE]
-            if short > 0:
-                m[source, ACTIVE] = ARRIVAL_FLOOR
-                m[source, source] = max(m[source, source] - short, 0.0)
+            if short <= 0:
+                continue
+            m[source, ACTIVE] = ARRIVAL_FLOOR
+            # From staying put first, which leaves the fixed rates as they
+            # are; only what that can't cover comes from the rest.
+            take = min(short, m[source, source])
+            m[source, source] -= take
+            left = short - take
+            if left > 0:
+                others = [j for j in range(STATES) if j not in (source, ACTIVE)]
+                pool = sum(m[source, j] for j in others)
+                for j in others:
+                    m[source, j] -= left * m[source, j] / pool if pool > 0 else 0.0
     return params
 
 
