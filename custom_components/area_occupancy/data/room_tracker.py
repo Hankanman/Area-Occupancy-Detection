@@ -1412,6 +1412,11 @@ class RoomTracker:
         self._window: deque[tuple[list[bool], bool]] = deque(maxlen=SIGNAL_WINDOW_STEPS)
         self._doors_open: bool = False
         self._has_doors: bool = True
+        #: Seen, quiet steps in a row before the current one, and the count
+        #: the current step started from (for a revise). An unseen step
+        #: breaks the run: an outage isn't quiet (#777).
+        self._quiet_run: int = 0
+        self._quiet_before: int = 0
         self._neighbours: dict[str, bool] = {}
         self._defaults: TrackerParams | None = None
         #: Bumped when the channels change, so a fit of the old room is refused.
@@ -1553,7 +1558,7 @@ class RoomTracker:
                 # An unreadable look doesn't revise the step: the last
                 # readable one stands (unseen, not quiet).
                 if observed and slot == last and self._before is not None:
-                    self._revise(on, doors_open, neighbour_present, night)
+                    self._revise(on, doors_open, neighbour_present, night, has_doors)
                 return
             missing = slot - last - 1
             if not observed:
@@ -1575,9 +1580,11 @@ class RoomTracker:
             or _rising(
                 doors_open, neighbour_present, self._doors_open, self._neighbours
             )
-            or (not has_doors and self._onset(on, list(self._window)))
+            or (not has_doors and self._onset(on, self._quiet_run))
         )
         self._has_doors = has_doors
+        self._quiet_before = self._quiet_run
+        self._quiet_run = 0 if any(on) else self._quiet_run + 1
         self._before = (list(self._belief), self._doors_open, dict(self._neighbours))
         self._edge = edge
         self._doors_open = doors_open
@@ -1598,11 +1605,9 @@ class RoomTracker:
         self._before = None
 
     @staticmethod
-    def _onset(on: list[bool], before: list[tuple[list[bool], bool]]) -> bool:
-        """Whether ``on`` starts activity after ``ONSET_QUIET_SECONDS`` of quiet."""
-        if not any(on) or len(before) < _ONSET_QUIET_STEPS:
-            return False
-        return not any(any(seen) for seen, _ in before[-_ONSET_QUIET_STEPS:])
+    def _onset(on: list[bool], quiet_steps: int) -> bool:
+        """Whether ``on`` starts activity after ``ONSET_QUIET_SECONDS`` seen quiet."""
+        return any(on) and quiet_steps >= _ONSET_QUIET_STEPS
 
     def _revise(
         self,
@@ -1610,6 +1615,7 @@ class RoomTracker:
         doors_open: bool,
         neighbour_present: dict[str, bool],
         night: bool,
+        has_doors: bool = True,
     ) -> None:
         """Redo the step in progress with a later look."""
         if self._before is None:
@@ -1618,8 +1624,10 @@ class RoomTracker:
         self._edge = (
             self._edge
             or _rising(doors_open, neighbour_present, doors_before, neighbours_before)
-            or (not self._has_doors and self._onset(on, list(self._window)[:-1]))
+            or (not has_doors and self._onset(on, self._quiet_before))
         )
+        self._has_doors = has_doors
+        self._quiet_run = 0 if any(on) else self._quiet_before + 1
         self._doors_open = doors_open
         self._neighbours = dict(neighbour_present)
         self.state.history.replace_last(
@@ -1633,6 +1641,7 @@ class RoomTracker:
         """Carry the belief across ``missing`` unseen steps (no evidence)."""
         if missing <= 0:
             return
+        self._quiet_run = 0  # unseen steps aren't quiet
         silent = [False] * len(self.state.channels)
         for _ in range(min(missing, SIGNAL_WINDOW_STEPS)):
             self._window.append((silent, False))

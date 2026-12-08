@@ -895,3 +895,42 @@ class TestTiePhantom:
         )
         pir = params.emissions[1]
         assert not np.array_equal(pir[rt.PHANTOM], pir[rt.EMPTY])
+
+
+class TestNoDoorOnsetEdges:
+    """#777 review: the cue needs seen quiet, and a revise uses the current setting."""
+
+    def _tracker(self) -> rt.RoomTracker:
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
+        return tracker
+
+    def _look(self, tracker: rt.RoomTracker, t: float, pir: bool, **kwargs) -> None:
+        tracker.observe(
+            T0 + timedelta(seconds=t),
+            channel_on={PIR: pir},
+            doors_open=None,
+            neighbour_present={},
+            night=False,
+            **kwargs,
+        )
+
+    def test_an_outage_is_not_quiet(self) -> None:
+        tracker = self._tracker()
+        for i in range(3):
+            self._look(tracker, i * STEP, False, has_doors=False)
+        for i in range(3, 10):  # 70 s the sensors can't be read
+            self._look(tracker, i * STEP, False, has_doors=False, observed=False)
+        self._look(tracker, 10 * STEP, True, has_doors=False)
+        steps = tracker.state.history.steps(1, None, None)
+        assert steps.edge.tolist()[-1] == 0
+
+    def test_a_revise_uses_the_current_door_setting(self) -> None:
+        tracker = self._tracker()
+        for i in range(10):
+            self._look(tracker, i * STEP, False, has_doors=True)
+        self._look(tracker, 10 * STEP, False, has_doors=True)
+        # Later in the same step: the door sensor was removed, and motion starts.
+        self._look(tracker, 10 * STEP + 5, True, has_doors=False)
+        steps = tracker.state.history.steps(1, None, None)
+        assert steps.edge.tolist()[-1] == 1
