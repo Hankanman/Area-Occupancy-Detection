@@ -607,13 +607,19 @@ async def test_accuracy_and_health_commands(
 def test_floor_plan_keeps_neighbours_that_are_aod_areas(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:
-    area = coordinator.areas[coordinator.get_area_names()[0]]
-    area.config.adjacent_areas = ["not_an_aod_area"]
+    names = coordinator.get_area_names()
+    area = coordinator.areas[names[0]]
+    other = next(
+        (coordinator.areas[n] for n in names[1:]),
+        None,
+    )
+    kept = [other.config.area_id] if other is not None else []
+    area.config.adjacent_areas = [*kept, "not_an_aod_area"]
     plan = floor_plan(hass, coordinator, {"gone": [0, 0, 300, 300]})
     mine = next(a for a in plan["areas"] if a["area_id"] == area.config.area_id)
-    # An edge to a room the plan doesn't draw is dropped, and so is a saved
-    # rectangle for an area that no longer exists.
-    assert mine["neighbours"] == []
+    # An edge to a room the plan doesn't draw is dropped (a real one stays),
+    # and so is a saved rectangle for an area that no longer exists.
+    assert mine["neighbours"] == kept
     assert mine["purpose"] == str(area.config.purpose)
     assert plan["rooms"] == {}
     assert plan["measured"] == []
@@ -686,7 +692,8 @@ async def test_floor_plan_save_round_trip(
     assert reply["result"]["measured"] == [area_id]
 
     # Beyond 200 m, or not a rectangle: refused, nothing stored.
-    for msg_id, rect in ((3, [0, 0, 100, 20001]), (4, [0, 0])):
+    # A zero-depth room fails the whole save rather than losing its place.
+    for msg_id, rect in ((3, [0, 0, 100, 20001]), (4, [0, 0]), (5, [0, 0, 100, 0])):
         await client.send_json(
             {
                 "id": msg_id,
@@ -695,10 +702,14 @@ async def test_floor_plan_save_round_trip(
             }
         )
         assert (await client.receive_json())["success"] is False
+    await client.send_json({"id": 6, "type": f"{DOMAIN}/floor_plan"})
+    assert (await client.receive_json())["result"]["rooms"] == {
+        area_id: [120, 0, 420, 380]
+    }
 
     # Only admins move rooms: it is everyone's plan.
     hass_admin_user.groups = []
-    await client.send_json({"id": 5, "type": f"{DOMAIN}/floor_plan/save", "rooms": {}})
+    await client.send_json({"id": 7, "type": f"{DOMAIN}/floor_plan/save", "rooms": {}})
     reply = await client.receive_json()
     assert reply["success"] is False
     assert reply["error"]["code"] == "unauthorized"

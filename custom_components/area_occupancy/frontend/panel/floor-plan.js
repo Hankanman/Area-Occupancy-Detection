@@ -121,7 +121,10 @@ const planStyle = sheet(`
 }
 .floor-title ha-icon { --mdc-icon-size: 20px; color: var(--secondary-text-color); }
 .scroller { overflow-x: auto; padding-block-end: var(--ha-space-2, 8px); }
-.plan { position: relative; }
+/* A plan is a map, not text: left to right in every language, so the tiles
+   and the SVG walls agree. The names inside still read in their own direction. */
+.plan { position: relative; direction: ltr; }
+.tile .name, .tile .state { unicode-bidi: plaintext; }
 svg.links { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
 /* Pulses run over the tiles (and a dragged one). */
 svg.pulses { z-index: 3; }
@@ -306,6 +309,8 @@ class AodFloorPlan extends HTMLElement {
     const byId = new Map(this._plan.areas.map((r) => [r.area_id, r]));
     for (const id of entered) {
       for (const n of byId.get(id)?.neighbours ?? []) {
+        // Only from a room that has emptied: one still occupied wasn't left.
+        if (next.get(n)?.occupied) continue;
         const seen = this._lastOccupied.get(n) ?? 0;
         if (now - seen <= MOVE_WINDOW_MS) this._pulse(n, id);
       }
@@ -524,7 +529,7 @@ class AodFloorPlan extends HTMLElement {
     for (const tile of this.shadowRoot.querySelectorAll(".tile[data-area-id]")) {
       const live = this._live.get(tile.dataset.areaId);
       const state = roomState(live);
-      tile.className = `tile k-${tile.dataset.kind || "indoor"} s-${state.key}${live?.tracker?.holding && live.method === "tracker" ? " holding" : ""}${tile.classList.contains("dragging") ? " dragging" : ""}`;
+      tile.className = `tile k-${tile.dataset.kind || "indoor"} s-${state.key}${live?.tracker?.holding && live.method === "tracker" ? " holding" : ""}${["dragging", "drop", "selected"].filter((c) => tile.classList.contains(c)).map((c) => ` ${c}`).join("")}`;
       const p = Number(live?.probability ?? 0);
       const on = Number(live?.method === "tracker" ? live?.tracker?.on_threshold : live?.threshold) || 0;
       const clear = live?.method === "tracker" ? Number(live?.tracker?.clear_threshold) : null;
@@ -682,11 +687,18 @@ class AodFloorPlan extends HTMLElement {
         target = next;
       }
     };
-    const up = () => {
+    const up = (e) => {
       tile.removeEventListener("pointermove", move);
       tile.removeEventListener("pointerup", up);
       tile.removeEventListener("pointercancel", up);
       tile.classList.remove("dragging");
+      // A cancelled gesture changes nothing.
+      if (e?.type === "pointercancel") {
+        if (target) this.shadowRoot.querySelector(`.tile[data-area-id="${CSS.escape(target)}"]`)?.classList.remove("drop");
+        tile.style.insetInlineStart = `${left}px`;
+        tile.style.insetBlockStart = `${top}px`;
+        return;
+      }
       if (target) {
         this._swap(id, target);
         this.shadowRoot.querySelector(`.tile[data-area-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
@@ -782,16 +794,21 @@ class AodFloorPlan extends HTMLElement {
     handle.classList.add("dragging");
     // The drawing is rebuilt as the wall moves, so follow the pointer on the
     // window rather than on the handle.
+    let delta = 0; // the latest pointer position, applied by the next frame or on release
+    const apply = () => {
+      const result = delta ? moveWall(rooms, start, wall, delta, measured) : { rects: start };
+      if (result.rects) last = result;
+      return result;
+    };
     const move = (e) => {
       const pixels = ((wall.vertical ? e.clientX : e.clientY) - from) * (wall.vertical && rtl ? -1 : 1);
-      const delta = Math.round(pixels / scale / PX_PER_M / 0.05) * 0.05;
+      delta = Math.round(pixels / scale / PX_PER_M / 0.05) * 0.05;
       if (pending) return;
       pending = requestAnimationFrame(() => {
         pending = null;
-        const result = delta ? moveWall(rooms, start, wall, delta, measured) : { rects: start };
+        const result = apply();
         if (result.rects) {
           // Drawn, not yet kept: it is kept when the wall is let go.
-          last = result;
           this._note = "";
           this._layouts.set(floor, result.rects);
           this._render();
@@ -803,11 +820,19 @@ class AodFloorPlan extends HTMLElement {
         this.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(floor)}"] .handle[data-wall="${handle.dataset.wall}"]`)?.classList.add("dragging");
       });
     };
-    const up = () => {
+    const up = (e) => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
       if (pending) cancelAnimationFrame(pending);
+      if (e?.type === "pointercancel") {
+        // A cancelled gesture changes nothing.
+        this._layouts.set(floor, start);
+        this._render();
+        return;
+      }
+      const result = apply(); // the last move, even if no frame drew it yet
+      if (!result.rects) this._refuse(result);
       if (last.rects !== start) {
         const note = this._note;
         this._commit(floor, last.rects);
@@ -828,6 +853,7 @@ class AodFloorPlan extends HTMLElement {
   /** Open (or close, with null) a room's measurements. */
   _select(id) {
     this._selected = id;
+    this._draft = null;
     this._note = "";
     this._render();
     if (id) this.shadowRoot.querySelector(".editor input")?.focus();
@@ -835,6 +861,7 @@ class AodFloorPlan extends HTMLElement {
 
   /** The measurements form for the selected room, while arranging. */
   _editor(nameOf, measured) {
+    const draft = this._draft?.id === this._selected ? this._draft : null;
     const id = this._selected;
     const rect = id && this._rects[id];
     if (!this._editing || !rect) return "";
@@ -843,8 +870,8 @@ class AodFloorPlan extends HTMLElement {
       <div class="editor" role="group" aria-label="${escape(`Measurements of ${nameOf.get(id)}`)}">
         <div class="what">${escape(nameOf.get(id))}
           <span class="hint">${isMeasured ? "Measured" : "Estimated: type in what you measured"}</span></div>
-        <label>Width (m)<input name="width" type="number" inputmode="decimal" min="${MIN_ROOM_SIDE}" max="50" step="0.01" value="${rect.w.toFixed(2)}"></label>
-        <label>Depth (m)<input name="depth" type="number" inputmode="decimal" min="${MIN_ROOM_SIDE}" max="50" step="0.01" value="${rect.h.toFixed(2)}"></label>
+        <label>Width (m)<input name="width" type="number" inputmode="decimal" min="${MIN_ROOM_SIDE}" max="50" step="0.01" value="${escape(draft?.width ?? rect.w.toFixed(2))}"></label>
+        <label>Depth (m)<input name="depth" type="number" inputmode="decimal" min="${MIN_ROOM_SIDE}" max="50" step="0.01" value="${escape(draft?.depth ?? rect.h.toFixed(2))}"></label>
         <button type="button" data-edit-action="apply">${isMeasured ? "Update" : "Set as measured"}</button>
         ${isMeasured ? `<button type="button" class="plain" data-edit-action="estimate">Mark as estimated</button>` : ""}
         <button type="button" class="plain" data-edit-action="close">Close</button>
@@ -855,8 +882,10 @@ class AodFloorPlan extends HTMLElement {
   _applyMeasurements() {
     const id = this._selected;
     if (!id) return;
-    const read = (name) => Number(String(this.shadowRoot.querySelector(`.editor input[name="${name}"]`)?.value).replace(",", "."));
-    const [width, depth] = [read("width"), read("depth")];
+    const raw = (name) => String(this.shadowRoot.querySelector(`.editor input[name="${name}"]`)?.value ?? "");
+    // Kept so a refusal's redraw shows what was typed, not the room's size.
+    this._draft = { id, width: raw("width"), depth: raw("depth") };
+    const [width, depth] = [this._draft.width, this._draft.depth].map((v) => (v.trim() ? Number(v.replace(",", ".")) : NaN));
     if (!(width >= MIN_ROOM_SIDE && depth >= MIN_ROOM_SIDE && width <= 50 && depth <= 50)) {
       this._note = `Measurements go from ${MIN_ROOM_SIDE.toFixed(1)} m to 50 m.`;
       this._render();
@@ -869,6 +898,7 @@ class AodFloorPlan extends HTMLElement {
       this._refuse(result);
       return;
     }
+    this._draft = null;
     measured.add(id);
     this._commit(floor, result.rects, measured);
   }

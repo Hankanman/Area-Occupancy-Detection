@@ -1576,8 +1576,11 @@ class AreaOccupancyPanel extends HTMLElement {
     const state = this._plan;
     if (!this._hass || state.loading) return;
     state.loading = true;
+    // An edit made while this is in flight is newer than its reply.
+    const revision = state.revision ?? 0;
     try {
-      state.data = await this._hass.callWS({ type: FLOOR_PLAN });
+      const data = await this._hass.callWS({ type: FLOOR_PLAN });
+      if ((state.revision ?? 0) === revision || !state.data) state.data = data;
       state.error = null;
     } catch (err) {
       state.error = err?.message || err?.code || String(err);
@@ -1590,6 +1593,7 @@ class AreaOccupancyPanel extends HTMLElement {
   /** Keep where the rooms are now; {} goes back to the automatic layout. */
   async _savePlan(rooms, measured = []) {
     const state = this._plan;
+    state.revision = (state.revision ?? 0) + 1;
     // In place: the element has drawn the move already, and keeping the
     // same object keeps it (and the focus on the moved room) on the next
     // refresh. Only a change in the save's outcome redraws the card.

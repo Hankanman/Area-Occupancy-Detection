@@ -530,6 +530,9 @@ function grounds(rooms, kindOf, house, W, H, areas) {
     list.sort((a, b) => along(a) - along(b) || (a < b ? -1 : 1));
     const depth = side === "back" ? GARDEN_DEPTH : DRIVEWAY_DEPTH;
     const y = side === "back" ? -depth : H;
+    // Outbuildings share the whole side: one never starts before the last
+    // ends, so two off narrow strips sit side by side, not on top.
+    let free = -Infinity;
     list.forEach((id, i) => {
       const x = (W * i) / list.length;
       const g = { x, y, w: W / list.length, h: depth };
@@ -537,27 +540,40 @@ function grounds(rooms, kindOf, house, W, H, areas) {
       const sheds = [...nbrs.get(id)].filter((n) => kindOf.get(n) === "outbuilding" && !rects[n]).sort();
       const sizes = sheds.map(footprint);
       const total = sizes.reduce((s, f) => s + f.w, 0) + APART * Math.max(0, sheds.length - 1);
-      let sx = g.x + (g.w - total) / 2;
+      let sx = Math.max(g.x + (g.w - total) / 2, free);
       sheds.forEach((s, k) => {
         const f = sizes[k];
         rects[s] = { x: sx, y: side === "back" ? g.y - f.h : g.y + g.h, w: f.w, h: f.h };
         sx += f.w + APART;
       });
+      if (sheds.length) free = sx;
     });
   }
   return rects;
 }
+
+/** How wide a row of loose rooms grows before it wraps, in metres. */
+const ROW_WRAP_M = 60;
 
 /** Rooms laid in a row below everything else (no neighbours on the floor, or no room for them). */
 function row(ids, rects, areas) {
   const all = Object.values(rects);
   let y = all.length ? Math.max(...all.map((r) => r.y + r.h)) + APART : 0;
   let x = all.length ? Math.min(...all.map((r) => r.x)) : 0;
+  const left = x;
+  let tallest = 0;
   const out = {};
   for (const id of ids) {
     const side = Math.max(2.5, Math.sqrt(areas.get(id) ?? DEFAULT_M2));
+    // Wrap well inside the 200 m a saved plan may span.
+    if (x > left && x + side - left > ROW_WRAP_M) {
+      x = left;
+      y += tallest + APART;
+      tallest = 0;
+    }
     out[id] = { x, y, w: side, h: side };
     x += side + APART;
+    tallest = Math.max(tallest, side);
   }
   return out;
 }
@@ -605,9 +621,11 @@ export function layoutHome(given, saved = {}) {
   let outline = null; // {W, H}, chosen on the first floor laid out
   const placed = {}; // every room so far, for the stairs above
   for (const f of order) {
-    if (f.rooms.some((r) => saved[r.area_id])) {
+    // Own keys only: an area id like "constructor" mustn't find Object's.
+    const has = (id) => Object.hasOwn(saved, id);
+    if (f.rooms.some((r) => has(r.area_id))) {
       const rects = {};
-      for (const r of f.rooms) if (saved[r.area_id]) rects[r.area_id] = fromSaved(r.area_id);
+      for (const r of f.rooms) if (has(r.area_id)) rects[r.area_id] = fromSaved(r.area_id);
       Object.assign(rects, row(f.rooms.filter((r) => !rects[r.area_id]).map((r) => r.area_id), rects, areas));
       out.set(f.floor_id, rects);
       Object.assign(placed, rects);
@@ -828,10 +846,9 @@ export function moveWall(rooms, rects, wall, delta, measured = new Set()) {
   }
   const before = apart(rooms, rects);
   const after = apart(rooms, next);
-  if (after.length > before.length) {
-    const parted = after.filter(([p, q]) => !before.some(([c, d]) => c === p && d === q));
-    return { refused: "parted", ids: parted.flat(), pairs: parted };
-  }
+  // By pair, not count: trading one door for another still parts neighbours.
+  const parted = after.filter(([p, q]) => !before.some(([c, d]) => c === p && d === q));
+  if (parted.length) return { refused: "parted", ids: parted.flat(), pairs: parted };
   return { rects: next };
 }
 
@@ -885,9 +902,7 @@ export function swapRooms(rooms, rects, a, b, measured = new Set()) {
   const next = { ...rects, [a]: rects[b], [b]: rects[a] };
   const before = apart(rooms, rects);
   const after = apart(rooms, next);
-  if (after.length > before.length) {
-    const parted = after.filter(([p, q]) => !before.some(([c, d]) => c === p && d === q));
-    return { refused: parted };
-  }
+  const parted = after.filter(([p, q]) => !before.some(([c, d]) => c === p && d === q));
+  if (parted.length) return { refused: parted };
   return { rects: next };
 }

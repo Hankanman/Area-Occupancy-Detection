@@ -50,7 +50,7 @@ The [Diagnostics export](../technical/diagnostics.md) includes a `house_context`
 
 The Occupancy page's area view shows the shift as a change in the odds, under **House context**, whenever it is noticeable.
 
-The page's **Floor plan** tab sketches the home from these neighbours and each area's purpose, one plan per Home Assistant floor. Each room starts at the size a room of its kind usually is, every pair of neighbours shares a wall with a door in it, gardens go behind the house and driveways in front, and the stairs line up between floors. Each room is coloured by what decides it now, and a dot runs between neighbours when someone moves from one into the other.
+The page's **Floor plan** tab sketches the home from these neighbours and each area's purpose, one plan per Home Assistant floor. Each room starts at the size a room of its kind usually is, every pair of neighbours shares a wall with a door in it (a room added after the plan was saved goes in a row below it, joined to its neighbours by a dashed line until it's arranged), gardens go behind the house and driveways in front, and the stairs line up between floors. Each room is coloured by what decides it now, and a dot runs between neighbours when someone moves from one into the other.
 
 An admin can choose **Arrange rooms** to turn the sketch into the real plan:
 

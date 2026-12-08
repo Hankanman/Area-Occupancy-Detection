@@ -190,6 +190,14 @@ def test_floor_plan_layout() -> None:
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
+    # The panel's modules are plain ES modules with no package.json; Node
+    # detects that from their syntax only since 22.7.
+    version = subprocess.run(
+        [node, "--version"], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    major, minor = (int(p) for p in version.lstrip("v").split(".")[:2])
+    if (major, minor) < (22, 7):
+        pytest.skip(f"node {version} is too old (22.7 or later)")
     tests = Path(__file__).parent / "frontend"
     result = subprocess.run(
         [node, "--test", *sorted(str(p) for p in tests.glob("*.test.mjs"))],

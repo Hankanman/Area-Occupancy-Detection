@@ -1751,12 +1751,16 @@ class RoomTracker:
                 "reason": state.threshold_reason,
             },
             "probability": round(self.probability, 4),
-            "belief": {
-                name: round(value, 4)
-                for name, value in zip(
-                    ("active", "still", "empty", "phantom"), self._belief, strict=True
-                )
-            },
+            "belief": self.belief_summary(),
+        }
+
+    def belief_summary(self) -> dict[str, float]:
+        """The belief by state name, rounded: one read of one list."""
+        return {
+            name: round(value, 4)
+            for name, value in zip(
+                ("active", "still", "empty", "phantom"), self._belief, strict=True
+            )
         }
 
 

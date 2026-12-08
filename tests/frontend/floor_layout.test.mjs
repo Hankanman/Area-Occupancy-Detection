@@ -197,8 +197,12 @@ for (const [name, floors] of Object.entries(HOMES)) {
       const rects = layout.get(f.floor_id);
       assert.deepEqual(apart(f.rooms, rects), [], `${f.floor_id}: neighbours without a door`);
       const here = house(f.rooms, rects);
-      for (let i = 0; i < here.inside.length; i += 1) {
-        for (let j = i + 1; j < here.inside.length; j += 1) assert.ok(!overlaps(here.inside[i], here.inside[j]), `${f.floor_id}: rooms overlap`);
+      // Every rectangle, outside too: two garages can overlap off their gardens.
+      const every = Object.entries(rects);
+      for (let i = 0; i < every.length; i += 1) {
+        for (let j = i + 1; j < every.length; j += 1) {
+          assert.ok(!overlaps(every[i][1], every[j][1]), `${f.floor_id}: ${every[i][0]} and ${every[j][0]} overlap`);
+        }
       }
       assert.ok(near(here.inside.reduce((s, r) => s + area(r), 0), area(here.outline)), `${f.floor_id}: gaps in the house`);
       if (outline) for (const k of ["x", "y", "w", "h"]) assert.ok(near(outline[k], here.outline[k]), `${f.floor_id}: outline ${k} differs`);
@@ -268,4 +272,30 @@ test("an area left on the default purpose is laid out by its name", () => {
   const named = homeLayouts.NO_PURPOSES;
   assert.deepEqual([...kinds(NO_PURPOSES[1].rooms)], [...kinds(ground)]);
   assert.ok(area(named.get("first").ensuite) < 6);
+});
+
+test("garages off two narrow garden strips don't overlap", () => {
+  const rooms = [
+    { area_id: "room", area_name: "Room", purpose: "social", neighbours: ["g1", "g2"] },
+    { area_id: "g1", area_name: "Garden 1", purpose: "garden", neighbours: ["room", "c1"] },
+    { area_id: "g2", area_name: "Garden 2", purpose: "garden", neighbours: ["room", "c2"] },
+    { area_id: "c1", area_name: "Garage 1", purpose: "garage", neighbours: ["g1"] },
+    { area_id: "c2", area_name: "Garage 2", purpose: "garage", neighbours: ["g2"] },
+  ];
+  const rects = layoutHome([{ floor_id: "f", level: 0, rooms }]).get("f");
+  assert.ok(!overlaps(rects.c1, rects.c2));
+});
+
+test("forty loose rooms stay within what a plan can save", () => {
+  const rooms = Array.from({ length: 40 }, (_, i) => ({ area_id: `r${i}`, area_name: `Room ${i}`, purpose: "social", neighbours: [] }));
+  const rects = Object.values(layoutHome([{ floor_id: "f", level: 0, rooms }]).get("f"));
+  const xs = rects.flatMap((r) => [r.x, r.x + r.w]);
+  const ys = rects.flatMap((r) => [r.y, r.y + r.h]);
+  assert.ok(Math.max(...xs) - Math.min(...xs) < 200 && Math.max(...ys) - Math.min(...ys) < 200);
+});
+
+test("an area id that is an Object property isn't taken as saved", () => {
+  const rooms = [{ area_id: "constructor", area_name: "Constructor", purpose: "social", neighbours: [] }];
+  const rects = layoutHome([{ floor_id: "f", level: 0, rooms }], {}).get("f");
+  assert.ok(rects.constructor.w > 0);
 });

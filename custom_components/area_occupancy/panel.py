@@ -258,7 +258,9 @@ def _tracker_status(area: Area) -> dict[str, Any] | None:
             in_use and area.tick_occupied() and area.tick_probability() < on
         ),
         # What it thinks the room is doing now: the floor plan's colours.
-        "belief": tracker.summary().get("belief"),
+        # Only the belief: the full summary reads the state twice and runs
+        # in the executor here, where configure() could swap it between.
+        "belief": tracker.belief_summary(),
     }
 
 
@@ -875,6 +877,14 @@ async def ws_floor_plan_save(
 ) -> None:
     """Keep where the user put the rooms (admins: it is everyone's plan)."""
     rooms = _saved_rooms({"rooms": msg["rooms"]})
+    if len(rooms) != len(msg["rooms"]):
+        # A rectangle the plan can't keep (zero size, say) fails the whole
+        # save rather than quietly dropping that room's place.
+        bad = sorted(set(msg["rooms"]) - set(rooms))
+        connection.send_error(
+            msg["id"], "invalid_format", f"Not a room rectangle: {', '.join(bad)}"
+        )
+        return
     measured = _saved_measured({"measured": msg["measured"]}, rooms)
     await _floor_plan_store(hass).async_save({"rooms": rooms, "measured": measured})
     connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})
