@@ -1843,9 +1843,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         entities = area.entities.entities.values()
         # None when a door can't be read: the tracker keeps the last known
         # state rather than see an opening when it comes back.
-        doors_open = _doors_open(
-            str(e.state) for e in entities if e.type.input_type == InputType.DOOR
-        )
+        doors = [e for e in entities if e.type.input_type == InputType.DOOR]
+        doors_open = _doors_open(str(e.state) for e in doors)
         # Motion that can't be read is unseen, not quiet. Media players are
         # often unavailable when off, so they don't count here.
         motion = [e for e in entities if e.type.input_type == InputType.MOTION]
@@ -1870,6 +1869,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.integration_config.sleep_end,
             ),
             observed=observed,
+            has_doors=bool(doors),
         )
 
     def _maybe_adapt_room_tracker(
