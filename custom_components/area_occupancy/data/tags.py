@@ -430,3 +430,91 @@ class TagStore:
             areas[area_id] = kept
             await self._save(areas)
             return True
+
+
+def score_tags(
+    tags: Iterable[Tag],
+    states: list[tuple[datetime, bool | None]],
+    now: datetime,
+) -> dict[str, Any] | None:
+    """How often AOD agreed with the household's tags: "checked by you".
+
+    ``states`` is AOD's occupied state for the area over the tags' span,
+    oldest first: ``(when, True/False)``, or None while it was unknown
+    (unavailable), which isn't scored. Periods are scored by time, moments
+    by AOD's state at that instant. Returns None when nothing could be
+    scored.
+    """
+    agreed = missed = false_on = 0.0
+    moments = moments_agreed = 0
+    scored_tags = 0
+    for tag in tags:
+        end = min(tag.ends(now), now)
+        if tag.start == end:
+            state = _state_at(states, tag.start)
+            if state is None:
+                continue
+            moments += 1
+            moments_agreed += int(state == tag.occupied)
+            scored_tags += 1
+            continue
+        right = wrong = 0.0
+        for from_, to, state in _segments(states, tag.start, end):
+            seconds = (to - from_).total_seconds()
+            if state is None:
+                continue
+            if state == tag.occupied:
+                right += seconds
+            else:
+                wrong += seconds
+        if right + wrong <= 0:
+            continue
+        scored_tags += 1
+        agreed += right
+        if tag.occupied:
+            missed += wrong
+        else:
+            false_on += wrong
+    checked = agreed + missed + false_on
+    if scored_tags == 0:
+        return None
+    return {
+        "tags": scored_tags,
+        "checked_seconds": checked,
+        "agreed_seconds": agreed,
+        # Tagged occupied, AOD said clear; tagged clear, AOD said occupied.
+        "false_off_seconds": missed,
+        "false_on_seconds": false_on,
+        "agreement": round(agreed / checked, 4) if checked > 0 else None,
+        "moments": moments,
+        "moments_agreed": moments_agreed,
+    }
+
+
+def _state_at(
+    states: list[tuple[datetime, bool | None]], when: datetime
+) -> bool | None:
+    current: bool | None = None
+    for at, state in states:
+        if at > when:
+            break
+        current = state
+    return current
+
+
+def _segments(
+    states: list[tuple[datetime, bool | None]], start: datetime, end: datetime
+) -> list[tuple[datetime, datetime, bool | None]]:
+    """``start``..``end`` cut where the state changes, with each piece's state."""
+    pieces: list[tuple[datetime, datetime, bool | None]] = []
+    current = _state_at(states, start)
+    at = start
+    for when, state in states:
+        if when <= start:
+            continue
+        if when >= end:
+            break
+        pieces.append((at, when, current))
+        at, current = when, state
+    pieces.append((at, end, current))
+    return pieces

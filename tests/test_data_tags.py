@@ -450,3 +450,42 @@ async def test_ending_an_open_tag_checks_for_overlap(hass: HomeAssistant) -> Non
     # Ending later is fine.
     ended = await store.async_end(AREA, _ago(minutes=30))
     assert ended is not None
+
+
+class TestScoreTags:
+    """Checked by you (#773): AOD's own state against the tags."""
+
+    def test_periods_are_scored_by_time_and_moments_by_instant(self) -> None:
+        from custom_components.area_occupancy.data.tags import score_tags  # noqa: PLC0415
+
+        t0 = _ago(hours=10)
+        at = lambda minutes: t0 + timedelta(minutes=minutes)  # noqa: E731
+        # AOD: off, on at 10, off at 70, unknown 100-110, off after.
+        states = [
+            (at(0), False),
+            (at(10), True),
+            (at(70), False),
+            (at(100), None),
+            (at(110), False),
+        ]
+        tags = [
+            Tag("a", at(0), at(60), True),  # occupied: 10 min missed, 50 right
+            Tag("b", at(60), at(120), False),  # clear: 10 wrong, 40 right, 10 unknown
+            Tag("c", at(30), at(30), True),  # a moment AOD had right
+            Tag("d", at(105), at(105), False),  # a moment while unknown: unscored
+        ]
+        score = score_tags(tags, states, _ago(hours=1))
+        assert score is not None
+        assert score["tags"] == 3
+        assert score["agreed_seconds"] == 90 * 60
+        assert score["false_off_seconds"] == 10 * 60
+        assert score["false_on_seconds"] == 10 * 60
+        assert score["agreement"] == round(90 / 110, 4)
+        assert (score["moments"], score["moments_agreed"]) == (1, 1)
+
+    def test_nothing_scorable_is_none(self) -> None:
+        from custom_components.area_occupancy.data.tags import score_tags  # noqa: PLC0415
+
+        assert score_tags([], [], _ago(hours=1)) is None
+        tag = Tag("a", _ago(hours=2), _ago(hours=1), True)
+        assert score_tags([tag], [(_ago(hours=3), None)], dt_util.utcnow()) is None

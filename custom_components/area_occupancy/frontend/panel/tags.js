@@ -369,5 +369,10 @@ export const tagsCss = `
 .timeline.selecting .tag-selection { display: block; }
 .timeline.selecting .tooltip { display: none !important; }
 .tag-button { margin-inline-start: auto; }
+.checked-by-you {
+  margin-block: var(--ha-space-3, 12px); padding-block-start: var(--ha-space-3, 12px);
+  border-block-start: 1px solid var(--divider-color, #0000001f);
+}
+p.checked-by-you { color: var(--secondary-text-color, #5e5e5e); }
 `;
 export const tagsStyle = sheet(tagsCss);

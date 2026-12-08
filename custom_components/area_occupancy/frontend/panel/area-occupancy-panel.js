@@ -1611,7 +1611,7 @@ class AreaOccupancyPanel extends HTMLElement {
     return `
       <section class="section">
         <h2 class="section-title">Accuracy</h2>
-        <p class="section-intro">How often each area's occupied state matched whether someone was really there, judged by its motion and sleep sensors. Nothing acts on these figures yet; they show whether an area's settings suit it.</p>
+        <p class="section-intro">How often each area's occupied state matched whether someone was really there, judged by its motion and sleep sensors. Nothing acts on these figures yet; they show whether an area's settings suit it. "Checked by you" scores the area against the periods you tagged on its timeline instead, which also catches what the sensors miss.</p>
         ${this._staleNotice("accuracy")}
         <div class="cards">${(data.areas || []).map((a) => this._accuracyCard(a, data.today)).join("")}</div>
       </section>`;
@@ -1626,6 +1626,7 @@ class AreaOccupancyPanel extends HTMLElement {
           ${header}
           <div class="card-content">
             <p class="caption">No accuracy yet. It builds up hour by hour once the area has a motion or sleep sensor.</p>
+            ${this._checkedByYou(area)}
           </div>
         </ha-card>`;
     }
@@ -1663,9 +1664,45 @@ class AreaOccupancyPanel extends HTMLElement {
             </div>
             ${suggestion}
           </div>
+          ${this._checkedByYou(area)}
           ${this._dayChart(area, today)}
         </div>
       </ha-card>`;
+  }
+
+  /**
+   * The area scored against the household's own tags (#773): the figure the
+   * sensors can't give, since it sees what they miss.
+   */
+  _checkedByYou(area) {
+    const c = area.checked_by_you;
+    if (!c) {
+      return `<p class="caption checked-by-you">Checked by you: no tags in the last month. Tag a period on the area's timeline to check AOD against what really happened.</p>`;
+    }
+    const mins = (seconds) => {
+      const m = (Number(seconds) || 0) / 60;
+      return m >= 90 ? `${(m / 60).toFixed(1)} h` : m > 0 && m < 1 ? "under 1 min" : `${Math.round(m)} min`;
+    };
+    const tags = Number(c.tags);
+    const periods = Number(c.checked_seconds) > 0;
+    const moments = Number(c.moments) > 0 ? ` · ${c.moments_agreed} of ${c.moments} moment${c.moments === 1 ? "" : "s"} right` : "";
+    return `
+      <div class="checked-by-you">
+        <div class="figures">
+          <div class="figure">
+            <div class="value">${periods ? rate(c.agreement) : "–"}</div>
+            <div class="label">Right, checked by you: ${tags} tag${tags === 1 ? "" : "s"}${periods ? `, ${escape(mins(c.checked_seconds))}` : ""}${escape(moments)}</div>
+          </div>
+          <div class="figure">
+            <div class="value">${escape(mins(c.false_on_seconds))}</div>
+            <div class="label"><span class="swatch false-on"></span>Occupied when you said clear</div>
+          </div>
+          <div class="figure">
+            <div class="value">${escape(mins(c.false_off_seconds))}</div>
+            <div class="label"><span class="swatch false-off"></span>Clear when you said occupied</div>
+          </div>
+        </div>
+      </div>`;
   }
 
   /** Wrong minutes per day over the last CHART_DAYS days, oldest first. */

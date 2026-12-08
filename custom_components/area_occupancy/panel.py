@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import timedelta
+from functools import partial
 import logging
 import math
 from pathlib import Path
@@ -25,6 +26,7 @@ from aiohttp import web
 import probatio as vol
 
 from homeassistant.components import frontend, panel_custom, websocket_api
+from homeassistant.components.recorder import get_instance, history
 
 # Home Assistant types these two with probatio's ``All`` left generic, which
 # the checker reads as partly unknown. That gap is upstream, so it is named
@@ -73,6 +75,7 @@ from .data.tags import (
     MAX_NOTE_LENGTH,
     TagError,
     activities_for,
+    score_tags,
     tag_store,
 )
 from .diagnostics import area_snapshot
@@ -688,8 +691,8 @@ _ACCURACY_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/accuracy"}
 
 
 @websocket_command(_ACCURACY_SCHEMA)
-@callback
-def ws_accuracy(
+@websocket_api.async_response
+async def ws_accuracy(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
@@ -699,7 +702,49 @@ def ws_accuracy(
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
-    connection.send_result(msg["id"], accuracy(coordinator))
+    result = accuracy(coordinator)
+    by_name = {a["area_name"]: a for a in result["areas"]}
+    for area in coordinator.areas.values():
+        by_name[area.area_name]["checked_by_you"] = await checked_by_you(hass, area)
+    connection.send_result(msg["id"], result)
+
+
+async def checked_by_you(hass: HomeAssistant, area: Area) -> dict[str, Any] | None:
+    """The area's last month scored against its tags (#773), or None.
+
+    AOD's own occupied state, read back from the recorder, against what the
+    household tagged. Beside the sensor-scored figures, which can't see what
+    the sensors miss.
+    """
+    area_id = area.config.area_id
+    entity_id = area.occupancy_entity_id
+    if not area_id or area_id == ALL_AREAS_IDENTIFIER or entity_id is None:
+        return None
+    now = dt_util.utcnow()
+    tags = await tag_store(hass).async_list(
+        area_id, start=now - timedelta(days=ACCURACY_SUMMARY_DAYS)
+    )
+    if not tags:
+        return None
+    start = min(t.start for t in tags)
+    changes = await get_instance(hass).async_add_executor_job(
+        partial(
+            history.state_changes_during_period,
+            hass,
+            start,
+            now,
+            entity_id,
+            include_start_time_state=True,
+        )
+    )
+    states = [
+        (
+            dt_util.as_utc(s.last_changed),
+            True if s.state == "on" else False if s.state == "off" else None,
+        )
+        for s in changes.get(entity_id, [])
+    ]
+    return score_tags(tags, states, now)
 
 
 _HEALTH_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/health"}
