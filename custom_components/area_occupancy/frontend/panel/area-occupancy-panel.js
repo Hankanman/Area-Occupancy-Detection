@@ -39,7 +39,9 @@ import {
   timelineHtml,
   timelineStyle,
   tooltipHtml,
+  windowStart,
 } from "./timeline.js";
+import { tagRowHtml, tagsStyle } from "./tags.js";
 import "./floor-plan.js";
 
 const OVERVIEW = "area_occupancy/overview";
@@ -47,6 +49,11 @@ const FLOOR_PLAN = "area_occupancy/floor_plan";
 const FLOOR_PLAN_SAVE = "area_occupancy/floor_plan/save";
 const AREA = "area_occupancy/area";
 const HOME = "area_occupancy/home";
+const TAGS = "area_occupancy/tags";
+const TAGS_SAVE = "area_occupancy/tags/save";
+const TAGS_DELETE = "area_occupancy/tags/delete";
+// A drag narrower than this (share of the graph) is a click, not a period.
+const MIN_DRAG = 0.01;
 const AREA_REFRESH_MS = 15000;
 const TIMELINE_REFRESH_MS = 30000;
 const RANGE_STORAGE_KEY = "area-occupancy-timeline-range";
@@ -264,6 +271,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this.attachShadow({ mode: "open" }).adoptedStyleSheets = [
       ...panelStyles.slice(0, -1),
       timelineStyle,
+      tagsStyle,
       ...panelStyles.slice(-1),
     ];
     this._hass = null;
@@ -304,6 +312,12 @@ class AreaOccupancyPanel extends HTMLElement {
     this._timelineEnd = null;
     this._timelineModel = null;
     this._hoverAt = null;
+    // The area's tags in the timeline's window (#773), and the activities
+    // a tag may carry there; `key` is "<area id>|<start>|<end>".
+    this._tags = { key: null, list: [], activities: [], error: null };
+    // A drag across the graph selecting a period to tag: { from, to } (ms).
+    this._drag = null;
+    this._tagEditor = null;
     // Series turned on or off in the timeline's key, by entity id.
     this._seriesChoices = {};
     try {
@@ -529,6 +543,7 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!this._hass || !detail) return;
     const state = this._timeline;
     const key = this._timelineKey(source);
+    this._fetchTags();
     if (state.loading) return;
     if (!force && state.key === key) {
       // A past window doesn't change: fetched once (retried only after an error).
@@ -559,6 +574,110 @@ class AreaOccupancyPanel extends HTMLElement {
     // frozen by a failed refresh stops, and the time its notice names.
     Object.assign(state, { key, ...result });
     if (this._timelineSource()) this._renderContent();
+    this._fetchTags();
+  }
+
+  /** The window the area's timeline shows, as [start, end] in ms. */
+  _tagWindow() {
+    const end = this._timelineEnd ?? Date.now();
+    return [windowStart(this._range, end), end];
+  }
+
+  /** The area's tags over the timeline's window (area tab only). */
+  async _fetchTags(force = false) {
+    const areaId = this._tab === "area" ? this._timelineSource()?.detail?.area_id : null;
+    if (!this._hass || !areaId) return;
+    const [start, end] = this._tagWindow();
+    // A live window moves: keyed to the minute so it refetches as it does.
+    const key = `${areaId}|${this._range}|${this._timelineEnd ?? Math.floor(end / 60e3)}`;
+    if (!force && key === this._tags.key) return;
+    this._tags.key = key;
+    try {
+      const reply = await this._hass.callWS({
+        type: TAGS,
+        area_id: areaId,
+        start: new Date(start).toISOString(),
+        end: new Date(end).toISOString(),
+      });
+      if (key !== this._tags.key) return;
+      Object.assign(this._tags, { list: reply.tags || [], activities: reply.activities || [], error: null });
+    } catch (err) {
+      if (key !== this._tags.key) return;
+      this._tags.error = err?.message || String(err);
+    }
+    this._renderContent();
+  }
+
+  /** Open the tag editor for a new period (`from`..`to`, ms) or an existing tag. */
+  _openTagEditor(draft) {
+    const detail = this._timelineSource()?.detail;
+    if (!detail?.area_id) return;
+    if (!this._tagEditor) {
+      this._tagEditor = document.createElement("aod-tag-editor");
+      this._tagEditor.addEventListener("tag-close", () => this._closeTagEditor());
+      this._tagEditor.addEventListener("tag-save", (e) => this._saveTag(e.detail));
+      this._tagEditor.addEventListener("tag-delete", (e) => this._deleteTag(e.detail.tag_id));
+    }
+    this._tagEditor.dataset.areaId = detail.area_id;
+    this._tagReturnFocus = this.shadowRoot.activeElement;
+    this.shadowRoot.append(this._tagEditor);
+    this._tagEditor.open(draft, detail.area_name, this._tags.activities);
+  }
+
+  _closeTagEditor() {
+    this._tagEditor?.remove();
+    this._tagReturnFocus?.focus?.();
+    this._tagReturnFocus = null;
+  }
+
+  async _saveTag(payload) {
+    const areaId = this._tagEditor?.dataset.areaId;
+    try {
+      await this._hass.callWS({ type: TAGS_SAVE, area_id: areaId, ...payload });
+    } catch (err) {
+      this._tagEditor?.fail(err?.message || String(err));
+      return;
+    }
+    this._closeTagEditor();
+    this._fetchTags(true);
+  }
+
+  async _deleteTag(tagId) {
+    const areaId = this._tagEditor?.dataset.areaId;
+    try {
+      await this._hass.callWS({ type: TAGS_DELETE, area_id: areaId, tag_id: tagId });
+    } catch (err) {
+      this._tagEditor?.fail(err?.message || String(err));
+      return;
+    }
+    this._closeTagEditor();
+    this._fetchTags(true);
+  }
+
+  /** The time (ms) under a pointer event on the plot, or null. */
+  _timeAt(event) {
+    const layer = event.target.closest?.(".timeline .plot");
+    const model = this._timelineModel;
+    if (!layer || !model) return null;
+    const box = layer.getBoundingClientRect();
+    let frac = (event.clientX - box.left) / box.width;
+    if (getComputedStyle(layer).direction === "rtl") frac = 1 - frac;
+    return model.start + Math.min(1, Math.max(0, frac)) * (model.end - model.start);
+  }
+
+  /** Draw the period being dragged out over the graph. */
+  _applyDrag() {
+    const chart = this._content?.querySelector(".timeline");
+    const model = this._timelineModel;
+    if (!chart || !model) return;
+    chart.classList.toggle("selecting", Boolean(this._drag));
+    if (!this._drag) return;
+    const span = model.end - model.start;
+    const a = (Math.min(this._drag.from, this._drag.to) - model.start) / span;
+    const b = (Math.max(this._drag.from, this._drag.to) - model.start) / span;
+    const sel = chart.querySelector(".tag-selection");
+    sel.style.insetInlineStart = `${(a * 100).toFixed(3)}%`;
+    sel.style.width = `${((b - a) * 100).toFixed(3)}%`;
   }
 
   // --- Rendering ---
@@ -615,6 +734,34 @@ class AreaOccupancyPanel extends HTMLElement {
     this._dateProxy.addEventListener("blur", () => this._dateProxy.classList.remove("typed"));
     this.shadowRoot.append(this._dateProxy);
     this._content.addEventListener("pointermove", (event) => this._onPointer(event));
+    // Dragging across an area's graph (mouse or pen) selects a period to tag;
+    // touch keeps its sideways reading, and uses the Tag a period button.
+    this._content.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "touch" || event.button !== 0) return;
+      if (!this._timelineSource()?.detail?.area_id || this._tab !== "area") return;
+      const t = this._timeAt(event);
+      if (t === null) return;
+      this._drag = { from: t, to: t };
+      event.target.closest(".plot")?.setPointerCapture?.(event.pointerId);
+      event.preventDefault();
+    });
+    this._content.addEventListener("pointerup", (event) => {
+      if (!this._drag) return;
+      const { from, to } = this._drag;
+      this._drag = null;
+      this._applyDrag();
+      const model = this._timelineModel;
+      if (!model || Math.abs(to - from) < MIN_DRAG * (model.end - model.start)) return;
+      this._openTagEditor({
+        start: Math.round(Math.min(from, to) / 60e3) * 60e3,
+        end: Math.min(Date.now(), Math.round(Math.max(from, to) / 60e3) * 60e3),
+        occupied: true,
+      });
+    });
+    this._content.addEventListener("pointercancel", () => {
+      this._drag = null;
+      this._applyDrag();
+    });
     this._content.addEventListener("pointerleave", (event) => this._onPointer(event));
     // Hovering (or focusing) a key entry picks its series out of the graph.
     const keyFocus = (event) => {
@@ -960,6 +1107,8 @@ class AreaOccupancyPanel extends HTMLElement {
     // rather than carrying its last states on to now as if they were current.
     const stale = Boolean(current && state.history && state.error && state.at);
     const drawnEnd = end ?? (stale ? state.at : now);
+    // Only an area's own timeline takes tags, not the home's.
+    const taggable = Boolean(detail.area_id) && !source.name.startsWith("@");
     this._timelineModel =
       current && state.history ? buildModel(state.history, detail, this._range, drawnEnd) : null;
     if (this._timelineModel) this._timelineModel.live = end === null;
@@ -978,6 +1127,9 @@ class AreaOccupancyPanel extends HTMLElement {
       end,
       now,
       probabilityLabel: this._timelineOptions.probabilityLabel,
+      tags: taggable && this._timelineModel
+        ? tagRowHtml(this._tags.list, this._timelineModel.start, this._timelineModel.end, drawnEnd)
+        : "",
       ...(help ? { help } : {}),
     });
     let content = body;
@@ -1003,7 +1155,12 @@ class AreaOccupancyPanel extends HTMLElement {
         <h1 class="card-header"><span>${escape(title)}</span>${picker}</h1>
         <div class="card-content">
           <p class="secondary">${escape(description)}</p>
-          <div class="timeline-controls">${nav}</div>
+          <div class="timeline-controls">${nav}${
+            taggable
+              ? `<ha-button appearance="plain" size="small" class="tag-button" data-tag-new><ha-icon slot="start" icon="mdi:tag-plus-outline"></ha-icon>Tag a period</ha-button>`
+              : ""
+          }</div>
+          ${taggable && this._tags.error ? `<ha-alert alert-type="warning">Could not load the tags: ${escape(this._tags.error)}</ha-alert>` : ""}
           ${content}
         </div>
       </ha-card>`;
@@ -1101,10 +1258,11 @@ class AreaOccupancyPanel extends HTMLElement {
       }
       return;
     }
-    const box = layer.getBoundingClientRect();
-    let frac = (event.clientX - box.left) / box.width;
-    if (getComputedStyle(layer).direction === "rtl") frac = 1 - frac;
-    this._hoverAt = model.start + Math.min(1, Math.max(0, frac)) * (model.end - model.start);
+    this._hoverAt = this._timeAt(event);
+    if (this._drag && this._hoverAt !== null) {
+      this._drag.to = this._hoverAt;
+      this._applyDrag();
+    }
     this._applyHover();
   }
 
@@ -1811,6 +1969,29 @@ class AreaOccupancyPanel extends HTMLElement {
   // --- Interaction ---
 
   _onClick(event) {
+    const tagPill = event.target.closest("[data-tag-id]");
+    if (tagPill) {
+      if (event.type !== "click") return;
+      const tag = this._tags.list.find((t) => t.id === tagPill.dataset.tagId);
+      if (tag) {
+        this._openTagEditor({
+          tag_id: tag.id,
+          start: Date.parse(tag.start),
+          end: tag.end ? Date.parse(tag.end) : null,
+          occupied: tag.occupied,
+          activities: [...(tag.activities || [])],
+          note: tag.note || "",
+        });
+      }
+      return;
+    }
+    if (event.target.closest("[data-tag-new]")) {
+      if (event.type !== "click") return;
+      // The last half hour of the window shown, as a start to adjust.
+      const end = Math.min(Date.now(), this._timelineEnd ?? Date.now());
+      this._openTagEditor({ start: Math.round((end - 30 * 60e3) / 60e3) * 60e3, end: Math.round(end / 60e3) * 60e3, occupied: true });
+      return;
+    }
     const link = event.target.closest("a[data-navigate]");
     if (link) {
       // HA's own navigation: no reload, the sidebar follows.
