@@ -14,6 +14,10 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.activity import ActivityId
+from custom_components.area_occupancy.data.activity_learning import (
+    ActivityModel,
+    LearnedActivity,
+)
 from custom_components.area_occupancy.data.entity_type import DEFAULT_TYPES, InputType
 from custom_components.area_occupancy.data.purpose import AreaPurpose
 
@@ -526,6 +530,35 @@ class TestTwoPhaseActivityBoost:
 
         # The boosted probability should be higher than base
         assert full > base
+
+    def test_learned_activity_names_the_sensor_but_never_moves_occupancy(
+        self, default_area: Area
+    ) -> None:
+        """#788: tags change what the sensor says, not the probability."""
+        # The TV-and-motion lounge above: the rules say watching TV.
+        self.test_probability_boosted_when_activity_detected(default_area)
+        assert default_area.detected_activity().activity_id == ActivityId.WATCHING_TV
+        before = default_area.probability()
+
+        model = Mock(spec=ActivityModel)
+        model.ready = frozenset({"gaming", "bathing"})
+        model.entity_types = {"media_player.tv": InputType.MEDIA}
+        model.predict.return_value = LearnedActivity("gaming", 0.9, ["media_player.tv"])
+        default_area.activity_model = model
+
+        result = default_area.detected_activity()
+        assert result.activity_id == ActivityId.GAMING
+        assert result.confidence == 0.9
+        # Only activities that fit a social area were offered.
+        assert model.predict.call_args.args == ({"media_player.tv": True}, ["gaming"])
+        assert default_area.probability() == before
+
+        # Not confident: the rules' answer stands.
+        model.predict.return_value = None
+        default_area.activity_model = Mock(wraps=model, spec=ActivityModel)
+        default_area.activity_model.ready = model.ready
+        default_area.activity_model.entity_types = model.entity_types
+        assert default_area.detected_activity().activity_id == ActivityId.WATCHING_TV
 
     def test_probability_no_stack_overflow(self, default_area: Area) -> None:
         """Calling probability() should not cause infinite recursion."""

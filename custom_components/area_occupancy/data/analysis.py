@@ -76,7 +76,7 @@ async def run_full_analysis(
     analysis_start_time = time.perf_counter()
     failed_steps: list[str] = []
     cancelled = False
-    total_steps = 8
+    total_steps = 9
 
     async def _run_step(
         step_num: int, step_name: str, coro: Coroutine[Any, Any, object]
@@ -129,6 +129,13 @@ async def run_full_analysis(
     async def _seed_transitions() -> None:
         await coordinator.async_seed_transitions()
 
+    async def _learn_activities() -> None:
+        # Lazy: recorder history is only needed here.
+        from .activity_learning import async_fit_area  # noqa: PLC0415
+
+        for area in coordinator.areas.values():
+            area.activity_model = await async_fit_area(coordinator.hass, area)
+
     async def _pipeline_health_check() -> None:
         await _run_pipeline_health_check(coordinator)
 
@@ -149,9 +156,10 @@ async def run_full_analysis(
         await _run_step(3, "learn_likelihoods", _learn_likelihoods())
         await _run_step(4, "seed_transitions", _seed_transitions())
         await _run_step(5, "shadow_metrics", _run_shadow_metrics(coordinator))
-        await _run_step(6, "pipeline_health_check", _pipeline_health_check())
-        await _run_step(7, "refresh_coordinator", _refresh())
-        await _run_step(8, "save_learned_state", _save_learned_state())
+        await _run_step(6, "learn_activities", _learn_activities())
+        await _run_step(7, "pipeline_health_check", _pipeline_health_check())
+        await _run_step(8, "refresh_coordinator", _refresh())
+        await _run_step(9, "save_learned_state", _save_learned_state())
 
     except Exception as err:
         _LOGGER.error("Fatal error during analysis pipeline: %s", err)

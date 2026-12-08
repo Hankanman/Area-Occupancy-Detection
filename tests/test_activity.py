@@ -545,6 +545,7 @@ class TestAreaDetectedActivityCache:
 
         # Initialize cache attributes.
         area._activity_cache = None
+        area.activity_model = None
         area._activity_cache_key = None
 
         # Call the real method by using the unbound method pattern.
@@ -552,7 +553,8 @@ class TestAreaDetectedActivityCache:
         assert result1.activity_id == ActivityId.UNOCCUPIED
 
         # Now set up a cached result.
-        cache_key = (frozenset(), round(0.3, 4), frozenset())
+        # The last part is the learned model in use (#788): none here.
+        cache_key = (frozenset(), round(0.3, 4), frozenset(), id(None))
         area._activity_cache_key = cache_key
         area._activity_cache = result1
 
@@ -573,6 +575,7 @@ class TestAreaDetectedActivityCache:
         area.entities.active_entities = []
         area._base_probability.return_value = 0.3
         area._activity_cache = None
+        area.activity_model = None
         area._activity_cache_key = None
 
         result1 = Area.detected_activity(area)
