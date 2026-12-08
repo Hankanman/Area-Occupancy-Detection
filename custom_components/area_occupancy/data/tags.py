@@ -360,6 +360,11 @@ class TagStore:
             if clash is None and tag.end is None:
                 # An open tag runs until the area's next tag: none may follow it.
                 clash = next((t for t in tags if t.start >= tag.start), None)
+            if clash is None:
+                # Nor may a tag start before an open one it can't close.
+                clash = next(
+                    (t for t in tags if t.end is None and t.start >= tag.start), None
+                )
             if clash is not None:
                 for other, old_end in closed:
                     other.end = old_end

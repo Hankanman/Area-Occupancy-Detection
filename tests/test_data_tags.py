@@ -407,3 +407,15 @@ class TestTagStoreReview:
         assert err.value.code == "overlap"
         # After it, it's fine.
         await store.async_save(AREA, start=_ago(minutes=10), end=None, occupied=False)
+
+
+async def test_a_tag_cant_start_at_or_before_an_open_tag(hass: HomeAssistant) -> None:
+    """#781 review: an open tag starting later can't be overlapped by a closed one."""
+    store = TagStore(hass)
+    soon = dt_util.utcnow() + timedelta(minutes=2)
+    await store.async_save(AREA, start=soon, end=None, occupied=True)
+    with pytest.raises(TagError) as err:
+        await store.async_save(
+            AREA, start=soon, end=soon + timedelta(minutes=2), occupied=False
+        )
+    assert err.value.code == "overlap"
