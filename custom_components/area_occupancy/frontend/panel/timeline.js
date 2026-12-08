@@ -478,6 +478,7 @@ export function timelineHtml(
     end = null,
     now = Date.now(),
     probabilityLabel = "Probability",
+    tags = "", // the tag band (tags.js), under the time axis
     help = "Select a sensor in the key to show or hide it. Numeric sensors each have their own scale: their range over this window with 30% room above and below, so small drift stays small and real jumps stand out. Hover for their values.",
   }
 ) {
@@ -537,10 +538,12 @@ export function timelineHtml(
           <path class="probability-line" d="${probability}"></path>
         </svg>
         <div class="cursor"></div>
+        <div class="tag-selection"></div>
         <div class="tooltip" role="status"></div>
       </div>
       <div></div>
       <div class="time-axis">${timeAxis(model, narrow)}</div>
+      ${tags ? `<div></div>${tags}` : ""}
     </div>
     <div class="series-legend">
       <span class="fixed"><span class="key line probability"></span>${escape(probabilityLabel)}</span>
