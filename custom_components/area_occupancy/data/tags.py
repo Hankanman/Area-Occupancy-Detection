@@ -40,6 +40,17 @@ MAX_FUTURE: Final = timedelta(minutes=5)
 MAX_NOTE_LENGTH: Final = 500
 MAX_ACTIVITIES: Final = 10
 
+# Where a tag came from (#788). "manual": the household tagged it.
+# "accepted": a suggestion from AOD's own detection, taken unchanged.
+# "corrected": a suggestion the household changed before keeping it.
+# Accepting only confirms what AOD already said, so it is no independent
+# evidence: scores count manual and corrected tags, accepted ones apart.
+SOURCE_MANUAL: Final = "manual"
+SOURCE_ACCEPTED: Final = "accepted"
+SOURCE_CORRECTED: Final = "corrected"
+TAG_SOURCES: Final = (SOURCE_MANUAL, SOURCE_ACCEPTED, SOURCE_CORRECTED)
+EVIDENCE_SOURCES: Final = frozenset({SOURCE_MANUAL, SOURCE_CORRECTED})
+
 _P = AreaPurpose
 _INDOOR_LIVING: Final = frozenset(
     {_P.SOCIAL, _P.RELAXING, _P.WORKING, _P.EATING, _P.SLEEPING}
@@ -140,6 +151,7 @@ class Tag:
     note: str = ""
     created: datetime = field(default_factory=dt_util.utcnow)
     updated: datetime = field(default_factory=dt_util.utcnow)
+    source: str = SOURCE_MANUAL
 
     def ends(self, now: datetime) -> datetime:
         """When the tag ends; an open tag runs until now, for at most a week."""
@@ -158,6 +170,7 @@ class Tag:
             "note": self.note,
             "created": self.created.isoformat(),
             "updated": self.updated.isoformat(),
+            "source": self.source,
         }
 
     @classmethod
@@ -181,6 +194,10 @@ class Tag:
                 note=str(raw.get("note", ""))[:MAX_NOTE_LENGTH],
                 created=_parse(raw.get("created", raw["start"])),
                 updated=_parse(raw.get("updated", raw["start"])),
+                # Tags from before #788 have no source: the household made them.
+                source=(
+                    raw["source"] if raw.get("source") in TAG_SOURCES else SOURCE_MANUAL
+                ),
             )
         except KeyError, TypeError, ValueError:
             return None
@@ -300,14 +317,21 @@ class TagStore:
         activities: Iterable[str] = (),
         note: str = "",
         tag_id: str | None = None,
+        source: str | None = None,
     ) -> Tag:
         """Add a tag, or replace the one with ``tag_id``.
 
         A new tag that starts after the area's open tag ends that one where
         the new one starts. Raises :class:`TagError` for a tag that can't be
         kept (unknown activity, end before start, too long, in the future,
-        overlapping another tag, or an unknown ``tag_id``).
+        overlapping another tag, an unknown ``tag_id`` or ``source``).
+
+        ``source`` defaults to "manual" for a new tag. A changed tag keeps
+        its source unless one is given, except that changing an accepted
+        suggestion's period, state or activities makes it "corrected".
         """
+        if source is not None and source not in TAG_SOURCES:
+            raise TagError("invalid_source", f"Unknown source: {source}")
         now = dt_util.utcnow()
         start, end = _parse(start), _parse(end) if end is not None else None
         acts = list(dict.fromkeys(activities))
@@ -339,6 +363,18 @@ class TagStore:
                 if previous is None:
                     raise TagError("not_found", f"No tag {tag_id} in this area")
                 tags.remove(previous)
+            if source is None:
+                source = SOURCE_MANUAL if previous is None else previous.source
+                if (
+                    previous is not None
+                    and source == SOURCE_ACCEPTED
+                    and (
+                        (previous.start, previous.end, previous.occupied)
+                        != (start, end, occupied)
+                        or set(previous.activities) != set(acts)
+                    )
+                ):
+                    source = SOURCE_CORRECTED
             tag = Tag(
                 tag_id=tag_id or uuid.uuid4().hex,
                 start=start,
@@ -348,6 +384,7 @@ class TagStore:
                 note=note,
                 created=previous.created if previous else now,
                 updated=now,
+                source=source,
             )
             # A new tag ends the open one before it ("tag from now" is
             # ended by the next tag, as a bedtime then a morning would be).
@@ -489,6 +526,39 @@ def score_tags(
         "moments": moments,
         "moments_agreed": moments_agreed,
     }
+
+
+def score_tags_by_source(
+    tags: Iterable[Tag],
+    states: list[tuple[datetime, bool | None]],
+    now: datetime,
+) -> dict[str, Any] | None:
+    """Score "checked by you", split by where each tag came from (#788).
+
+    The score is over manual and corrected tags, the household's own word.
+    Accepted suggestions only repeat what AOD said, so they are scored apart
+    under ``"accepted"`` (None if there are none). Returns None when
+    neither could be scored.
+    """
+    tags = list(tags)
+    evidence = score_tags(
+        [t for t in tags if t.source in EVIDENCE_SOURCES], states, now
+    )
+    accepted = score_tags([t for t in tags if t.source == SOURCE_ACCEPTED], states, now)
+    if evidence is None and accepted is None:
+        return None
+    result = evidence or {
+        "tags": 0,
+        "checked_seconds": 0.0,
+        "agreed_seconds": 0.0,
+        "false_off_seconds": 0.0,
+        "false_on_seconds": 0.0,
+        "agreement": None,
+        "moments": 0,
+        "moments_agreed": 0,
+    }
+    result["accepted"] = accepted
+    return result
 
 
 def _state_at(
