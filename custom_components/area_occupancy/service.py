@@ -384,12 +384,12 @@ async def async_purge_area_data(
     # purged history back. The area is saved again as it now is: unlearned.
     try:
         await coordinator.async_save_stores()
-    except Exception:  # noqa: BLE001
+    except Exception:
         _LOGGER.warning("Saving the Stores after purge failed", exc_info=True)
 
     try:
         await coordinator.async_load_adjacency_snapshot()
-    except Exception:  # noqa: BLE001
+    except Exception:
         _LOGGER.warning(
             "async_load_adjacency_snapshot() after purge raised; continuing",
             exc_info=True,
@@ -397,7 +397,7 @@ async def async_purge_area_data(
 
     try:
         await coordinator.async_request_refresh()
-    except Exception:  # noqa: BLE001
+    except Exception:
         _LOGGER.warning(
             "async_request_refresh() after purge raised; continuing", exc_info=True
         )
@@ -478,7 +478,7 @@ async def _backfill_room_tracker(
         _LOGGER.info("Backfilling the room tracker for '%s' from %s days", name, days)
         try:
             results[name] = await coordinator.async_backfill_room_tracker(name, days)
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:
             _LOGGER.warning("Room tracker backfill failed for %s", name, exc_info=True)
             results[name] = {"backfilled": False, "reason": f"failed: {err}"}
     with contextlib.suppress(Exception):

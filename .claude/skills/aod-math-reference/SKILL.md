@@ -573,15 +573,16 @@ bug report).
 **Run it yourself**:
 ```python
 from datetime import timedelta
+
 now = ...  # dt_util.utcnow() equivalent
 occupied_start = now - timedelta(hours=8)
 occupied_end = now - timedelta(hours=6)
 occupied_duration = (occupied_end - occupied_start).total_seconds()  # 7200
 
 # buggy: truncates because (now - occupied_end) = 6h > 3600s
-buggy_period = (occupied_end - occupied_start).total_seconds()        # 7200 -> prior 1.0/0.99
+buggy_period = (occupied_end - occupied_start).total_seconds()  # 7200 -> prior 1.0/0.99
 # correct: always now
-correct_period = (now - occupied_start).total_seconds()               # 28800 -> prior 0.25
+correct_period = (now - occupied_start).total_seconds()  # 28800 -> prior 0.25
 print(occupied_duration / buggy_period, occupied_duration / correct_period)
 ```
 
@@ -629,16 +630,23 @@ neighbour) is `0.9`, and the area's own base probability before the boost is `0.
 
 ```python
 import math
-def logit(p): return math.log(p / (1 - p))
-def sigmoid(z): return 1 / (1 + math.exp(-z))
+
+
+def logit(p):
+    return math.log(p / (1 - p))
+
+
+def sigmoid(z):
+    return 1 / (1 + math.exp(-z))
+
 
 gain = 0.5
 P = 0.9
-contribution = gain * logit(P)        # 0.5 * ln(9) = 0.5 * 2.19722 = 1.09861
+contribution = gain * logit(P)  # 0.5 * ln(9) = 0.5 * 2.19722 = 1.09861
 
 base = 0.5
-new_prob = sigmoid(logit(base) + contribution)   # sigmoid(0 + 1.09861)
-print(contribution, new_prob)   # 1.0986122886681098  0.75
+new_prob = sigmoid(logit(base) + contribution)  # sigmoid(0 + 1.09861)
+print(contribution, new_prob)  # 1.0986122886681098  0.75
 ```
 
 Result: `logit(0.9) ≈ 2.1972`, gain-scaled contribution `≈ 1.0986`, and a `0.5` base probability
@@ -688,11 +696,12 @@ and that the 5% floor cutoff fires at the right elapsed time.
 | 260 | 4.33 | 0.0 (below 0.05, floored) |
 
 ```python
-print(0.5 ** (30/60))     # 0.7071067811865476
-print(0.5 ** (258/60))    # 0.05068...
-print(0.5 ** (260/60))    # 0.04943... -> below 0.05, code returns 0.0
+print(0.5 ** (30 / 60))  # 0.7071067811865476
+print(0.5 ** (258 / 60))  # 0.05068...
+print(0.5 ** (260 / 60))  # 0.04943... -> below 0.05, code returns 0.0
 import math
-print(math.log(0.05)/math.log(0.5))   # 4.321928094887363 half-lives to cross the floor
+
+print(math.log(0.05) / math.log(0.5))  # 4.321928094887363 half-lives to cross the floor
 ```
 
 At a 60s half-life, the floor trips at ≈259.3s (`60 × 4.3219`), matching the table's boundary
@@ -762,7 +771,9 @@ from datetime import timedelta
 
 # Simulate what a naive-vs-aware subtraction looks like:
 aware_now = dt_util.utcnow()
-naive_stored = aware_now.replace(tzinfo=None) - timedelta(hours=3)  # e.g. read from SQLite as naive-local
+naive_stored = aware_now.replace(tzinfo=None) - timedelta(
+    hours=3
+)  # e.g. read from SQLite as naive-local
 # If code does `aware_now - naive_stored` it raises TypeError (good — caught fast).
 # If code does `aware_now - naive_stored.replace(tzinfo=dt_util.UTC)` when naive_stored
 # was actually local (not UTC), you get a silent 3h-shaped error instead of a crash — this is the
@@ -813,8 +824,10 @@ integration hard-codes that floor in **two structurally identical places**:
   ```python
   def confidence(abs_corr, n, floor=50):
       return min(1.0, abs_corr * (1 - floor / n)) if n >= floor else 0.0
-  print(confidence(0.8, 50))    # 0.0   -- exactly at the floor, zero trust
-  print(confidence(0.8, 100))   # 0.4   -- half-discounted
+
+
+  print(confidence(0.8, 50))  # 0.0   -- exactly at the floor, zero trust
+  print(confidence(0.8, 100))  # 0.4   -- half-discounted
   print(confidence(0.8, 1000))  # 0.76  -- close to the raw 0.8
   ```
 

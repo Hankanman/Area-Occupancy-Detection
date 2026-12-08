@@ -3501,10 +3501,7 @@ class TestEntityDeviceId:
         """Two channels of one device resolve to the same device id."""
         from pytest_homeassistant.common import MockConfigEntry  # noqa: PLC0415
 
-        from homeassistant.helpers import (  # noqa: PLC0415
-            device_registry as dr,
-            entity_registry as er,
-        )
+        from homeassistant.helpers import device_registry as dr, entity_registry as er  # noqa: PLC0415
 
         hass = coordinator.hass
         device_owner = MockConfigEntry(domain="test")

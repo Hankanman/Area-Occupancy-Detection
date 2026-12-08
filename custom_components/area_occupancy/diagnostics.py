@@ -333,7 +333,7 @@ def area_snapshot(
             }
             current["fusion"] = fusion.snapshot(fusion_defaults, dt_util.utcnow())
         snapshot["current"] = current
-    except Exception as err:  # noqa: BLE001 — see docstring
+    except Exception as err:
         _LOGGER.warning(
             "Diagnostics: failed to compute current state for '%s': %s",
             area_name,
@@ -344,7 +344,7 @@ def area_snapshot(
 
     try:
         snapshot["prior"] = area.prior.diagnostic_snapshot()
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         _LOGGER.warning(
             "Diagnostics: failed to read prior snapshot for '%s': %s",
             area_name,
@@ -370,7 +370,7 @@ def area_snapshot(
             _entity_snapshot(entity, correlations.get(entity.entity_id))
             for entity in area.entities.entities.values()
         ]
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         _LOGGER.warning(
             "Diagnostics: failed to capture entity snapshots for '%s': %s",
             area_name,
@@ -452,7 +452,7 @@ async def async_get_config_entry_diagnostics(
 
     try:
         storage_section = _storage_section(coordinator)
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         _LOGGER.warning(
             "Diagnostics: failed to describe storage: %s", err, exc_info=True
         )

@@ -1558,9 +1558,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             replaced, the live one when the live history was already longer.
         """
         # Lazy import: recorder history is only needed here and for the seed.
-        from homeassistant.components.recorder.history import (  # noqa: PLC0415
-            get_significant_states,
-        )
+        from homeassistant.components.recorder.history import get_significant_states  # noqa: PLC0415
         from homeassistant.helpers.recorder import get_instance  # noqa: PLC0415
 
         area = self.areas[area_name]
@@ -2190,9 +2188,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.away_spans = []
             return
         # Lazy import: recorder history is only needed with an away entity.
-        from homeassistant.components.recorder.history import (  # noqa: PLC0415
-            get_significant_states,
-        )
+        from homeassistant.components.recorder.history import get_significant_states  # noqa: PLC0415
         from homeassistant.helpers.recorder import get_instance  # noqa: PLC0415
 
         end = dt_util.utcnow()

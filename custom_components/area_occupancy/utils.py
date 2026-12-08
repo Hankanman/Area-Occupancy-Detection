@@ -509,10 +509,7 @@ def fusion_logit(
     bounds that channel's share before damping. The activity boost and
     the closed-door hold come after this and are not part of it.
     """
-    from .data.entity_type import (  # noqa: PLC0415
-        ENVIRONMENTAL_INPUT_TYPES,
-        PRESENCE_INPUT_TYPES,
-    )
+    from .data.entity_type import ENVIRONMENTAL_INPUT_TYPES, PRESENCE_INPUT_TYPES  # noqa: PLC0415
 
     presence = {
         eid: e

@@ -651,18 +651,10 @@ class TestTickReads:
     async def test_showing_a_refresh_costs_no_recalculation(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        from custom_components.area_occupancy.area.all_areas import (  # noqa: PLC0415
-            AllAreas,
-        )
-        from custom_components.area_occupancy.binary_sensor import (  # noqa: PLC0415
-            Occupancy,
-        )
-        from custom_components.area_occupancy.panel import (  # noqa: PLC0415
-            area_overview,
-        )
-        from custom_components.area_occupancy.sensor import (  # noqa: PLC0415
-            ProbabilitySensor,
-        )
+        from custom_components.area_occupancy.area.all_areas import AllAreas  # noqa: PLC0415
+        from custom_components.area_occupancy.binary_sensor import Occupancy  # noqa: PLC0415
+        from custom_components.area_occupancy.panel import area_overview  # noqa: PLC0415
+        from custom_components.area_occupancy.sensor import ProbabilitySensor  # noqa: PLC0415
 
         names = coordinator.get_area_names()
         with patch.object(

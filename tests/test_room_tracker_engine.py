@@ -345,9 +345,7 @@ class TestReviewFixes:
     def test_a_paused_player_is_on_when_paused_is_active(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:
-        from custom_components.area_occupancy.coordinator import (  # noqa: PLC0415
-            _channel_on,
-        )
+        from custom_components.area_occupancy.coordinator import _channel_on  # noqa: PLC0415
 
         # A real entity: the configured active states decide, not a flag.
         entity = next(iter(coordinator.get_area(area_name).entities.entities.values()))

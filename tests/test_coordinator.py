@@ -2124,8 +2124,6 @@ class TestDoorReading:
         [("on", True), ("off", False), ("unavailable", None), (None, None)],
     )
     def test_reading(self, state: str | None, expected: bool | None) -> None:
-        from custom_components.area_occupancy.coordinator import (  # noqa: PLC0415
-            _door_reading,
-        )
+        from custom_components.area_occupancy.coordinator import _door_reading  # noqa: PLC0415
 
         assert _door_reading(Mock(state=state) if state else None) is expected
