@@ -361,9 +361,17 @@ class TagStore:
                 # An open tag runs until the area's next tag: none may follow it.
                 clash = next((t for t in tags if t.start >= tag.start), None)
             if clash is None:
-                # Nor may a tag start before an open one it can't close.
+                # Nor may a tag run past the start of an open one it can't
+                # close; one ending at or before it is earlier history.
                 clash = next(
-                    (t for t in tags if t.end is None and t.start >= tag.start), None
+                    (
+                        t
+                        for t in tags
+                        if t.end is None
+                        and t.start >= tag.start
+                        and (tag.end is None or tag.end > t.start)
+                    ),
+                    None,
                 )
             if clash is not None:
                 for other, old_end in closed:

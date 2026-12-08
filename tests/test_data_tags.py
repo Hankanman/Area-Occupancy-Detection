@@ -419,3 +419,20 @@ async def test_a_tag_cant_start_at_or_before_an_open_tag(hass: HomeAssistant) ->
             AREA, start=soon, end=soon + timedelta(minutes=2), occupied=False
         )
     assert err.value.code == "overlap"
+
+
+async def test_earlier_history_can_be_tagged_before_an_open_tag(
+    hass: HomeAssistant,
+) -> None:
+    """#781 review: a period ending at or before an open tag's start is fine."""
+    store = TagStore(hass)
+    now = dt_util.utcnow()
+    _ago = lambda **kw: now - timedelta(**kw)  # noqa: E731  one clock reading
+    await store.async_save(AREA, start=_ago(hours=1), end=None, occupied=True)
+    await store.async_save(AREA, start=_ago(hours=3), end=_ago(hours=2), occupied=False)
+    await store.async_save(AREA, start=_ago(hours=2), end=_ago(hours=1), occupied=True)
+    with pytest.raises(TagError):
+        await store.async_save(
+            AREA, start=_ago(hours=4), end=_ago(minutes=30), occupied=False
+        )
+    assert len(await store.async_list(AREA)) == 3
