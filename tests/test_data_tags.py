@@ -298,6 +298,76 @@ async def test_websocket_tags_round_trip(
     assert (await client.receive_json())["error"]["code"] == "not_found"
 
 
+async def test_websocket_tags_suggest_from_history(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    """With suggest, the reply carries suggestions from the recorder (#788)."""
+    from homeassistant.core import State  # noqa: PLC0415
+    from homeassistant.helpers import device_registry as dr, entity_registry as er  # noqa: PLC0415
+
+    client = await _client(hass, coordinator, hass_ws_client)
+    area = coordinator.areas[coordinator.get_area_names()[0]]
+    from pytest_homeassistant.common import MockConfigEntry  # noqa: PLC0415
+
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "suggest-test")}
+    )
+    reg = er.async_get(hass)
+    occ = reg.async_get_or_create(
+        "binary_sensor", DOMAIN, "occ-s", device_id=device.id, config_entry=entry
+    )
+    act = reg.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "act-s",
+        device_id=device.id,
+        config_entry=entry,
+        translation_key="detected_activity",
+    )
+    area.occupancy_entity_id = occ.entity_id
+    start, end = _ago(hours=3), _ago(hours=1)
+    history_by_id = {
+        occ.entity_id: [
+            State(occ.entity_id, "on", last_changed=start),
+            State(occ.entity_id, "off", last_changed=start + timedelta(hours=1)),
+        ],
+        act.entity_id: [State(act.entity_id, "watching_tv", last_changed=start)],
+    }
+    recorder = Mock()
+    recorder.async_add_executor_job = hass.async_add_executor_job
+    with (
+        patch(
+            "custom_components.area_occupancy.panel.get_instance",
+            return_value=recorder,
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.history.get_significant_states",
+            return_value=history_by_id,
+        ),
+    ):
+        await client.send_json(
+            {
+                "id": 1,
+                "type": f"{DOMAIN}/tags",
+                "area_id": area.config.area_id,
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "suggest": True,
+            }
+        )
+        reply = await client.receive_json()
+    assert reply["success"] is True, reply
+    suggestions = reply["result"]["suggestions"]
+    assert [(s["occupied"], s["activities"]) for s in suggestions] == [
+        (True, ["watching_tv"]),
+        (False, []),
+    ]
+
+
 async def test_websocket_tags_need_an_aod_area(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, hass_ws_client: Any
 ) -> None:

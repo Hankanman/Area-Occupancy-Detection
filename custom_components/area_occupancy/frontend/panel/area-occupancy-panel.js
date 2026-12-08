@@ -314,7 +314,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._hoverAt = null;
     // The area's tags in the timeline's window (#773), and the activities
     // a tag may carry there; `key` is "<area id>|<start>|<end>".
-    this._tags = { key: null, list: [], activities: [], error: null };
+    this._tags = { key: null, list: [], activities: [], suggestions: [], error: null };
     // A drag across the graph selecting a period to tag: { from, to } (ms).
     this._drag = null;
     this._tagEditor = null;
@@ -591,6 +591,9 @@ class AreaOccupancyPanel extends HTMLElement {
     // A live window moves: keyed to the minute so it refetches as it does.
     const key = `${areaId}|${this._range}|${this._timelineEnd ?? Math.floor(end / 60e3)}`;
     if (!force && key === this._tags.key) return;
+    // Another area: its predecessor's suggestions must not be acted on
+    // while (or if) this one's load is pending or fails.
+    if (this._tags.suggestionsArea !== areaId) this._tags.suggestions = [];
     this._tags.key = key;
     try {
       const reply = await this._hass.callWS({
@@ -598,12 +601,21 @@ class AreaOccupancyPanel extends HTMLElement {
         area_id: areaId,
         start: new Date(start).toISOString(),
         end: new Date(end).toISOString(),
+        // AOD's own history as suggested tags (#788).
+        suggest: true,
       });
       if (key !== this._tags.key) return;
-      Object.assign(this._tags, { list: reply.tags || [], activities: reply.activities || [], error: null });
+      Object.assign(this._tags, {
+        list: reply.tags || [],
+        activities: reply.activities || [],
+        suggestions: reply.suggestions || [],
+        suggestionsArea: areaId,
+        error: null,
+      });
     } catch (err) {
       if (key !== this._tags.key) return;
       this._tags.error = err?.message || String(err);
+      this._tags.suggestions = [];
     }
     this._renderContent();
   }
@@ -640,6 +652,38 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     this._closeTagEditor();
     this._fetchTags(true);
+  }
+
+  /** Accept every suggestion in view, as AOD said it (#788). */
+  async _acceptAll() {
+    const areaId = this._timelineSource()?.detail?.area_id;
+    const suggestions = [...this._tags.suggestions];
+    if (!areaId || areaId !== this._tags.suggestionsArea) return;
+    if (!suggestions.length || this._acceptingAll) return;
+    this._acceptingAll = true;
+    this._renderContent();
+    let failed = 0;
+    for (const s of suggestions) {
+      try {
+        await this._hass.callWS({
+          type: TAGS_SAVE,
+          area_id: areaId,
+          start: s.start,
+          end: s.end,
+          occupied: s.occupied,
+          activities: s.activities || [],
+          source: "accepted",
+        });
+      } catch (_err) {
+        failed += 1; // overlaps a tag saved meanwhile: left as a suggestion
+      }
+    }
+    this._acceptingAll = false;
+    await this._fetchTags(true);
+    if (failed) {
+      this._tags.error = `${failed} suggestion${failed === 1 ? "" : "s"} could not be accepted`;
+      this._renderContent();
+    }
   }
 
   async _deleteTag(tagId) {
@@ -1128,7 +1172,7 @@ class AreaOccupancyPanel extends HTMLElement {
       now,
       probabilityLabel: this._timelineOptions.probabilityLabel,
       tags: taggable && this._timelineModel
-        ? tagRowHtml(this._tags.list, this._timelineModel.start, this._timelineModel.end, drawnEnd)
+        ? tagRowHtml(this._tags.list, this._timelineModel.start, this._timelineModel.end, drawnEnd, this._tags.suggestions)
         : "",
       ...(help ? { help } : {}),
     });
@@ -1157,7 +1201,11 @@ class AreaOccupancyPanel extends HTMLElement {
           <p class="secondary">${escape(description)}</p>
           <div class="timeline-controls">${nav}${
             taggable
-              ? `<ha-button appearance="plain" size="small" class="tag-button" data-tag-new><ha-icon slot="start" icon="mdi:tag-plus-outline"></ha-icon>Tag a period</ha-button>`
+              ? `<ha-button appearance="plain" size="small" class="tag-button" data-tag-new><ha-icon slot="start" icon="mdi:tag-plus-outline"></ha-icon>Tag a period</ha-button>${
+                  this._tags.suggestions.length
+                    ? `<ha-button appearance="plain" size="small" data-tag-accept-all${this._acceptingAll ? " disabled" : ""}><ha-icon slot="start" icon="mdi:check-all"></ha-icon>Accept all ${this._tags.suggestions.length}</ha-button>`
+                    : ""
+                }`
               : ""
           }</div>
           ${taggable && this._tags.error ? `<ha-alert alert-type="warning">Could not load the tags: ${escape(this._tags.error)}</ha-alert>` : ""}
@@ -2014,6 +2062,27 @@ class AreaOccupancyPanel extends HTMLElement {
   // --- Interaction ---
 
   _onClick(event) {
+    const suggestion = event.target.closest("[data-suggestion]");
+    if (suggestion) {
+      if (event.type !== "click") return;
+      const s = this._tags.suggestions[Number(suggestion.dataset.suggestion)];
+      if (s && this._timelineSource()?.detail?.area_id === this._tags.suggestionsArea) {
+        this._openTagEditor({
+          start: Date.parse(s.start),
+          end: Date.parse(s.end),
+          occupied: s.occupied,
+          activities: [...(s.activities || [])],
+          note: "",
+          suggestion: s,
+        });
+      }
+      return;
+    }
+    if (event.target.closest("[data-tag-accept-all]")) {
+      if (event.type !== "click") return;
+      this._acceptAll();
+      return;
+    }
     const tagPill = event.target.closest("[data-tag-id]");
     if (tagPill) {
       if (event.type !== "click") return;
