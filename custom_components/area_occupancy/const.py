@@ -495,6 +495,11 @@ TRANSITION_DIFF_TOLERANCE: Final = 0.1
 FLOOR_PLAN_STORE_VERSION: Final = 1
 FLOOR_PLAN_STORE_KEY: Final = f"{DOMAIN}.floor_plan"
 
+# --- Tags: the household's account of a period in an area (#773) ---
+# Reference data for scoring; never area config and never the live state.
+TAGS_STORE_VERSION: Final = 1
+TAGS_STORE_KEY: Final = f"{DOMAIN}.tags"
+
 # --- The room tracker (#743, data/room_tracker.py) ---
 # Each area's tracker: its recent steps and its own fitted values.
 ROOM_TRACKER_STORE_VERSION: Final = 1

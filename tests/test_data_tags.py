@@ -1,0 +1,345 @@
+"""Tags (#773): the household's account of a period in an area."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
+
+import pytest
+
+from custom_components.area_occupancy.const import DOMAIN, TAGS_STORE_KEY
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.purpose import AreaPurpose
+from custom_components.area_occupancy.data.tags import (
+    ACTIVITIES,
+    MAX_TAGS_PER_AREA,
+    Tag,
+    TagError,
+    TagStore,
+    activities_for,
+)
+from custom_components.area_occupancy.panel import async_register_panel
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+
+AREA = "lounge"
+
+
+def _ago(**kwargs: float) -> Any:
+    return dt_util.utcnow() - timedelta(**kwargs)
+
+
+class TestActivities:
+    def test_every_purpose_gets_suggestions_and_other_is_last(self) -> None:
+        for purpose in AreaPurpose:
+            items = activities_for(str(purpose))
+            assert [i["id"] for i in items][-1] == "other"
+            assert len(items) == len(ACTIVITIES)
+            suggested = [i["id"] for i in items if i["suggested"]]
+            assert len(suggested) >= 4, purpose
+            # Suggestions come first.
+            flags = [i["suggested"] for i in items[:-1]]
+            assert flags == sorted(flags, reverse=True)
+
+    def test_activities_are_shared_across_purposes(self) -> None:
+        # A guest asleep in the lounge; a barbecue in the garden.
+        assert AreaPurpose.SOCIAL in ACTIVITIES["sleeping"]
+        assert AreaPurpose.GARDEN in ACTIVITIES["barbecue"]
+        shared = [a for a, p in ACTIVITIES.items() if len(p) > 1]
+        assert len(shared) > len(ACTIVITIES) * 0.8
+
+    def test_an_unknown_purpose_still_lists_everything(self) -> None:
+        items = activities_for("not_a_purpose")
+        assert len(items) == len(ACTIVITIES)
+        assert [i["id"] for i in items if i["suggested"]] == ["other"]
+
+
+class TestTagStore:
+    async def test_save_list_round_trip_survives_a_reload(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        tag = await store.async_save(
+            AREA,
+            start=_ago(hours=2),
+            end=_ago(hours=1),
+            occupied=True,
+            activities=["watching_tv", "guests", "guests"],
+            note="  film night ",
+        )
+        assert tag.activities == ["watching_tv", "guests"]
+        assert tag.note == "film night"
+        again = TagStore(hass)
+        listed = await again.async_list(AREA)
+        assert [t.as_dict() for t in listed] == [tag.as_dict()]
+        assert await again.async_list("elsewhere") == []
+
+    @pytest.mark.parametrize(
+        ("kwargs", "code"),
+        [
+            ({"activities": ["juggling"]}, "invalid_activity"),
+            ({"start": _ago(hours=1), "end": _ago(hours=2)}, "invalid_period"),
+            ({"start": _ago(days=9), "end": _ago(hours=1)}, "invalid_period"),
+            ({"start": _ago(minutes=-30), "end": None}, "invalid_period"),
+            ({"note": "x" * 501}, "invalid_note"),
+            ({"tag_id": "missing"}, "not_found"),
+        ],
+    )
+    async def test_tags_that_cant_be_kept_are_refused(
+        self, hass: HomeAssistant, kwargs: dict[str, Any], code: str
+    ) -> None:
+        args: dict[str, Any] = {
+            "start": _ago(hours=2),
+            "end": _ago(hours=1),
+            "occupied": True,
+        }
+        args.update(kwargs)
+        store = TagStore(hass)
+        with pytest.raises(TagError) as err:
+            await store.async_save(AREA, **args)
+        assert err.value.code == code
+        assert await store.async_list(AREA) == []
+
+    async def test_tags_in_one_area_dont_overlap(self, hass: HomeAssistant) -> None:
+        store = TagStore(hass)
+        await store.async_save(
+            AREA, start=_ago(hours=3), end=_ago(hours=1), occupied=True
+        )
+        with pytest.raises(TagError) as err:
+            await store.async_save(
+                AREA, start=_ago(hours=2), end=_ago(minutes=30), occupied=False
+            )
+        assert err.value.code == "overlap"
+        # Touching ends, another area, and a moment outside are all fine.
+        first = (await store.async_list(AREA))[0]
+        await store.async_save(
+            AREA, start=first.end, end=_ago(minutes=30), occupied=False
+        )
+        await store.async_save(
+            "hall", start=_ago(hours=2), end=_ago(hours=1), occupied=True
+        )
+        moment = _ago(hours=5)
+        await store.async_save(AREA, start=moment, end=moment, occupied=True)
+        assert len(await store.async_list(AREA)) == 3
+
+    async def test_editing_a_tag_keeps_its_id_and_creation(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        tag = await store.async_save(
+            AREA, start=_ago(hours=2), end=_ago(hours=1), occupied=True
+        )
+        edited = await store.async_save(
+            AREA,
+            tag_id=tag.tag_id,
+            start=_ago(hours=2),
+            end=_ago(minutes=30),
+            occupied=False,
+            activities=["cleaning"],
+        )
+        assert edited.tag_id == tag.tag_id
+        assert edited.created == tag.created
+        listed = await store.async_list(AREA)
+        assert len(listed) == 1
+        assert listed[0].occupied is False
+
+    async def test_the_next_tag_ends_an_open_one(self, hass: HomeAssistant) -> None:
+        store = TagStore(hass)
+        bedtime = await store.async_save(
+            AREA, start=_ago(hours=8), end=None, occupied=True, activities=["sleeping"]
+        )
+        morning = _ago(minutes=5)
+        await store.async_save(AREA, start=morning, end=None, occupied=True)
+        tags = await store.async_list(AREA)
+        assert tags[0].tag_id == bedtime.tag_id
+        assert tags[0].end == morning
+        assert tags[1].end is None
+
+    async def test_end_closes_the_open_tag(self, hass: HomeAssistant) -> None:
+        store = TagStore(hass)
+        assert await store.async_end(AREA) is None
+        await store.async_save(AREA, start=_ago(hours=1), end=None, occupied=True)
+        ended = await store.async_end(AREA, _ago(minutes=10))
+        assert ended is not None
+        assert ended.end is not None
+        assert ended.end <= dt_util.utcnow()
+
+    async def test_listing_a_window(self, hass: HomeAssistant) -> None:
+        store = TagStore(hass)
+        await store.async_save(
+            AREA, start=_ago(hours=30), end=_ago(hours=29), occupied=True
+        )
+        recent = await store.async_save(
+            AREA, start=_ago(hours=2), end=_ago(hours=1), occupied=True
+        )
+        listed = await store.async_list(AREA, start=_ago(hours=24))
+        assert [t.tag_id for t in listed] == [recent.tag_id]
+
+    async def test_delete(self, hass: HomeAssistant) -> None:
+        store = TagStore(hass)
+        tag = await store.async_save(
+            AREA, start=_ago(hours=2), end=_ago(hours=1), occupied=True
+        )
+        assert await store.async_delete(AREA, "nope") is False
+        assert await store.async_delete(AREA, tag.tag_id) is True
+        assert await store.async_list(AREA) == []
+
+    async def test_the_oldest_are_dropped_past_the_bound(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        start = _ago(days=6)
+        for i in range(MAX_TAGS_PER_AREA + 2):
+            moment = start + timedelta(minutes=i)
+            await store.async_save(AREA, start=moment, end=moment, occupied=True)
+        tags = await store.async_list(AREA)
+        assert len(tags) == MAX_TAGS_PER_AREA
+        assert tags[0].start == start + timedelta(minutes=2)
+
+    async def test_malformed_stored_tags_are_dropped(
+        self, hass: HomeAssistant, hass_storage: dict[str, Any]
+    ) -> None:
+        good = Tag("a", _ago(hours=2), _ago(hours=1), True).as_dict()
+        hass_storage[TAGS_STORE_KEY] = {
+            "version": 1,
+            "key": TAGS_STORE_KEY,
+            "data": {
+                "areas": {
+                    AREA: [
+                        good,
+                        {"id": "b"},
+                        {**good, "id": "c", "end": _ago(hours=3).isoformat()},
+                        {**good, "id": "d", "activities": ["juggling", "cooking"]},
+                        "junk",
+                    ],
+                    "bad": "junk",
+                }
+            },
+        }
+        tags = await TagStore(hass).async_list(AREA)
+        assert [t.tag_id for t in tags] == ["a", "d"]
+        assert tags[1].activities == ["cooking"]
+
+
+async def _client(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, hass_ws_client: Any
+) -> Any:
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    return await hass_ws_client(hass)
+
+
+async def test_websocket_tags_round_trip(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_admin_user: Any,
+) -> None:
+    client = await _client(hass, coordinator, hass_ws_client)
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+    # Every logged-in user may tag: it is their household.
+    hass_admin_user.groups = []
+
+    await client.send_json(
+        {
+            "id": 1,
+            "type": f"{DOMAIN}/tags/save",
+            "area_id": area_id,
+            "start": _ago(hours=2).isoformat(),
+            "end": _ago(hours=1).isoformat(),
+            "occupied": True,
+            "activities": ["reading"],
+        }
+    )
+    saved = await client.receive_json()
+    assert saved["success"] is True, saved
+    tag_id = saved["result"]["id"]
+
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/tags", "area_id": area_id})
+    listed = (await client.receive_json())["result"]
+    assert [t["id"] for t in listed["tags"]] == [tag_id]
+    assert listed["activities"][-1] == {"id": "other", "suggested": True}
+
+    # An overlap is refused with its own code.
+    await client.send_json(
+        {
+            "id": 3,
+            "type": f"{DOMAIN}/tags/save",
+            "area_id": area_id,
+            "start": _ago(minutes=90).isoformat(),
+            "end": _ago(minutes=30).isoformat(),
+            "occupied": False,
+        }
+    )
+    assert (await client.receive_json())["error"]["code"] == "overlap"
+
+    await client.send_json(
+        {"id": 4, "type": f"{DOMAIN}/tags/delete", "area_id": area_id, "tag_id": tag_id}
+    )
+    assert (await client.receive_json())["success"] is True
+    await client.send_json(
+        {"id": 5, "type": f"{DOMAIN}/tags/delete", "area_id": area_id, "tag_id": tag_id}
+    )
+    assert (await client.receive_json())["error"]["code"] == "not_found"
+
+
+async def test_websocket_tags_need_an_aod_area(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, hass_ws_client: Any
+) -> None:
+    client = await _client(hass, coordinator, hass_ws_client)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/tags", "area_id": "nowhere"})
+    assert (await client.receive_json())["error"]["code"] == "not_found"
+
+
+async def test_services_tag_and_end(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    from custom_components.area_occupancy.service import async_setup_services  # noqa: PLC0415
+
+    hass.data[DOMAIN] = coordinator
+    await async_setup_services(hass)
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+
+    with patch(
+        "custom_components.area_occupancy.service.get_coordinator",
+        return_value=coordinator,
+    ):
+        tag = await hass.services.async_call(
+            DOMAIN,
+            "tag_area",
+            {"area_id": area_id, "occupied": True, "activities": "sleeping"},
+            blocking=True,
+            return_response=True,
+        )
+        assert tag is not None
+        assert tag["end"] is None
+        assert tag["activities"] == ["sleeping"]
+
+        ended = await hass.services.async_call(
+            DOMAIN,
+            "end_area_tag",
+            {"area_id": area_id},
+            blocking=True,
+            return_response=True,
+        )
+        assert ended is not None
+        assert ended["ended"]["end"] is not None
+
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(
+                DOMAIN,
+                "tag_area",
+                {"area_id": "nowhere", "occupied": True},
+                blocking=True,
+            )

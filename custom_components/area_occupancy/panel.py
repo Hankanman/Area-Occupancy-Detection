@@ -36,6 +36,7 @@ from homeassistant.components.websocket_api import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import (
     area_registry as ar,
+    config_validation as cv,
     device_registry as dr,
     entity_registry as er,
     floor_registry as fr,
@@ -66,6 +67,14 @@ from .data.metrics import (
 )
 from .data.prior import DEFAULT_SLOT_MINUTES
 from .data.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
+from .data.tags import (
+    ACTIVITIES,
+    MAX_ACTIVITIES,
+    MAX_NOTE_LENGTH,
+    TagError,
+    activities_for,
+    tag_store,
+)
 from .diagnostics import area_snapshot
 from .utils import clamp_probability, evidence_value, logit
 
@@ -100,6 +109,9 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             ws_health,
             ws_floor_plan,
             ws_floor_plan_save,
+            ws_tags,
+            ws_tags_save,
+            ws_tags_delete,
         ):
             async_register_command(hass, command)
         hass.data[_COMMANDS_KEY] = True
@@ -888,3 +900,128 @@ async def ws_floor_plan_save(
     measured = _saved_measured({"measured": msg["measured"]}, rooms)
     await _floor_plan_store(hass).async_save({"rooms": rooms, "measured": measured})
     connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})
+
+
+# --- Tags (#773): the household's account of a period in an area ---
+# Open to every logged-in user, saving and deleting alike: it is their
+# household, and a tag records no user to own it.
+
+
+def _tag_area(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> Area | None:
+    """The AOD area the message names, or None after sending the error."""
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return None
+    area = next(
+        (
+            a
+            for a in coordinator.areas.values()
+            if a.config.area_id == msg["area_id"]
+            and msg["area_id"] != ALL_AREAS_IDENTIFIER
+        ),
+        None,
+    )
+    if area is None:
+        connection.send_error(
+            msg["id"], "not_found", f"No area with id '{msg['area_id']}'"
+        )
+    return area
+
+
+_TAGS_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/tags",
+    vol.Required("area_id"): str,
+    vol.Optional("start"): cv.datetime,
+    vol.Optional("end"): cv.datetime,
+}
+
+
+@websocket_command(_TAGS_SCHEMA)
+@websocket_api.async_response
+async def ws_tags(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """The area's tags in a period, and the activities a tag may carry."""
+    area = _tag_area(hass, connection, msg)
+    if area is None:
+        return
+    tags = await tag_store(hass).async_list(
+        msg["area_id"], msg.get("start"), msg.get("end")
+    )
+    connection.send_result(
+        msg["id"],
+        {
+            "tags": [t.as_dict() for t in tags],
+            "activities": activities_for(str(area.config.purpose)),
+        },
+    )
+
+
+_TAGS_SAVE_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/tags/save",
+    vol.Required("area_id"): str,
+    # Leave out to add a tag; give it to change that one.
+    vol.Optional("tag_id"): str,
+    vol.Required("start"): cv.datetime,
+    # None leaves the tag open until it is ended or the next one starts.
+    vol.Optional("end", default=None): vol.Any(None, cv.datetime),
+    vol.Required("occupied"): bool,
+    vol.Optional("activities", default=list): vol.All(
+        [vol.In(list(ACTIVITIES))], vol.Length(max=MAX_ACTIVITIES)
+    ),
+    vol.Optional("note", default=""): vol.All(str, vol.Length(max=MAX_NOTE_LENGTH)),
+}
+
+
+@websocket_command(_TAGS_SAVE_SCHEMA)
+@websocket_api.async_response
+async def ws_tags_save(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Add or change a tag."""
+    if _tag_area(hass, connection, msg) is None:
+        return
+    try:
+        tag = await tag_store(hass).async_save(
+            msg["area_id"],
+            start=msg["start"],
+            end=msg["end"],
+            occupied=msg["occupied"],
+            activities=msg["activities"],
+            note=msg["note"],
+            tag_id=msg.get("tag_id"),
+        )
+    except TagError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(msg["id"], tag.as_dict())
+
+
+_TAGS_DELETE_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/tags/delete",
+    vol.Required("area_id"): str,
+    vol.Required("tag_id"): str,
+}
+
+
+@websocket_command(_TAGS_DELETE_SCHEMA)
+@websocket_api.async_response
+async def ws_tags_delete(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Remove a tag."""
+    if _tag_area(hass, connection, msg) is None:
+        return
+    if not await tag_store(hass).async_delete(msg["area_id"], msg["tag_id"]):
+        connection.send_error(msg["id"], "not_found", f"No tag {msg['tag_id']}")
+        return
+    connection.send_result(msg["id"])
