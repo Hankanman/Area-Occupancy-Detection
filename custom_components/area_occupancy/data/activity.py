@@ -158,6 +158,14 @@ class ActivityDefinition:
     min_match_weight: float = 0.3
     purposes: frozenset[AreaPurpose] = frozenset()
     occupancy_boost: float = 0.0
+    # When set, at least one indicator of these types must score above zero:
+    # the activity is never named from the other, generic indicators alone.
+    requires_any: frozenset[InputType] = frozenset()
+
+
+_WET_EVIDENCE: frozenset[InputType] = frozenset(
+    {InputType.HUMIDITY, InputType.TEMPERATURE}
+)
 
 
 @dataclass
@@ -196,6 +204,7 @@ ACTIVITY_DEFINITIONS: tuple[ActivityDefinition, ...] = (
         ),
         purposes=frozenset({AreaPurpose.BATHROOM}),
         occupancy_boost=ACTIVITY_BOOST_HIGH,
+        requires_any=_WET_EVIDENCE,
     ),
     ActivityDefinition(
         activity_id=ActivityId.BATHING,
@@ -218,6 +227,7 @@ ACTIVITY_DEFINITIONS: tuple[ActivityDefinition, ...] = (
         min_match_weight=0.3,
         purposes=frozenset({AreaPurpose.BATHROOM}),
         occupancy_boost=ACTIVITY_BOOST_HIGH,
+        requires_any=_WET_EVIDENCE,
     ),
     ActivityDefinition(
         activity_id=ActivityId.COOKING,
@@ -652,6 +662,7 @@ def detect_activity(
 
         matched_weight = 0.0
         all_matched_ids: list[str] = []
+        required_seen = not defn.requires_any
 
         for indicator in defn.indicators:
             score, matched_ids = _score_indicator(
@@ -663,6 +674,13 @@ def detect_activity(
                 continue
             matched_weight += score
             all_matched_ids.extend(matched_ids)
+            if score > 0 and indicator.input_type in defn.requires_any:
+                required_seen = True
+
+        # A wet-room activity needs its own evidence (#791): door and
+        # motion alone are just someone in the room.
+        if not required_seen:
+            continue
 
         # Raw matched weight must meet the minimum threshold to prevent
         # single-sensor false positives after normalization.
