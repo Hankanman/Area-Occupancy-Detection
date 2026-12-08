@@ -44,6 +44,7 @@ class Room:
         hall: bool = False,
         door: bool = False,
         night: bool = False,
+        has_doors: bool = True,
     ) -> float:
         self.tracker.observe(
             T0 + timedelta(seconds=self.t * STEP),
@@ -51,6 +52,7 @@ class Room:
             doors_open=door,
             neighbour_present={"Hall": hall},
             night=night,
+            has_doors=has_doors,
         )
         self.t += 1
         self.history.append(self.tracker.probability)
@@ -846,3 +848,50 @@ class TestDefaultsFile:
             assert reads == ["read"]
         finally:
             rt._load_defaults.cache_clear()  # noqa: SLF001
+
+
+class TestNoDoorOnset:
+    """#777: in a room with no door sensor, its own onset is the entry cue."""
+
+    def _record_edges(self, has_doors: bool) -> list[int]:
+        room = Room()
+        room.quiet(5, has_doors=has_doors)
+        room.step(pir=True, has_doors=has_doors)  # no hall, no door: walked in unseen
+        steps = room.tracker.state.history.steps(1, None, None)
+        return steps.edge.tolist()
+
+    def test_an_onset_after_quiet_is_an_edge_only_without_doors(self) -> None:
+        assert self._record_edges(has_doors=False)[-1] == 1
+        assert self._record_edges(has_doors=True)[-1] == 0
+
+    def test_motion_that_keeps_going_is_not_a_new_edge(self) -> None:
+        room = Room()
+        room.quiet(5, has_doors=False)
+        for _ in range(6):
+            room.step(pir=True, has_doors=False)
+        edges = room.tracker.state.history.steps(1, None, None).edge.tolist()
+        assert edges[-6:] == [1, 0, 0, 0, 0, 0]
+
+    def test_a_short_pause_is_not_a_new_entry(self) -> None:
+        room = Room()
+        room.quiet(5, has_doors=False)
+        room.step(pir=True, has_doors=False)
+        room.quiet(0.5, has_doors=False)  # 30 s: still in the room
+        room.step(pir=True, has_doors=False)
+        assert room.tracker.state.history.steps(1, None, None).edge.tolist()[-1] == 0
+
+
+class TestTiePhantom:
+    """#777: a presence channel is no evidence for a phantom."""
+
+    def test_presence_rows_follow_empty_and_others_are_untouched(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure(
+            ["binary_sensor.pc", PIR], [rt.KIND_PRESENCE, rt.KIND_PIR], rt.GROUP_OTHER
+        )
+        params = tracker.params
+        assert np.array_equal(
+            params.emissions[0][rt.PHANTOM], params.emissions[0][rt.EMPTY]
+        )
+        pir = params.emissions[1]
+        assert not np.array_equal(pir[rt.PHANTOM], pir[rt.EMPTY])

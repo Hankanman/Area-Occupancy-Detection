@@ -184,6 +184,7 @@ def replay(
             neighbour_present=present,
             night=is_night(now, sleep_start, sleep_end),
             observed=observed,
+            has_doors=bool(inputs.doors),
         )
         now += step
     return tracker

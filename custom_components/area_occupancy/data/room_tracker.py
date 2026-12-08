@@ -156,6 +156,11 @@ STUCK_DAYS_TO_DISENGAGE = 2
 #: A gap between looks longer than this (a restart) counts as an edge on
 #: the step after it: a door may have opened unseen.
 MAX_GAP_SECONDS = 60.0
+#: In a room with no door sensor, the room's own sensors coming on after
+#: this long quiet count as an edge (#777): nothing else can say someone came
+#: in, and without a cue an arrival is explained as a phantom.
+ONSET_QUIET_SECONDS = 60.0
+_ONSET_QUIET_STEPS = round(ONSET_QUIET_SECONDS / STEP_SECONDS)
 _HISTORY_STEPS = round(HISTORY_DAYS * 86400 / STEP_SECONDS)
 #: Across a gap the belief is carried through at most a day of steps; the
 #: quiet transitions barely move it after that.
@@ -619,6 +624,7 @@ def fit(
     emission_prior: float | None = None,
     learn_quiet: bool = True,
     partial: list[bool] | None = None,
+    kinds: list[str] | None = None,
 ) -> tuple[TrackerParams, np.ndarray]:
     """Expectation-maximisation, optionally pulled towards ``prior`` (MAP).
 
@@ -635,6 +641,8 @@ def fit(
         learn_quiet: Learn the no-signal departure and arrival rates.
         partial: Per channel, whether it covers part of the room (its "off"
             carries no evidence; its on-rate is still learned).
+        kinds: Per channel kind; a presence channel's phantom reading is
+            tied to empty's (see :func:`tie_phantom`).
 
     Returns:
         ``(fitted params, smoothed belief (T, STATES))``. The smoothed
@@ -717,7 +725,23 @@ def fit(
                             table[state, n, pv] = (hits + emission_prior * p0) / (
                                 weight + emission_prior
                             )
+        if kinds is not None:
+            _ = tie_phantom(result, kinds)
     return result, smoothed
+
+
+def tie_phantom(params: TrackerParams, kinds: list[str]) -> TrackerParams:
+    """Read a presence channel in the phantom state as in empty (#777), in place.
+
+    A phantom is a motion sensor firing with no one there. A presence channel
+    (a PC in use, a bed sensor) staying on is not that failure, so it mustn't
+    be evidence for it: otherwise someone sitting at a desk with the mmWave
+    quiet drains into phantom and the room clears under them.
+    """
+    for c, kind in enumerate(kinds):
+        if kind == KIND_PRESENCE and c < len(params.emissions):
+            params.emissions[c][PHANTOM] = params.emissions[c][EMPTY]
+    return params
 
 
 # --- Partial coverage (#767) ------------------------------------------------
@@ -1274,6 +1298,7 @@ def run_adapt(
         transition_prior=ADAPT_TRANSITION_PRIOR,
         emission_prior=ADAPT_EMISSION_PRIOR,
         partial=partial,
+        kinds=job.kinds,
     )
     if not _finite(fitted):
         # A degenerate fit is never stored and never engages a room, but it
@@ -1386,6 +1411,7 @@ class RoomTracker:
         self._belief: list[float] = list(self.state.belief or INITIAL_BELIEF)
         self._window: deque[tuple[list[bool], bool]] = deque(maxlen=SIGNAL_WINDOW_STEPS)
         self._doors_open: bool = False
+        self._has_doors: bool = True
         self._neighbours: dict[str, bool] = {}
         self._defaults: TrackerParams | None = None
         #: Bumped when the channels change, so a fit of the old room is refused.
@@ -1456,7 +1482,8 @@ class RoomTracker:
     @property
     def params(self) -> TrackerParams:
         """The values in use: the room's own once fitted, else the defaults."""
-        return self.state.params or self.defaults
+        # Tied in place (idempotent): a fit stored before #777 is read the same way.
+        return tie_phantom(self.state.params or self.defaults, self.state.kinds)
 
     @property
     def partial(self) -> list[bool]:
@@ -1482,6 +1509,7 @@ class RoomTracker:
         neighbour_present: dict[str, bool],
         night: bool,
         observed: bool = True,
+        has_doors: bool = True,
     ) -> None:
         """Take one look: record the step and update the belief.
 
@@ -1504,6 +1532,9 @@ class RoomTracker:
             night: Whether it's in the sleep window.
             observed: False when the room's motion sensors can't be read:
                 the step is recorded as unseen, not as quiet.
+            has_doors: Whether the room has a door sensor. Without one, its
+                own sensors coming on after ``ONSET_QUIET_SECONDS`` of quiet
+                count as an edge (#777).
         """
         now = ensure_utc_datetime(now)
         if doors_open is None:
@@ -1539,9 +1570,14 @@ class RoomTracker:
         if not observed:
             return
         self._started = True
-        edge = resumed or _rising(
-            doors_open, neighbour_present, self._doors_open, self._neighbours
+        edge = (
+            resumed
+            or _rising(
+                doors_open, neighbour_present, self._doors_open, self._neighbours
+            )
+            or (not has_doors and self._onset(on, list(self._window)))
         )
+        self._has_doors = has_doors
         self._before = (list(self._belief), self._doors_open, dict(self._neighbours))
         self._edge = edge
         self._doors_open = doors_open
@@ -1561,6 +1597,13 @@ class RoomTracker:
         # A later look in this step mustn't redo it from an older belief.
         self._before = None
 
+    @staticmethod
+    def _onset(on: list[bool], before: list[tuple[list[bool], bool]]) -> bool:
+        """Whether ``on`` starts activity after ``ONSET_QUIET_SECONDS`` of quiet."""
+        if not any(on) or len(before) < _ONSET_QUIET_STEPS:
+            return False
+        return not any(any(seen) for seen, _ in before[-_ONSET_QUIET_STEPS:])
+
     def _revise(
         self,
         on: list[bool],
@@ -1572,8 +1615,10 @@ class RoomTracker:
         if self._before is None:
             return
         belief, doors_before, neighbours_before = self._before
-        self._edge = self._edge or _rising(
-            doors_open, neighbour_present, doors_before, neighbours_before
+        self._edge = (
+            self._edge
+            or _rising(doors_open, neighbour_present, doors_before, neighbours_before)
+            or (not self._has_doors and self._onset(on, list(self._window)[:-1]))
         )
         self._doors_open = doors_open
         self._neighbours = dict(neighbour_present)
