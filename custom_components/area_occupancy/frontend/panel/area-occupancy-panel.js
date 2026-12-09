@@ -51,6 +51,7 @@ const AREA = "area_occupancy/area";
 const HOME = "area_occupancy/home";
 const TAGS = "area_occupancy/tags";
 const PROMPTS = "area_occupancy/prompts";
+const PROMPTS_FRESH_MS = 5 * 60e3;
 const TAGS_SAVE = "area_occupancy/tags/save";
 const TAGS_DELETE = "area_occupancy/tags/delete";
 // A drag narrower than this (share of the graph) is a click, not a period.
@@ -316,7 +317,8 @@ class AreaOccupancyPanel extends HTMLElement {
     // The area's tags in the timeline's window (#773), and the activities
     // a tag may carry there; `key` is "<area id>|<start>|<end>".
     this._tags = { key: null, list: [], activities: [], suggestions: [], error: null };
-    this._prompts = { area: null, list: [], error: null, busy: false, open: false };
+    this._prompts = { area: null, list: [], error: null, answerError: null, busy: false, open: false, at: 0 };
+    this._promptsGen = 0;
     // A drag across the graph selecting a period to tag: { from, to } (ms).
     this._drag = null;
     this._tagEditor = null;
@@ -598,7 +600,8 @@ class AreaOccupancyPanel extends HTMLElement {
     if (this._tags.suggestionsArea !== areaId) this._tags.suggestions = [];
     this._tags.key = key;
     // The prompts follow the area; they refetch on a change of tags too.
-    if (force || this._prompts.area !== areaId) this._fetchPrompts();
+    // The last day moves on: older than PROMPTS_FRESH_MS, they refetch too.
+    if (force || this._prompts.area !== areaId || Date.now() - this._prompts.at > PROMPTS_FRESH_MS) this._fetchPrompts();
     try {
       const reply = await this._hass.callWS({
         type: TAGS,
@@ -933,7 +936,7 @@ class AreaOccupancyPanel extends HTMLElement {
   _focusedControl() {
     const el = this.shadowRoot.activeElement;
     if (!el || !this._content?.contains(el)) return null;
-    for (const attr of ["data-series-toggle", "data-range", "data-nav", "data-pick-date", "data-area"]) {
+    for (const attr of ["data-series-toggle", "data-range", "data-nav", "data-pick-date", "data-area", "data-prompts-toggle"]) {
       if (el.hasAttribute(attr)) {
         const value = el.getAttribute(attr);
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
@@ -1233,7 +1236,12 @@ class AreaOccupancyPanel extends HTMLElement {
   /** "Was this right?" (#788): the few moments of the last day worth a check. */
   _promptsCard(detail) {
     const p = this._prompts;
-    if (p.area !== detail.area_id || !p.list.length) return "";
+    if (p.area !== detail.area_id) return "";
+    const notices = [p.error && `Could not load the prompts: ${p.error}`, p.answerError]
+      .filter(Boolean)
+      .map((m) => `<ha-alert alert-type="warning">${escape(m)}</ha-alert>`)
+      .join("");
+    if (!p.list.length) return notices ? `<div class="prompts">${notices}</div>` : "";
     const clock = (iso) => new Date(iso).toLocaleTimeString(navigator.language || "en", { hour: "2-digit", minute: "2-digit" });
     const rows = p.list
       .map((s, i) => {
@@ -1258,7 +1266,7 @@ class AreaOccupancyPanel extends HTMLElement {
         </button>
         ${p.open ? `
           <p class="secondary">Moments from the last day AOD is least sure of. Yes marks one checked; correcting it teaches AOD what it got wrong.</p>
-          ${p.error ? `<ha-alert alert-type="warning">${escape(p.error)}</ha-alert>` : ""}
+          ${notices}
           <ul class="prompt-list">${rows}</ul>` : ""}
       </div>`;
   }
@@ -1279,12 +1287,19 @@ class AreaOccupancyPanel extends HTMLElement {
   async _fetchPrompts() {
     const areaId = this._tab === "area" ? this._timelineSource()?.detail?.area_id : null;
     if (!this._hass || !areaId) return;
+    // Only the latest request may land: an older one saw tags from before
+    // the latest answer, or belongs to an area since left.
+    const gen = ++this._promptsGen;
+    const p = this._prompts;
+    p.at = Date.now();
+    if (p.area !== areaId) Object.assign(p, { area: areaId, list: [], error: null, answerError: null });
     try {
       const reply = await this._hass.callWS({ type: PROMPTS, area_id: areaId });
-      if (areaId !== this._timelineSource()?.detail?.area_id) return;
-      Object.assign(this._prompts, { area: areaId, list: reply.prompts || [], error: null });
+      if (gen !== this._promptsGen) return;
+      Object.assign(p, { list: reply.prompts || [], error: null });
     } catch (err) {
-      this._prompts.error = err?.message || String(err);
+      if (gen !== this._promptsGen) return;
+      p.error = err?.message || String(err);
     }
     this._renderContent();
   }
@@ -1297,6 +1312,8 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!yes) {
       // The editor reads the area's activities from the timeline's tags.
       if (!this._tags.activities.length) await this._fetchTags(true);
+      // The area changed while they loaded: the edit isn't for this one.
+      if (areaId !== this._timelineSource()?.detail?.area_id) return;
       this._openTagEditor({
         start: Date.parse(s.start),
         end: Date.parse(s.end),
@@ -1308,6 +1325,8 @@ class AreaOccupancyPanel extends HTMLElement {
       return;
     }
     this._prompts.busy = true;
+    // A list still in flight predates this answer: let it lapse.
+    this._promptsGen += 1;
     this._renderContent();
     try {
       await this._hass.callWS({
@@ -1319,9 +1338,10 @@ class AreaOccupancyPanel extends HTMLElement {
         activities: s.activities || [],
         source: "accepted",
       });
-      this._prompts.error = null;
+      this._prompts.answerError = null;
     } catch (err) {
-      this._prompts.error = `Could not save that answer: ${err?.message || err}`;
+      // Kept apart from the list's own error: a good refresh mustn't clear it.
+      this._prompts.answerError = `Could not save that answer: ${err?.message || err}`;
     }
     this._prompts.busy = false;
     // Refetching the tags refetches the prompts too.
