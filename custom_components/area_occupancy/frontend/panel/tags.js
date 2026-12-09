@@ -431,5 +431,14 @@ export const tagsCss = `
   border-block-start: 1px solid var(--divider-color, #0000001f);
 }
 p.checked-by-you { color: var(--secondary-text-color, #5e5e5e); }
+.prompt-list { list-style: none; margin: 0; padding: 0; }
+.prompt {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--ha-space-2, 8px); padding-block: var(--ha-space-2, 8px);
+  border-block-start: 1px solid var(--divider-color, #0000001f);
+}
+.prompt:first-child { border-block-start: 0; }
+.prompt-what .secondary { margin-inline-start: var(--ha-space-1, 4px); }
+.prompt-actions { display: flex; gap: var(--ha-space-1, 4px); }
 `;
 export const tagsStyle = sheet(tagsCss);
