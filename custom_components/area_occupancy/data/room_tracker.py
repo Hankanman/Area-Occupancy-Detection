@@ -533,24 +533,52 @@ def empty_labels(steps: Steps, pir: list[int], *, sleeping: bool) -> np.ndarray:
 # --- Filtering and fitting ---------------------------------------------------
 
 
+def presence_off_ignored(on: np.ndarray, kinds: list[str] | None) -> np.ndarray:
+    """``(T,)`` the steps at which a presence channel's "off" counts for nothing.
+
+    Where a PIR channel is on (#798). A presence sensor is one of the
+    strongest signs of a person, but its silence isn't a strong one (a PC in
+    use, a bed pad or a chair covers part of the room), and someone moving
+    about the room isn't at the desk: a PIR switching on must not be
+    explained away as a fault because the presence sensor stayed quiet.
+    """
+    total = on.shape[1] if on.ndim == 2 else 0
+    if not kinds:
+        return np.zeros(total, dtype=bool)
+    pir = [c for c, kind in enumerate(kinds) if kind == KIND_PIR and c < on.shape[0]]
+    if not pir:
+        return np.zeros(total, dtype=bool)
+    return np.asarray(on[pir].astype(bool).any(axis=0), dtype=bool)
+
+
 def _emission_matrix(
-    params: TrackerParams, steps: Steps, partial: list[bool] | None = None
+    params: TrackerParams,
+    steps: Steps,
+    partial: list[bool] | None = None,
+    kinds: list[str] | None = None,
 ) -> np.ndarray:
     """``(T, STATES)`` likelihood of each step's observation in each state.
 
     Unobserved steps (breaks) carry no evidence, and nor does a partial
     channel (#767) reading off: a bed sensor off doesn't mean the room is
-    empty, only that nobody is in the bed.
+    empty, only that nobody is in the bed. A presence channel's "off" is
+    also weak evidence, and none at all while a PIR is on (#798).
     """
     log_l = np.zeros((steps.length, STATES))
     night = steps.night.astype(int)
     flags = partial or [False] * len(params.emissions)
-    for table, on, part in zip(params.emissions, steps.on, flags, strict=True):
+    kind_of = kinds or [""] * len(params.emissions)
+    quiet_off = presence_off_ignored(steps.on, kinds)
+    for table, on, part, kind in zip(
+        params.emissions, steps.on, flags, kind_of, strict=True
+    ):
         on = on.astype(int)
         prev = np.concatenate(([0], on[:-1]))
         for state in range(STATES):
             p = table[state][night, prev]
-            off = 1.0 if part else 1.0 - p
+            off = np.full_like(p, 1.0) if part else 1.0 - p
+            if kind == KIND_PRESENCE:
+                off = np.where(quiet_off, 1.0, off)
             log_l[:, state] += np.log(np.where(on == 1, p, off))
     log_l[~steps.observed.astype(bool)] = 0.0
     log_l -= log_l.max(axis=1, keepdims=True)
@@ -656,7 +684,7 @@ def fit(
     night = steps.night.astype(int)
     smoothed = np.zeros((steps.length, STATES))
     for _ in range(iterations):
-        em = _emission_matrix(result, steps, partial)
+        em = _emission_matrix(result, steps, partial, kinds)
         if labels is not None:
             em = em.copy()
             em[labels == 0, EMPTY] *= _CLAMP
@@ -789,11 +817,14 @@ def tie_phantom(params: TrackerParams, kinds: list[str]) -> TrackerParams:
 
 # --- Partial coverage (#767) ------------------------------------------------
 
-#: A presence channel covers part of the room (a bed, a chair) when it is on
-#: at fewer than this share of the room's PIR onsets: someone walking about
-#: the room isn't in the bed. A room-wide sensor (mmWave) is on at nearly
-#: all of them. Inside the band a channel keeps its last answer, so one
-#: near the line doesn't flip from day to day.
+#: A presence channel covers part of the room (a bed, a chair, a desk) when
+#: it is on at fewer than this share of the room's PIR onsets: someone walking
+#: about the room isn't in the bed. A room-wide sensor (mmWave) is on at
+#: nearly all of them. Inside the band a channel keeps its last answer, so
+#: one near the line doesn't flip from day to day. (A wider band that caught
+#: a desk sensor at 72% was tried for #798: it left the room occupied for
+#: about 9 h a week with every sensor quiet, so a presence sensor's "off" is
+#: silenced beside a moving PIR instead, see ``presence_off_ignored``.)
 PARTIAL_MAX_SHARE = 0.5
 PARTIAL_BAND_LOW = 0.35
 PARTIAL_BAND_HIGH = 0.65
@@ -1358,7 +1389,7 @@ def run_adapt(
         )
     keys = _keys(signal_series(steps), steps)
     p_occ = occupied_probability(
-        forward(fitted, _emission_matrix(fitted, steps, partial), keys)
+        forward(fitted, _emission_matrix(fitted, steps, partial, job.kinds), keys)
     )
     recent = np.zeros(steps.length, dtype=bool)
     recent[max(steps.length - round(ENGAGE_DAYS * 86400 / STEP_SECONDS), 0) :] = True
@@ -1722,9 +1753,16 @@ class RoomTracker:
         ]
         prev = self._window[-2][0] if width > 1 else [False] * len(on)
         partial = self.partial
+        kinds = self.state.kinds
+        # A PIR on silences a presence channel's "off" (#798), as in the fit.
+        pir_on = any(
+            value for value, kind in zip(on, kinds, strict=False) if kind == KIND_PIR
+        )
         for c, value in enumerate(on):
             if not value and partial[c]:
                 continue  # a bed sensor off says nothing about the room (#767)
+            if not value and pir_on and c < len(kinds) and kinds[c] == KIND_PRESENCE:
+                continue  # silent presence beside a moving PIR says nothing (#798)
             table = params.emissions[c]
             for state in range(STATES):
                 p = table[state, int(night), int(prev[c])]
@@ -1820,7 +1858,7 @@ class RoomTracker:
         )
         keys = _keys(signal_series(steps), steps)
         params = self.params
-        em = _emission_matrix(params, steps, self.partial)
+        em = _emission_matrix(params, steps, self.partial, self.state.kinds)
         alpha = forward(params, em, keys)
         beta = _backward(params, em, keys)
         smoothed = alpha * beta

@@ -62,17 +62,18 @@ def _bedroom(override: dict[str, bool] | None = None) -> float:
 class TestBedroomVisit:
     """The case that raised #767, with the numbers predicted beforehand."""
 
-    def test_room_wide_bed_sensors_veto_the_visit(self) -> None:
-        """Today: two beds off say "empty" louder than the PIR says "in"."""
-        assert _bedroom() < 0.05
+    def test_presence_off_beside_a_moving_pir_is_ignored(self) -> None:
+        """#798: silent presence sensors no longer veto a PIR that fires."""
+        assert _bedroom() > 0.75
 
     def test_partial_bed_sensors_let_the_visit_through(self) -> None:
         """Hand prediction from the shipped defaults: about 0.89."""
         p = _bedroom({BED_A: True, BED_B: True})
         assert p > 0.75
 
-    def test_whole_room_setting_keeps_todays_reading(self) -> None:
-        assert _bedroom({BED_A: False, BED_B: False}) < 0.05
+    def test_whole_room_setting_still_lets_the_pir_through(self) -> None:
+        """Even declared whole-room, a presence "off" can't veto a PIR (#798)."""
+        assert _bedroom({BED_A: False, BED_B: False}) > 0.75
 
     def test_bed_on_still_counts(self) -> None:
         """A partial sensor's "on" is still evidence someone is in."""

@@ -57,6 +57,16 @@ onsets seen) it is partial; between 35% and 65% it keeps its last answer.
 The area's "covers part of the room" and "covers the whole room" lists
 override what is learned; both are empty by default.
 
+**A silent presence sensor never vetoes a PIR (#798):** whatever its
+coverage, a presence channel reading "off" contributes a factor of 1 in
+every state at any step where a PIR in the room is on. Someone moving about
+the room isn't at the desk or in the bed, and a presence sensor that is on
+at about 70% of the room's PIR onsets (a PC in use, in one home) would
+otherwise explain a lone motion onset away as a fault: that home's study
+switched on for 6 of 13 lone onsets. The learned share line stays at 50%: a
+wider one made such a channel partial but left the room occupied for about
+9 h a week with every sensor quiet.
+
 **The signal:** a door of the room opened, or an adjacent room's sensors
 came on, within the last 120 s; or the room went quiet within the last
 180 s with such an edge from 120 s before that until now. It counts only
