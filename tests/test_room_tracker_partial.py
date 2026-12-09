@@ -62,17 +62,18 @@ def _bedroom(override: dict[str, bool] | None = None) -> float:
 class TestBedroomVisit:
     """The case that raised #767, with the numbers predicted beforehand."""
 
-    def test_room_wide_bed_sensors_veto_the_visit(self) -> None:
-        """Today: two beds off say "empty" louder than the PIR says "in"."""
-        assert _bedroom() < 0.05
+    def test_presence_off_beside_a_moving_pir_is_ignored(self) -> None:
+        """#798: silent presence sensors no longer veto a PIR that fires."""
+        assert _bedroom() > 0.75
 
     def test_partial_bed_sensors_let_the_visit_through(self) -> None:
         """Hand prediction from the shipped defaults: about 0.89."""
         p = _bedroom({BED_A: True, BED_B: True})
         assert p > 0.75
 
-    def test_whole_room_setting_keeps_todays_reading(self) -> None:
-        assert _bedroom({BED_A: False, BED_B: False}) < 0.05
+    def test_whole_room_setting_still_lets_the_pir_through(self) -> None:
+        """Even declared whole-room, a presence "off" can't veto a PIR (#798)."""
+        assert _bedroom({BED_A: False, BED_B: False}) > 0.75
 
     def test_bed_on_still_counts(self) -> None:
         """A partial sensor's "on" is still evidence someone is in."""
@@ -113,6 +114,63 @@ class TestEmissionMatrix:
             rt._emission_matrix(params, steps, [False, False]),
             rt._emission_matrix(only_pir, pir_steps),
         )
+
+
+class TestPresenceOffBesidePir:
+    """#798: a presence "off" counts for nothing while a PIR is on."""
+
+    @staticmethod
+    def _steps(pir: list[int], presence: list[int]) -> rt.Steps:
+        total = len(pir)
+        return rt.Steps(
+            on=np.array([pir, presence], dtype=np.int8),
+            edge=np.zeros(total, dtype=np.int8),
+            neighbour=np.zeros(total, dtype=np.int8),
+            night=np.zeros(total, dtype=np.int8),
+            observed=np.ones(total, dtype=np.int8),
+        )
+
+    def _params(self) -> rt.TrackerParams:
+        return rt.default_params(rt.GROUP_OTHER, KINDS_2)
+
+    def test_ignored_only_where_a_pir_is_on(self) -> None:
+        on = np.array([[0, 1, 1, 0], [0, 0, 1, 0]], dtype=np.int8)
+        assert rt.presence_off_ignored(on, KINDS_2).tolist() == [
+            False,
+            True,
+            True,
+            False,
+        ]
+
+    def test_no_pir_or_no_kinds_ignores_nothing(self) -> None:
+        on = np.array([[1, 1], [0, 0]], dtype=np.int8)
+        assert not rt.presence_off_ignored(on, [rt.KIND_MEDIA, rt.KIND_PRESENCE]).any()
+        assert not rt.presence_off_ignored(on, None).any()
+
+    def test_matrix_drops_presence_off_beside_a_pir(self) -> None:
+        steps = self._steps([0, 1, 1], [0, 0, 1])
+        with_kinds = rt._emission_matrix(self._params(), steps, None, KINDS_2)
+        without = rt._emission_matrix(self._params(), steps, None)
+        only_pir = rt._emission_matrix(
+            rt.TrackerParams(self._params().transitions, self._params().emissions[:1]),
+            rt.Steps(
+                steps.on[:1], steps.edge, steps.neighbour, steps.night, steps.observed
+            ),
+        )
+        # Step 1: PIR on, presence off: the presence channel adds nothing.
+        np.testing.assert_allclose(with_kinds[1], only_pir[1])
+        assert not np.allclose(without[1], only_pir[1])
+        # Step 0: both quiet, no PIR on: presence off still counts.
+        assert not np.allclose(with_kinds[0], only_pir[0])
+        # Step 2: presence on still counts.
+        assert not np.allclose(with_kinds[2], only_pir[2])
+
+    def test_fit_receives_kinds(self) -> None:
+        steps = self._steps([0, 1, 1, 0] * 20, [0, 0, 0, 0] * 20)
+        start = self._params()
+        plain, _ = rt.fit(start, steps, None, iterations=3)
+        kinded, _ = rt.fit(start, steps, None, iterations=3, kinds=KINDS_2)
+        assert not np.allclose(plain.emissions[1], kinded.emissions[1])
 
 
 def _onsets(count: int, bed_on_at: int) -> rt.Steps:
