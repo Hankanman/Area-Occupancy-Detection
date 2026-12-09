@@ -416,7 +416,8 @@ export const tagsCss = `
 .tag-pill.open { border-inline-end-style: dashed; }
 .tag-pill.suggested { border-style: dashed; opacity: .6; background: var(--card-background-color, #fff); }
 .tag-pill.suggested.unsure { --tag-c: var(--warning-color, #ffa600); opacity: .8; }
-.tag-pill.suggested:hover, .tag-pill.suggested:focus-visible { opacity: 1; }
+.tag-pill.suggested:hover, .tag-pill.suggested:focus-visible, .tag-pill.suggested.linked { opacity: 1; }
+.tag-pill.suggested.linked { border-style: solid; outline: 2px solid var(--primary-color, #009ac7); z-index: 1; }
 .tag-pill:hover, .tag-pill:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 0; z-index: 1; }
 .tag-selection {
   position: absolute; inset-block: 0; pointer-events: none; display: none;

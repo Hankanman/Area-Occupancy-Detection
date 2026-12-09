@@ -816,8 +816,19 @@ class AreaOccupancyPanel extends HTMLElement {
       const key = event.target.closest?.("button[data-series-toggle][aria-pressed='true']");
       this._focusSeries(key ? key.dataset.seriesIndex : null);
     };
+    // Hovering (or focusing) a "Was this right?" row marks its moment on the tag band.
+    const promptLink = (event) => {
+      const row = event.type === "pointerout" || event.type === "focusout"
+        ? null
+        : event.target.closest?.(".prompt[data-start]");
+      this._linkPrompt(row ? [Date.parse(row.dataset.start), Date.parse(row.dataset.end)] : null);
+    };
     this._content.addEventListener("pointerover", keyFocus);
+    this._content.addEventListener("pointerover", promptLink);
+    this._content.addEventListener("pointerout", promptLink);
     this._content.addEventListener("focusin", keyFocus);
+    this._content.addEventListener("focusin", promptLink);
+    this._content.addEventListener("focusout", promptLink);
     this._content.addEventListener("focusout", () => this._focusSeries(null));
     this._content.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") this._onClick(event);
@@ -1229,7 +1240,7 @@ class AreaOccupancyPanel extends HTMLElement {
         const sure = s.confidence !== null && s.confidence !== undefined
           ? ` · AOD ${Math.round(s.confidence * 100)}% sure` : "";
         return `
-          <li class="prompt">
+          <li class="prompt" data-start="${escape(s.start)}" data-end="${escape(s.end)}" tabindex="0">
             <span class="prompt-what"><strong>${escape(clock(s.start))}–${escape(clock(s.end))}</strong> ${escape(tagSummary(s))}<span class="secondary">${escape(sure)}</span></span>
             <span class="prompt-actions">
               <ha-button appearance="plain" size="small" data-prompt-yes="${i}"${p.busy ? " disabled" : ""}>Yes</ha-button>
@@ -1250,6 +1261,19 @@ class AreaOccupancyPanel extends HTMLElement {
           ${p.error ? `<ha-alert alert-type="warning">${escape(p.error)}</ha-alert>` : ""}
           <ul class="prompt-list">${rows}</ul>` : ""}
       </div>`;
+  }
+
+  /**
+   * Mark the suggested pills on the tag band that overlap `range` (ms pair),
+   * or none. Overlap rather than equality: the band's suggestions and the
+   * prompts are cut from different windows.
+   */
+  _linkPrompt(range) {
+    for (const pill of this._content?.querySelectorAll(".tag-pill.suggested") ?? []) {
+      const s = this._tags.suggestions[Number(pill.dataset.suggestion)];
+      const hit = range && s && Date.parse(s.start) < range[1] && Date.parse(s.end) > range[0];
+      pill.classList.toggle("linked", Boolean(hit));
+    }
   }
 
   async _fetchPrompts() {
