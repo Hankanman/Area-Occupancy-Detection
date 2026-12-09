@@ -78,7 +78,11 @@ def fit_defaults(instances: list[Path], iterations: int) -> dict:
                 [rt.initial_emissions() for _ in room.channels],
             )
             fitted, smoothed = rt.fit(
-                start, room.steps, _truth_labels(room), iterations=iterations
+                start,
+                room.steps,
+                _truth_labels(room),
+                iterations=iterations,
+                kinds=room.kinds,
             )
             # Steps spent in each state, by the fit's own (truth-clamped) view.
             mass = smoothed[room.steps.observed.astype(bool)].sum(axis=0)
@@ -185,11 +189,16 @@ def evaluate(instance: Path, defaults: Path, on: float, clear: float) -> None:
             prior=start,
             transition_prior=rt.ADAPT_TRANSITION_PRIOR,
             emission_prior=rt.ADAPT_EMISSION_PRIOR,
+            kinds=room.kinds,
         )
         keys = rt.signal_series(room.steps).astype(int) * 2 + room.steps.night.astype(
             int
         )
-        belief = rt.forward(fitted, rt._emission_matrix(fitted, room.steps), keys)  # noqa: SLF001
+        belief = rt.forward(
+            fitted,
+            rt._emission_matrix(fitted, room.steps, None, room.kinds),  # noqa: SLF001
+            keys,
+        )
         tracker = _decide(rt.occupied_probability(belief), on, clear)
         slug = room.name.lower().replace(" ", "_")
         recorded = read_states(recorder, [status_entity(slug)]).get(status_entity(slug))
