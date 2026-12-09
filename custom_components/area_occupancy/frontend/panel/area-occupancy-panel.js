@@ -316,7 +316,7 @@ class AreaOccupancyPanel extends HTMLElement {
     // The area's tags in the timeline's window (#773), and the activities
     // a tag may carry there; `key` is "<area id>|<start>|<end>".
     this._tags = { key: null, list: [], activities: [], suggestions: [], error: null };
-    this._prompts = { area: null, list: [], error: null, busy: false };
+    this._prompts = { area: null, list: [], error: null, busy: false, open: false };
     // A drag across the graph selecting a period to tag: { from, to } (ms).
     this._drag = null;
     this._tagEditor = null;
@@ -1122,7 +1122,6 @@ class AreaOccupancyPanel extends HTMLElement {
       ${picker}
       <div class="cards">
         ${this._timelineCard({ name: detail.area_name, detail }, levels(live))}
-        ${this._promptsCard(detail)}
         <div class="span-all card-row">
           ${this._areaCard(live, false)}
           ${this._behaviourCard(detail, live)}
@@ -1215,6 +1214,7 @@ class AreaOccupancyPanel extends HTMLElement {
           }</div>
           ${taggable && this._tags.error ? `<ha-alert alert-type="warning">Could not load the tags: ${escape(this._tags.error)}</ha-alert>` : ""}
           ${content}
+          ${taggable ? this._promptsCard(detail) : ""}
         </div>
       </ha-card>`;
   }
@@ -1238,15 +1238,18 @@ class AreaOccupancyPanel extends HTMLElement {
           </li>`;
       })
       .join("");
+    // Inside the timeline card, folded away until asked for.
     return `
-      <ha-card class="span-all prompts-card">
-        <h1 class="card-header">Was this right?</h1>
-        <div class="card-content">
-          <p class="secondary">A few moments from the last day AOD is least sure of. Each answer becomes a tag: Yes marks it checked, and correcting it teaches AOD what it got wrong.</p>
+      <div class="prompts">
+        <button type="button" class="prompts-toggle" data-prompts-toggle aria-expanded="${p.open}">
+          <ha-icon icon="mdi:${p.open ? "chevron-down" : "chevron-right"}"></ha-icon>
+          Was this right? <span class="secondary">${p.list.length} to check</span>
+        </button>
+        ${p.open ? `
+          <p class="secondary">Moments from the last day AOD is least sure of. Yes marks one checked; correcting it teaches AOD what it got wrong.</p>
           ${p.error ? `<ha-alert alert-type="warning">${escape(p.error)}</ha-alert>` : ""}
-          <ul class="prompt-list">${rows}</ul>
-        </div>
-      </ha-card>`;
+          <ul class="prompt-list">${rows}</ul>` : ""}
+      </div>`;
   }
 
   async _fetchPrompts() {
@@ -2163,6 +2166,12 @@ class AreaOccupancyPanel extends HTMLElement {
           suggestion: s,
         });
       }
+      return;
+    }
+    if (event.target.closest("[data-prompts-toggle]")) {
+      if (event.type !== "click") return;
+      this._prompts.open = !this._prompts.open;
+      this._renderContent();
       return;
     }
     const answer = event.target.closest("[data-prompt-yes], [data-prompt-edit]");

@@ -431,10 +431,16 @@ export const tagsCss = `
   border-block-start: 1px solid var(--divider-color, #0000001f);
 }
 p.checked-by-you { color: var(--secondary-text-color, #5e5e5e); }
-.prompt-list { list-style: none; margin: 0; padding: 0; }
+.prompts { margin-block-start: var(--ha-space-2, 8px); }
+.prompts-toggle {
+  display: inline-flex; align-items: center; gap: var(--ha-space-1, 4px); padding: 0;
+  font: inherit; color: var(--primary-text-color, #141414); background: none; border: 0; cursor: pointer;
+}
+.prompts-toggle:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 2px; }
+.prompt-list { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; }
 .prompt {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-  gap: var(--ha-space-2, 8px); padding-block: var(--ha-space-2, 8px);
+  gap: var(--ha-space-2, 8px); padding-block: var(--ha-space-1, 4px);
   border-block-start: 1px solid var(--divider-color, #0000001f);
 }
 .prompt:first-child { border-block-start: 0; }
