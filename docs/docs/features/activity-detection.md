@@ -70,6 +70,8 @@ The rules above are where every area starts. Once you tag what was happening on 
 - "Other" is never learned.
 - Learning happens in the regular analysis run, from the last 60 days of tags.
 
+Under the Area tab's timeline, a folded **Was this right?** list (click it to open) shows up to five moments from the last day that are worth checking: activities AOD is least sure of, occupied stretches it couldn't name, and clear stretches. **Yes** records the moment as checked; **No, edit** lets you correct it, which is what teaches AOD. Moments you've already tagged aren't asked about again.
+
 Learning only changes what the **Detected Activity** sensor reports. The occupancy probability still takes its activity boost from the rules, so tagging never changes when an area is occupied.
 
 ## Created Entities

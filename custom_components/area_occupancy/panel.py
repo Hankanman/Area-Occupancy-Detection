@@ -68,6 +68,7 @@ from .data.metrics import (
     pool_days,
 )
 from .data.prior import DEFAULT_SLOT_MINUTES
+from .data.prompts import pick_prompts
 from .data.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
 from .data.suggestions import MAX_SUGGEST_WINDOW, suggest_tags
 from .data.tags import (
@@ -116,6 +117,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             ws_floor_plan,
             ws_floor_plan_save,
             ws_tags,
+            ws_prompts,
             ws_tags_save,
             ws_tags_delete,
         ):
@@ -1093,6 +1095,35 @@ async def _suggestions(
         )
     )
     return [s.as_dict() for s in built]
+
+
+_PROMPTS_WINDOW: Final = timedelta(hours=24)
+
+
+@websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/prompts", vol.Required("area_id"): str}
+)
+@websocket_api.async_response
+async def ws_prompts(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """A few moments from the last day worth asking the household about (#788)."""
+    area = _tag_area(hass, connection, msg)
+    if area is None:
+        return
+    end = dt_util.utcnow()
+    start = end - _PROMPTS_WINDOW
+    tags = await tag_store(hass).async_list(msg["area_id"], start, end)
+    suggestions = await _suggestions(hass, area, start, end, tags)
+    connection.send_result(
+        msg["id"],
+        {
+            "prompts": pick_prompts(suggestions),
+            "activities": activities_for(str(area.config.purpose)),
+        },
+    )
 
 
 _TAGS_SAVE_SCHEMA: VolDictType = {

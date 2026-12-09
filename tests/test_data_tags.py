@@ -368,6 +368,86 @@ async def test_websocket_tags_suggest_from_history(
     ]
 
 
+async def test_websocket_prompts_pick_unsure_moments_from_the_last_day(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    """Prompts are the day's suggestions worth asking about, minus tagged ones (#788)."""
+    from pytest_homeassistant.common import MockConfigEntry  # noqa: PLC0415
+
+    from homeassistant.core import State  # noqa: PLC0415
+    from homeassistant.helpers import device_registry as dr, entity_registry as er  # noqa: PLC0415
+
+    client = await _client(hass, coordinator, hass_ws_client)
+    area = coordinator.areas[coordinator.get_area_names()[0]]
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "prompt-test")}
+    )
+    reg = er.async_get(hass)
+    occ = reg.async_get_or_create(
+        "binary_sensor", DOMAIN, "occ-p", device_id=device.id, config_entry=entry
+    )
+    area.occupancy_entity_id = occ.entity_id
+    start = _ago(hours=5)
+    # Occupied with no activity named for an hour (worth a "what was this?"),
+    # then clear for an hour.
+    history_by_id = {
+        occ.entity_id: [
+            State(occ.entity_id, "on", last_changed=start),
+            State(occ.entity_id, "off", last_changed=start + timedelta(hours=1)),
+            State(occ.entity_id, "on", last_changed=start + timedelta(hours=2)),
+            State(occ.entity_id, "off", last_changed=start + timedelta(hours=3)),
+        ]
+    }
+    recorder = Mock()
+    recorder.async_add_executor_job = hass.async_add_executor_job
+    with (
+        patch(
+            "custom_components.area_occupancy.panel.get_instance",
+            return_value=recorder,
+        ),
+        patch(
+            "custom_components.area_occupancy.panel.history.get_significant_states",
+            return_value=history_by_id,
+        ),
+    ):
+        await client.send_json(
+            {"id": 1, "type": f"{DOMAIN}/prompts", "area_id": area.config.area_id}
+        )
+        reply = await client.receive_json()
+        assert reply["success"] is True, reply
+        prompts = reply["result"]["prompts"]
+        # The two occupied hours (0.6) come before the clear ones (0.3).
+        assert [(p["occupied"], p["worth"]) for p in prompts[:2]] == [
+            (True, 0.6),
+            (True, 0.6),
+        ]
+        assert reply["result"]["activities"]
+
+        # Tag the first occupied hour: it stops being asked about.
+        await client.send_json(
+            {
+                "id": 2,
+                "type": f"{DOMAIN}/tags/save",
+                "area_id": area.config.area_id,
+                "start": start.isoformat(),
+                "end": (start + timedelta(hours=1)).isoformat(),
+                "occupied": True,
+                "source": "accepted",
+            }
+        )
+        assert (await client.receive_json())["success"] is True
+        await client.send_json(
+            {"id": 3, "type": f"{DOMAIN}/prompts", "area_id": area.config.area_id}
+        )
+        after = (await client.receive_json())["result"]["prompts"]
+    assert len(after) == len(prompts) - 1
+    assert all(p["start"] != start.isoformat() for p in after)
+
+
 async def test_websocket_tags_need_an_aod_area(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, hass_ws_client: Any
 ) -> None:
