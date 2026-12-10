@@ -58,6 +58,7 @@ from .const import (
     FRONTEND_DIR,
     FRONTEND_URL_BASE,
 )
+from .data.activity import ActivityId
 from .data.entity_type import AnalysisStatus
 from .data.forecast import build_area_time_priors
 from .data.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
@@ -232,7 +233,17 @@ def area_overview(hass: HomeAssistant, area: Area) -> dict[str, Any]:
     drivers.sort(key=lambda d: (-d["evidence"], -d["weight"]))
     hold = area.coordinator.door_hold_for(area.area_name)
     tracker = _tracker_status(area)
+    detected = area.detected_activity()
     return {
+        # What AOD thinks is happening (#803); None while the area is clear.
+        "activity": (
+            None
+            if detected.activity_id == ActivityId.UNOCCUPIED
+            else {
+                "id": detected.activity_id.value,
+                "confidence": round(detected.confidence, 3),
+            }
+        ),
         # How the probability is made: "tracker" (#743) or "decay".
         "method": "tracker" if tracker and tracker["in_use"] else "decay",
         "tracker": tracker,

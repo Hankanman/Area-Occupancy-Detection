@@ -12,6 +12,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import room_tracker as rt
+from custom_components.area_occupancy.data.activity import ActivityId, DetectedActivity
 from custom_components.area_occupancy.data.health import HealthIssue, HealthIssueType
 from custom_components.area_occupancy.data.metrics import AccuracyTally
 from custom_components.area_occupancy.panel import (
@@ -52,7 +53,25 @@ OVERVIEW_KEYS = {
     "drivers",
     "method",
     "tracker",
+    "activity",
 }
+
+
+def test_area_overview_carries_the_detected_activity(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """A clear area has no activity; an occupied one gives its id and confidence."""
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    clear = DetectedActivity(ActivityId.UNOCCUPIED, 0.9)
+    with patch.object(area, "detected_activity", return_value=clear):
+        assert area_overview(hass, area)["activity"] is None
+
+    showering = DetectedActivity(ActivityId.SHOWERING, 0.77123)
+    with patch.object(area, "detected_activity", return_value=showering):
+        assert area_overview(hass, area)["activity"] == {
+            "id": "showering",
+            "confidence": 0.771,
+        }
 
 
 def test_area_overview_lists_what_drives_the_area(
