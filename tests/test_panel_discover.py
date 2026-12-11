@@ -128,6 +128,18 @@ def test_a_name_two_rooms_share_matches_nothing(
         assert all(a["entity_id"] != sensor for a in discover(hass)["additions"])
 
 
+def test_a_room_name_only_matches_whole_words(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    hass.data[DOMAIN] = coordinator
+    area_id = coordinator.get_area(coordinator.get_area_names()[0]).config.area_id
+    ar.async_get(hass).async_update(area_id, name="Den")
+    garden = _entity(hass, "binary_sensor", "garden_pir", device_class="motion")
+    den = _entity(hass, "binary_sensor", "den_pir", device_class="motion")
+    found = {a["entity_id"] for a in discover(hass)["additions"]}
+    assert den in found and garden not in found
+
+
 def test_a_name_with_no_letters_matches_nothing(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
 ) -> None:

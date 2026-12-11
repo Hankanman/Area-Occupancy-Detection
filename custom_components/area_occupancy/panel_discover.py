@@ -162,7 +162,12 @@ def discover(hass: HomeAssistant) -> dict[str, Any] | None:
             haystack = _slug(
                 entity_id.split(".", 1)[1] + " " + (state.name if state else "")
             )
-            hits = {a for slug, ids in by_name.items() if slug in haystack for a in ids}
+            hits = {
+                a
+                for slug, ids in by_name.items()
+                if f"_{slug}_" in f"_{haystack}_"
+                for a in ids
+            }
             if len(hits) != 1:
                 continue
             area_id, reason = hits.pop(), "name"
