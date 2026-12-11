@@ -281,6 +281,10 @@ async def ws_area_create(
     msg: dict[str, Any],
 ) -> None:
     """Add one area."""
+    if hass.data.get(DOMAIN) is None:
+        # Mid-reload, as after the previous area was added: the page retries.
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
     errors = create_area(
         hass,
         msg["area_id"],

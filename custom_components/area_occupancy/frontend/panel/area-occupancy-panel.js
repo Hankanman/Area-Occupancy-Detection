@@ -46,6 +46,7 @@ import "./floor-plan.js";
 import "./config.js";
 import "./setup.js";
 import "./house.js";
+import "./auto.js";
 
 const OVERVIEW = "area_occupancy/overview";
 const FLOOR_PLAN = "area_occupancy/floor_plan";
@@ -54,6 +55,8 @@ const AREA = "area_occupancy/area";
 const SETUP = "area_occupancy/area/setup";
 const SETUP_SAVE = "area_occupancy/area/setup/save";
 const HOUSE = "area_occupancy/house";
+const DISCOVER = "area_occupancy/discover";
+const AREA_CREATE = "area_occupancy/area/create";
 const HOUSE_SAVE = "area_occupancy/house/save";
 const HOME = "area_occupancy/home";
 const TAGS = "area_occupancy/tags";
@@ -697,6 +700,57 @@ class AreaOccupancyPanel extends HTMLElement {
     });
   }
 
+  /** Open auto setup: what Home Assistant's areas suggest adding. */
+  _openAuto() {
+    this._openSheet("aod-auto-setup", "[data-auto]", {
+      load: { type: DISCOVER },
+      save: (plan) => this._applyAuto(plan),
+      show: async (sheet, found) => {
+        // Purposes come with an area's own setup; any configured one lists them.
+        const first = this._data?.areas?.[0];
+        const setup = first
+          ? await this._hass.callWS({ type: SETUP, area_id: first.area_id })
+          : { purposes: [] };
+        sheet.open(found, this._hass, setup.purposes);
+      },
+      saved: () => this._fetchHome(),
+    });
+  }
+
+  /** Create the ticked rooms, then add the ticked sensors to their areas. */
+  async _applyAuto({ areas, additions }) {
+    for (const area of areas) {
+      await this._callWhenLoaded({ type: AREA_CREATE, ...area });
+    }
+    const byArea = new Map();
+    for (const a of additions) {
+      if (!byArea.has(a.area_id)) byArea.set(a.area_id, []);
+      byArea.get(a.area_id).push(a);
+    }
+    for (const [areaId, list] of byArea) {
+      const setup = await this._callWhenLoaded({ type: SETUP, area_id: areaId });
+      const sensors = {};
+      for (const a of list) {
+        const field = setup.fields.find((f) => f.key === a.field);
+        sensors[a.field] ??= [...field.selected];
+        if (!sensors[a.field].includes(a.entity_id)) sensors[a.field].push(a.entity_id);
+      }
+      await this._callWhenLoaded({ type: SETUP_SAVE, area_id: areaId, sensors });
+    }
+  }
+
+  /** A save that reloads the integration briefly leaves it not loaded: wait. */
+  async _callWhenLoaded(message) {
+    for (let tries = 0; ; tries++) {
+      try {
+        return await this._hass.callWS(message);
+      } catch (err) {
+        if (err?.code !== "not_loaded" || tries >= 10) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    }
+  }
+
   /** A modal sheet that loads over the websocket and saves its changes back. */
   async _openSheet(tag, opener, { load, save, show, saved }) {
     if (this._sheet?.isConnected) return;
@@ -712,7 +766,8 @@ class AreaOccupancyPanel extends HTMLElement {
     sheet.addEventListener("setup-close", close);
     sheet.addEventListener("setup-save", async (e) => {
       try {
-        await this._hass.callWS({ ...save, ...e.detail });
+        if (typeof save === "function") await save(e.detail);
+        else await this._hass.callWS({ ...save, ...e.detail });
       } catch (err) {
         if (sheet.isConnected) sheet.fail(err?.message || String(err));
         return;
@@ -726,7 +781,7 @@ class AreaOccupancyPanel extends HTMLElement {
     sheet.focusDialog();
     try {
       const data = await this._hass.callWS(load);
-      if (sheet.isConnected) show(sheet, data);
+      if (sheet.isConnected) await show(sheet, data);
     } catch (err) {
       if (sheet.isConnected) sheet.fail(err?.message || String(err));
     }
@@ -1175,7 +1230,7 @@ class AreaOccupancyPanel extends HTMLElement {
       </section>
       ${
         this._hass?.user?.is_admin
-          ? `<div class="house-settings"><ha-button appearance="plain" data-house>People and house settings</ha-button></div>`
+          ? `<div class="house-settings"><ha-button appearance="plain" data-house>People and house settings</ha-button><ha-button appearance="plain" data-auto>Auto setup</ha-button></div>`
           : ""
       }`;
   }
@@ -2365,6 +2420,10 @@ class AreaOccupancyPanel extends HTMLElement {
           suggestion: s,
         });
       }
+      return;
+    }
+    if (event.target.closest("[data-auto]")) {
+      if (event.type === "click") this._openAuto();
       return;
     }
     if (event.target.closest("[data-house]")) {
