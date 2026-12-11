@@ -744,11 +744,14 @@ class AreaOccupancyPanel extends HTMLElement {
           <ha-tab-group-tab slot="nav" panel="accuracy">Accuracy</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="health">Health</ha-tab-group-tab>
         </ha-tab-group>
-        <div class="content"></div>
+        <div class="content"><div class="body"></div></div>
       </ha-top-app-bar-fixed>`;
     this._appBar = this.shadowRoot.querySelector("ha-top-app-bar-fixed");
     this._pageTabs = this.shadowRoot.querySelector(".page-tabs");
     this._content = this.shadowRoot.querySelector(".content");
+    // What a refresh redraws; the area tabs sit beside it and stay put.
+    this._body = this._content.querySelector(".body");
+    this._areaPicker = null;
     this._pageTabs.addEventListener("wa-tab-show", (event) =>
       this._showTab(event.detail?.name)
     );
@@ -878,6 +881,38 @@ class AreaOccupancyPanel extends HTMLElement {
     this._fetchArea(true);
   }
 
+  /**
+   * The area tab's row of areas. One element for as long as the areas are the
+   * same: rebuilding it on every refresh threw away how far it was scrolled,
+   * so a sideways swipe on a phone sprang back (#800).
+   */
+  _syncAreaPicker(show) {
+    if (!show) {
+      this._areaPicker?.remove();
+      this._areaPicker = null;
+      return;
+    }
+    const names = (this._data?.areas ?? []).map((a) => a.area_name);
+    const key = JSON.stringify(names);
+    if (this._areaPicker?.dataset.key !== key) {
+      this._areaPicker?.remove();
+      const picker = document.createElement("ha-tab-group");
+      picker.className = "area-picker";
+      picker.dataset.key = key;
+      picker.innerHTML = names
+        .map(
+          (name) =>
+            `<ha-tab-group-tab slot="nav" panel="${escape(name)}">${escape(name)}</ha-tab-group-tab>`
+        )
+        .join("");
+      this._areaPicker = picker;
+      this._content.prepend(picker);
+    }
+    for (const tab of this._areaPicker.querySelectorAll("ha-tab-group-tab")) {
+      tab.toggleAttribute("active", tab.getAttribute("panel") === this._areaName);
+    }
+  }
+
   _renderContent() {
     const content = this._content;
     if (!content) return;
@@ -897,7 +932,12 @@ class AreaOccupancyPanel extends HTMLElement {
     // Redrawing replaces every control, so keyboard focus would fall back to
     // the page: note which control had it and give it to its replacement.
     const focused = this._focusedControl();
-    content.innerHTML = notice ?? render();
+    // New cards lay out a frame later, so the page is briefly short and the
+    // scroll would jump to the top (#800): hold its height until they have.
+    content.style.minHeight = `${content.offsetHeight}px`;
+    this._body.innerHTML = notice ?? render();
+    this._syncAreaPicker(!notice && this._tab === "area");
+    requestAnimationFrame(() => requestAnimationFrame(() => (content.style.minHeight = "")));
     const plan = this._planElement();
     if (plan) {
       // Areas first: a plan given its rooms then notes no movement.
@@ -1124,27 +1164,16 @@ class AreaOccupancyPanel extends HTMLElement {
 
   _renderArea() {
     const areas = this._data.areas;
-    const picker = `
-      <ha-tab-group class="area-picker">
-        ${areas
-          .map(
-            (a) => `<ha-tab-group-tab slot="nav" panel="${escape(a.area_name)}"${
-              a.area_name === this._areaName ? " active" : ""
-            }>${escape(a.area_name)}</ha-tab-group-tab>`
-          )
-          .join("")}
-      </ha-tab-group>`;
     const detail = this._detail?.area_name === this._areaName ? this._detail : null;
     if (!detail) {
       const body = this._detailError
         ? `<ha-alert alert-type="error" title="Could not load ${escape(this._areaName)}">${escape(this._detailError)}</ha-alert>`
         : `<div class="loading"><ha-spinner size="medium"></ha-spinner><span>Loading…</span></div>`;
-      return `${picker}${body}`;
+      return body;
     }
     // The live figures come from the overview, which updates more often.
     const live = areas.find((a) => a.area_name === detail.area_name) || detail;
     return `
-      ${picker}
       <div class="cards">
         ${this._timelineCard({ name: detail.area_name, detail }, levels(live))}
         <div class="span-all card-row">
