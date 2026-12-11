@@ -90,6 +90,11 @@ class AreaSetup extends HTMLElement {
     });
   }
 
+  /** Take focus while loading, so Escape works. */
+  focusDialog() {
+    this.shadowRoot.querySelector(".sheet").focus();
+  }
+
   /** Show `setup` (from the area/setup command), naming entities via `hass`. */
   open(areaName, setup, hass) {
     this._before = setup;
@@ -107,6 +112,7 @@ class AreaSetup extends HTMLElement {
 
   fail(message) {
     this._busy = false;
+    this.shadowRoot.querySelector(".body").inert = false;
     const error = this.shadowRoot.querySelector(".error");
     error.textContent = message;
     error.hidden = false;
@@ -193,6 +199,8 @@ class AreaSetup extends HTMLElement {
     const changes = changedSetup(this._before, this._draft);
     if (!Object.keys(changes).length) return this._emit("setup-close");
     this._busy = true;
+    // Edits made now would be lost when the save closes the sheet.
+    this.shadowRoot.querySelector(".body").inert = true;
     this.shadowRoot.querySelector(".error").hidden = true;
     return this._emit("setup-save", changes);
   }

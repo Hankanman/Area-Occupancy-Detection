@@ -678,10 +678,11 @@ class AreaOccupancyPanel extends HTMLElement {
     // A fresh element each time, so a late reply can't touch a later one.
     const sheet = document.createElement("aod-area-setup");
     this._setupSheet = sheet;
-    const returnFocus = this.shadowRoot.activeElement;
     const close = () => {
       sheet.remove();
-      returnFocus?.focus?.();
+      this._appBar.inert = false;
+      // A refresh has redrawn the card: find the button again.
+      this._body.querySelector("[data-setup]")?.focus();
     };
     sheet.addEventListener("setup-close", close);
     sheet.addEventListener("setup-save", async (e) => {
@@ -695,6 +696,9 @@ class AreaOccupancyPanel extends HTMLElement {
       this._fetchArea(true);
     });
     this.shadowRoot.append(sheet);
+    // Behind a modal: nothing there takes focus or clicks.
+    this._appBar.inert = true;
+    sheet.focusDialog();
     try {
       const setup = await this._hass.callWS({ type: SETUP, area_id: detail.area_id });
       if (sheet.isConnected) sheet.open(detail.area_name, setup, this._hass);

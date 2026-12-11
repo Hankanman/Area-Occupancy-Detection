@@ -22,6 +22,7 @@ from .config_flow import async_write_area_rows, get_include_entities
 from .config_helpers import (
     apply_purpose_based_decay_default,
     iter_area_subentries,
+    normalize_adjacent_areas,
     update_area_in_list,
     validate_area_config,
 )
@@ -90,7 +91,7 @@ _FIELDS: tuple[tuple[str, str, str | tuple[str, tuple[str, ...]]], ...] = (
     ),
     (CONF_PM25_SENSORS, "PM2.5", "pm25"),
     (CONF_PM10_SENSORS, "PM10", "pm10"),
-    (CONF_POWER_SENSORS, "Power", ("sensor", ("power",))),
+    (CONF_POWER_SENSORS, "Power", ("sensor", ("power", "current"))),
     (CONF_WIFI_CLIENTS_SENSORS, "Wi-Fi clients", "wifi_clients"),
     (CONF_CUSTOM_BINARY_SENSORS, "Custom on/off", "custom_binary"),
     (CONF_CUSTOM_NUMERIC_SENSORS, "Custom numbers", "custom_numeric"),
@@ -147,7 +148,7 @@ def area_setup(hass: HomeAssistant, area_id: str) -> dict[str, Any] | None:
             {"value": option["value"], "label": option["label"]}
             for option in get_purpose_options()
         ],
-        "adjacent_areas": list(data.get(CONF_ADJACENT_AREAS) or []),
+        "adjacent_areas": normalize_adjacent_areas(data.get(CONF_ADJACENT_AREAS)),
         "neighbours": [
             {"area_id": other_id, "name": name}
             for other_id, name in sorted(titles.items(), key=lambda t: t[1].lower())
@@ -179,6 +180,12 @@ def save_area_setup(
         # An already saved entity may be missing right now: keeping it is fine.
         if set(entity_ids) - set(candidates[key]) - set(data.get(key) or []):
             return {key: "entity_not_allowed"}
+
+    others = {other.get(CONF_AREA_ID) for _, other in iter_area_subentries(entry)}
+    saved = set(normalize_adjacent_areas(data.get(CONF_ADJACENT_AREAS)))
+    # A room removed since the sheet was opened must not be written back.
+    if set(changes.get(CONF_ADJACENT_AREAS, [])) - (others - {area_id}) - saved:
+        return {CONF_ADJACENT_AREAS: "area_not_found"}
 
     config = {**data, **sensors}
     for key in (CONF_PURPOSE, CONF_ADJACENT_AREAS):

@@ -78,3 +78,12 @@ def test_save_applies_the_flows_rules(
         hass, area_id, {"sensors": {"motion_sensors": ["light.not_motion"]}}
     ) == {"motion_sensors": "entity_not_allowed"}
     assert dict(_stored(coordinator, area_id)) == before
+
+
+def test_save_refuses_a_neighbour_that_is_not_an_area(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    area_id = _area_id(coordinator)
+    assert save_area_setup(hass, area_id, {"adjacent_areas": ["gone"]}) == {
+        "adjacent_areas": "area_not_found"
+    }
