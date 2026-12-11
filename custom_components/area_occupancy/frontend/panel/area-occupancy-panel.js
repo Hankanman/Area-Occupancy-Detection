@@ -897,7 +897,11 @@ class AreaOccupancyPanel extends HTMLElement {
     // Redrawing replaces every control, so keyboard focus would fall back to
     // the page: note which control had it and give it to its replacement.
     const focused = this._focusedControl();
+    // New cards lay out a frame later, so the page is briefly short and the
+    // scroll would jump to the top (#800): hold its height until they have.
+    content.style.minHeight = `${content.offsetHeight}px`;
     content.innerHTML = notice ?? render();
+    requestAnimationFrame(() => requestAnimationFrame(() => (content.style.minHeight = "")));
     const plan = this._planElement();
     if (plan) {
       // Areas first: a plan given its rooms then notes no movement.
