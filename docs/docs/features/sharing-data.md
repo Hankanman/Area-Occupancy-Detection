@@ -13,7 +13,7 @@ Everything below is already kept for AOD's own learning. The export reads it; it
 | Each sensor's changes of state and AOD's own occupied label | The recorder's history | The recorder's purge window (10 days by default) |
 | Daily accuracy seconds per area | Home Assistant's `.storage` folder | About a month |
 
-None of this uses new tables in your database, and AOD never writes the hourly series to the states table.
+None of this uses new tables in your database, and AOD never writes the hourly series to the states table or to short-term statistics. The house-wide series add four rows an hour, about 35,000 a year, which is a few megabytes in the recorder (measured as row counts on the maintainer's home; the size is an estimate).
 
 ## Making an export
 

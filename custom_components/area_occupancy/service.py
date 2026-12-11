@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import contextlib
 from dataclasses import asdict
 from datetime import timedelta
@@ -9,7 +10,7 @@ from functools import partial
 import json
 import logging
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import probatio as vol
 
@@ -525,15 +526,21 @@ async def _backfill_room_tracker(
     return {"days": days, "areas": results}
 
 
-def _state_points(rows: list[Any], parse: Any) -> list[Point]:
+def _on_off(state: str) -> bool | None:
+    """A binary state as on, off or unknown."""
+    return True if state == "on" else False if state == "off" else None
+
+
+def _state_points(rows: list[Any], parse: Callable[[str], bool | None]) -> list[Point]:
     """A recorder history list (State objects or minimal dicts) as points."""
     points: list[Point] = []
     for row in rows:
         if isinstance(row, State):
             when, value = row.last_changed, row.state
         elif isinstance(row, dict):
-            when = dt_util.parse_datetime(str(row.get("last_changed")))
-            value = row.get("state")
+            minimal = cast(dict[str, Any], row)
+            when = dt_util.parse_datetime(str(minimal.get("last_changed")))
+            value = minimal.get("state")
         else:
             continue
         if when is not None:
@@ -603,7 +610,7 @@ async def _export_training_data(
         ]
         occupied = _state_points(
             rows.get(area.occupancy_entity_id or "", []),
-            lambda s: True if s == "on" else False if s == "off" else None,
+            _on_off,
         )
         counts = coordinator.house_context.counts_for(name)
         raw_areas.append(
@@ -633,7 +640,7 @@ async def _export_training_data(
 
     def _write() -> None:
         with open(path, "w", encoding="utf-8") as handle:  # noqa: PTH123
-            handle.write(text)
+            _ = handle.write(text)
 
     await hass.async_add_executor_job(_write)
     return {
@@ -905,7 +912,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         supports_response=SupportsResponse.OPTIONAL,
     )
 
-    hass.services.async_register(
+    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
         DOMAIN,
         "export_training_data",
         handle_export_training_data,

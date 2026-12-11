@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from homeassistant.util import dt as dt_util
+
 from .metrics import AccuracyTally
 
 EXPORT_FORMAT = 1
@@ -54,24 +56,40 @@ class RawArea:
     half_life: float
     sensors: Sequence[RawSensor] = ()
     occupied: Sequence[Point] = ()
-    accuracy: Mapping[str, AccuracyTally] = field(default_factory=dict)
+    accuracy: Mapping[str, AccuracyTally] = field(
+        default_factory=dict[str, AccuracyTally]
+    )
     # Context cell key -> [occupied seconds, observed seconds]. Keys are
     # generic bins (anyone home, rooms occupied, neighbour recency).
-    context: Mapping[str, Sequence[float]] = field(default_factory=dict)
+    context: Mapping[str, Sequence[float]] = field(
+        default_factory=dict[str, Sequence[float]]
+    )
     # Each completed hour's [occupied seconds, observed seconds], by start.
-    hours: Mapping[datetime, Sequence[float]] = field(default_factory=dict)
+    hours: Mapping[datetime, Sequence[float]] = field(
+        default_factory=dict[datetime, Sequence[float]]
+    )
+
+
+def _wall(moment: datetime) -> datetime:
+    """``moment`` as naive local wall-clock time.
+
+    Every time that reaches the export goes through here, so a UTC time (the
+    recorder's statistics are UTC) can never be read as local by mistake.
+    """
+    if moment.tzinfo is None:
+        return moment
+    return dt_util.as_local(moment).replace(tzinfo=None)
 
 
 def week_zero(moment: datetime) -> datetime:
     """The local Monday 00:00 of the week ``moment`` falls in, as a naive time."""
-    local = moment.replace(tzinfo=None) if moment.tzinfo is None else moment
-    day = local.replace(hour=0, minute=0, second=0, microsecond=0)
-    return (day - timedelta(days=day.weekday())).replace(tzinfo=None)
+    day = _wall(moment).replace(hour=0, minute=0, second=0, microsecond=0)
+    return day - timedelta(days=day.weekday())
 
 
 def _offset(moment: datetime, zero: datetime) -> int:
     """Whole seconds from ``zero`` to ``moment``, both read as wall-clock."""
-    return int((moment.replace(tzinfo=None) - zero).total_seconds())
+    return int((_wall(moment) - zero).total_seconds())
 
 
 def intervals(

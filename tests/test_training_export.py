@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 import json
 import re
 from unittest.mock import AsyncMock, Mock, patch
+from zoneinfo import ZoneInfo
+
+import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
@@ -26,7 +30,19 @@ from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.util import dt as dt_util
 
 # A Wednesday, so the week's Monday is two days earlier.
-WEDNESDAY = datetime(2026, 12, 9, 10, 0, tzinfo=dt_util.get_default_time_zone())
+LONDON = ZoneInfo("Europe/London")  # UTC in December
+WEDNESDAY = datetime(2026, 12, 9, 10, 0, tzinfo=LONDON)
+
+
+@pytest.fixture(autouse=True)
+def _london_time() -> Iterator[None]:
+    """Read times as London wall-clock, whatever the test run's default is."""
+    original = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(LONDON)
+    yield
+    dt_util.set_default_time_zone(original)
+
+
 MONDAY = datetime(2026, 12, 7)
 DAY = 86400
 
@@ -90,6 +106,28 @@ def test_accuracy_days_are_day_offsets_not_dates() -> None:
     assert out["accuracy_days"][0]["day"] == 2
     assert out["accuracy_days"][0]["false_off"] == 2.0
     assert out["context"] == {"home|0|0": [5.0, 9.0]}
+
+
+def test_utc_times_are_read_as_local_in_every_series() -> None:
+    """The recorder's hours are UTC; they must land on the same local clock."""
+    original = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(ZoneInfo("America/New_York"))  # UTC-5 in December
+    try:
+        start = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)  # Wednesday 10:00 local
+        end = start + timedelta(hours=3)
+        hour = datetime(2026, 12, 9, 16, 0, tzinfo=UTC)  # Wednesday 11:00 local
+        document = build_export(
+            [RawArea("living", 0.5, 480.0, hours={hour: (1800.0, 3600.0)})],
+            start,
+            end,
+            {hour: {"anyone_home_time": 3600.0}},
+        )
+    finally:
+        dt_util.set_default_time_zone(original)
+    base = 2 * DAY + 11 * 3600
+    assert document["areas"]["living_1"]["hours"] == [[base, 1800.0, 3600.0]]
+    assert document["house_hours"][0]["hour"] == base
+    assert document["start_offset"] == 2 * DAY + 10 * 3600
 
 
 def test_hourly_series_are_offsets_from_the_monday() -> None:
