@@ -78,9 +78,9 @@ shots = [
 constraint-dependencies = ["grpcio==1.83.1", "grpcio-status==1.83.1"]
 
 [tool.uv.sources]
-# ha-harness releases track the newest Home Assistant, and this integration's
-# minimum is older, so it follows the branch for Home Assistant 2026.11 until
-# the minimum moves; then use the release with the same number as that pin.
+# ha-harness is versioned on its own schedule, and its main targets a newer
+# Home Assistant than this integration's minimum, so follow the branch for
+# Home Assistant 2026.11 until the minimum moves.
 ha-harness = { git = "https://github.com/Hankanman/ha-harness", branch = "ha-2026.11" }
 
 [project.urls]
