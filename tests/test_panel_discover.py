@@ -1,11 +1,12 @@
 """Finding areas and sensors worth adding, from Home Assistant's areas (#712)."""
 
-from types import SimpleNamespace
 from unittest.mock import patch
 
+from custom_components.area_occupancy.config_helpers import iter_area_subentries
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.panel_discover import (
+    _slug,
     create_area,
     discover,
     guess_purpose,
@@ -18,7 +19,15 @@ from homeassistant.helpers import (
 )
 
 
-def _entity(hass, domain, name, *, area=None, device=None, device_class=None):
+def _entity(
+    hass: HomeAssistant,
+    domain: str,
+    name: str,
+    *,
+    area: str | None = None,
+    device: str | None = None,
+    device_class: str | None = None,
+) -> str:
     entry = er.async_get(hass).async_get_or_create(
         domain,
         "test",
@@ -89,19 +98,54 @@ def test_unassigned_sensors_are_matched_to_a_room_by_name(
 ) -> None:
     hass.data[DOMAIN] = coordinator
     area_id = coordinator.get_area(coordinator.get_area_names()[0]).config.area_id
-    ar.async_get(hass).async_create("Testing Room")
-    with patch.object(
-        ar.AreaRegistry,
-        "async_list_areas",
-        return_value=[SimpleNamespace(id=area_id, name="Testing Room")],
-    ):
-        loose = _entity(
-            hass, "binary_sensor", "testing_room_spare_pir", device_class="motion"
-        )
-        unrelated = _entity(hass, "binary_sensor", "garage_pir", device_class="motion")
-        proposals = discover(hass)["additions"]
-    assert [a for a in proposals if a["entity_id"] == loose][0]["reason"] == "name"
+    name = ar.async_get(hass).async_get_area(area_id).name  # the fixture's room
+    loose = _entity(
+        hass, "binary_sensor", f"{_slug(name)}_spare_pir", device_class="motion"
+    )
+    unrelated = _entity(hass, "binary_sensor", "garage_pir", device_class="motion")
+    proposals = discover(hass)["additions"]
+    assert next(a for a in proposals if a["entity_id"] == loose)["reason"] == "name"
     assert all(a["entity_id"] != unrelated for a in proposals)
+
+
+def test_a_name_two_rooms_share_matches_nothing(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    hass.data[DOMAIN] = coordinator
+    area_id = coordinator.get_area(coordinator.get_area_names()[0]).config.area_id
+    name = ar.async_get(hass).async_get_area(area_id).name
+    sensor = _entity(
+        hass, "binary_sensor", f"{_slug(name)}_spare_pir", device_class="motion"
+    )
+    # Home Assistant allows "Testing" and "Testing-": both reduce to one word.
+    twin = ar.async_get(hass).async_create(f"{name}-")
+    rows = iter_area_subentries(coordinator.config_entry)
+    both = [*rows, ("twin", {**rows[0][1], "area_id": twin.id})]
+    with patch(
+        "custom_components.area_occupancy.panel_discover.iter_area_subentries",
+        return_value=both,
+    ):
+        assert all(a["entity_id"] != sensor for a in discover(hass)["additions"])
+
+
+def test_a_name_with_no_letters_matches_nothing(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    hass.data[DOMAIN] = coordinator
+    area_id = coordinator.get_area(coordinator.get_area_names()[0]).config.area_id
+    ar.async_get(hass).async_update(area_id, name="書斎")
+    sensor = _entity(hass, "binary_sensor", "garage_pir", device_class="motion")
+    assert all(a["entity_id"] != sensor for a in discover(hass)["additions"])
+
+
+def test_every_room_without_a_motion_sensor_is_listed_as_skipped(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    hass.data[DOMAIN] = coordinator
+    ar.async_get(hass).async_create("Empty Loft")
+    power = ar.async_get(hass).async_create("Plant Room")
+    _entity(hass, "sensor", "plant_power", area=power.id, device_class="power")
+    assert {"Empty Loft", "Plant Room"} <= set(discover(hass)["skipped"])
 
 
 def test_create_area_validates_like_the_flow(

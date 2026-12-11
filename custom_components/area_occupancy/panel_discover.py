@@ -144,9 +144,13 @@ def discover(hass: HomeAssistant) -> dict[str, Any] | None:
     found: dict[str, dict[str, list[str]]] = {}
     additions: list[dict[str, str]] = []
     # An unassigned entity is offered to the one configured room its name fits.
-    by_name: dict[str, str] = {
-        _slug(area_names[a]): a for a in configured if a in area_names
-    }
+    # Rooms whose names reduce to the same word (Living Room, Living-Room) are
+    # kept together, so a sensor that fits both is ambiguous. A name with no
+    # letters or digits reduces to nothing and matches nothing.
+    by_name: dict[str, set[str]] = {}
+    for a in configured:
+        if a in area_names and (slug := _slug(area_names[a])):
+            by_name.setdefault(slug, set()).add(a)
     for entity_id, placed_in in sorted(placed.items()):
         area_id = placed_in
         field = _best_field(entity_id, candidates)
@@ -158,7 +162,7 @@ def discover(hass: HomeAssistant) -> dict[str, Any] | None:
             haystack = _slug(
                 entity_id.split(".", 1)[1] + " " + (state.name if state else "")
             )
-            hits = {a for slug, a in by_name.items() if slug in haystack}
+            hits = {a for slug, ids in by_name.items() if slug in haystack for a in ids}
             if len(hits) != 1:
                 continue
             area_id, reason = hits.pop(), "name"
@@ -188,10 +192,11 @@ def discover(hass: HomeAssistant) -> dict[str, Any] | None:
         )
         if sensors.get(CONF_MOTION_SENSORS)
     ]
+    proposed = {str(room["area_id"]) for room in new_areas}
     skipped = sorted(
-        area_names[area_id]
-        for area_id, sensors in found.items()
-        if not sensors.get(CONF_MOTION_SENSORS)
+        name
+        for area_id, name in area_names.items()
+        if area_id not in configured and area_id not in proposed
     )
     return {"new_areas": new_areas, "additions": additions, "skipped": skipped}
 
