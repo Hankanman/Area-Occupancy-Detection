@@ -16,7 +16,7 @@ import pytest
 
 from custom_components.area_occupancy.config_flow import (
     SENSOR_GROUPS,
-    _create_global_settings_schema,
+    create_global_settings_schema,
 )
 
 COMPONENT = (
@@ -85,7 +85,7 @@ class TestGlobalSettings:
 
     def test_every_field_has_a_label_and_a_description(self) -> None:
         step = _dig(_load(STRINGS), ("options", "step", "global_settings"))
-        fields = {str(key) for key in _create_global_settings_schema({}).schema}
+        fields = {str(key) for key in create_global_settings_schema({}).schema}
         assert fields <= set(step["data"]), (
             f"global_settings has no label for {sorted(fields - set(step['data']))}"
         )
