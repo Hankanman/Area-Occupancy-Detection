@@ -101,7 +101,7 @@ class AreaSetup extends HTMLElement {
     };
     this.shadowRoot.querySelector("h2").textContent = `${areaName}: sensors and rooms`;
     this._render();
-    this.shadowRoot.querySelector("[data-save]").disabled = false;
+    this.shadowRoot.querySelector("[data-save]").removeAttribute("disabled");
     this.shadowRoot.querySelector("select")?.focus();
   }
 
