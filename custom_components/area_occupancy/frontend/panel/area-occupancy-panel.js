@@ -43,6 +43,7 @@ import {
 } from "./timeline.js";
 import { activityLabel, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
 import "./floor-plan.js";
+import "./config.js";
 
 const OVERVIEW = "area_occupancy/overview";
 const FLOOR_PLAN = "area_occupancy/floor_plan";
@@ -627,6 +628,46 @@ class AreaOccupancyPanel extends HTMLElement {
     this._renderContent();
   }
 
+  /** Open the settings sheet for the area on show. */
+  _openSettings() {
+    const detail = this._detail?.area_name === this._areaName ? this._detail : null;
+    if (!detail?.settings) return;
+    if (!this._settingsSheet) {
+      this._settingsSheet = document.createElement("aod-area-settings");
+      this._settingsSheet.addEventListener("settings-close", () => this._closeSettings());
+      this._settingsSheet.addEventListener("settings-save", (e) => this._saveSettings(e.detail));
+    }
+    this._settingsArea = detail.area_id;
+    this._settingsOpening = (this._settingsOpening ?? 0) + 1;
+    this._settingsReturnFocus = this.shadowRoot.activeElement;
+    this.shadowRoot.append(this._settingsSheet);
+    this._settingsSheet.open(detail.area_name, detail.settings);
+  }
+
+  _closeSettings() {
+    this._settingsSheet?.remove();
+    this._settingsReturnFocus?.focus?.();
+    this._settingsReturnFocus = null;
+  }
+
+  /** Save through the same validated writer automations use. */
+  async _saveSettings(changes) {
+    // Cancel and reopen while this is pending and the sheet is another one's.
+    const opening = this._settingsOpening;
+    const current = () => opening === this._settingsOpening && this._settingsSheet.isConnected;
+    try {
+      await this._hass.callService("area_occupancy", "set_area_option", {
+        area_id: this._settingsArea,
+        ...changes,
+      });
+    } catch (err) {
+      if (current()) this._settingsSheet.fail(err?.message || String(err));
+      return;
+    }
+    if (current()) this._closeSettings();
+    this._fetchArea(true);
+  }
+
   /** Open the tag editor for a new period (`from`..`to`, ms) or an existing tag. */
   _openTagEditor(draft) {
     const detail = this._timelineSource()?.detail;
@@ -1136,6 +1177,11 @@ class AreaOccupancyPanel extends HTMLElement {
           <p class="caption">Learned baseline ${percent(area.prior)}% for this time of week.</p>
           ${drivers}
         </div>
+        ${
+          !linkToDetail && this._detail?.settings && this._hass?.user?.is_admin
+            ? `<div class="card-actions"><ha-button appearance="plain" data-settings>Settings</ha-button></div>`
+            : ""
+        }
       </ha-card>`;
   }
 
@@ -2250,6 +2296,10 @@ class AreaOccupancyPanel extends HTMLElement {
           suggestion: s,
         });
       }
+      return;
+    }
+    if (event.target.closest("[data-settings]")) {
+      if (event.type === "click") this._openSettings();
       return;
     }
     if (event.target.closest("[data-prompts-toggle]")) {
