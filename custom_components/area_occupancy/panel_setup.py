@@ -96,10 +96,10 @@ _FIELDS: tuple[tuple[str, str, str | tuple[str, tuple[str, ...]]], ...] = (
     (CONF_CUSTOM_BINARY_SENSORS, "Custom on/off", "custom_binary"),
     (CONF_CUSTOM_NUMERIC_SENSORS, "Custom numbers", "custom_numeric"),
 )
-_SENSOR_KEYS = tuple(key for key, _, _ in _FIELDS)
+SENSOR_KEYS = tuple(key for key, _, _ in _FIELDS)
 
 
-def _candidates(hass: HomeAssistant) -> dict[str, list[str]]:
+def field_candidates(hass: HomeAssistant) -> dict[str, list[str]]:
     """Entities each field may take, as the setup flow's selectors offer them."""
     included = get_include_entities(hass)
     result: dict[str, list[str]] = {}
@@ -114,6 +114,11 @@ def _candidates(hass: HomeAssistant) -> dict[str, list[str]]:
             if not classes or state.attributes.get("device_class") in classes
         )
     return result
+
+
+def field_labels() -> dict[str, str]:
+    """Each sensor field's name for people."""
+    return {key: label for key, label, _ in _FIELDS}
 
 
 def _find_area(
@@ -136,7 +141,7 @@ def area_setup(hass: HomeAssistant, area_id: str) -> dict[str, Any] | None:
     if found is None:
         return None
     entry, _, data = found
-    candidates = _candidates(hass)
+    candidates = field_candidates(hass)
     titles = {
         other.get(CONF_AREA_ID): entry.subentries[subentry_id].title
         for subentry_id, other in iter_area_subentries(entry)
@@ -175,7 +180,7 @@ def save_area_setup(
     entry, _, data = found
 
     sensors: dict[str, list[str]] = changes.get("sensors", {})
-    candidates = _candidates(hass)
+    candidates = field_candidates(hass)
     for key, entity_ids in sensors.items():
         # An already saved entity may be missing right now: keeping it is fine.
         if set(entity_ids) - set(candidates[key]) - set(data.get(key) or []):
@@ -235,7 +240,7 @@ _SAVE_SCHEMA: VolDictType = {
         [option["value"] for option in get_purpose_options()]
     ),
     vol.Optional(CONF_ADJACENT_AREAS): [str],
-    vol.Optional("sensors"): {vol.In(_SENSOR_KEYS): [str]},
+    vol.Optional("sensors"): {vol.In(SENSOR_KEYS): [str]},
 }
 
 
