@@ -41,7 +41,9 @@ from .const import (
     ROOM_TRACKER_BACKFILL_DAYS,
     ROOM_TRACKER_BACKFILL_MAX_DAYS,
 )
+from .data import statistics_store
 from .data.forecast import build_aggregate_time_priors, build_area_time_priors
+from .data.house_context import HOUSE_STATISTICS_KEY, house_series
 from .data.prior import DEFAULT_SLOT_MINUTES, PRIOR_FACTOR
 from .data.purpose import get_default_decay_half_life
 from .data.tags import ACTIVITIES, MAX_ACTIVITIES, MAX_NOTE_LENGTH, TagError, tag_store
@@ -582,8 +584,16 @@ async def _export_training_data(
         )
     )
 
+    # The hourly series the recorder keeps in long-term statistics (#690).
+    hour_floor = start.replace(minute=0, second=0, microsecond=0)
+    house_hours = await statistics_store.async_read_series(
+        hass, house_series(HOUSE_STATISTICS_KEY), hour_floor
+    )
     raw_areas: list[RawArea] = []
     for name, area in coordinator.areas.items():
+        area_hours = await statistics_store.async_read_hours(
+            hass, area.statistics_key, hour_floor
+        )
         sensors = [
             RawSensor(
                 entity.type.input_type.value,
@@ -605,10 +615,19 @@ async def _export_training_data(
                 occupied=occupied,
                 accuracy=coordinator.accuracy_days_for(name),
                 context=counts.cells if counts is not None else {},
+                hours={
+                    hour: (totals.occupied, totals.observed)
+                    for hour, totals in area_hours.items()
+                },
             )
         )
 
-    document = build_export(raw_areas, dt_util.as_local(start), dt_util.as_local(end))
+    document = build_export(
+        raw_areas,
+        dt_util.as_local(start),
+        dt_util.as_local(end),
+        {dt_util.as_local(hour): values for hour, values in house_hours.items()},
+    )
     path = hass.config.path(TRAINING_EXPORT_FILE)
     text = json.dumps(document, indent=1)
 

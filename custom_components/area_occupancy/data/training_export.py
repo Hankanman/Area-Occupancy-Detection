@@ -14,7 +14,9 @@ What makes it anonymous, by construction:
   time of day survive and the calendar date does not.
 - **Only what a model needs:** when each sensor was active as AOD reads it,
   when the area was occupied by AOD's own label, the area's purpose,
-  threshold and half-life, the daily accuracy seconds and the context counts.
+  threshold and half-life, the daily accuracy seconds, the context counts and
+  the hourly series (each area's occupied and observed seconds, and the
+  house-wide anyone-home and rooms-occupied seconds).
 
 The functions here take plain values, so what leaves the home is decided in
 one testable place.
@@ -56,6 +58,8 @@ class RawArea:
     # Context cell key -> [occupied seconds, observed seconds]. Keys are
     # generic bins (anyone home, rooms occupied, neighbour recency).
     context: Mapping[str, Sequence[float]] = field(default_factory=dict)
+    # Each completed hour's [occupied seconds, observed seconds], by start.
+    hours: Mapping[datetime, Sequence[float]] = field(default_factory=dict)
 
 
 def week_zero(moment: datetime) -> datetime:
@@ -99,9 +103,16 @@ def _numbered(counts: dict[str, int], kind: str) -> str:
 
 
 def build_export(
-    areas: Iterable[RawArea], start: datetime, end: datetime
+    areas: Iterable[RawArea],
+    start: datetime,
+    end: datetime,
+    house_hours: Mapping[datetime, Mapping[str, float]] | None = None,
 ) -> dict[str, Any]:
-    """The anonymised export document for a window."""
+    """The anonymised export document for a window.
+
+    ``house_hours`` is the house-wide hourly series (anyone home, rooms
+    occupied): each completed hour's seconds by kind.
+    """
     zero = week_zero(start)
     area_counts: dict[str, int] = {}
     out: dict[str, Any] = {}
@@ -133,6 +144,10 @@ def build_export(
                 cell: [round(float(v), 1) for v in row]
                 for cell, row in sorted(area.context.items())
             },
+            "hours": [
+                [_offset(hour, zero), *(round(float(v), 1) for v in row)]
+                for hour, row in sorted(area.hours.items())
+            ],
         }
     return {
         "format": EXPORT_FORMAT,
@@ -143,5 +158,12 @@ def build_export(
         ),
         "window_seconds": _offset(end, zero) - _offset(start, zero),
         "start_offset": _offset(start, zero),
+        "house_hours": [
+            {
+                "hour": _offset(hour, zero),
+                **{kind: round(float(v), 1) for kind, v in sorted(values.items())},
+            }
+            for hour, values in sorted((house_hours or {}).items())
+        ],
         "areas": out,
     }

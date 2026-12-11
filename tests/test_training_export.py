@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.metrics import AccuracyTally
+from custom_components.area_occupancy.data.occupancy_statistics import HourTotals
 from custom_components.area_occupancy.data.training_export import (
     RawArea,
     RawSensor,
@@ -91,6 +92,22 @@ def test_accuracy_days_are_day_offsets_not_dates() -> None:
     assert out["context"] == {"home|0|0": [5.0, 9.0]}
 
 
+def test_hourly_series_are_offsets_from_the_monday() -> None:
+    start, end = WEDNESDAY, WEDNESDAY + timedelta(hours=3)
+    hour = WEDNESDAY + timedelta(hours=1)
+    document = build_export(
+        [RawArea("living", 0.5, 480.0, hours={hour: (1800.0, 3600.0)})],
+        start,
+        end,
+        {hour: {"anyone_home_time": 3600.0, "rooms_occupied_time": 5400.0}},
+    )
+    base = 2 * DAY + 11 * 3600  # Wednesday 11:00
+    assert document["areas"]["living_1"]["hours"] == [[base, 1800.0, 3600.0]]
+    assert document["house_hours"] == [
+        {"hour": base, "anyone_home_time": 3600.0, "rooms_occupied_time": 5400.0}
+    ]
+
+
 async def test_service_file_has_no_names_or_dates(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, tmp_path
 ) -> None:
@@ -98,6 +115,7 @@ async def test_service_file_has_no_names_or_dates(
     hass.data[DOMAIN] = coordinator
     hass.config.components.add("recorder")
     now = dt_util.utcnow()
+    hour = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
     rows: dict[str, list[State]] = {}
     for area in coordinator.areas.values():
         for index, entity_id in enumerate(area.entities.entities):
@@ -123,6 +141,14 @@ async def test_service_file_has_no_names_or_dates(
             return_value=recorder,
         ),
         patch.object(hass.config, "path", side_effect=lambda f: str(tmp_path / f)),
+        patch(
+            "custom_components.area_occupancy.service.statistics_store.async_read_series",
+            AsyncMock(return_value={hour: {"anyone_home_time": 3600.0}}),
+        ),
+        patch(
+            "custom_components.area_occupancy.service.statistics_store.async_read_hours",
+            AsyncMock(return_value={hour: HourTotals(1800.0, 3600.0)}),
+        ),
     ):
         result = await _export_training_data(hass, call)
 
@@ -131,6 +157,10 @@ async def test_service_file_has_no_names_or_dates(
     text = (tmp_path / TRAINING_EXPORT_FILE).read_text(encoding="utf-8")
     document = json.loads(text)
     assert document["format"] == 1
+    assert document["house_hours"][0]["anyone_home_time"] == 3600.0
+    assert all(
+        a["hours"][0][1:] == [1800.0, 3600.0] for a in document["areas"].values()
+    )
     assert any(
         spans
         for exported in document["areas"].values()
