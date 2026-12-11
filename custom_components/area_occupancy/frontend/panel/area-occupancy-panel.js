@@ -44,11 +44,14 @@ import {
 import { activityLabel, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
 import "./floor-plan.js";
 import "./config.js";
+import "./setup.js";
 
 const OVERVIEW = "area_occupancy/overview";
 const FLOOR_PLAN = "area_occupancy/floor_plan";
 const FLOOR_PLAN_SAVE = "area_occupancy/floor_plan/save";
 const AREA = "area_occupancy/area";
+const SETUP = "area_occupancy/area/setup";
+const SETUP_SAVE = "area_occupancy/area/setup/save";
 const HOME = "area_occupancy/home";
 const TAGS = "area_occupancy/tags";
 const PROMPTS = "area_occupancy/prompts";
@@ -668,6 +671,38 @@ class AreaOccupancyPanel extends HTMLElement {
     this._fetchArea(true);
   }
 
+  /** Open the sensors and neighbouring rooms of the area on show. */
+  async _openSetup() {
+    const detail = this._detail?.area_name === this._areaName ? this._detail : null;
+    if (!detail?.settings || this._setupSheet?.isConnected) return;
+    // A fresh element each time, so a late reply can't touch a later one.
+    const sheet = document.createElement("aod-area-setup");
+    this._setupSheet = sheet;
+    const returnFocus = this.shadowRoot.activeElement;
+    const close = () => {
+      sheet.remove();
+      returnFocus?.focus?.();
+    };
+    sheet.addEventListener("setup-close", close);
+    sheet.addEventListener("setup-save", async (e) => {
+      try {
+        await this._hass.callWS({ type: SETUP_SAVE, area_id: detail.area_id, ...e.detail });
+      } catch (err) {
+        if (sheet.isConnected) sheet.fail(err?.message || String(err));
+        return;
+      }
+      if (sheet.isConnected) close();
+      this._fetchArea(true);
+    });
+    this.shadowRoot.append(sheet);
+    try {
+      const setup = await this._hass.callWS({ type: SETUP, area_id: detail.area_id });
+      if (sheet.isConnected) sheet.open(detail.area_name, setup, this._hass);
+    } catch (err) {
+      if (sheet.isConnected) sheet.fail(err?.message || String(err));
+    }
+  }
+
   /** Open the tag editor for a new period (`from`..`to`, ms) or an existing tag. */
   _openTagEditor(draft) {
     const detail = this._timelineSource()?.detail;
@@ -1179,7 +1214,7 @@ class AreaOccupancyPanel extends HTMLElement {
         </div>
         ${
           !linkToDetail && this._detail?.settings && this._hass?.user?.is_admin
-            ? `<div class="card-actions"><ha-button appearance="plain" data-settings>Settings</ha-button></div>`
+            ? `<div class="card-actions"><ha-button appearance="plain" data-settings>Settings</ha-button><ha-button appearance="plain" data-setup>Sensors and rooms</ha-button></div>`
             : ""
         }
       </ha-card>`;
@@ -2296,6 +2331,10 @@ class AreaOccupancyPanel extends HTMLElement {
           suggestion: s,
         });
       }
+      return;
+    }
+    if (event.target.closest("[data-setup]")) {
+      if (event.type === "click") this._openSetup();
       return;
     }
     if (event.target.closest("[data-settings]")) {
