@@ -227,6 +227,9 @@ async def ws_area_setup(
     msg: dict[str, Any],
 ) -> None:
     """Send one area's sensors, purpose and neighbours."""
+    if hass.data.get(DOMAIN) is None:
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
     if (result := area_setup(hass, msg["area_id"])) is None:
         connection.send_error(msg["id"], "not_found", "No such area")
         return
@@ -253,6 +256,9 @@ async def ws_area_setup_save(
     msg: dict[str, Any],
 ) -> None:
     """Save the changed parts of one area."""
+    if hass.data.get(DOMAIN) is None:
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
     errors = save_area_setup(hass, msg["area_id"], msg)
     if not errors:
         connection.send_result(msg["id"], {})

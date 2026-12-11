@@ -42,9 +42,12 @@ h2 { margin: 0; padding: var(--ha-space-6, 24px) var(--ha-space-6, 24px) var(--h
 .body { overflow: auto; padding-inline: var(--ha-space-6, 24px); }
 fieldset { border: none; margin: 0 0 var(--ha-space-4, 16px); padding: 0; min-width: 0; }
 legend { font-weight: var(--ha-font-weight-medium, 500); margin-block-end: var(--ha-space-1, 4px); padding: 0; }
+.check input { flex: none; margin-block-start: 3px; }
+.check { display: flex; gap: var(--ha-space-2, 8px); align-items: start; margin-block-end: var(--ha-space-2, 8px); }
+.hint { display: block; color: var(--secondary-text-color, #5e5e5e); font-size: var(--ha-font-size-s, 12px); }
 h3 { font-size: var(--ha-font-size-l, 16px); font-weight: var(--ha-font-weight-medium, 500); }
 .person { border: 1px solid var(--divider-color, #0000001f); border-radius: var(--ha-border-radius-md, 8px); padding: var(--ha-space-3, 12px); margin-block-end: var(--ha-space-3, 12px); }
-select, input {
+select, input:not([type="checkbox"]) {
   box-sizing: border-box; width: 100%; font: inherit; padding: var(--ha-space-2, 8px);
   color: var(--primary-text-color, #141414);
   background: var(--secondary-background-color, #f5f5f5);
