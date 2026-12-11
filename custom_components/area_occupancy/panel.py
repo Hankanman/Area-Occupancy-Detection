@@ -103,6 +103,7 @@ from .data.tags import (
     tag_store,
 )
 from .diagnostics import area_snapshot
+from .panel_house import ws_house, ws_house_save
 from .panel_setup import ws_area_setup, ws_area_setup_save
 from .utils import clamp_probability, evidence_value, logit
 
@@ -143,6 +144,8 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             ws_tags_delete,
             ws_area_setup,
             ws_area_setup_save,
+            ws_house,
+            ws_house_save,
         ):
             async_register_command(hass, command)
         hass.data[_COMMANDS_KEY] = True

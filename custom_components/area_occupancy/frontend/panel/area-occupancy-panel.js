@@ -45,6 +45,7 @@ import { activityLabel, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
 import "./floor-plan.js";
 import "./config.js";
 import "./setup.js";
+import "./house.js";
 
 const OVERVIEW = "area_occupancy/overview";
 const FLOOR_PLAN = "area_occupancy/floor_plan";
@@ -52,6 +53,8 @@ const FLOOR_PLAN_SAVE = "area_occupancy/floor_plan/save";
 const AREA = "area_occupancy/area";
 const SETUP = "area_occupancy/area/setup";
 const SETUP_SAVE = "area_occupancy/area/setup/save";
+const HOUSE = "area_occupancy/house";
+const HOUSE_SAVE = "area_occupancy/house/save";
 const HOME = "area_occupancy/home";
 const TAGS = "area_occupancy/tags";
 const PROMPTS = "area_occupancy/prompts";
@@ -672,36 +675,58 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   /** Open the sensors and neighbouring rooms of the area on show. */
-  async _openSetup() {
+  _openSetup() {
     const detail = this._detail?.area_name === this._areaName ? this._detail : null;
-    if (!detail?.settings || this._setupSheet?.isConnected) return;
+    if (!detail?.settings) return;
+    const area = { area_id: detail.area_id };
+    this._openSheet("aod-area-setup", "[data-setup]", {
+      load: { type: SETUP, ...area },
+      save: { type: SETUP_SAVE, ...area },
+      show: (sheet, setup) => sheet.open(detail.area_name, setup, this._hass),
+      saved: () => this._fetchArea(true),
+    });
+  }
+
+  /** Open the people and home-wide settings. */
+  _openHouse() {
+    this._openSheet("aod-house-setup", "[data-house]", {
+      load: { type: HOUSE },
+      save: { type: HOUSE_SAVE },
+      show: (sheet, setup) => sheet.open(setup, this._hass),
+      saved: () => this._fetchHome(),
+    });
+  }
+
+  /** A modal sheet that loads over the websocket and saves its changes back. */
+  async _openSheet(tag, opener, { load, save, show, saved }) {
+    if (this._sheet?.isConnected) return;
     // A fresh element each time, so a late reply can't touch a later one.
-    const sheet = document.createElement("aod-area-setup");
-    this._setupSheet = sheet;
+    const sheet = document.createElement(tag);
+    this._sheet = sheet;
     const close = () => {
       sheet.remove();
       this._appBar.inert = false;
       // A refresh has redrawn the card: find the button again.
-      this._body.querySelector("[data-setup]")?.focus();
+      this._body.querySelector(opener)?.focus();
     };
     sheet.addEventListener("setup-close", close);
     sheet.addEventListener("setup-save", async (e) => {
       try {
-        await this._hass.callWS({ type: SETUP_SAVE, area_id: detail.area_id, ...e.detail });
+        await this._hass.callWS({ ...save, ...e.detail });
       } catch (err) {
         if (sheet.isConnected) sheet.fail(err?.message || String(err));
         return;
       }
       if (sheet.isConnected) close();
-      this._fetchArea(true);
+      saved();
     });
     this.shadowRoot.append(sheet);
     // Behind a modal: nothing there takes focus or clicks.
     this._appBar.inert = true;
     sheet.focusDialog();
     try {
-      const setup = await this._hass.callWS({ type: SETUP, area_id: detail.area_id });
-      if (sheet.isConnected) sheet.open(detail.area_name, setup, this._hass);
+      const data = await this._hass.callWS(load);
+      if (sheet.isConnected) show(sheet, data);
     } catch (err) {
       if (sheet.isConnected) sheet.fail(err?.message || String(err));
     }
@@ -1147,7 +1172,12 @@ class AreaOccupancyPanel extends HTMLElement {
         <h2 class="section-title">Areas</h2>
         <p class="section-intro">How likely each area is to be occupied right now, and what is driving it. Select an area's name for its details.</p>
         <div class="cards">${areas.map((area) => this._areaCard(area, true)).join("")}</div>
-      </section>`;
+      </section>
+      ${
+        this._hass?.user?.is_admin
+          ? `<div class="house-settings"><ha-button appearance="plain" data-house>People and house settings</ha-button></div>`
+          : ""
+      }`;
   }
 
   _areaCard(area, linkToDetail, extraClass = "") {
@@ -2335,6 +2365,10 @@ class AreaOccupancyPanel extends HTMLElement {
           suggestion: s,
         });
       }
+      return;
+    }
+    if (event.target.closest("[data-house]")) {
+      if (event.type === "click") this._openHouse();
       return;
     }
     if (event.target.closest("[data-setup]")) {

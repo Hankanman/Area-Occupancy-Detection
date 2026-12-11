@@ -1858,7 +1858,7 @@ def _create_area_selector_schema(
     )
 
 
-def _create_global_settings_schema(defaults: Mapping[str, Any]) -> vol.Schema:
+def create_global_settings_schema(defaults: Mapping[str, Any]) -> vol.Schema:
     """Create schema for global settings."""
     return vol.Schema(
         {
@@ -3319,7 +3319,7 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
         """Manage global settings."""
         if user_input is not None:
             # Validate and coerce using the schema
-            schema = _create_global_settings_schema(self.config_entry.options)
+            schema = create_global_settings_schema(self.config_entry.options)
             validated = cast("dict[str, Any]", schema(user_input))
 
             # Update the config entry options directly
@@ -3351,7 +3351,7 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
 
         return self.async_show_form(
             step_id="global_settings",
-            data_schema=_create_global_settings_schema(defaults),
+            data_schema=create_global_settings_schema(defaults),
         )
 
     def _get_person_display_name(self, person_entity: str) -> str:

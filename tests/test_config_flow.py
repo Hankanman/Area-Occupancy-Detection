@@ -21,7 +21,6 @@ from custom_components.area_occupancy.config_flow import (
     _create_area_selector_schema,
     _create_basics_step_schema,
     _create_behavior_step_schema,
-    _create_global_settings_schema,
     _create_motion_step_schema,
     _create_sensors_step_schema,
     _entity_contains_keyword,
@@ -33,6 +32,7 @@ from custom_components.area_occupancy.config_flow import (
     _handle_step_error,
     _is_weather_entity,
     _nest_config_for_sections,
+    create_global_settings_schema,
     get_include_entities,
 )
 from custom_components.area_occupancy.config_helpers import (
@@ -1567,7 +1567,7 @@ class TestGlobalSettingsAwayModeEntity:
     )
     def test_accepts_boolean_entities(self, entity_id: str) -> None:
         """Toggles, binary sensors and switches can all say the household is away."""
-        result = _create_global_settings_schema({})(
+        result = create_global_settings_schema({})(
             {**GLOBAL_SETTINGS_INPUT, CONF_AWAY_MODE_ENTITY: entity_id}
         )
 
@@ -1579,13 +1579,13 @@ class TestGlobalSettingsAwayModeEntity:
     def test_rejects_other_entities(self, entity_id: str) -> None:
         """Only entities with an on/off state can be chosen."""
         with pytest.raises(vol.Invalid):
-            _create_global_settings_schema({})(
+            create_global_settings_schema({})(
                 {**GLOBAL_SETTINGS_INPUT, CONF_AWAY_MODE_ENTITY: entity_id}
             )
 
     def test_is_optional(self) -> None:
         """Leaving it out is valid and stores nothing: person tracking decides."""
-        result = _create_global_settings_schema({})(GLOBAL_SETTINGS_INPUT)
+        result = create_global_settings_schema({})(GLOBAL_SETTINGS_INPUT)
 
         assert CONF_AWAY_MODE_ENTITY not in result
 
