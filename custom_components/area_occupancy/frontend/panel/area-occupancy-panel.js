@@ -41,7 +41,7 @@ import {
   tooltipHtml,
   windowStart,
 } from "./timeline.js";
-import { tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
+import { activityLabel, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
 import "./floor-plan.js";
 
 const OVERVIEW = "area_occupancy/overview";
@@ -1058,6 +1058,16 @@ class AreaOccupancyPanel extends HTMLElement {
     const held = area.held
       ? `<ha-label class="status" dense><ha-icon slot="icon" icon="mdi:door-closed-lock"></ha-icon>Wasp in Box</ha-label>`
       : "";
+    // What AOD thinks is happening (#803): clear rooms have none.
+    const activity = area.activity
+      ? `<div class="activity">
+          <ha-icon icon="mdi:run"></ha-icon>
+          <span class="activity-name">${escape(
+            area.activity.id === "idle" ? "No specific activity" : activityLabel(area.activity.id)
+          )}</span>
+          <span class="caption">${percent(area.activity.confidence)}% sure</span>
+        </div>`
+      : "";
     const drivers = (area.drivers || []).length
       ? `<ul class="drivers">${area.drivers.map((d) => this._driverRow(d)).join("")}</ul>`
       : `<p class="caption">Nothing is reporting presence right now.</p>`;
@@ -1072,6 +1082,7 @@ class AreaOccupancyPanel extends HTMLElement {
             <div class="probability-value">${probability}<span class="unit">%</span></div>
             <span>${held}${holding}${status}</span>
           </div>
+          ${activity}
           <div class="meter${occupied ? " occupied" : ""}" role="meter"
                aria-label="Occupancy probability" aria-valuemin="0" aria-valuemax="100"
                aria-valuenow="${probability}"

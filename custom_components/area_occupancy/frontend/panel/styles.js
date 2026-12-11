@@ -141,6 +141,19 @@ export const occupancyCss = `
   gap: var(--ha-space-3, 12px);
   margin-bottom: var(--ha-space-3, 12px);
 }
+.activity {
+  display: flex;
+  align-items: center;
+  gap: var(--ha-space-2, 8px);
+  margin-bottom: var(--ha-space-3, 12px);
+}
+.activity ha-icon {
+  --mdc-icon-size: 20px;
+  color: ${OCCUPIED};
+}
+.activity-name {
+  font-weight: var(--ha-font-weight-medium, 500);
+}
 .probability-value {
   font-size: var(--ha-font-size-3xl, 28px);
   font-weight: var(--ha-font-weight-normal, 400);
