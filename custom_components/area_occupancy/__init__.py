@@ -18,6 +18,7 @@ from homeassistant.helpers import (
     device_registry as dr,
     issue_registry as ir,
 )
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
@@ -48,6 +49,7 @@ from .const import (
     ROOM_TRACKER_STORE_KEY_PREFIX,
     ROOM_TRACKER_STORE_VERSION,
     SEED_DB_NAME,
+    SIGNAL_LOADED,
     TIME_PRIORS_CARD_FILENAME,
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
     TRANSITION_SHADOW_STORE_VERSION,
@@ -245,6 +247,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.entry_id,
         area_count,
     )
+    async_dispatcher_send(hass, SIGNAL_LOADED)
     return True
 
 
@@ -449,6 +452,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     Idempotent and never raises: failures are logged but must not prevent
     Home Assistant from completing the entry removal.
     """
+    if not hass.config_entries.async_entries(DOMAIN):
+        async_unregister_panel(hass)
     ir.async_delete_issue(hass, DOMAIN, WASP_IN_BOX_DEPRECATION_ISSUE)
     _delete_entry_pipeline_repairs(hass, entry)
     _LOGGER.info(
@@ -532,7 +537,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
             # Remove services and clean up the setup flag
             async_unload_services(hass)
-            async_unregister_panel(hass)
+            # A reload unloads too: taking the page away then would throw
+            # whoever is on it back to their dashboard. Only a disabled
+            # entry loses it here; a deleted one in async_remove_entry.
+            if entry.disabled_by is not None:
+                async_unregister_panel(hass)
             if (
                 "_services_setup" in hass.data
                 and DOMAIN in hass.data["_services_setup"]

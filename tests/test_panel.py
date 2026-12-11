@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.area_occupancy.const import DOMAIN
+from custom_components.area_occupancy.const import DOMAIN, SIGNAL_LOADED
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import room_tracker as rt
 from custom_components.area_occupancy.data.activity import ActivityId, DetectedActivity
@@ -32,10 +32,12 @@ from custom_components.area_occupancy.panel import (
     floor_plan,
     home,
     overview,
+    ws_overview,
 )
 from homeassistant.components import frontend
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -263,6 +265,29 @@ def test_unregister_removes_only_a_registered_page(hass: HomeAssistant) -> None:
         hass.data.setdefault(frontend.DATA_PANELS, {})[PANEL_URL_PATH] = Mock()
         async_unregister_panel(hass)
         remove.assert_called_once_with(hass, PANEL_URL_PATH)
+
+
+async def test_overview_follows_the_coordinator_through_a_reload(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """A reload makes a new coordinator; an open page keeps getting updates."""
+    hass.data[DOMAIN] = coordinator
+    connection = Mock(subscriptions={})
+    old_remove, new_remove = Mock(), Mock()
+    with patch.object(coordinator, "async_add_listener", return_value=old_remove):
+        ws_overview(hass, connection, {"id": 1})
+    reloaded = Mock(async_add_listener=Mock(return_value=new_remove))
+    hass.data[DOMAIN] = reloaded
+    with patch(
+        "custom_components.area_occupancy.panel.overview", return_value={"areas": []}
+    ):
+        async_dispatcher_send(hass, SIGNAL_LOADED)
+        await hass.async_block_till_done()
+    old_remove.assert_called_once()
+    reloaded.async_add_listener.assert_called_once()
+    connection.subscriptions[1]()
+    new_remove.assert_called_once()
 
 
 def test_area_detail_has_the_week_sensors_and_neighbours(

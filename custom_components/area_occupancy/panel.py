@@ -43,6 +43,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     floor_registry as fr,
 )
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.http import HomeAssistantView
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import VolDictType
@@ -75,6 +76,7 @@ from .const import (
     FLOOR_PLAN_STORE_VERSION,
     FRONTEND_DIR,
     FRONTEND_URL_BASE,
+    SIGNAL_LOADED,
 )
 from .data.activity import ActivityId
 from .data.entity_type import AnalysisStatus
@@ -682,18 +684,39 @@ def ws_overview(
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
 
+    current: AreaOccupancyCoordinator = coordinator
+
     @callback
     def _send() -> None:
         payload: dict[str, Any]
         try:
-            payload = overview(hass, coordinator)
+            payload = overview(hass, current)
         except Exception as err:  # noqa: BLE001 - the page must not take the socket down
             _LOGGER.debug("Overview failed: %s", err)
             payload = {"areas": [], "error": str(err)}
         connection.send_message(websocket_api.event_message(msg["id"], payload))
 
-    unsubscribe: Callable[[], None] = coordinator.async_add_listener(_send)
-    connection.subscriptions[msg["id"]] = unsubscribe
+    detach: Callable[[], None] = current.async_add_listener(_send)
+
+    @callback
+    def _follow_reload() -> None:
+        """A reload made a new coordinator: listen to that one."""
+        nonlocal current, detach
+        if (new := hass.data.get(DOMAIN)) is None or new is current:
+            return
+        detach()
+        current = new
+        detach = new.async_add_listener(_send)
+        _send()
+
+    stop_following = async_dispatcher_connect(hass, SIGNAL_LOADED, _follow_reload)
+
+    @callback
+    def _unsubscribe() -> None:
+        stop_following()
+        detach()
+
+    connection.subscriptions[msg["id"]] = _unsubscribe
     connection.send_result(msg["id"])
     _send()
 
