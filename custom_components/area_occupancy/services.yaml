@@ -48,6 +48,27 @@ backfill_room_tracker:
           max: 14
           unit_of_measurement: days
 
+export_training_data:
+  name: Export Training Data
+  description: >-
+    Write an anonymised copy of the recorder's recent history to a file in the
+    Home Assistant config folder, to check and then attach to an issue so a
+    model can be trained on more homes. Entities and areas become numbers,
+    dates are removed, and nothing is sent anywhere.
+  fields:
+    days:
+      name: Days
+      description: >-
+        Days of recorder history to export (1 to 14). The recorder keeps 10
+        days unless configured otherwise.
+      required: false
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 14
+          unit_of_measurement: days
+
 get_time_priors:
   name: Get Time Priors
   description: >-

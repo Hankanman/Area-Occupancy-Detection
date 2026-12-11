@@ -238,6 +238,22 @@ The response lists each area with `backfilled` and, when it was, the tracker's s
 
 A room keeps its live history if that is already as long as what the recorder holds. If the recorder holds more, the replay replaces it, and a replay can miss what live ticks caught between steps (a door opened and closed within a few seconds), so run it once on a room rather than repeatedly. A purge during a backfill wins: the backfill doesn't install. The replay reads raw recorded states, so a sensor that was stuck on in that time counts as active, where live it would have been ignored. Rooms run one after another. For 10 days, each takes about 7 seconds on a desktop (half replay, half fit) and several times that on a small server or a Raspberry Pi, so a dozen rooms can take a few minutes. The action returns when all are done.
 
+## `area_occupancy.export_training_data`
+
+Writes an anonymised copy of the recorder's recent history to `area_occupancy_training_export.json` in your config folder, for you to read and then, if you choose, attach to an issue. Nothing is sent anywhere. See [Sharing your data](sharing-data.md) for what's in the file.
+
+| Field | Required | Default | Description |
+|---|---|---|---|
+| `days` | No | `10` | Days of recorder history to export, 1 to 14. |
+
+```yaml
+service: area_occupancy.export_training_data
+data:
+  days: 10
+```
+
+The response gives the file name, the number of areas, the days and the file size.
+
 ## `area_occupancy.set_area_option`
 
 Change one area's detection tunables from an automation or script. This is the only automatable way into an area's configuration, and it applies exactly the same validation and purpose-default handling as the configuration UI, so an automation cannot leave an area in a state the UI would reject.
