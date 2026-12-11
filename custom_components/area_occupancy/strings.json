@@ -1573,6 +1573,16 @@
                 }
             }
         },
+        "export_training_data": {
+            "name": "Export Training Data",
+            "description": "Write an anonymised copy of the recorder's recent history to a file in the Home Assistant config folder, to check and then attach to an issue so a model can be trained on more homes. Entities and areas become numbers, dates are removed, and nothing is sent anywhere.",
+            "fields": {
+                "days": {
+                    "name": "Days",
+                    "description": "Days of recorder history to export (1 to 14). The recorder keeps 10 days unless configured otherwise."
+                }
+            }
+        },
         "get_time_priors": {
             "name": "Get Time Priors",
             "description": "Return the learned weekly occupancy-prior forecast for each area: for every weekly slot (day of week x time of day) the probability that the area tends to be occupied. Unlike the occupancy probability sensor (a current-state estimate), this exposes priors for future slots so other integrations can build a forward-looking occupancy profile, for example to pre-heat a room before its habitual occupancy. Returns response data only.",

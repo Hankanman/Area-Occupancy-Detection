@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import asdict
+from datetime import timedelta
+from functools import partial
+import json
 import logging
 import time
 from typing import TYPE_CHECKING, Any
 
 import probatio as vol
 
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.components.recorder import get_instance, history
+from homeassistant.core import HomeAssistant, ServiceCall, State, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
@@ -41,6 +45,7 @@ from .data.forecast import build_aggregate_time_priors, build_area_time_priors
 from .data.prior import DEFAULT_SLOT_MINUTES, PRIOR_FACTOR
 from .data.purpose import get_default_decay_half_life
 from .data.tags import ACTIVITIES, MAX_ACTIVITIES, MAX_NOTE_LENGTH, TagError, tag_store
+from .data.training_export import Point, RawArea, RawSensor, build_export
 from .utils import get_coordinator
 
 if TYPE_CHECKING:
@@ -63,6 +68,17 @@ BACKFILL_ROOM_TRACKER_SCHEMA = vol.Schema(
         ),
     }
 )
+
+EXPORT_TRAINING_DATA_SCHEMA = vol.Schema(
+    {
+        vol.Optional("days", default=ROOM_TRACKER_BACKFILL_DAYS): vol.All(
+            vol.Coerce(float), vol.Range(min=1, max=ROOM_TRACKER_BACKFILL_MAX_DAYS)
+        ),
+    }
+)
+
+# Written to the Home Assistant config folder, where the household can read it.
+TRAINING_EXPORT_FILE = "area_occupancy_training_export.json"
 
 GET_TIME_PRIORS_SCHEMA = vol.Schema(
     {
@@ -507,6 +523,108 @@ async def _backfill_room_tracker(
     return {"days": days, "areas": results}
 
 
+def _state_points(rows: list[Any], parse: Any) -> list[Point]:
+    """A recorder history list (State objects or minimal dicts) as points."""
+    points: list[Point] = []
+    for row in rows:
+        if isinstance(row, State):
+            when, value = row.last_changed, row.state
+        elif isinstance(row, dict):
+            when = dt_util.parse_datetime(str(row.get("last_changed")))
+            value = row.get("state")
+        else:
+            continue
+        if when is not None:
+            points.append((dt_util.as_local(when), parse(str(value))))
+    return points
+
+
+async def _export_training_data(
+    hass: HomeAssistant, call: ServiceCall
+) -> dict[str, Any]:
+    """Service handler: write an anonymised training export (#690).
+
+    Reads the recorder's history for every area's sensors and occupancy
+    label, strips every name and date (see ``data/training_export.py``) and
+    writes one JSON file to the config folder for the household to check and
+    attach to an issue. Nothing is sent anywhere.
+    """
+    coordinator = get_coordinator(hass)
+    if "recorder" not in hass.config.components:
+        raise ServiceValidationError("The recorder isn't loaded: no history to export")
+    days = float(call.data["days"])
+    end = dt_util.utcnow()
+    start = end - timedelta(days=days)
+
+    ids = sorted(
+        {
+            entity_id
+            for a in coordinator.areas.values()
+            for entity_id in a.entities.entities
+        }
+        | {
+            a.occupancy_entity_id
+            for a in coordinator.areas.values()
+            if a.occupancy_entity_id
+        }
+    )
+    rows = await get_instance(hass).async_add_executor_job(
+        partial(
+            history.get_significant_states,
+            hass,
+            start,
+            end,
+            ids,
+            include_start_time_state=True,
+            significant_changes_only=False,
+            minimal_response=True,
+            no_attributes=True,
+        )
+    )
+
+    raw_areas: list[RawArea] = []
+    for name, area in coordinator.areas.items():
+        sensors = [
+            RawSensor(
+                entity.type.input_type.value,
+                _state_points(rows.get(entity_id, []), entity.evidence_for),
+            )
+            for entity_id, entity in area.entities.entities.items()
+        ]
+        occupied = _state_points(
+            rows.get(area.occupancy_entity_id or "", []),
+            lambda s: True if s == "on" else False if s == "off" else None,
+        )
+        counts = coordinator.house_context.counts_for(name)
+        raw_areas.append(
+            RawArea(
+                purpose=str(area.config.purpose),
+                threshold=area.threshold(),
+                half_life=area.config.decay.half_life,
+                sensors=sensors,
+                occupied=occupied,
+                accuracy=coordinator.accuracy_days_for(name),
+                context=counts.cells if counts is not None else {},
+            )
+        )
+
+    document = build_export(raw_areas, dt_util.as_local(start), dt_util.as_local(end))
+    path = hass.config.path(TRAINING_EXPORT_FILE)
+    text = json.dumps(document, indent=1)
+
+    def _write() -> None:
+        with open(path, "w", encoding="utf-8") as handle:  # noqa: PTH123
+            handle.write(text)
+
+    await hass.async_add_executor_job(_write)
+    return {
+        "file": TRAINING_EXPORT_FILE,
+        "areas": len(document["areas"]),
+        "days": days,
+        "bytes": len(text.encode()),
+    }
+
+
 async def _get_time_priors(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
     """Return the learned weekly occupancy-prior forecast per area.
 
@@ -720,6 +838,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     async def handle_backfill_room_tracker(call: ServiceCall) -> dict[str, Any]:
         return await _backfill_room_tracker(hass, call)
 
+    async def handle_export_training_data(call: ServiceCall) -> dict[str, Any]:
+        return await _export_training_data(hass, call)
+
     async def handle_get_time_priors(call: ServiceCall) -> dict[str, Any]:
         return await _get_time_priors(hass, call)
 
@@ -767,6 +888,14 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     hass.services.async_register(
         DOMAIN,
+        "export_training_data",
+        handle_export_training_data,
+        schema=EXPORT_TRAINING_DATA_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
+    hass.services.async_register(
+        DOMAIN,
         "get_time_priors",
         handle_get_time_priors,
         schema=GET_TIME_PRIORS_SCHEMA,
@@ -809,6 +938,7 @@ def async_unload_services(hass: HomeAssistant) -> None:
         "export_config",
         "purge_area_history",
         "backfill_room_tracker",
+        "export_training_data",
         "get_time_priors",
         "set_area_option",
         "tag_area",
