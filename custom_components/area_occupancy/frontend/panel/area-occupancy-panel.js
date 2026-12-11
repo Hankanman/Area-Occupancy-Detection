@@ -638,6 +638,7 @@ class AreaOccupancyPanel extends HTMLElement {
       this._settingsSheet.addEventListener("settings-save", (e) => this._saveSettings(e.detail));
     }
     this._settingsArea = detail.area_id;
+    this._settingsOpening = (this._settingsOpening ?? 0) + 1;
     this._settingsReturnFocus = this.shadowRoot.activeElement;
     this.shadowRoot.append(this._settingsSheet);
     this._settingsSheet.open(detail.area_name, detail.settings);
@@ -651,16 +652,19 @@ class AreaOccupancyPanel extends HTMLElement {
 
   /** Save through the same validated writer automations use. */
   async _saveSettings(changes) {
+    // Cancel and reopen while this is pending and the sheet is another one's.
+    const opening = this._settingsOpening;
+    const current = () => opening === this._settingsOpening && this._settingsSheet.isConnected;
     try {
       await this._hass.callService("area_occupancy", "set_area_option", {
         area_id: this._settingsArea,
         ...changes,
       });
     } catch (err) {
-      this._settingsSheet.fail(err?.message || String(err));
+      if (current()) this._settingsSheet.fail(err?.message || String(err));
       return;
     }
-    this._closeSettings();
+    if (current()) this._closeSettings();
     this._fetchArea(true);
   }
 
@@ -1134,7 +1138,7 @@ class AreaOccupancyPanel extends HTMLElement {
           ${drivers}
         </div>
         ${
-          !linkToDetail && this._hass?.user?.is_admin
+          !linkToDetail && this._detail?.settings && this._hass?.user?.is_admin
             ? `<div class="card-actions"><ha-button appearance="plain" data-settings>Settings</ha-button></div>`
             : ""
         }

@@ -61,6 +61,7 @@ class AreaSettings extends HTMLElement {
   /** Open for `areaName` with its stored `settings` (from the area detail). */
   open(areaName, settings) {
     this._settings = settings;
+    this._busy = false;
     const { limits } = settings;
     this.shadowRoot.innerHTML = `
       <div class="backdrop" data-close></div>
@@ -68,16 +69,16 @@ class AreaSettings extends HTMLElement {
         <h2 id="settings-title">${escape(areaName)} settings</h2>
         <label class="field"><span>Occupancy threshold (%)</span>
           <input type="number" name="threshold" min="${Number(limits.threshold[0])}" max="${Number(limits.threshold[1])}"
-            step="1" value="${Number(settings.threshold)}">
+            step="any" required value="${Number(settings.threshold)}">
           <small class="hint">The room is occupied at or above this probability.</small></label>
         <label class="field check"><input type="checkbox" name="decay_enabled"${settings.decay_enabled ? " checked" : ""}>
           <span>Fade out after activity stops<small class="hint">Decay: the probability falls gradually.</small></span></label>
         <label class="field"><span>Half-life (seconds)</span>
-          <input type="number" name="decay_half_life" min="0" max="${Number(limits.half_life[1])}" step="10"
+          <input type="number" name="decay_half_life" min="0" max="${Number(limits.half_life[1])}" step="any" required
             value="${Number(settings.decay_half_life)}">
           <small class="hint">0 uses the purpose's value, ${Number(settings.purpose_half_life)} s.</small></label>
         <label class="field"><span>Minimum baseline (0 to 1)</span>
-          <input type="number" name="min_prior_override" min="0" max="1" step="0.01"
+          <input type="number" name="min_prior_override" min="0" max="1" step="any" required
             value="${Number(settings.min_prior_override)}">
           <small class="hint">A floor under the learned baseline. 0 turns it off.</small></label>
         <label class="field check"><input type="checkbox" name="closed_door_hold"${settings.closed_door_hold ? " checked" : ""}>
