@@ -732,3 +732,16 @@ async def test_floor_plan_save_round_trip(
     reply = await client.receive_json()
     assert reply["success"] is False
     assert reply["error"]["code"] == "unauthorized"
+
+
+def test_area_detail_carries_the_stored_settings(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """The settings sheet edits what is stored, not the running values (#712)."""
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    settings = area_detail(hass, area)["settings"]
+    stored = coordinator.config_entry.subentries[area.config.subentry_id].data
+    assert settings["threshold"] == stored.get("threshold", 50.0)
+    assert settings["decay_half_life"] == stored.get("decay_half_life", 0)
+    assert settings["purpose_half_life"] > 0
+    assert settings["limits"] == {"threshold": [1, 100], "half_life": [10, 3600]}

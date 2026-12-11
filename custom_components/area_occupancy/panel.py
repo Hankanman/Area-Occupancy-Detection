@@ -49,9 +49,27 @@ from homeassistant.helpers.typing import VolDictType
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
+from .config_helpers import (
+    DECAY_HALF_LIFE_MAX,
+    DECAY_HALF_LIFE_MIN,
+    THRESHOLD_MAX,
+    THRESHOLD_MIN,
+)
 from .const import (
     ACCURACY_SUMMARY_DAYS,
     ALL_AREAS_IDENTIFIER,
+    CONF_CLOSED_DOOR_HOLD,
+    CONF_DECAY_ENABLED,
+    CONF_DECAY_HALF_LIFE,
+    CONF_MIN_PRIOR_OVERRIDE,
+    CONF_PURPOSE,
+    CONF_THRESHOLD,
+    CONF_WASP_ENABLED,
+    DEFAULT_DECAY_ENABLED,
+    DEFAULT_DECAY_HALF_LIFE,
+    DEFAULT_MIN_PRIOR_OVERRIDE,
+    DEFAULT_PURPOSE,
+    DEFAULT_THRESHOLD,
     DOMAIN,
     FLOOR_PLAN_STORE_KEY,
     FLOOR_PLAN_STORE_VERSION,
@@ -70,6 +88,7 @@ from .data.metrics import (
 )
 from .data.prior import DEFAULT_SLOT_MINUTES
 from .data.prompts import pick_prompts
+from .data.purpose import get_default_decay_half_life
 from .data.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
 from .data.suggestions import MAX_SUGGEST_WINDOW, suggest_tags
 from .data.tags import (
@@ -442,6 +461,7 @@ def area_detail(hass: HomeAssistant, area: Area) -> dict[str, Any]:
         **area_overview(hass, area),
         "half_life": area.config.decay.half_life,
         "decay_enabled": area.config.decay.enabled,
+        "settings": _area_settings(area),
         "weekly": {
             "slots": weekly["slots_baseline"],
             "data_points": weekly["data_points"],
@@ -466,6 +486,36 @@ def area_detail(hass: HomeAssistant, area: Area) -> dict[str, Any]:
         # House-wide context (#690): how much the rest of the house shifts
         # this area's prior right now, as a change in the odds.
         "context": _context_detail(area),
+    }
+
+
+def _area_settings(area: Area) -> dict[str, Any] | None:
+    """What the settings sheet edits (#712), as stored, or None without it.
+
+    Stored values rather than the running ones: they are what a save writes
+    over (a half-life of 0 stays 0 here and means the purpose's).
+    """
+    entry = area.coordinator.config_entry
+    subentry = entry.subentries.get(area.config.subentry_id or "")
+    if subentry is None:
+        return None
+    data = subentry.data
+    purpose = data.get(CONF_PURPOSE, DEFAULT_PURPOSE)
+    return {
+        "threshold": data.get(CONF_THRESHOLD, DEFAULT_THRESHOLD),
+        "decay_enabled": data.get(CONF_DECAY_ENABLED, DEFAULT_DECAY_ENABLED),
+        "decay_half_life": data.get(CONF_DECAY_HALF_LIFE, DEFAULT_DECAY_HALF_LIFE),
+        "min_prior_override": data.get(
+            CONF_MIN_PRIOR_OVERRIDE, DEFAULT_MIN_PRIOR_OVERRIDE
+        ),
+        "closed_door_hold": bool(
+            data.get(CONF_CLOSED_DOOR_HOLD, data.get(CONF_WASP_ENABLED, False))
+        ),
+        "purpose_half_life": get_default_decay_half_life(purpose),
+        "limits": {
+            "threshold": [THRESHOLD_MIN, THRESHOLD_MAX],
+            "half_life": [DECAY_HALF_LIFE_MIN, DECAY_HALF_LIFE_MAX],
+        },
     }
 
 
