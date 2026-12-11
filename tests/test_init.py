@@ -580,6 +580,7 @@ class TestEntryUpdated:
         mock_coordinator = Mock()
         mock_coordinator.async_request_refresh = AsyncMock()
         mock_coordinator.track_entity_state_changes = AsyncMock()
+        mock_coordinator.async_load_adjacency_snapshot = AsyncMock()
         mock_config_entry.runtime_data = mock_coordinator
 
         # Build areas dict with mock Area objects

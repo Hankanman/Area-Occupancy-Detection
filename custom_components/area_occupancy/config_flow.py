@@ -355,7 +355,7 @@ def _is_weather_entity(entity_id: str, platform: str | None) -> bool:
     return any(keyword in entity_lower for keyword in weather_keywords)
 
 
-def _get_include_entities(hass: HomeAssistant) -> dict[str, list[str]]:
+def get_include_entities(hass: HomeAssistant) -> dict[str, list[str]]:
     """Get lists of entities to include for specific selectors."""
     registry = er.async_get(hass)
     include_appliance_entities = []
@@ -1020,7 +1020,7 @@ def _create_wifi_clients_section_schema(
     Unlike power sensors, Wi-Fi client-count sensors (e.g. from the UniFi
     Network integration) have no reliable SensorDeviceClass to auto-filter
     by, so this offers every sensor-domain entity except this integration's
-    own output sensors (see ``_get_include_entities``'s ``wifi_clients`` key)
+    own output sensors (see ``get_include_entities``'s ``wifi_clients`` key)
     rather than a device_class-scanned include list.
     """
     return vol.Schema(
@@ -1215,7 +1215,7 @@ def _create_motion_step_schema(
 ) -> dict[vol.Marker, Any]:
     """Create schema for wizard step 2: motion sensor configuration."""
     if include_entities is None:
-        include_entities = _get_include_entities(hass)
+        include_entities = get_include_entities(hass)
 
     fields: dict[vol.Marker, Any] = {
         vol.Required(CONF_MOTION_SENSORS, default=[]): EntitySelector(
@@ -1292,7 +1292,7 @@ def _create_sensors_step_schema(
             rendered expanded (the edit hub's per-group spoke).
     """
     if include_entities is None:
-        include_entities = _get_include_entities(hass)
+        include_entities = get_include_entities(hass)
     selected = tuple(groups) if groups else SENSOR_GROUPS
     collapsed = len(selected) > 1
 
@@ -1923,6 +1923,23 @@ else:
     _FlowBase = object
 
 
+@callback
+def async_write_area_rows(
+    hass: HomeAssistant, entry: ConfigEntry, areas: list[dict[str, Any]]
+) -> None:
+    """Write each changed area's data back to its own subentry."""
+    by_area_id = {
+        data.get(CONF_AREA_ID): data for data in areas if data.get(CONF_AREA_ID)
+    }
+    for subentry_id, existing in iter_area_subentries(entry):
+        new_data = by_area_id.get(existing.get(CONF_AREA_ID))
+        if new_data is None or new_data == existing:
+            continue
+        _ = hass.config_entries.async_update_subentry(
+            entry, entry.subentries[subentry_id], data=new_data
+        )
+
+
 class BaseOccupancyFlow(_FlowBase):
     """Base class for config and options flow.
 
@@ -2090,21 +2107,9 @@ class BaseOccupancyFlow(_FlowBase):
         """
         areas = [data for _, data in iter_area_subentries(entry)]
         updated = update_area_in_list(areas, config, area_id_being_edited)
-
-        by_area_id = {
-            data.get(CONF_AREA_ID): data for data in updated if data.get(CONF_AREA_ID)
-        }
+        async_write_area_rows(self.hass, entry, updated)
         target_area_id = config.get(CONF_AREA_ID)
-
-        for subentry_id, existing in iter_area_subentries(entry):
-            area_id = existing.get(CONF_AREA_ID)
-            new_data = by_area_id.get(area_id)
-            if new_data is None or new_data == existing:
-                continue
-            subentry = entry.subentries[subentry_id]
-            self.hass.config_entries.async_update_subentry(
-                entry, subentry, data=new_data
-            )
+        by_area_id = {data.get(CONF_AREA_ID): data for data in updated}
 
         if (
             create_missing

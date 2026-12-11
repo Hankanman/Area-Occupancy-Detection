@@ -103,6 +103,7 @@ from .data.tags import (
     tag_store,
 )
 from .diagnostics import area_snapshot
+from .panel_setup import ws_area_setup, ws_area_setup_save
 from .utils import clamp_probability, evidence_value, logit
 
 if TYPE_CHECKING:
@@ -140,6 +141,8 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             ws_prompts,
             ws_tags_save,
             ws_tags_delete,
+            ws_area_setup,
+            ws_area_setup_save,
         ):
             async_register_command(hass, command)
         hass.data[_COMMANDS_KEY] = True

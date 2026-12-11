@@ -28,12 +28,12 @@ from custom_components.area_occupancy.config_flow import (
     _find_area_by_sanitized_id,
     _format_seconds,
     _get_area_summary_info,
-    _get_include_entities,
     _get_purpose_display_name,
     _get_state_select_options,
     _handle_step_error,
     _is_weather_entity,
     _nest_config_for_sections,
+    get_include_entities,
 )
 from custom_components.area_occupancy.config_helpers import (
     apply_purpose_based_decay_default,
@@ -462,7 +462,7 @@ class TestHelperFunctions:
         hass.states.async_set("button.test_presence_button", "on")
         hass.states.async_set("switch.test_appliance_1", "off")
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         assert "door" in result
         assert "window" in result
@@ -487,7 +487,7 @@ class TestHelperFunctions:
         hass.states.async_set("lock.test_front_door", "locked")
         hass.states.async_set("lock.test_back_door", "unlocked")
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         assert "lock" in result
         assert "lock.test_front_door" in result["lock"]
@@ -503,7 +503,7 @@ class TestHelperFunctions:
         """
         hass.states.async_set("lock.mqtt_side_door", "unlocked")
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         assert "lock.mqtt_side_door" in result["lock"]
 
@@ -517,7 +517,7 @@ class TestHelperFunctions:
         )
         hass.states.async_set("lock.test_enabled_lock", "locked")
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         assert "lock.test_disabled_lock" not in result["lock"]
         assert "lock.test_enabled_lock" in result["lock"]
@@ -536,7 +536,7 @@ class TestHelperFunctions:
         hass.states.async_set("input_boolean.test_showering", "off")
         hass.states.async_set("input_boolean.yaml_flag", "on")
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         assert "input_boolean.test_showering" in result["custom_binary"]
         assert "input_boolean.yaml_flag" in result["custom_binary"]
@@ -563,7 +563,7 @@ class TestHelperFunctions:
         hass.states.async_set("input_boolean.test_enabled_flag", "off")
         hass.states.async_set("input_boolean.yaml_flag", "on")
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         assert entry.entity_id not in result["custom_binary"]
         assert "input_boolean.test_enabled_flag" in result["custom_binary"]
@@ -590,7 +590,7 @@ class TestHelperFunctions:
         # Create state without device_class attribute (simulating real sensor)
         hass.states.async_set("binary_sensor.test_living_room_contact", "off", {})
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         # The entity should appear in the window list because of original_device_class
         assert "window" in result
@@ -617,7 +617,7 @@ class TestHelperFunctions:
         # Create state without device_class attribute (simulating real sensor)
         hass.states.async_set("binary_sensor.test_front_entrance_contact", "off", {})
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         # The entity should appear in the door list because of original_device_class
         assert "door" in result
@@ -644,7 +644,7 @@ class TestHelperFunctions:
             {"friendly_name": "Living Room Window", "device_class": "opening"},
         )
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         # The entity should appear in the window list because of friendly name
         assert "window" in result
@@ -671,7 +671,7 @@ class TestHelperFunctions:
             {"friendly_name": "Front Door Sensor", "device_class": "opening"},
         )
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         # The entity should appear in the door list because of friendly name
         assert "door" in result
@@ -702,7 +702,7 @@ class TestHelperFunctions:
             {"friendly_name": "Bedroom Window Contact", "device_class": "door"},
         )
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         # The entity should appear in both lists since it matches both criteria
         assert "binary_sensor.test_contact_3" in result["window"]
@@ -732,7 +732,7 @@ class TestHelperFunctions:
             {"friendly_name": "Front Door Contact", "device_class": "opening"},
         )
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         # The entity should appear in the door list
         assert "door" in result
@@ -763,7 +763,7 @@ class TestHelperFunctions:
             {"friendly_name": "Garage Door Sensor", "device_class": "garage_door"},
         )
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         # The entity should appear in the door list due to garage_door device class
         assert "door" in result
@@ -788,7 +788,7 @@ class TestHelperFunctions:
             {"friendly_name": "Patio Door Window Sensor", "device_class": "opening"},
         )
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         # The entity should appear in the door list, not the window list
         assert "door" in result
@@ -862,7 +862,7 @@ class TestHelperFunctions:
             original_device_class="humidity",
         )
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         # Check that weather sensors are excluded
         assert "sensor.weather_outdoor_temp" not in result.get("temperature", [])
@@ -907,7 +907,7 @@ class TestHelperFunctions:
             original_device_class="presence",
         )
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         # Check that our own sensors are excluded
         assert f"binary_sensor.{DOMAIN}_living_room_occupancy" not in result["motion"]
@@ -940,7 +940,7 @@ class TestHelperFunctions:
             "guest_ssid_clients",
         )
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         assert f"sensor.{DOMAIN}_living_room_probability" not in result["wifi_clients"]
         assert "sensor.unifi_guest_ssid_clients" in result["wifi_clients"]
@@ -974,7 +974,7 @@ class TestHelperFunctions:
             "living_room_probability",
         )
 
-        result = _get_include_entities(hass)
+        result = get_include_entities(hass)
 
         assert "sensor.hassagent_pc_active_window" in result["custom_binary"]
         assert "sensor.hassagent_pc_active_window" in result["custom_numeric"]
@@ -1534,7 +1534,7 @@ class TestConfigFlowIntegration:
     async def test_schema_generation_with_entities(self, hass):
         """Test schema generation with available entities."""
         with patch(
-            "custom_components.area_occupancy.config_flow._get_include_entities"
+            "custom_components.area_occupancy.config_flow.get_include_entities"
         ) as mock_get_entities:
             mock_get_entities.return_value = {
                 "appliance": ["binary_sensor.motion1", "binary_sensor.door1"],
@@ -2659,7 +2659,7 @@ def _empty_entities(hass: HomeAssistant) -> dict[str, list[str]]:
     Derived from the real map so a new channel cannot leave this helper
     behind and fail the schema builders with a ``KeyError``.
     """
-    return {key: [] for key in _get_include_entities(hass)}
+    return {key: [] for key in get_include_entities(hass)}
 
 
 class TestAreaDescriptionPlaceholders:
