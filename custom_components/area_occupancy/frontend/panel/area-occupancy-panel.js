@@ -87,6 +87,15 @@ const ISSUE_LABELS = {
   correlation_failures: "Sensors not learning",
   prior_above_threshold: "Baseline above the threshold",
 };
+// One plain sentence per issue where its details are a calculation (#824);
+// the details stay in the tooltip.
+const ISSUE_PLAIN = {
+  prior_above_threshold: (issue, area) =>
+    issue.suggested_threshold === null || issue.suggested_threshold === undefined
+      ? "At its busiest time this room is almost always occupied, so its sensors have little left to decide then."
+      : `At its busiest time this room is usually occupied, more often than its ${percent(area.threshold)}% threshold, so its sensors have little left to decide. A threshold of ${percent(issue.suggested_threshold)}% fixes that.`,
+};
+
 const LEARNING_ICONS = {
   insufficient_priors: "mdi:chart-bell-curve",
   stale_intervals_cache: "mdi:history",
@@ -211,6 +220,9 @@ const NUMERIC_TYPES = new Set([
   "air_quality", "voc", "pm25", "pm10", "power", "environmental", "custom_numeric",
   "wifi_clients",
 ]);
+
+// Sensors on an area's own card; the rest are in its Sensors card.
+const CARD_SENSORS = 3;
 
 /**
  * Turn a snake_case key into a label ("history_days" → "History days").
@@ -685,6 +697,41 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     if (current()) this._closeSettings();
     this._fetchArea(true);
+  }
+
+  /**
+   * A one-click "Use 71%" for a suggested threshold (#824), for admins: the
+   * Health and Accuracy tabs suggest one, and a suggestion with no way to
+   * take it reads as a problem nobody can fix.
+   */
+  _thresholdButton(areaId, suggested) {
+    if (!this._hass?.user?.is_admin || !areaId || suggested === null || suggested === undefined) return "";
+    const value = percent(suggested);
+    const busy = this._thresholdBusy === areaId;
+    return `<ha-button size="small" appearance="filled" data-set-threshold="${escape(areaId)}" data-value="${value}"${busy ? " disabled" : ""}>Use ${value}%</ha-button>`;
+  }
+
+  /** Why the last "Use N%" failed, if it did. */
+  _thresholdNotice() {
+    return this._thresholdError
+      ? `<ha-alert alert-type="warning" title="Couldn't change the threshold">${escape(this._thresholdError)}</ha-alert>`
+      : "";
+  }
+
+  /** Set an area's threshold through the same validated writer automations use. */
+  async _setThreshold(areaId, value) {
+    if (this._thresholdBusy) return;
+    this._thresholdBusy = areaId;
+    this._thresholdError = null;
+    this._renderContent();
+    try {
+      await this._hass.callService("area_occupancy", "set_area_option", { area_id: areaId, threshold: Number(value) });
+    } catch (err) {
+      this._thresholdError = err?.message || String(err);
+    }
+    this._thresholdBusy = null;
+    for (const name of Object.keys(INSIGHTS)) this._fetchInsight(name, true);
+    this._renderContent();
   }
 
   /** Open the sensors and neighbouring rooms of the area on show. */
@@ -1271,10 +1318,12 @@ class AreaOccupancyPanel extends HTMLElement {
       const high = Math.max(...rates);
       const days = Math.max(...scored.map((m) => Number(m.days)));
       const over = days === 1 ? "the last day" : `${days} days`;
+      // Said for what it is (#824): agreement with the area's own sensors,
+      // which can miss someone sitting still, not a measure against the truth.
       accuracy = {
         value: `${low === high ? low : `${low}–${high}`}<span class="unit">%</span>`,
-        label: `right, over ${over}`,
-        title: `How often each area's occupied state matched its motion and sleep sensors over ${over}: the least and most accurate area`,
+        label: `agreed with motion sensors, over ${over}`,
+        title: `How often each area's occupied state agreed with its motion and sleep sensors over ${over}, from the least to the most. Tags you add on an area's timeline give a truer score.`,
       };
     } else {
       accuracy = {
@@ -1299,7 +1348,13 @@ class AreaOccupancyPanel extends HTMLElement {
         <div class="card-content figures summary-figures">
           ${figure(`${occupied}<span class="unit"> of ${total}</span>`, "occupied now", "Areas occupied now")}
           ${figure(accuracy.value, escape(accuracy.label), accuracy.title, "accuracy")}
-          ${figure(`${learned}<span class="unit"> of ${total}</span>`, "routines learned", learningTitle, "health")}
+          ${
+            // Day one isn't a failure (#824): while no room has finished,
+            // say how far along it is rather than "0 of 9".
+            learned === 0 && learning.length
+              ? figure(`day ${Math.floor(furthest)}<span class="unit"> of ${Number(learning[0].tracker.engage_days) || 7}</span>`, "learning routines", learningTitle, "health")
+              : figure(`${learned}<span class="unit"> of ${total}</span>`, "routines learned", learningTitle, "health")
+          }
         </div>
       </ha-card>`;
   }
@@ -1324,12 +1379,24 @@ class AreaOccupancyPanel extends HTMLElement {
     ].join("");
     // Only a named activity is news; "no specific activity" isn't.
     const doing = area.activity && area.activity.id !== "idle" ? activityLabel(area.activity.id) : "";
+    // Why, in a few words (#824): an occupied room says which kinds of
+    // sensor show it ("2 motion, media"), which is shorter than entity names
+    // and never cut off; a clear room says what's usual, since naming a
+    // sensor on a clear tile reads as if it says someone is there.
     const drivers = area.drivers || [];
-    const names = drivers.slice(0, 2).map((d) => shortName(d.name, area.area_name));
-    const more = drivers.length - names.length;
     const fading = drivers.length && drivers.every((d) => d.decaying);
-    const why = drivers.length
-      ? `${fading ? "Fading: " : ""}${escape(names.join(", "))}${more > 0 ? ` and ${more} more` : ""}`
+    const counts = new Map();
+    for (const d of drivers) counts.set(d.input_type, (counts.get(d.input_type) || 0) + 1);
+    // The two kinds with the most sensors on, so a busy room isn't cut off.
+    const ranked = [...counts].sort((a, b) => b[1] - a[1]);
+    const otherSensors = ranked.slice(2).reduce((sum, [, n]) => sum + n, 0);
+    const kinds =
+      ranked
+        .slice(0, 2)
+        .map(([type, n]) => `${n > 1 ? `${n} ` : ""}${typeLabel(type).toLowerCase()}`)
+        .join(", ") + (otherSensors ? ` and ${otherSensors} more` : "");
+    const why = occupied && drivers.length
+      ? `${fading ? "Fading: " : "On: "}${escape(kinds)}`
       : `Usually ${percent(area.prior)}% occupied at this time`;
     return `
       <ha-card class="area-tile${occupied ? " occupied" : ""}" data-area="${escape(area.area_name)}" role="button" tabindex="0"
@@ -1347,7 +1414,7 @@ class AreaOccupancyPanel extends HTMLElement {
              style="--value: ${Number(area.probability) || 0}; --threshold: ${Number(onLevel) || 0}">
           <div class="meter-fill"></div><div class="meter-threshold"></div>
         </div>
-        <div class="caption tile-why">${why}</div>
+        <div class="caption tile-why" title="${escape(drivers.map((d) => d.name).join(", "))}">${why}</div>
       </ha-card>`;
   }
 
@@ -1363,7 +1430,7 @@ class AreaOccupancyPanel extends HTMLElement {
         ? `<ha-label class="status" dense title="The room tracker learns how this room is used and decides from that"><ha-icon slot="icon" icon="mdi:state-machine"></ha-icon>Room tracker</ha-label>`
         : tracker && !tracker.engaged
           ? `<ha-label class="status" dense title="Until AOD has seen a week of this room, a sensor's evidence fades over a set time after it stops (decay). Then the room tracker, which learns how the room is used, takes over."><ha-icon slot="icon" icon="mdi:timer-sand"></ha-icon>Learning this room · ${escape(historyText(tracker))}</ha-label>`
-          : `<ha-label class="status" dense title="A sensor's evidence fades over a set time after it stops (decay)"><ha-icon slot="icon" icon="mdi:chart-bell-curve-cumulative"></ha-icon>Decay</ha-label>`;
+          : `<ha-label class="status" dense title="A sensor's evidence fades over a set time after it stops (decay)"><ha-icon slot="icon" icon="mdi:chart-bell-curve-cumulative"></ha-icon>Fades after activity</ha-label>`;
     const holding = tracker?.holding
       ? `<ha-label class="status" dense title="Below the switch-on level but above the clear level: the room stays occupied until the probability falls below ${percent(clear)}%"><ha-icon slot="icon" icon="mdi:pause-circle-outline"></ha-icon>Holding</ha-label>`
       : "";
@@ -1377,7 +1444,7 @@ class AreaOccupancyPanel extends HTMLElement {
       ? `<ha-label class="status occupied" dense><ha-icon slot="icon" icon="mdi:account"></ha-icon>Occupied</ha-label>`
       : `<ha-label class="status" dense><ha-icon slot="icon" icon="mdi:account-off-outline"></ha-icon>Clear</ha-label>`;
     const held = area.held
-      ? `<ha-label class="status" dense><ha-icon slot="icon" icon="mdi:door-closed-lock"></ha-icon>Wasp in Box</ha-label>`
+      ? `<ha-label class="status" dense title="Wasp in Box: the door closed with someone inside"><ha-icon slot="icon" icon="mdi:door-closed-lock"></ha-icon>Door closed</ha-label>`
       : "";
     // What AOD thinks is happening (#803): clear rooms have none.
     const activity = area.activity
@@ -1389,8 +1456,15 @@ class AreaOccupancyPanel extends HTMLElement {
           <span class="caption">${percent(area.activity.confidence)}% sure</span>
         </div>`
       : "";
-    const drivers = (area.drivers || []).length
-      ? `<ul class="drivers">${area.drivers.map((d) => this._driverRow(d)).join("")}</ul>`
+    // The strongest few; every sensor, with what it has learned, is in the
+    // Sensors card below (#824).
+    const all = area.drivers || [];
+    const shown = all.slice(0, CARD_SENSORS);
+    const more = all.length - shown.length;
+    const drivers = all.length
+      ? `<ul class="drivers">${shown.map((d) => this._driverRow(d, area.area_name)).join("")}</ul>${
+          more > 0 ? `<p class="caption">And ${more} more on now; every sensor is listed under Sensors.</p>` : ""
+        }`
       : `<p class="caption">Nothing is reporting presence right now.</p>`;
     const header = linkToDetail
       ? `<h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h1>`
@@ -1425,7 +1499,7 @@ class AreaOccupancyPanel extends HTMLElement {
       </ha-card>`;
   }
 
-  _driverRow(driver) {
+  _driverRow(driver, areaName = "") {
     const evidence = Number(driver.evidence) || 0;
     const now = NUMERIC_TYPES.has(driver.input_type) ? "in its occupied range" : "on now";
     const state = driver.decaying ? `fading, ${percent(evidence)}% left` : now;
@@ -1437,7 +1511,7 @@ class AreaOccupancyPanel extends HTMLElement {
       <li class="driver${driver.decaying ? "" : " active"}" data-entity="${escape(driver.entity_id)}">
         ${this._icon(driver)}
         <div class="driver-text">
-          <div class="driver-name">${escape(driver.name)}</div>
+          <div class="driver-name" title="${escape(driver.name)}">${escape(shortName(driver.name, areaName))}</div>
           <div class="driver-type">${escape(typeLabel(driver.input_type))} · ${state}</div>
         </div>
         ${bar}
@@ -1798,16 +1872,20 @@ class AreaOccupancyPanel extends HTMLElement {
       ? adjacency.neighbours.map(escape).join(", ")
       : "None set";
     const { threshold, clear } = levels(live);
-    const decay = detail.decay_enabled ? `half-life ${duration(detail.half_life)}` : "off";
+    // Plain words first (#824); the mechanism's name is in the tooltip.
+    const fading = detail.decay_enabled
+      ? `<span title="Decay, with a half-life of ${escape(duration(detail.half_life))}">A sensor's evidence halves every ${escape(duration(detail.half_life))} after it stops</span>`
+      : "Stays as the sensors say, with no fading";
     const rows = [
       ["Purpose", escape(typeLabel(detail.purpose))],
       clear !== null
-        ? ["Levels", `On at ${percent(threshold)}%, clears below ${percent(clear)}%`]
-        : ["Threshold", `${percent(threshold)}%`],
+        ? ["Occupied", `From ${percent(threshold)}%, and stays so until below ${percent(clear)}%`]
+        : ["Occupied", `From ${percent(threshold)}%`],
       live.method === "tracker"
-        ? ["Decided by", "Room tracker (decay set aside)"]
-        : ["Decided by", `Decay, ${decay}`],
-      ["Wasp in Box", live.held ? "Holding: the door has been closed since someone arrived" : "Not holding"],
+        ? ["After activity", `<span title="The room tracker">Learned from how this room is used</span>`]
+        : ["After activity", fading],
+      // Only while it matters: a door hold that isn't holding is noise.
+      ...(live.held ? [["Door closed", `<span title="Wasp in Box">Held occupied: the door has been closed since someone arrived</span>`]] : []),
       ["Neighbours", neighbours],
     ];
     // House-wide context (#690): the rest of the house shifting the odds.
@@ -2137,8 +2215,9 @@ class AreaOccupancyPanel extends HTMLElement {
     return `
       <section class="section">
         <h2 class="section-title">Accuracy</h2>
-        <p class="section-intro">How often each area's occupied state matched whether someone was really there, judged by its motion and sleep sensors over the last month. "Checked by you" scores it against the periods you tagged on its timeline instead, which also catches what the sensors miss.</p>
+        <p class="section-intro">How often each area's occupied state agreed with its motion and sleep sensors over the last month. Those sensors can miss someone sitting still, so for a truer score tag a period on an area's timeline with what really happened: it is then also "checked by you".</p>
         ${this._staleNotice("accuracy")}
+        ${this._thresholdNotice()}
         <div class="cards">${(data.areas || []).map((a) => this._accuracyCard(a, data.today)).join("")}</div>
       </section>`;
   }
@@ -2162,7 +2241,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const suggestion =
       suggested === null || suggested === undefined || percent(suggested) === threshold
         ? ""
-        : `<p class="caption">A threshold of ${percent(suggested)}% would have fitted this month better than its ${threshold}%.</p>`;
+        : `<div class="suggestion"><p class="caption">A threshold of ${percent(suggested)}% would have fitted this month better than its ${threshold}%.</p>${this._thresholdButton(area.area_id, suggested)}</div>`;
     const days = Number(month.days);
     const unrated = (value, what) =>
       value === null || value === undefined
@@ -2175,7 +2254,7 @@ class AreaOccupancyPanel extends HTMLElement {
           <div class="figures">
             <div class="figure">
               <div class="value">${rate(month.agreement)}</div>
-              <div class="label">Right, over ${days} day${days === 1 ? "" : "s"}</div>
+              <div class="label">Agreed with its motion sensors, over ${days} day${days === 1 ? "" : "s"}</div>
             </div>
             <div class="figure"${unrated(month.false_on_rate, "empty")}>
               <div class="value">${rate(month.false_on_rate)}</div>
@@ -2199,9 +2278,8 @@ class AreaOccupancyPanel extends HTMLElement {
    */
   _checkedByYou(area) {
     const c = area.checked_by_you;
-    if (!c) {
-      return `<p class="caption checked-by-you">Checked by you: no tags in the last month. Tag a period on the area's timeline to check AOD against what really happened.</p>`;
-    }
+    // No tags: said once in the tab's intro, not on every card (#824).
+    if (!c) return "";
     const mins = (seconds) => {
       const m = (Number(seconds) || 0) / 60;
       return m >= 90 ? `${(m / 60).toFixed(1)} h` : m > 0 && m < 1 ? "under 1 min" : `${Math.round(m)} min`;
@@ -2399,6 +2477,7 @@ class AreaOccupancyPanel extends HTMLElement {
     } else {
       status = "";
     }
+    status = this._thresholdNotice() + status;
     return `
       <section class="section">
         <h2 class="section-title">Health</h2>
@@ -2418,12 +2497,12 @@ class AreaOccupancyPanel extends HTMLElement {
       <ha-card>
         <h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h1>
         <div class="card-content">
-          <ul class="drivers">${area.issues.map((issue) => this._issueRow(issue)).join("")}</ul>
+          <ul class="drivers">${area.issues.map((issue) => this._issueRow(issue, area)).join("")}</ul>
         </div>
       </ha-card>`;
   }
 
-  _issueRow(issue) {
+  _issueRow(issue, area = {}) {
     const label = ISSUE_LABELS[issue.issue_type] || typeLabel(issue.issue_type);
     const sensor = Boolean(issue.entity_id);
     const icon = sensor
@@ -2431,13 +2510,17 @@ class AreaOccupancyPanel extends HTMLElement {
       : `<ha-icon class="driver-icon" icon="${LEARNING_ICONS[issue.issue_type] || "mdi:alert-circle-outline"}"></ha-icon>`;
     const name = sensor ? issue.name : label;
     const kind = sensor ? `${typeLabel(issue.input_type)} · ${label}` : "Learning";
+    // One plain sentence and the fix (#824); the full reasoning on hover.
+    const plain = ISSUE_PLAIN[issue.issue_type]?.(issue, area);
+    const fix = issue.issue_type === "prior_above_threshold" ? this._thresholdButton(area.area_id, issue.suggested_threshold) : "";
     return `
       <li class="driver"${sensor ? ` data-entity="${escape(issue.entity_id)}"` : ""}>
         ${icon}
         <div class="driver-text">
           <div class="driver-name">${escape(name)}</div>
           <div class="driver-type">${escape(kind)}</div>
-          <div class="issue-details">${escape(issue.details)}</div>
+          <div class="issue-details" title="${escape(issue.details)}">${escape(plain || issue.details)}</div>
+          ${fix ? `<div class="issue-fix">${fix}</div>` : ""}
         </div>
         <div class="issue-since">${Number(issue.duration_hours) > 0 ? `for ${escape(hoursText(issue.duration_hours))}` : ""}</div>
       </li>`;
@@ -2448,9 +2531,9 @@ class AreaOccupancyPanel extends HTMLElement {
     const area = (this._data?.areas || []).find((a) => a.area_name === name);
     const t = area?.tracker;
     if (!t) return "Not started";
-    if (area.method === "tracker") return "Deciding";
-    if (t.engaged) return "Ready (decay is off)";
-    if (String(t.reason).startsWith("collecting")) return `Collecting, ${historyText(t)}`;
+    if (area.method === "tracker") return "Learned, in use";
+    if (t.engaged) return "Learned (fading after activity is off, so not in use)";
+    if (String(t.reason).startsWith("collecting")) return `Learning, ${historyText(t)}`;
     return t.reason || "Not in use";
   }
 
@@ -2486,20 +2569,15 @@ class AreaOccupancyPanel extends HTMLElement {
       .map((a) => {
         const l = a.learning || {};
         const learnable = Number(l.learnable) || 0;
-        const learned = learnable - (Number(l.not_learned) || 0);
-        const sensors = learnable
-          ? `${learned} of ${learnable}${l.from_statistics ? ` (${Number(l.from_statistics)} from statistics)` : ""}`
-          : "Motion only";
-        // "database": carried over by the upgrade, until the first analysis.
-        const baseline =
-          {
-            statistics: "Long-term statistics",
-            database: "Carried over from the old database",
-          }[l.prior_source] || "Not learned yet";
+        // Learned by either route (#824): "0 of 12 (11 from statistics)" read
+        // as a contradiction. Older backends send no `learned`.
+        const learned = Number.isFinite(Number(l.learned)) && l.learned !== undefined
+          ? Number(l.learned)
+          : learnable - (Number(l.not_learned) || 0);
+        const sensors = learnable ? `${learned} of ${learnable}` : "Motion only";
         return `
           <tr>
             <td>${escape(a.area_name)}</td>
-            <td>${escape(baseline)}</td>
             <td>${escape(sensors)}</td>
             <td>${escape(this._trackerText(a.area_name))}</td>
             <td class="wide">${escape(agoText(a.last_check))}</td>
@@ -2510,9 +2588,9 @@ class AreaOccupancyPanel extends HTMLElement {
       <ha-card class="span-all">
         <h1 class="card-header">Learning</h1>
         <div class="card-content">
-          <p class="secondary">Where each area's learned baseline comes from, how many of its other sensors have learned figures (motion and sleep sensors are the ground truth, so they are not counted), and where its room tracker has got to.</p>
+          <p class="secondary">How far each area has got learning: how many of its sensors have learned how they behave when it's occupied and when it's empty (motion and sleep sensors are what it learns from, so they aren't counted), and how many days its routine has.</p>
           <div class="table-scroll"><table class="data-table">
-            <thead><tr><th>Area</th><th>Baseline</th><th>Sensors learned</th><th>Room tracker</th><th class="wide">Last checked</th></tr></thead>
+            <thead><tr><th>Area</th><th>Sensors learned</th><th>Routine</th><th class="wide">Last checked</th></tr></thead>
             <tbody>${rows}</tbody>
           </table></div>
         </div>
@@ -2685,6 +2763,11 @@ class AreaOccupancyPanel extends HTMLElement {
     const backfill = event.target.closest("[data-backfill]");
     if (backfill) {
       if (event.type === "click") this._backfill(backfill.dataset.backfill);
+      return;
+    }
+    const setThreshold = event.target.closest("[data-set-threshold]");
+    if (setThreshold) {
+      if (event.type === "click") this._setThreshold(setThreshold.dataset.setThreshold, setThreshold.dataset.value);
       return;
     }
     const tabLink = event.target.closest("[data-tab]");

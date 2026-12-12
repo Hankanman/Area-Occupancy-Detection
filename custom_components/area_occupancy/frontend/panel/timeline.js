@@ -569,11 +569,23 @@ export function timelineHtml(
       ${legend}
       ${group}
     </div>
-    ${
-      model.probability.length || model.series.some((s) => s.pts.length)
-        ? ""
-        : `<p class="caption">No history was recorded for this period. Home Assistant keeps 10 days unless its recorder is set to keep more.</p>`
-    }
+    ${(() => {
+      const firsts = [model.probability, ...model.series.map((s) => s.pts)]
+        .filter((pts) => pts.length)
+        .map((pts) => pts[0].t);
+      if (!firsts.length) {
+        return `<p class="caption">No history was recorded for this period. Home Assistant keeps 10 days unless its recorder is set to keep more.</p>`;
+      }
+      // A new install (#824): history covering only the last sliver of the
+      // window reads as an empty graph, so say why and when it begins.
+      const first = Math.min(...firsts);
+      const span = model.end - model.start;
+      if (first - model.start > span * 0.75) {
+        const when = new Intl.DateTimeFormat(navigator.language || "en", { hour: "2-digit", minute: "2-digit" }).format(first);
+        return `<p class="caption history-note">History starts at ${escape(when)}, when AOD began recording, so the graph fills in from the right as it goes. A shorter range shows it larger.</p>`;
+      }
+      return "";
+    })()}
     <p class="caption">${escape(help)}</p>`;
   return { picker, nav, body };
 }

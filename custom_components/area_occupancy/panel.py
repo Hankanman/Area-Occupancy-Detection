@@ -576,6 +576,7 @@ def area_accuracy(area: Area) -> dict[str, Any]:
     summary = accuracy_summary(month)
     return {
         "area_name": area.area_name,
+        "area_id": area.config.area_id,
         "threshold": round(area.threshold(), 4),
         "summary_days": ACCURACY_SUMMARY_DAYS,
         "last_month": {
@@ -636,6 +637,7 @@ def area_health(hass: HomeAssistant, area: Area) -> dict[str, Any]:
                 "since": issue.since.isoformat(),
                 "duration_hours": round(issue.duration_hours, 1),
                 "details": issue.details,
+                "suggested_threshold": issue.suggested_threshold,
             }
         )
     # Motion and sleep sensors are the ground truth, not learned.
@@ -646,6 +648,8 @@ def area_health(hass: HomeAssistant, area: Area) -> dict[str, Any]:
     ]
     return {
         "area_name": area.area_name,
+        "area_id": area.config.area_id,
+        "threshold": round(area.threshold(), 4),
         "last_check": monitor.last_check.isoformat() if monitor.last_check else None,
         "checked": monitor.checked_count,
         "issues": issues,
@@ -654,6 +658,13 @@ def area_health(hass: HomeAssistant, area: Area) -> dict[str, Any]:
             "learnable": len(entities),
             "from_statistics": sum(
                 1 for e in entities if e.likelihood_source == "statistics"
+            ),
+            # Learned by either route: the statistics runtime or an analysis.
+            "learned": sum(
+                1
+                for e in entities
+                if e.likelihood_source == "statistics"
+                or e.analysis_error == AnalysisStatus.ANALYZED
             ),
             "not_learned": sum(
                 1

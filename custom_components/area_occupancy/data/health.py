@@ -197,6 +197,9 @@ class HealthIssue:
     since: datetime
     duration_hours: float
     details: str
+    # A threshold that would resolve the issue (0-1), where there is one, so
+    # the Occupancy page can offer it as a one-click fix (#824).
+    suggested_threshold: float | None = None
 
 
 def _format_duration_human(hours: float) -> str:
@@ -1472,6 +1475,7 @@ class HealthMonitor:
             since=now,
             duration_hours=0.0,
             details=details,
+            suggested_threshold=suggested,
         )
 
     def _check_correlation_failures(

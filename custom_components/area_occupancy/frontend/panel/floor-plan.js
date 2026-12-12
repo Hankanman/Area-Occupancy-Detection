@@ -280,6 +280,14 @@ class AodFloorPlan extends HTMLElement {
     const gaps = ROW_GAP_PX * (plans.length - 1);
     const rowScale = Math.min(1, (width - gaps) / widths.reduce((sum, w) => sum + w, 0));
     const row = plans.length > 1 && rowScale >= ROW_SCALE;
+    // Side by side, each floor is drawn from its own left edge (see
+    // _render), so draw again when that changes. Trimmed floors are never
+    // wider than shared-edge ones, so this settles in one more pass.
+    if (row !== Boolean(this._row)) {
+      this._row = row;
+      this._render();
+      return;
+    }
     this.shadowRoot.querySelector(".floors")?.toggleAttribute("data-row", row);
     const scale = row ? rowScale : Math.max(MIN_SCALE, Math.min(1, width / Math.max(...widths)));
     for (const plan of plans) {
@@ -400,7 +408,11 @@ class AodFloorPlan extends HTMLElement {
     const html = floors.map((floor) => {
       const rects = layouts.get(floor.floor_id) || {};
       const list = Object.values(rects);
-      const origin = { x: left, y: Math.min(...list.map((r) => r.y)) };
+      // Stacked, floors share the left edge so they line up; side by side
+      // nothing lines up across, so each starts at its own rooms (#824): a
+      // lone loft room no longer sits in a house-wide empty frame.
+      const ownLeft = list.length ? Math.min(...list.map((r) => r.x)) : left;
+      const origin = { x: this._row ? ownLeft : left, y: Math.min(...list.map((r) => r.y)) };
       this._origin[floor.floor_id] = origin;
       const width = (Math.max(...list.map((r) => r.x + r.w)) - origin.x) * PX_PER_M;
       const height = (Math.max(...list.map((r) => r.y + r.h)) - origin.y) * PX_PER_M;

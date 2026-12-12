@@ -13,6 +13,7 @@ from custom_components.area_occupancy.const import DOMAIN, SIGNAL_LOADED
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import room_tracker as rt
 from custom_components.area_occupancy.data.activity import ActivityId, DetectedActivity
+from custom_components.area_occupancy.data.entity_type import AnalysisStatus
 from custom_components.area_occupancy.data.health import HealthIssue, HealthIssueType
 from custom_components.area_occupancy.data.metrics import AccuracyTally
 from custom_components.area_occupancy.panel import (
@@ -599,6 +600,10 @@ def test_area_health_lists_issues_and_learning(
     assert data["issues"][0]["entity_id"] == entity_id
     assert data["issues"][0]["duration_hours"] == 5.0
     assert data["issues"][1]["entity_id"] is None
+    assert data["issues"][1]["suggested_threshold"] is None
+    # What the page's "Use N%" needs to call set_area_option (#824).
+    assert data["area_id"] == area.config.area_id
+    assert data["threshold"] == pytest.approx(area.threshold(), abs=1e-4)
     learning = data["learning"]
     assert learning["prior_source"] in {"none", "database", "statistics"}
     # Motion and sleep sensors are the ground truth, not counted as learnable.
@@ -607,6 +612,33 @@ def test_area_health_lists_issues_and_learning(
         for e in area.entities.entities.values()
         if e.type.input_type.value not in {"motion", "sleep"}
     )
+
+
+def test_area_health_counts_a_sensor_learned_by_either_route(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """Statistics or an analysis both count as learned (#824).
+
+    "0 of 12 (11 from statistics)" read as a contradiction: a sensor with
+    statistics-backed likelihoods but no database analysis is learned.
+    """
+    area = coordinator.areas[coordinator.get_area_names()[0]]
+    learnable = [
+        e
+        for e in area.entities.entities.values()
+        if e.analysis_error != AnalysisStatus.MOTION_EXCLUDED
+    ]
+    assert len(learnable) >= 2
+    for e in learnable:
+        e.likelihood_source = "none"
+        e.analysis_error = AnalysisStatus.NOT_ANALYZED
+    learnable[0].likelihood_source = "statistics"
+    learnable[1].analysis_error = AnalysisStatus.ANALYZED
+
+    learning = area_health(hass, area)["learning"]
+
+    assert learning["learned"] == 2
+    assert learning["from_statistics"] == 1
 
 
 async def test_accuracy_and_health_commands(

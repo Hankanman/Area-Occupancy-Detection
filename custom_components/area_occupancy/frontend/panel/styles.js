@@ -291,6 +291,14 @@ ha-label.status ha-icon { --mdc-icon-size: 16px; }
 :host([narrow]) .tile-chips .chip-text { display: none; }
 :host([narrow]) .tile-name { font-size: var(--ha-font-size-m, 14px); }
 :host([narrow]) .tile-main { flex-wrap: wrap; row-gap: 0; }
+/* Half-width tiles: two lines of why rather than one cut short */
+:host([narrow]) .tile-why {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
 ha-card.area-tile {
   display: flex;
   flex-direction: column;
@@ -627,8 +635,13 @@ export const insightCss = `
 }
 .summary-figures .label { font-size: var(--ha-font-size-m, 14px); }
 a.figure { color: inherit; text-decoration: none; border-radius: var(--ha-border-radius-md, 8px); }
-a.figure .label { color: var(--primary-color, #009ac7); }
-a.figure:hover .label, a.figure:focus-visible .label { text-decoration: underline; }
+/* The three read alike; a link says so on hover and focus (#824) */
+a.figure:hover .label, a.figure:focus-visible .label { text-decoration: underline; color: var(--primary-color, #009ac7); }
+a.figure:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 4px; }
+.suggestion { display: flex; align-items: center; gap: var(--ha-space-3, 12px); margin-block-end: var(--ha-space-3, 12px); }
+.suggestion .caption { margin: 0; flex: 1; }
+.issue-fix { margin-block-start: var(--ha-space-2, 8px); }
+.history-note { margin-block-start: var(--ha-space-2, 8px); }
 :host([narrow]) .summary-figures { gap: var(--ha-space-2, 8px); }
 :host([narrow]) .summary-figures .value { font-size: var(--ha-font-size-xl, 20px); }
 :host([narrow]) .summary-figures .label { font-size: var(--ha-font-size-s, 12px); }
