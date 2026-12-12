@@ -370,7 +370,7 @@ def test_home_finds_the_all_areas_entities_and_lists_its_areas(
     # The All Areas device belongs to the coordinator's own entry.
     device = dr.async_get(hass).async_get_or_create(
         config_entry_id=coordinator.entry_id,
-        identifiers=coordinator.get_all_areas().device_info()["identifiers"],
+        identifiers=coordinator.get_all_areas().device_info().identifiers,
     )
     registry = er.async_get(hass)
     probability = registry.async_get_or_create(

@@ -37,11 +37,11 @@ class TestAllAreas:
         device_info = all_areas.device_info()
 
         assert device_info is not None
-        assert device_info["identifiers"] == {("area_occupancy", ALL_AREAS_IDENTIFIER)}
-        assert device_info["name"] == "All Areas"
-        assert device_info["manufacturer"] == DEVICE_MANUFACTURER
-        assert device_info["model"] == DEVICE_MODEL
-        assert device_info["sw_version"] == DEVICE_SW_VERSION
+        assert device_info.identifiers == {("area_occupancy", ALL_AREAS_IDENTIFIER)}
+        assert device_info.name == "All Areas"
+        assert device_info.manufacturer == DEVICE_MANUFACTURER
+        assert device_info.model == DEVICE_MODEL
+        assert device_info.sw_version == DEVICE_SW_VERSION
 
     @pytest.mark.parametrize(
         ("method_name", "value1", "value2", "expected"),

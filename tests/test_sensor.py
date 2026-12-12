@@ -177,7 +177,7 @@ class TestEvidenceSensor:
         # unique_id uses entry_id, device_id, and entity_name
         entry_id = coordinator_with_sensors.entry_id
         area = coordinator_with_sensors.get_area(area_name)
-        device_id = next(iter(area.device_info()["identifiers"]))[1]
+        device_id = next(iter(area.device_info().identifiers))[1]
         expected_unique_id = f"{entry_id}_{device_id}_evidence"
         assert sensor.unique_id == expected_unique_id
         assert sensor.translation_key == "evidence"
@@ -338,7 +338,7 @@ class TestDecaySensor:
         # unique_id uses entry_id, device_id, and entity_name
         entry_id = coordinator.entry_id
         area = coordinator.get_area(area_name)
-        device_id = next(iter(area.device_info()["identifiers"]))[1]
+        device_id = next(iter(area.device_info().identifiers))[1]
         expected_unique_id = f"{entry_id}_{device_id}_decay_status"
         assert sensor.unique_id == expected_unique_id
         assert sensor.translation_key == "decay_status"
