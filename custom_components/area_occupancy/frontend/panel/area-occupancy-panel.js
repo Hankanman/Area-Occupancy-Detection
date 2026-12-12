@@ -35,6 +35,7 @@ import {
   addDays,
   buildModel,
   historyRequest,
+  shortName,
   stepWindow,
   timelineHtml,
   timelineStyle,
@@ -210,9 +211,6 @@ const NUMERIC_TYPES = new Set([
   "air_quality", "voc", "pm25", "pm10", "power", "environmental", "custom_numeric",
   "wifi_clients",
 ]);
-
-// Sensors shown on an overview card; the rest are on the area's own tab.
-const CARD_SENSORS = 3;
 
 /**
  * Turn a snake_case key into a label ("history_days" → "History days").
@@ -1221,7 +1219,7 @@ class AreaOccupancyPanel extends HTMLElement {
         threshold: null,
         probabilityLabel: "Home",
         description:
-          "Whether anyone is home, with every room in one graph. The line is the most likely room's chance of being occupied; each room has its own strip, shaded while it was occupied. Hover to read a moment.",
+          "When each room was occupied, one strip per room. The line is the likeliest room's chance. Hover to read a moment.",
         help: "Select a room in the key to show or hide it. \"Each room's probability\" adds a line per room in its colour, on the same 0–100% scale.",
       });
     } else {
@@ -1236,13 +1234,17 @@ class AreaOccupancyPanel extends HTMLElement {
           }</div>
         </ha-card>`;
     }
+    // Answers first (#824): the summary, then each area at a glance, then
+    // the history for whoever wants to dig.
     return `
       <div class="cards home-summary">${this._homeSummary(areas)}</div>
-      <div class="cards home-timeline">${timeline}</div>
       <section class="section">
         <h2 class="section-title">Areas</h2>
-        <p class="section-intro">How likely each area is to be occupied right now, and what is driving it. Select an area's name for its details.</p>
-        <div class="cards">${areas.map((area) => this._areaCard(area, true)).join("")}</div>
+        <p class="section-intro">Select an area for its sensors, history and settings.</p>
+        <div class="tiles">${areas.map((area) => this._areaTile(area)).join("")}</div>
+      </section>
+      <section class="section">
+        <div class="cards home-timeline">${timeline}</div>
       </section>
       ${
         this._hass?.user?.is_admin
@@ -1261,40 +1263,91 @@ class AreaOccupancyPanel extends HTMLElement {
     const scored = (this._insights.accuracy.data?.areas || [])
       .map((a) => a.last_month || {})
       .filter((m) => Number(m.days) > 0 && Number.isFinite(Number(m.agreement)) && m.agreement !== null);
+    // A few words each; the detail is in the tooltip, and the figure is the link.
     let accuracy;
     if (scored.length) {
       const rates = scored.map((m) => percent(m.agreement));
       const low = Math.min(...rates);
       const high = Math.max(...rates);
       const days = Math.max(...scored.map((m) => Number(m.days)));
-      accuracy = `
-        <div class="value">${low === high ? low : `${low}–${high}`}<span class="unit">%</span></div>
-        <div class="label">of the time each area was right, over the last ${days === 1 ? "day" : `${days} days`} · <a href="#" data-tab="accuracy">Accuracy</a></div>`;
+      const over = days === 1 ? "the last day" : `${days} days`;
+      accuracy = {
+        value: `${low === high ? low : `${low}–${high}`}<span class="unit">%</span>`,
+        label: `right, over ${over}`,
+        title: `How often each area's occupied state matched its motion and sleep sensors over ${over}: the least and most accurate area`,
+      };
     } else {
-      accuracy = `
-        <div class="value">–</div>
-        <div class="label">Accuracy is scored against your motion and sleep sensors from today · <a href="#" data-tab="accuracy">Accuracy</a></div>`;
+      accuracy = {
+        value: "–",
+        label: "accuracy, from today",
+        title: "Each hour is scored against the area's motion and sleep sensors as it passes",
+      };
     }
     // An area has learned its routine once its room tracker has a week of it.
     const learned = areas.filter((a) => a.method === "tracker" || a.tracker?.engaged).length;
     const learning = areas.filter((a) => a.tracker && !a.tracker.engaged && String(a.tracker.reason).startsWith("collecting"));
     const furthest = learning.reduce((best, a) => Math.max(best, Number(a.tracker.history_days) || 0), 0);
-    const learningLabel = learning.length
-      ? `areas have learned their routine; the rest are on ${escape(historyText({ history_days: furthest, engage_days: learning[0].tracker.engage_days }))}`
-      : "areas have learned their routine";
+    const learningTitle = learning.length
+      ? `Each area learns its routine over its first week; the furthest along is on ${historyText({ history_days: furthest, engage_days: learning[0].tracker.engage_days })}`
+      : "Each area learns its routine over its first week";
+    const figure = (value, label, title, tab) =>
+      `<${tab ? `a href="#" data-tab="${tab}"` : "div"} class="figure" title="${escape(title)}">
+        <div class="value">${value}</div><div class="label">${label}</div>
+      </${tab ? "a" : "div"}>`;
     return `
       <ha-card class="span-all">
         <div class="card-content figures summary-figures">
-          <div class="figure">
-            <div class="value">${occupied}<span class="unit"> of ${total}</span></div>
-            <div class="label">areas occupied now</div>
-          </div>
-          <div class="figure">${accuracy}</div>
-          <div class="figure">
-            <div class="value">${learned}<span class="unit"> of ${total}</span></div>
-            <div class="label">${learningLabel} · <a href="#" data-tab="health">Health</a></div>
-          </div>
+          ${figure(`${occupied}<span class="unit"> of ${total}</span>`, "occupied now", "Areas occupied now")}
+          ${figure(accuracy.value, escape(accuracy.label), accuracy.title, "accuracy")}
+          ${figure(`${learned}<span class="unit"> of ${total}</span>`, "routines learned", learningTitle, "health")}
         </div>
+      </ha-card>`;
+  }
+
+  /**
+   * One area on the overview, at a glance (#824): its state, its chance,
+   * what it's doing and what says so. The whole tile opens the area.
+   */
+  _areaTile(area) {
+    const occupied = Boolean(area.occupied);
+    const probability = percent(area.probability);
+    const { threshold: onLevel } = levels(area);
+    // On a phone a chip is its icon alone; the tile's tint already says occupied.
+    const chip = (icon, text, title, extra = "") =>
+      `<ha-label class="status${extra}" dense title="${escape(title)}"><ha-icon slot="icon" icon="${icon}"></ha-icon><span class="chip-text">${text}</span></ha-label>`;
+    const chips = [
+      area.held ? chip("mdi:door-closed-lock", "Door closed", "Wasp in Box: the door closed with someone inside") : "",
+      area.tracker?.holding ? chip("mdi:pause-circle-outline", "Holding", "Below the switch-on level but above the clear level, so it stays occupied") : "",
+      occupied
+        ? chip("mdi:account", "Occupied", "Occupied", " occupied")
+        : chip("mdi:account-off-outline", "Clear", "Clear"),
+    ].join("");
+    // Only a named activity is news; "no specific activity" isn't.
+    const doing = area.activity && area.activity.id !== "idle" ? activityLabel(area.activity.id) : "";
+    const drivers = area.drivers || [];
+    const names = drivers.slice(0, 2).map((d) => shortName(d.name, area.area_name));
+    const more = drivers.length - names.length;
+    const fading = drivers.length && drivers.every((d) => d.decaying);
+    const why = drivers.length
+      ? `${fading ? "Fading: " : ""}${escape(names.join(", "))}${more > 0 ? ` and ${more} more` : ""}`
+      : `Usually ${percent(area.prior)}% occupied at this time`;
+    return `
+      <ha-card class="area-tile${occupied ? " occupied" : ""}" data-area="${escape(area.area_name)}" role="button" tabindex="0"
+        aria-label="${escape(area.area_name)}: ${occupied ? "occupied" : "clear"}, ${probability}%">
+        <div class="tile-head">
+          <span class="tile-name">${escape(area.area_name)}</span>
+          <span class="tile-chips">${chips}</span>
+        </div>
+        <div class="tile-main">
+          <span class="probability-value">${probability}<span class="unit">%</span></span>
+          ${doing ? `<span class="tile-doing"><ha-icon icon="mdi:run"></ha-icon>${escape(doing)}</span>` : ""}
+        </div>
+        <div class="meter${occupied ? " occupied" : ""}" role="meter" title="Occupied above ${percent(onLevel)}%"
+             aria-label="Occupancy probability" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${probability}"
+             style="--value: ${Number(area.probability) || 0}; --threshold: ${Number(onLevel) || 0}">
+          <div class="meter-fill"></div><div class="meter-threshold"></div>
+        </div>
+        <div class="caption tile-why">${why}</div>
       </ha-card>`;
   }
 
@@ -1336,16 +1389,8 @@ class AreaOccupancyPanel extends HTMLElement {
           <span class="caption">${percent(area.activity.confidence)}% sure</span>
         </div>`
       : "";
-    // The overview shows the strongest few; the area's tab shows them all.
-    const all = area.drivers || [];
-    const shown = linkToDetail ? all.slice(0, CARD_SENSORS) : all;
-    const more = all.length - shown.length;
-    const drivers = all.length
-      ? `<ul class="drivers">${shown.map((d) => this._driverRow(d)).join("")}</ul>${
-          more > 0
-            ? `<a class="caption more-sensors" href="#" data-area="${escape(area.area_name)}">and ${more} more sensor${more === 1 ? "" : "s"}</a>`
-            : ""
-        }`
+    const drivers = (area.drivers || []).length
+      ? `<ul class="drivers">${area.drivers.map((d) => this._driverRow(d)).join("")}</ul>`
       : `<p class="caption">Nothing is reporting presence right now.</p>`;
     const header = linkToDetail
       ? `<h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h1>`
@@ -1419,14 +1464,14 @@ class AreaOccupancyPanel extends HTMLElement {
     const live = areas.find((a) => a.area_name === detail.area_name) || detail;
     return `
       <div class="cards">
-        ${this._timelineCard({ name: detail.area_name, detail }, levels(live))}
         <div class="span-all card-row">
           ${this._areaCard(live, false)}
           ${this._behaviourCard(detail, live)}
         </div>
-        ${this._trackerCard(detail, live)}
-        ${this._weekCard(detail)}
+        ${this._timelineCard({ name: detail.area_name, detail }, levels(live))}
         ${this._sensorsCard(detail)}
+        ${this._weekCard(detail)}
+        ${this._trackerCard(detail, live)}
         ${this._detailsCard(detail)}
       </div>`;
   }
@@ -2322,12 +2367,10 @@ class AreaOccupancyPanel extends HTMLElement {
         <ha-card>
           <div class="card-header">Floor plan</div>
           <div class="card-content">
-            <p class="description">
-              A sketch of the home from each area's purpose and neighbours: rooms
-              are the size a room of that kind usually is until you measure them.
-              Rooms are coloured by what decides them now; a dot runs between
-              neighbours when someone moves from one into the other. Select a
-              room for its details.
+            <p class="secondary">
+              Each room, coloured by who's in it now; a dot runs along a door
+              when someone moves through. Rooms are a typical size for their
+              kind until you measure them. Select a room for its details.
             </p>
             ${state.editing ? `<ha-alert alert-type="info">Drag a wall to resize the rooms either side of it. Select a room to type in its measured width and depth; a measured room keeps its size. Drag a room onto another, or focus it and use the arrow keys, to swap the two. Changes that would part neighbours are refused. The plan is saved for everyone.</ha-alert>` : ""}
             ${state.saveError ? `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}

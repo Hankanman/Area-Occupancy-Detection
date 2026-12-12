@@ -280,12 +280,65 @@ ha-label.status ha-icon { --mdc-icon-size: 16px; }
 }
 .driver:not(.active) .driver-evidence .meter { --meter-fill: var(--state-inactive-color, #9e9e9e); }
 :host([narrow]) .driver-evidence .meter { width: 40px; }
-/* "and 3 more sensors" under an overview card's short list */
-a.more-sensors {
-  display: inline-block;
-  margin-block-start: var(--ha-space-1, 4px);
-  color: var(--primary-color, #009ac7);
-  text-decoration: none;
+/* Overview tiles: each area at a glance, the whole tile a link */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: var(--ha-space-4, 16px);
+}
+:host([narrow]) .tiles { gap: var(--ha-space-2, 8px); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:host([narrow]) ha-card.area-tile { padding: var(--ha-space-3, 12px); }
+:host([narrow]) .tile-chips .chip-text { display: none; }
+:host([narrow]) .tile-name { font-size: var(--ha-font-size-m, 14px); }
+:host([narrow]) .tile-main { flex-wrap: wrap; row-gap: 0; }
+ha-card.area-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ha-space-2, 8px);
+  padding: var(--ha-space-4, 16px);
+  cursor: pointer;
+  /* The same height in a row, so the meters line up */
+  height: 100%;
+  box-sizing: border-box;
+}
+ha-card.area-tile:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 2px; }
+ha-card.area-tile:hover { border-color: var(--secondary-text-color, #5e5e5e); }
+ha-card.area-tile.occupied {
+  border-color: ${OCCUPIED};
+  background: color-mix(in srgb, ${OCCUPIED} 8%, var(--ha-card-background, var(--card-background-color, #fff)));
+}
+.tile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ha-space-2, 8px);
+}
+.tile-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--ha-font-size-l, 16px);
+  font-weight: var(--ha-font-weight-medium, 500);
+}
+.tile-chips { display: flex; gap: var(--ha-space-1, 4px); flex: none; }
+.tile-main { display: flex; align-items: baseline; gap: var(--ha-space-3, 12px); min-width: 0; }
+.tile-doing {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ha-space-1, 4px);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: var(--ha-font-weight-medium, 500);
+}
+.tile-doing ha-icon { --mdc-icon-size: 18px; color: ${OCCUPIED}; flex: none; }
+.area-tile .meter { margin: 0; }
+.tile-why {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* Empty and loading states, inside a card or on their own */
@@ -565,14 +618,20 @@ export const insightCss = `
   font-size: var(--ha-font-size-s, 12px);
   color: var(--secondary-text-color, #5e5e5e);
 }
-.figure .label a { color: var(--primary-color, #009ac7); }
 /* The overview's summary: three answers in a row above the timeline */
 .home-summary { margin-block-end: var(--ha-space-4, 16px); }
 .summary-figures {
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  /* Three across, even on a phone: each is a number and a few words */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   margin-block-end: 0;
 }
 .summary-figures .label { font-size: var(--ha-font-size-m, 14px); }
+a.figure { color: inherit; text-decoration: none; border-radius: var(--ha-border-radius-md, 8px); }
+a.figure .label { color: var(--primary-color, #009ac7); }
+a.figure:hover .label, a.figure:focus-visible .label { text-decoration: underline; }
+:host([narrow]) .summary-figures { gap: var(--ha-space-2, 8px); }
+:host([narrow]) .summary-figures .value { font-size: var(--ha-font-size-xl, 20px); }
+:host([narrow]) .summary-figures .label { font-size: var(--ha-font-size-s, 12px); }
 .swatch {
   display: inline-block;
   width: 10px;

@@ -109,7 +109,10 @@ export function tagRowHtml(tags, start, end, now = Date.now(), suggestions = [])
     })
     .join("");
   const all = suggested + pills;
-  return `<div class="tag-row" aria-label="Tags">${all || `<span class="tag-empty">Drag across the graph to tag a period</span>`}</div>`;
+  // Touch keeps a sideways swipe for reading, so it tags with the button (#824).
+  const touch = globalThis.matchMedia?.("(pointer: coarse)").matches;
+  const hint = touch ? "Use Tag a period to mark what really happened" : "Drag across the graph to tag a period";
+  return `<div class="tag-row" aria-label="Tags">${all || `<span class="tag-empty">${hint}</span>`}</div>`;
 }
 
 // <input type="datetime-local"> works in local time, without a zone.

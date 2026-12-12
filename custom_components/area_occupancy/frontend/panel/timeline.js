@@ -765,8 +765,10 @@ export const timelineCss = `
 .strip { z-index: 1; }
 .strip-name {
   padding-inline-start: var(--ha-space-1, 4px);
-  font-size: 10px; line-height: 1;
-  color: var(--secondary-text-color, #5e5e5e);
+  /* Readable at 1080p (#824): 10px was too small to read */
+  font-size: var(--ha-font-size-s, 12px); line-height: 1;
+  font-weight: var(--ha-font-weight-medium, 500);
+  color: var(--primary-text-color, #141414);
   white-space: nowrap;
   text-shadow:
     0 0 2px var(--card-background-color, #fff),
