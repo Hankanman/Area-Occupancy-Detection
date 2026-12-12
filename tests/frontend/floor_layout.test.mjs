@@ -173,6 +173,48 @@ test("rooms with no neighbours, or a home of one room, still get a plan", () => 
   assert.ok(one.a.w > 0 && one.a.h > 0);
 });
 
+// The harness's family house (#824): every room upstairs opens off the hall
+// downstairs, with no landing of its own, and the loft is one room.
+const STAIRS_ONLY = [
+  {
+    floor_id: "ground",
+    level: 0,
+    rooms: [
+      room("living", "social", ["hall", "kitchen"]),
+      room("kitchen", "food_prep", ["living", "hall"]),
+      room("hall", "passageway", ["living", "kitchen", "study", "bath", "bed1", "bed2", "loft"]),
+      room("study", "working", ["hall"]),
+    ],
+  },
+  {
+    floor_id: "first",
+    level: 1,
+    rooms: [room("bath", "bathroom", ["hall"]), room("bed1", "sleeping", ["hall"]), room("bed2", "sleeping", ["hall"])],
+  },
+  { floor_id: "loft", level: 2, rooms: [room("loft", "relaxing", ["hall"])] },
+];
+
+test("a floor reached only by the stairs is still one house, not loose rooms", () => {
+  const layout = layoutHome(STAIRS_ONLY);
+  const up = house(STAIRS_ONLY[1].rooms, layout.get("first"));
+  const down = house(STAIRS_ONLY[0].rooms, layout.get("ground"));
+  // Solid, with no gaps, and the same outline as the floor below.
+  assert.ok(near(up.inside.reduce((s, r) => s + area(r), 0), area(up.outline)), "gaps upstairs");
+  for (const k of ["x", "y", "w", "h"]) assert.ok(near(up.outline[k], down.outline[k]), `outline ${k} differs`);
+});
+
+test("a lone room up the stairs keeps its own size, over the stairs", () => {
+  const layout = layoutHome(STAIRS_ONLY);
+  const loft = layout.get("loft").loft;
+  const hall = layout.get("ground").hall;
+  const usual = targetAreas(STAIRS_ONLY.flatMap((f) => f.rooms)).get("loft");
+  assert.ok(area(loft) < usual * 1.5, `loft ${area(loft).toFixed(1)} m² for ${usual}`);
+  const { outline } = house(STAIRS_ONLY[0].rooms, layout.get("ground"));
+  assert.ok(loft.x >= outline.x - 1e-6 && loft.x + loft.w <= outline.x + outline.w + 1e-6, "inside the house");
+  const ox = Math.min(loft.x + loft.w, hall.x + hall.w) - Math.max(loft.x, hall.x);
+  assert.ok(ox > 0, "over the hall");
+});
+
 test("a swap that parts neighbours is refused, one that doesn't is made", () => {
   const rects = layouts.get("first");
   // The en suite only opens into the main bedroom; swapping it away parts them.
