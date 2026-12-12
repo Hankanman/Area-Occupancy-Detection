@@ -85,7 +85,7 @@ const ISSUE_LABELS = {
   stale_intervals_cache: "Occupancy history not refreshing",
   slow_analysis: "Learning is slow",
   correlation_failures: "Sensors not learning",
-  prior_above_threshold: "Baseline above the threshold",
+  prior_above_threshold: "Threshold may be too low",
 };
 // One plain sentence per issue where its details are a calculation (#824);
 // the details stay in the tooltip.
@@ -1624,7 +1624,8 @@ class AreaOccupancyPanel extends HTMLElement {
             taggable
               ? `<ha-button appearance="plain" size="small" class="tag-button" data-tag-new><ha-icon slot="start" icon="mdi:tag-plus-outline"></ha-icon>Tag a period</ha-button>${
                   this._tags.suggestions.length
-                    ? `<ha-button appearance="plain" size="small" data-tag-accept-all${this._acceptingAll ? " disabled" : ""}><ha-icon slot="start" icon="mdi:check-all"></ha-icon>Accept all ${this._tags.suggestions.length}</ha-button>`
+                    ? `<ha-button appearance="plain" size="small" data-tag-accept-all${this._acceptingAll ? " disabled" : ""}
+                        title="The dashed tags under the graph are AOD's own suggestions, from what it detected. Accepting them all marks them as right; correct any that aren't first."><ha-icon slot="start" icon="mdi:check-all"></ha-icon>${this._tags.suggestions.length === 1 ? "Accept the suggested tag" : `Accept all ${this._tags.suggestions.length} suggested tags`}</ha-button>`
                     : ""
                 }`
               : ""
@@ -1920,9 +1921,10 @@ class AreaOccupancyPanel extends HTMLElement {
     // One backfill at a time across the home (_backfill refuses a second).
     const running = this._backfillState.running === detail.area_id;
     const busy = Boolean(this._backfillState.running);
-    const button = `<ha-button appearance="plain" data-backfill="${areaId}"${busy ? " disabled" : ""}${
-      busy && !running ? ` title="Another room is backfilling"` : ""}>
-      ${running ? "Backfilling…" : "Backfill from recorder"}</ha-button>`;
+    // Plain words (#824); the action is still the recorder backfill.
+    const button = `<ha-button appearance="plain" data-backfill="${areaId}"${busy ? " disabled" : ""} title="${
+      busy && !running ? "Another room is learning from its history" : "Replays this room's recorded history (backfill), so the tracker needn't wait a week"}">
+      ${running ? "Learning from history…" : "Learn from past history"}</ha-button>`;
     const outcome = this._backfillOutcome(detail.area_id);
     if (!t) {
       return `
@@ -1941,7 +1943,7 @@ class AreaOccupancyPanel extends HTMLElement {
     } else if (t.engaged) {
       status = `<ha-alert alert-type="info" title="Ready, but not in use">Decay is turned off for this area, so it keeps the original engine.</ha-alert>`;
     } else if (String(t.reason).startsWith("collecting")) {
-      status = `<ha-alert alert-type="info" title="Collecting history: ${escape(historyText(t))}">The room tracker takes over from decay once it has seen a week of this room. Backfilling from the recorder can get it there today.</ha-alert>`;
+      status = `<ha-alert alert-type="info" title="Learning this room: ${escape(historyText(t))}">The room tracker learns how this room is used and takes over once it has seen a week of it. Learn from past history can get it there today, from what Home Assistant has already recorded.</ha-alert>`;
     } else {
       status = `<ha-alert alert-type="warning" title="Not in use">${escape(t.reason)}</ha-alert>`;
     }
@@ -2060,7 +2062,7 @@ class AreaOccupancyPanel extends HTMLElement {
       prior_statistics: "Baseline learning",
       sensor_statistics: "Sensor learning",
       house_context: "House context",
-      accuracy: "Accuracy (shadow)",
+      accuracy: "Accuracy",
       away: "Away mode",
       door_hold: "Wasp in Box",
       fusion: "Learned sensor weights",
@@ -2179,19 +2181,23 @@ class AreaOccupancyPanel extends HTMLElement {
     // Motion and sleep sensors are the ground truth the rest learn from,
     // so they keep their fixed figures by design.
     const groundTruth = ["motion", "sleep"].includes(sensor.input_type);
+    // Plain words (#824); the technical source is in the row's tooltip.
     const learned = groundTruth
-      ? "ground truth"
+      ? "what AOD learns from"
       : sensor.analysis_error
-        ? `defaults until learned (${escape(String(sensor.analysis_error).replace(/_/g, " "))})`
+        ? `not learned yet (${escape(String(sensor.analysis_error).replace(/_/g, " "))})`
         : sensor.likelihood_source === "statistics"
-          ? "learned from statistics"
+          ? "learned from your history"
           : "learned";
+    const tip = groundTruth
+      ? "Motion and sleep sensors are the ground truth the other sensors learn from, so their figures are fixed"
+      : `Learned from: ${sensor.likelihood_source || "none"}. Weight is how much this sensor counts against the others (0 to 1).`;
     // Two decimals: weights 0.30 and 0.32 must not both read 0.3.
     const weightText = (value) => Number(value).toFixed(2);
     const weight =
       sensor.learned_weight == null || Math.abs(sensor.learned_weight - sensor.weight) < 0.005
-        ? `weight ${number(sensor.weight)}`
-        : `weight ${weightText(sensor.weight)}, learned ${weightText(sensor.learned_weight)}`;
+        ? `counts ${number(sensor.weight)}`
+        : `counts ${weightText(sensor.weight)}, learned ${weightText(sensor.learned_weight)}`;
     const classes = ["driver"];
     if (sensor.active) classes.push("active");
     if (!sensor.available) classes.push("unavailable");
@@ -2200,7 +2206,7 @@ class AreaOccupancyPanel extends HTMLElement {
         ${this._icon(sensor)}
         <div class="driver-text">
           <div class="driver-name">${escape(sensor.name)}</div>
-          <div class="driver-type">${escape(typeLabel(sensor.input_type))} · ${state} · ${weight} · ${learned}</div>
+          <div class="driver-type" title="${escape(tip)}">${escape(typeLabel(sensor.input_type))} · ${state} · ${weight} · ${learned}</div>
         </div>
         <div class="sensor-figures">${figures}</div>
       </li>`;
