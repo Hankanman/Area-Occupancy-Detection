@@ -2088,10 +2088,13 @@ class TestPriorAboveThreshold:
             "Busiest time: Monday 18:00. Learned chance someone is there: 56%. "
             "Occupancy threshold: 50%. Raise the threshold to 62% to stop this."
         )
+        # The same number, for the Occupancy page's one-click fix (#824).
+        assert issues[0].suggested_threshold == pytest.approx(0.62)
 
     def test_no_workable_threshold_says_so(self, monitor: HealthMonitor) -> None:
         """A 97% peak can't be cleared by any usable threshold."""
         issues = self._pipeline(monitor, (0.97, "Sunday 03:00"), 0.5)
+        assert issues[0].suggested_threshold is None
 
         assert issues[0].details == (
             "Busiest time: Sunday 03:00. Learned chance someone is there: 97%. "

@@ -52,6 +52,8 @@ const NO_FLOOR = "__no_floor__";
 const MIN_SCALE = 0.55;
 // Between floors drawn side by side.
 const ROW_GAP_PX = 32;
+// Floors go side by side if that needs no smaller zoom than this.
+const ROW_SCALE = 0.7;
 // Narrower than this (px), a room shows its name without the icon.
 const SLIM_PX = 120;
 
@@ -176,11 +178,15 @@ svg.pulses { z-index: 3; }
   border-style: dashed; border-color: color-mix(in srgb, var(--green-color, #4caf50) 45%, var(--divider-color)); }
 /* A building of its own: a heavier outline. */
 .tile.k-outbuilding { border-width: 2px; border-color: var(--secondary-text-color); }
-.tile.s-active { background: color-mix(in srgb, ${OCCUPIED} 55%, var(--card-background-color, #fff));
+/* Moving and still are clearly two strengths of one colour, and a phantom
+   is hatched, so no two states read as the same yellow (#824). */
+.tile.s-active { background: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff));
   border-color: ${OCCUPIED}; }
-.tile.s-still, .tile.s-occupied { background: color-mix(in srgb, ${OCCUPIED} 28%, var(--card-background-color, #fff));
+.tile.s-still, .tile.s-occupied { background: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff));
   border-color: color-mix(in srgb, ${OCCUPIED} 60%, var(--divider-color)); }
-.tile.s-phantom { background: color-mix(in srgb, var(--warning-color, #ffa600) 14%, var(--card-background-color, #fff)); }
+.tile.s-phantom { background: repeating-linear-gradient(45deg,
+  color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 18%, transparent) 0 2px, transparent 2px 7px),
+  var(--card-background-color, #fff); }
 .tile.s-active .state, .tile.s-still .state, .tile.s-occupied .state { color: var(--primary-text-color); }
 .tile.holding { border-style: dashed; border-width: 2px; }
 .tile.s-unknown { opacity: 0.6; }
@@ -268,11 +274,22 @@ class AodFloorPlan extends HTMLElement {
     const plans = [...this.shadowRoot.querySelectorAll(".plan")];
     if (!plans.length) return;
     const widths = plans.map((plan) => Number(plan.dataset.width));
-    // Every floor fits across at full size: side by side, unscaled.
-    const across = widths.reduce((sum, w) => sum + w, 0) + ROW_GAP_PX * (plans.length - 1);
-    const row = plans.length > 1 && across <= width;
+    // Side by side when every floor fits across at no less than ROW_SCALE:
+    // a stack on a wide screen left most of it empty (#824). The gaps
+    // between floors aren't zoomed, so they come off the width first.
+    const gaps = ROW_GAP_PX * (plans.length - 1);
+    const rowScale = Math.min(1, (width - gaps) / widths.reduce((sum, w) => sum + w, 0));
+    const row = plans.length > 1 && rowScale >= ROW_SCALE;
+    // Side by side, each floor is drawn from its own left edge (see
+    // _render), so draw again when that changes. Trimmed floors are never
+    // wider than shared-edge ones, so this settles in one more pass.
+    if (row !== Boolean(this._row)) {
+      this._row = row;
+      this._render();
+      return;
+    }
     this.shadowRoot.querySelector(".floors")?.toggleAttribute("data-row", row);
-    const scale = row ? 1 : Math.max(MIN_SCALE, Math.min(1, width / Math.max(...widths)));
+    const scale = row ? rowScale : Math.max(MIN_SCALE, Math.min(1, width / Math.max(...widths)));
     for (const plan of plans) {
       plan.style.zoom = String(scale);
       plan.dataset.scale = String(scale);
@@ -391,7 +408,11 @@ class AodFloorPlan extends HTMLElement {
     const html = floors.map((floor) => {
       const rects = layouts.get(floor.floor_id) || {};
       const list = Object.values(rects);
-      const origin = { x: left, y: Math.min(...list.map((r) => r.y)) };
+      // Stacked, floors share the left edge so they line up; side by side
+      // nothing lines up across, so each starts at its own rooms (#824): a
+      // lone loft room no longer sits in a house-wide empty frame.
+      const ownLeft = list.length ? Math.min(...list.map((r) => r.x)) : left;
+      const origin = { x: this._row ? ownLeft : left, y: Math.min(...list.map((r) => r.y)) };
       this._origin[floor.floor_id] = origin;
       const width = (Math.max(...list.map((r) => r.x + r.w)) - origin.x) * PX_PER_M;
       const height = (Math.max(...list.map((r) => r.y + r.h)) - origin.y) * PX_PER_M;
@@ -509,11 +530,11 @@ class AodFloorPlan extends HTMLElement {
       ${this._editor(nameOf, measuredSet)}
       <div class="floors">${html.join("")}</div>
       <div class="legend">
-        <span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Moving</span>
-        <span><i class="tile s-still" style="position:static;width:14px;height:10px;padding:0"></i>Still or occupied</span>
+        <span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Someone moving</span>
+        <span><i class="tile s-still" style="position:static;width:14px;height:10px;padding:0"></i>Someone still</span>
         <span><i class="tile" style="position:static;width:14px;height:10px;padding:0"></i>Empty</span>
         <span><i class="tile s-phantom" style="position:static;width:14px;height:10px;padding:0"></i>Motion it doesn't trust</span>
-        <span><i class="k-hold"></i>Holding between the levels</span>
+        <span><i class="k-hold"></i>Staying occupied</span>
         <span><i class="k-wall"></i>Wall</span>
         <span><i class="k-door"></i>Door</span>
         ${anyOutdoor ? `<span><i class="k-out"></i>Outdoors</span><span><i class="k-shed"></i>Outbuilding</span>` : ""}

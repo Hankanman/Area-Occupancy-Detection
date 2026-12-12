@@ -605,14 +605,25 @@ export function layoutHome(given, saved = {}) {
     return { x: x / 100, y: y / 100, w: w / 100, h: h / 100 };
   };
 
-  // Each floor's house: the indoor rooms with a neighbour on the floor.
+  // Each floor's house: the indoor rooms with a neighbour on the floor. A
+  // floor whose rooms only meet the rest of the home by the stairs (every
+  // bedroom off a hall downstairs) is still one house, not loose rooms in a
+  // row (#824); a lone room reached by the stairs (a loft) keeps its own
+  // size over them, rather than filling the outline of the floor below.
   const houseOf = new Map();
+  const loneOf = new Map();
   for (const f of floors) {
     const kindOf = kinds(f.rooms);
     const nbrs = neighbourMap(f.rooms);
     const indoor = f.rooms.filter((r) => kindOf.get(r.area_id) === "indoor");
     const linked = indoor.filter((r) => [...nbrs.get(r.area_id)].length);
-    houseOf.set(f.floor_id, linked.length ? linked : indoor.length === 1 ? indoor : []);
+    const onFloor = new Set(f.rooms.map((r) => r.area_id));
+    const byStairs = indoor.filter((r) => r.neighbours.some((n) => homeIds.has(n) && !onFloor.has(n)));
+    let house = linked;
+    if (!house.length && byStairs.length > 1) house = byStairs;
+    else if (!house.length && byStairs.length === 1 && floors.length > 1) loneOf.set(f.floor_id, byStairs[0]);
+    else if (!house.length && indoor.length === 1) house = indoor;
+    houseOf.set(f.floor_id, house);
   }
   // One outline for every floor, as big as the biggest floor's rooms.
   const biggest = Math.max(0, ...[...houseOf.values()].map((h) => h.reduce((s, r) => s + areas.get(r.area_id), 0)));
@@ -712,6 +723,20 @@ export function layoutHome(given, saved = {}) {
       outline = outline ?? { W: best.W, H: best.H };
       rects = { ...best.rects };
       Object.assign(rects, grounds(f.rooms, kindOf, rects, outline.W, outline.H, areas));
+    } else if (loneOf.has(f.floor_id)) {
+      // Its usual size, over the room its stairs come up from where that's
+      // been placed, and inside the outline.
+      const lone = loneOf.get(f.floor_id);
+      const side = Math.max(2.5, Math.sqrt(areas.get(lone.area_id) ?? DEFAULT_M2));
+      const below = lone.neighbours.map((n) => placed[n]).find(Boolean);
+      const W = outline?.W ?? side;
+      const H = outline?.H ?? side;
+      const w = Math.min(side, W);
+      const h = Math.min(side, H);
+      const x = below ? Math.min(Math.max(0, below.x), W - w) : 0;
+      const y = below ? Math.min(Math.max(0, below.y), H - h) : 0;
+      rects[lone.area_id] = { x, y, w, h };
+      Object.assign(rects, grounds(f.rooms, kindOf, rects, W, H, areas));
     } else {
       Object.assign(rects, grounds(f.rooms, kindOf, {}, outline?.W ?? 8, 0, areas));
     }

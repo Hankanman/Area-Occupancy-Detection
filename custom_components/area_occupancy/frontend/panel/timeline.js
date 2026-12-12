@@ -514,7 +514,17 @@ export function timelineHtml(
     ? `<div class="hold-band" style="inset-block-start: ${th}%; block-size: ${(cl - th).toFixed(2)}%"></div>
        <div class="threshold-line clear-line" style="inset-block-start: ${cl}%"></div>`
     : "";
+  // The home's per-room probability lines share one key entry (#824): one
+  // per room filled a phone screen.
+  const grouped = model.series.filter((s) => s.sensor.input_type === "probability");
+  const group = grouped.length > 1
+    ? `<button type="button" class="series-toggle" data-series-group="probability"
+        aria-pressed="${grouped.some((s) => !hidden.has(s.sensor.entity_id))}"
+        title="Each room's probability, as a line in the room's colour on the same 0–100% scale">
+        <span class="key line" style="--c: var(--secondary-text-color, #5e5e5e)"></span><span>Each room's probability</span></button>`
+    : "";
   const legend = model.series
+    .filter((s) => !group || s.sensor.input_type !== "probability")
     .map((s) => {
       const on = !hidden.has(s.sensor.entity_id);
       const scaled = s.numeric && !s.sensor.percent ? " · on its own scale (its range ± 30%)" : "";
@@ -557,12 +567,25 @@ export function timelineHtml(
             : ""
       }
       ${legend}
+      ${group}
     </div>
-    ${
-      model.probability.length || model.series.some((s) => s.pts.length)
-        ? ""
-        : `<p class="caption">No history was recorded for this period. Home Assistant keeps 10 days unless its recorder is set to keep more.</p>`
-    }
+    ${(() => {
+      const firsts = [model.probability, ...model.series.map((s) => s.pts)]
+        .filter((pts) => pts.length)
+        .map((pts) => pts[0].t);
+      if (!firsts.length) {
+        return `<p class="caption">No history was recorded for this period. Home Assistant keeps 10 days unless its recorder is set to keep more.</p>`;
+      }
+      // A new install (#824): history covering only the last sliver of the
+      // window reads as an empty graph, so say why and when it begins.
+      const first = Math.min(...firsts);
+      const span = model.end - model.start;
+      if (first - model.start > span * 0.75) {
+        const when = new Intl.DateTimeFormat(navigator.language || "en", { hour: "2-digit", minute: "2-digit" }).format(first);
+        return `<p class="caption history-note">History starts at ${escape(when)}, when AOD began recording, so the graph fills in from the right as it goes. A shorter range shows it larger.</p>`;
+      }
+      return "";
+    })()}
     <p class="caption">${escape(help)}</p>`;
   return { picker, nav, body };
 }
@@ -754,8 +777,10 @@ export const timelineCss = `
 .strip { z-index: 1; }
 .strip-name {
   padding-inline-start: var(--ha-space-1, 4px);
-  font-size: 10px; line-height: 1;
-  color: var(--secondary-text-color, #5e5e5e);
+  /* Readable at 1080p (#824): 10px was too small to read */
+  font-size: var(--ha-font-size-s, 12px); line-height: 1;
+  font-weight: var(--ha-font-weight-medium, 500);
+  color: var(--primary-text-color, #141414);
   white-space: nowrap;
   text-shadow:
     0 0 2px var(--card-background-color, #fff),
