@@ -109,25 +109,33 @@ def _make_area(
 class TestEnvironmentalSignalStrength:
     """Test _environmental_signal_strength helper."""
 
-    def test_elevated_full_signal(self) -> None:
-        """Value at mean_occupied → 1.0."""
-        assert _environmental_signal_strength(25.0, 25.0, 20.0, "elevated") == 1.0
+    def test_elevated_zero_at_the_occupied_mean(self) -> None:
+        """An ordinary visit reads about the occupied mean: no signal."""
+        assert _environmental_signal_strength(25.0, 25.0, 20.0, "elevated", 2.0) == 0.0
 
-    def test_elevated_zero_signal(self) -> None:
-        """Value at mean_unoccupied → 0.0."""
-        assert _environmental_signal_strength(20.0, 25.0, 20.0, "elevated") == 0.0
+    def test_elevated_zero_between_the_means(self) -> None:
+        """Above the empty room but below the occupied mean: no signal."""
+        assert _environmental_signal_strength(22.5, 25.0, 20.0, "elevated", 2.0) == 0.0
 
-    def test_elevated_midpoint(self) -> None:
-        """Value halfway between means → 0.5."""
-        assert _environmental_signal_strength(22.5, 25.0, 20.0, "elevated") == 0.5
+    def test_elevated_ramps_over_one_occupied_std(self) -> None:
+        """Half a std past the occupied mean is half strength."""
+        assert _environmental_signal_strength(26.0, 25.0, 20.0, "elevated", 2.0) == 0.5
 
-    def test_elevated_clamped_above(self) -> None:
-        """Value above mean_occupied → clamped to 1.0."""
-        assert _environmental_signal_strength(30.0, 25.0, 20.0, "elevated") == 1.0
+    def test_elevated_full_one_std_past_and_clamped(self) -> None:
+        assert _environmental_signal_strength(27.0, 25.0, 20.0, "elevated", 2.0) == 1.0
+        assert _environmental_signal_strength(40.0, 25.0, 20.0, "elevated", 2.0) == 1.0
 
-    def test_elevated_clamped_below(self) -> None:
-        """Value below mean_unoccupied → clamped to 0.0."""
-        assert _environmental_signal_strength(15.0, 25.0, 20.0, "elevated") == 0.0
+    def test_elevated_without_a_spread_ramps_over_the_span(self) -> None:
+        """No usable std: the ramp is one span long rather than a step."""
+        assert _environmental_signal_strength(27.5, 25.0, 20.0, "elevated") == 0.5
+
+    def test_elevated_when_occupied_reads_lower(self) -> None:
+        """The direction follows the span's sign."""
+        assert _environmental_signal_strength(19.0, 20.0, 25.0, "elevated", 2.0) == 0.5
+
+    def test_always_damp_room_short_visit_is_not_a_shower(self) -> None:
+        """68% empty, 72% occupied on average: a 70% visit scores nothing."""
+        assert _environmental_signal_strength(70.0, 72.0, 68.0, "elevated", 6.0) == 0.0
 
     def test_suppressed_full_signal(self) -> None:
         """Illuminance at mean_occupied (low) → 1.0 for suppressed."""

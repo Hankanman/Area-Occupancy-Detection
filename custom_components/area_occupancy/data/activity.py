@@ -396,11 +396,16 @@ def _environmental_signal_strength(
     mean_occupied: float,
     mean_unoccupied: float,
     condition: str | None,
+    std_occupied: float = 0.0,
 ) -> float:
     """Compute 0-1 signal strength for an environmental reading.
 
-    Uses learned Gaussian means to determine how far the current value
-    has moved from unoccupied toward occupied (or away, for suppressed).
+    "suppressed" uses learned Gaussian means to measure how far the value has
+    dropped below the unoccupied mean. "elevated" counts only readings past
+    the occupied mean, ramping to full strength one occupied standard
+    deviation beyond it: a room that is always damp reads above its empty
+    mean for every visit, so a position between the two means (the old rule)
+    named every short visit a shower.
 
     Returns 0.0 when means are too close to distinguish or when any input
     is not a finite number.
@@ -417,11 +422,16 @@ def _environmental_signal_strength(
     if abs(span) < _MIN_MEAN_SPAN:
         return 0.0
 
-    # NOTE: "elevated" measures movement toward the occupied mean (sign
-    # follows ``span``); "suppressed" measures a drop below the unoccupied
-    # mean regardless of ``span``'s sign. Behaviour intentionally unchanged.
     if condition == EnvironmentalCondition.ELEVATED:
-        position = (value - mean_unoccupied) / span
+        # Past the occupied mean, in the direction the span points. A
+        # non-positive spread falls back to the span, so the ramp is never
+        # a step.
+        spread = (
+            std_occupied
+            if math.isfinite(std_occupied) and std_occupied > 0
+            else abs(span)
+        )
+        position = math.copysign(1.0, span) * (value - mean_occupied) / spread
     elif condition == EnvironmentalCondition.SUPPRESSED:
         position = (mean_unoccupied - value) / abs(span)
     else:
@@ -591,6 +601,7 @@ def _score_environmental_indicator(
             params.mean_occupied,
             params.mean_unoccupied,
             indicator.environmental_condition,
+            params.std_occupied,
         )
 
         best_strength = _update_best(best_strength, matched_ids, entity_id, strength)
