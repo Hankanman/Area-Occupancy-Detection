@@ -76,7 +76,6 @@ scripts/harness new --seed-db                 # the same in seconds: history wri
 scripts/harness new --entry-version 18        # seed a pre-subentry entry so startup migrates
 scripts/harness new --name rel --with aod@latest   # the newest release instead of this checkout (@pre, @<tag>, @ref:next)
 scripts/harness new --name showcase --profile family --days 30 --detach  # a month, for the Occupancy page (family has a TV on a timer, a dropping-out and a stuck sensor)
-scripts/harness new --name damp --profile harness_aod/profiles/damp-family.yaml --days 7  # a house from YAML: family with a bathroom that never dries (#802)
 #   new/start/restore keep the sensors moving through the routine while it runs
 #   (input_boolean.harness_pause_simulation pauses; --no-simulate opts out)
 scripts/harness simulate --name showcase --speed 30   # foreground replay at speed (start it --no-simulate)

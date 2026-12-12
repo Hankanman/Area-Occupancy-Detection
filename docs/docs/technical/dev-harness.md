@@ -49,8 +49,8 @@ same change. That puts the tests on a newer Home Assistant than the minimum in
 The profiles it ships are `family` (the default: two adults and three
 children in nine rooms, with a TV on a timer, a motion sensor that drops out
 and an appliance that sticks on), `couple`, `home` and `minimal`. Anything
-else is a profile in YAML passed by path (`--profile ./my-house.yaml`); this
-repo keeps its own under `harness_aod/profiles/`.
+else is a profile in YAML passed by path (`--profile ./my-house.yaml`).
+Profiles belong to ha-harness; this repo doesn't keep its own.
 
 | Layer | Where | Knows about Area Occupancy Detection? |
 | --- | --- | --- |

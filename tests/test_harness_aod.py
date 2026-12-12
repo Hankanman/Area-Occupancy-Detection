@@ -15,7 +15,6 @@ import json
 from pathlib import Path
 
 from harness import cli, history, instance as instance_module, plugins, sources
-from harness.house.loader import load_profile
 from harness.plugins import aod, household
 from harness.profiles import (
     CHANNELS,
@@ -167,32 +166,6 @@ class TestPluginKeys:
             patch.setattr(aod, "SECTIONS", sections)
             with pytest.raises(plugins.PluginError, match="motion"):
                 aod.area_config(odd, profile)
-
-
-class TestLocalProfiles:
-    def test_damp_family_is_family_with_a_damp_bathroom(self) -> None:
-        # The #802 benchmark compares against the bundled family, so the copy
-        # may differ from it in the bathroom's damp and its own name only.
-        damp = load_profile(REPO_ROOT / "harness_aod" / "profiles" / "damp-family.yaml")
-        family = get_profile("family")
-
-        assert damp.area("bathroom").damp == 16
-        bathroom = replace(damp.area("bathroom"), damp=family.area("bathroom").damp)
-        areas = tuple(bathroom if a.slug == "bathroom" else a for a in damp.areas)
-        # The household takes its name from the profile's description.
-        assert damp.household is not None
-        assert family.household is not None
-        household = replace(damp.household, name=family.household.name)
-        assert (
-            replace(
-                damp,
-                name=family.name,
-                description=family.description,
-                areas=areas,
-                household=household,
-            )
-            == family
-        )
 
 
 class TestSensorsAsTheIntegrationSeesThem:
