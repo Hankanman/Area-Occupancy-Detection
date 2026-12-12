@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 import math
 from typing import TYPE_CHECKING, Any, cast
@@ -32,6 +33,26 @@ if TYPE_CHECKING:
     from .data.entity import Entity
 
 
+def device_info_identifiers(
+    device_info: DeviceInfo | ChildDeviceInfo | Mapping[str, Any],
+) -> set[tuple[str, str]]:
+    """Return a device info's identifiers, or an empty set if it has none.
+
+    Up to HA 2026.11 ``DeviceInfo`` is a ``TypedDict``, so a plain dict. From
+    2026.12 it is a dataclass whose unset fields hold the ``Undefined``
+    sentinel, and its dict-style ``.get()`` is deprecated (it stops working in
+    2027.12). Read the attribute when it isn't a mapping, ``.get`` when it is,
+    until the minimum supported HA reaches 2026.12.
+    """
+    if isinstance(device_info, Mapping):
+        identifiers: object = device_info.get("identifiers")
+    else:
+        identifiers = getattr(device_info, "identifiers", None)
+    if isinstance(identifiers, set | frozenset):
+        return cast("set[tuple[str, str]]", identifiers)
+    return set()
+
+
 def assign_device_to_ha_area(
     hass: HomeAssistant,
     device_info: DeviceInfo | ChildDeviceInfo | None,
@@ -50,7 +71,7 @@ def assign_device_to_ha_area(
     """
     if not area_id or not device_info:
         return
-    identifier = next(iter(device_info.get("identifiers", set())), None)
+    identifier = next(iter(device_info_identifiers(device_info)), None)
     if identifier is None:
         return
     device_registry = dr.async_get(hass)
@@ -686,7 +707,7 @@ def get_coordinator(hass: HomeAssistant) -> AreaOccupancyCoordinator:
 
 
 def extract_device_identifier_from_device_info(
-    device_info: DeviceInfo | ChildDeviceInfo | dict[str, Any],
+    device_info: DeviceInfo | ChildDeviceInfo | Mapping[str, Any],
 ) -> str | None:
     """Extract device identifier from DeviceInfo identifiers.
 
@@ -696,7 +717,7 @@ def extract_device_identifier_from_device_info(
     Returns:
         Device identifier string (second element of tuple) or None if not found
     """
-    identifiers = cast("set[tuple[str, str]] | None", device_info.get("identifiers"))
+    identifiers = device_info_identifiers(device_info)
     if not identifiers:
         return None
     # Identifiers is a set of tuples like {(DOMAIN, device_identifier)}
