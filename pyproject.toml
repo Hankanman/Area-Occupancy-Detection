@@ -28,20 +28,22 @@ dependencies = [
   # homeassistant pin: copy them from that release's
   # homeassistant/package_constraints.txt and component manifests (a
   # mismatched home-assistant-intents, for example, stops the frontend
-  # booting). The homeassistant pin is the latest patch of hacs.json's
-  # minimum release (2026.11.3 for a 2026.11.0 minimum).
+  # booting). The homeassistant pin is the release the ha-harness pin below
+  # is built for (its PyPI release pins homeassistant exactly), so it can sit
+  # ahead of hacs.json's minimum (2026.11.0): the tests run on that newer
+  # release, not on the minimum.
   # The frontend, radio_frequency, infrared and google_translate pins are
   # there because scripts/harness boots with --skip-pip: without them in the
   # venv the frontend fails, Home Assistant drops into recovery mode, and
   # recovery mode loads no custom integrations at all.
-  "homeassistant==2026.11.3",
-  "home-assistant-frontend==20261028.8",
+  "homeassistant==2026.12.2",
+  "home-assistant-frontend==20261125.5",
   "rf-protocols==4.3.0",
-  "infrared-protocols==10.5.0",
+  "infrared-protocols==10.9.0",
   "gTTS==2.5.4",
-  "hassil==3.12.1",
-  "unicode-rbnf==2.4.0",
-  "home-assistant-intents==2026.10.27",
+  "hassil==3.13.1",
+  "unicode-rbnf==2.4.1",
+  "home-assistant-intents==2026.12.1",
   "gazetteer-matcher==1.1.0",
   "mutagen==1.48.1",
   "ha-ffmpeg==3.2.2",
@@ -55,12 +57,14 @@ dev = [
   "ruff==0.17.6",
   "basedpyright==1.40.2",
   "pre-commit",
-  # The test harness (scripts/harness), its own project. Its version is the
-  # Home Assistant release it targets, so it has to follow the pin above.
-  "ha-harness",
+  # The test harness (scripts/harness), published on PyPI. Its version is its
+  # own (YEAR.MONTH.PATCH) and says nothing about Home Assistant, but each
+  # release pins homeassistant exactly, so moving this pin moves the
+  # homeassistant and pytest-homeassistant pins with it.
+  "ha-harness==2026.12.0",
 ]
 test = [
-  "pytest-homeassistant==2026.11.3",
+  "pytest-homeassistant==2026.12.2",
   "pytest-cov",
 ]
 viz = [
@@ -76,12 +80,6 @@ shots = [
 # Home Assistant's own constraints (package_constraints.txt) for packages
 # its dependencies leave open; without them the lock picks a yanked grpcio.
 constraint-dependencies = ["grpcio==1.83.1", "grpcio-status==1.83.1"]
-
-[tool.uv.sources]
-# ha-harness is versioned on its own schedule, and its main targets a newer
-# Home Assistant than this integration's minimum, so follow the branch for
-# Home Assistant 2026.11 until the minimum moves.
-ha-harness = { git = "https://github.com/Hankanman/ha-harness", branch = "ha-2026.11" }
 
 [project.urls]
 "Homepage" = "https://github.com/hankanman/Area-Occupancy-Detection" # Add your repo URL

@@ -49,9 +49,10 @@ behind it.
   right `--success-color`. Links to other HA pages carry `data-navigate` and
   go through `history.pushState` + `location-changed` (no reload).
 - For realistic data, build `scripts/harness new --name showcase --profile
-  showcase --days 30 --detach` (a month lived through Home Assistant by the
-  integration's real code, plus a silent and an offline sensor), or restore
-  a saved one (`scripts/harness restore <snapshot> --name showcase`). Its
+  family --days 30 --detach` (a month in the family's nine-room house, lived
+  through Home Assistant by the integration's real code, with a TV on a
+  timer, a motion sensor that drops out and an appliance that sticks on), or
+  restore a saved one (`scripts/harness restore <snapshot> --name showcase`). Its
   sensors keep moving through the routine while it runs; turn
   `input_boolean.harness_pause_simulation` on to hold them still.
   For a state even that doesn't produce, find the element through the shadow

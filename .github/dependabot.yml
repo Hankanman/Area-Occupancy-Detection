@@ -31,10 +31,11 @@ updates:
         patterns:
           - "*"
     ignore:
-      # Home Assistant is pinned to the minimum in hacs.json, and these move
-      # with it: they are HA's own pins for that release (frontend, voice,
-      # media) or the test harness built for it. Bump them together, by hand,
-      # when the minimum supported HA changes.
+      # Home Assistant is pinned to the release the ha-harness pin is built
+      # for (each ha-harness release pins it exactly), and these move with
+      # it: they are HA's own pins for that release (frontend, voice, media)
+      # or its test package. Bump them together, by hand, with ha-harness.
+      - dependency-name: "ha-harness"
       - dependency-name: "homeassistant"
       - dependency-name: "pytest-homeassistant"
       - dependency-name: "home-assistant-frontend"

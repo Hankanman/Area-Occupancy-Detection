@@ -15,6 +15,7 @@ from homeassistant.components.sensor import SensorStateClass
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import area_registry as ar
 from tests.conftest import create_test_area
 
 
@@ -235,10 +236,10 @@ class TestThreshold:
         coordinator: AreaOccupancyCoordinator,
     ) -> None:
         """Test async_added_to_hass assigns device to Home Assistant area when area_id is configured."""
-        # Arrange
+        # Arrange: the area has to exist (HA 2026.12 validates it on update)
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
-        area.config.area_id = "test_area_id"
+        area.config.area_id = ar.async_get(hass).async_get_or_create("test_area_id").id
 
         # Register config entry in hass.config_entries so device registry can link to it
         if not hasattr(coordinator.config_entry, "setup_lock"):
@@ -298,10 +299,10 @@ class TestThreshold:
         coordinator: AreaOccupancyCoordinator,
     ) -> None:
         """Test async_added_to_hass does not update device if it already has correct area_id."""
-        # Arrange
+        # Arrange: the area has to exist (HA 2026.12 validates it on update)
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
-        area.config.area_id = "test_area_id"
+        area.config.area_id = ar.async_get(hass).async_get_or_create("test_area_id").id
 
         # Register config entry in hass.config_entries so device registry can link to it
         if not hasattr(coordinator.config_entry, "setup_lock"):

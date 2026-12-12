@@ -556,6 +556,12 @@ def mock_frame_helper(hass: HomeAssistant) -> Generator[Mock]:
         mock_frame.filename = "/workspaces/Area-Occupancy-Detection/custom_components/area_occupancy/coordinator.py"
         mock_frame.lineno = 1
         mock_frame.function = "test_function"
+        # Strings, not Mocks: since HA 2026.12 helpers that import
+        # report_usage directly (the DeviceInfo mapping deprecation) reach
+        # async_suggest_report_issue, which does `in` on the module.
+        mock_frame.integration = "area_occupancy"
+        mock_frame.module = "custom_components.area_occupancy.coordinator"
+        mock_frame.custom_integration = True
         mock_get_frame.return_value = mock_frame
 
         # Mock the report functions to do nothing
@@ -1457,17 +1463,17 @@ def auto_cancel_timers(monkeypatch: Any) -> Generator[None]:
 def db_engine() -> Generator[Any]:
     """Create an in-memory SQLite engine for testing.
 
-    Uses shared cache mode so data saved in one connection is visible
-    to other connections in the same process (important for executor threads).
+    StaticPool hands every caller the same connection, so data saved from
+    one executor thread is visible to the others. (A ``?cache=shared`` query
+    string does nothing here: pysqlite ignores it without ``uri=true``, and
+    SQLAlchemy 2.1 warns about it.)
     """
-    # Create in-memory SQLite engine with shared cache
-    # Use StaticPool to reuse connections (required for shared cache)
     # We'll explicitly close all connections in cleanup
     engine = create_engine(
-        "sqlite:///:memory:?cache=shared",
+        "sqlite:///:memory:",
         echo=False,
         pool_pre_ping=False,  # Not needed for in-memory
-        poolclass=sa.pool.StaticPool,  # Use StaticPool for shared cache
+        poolclass=sa.pool.StaticPool,  # One connection shared by every thread
         connect_args={"check_same_thread": False},
         # Explicitly close connections when returned to pool
         pool_reset_on_return="commit",

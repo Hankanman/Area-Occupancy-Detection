@@ -38,11 +38,20 @@ from custom_components.area_occupancy.db.schema import (
 from custom_components.area_occupancy.time_utils import to_db_utc
 from homeassistant.util import dt as dt_util
 
-#: The integration input type each mock sensor channel is.
+#: The integration input type each mock sensor channel is. Presence sensors
+#: that cover only part of a stay (a PC in use at a desk, a bed pad, seat
+#: pressure sensors) are configured as motion sensors, as a user would
+#: (``harness.plugins.aod.SECTIONS``), so they seed as MOTION too.
 INPUT_TYPES: dict[str, InputType] = {
     "motion": InputType.MOTION,
     "mmwave": InputType.MOTION,
+    "mmwave_steady": InputType.MOTION,
     "mmwave_slow": InputType.MOTION,
+    "desk": InputType.MOTION,
+    "bed_pad": InputType.MOTION,
+    "sofa": InputType.MOTION,
+    "chair": InputType.MOTION,
+    "toilet_seat": InputType.MOTION,
     "media": InputType.MEDIA,
     "appliance": InputType.APPLIANCE,
     "door": InputType.DOOR,
