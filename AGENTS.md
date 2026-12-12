@@ -70,12 +70,12 @@ frontend rejects, entity-to-subentry filing, migrations that run but do not
 persist, or learned values coming out pinned.
 
 ```bash
-scripts/harness profiles                      # what can be built
-scripts/harness new                           # five areas, 14 days lived through HA (backfill), started
+scripts/harness profiles                      # what can be built: family (default), couple, home, minimal
+scripts/harness new                           # the family's nine-room house, 14 days lived through HA (backfill), started
 scripts/harness new --seed-db                 # the same in seconds: history written straight into the DB
 scripts/harness new --entry-version 18        # seed a pre-subentry entry so startup migrates
 scripts/harness new --name rel --with aod@latest   # the newest release instead of this checkout (@pre, @<tag>, @ref:next)
-scripts/harness new --name showcase --profile showcase --days 30 --detach  # faulty sensors + a month, for the Occupancy page
+scripts/harness new --name showcase --profile family --days 30 --detach  # a month, for the Occupancy page (family has a TV on a timer, a dropping-out and a stuck sensor)
 #   new/start/restore keep the sensors moving through the routine while it runs
 #   (input_boolean.harness_pause_simulation pauses; --no-simulate opts out)
 scripts/harness simulate --name showcase --speed 30   # foreground replay at speed (start it --no-simulate)

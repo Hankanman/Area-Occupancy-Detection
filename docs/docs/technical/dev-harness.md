@@ -38,13 +38,19 @@ All of those need a real instance, real storage and the real frontend API.
 
 ## How this repo uses it
 
-ha-harness is a dev dependency (`uv sync --extra dev`). Its releases are
-numbered exactly like Home Assistant's, so the release to use is the one with
-the same number as the `homeassistant` pin in `pyproject.toml`. While this
-repo's minimum Home Assistant is older than ha-harness's `main`, a uv git
-source follows the `ha-2026.11` branch instead
-(`[tool.uv.sources]` in `pyproject.toml`); move it to a release when the
-minimum moves.
+ha-harness is a dev dependency (`uv sync --extra dev`), pinned to a
+[PyPI release](https://pypi.org/project/ha-harness/). Its version is its own
+(`YEAR.MONTH.PATCH`) and says nothing about Home Assistant, but each release
+pins `homeassistant` and `pytest-homeassistant` exactly, so moving the
+ha-harness pin moves those two (and the companion pins beside them) in the
+same change. That puts the tests on a newer Home Assistant than the minimum in
+`hacs.json`.
+
+The profiles it ships are `family` (the default: two adults and three
+children in nine rooms, with a TV on a timer, a motion sensor that drops out
+and an appliance that sticks on), `couple`, `home` and `minimal`. Anything
+else is a profile in YAML passed by path (`--profile ./my-house.yaml`).
+Profiles belong to ha-harness; this repo doesn't keep its own.
 
 | Layer | Where | Knows about Area Occupancy Detection? |
 | --- | --- | --- |
@@ -61,7 +67,7 @@ tests, not into this repo.
 Everyday use:
 
 ```bash
-scripts/harness new                            # five areas, 14 days lived through HA
+scripts/harness new                            # the family's nine rooms, 14 days lived through HA
 scripts/harness new --seed-db                  # the same in seconds, history written into the DB
 scripts/harness new --entry-version 18         # a pre-subentry entry, so startup runs the migration
 scripts/harness new --name rel --with aod@latest   # the newest release instead of this checkout
@@ -234,7 +240,7 @@ following a walkthrough goes looking for a button that moved two releases ago.
 whole set after a UI change is one command:
 
 ```bash
-scripts/harness new --name shots --profile house --days 14 --detach
+scripts/harness new --name shots --profile family --days 14 --detach
 scripts/harness shots --name shots
 scripts/harness destroy --name shots
 ```
@@ -245,7 +251,7 @@ everything else in the harness works without it. The shot list lives in
 the element to crop to. `--only <name>` re-takes a single one.
 
 Because the shots come from a seeded instance, they show a populated
-installation rather than an empty one: five areas with their devices and
+installation rather than an empty one: nine areas with their devices and
 entities, learned values in the summaries, and a live preview with a real
 number in it.
 

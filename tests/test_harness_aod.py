@@ -9,16 +9,19 @@ project, ha-harness, which holds the boundary and source tests.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
 
 from harness import cli, history, instance as instance_module, plugins, sources
-from harness.plugins import aod
+from harness.plugins import aod, household
 from harness.profiles import (
     CHANNELS,
+    FAULT_SILENT,
     PROFILES,
     AreaSpec,
+    Fault,
     OccupancySpec,
     Profile,
     get_profile,
@@ -336,12 +339,29 @@ class TestSeedDb:
             minutes=2
         )
 
-    def test_a_silent_sensor_last_changed_at_the_start(self, tmp_path) -> None:
-        showcase = get_profile("showcase")
-        generated = history.generate(
-            showcase, days=2, time_zone="UTC", seed=3, end=FIXED_END
+    def test_a_silent_sensor_last_changed_at_the_start(
+        self, tmp_path, profile: Profile
+    ) -> None:
+        # No shipped profile has a silent sensor, so fit the test one with a
+        # second hallway door that never fires.
+        silent = replace(
+            profile,
+            areas=(
+                *profile.areas,
+                AreaSpec(
+                    slug="hallway",
+                    name="Hallway",
+                    purpose="passageway",
+                    channels={"motion": 1, "door": 2},
+                    occupancy=OccupancySpec(hourly=(0.05,) * 24),
+                    faults=(Fault("door", 2, FAULT_SILENT),),
+                ),
+            ),
         )
-        seed_db.write(tmp_path, showcase, generated, entry_id="e")
+        generated = history.generate(
+            silent, days=2, time_zone="UTC", seed=3, end=FIXED_END
+        )
+        seed_db.write(tmp_path, silent, generated, entry_id="e")
         # The file the harness wrote, not the integration's live database,
         # so no session fixture applies; read it through the ORM model.
         engine = sa.create_engine(f"sqlite:///{tmp_path / '.storage' / DB_NAME}")
@@ -363,7 +383,7 @@ class TestSeedDb:
         rows = []
         for name in ("a", "b"):
             made = build(
-                tmp_path / name, profile_name="house", days=1, seed=7, until=FIXED_END
+                tmp_path / name, profile_name="family", days=1, seed=7, until=FIXED_END
             )
             assert made.meta["until"] == FIXED_END.isoformat()
             engine = sa.create_engine(f"sqlite:///{made.path / '.storage' / DB_NAME}")
@@ -400,10 +420,10 @@ class TestCommandLine:
 
     def test_score_grades_the_occupancy_status(self, tmp_path) -> None:
         made = build(tmp_path / "inst")
-        args = cli.build_parser({"aod": aod.plugin}).parse_args(
+        args = cli.build_parser(plugins.available(REPO_ROOT)).parse_args(
             ["score", "--dir", str(made.path)]
         )
-        entity_for = cli._entity_for(args, made)  # noqa: SLF001
+        entity_for = household._entity_for(args, made)  # noqa: SLF001
         assert entity_for is not None
         assert entity_for("kitchen") == "binary_sensor.kitchen_occupancy_status"
 

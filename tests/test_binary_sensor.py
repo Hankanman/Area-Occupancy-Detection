@@ -19,6 +19,7 @@ from custom_components.area_occupancy.utils import generate_entity_unique_id
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
 from homeassistant.util import dt as dt_util
 
 # Add marker for tests that may have lingering timers due to HA internals
@@ -395,6 +396,9 @@ class TestOccupancyEntityEdgeCases:
         should_register_config_entry: bool,
     ) -> None:
         """Test device registry area assignment in async_added_to_hass."""
+        if area_id is not None:
+            # The area has to exist (HA 2026.12 validates it on update)
+            ar.async_get(hass).async_get_or_create(area_id)
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
         area.config.area_id = area_id
