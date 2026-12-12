@@ -62,13 +62,12 @@ class TestAreaOccupancyCoordinator:
         """Test device_info properly handles ALL_AREAS_IDENTIFIER."""
         device_info = coordinator.get_all_areas().device_info()
 
-        assert device_info.get("manufacturer") == DEVICE_MANUFACTURER
-        assert device_info.get("model") == DEVICE_MODEL
-        assert device_info.get("sw_version") == DEVICE_SW_VERSION
-        assert device_info.get("name") == "All Areas"
+        assert device_info.manufacturer == DEVICE_MANUFACTURER
+        assert device_info.model == DEVICE_MODEL
+        assert device_info.sw_version == DEVICE_SW_VERSION
+        assert device_info.name == "All Areas"
 
-        identifiers = device_info.get("identifiers")
-        assert identifiers is not None
+        identifiers = device_info.identifiers
         assert isinstance(identifiers, set)
         # Should use ALL_AREAS_IDENTIFIER, not entry_id
         expected_identifier = (DOMAIN, ALL_AREAS_IDENTIFIER)

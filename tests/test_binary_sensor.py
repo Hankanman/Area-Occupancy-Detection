@@ -15,7 +15,10 @@ from custom_components.area_occupancy.const import NAME_WASP_IN_BOX
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.config import PersonConfig
 from custom_components.area_occupancy.data.door_hold import DoorHold
-from custom_components.area_occupancy.utils import generate_entity_unique_id
+from custom_components.area_occupancy.utils import (
+    device_info_identifiers,
+    generate_entity_unique_id,
+)
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
@@ -40,7 +43,7 @@ class TestOccupancy:
         # unique_id uses entry_id, device_id, and entity_name
         entry_id = coordinator.entry_id
         area = coordinator.get_area(area_name)
-        device_id = next(iter(area.device_info()["identifiers"]))[1]
+        device_id = next(iter(area.device_info().identifiers))[1]
         expected_unique_id = f"{entry_id}_{device_id}_occupancy_status"
         assert entity.unique_id == expected_unique_id
         assert entity.translation_key == "occupancy_status"
@@ -422,7 +425,7 @@ class TestOccupancyEntityEdgeCases:
             # Create device in registry
             device_entry = device_registry.async_get_or_create(
                 config_entry_id=coordinator.entry_id,
-                identifiers=entity.device_info["identifiers"],
+                identifiers=device_info_identifiers(entity.device_info),
                 name=area_name,
             )
 
@@ -439,7 +442,7 @@ class TestOccupancyEntityEdgeCases:
         if should_register_config_entry:
             # Device should now have area_id assigned
             device_entry = device_registry.async_get_device_by_identifier(
-                next(iter(entity.device_info["identifiers"])),
+                next(iter(device_info_identifiers(entity.device_info))),
                 coordinator.entry_id,
             )
             assert device_entry is not None

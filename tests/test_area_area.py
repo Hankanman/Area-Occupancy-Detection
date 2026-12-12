@@ -32,11 +32,11 @@ class TestAreaMethods:
 
         assert device_info is not None
         # Device identifier should use area_id when available
-        assert device_info["identifiers"] == {(DOMAIN, default_area.config.area_id)}
-        assert device_info["name"] == default_area.config.name
-        assert device_info["manufacturer"] == DEVICE_MANUFACTURER
-        assert device_info["model"] == DEVICE_MODEL
-        assert device_info["sw_version"] == DEVICE_SW_VERSION
+        assert device_info.identifiers == {(DOMAIN, default_area.config.area_id)}
+        assert device_info.name == default_area.config.name
+        assert device_info.manufacturer == DEVICE_MANUFACTURER
+        assert device_info.model == DEVICE_MODEL
+        assert device_info.sw_version == DEVICE_SW_VERSION
 
     def test_device_info_property(self, coordinator: AreaOccupancyCoordinator) -> None:
         """Test device_info property structure."""
@@ -45,12 +45,10 @@ class TestAreaMethods:
         area = coordinator.get_area(area_name)
         device_info = area.device_info()
 
-        assert "identifiers" in device_info
-        assert "name" in device_info
-        assert "manufacturer" in device_info
-        assert "model" in device_info
-        assert isinstance(device_info["identifiers"], set)
-        assert isinstance(device_info["name"], str)
+        assert isinstance(device_info.identifiers, set)
+        assert isinstance(device_info.name, str)
+        assert isinstance(device_info.manufacturer, str)
+        assert isinstance(device_info.model, str)
 
     def test_device_info_with_real_constants(
         self, coordinator: AreaOccupancyCoordinator
@@ -61,12 +59,11 @@ class TestAreaMethods:
         area = coordinator.get_area(area_name)
         device_info = area.device_info()
 
-        assert device_info.get("manufacturer") == DEVICE_MANUFACTURER
-        assert device_info.get("model") == DEVICE_MODEL
-        assert device_info.get("sw_version") == DEVICE_SW_VERSION
+        assert device_info.manufacturer == DEVICE_MANUFACTURER
+        assert device_info.model == DEVICE_MODEL
+        assert device_info.sw_version == DEVICE_SW_VERSION
 
-        identifiers = device_info.get("identifiers")
-        assert identifiers is not None
+        identifiers = device_info.identifiers
         assert isinstance(identifiers, set)
         # In multi-area architecture, device_info uses area_id as identifier (stable even if area is renamed)
         expected_identifier = (DOMAIN, area.config.area_id)
@@ -86,8 +83,8 @@ class TestAreaMethods:
         # Device identifier should fallback to area_name when area_id is None
         # Note: Current implementation may not have this fallback - this test documents expected behavior
         expected_identifier = default_area.config.area_id or default_area.area_name
-        assert device_info["identifiers"] == {(DOMAIN, expected_identifier)}
-        assert device_info["name"] == default_area.config.name
+        assert device_info.identifiers == {(DOMAIN, expected_identifier)}
+        assert device_info.name == default_area.config.name
 
         # Restore original area_id
         default_area.config.area_id = original_area_id
