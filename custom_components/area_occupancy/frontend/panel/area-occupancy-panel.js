@@ -1307,23 +1307,35 @@ class AreaOccupancyPanel extends HTMLElement {
   _homeSummary(areas) {
     const total = areas.length;
     const occupied = areas.filter((a) => a.occupied).length;
-    const scored = (this._insights.accuracy.data?.areas || [])
+    const insight = this._insights.accuracy;
+    const scored = (insight.data?.areas || [])
       .map((a) => a.last_month || {})
       .filter((m) => Number(m.days) > 0 && Number.isFinite(Number(m.agreement)) && m.agreement !== null);
     // A few words each; the detail is in the tooltip, and the figure is the link.
     let accuracy;
-    if (scored.length) {
+    if (!insight.data && insight.error) {
+      // The first fetch failed: say so, not "no data yet" (#824 review).
+      accuracy = { value: "–", label: "accuracy couldn't load", title: String(insight.error) };
+    } else if (!insight.data) {
+      accuracy = { value: "–", label: "loading accuracy…", title: "Fetching each area's accuracy" };
+    } else if (scored.length) {
       const rates = scored.map((m) => percent(m.agreement));
       const low = Math.min(...rates);
       const high = Math.max(...rates);
-      const days = Math.max(...scored.map((m) => Number(m.days)));
-      const over = days === 1 ? "the last day" : `${days} days`;
+      // Days are the days scored within the last month, not a run of days
+      // ending today, and each area has its own count (#824 review).
+      const counts = scored.map((m) => Number(m.days));
+      const fewest = Math.min(...counts);
+      const most = Math.max(...counts);
+      const scoredDays = fewest === most ? `${most} scored day${most === 1 ? "" : "s"}` : `${fewest}–${most} scored days each`;
       // Said for what it is (#824): agreement with the area's own sensors,
       // which can miss someone sitting still, not a measure against the truth.
+      // After a failed refresh the last figures stay, marked as such.
+      const stale = insight.error ? " (may be out of date)" : "";
       accuracy = {
         value: `${low === high ? low : `${low}–${high}`}<span class="unit">%</span>`,
-        label: `agreed with motion sensors, over ${over}`,
-        title: `How often each area's occupied state agreed with its motion and sleep sensors over ${over}, from the least to the most. Tags you add on an area's timeline give a truer score.`,
+        label: `agreed with motion sensors this month${stale}`,
+        title: `How often each area's occupied state agreed with its motion and sleep sensors within the last month (${scoredDays}), from the least to the most. Tags you add on an area's timeline give a truer score.${insight.error ? ` The latest refresh failed: ${insight.error}` : ""}`,
       };
     } else {
       accuracy = {
@@ -1352,7 +1364,7 @@ class AreaOccupancyPanel extends HTMLElement {
             // Day one isn't a failure (#824): while no room has finished,
             // say how far along it is rather than "0 of 9".
             learned === 0 && learning.length
-              ? figure(`day ${Math.floor(furthest)}<span class="unit"> of ${Number(learning[0].tracker.engage_days) || 7}</span>`, "learning routines", learningTitle, "health")
+              ? figure(`day ${Math.floor(furthest)}<span class="unit"> of ${Number(learning[0].tracker.engage_days) || 7}</span>`, learning.length > 1 ? "learning routines, furthest room" : "learning its routine", learningTitle, "health")
               : figure(`${learned}<span class="unit"> of ${total}</span>`, "routines learned", learningTitle, "health")
           }
         </div>
@@ -1396,7 +1408,7 @@ class AreaOccupancyPanel extends HTMLElement {
         .map(([type, n]) => `${n > 1 ? `${n} ` : ""}${typeLabel(type).toLowerCase()}`)
         .join(", ") + (otherSensors ? ` and ${otherSensors} more` : "");
     const why = occupied && drivers.length
-      ? `${fading ? "Fading: " : "On: "}${escape(kinds)}`
+      ? `${fading ? "Fading: " : "From "}${escape(kinds)}`
       : `Usually ${percent(area.prior)}% occupied at this time`;
     return `
       <ha-card class="area-tile${occupied ? " occupied" : ""}" data-area="${escape(area.area_name)}" role="button" tabindex="0"
@@ -1428,9 +1440,14 @@ class AreaOccupancyPanel extends HTMLElement {
     const method =
       area.method === "tracker"
         ? `<ha-label class="status" dense title="The room tracker learns how this room is used and decides from that"><ha-icon slot="icon" icon="mdi:state-machine"></ha-icon>Room tracker</ha-label>`
-        : tracker && !tracker.engaged
+        : tracker && !tracker.engaged && String(tracker.reason).startsWith("collecting")
           ? `<ha-label class="status" dense title="Until AOD has seen a week of this room, a sensor's evidence fades over a set time after it stops (decay). Then the room tracker, which learns how the room is used, takes over."><ha-icon slot="icon" icon="mdi:timer-sand"></ha-icon>Learning this room · ${escape(historyText(tracker))}</ha-label>`
-          : `<ha-label class="status" dense title="A sensor's evidence fades over a set time after it stops (decay)"><ha-icon slot="icon" icon="mdi:chart-bell-curve-cumulative"></ha-icon>Fades after activity</ha-label>`;
+          : tracker && !tracker.engaged
+            ? // Held back for another reason (a stuck-on check, say): no
+              // promise of a week; the reason, in the tracker's own words
+              // (#824 review).
+              `<ha-label class="status" dense title="${escape(tracker.reason || "The room tracker isn't in use")}; a sensor's evidence fades over a set time after it stops instead (decay)"><ha-icon slot="icon" icon="mdi:alert-circle-outline"></ha-icon>Room tracker not in use</ha-label>`
+            : `<ha-label class="status" dense title="A sensor's evidence fades over a set time after it stops (decay)"><ha-icon slot="icon" icon="mdi:chart-bell-curve-cumulative"></ha-icon>Fades after activity</ha-label>`;
     const holding = tracker?.holding
       ? `<ha-label class="status" dense title="Below the switch-on level but above the clear level: the room stays occupied until the probability falls below ${percent(clear)}%"><ha-icon slot="icon" icon="mdi:pause-circle-outline"></ha-icon>Holding</ha-label>`
       : "";
@@ -1463,7 +1480,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const more = all.length - shown.length;
     const drivers = all.length
       ? `<ul class="drivers">${shown.map((d) => this._driverRow(d, area.area_name)).join("")}</ul>${
-          more > 0 ? `<p class="caption">And ${more} more on now; every sensor is listed under Sensors.</p>` : ""
+          more > 0 ? `<p class="caption">And ${more} more counting; every sensor is listed under Sensors.</p>` : ""
         }`
       : `<p class="caption">Nothing is reporting presence right now.</p>`;
     const header = linkToDetail
@@ -1501,7 +1518,17 @@ class AreaOccupancyPanel extends HTMLElement {
 
   _driverRow(driver, areaName = "") {
     const evidence = Number(driver.evidence) || 0;
-    const now = NUMERIC_TYPES.has(driver.input_type) ? "in its occupied range" : "on now";
+    // Full evidence isn't the same as "on": a PIR's evidence is held through
+    // its motion timeout after it turns off (#824 review). Say "on now" only
+    // when the entity says so.
+    const live = this._hass?.states?.[driver.entity_id]?.state;
+    const now = NUMERIC_TYPES.has(driver.input_type)
+      ? "in its occupied range"
+      : live === "on"
+        ? "on now"
+        : live === "off"
+          ? "just went off, still counted"
+          : "counting fully";
     const state = driver.decaying ? `fading, ${percent(evidence)}% left` : now;
     // Only a fading sensor has a bar: a full one on every active sensor says nothing.
     const bar = driver.decaying
@@ -2243,9 +2270,13 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     const suggested = month.suggested_threshold;
     const threshold = percent(area.threshold);
-    // A note, not a headline: the figures above are the evidence.
+    // A note, not a headline: the figures above are the evidence. Offered
+    // only when it would have done strictly better (#824 review): a tie
+    // resolves to the lowest candidate, which would be a "fix" for nothing.
+    // Older backends send no suggestion_improves: keep them as they were.
+    const improves = month.suggestion_improves ?? true;
     const suggestion =
-      suggested === null || suggested === undefined || percent(suggested) === threshold
+      suggested === null || suggested === undefined || percent(suggested) === threshold || !improves
         ? ""
         : `<div class="suggestion"><p class="caption">A threshold of ${percent(suggested)}% would have fitted this month better than its ${threshold}%.</p>${this._thresholdButton(area.area_id, suggested)}</div>`;
     const days = Number(month.days);
@@ -2260,7 +2291,7 @@ class AreaOccupancyPanel extends HTMLElement {
           <div class="figures">
             <div class="figure">
               <div class="value">${rate(month.agreement)}</div>
-              <div class="label">Agreed with its motion sensors, over ${days} day${days === 1 ? "" : "s"}</div>
+              <div class="label" title="The days scored within the last month, not necessarily in a row">Agreed with its motion sensors, on ${days} scored day${days === 1 ? "" : "s"} this month</div>
             </div>
             <div class="figure"${unrated(month.false_on_rate, "empty")}>
               <div class="value">${rate(month.false_on_rate)}</div>
@@ -2778,8 +2809,12 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     const tabLink = event.target.closest("[data-tab]");
     if (tabLink) {
+      // Enter follows the link as a click does; other keys (Space scrolls)
+      // are left alone. Cancelling the keydown also cancels the browser's own
+      // click from Enter, so it has to switch here (#824 review).
+      if (event.type === "keydown" && event.key !== "Enter") return;
       event.preventDefault();
-      if (event.type === "click") this._showTab(tabLink.dataset.tab);
+      this._showTab(tabLink.dataset.tab);
       return;
     }
     const areaLink = event.target.closest("[data-area]");

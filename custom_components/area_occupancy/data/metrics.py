@@ -442,6 +442,50 @@ SUGGEST_THRESHOLD_MIN_SAMPLES = 100
 ACCURACY_MIN_CLASS_SECONDS = 3600.0
 
 
+def _class_totals(metrics: AccuracyMetrics) -> tuple[float, float] | None:
+    """Seconds truly occupied and truly empty, or None if either can't anchor a tradeoff."""
+    populated = [b for b in metrics.bins if b.weight > 0]
+    if not populated:
+        return None
+    truth_on_total = sum(b.weight * b.observed_rate for b in populated)
+    truth_off_total = sum(b.weight * (1.0 - b.observed_rate) for b in populated)
+    # A class too small to rate (see compute_accuracy_metrics'
+    # min_class_seconds) can't anchor a tradeoff either.
+    floor = max(metrics.min_class_seconds, 0.0)
+    if (
+        truth_on_total <= 0
+        or truth_off_total <= 0
+        or truth_on_total < floor
+        or truth_off_total < floor
+    ):
+        return None
+    return truth_on_total, truth_off_total
+
+
+def threshold_cost(metrics: AccuracyMetrics, threshold: float) -> float | None:
+    """``false_on_rate + false_off_rate`` had the area decided at ``threshold``.
+
+    The cost ``suggest_threshold`` minimises, for any threshold, so the
+    Occupancy page can tell a suggestion that is strictly better than the
+    current threshold from one that only ties it (#824). None when the window
+    can't support a tradeoff (see ``suggest_threshold``).
+    """
+    if metrics.sample_count < SUGGEST_THRESHOLD_MIN_SAMPLES:
+        return None
+    totals = _class_totals(metrics)
+    if totals is None:
+        return None
+    truth_on_total, truth_off_total = totals
+    populated = [b for b in metrics.bins if b.weight > 0]
+    false_on = sum(
+        b.weight * (1.0 - b.observed_rate) for b in populated if b.lower >= threshold
+    )
+    false_off = sum(
+        b.weight * b.observed_rate for b in populated if b.lower < threshold
+    )
+    return false_on / truth_off_total + false_off / truth_on_total
+
+
 def suggest_threshold(metrics: AccuracyMetrics) -> float | None:
     """Return the decision threshold the calibration data argues for.
 
@@ -467,21 +511,7 @@ def suggest_threshold(metrics: AccuracyMetrics) -> float | None:
     """
     if metrics.sample_count < SUGGEST_THRESHOLD_MIN_SAMPLES:
         return None
-    populated = [b for b in metrics.bins if b.weight > 0]
-    if not populated:
-        return None
-
-    truth_on_total = sum(b.weight * b.observed_rate for b in populated)
-    truth_off_total = sum(b.weight * (1.0 - b.observed_rate) for b in populated)
-    # A class too small to rate (see compute_accuracy_metrics'
-    # min_class_seconds) can't anchor a tradeoff either.
-    floor = max(metrics.min_class_seconds, 0.0)
-    if (
-        truth_on_total <= 0
-        or truth_off_total <= 0
-        or truth_on_total < floor
-        or truth_off_total < floor
-    ):
+    if _class_totals(metrics) is None:
         return None
 
     best_threshold: float | None = None
@@ -491,15 +521,9 @@ def suggest_threshold(metrics: AccuracyMetrics) -> float | None:
     # "always off", which is not a threshold suggestion.
     for edge_bin in metrics.bins[1:]:
         threshold = edge_bin.lower
-        false_on = sum(
-            b.weight * (1.0 - b.observed_rate)
-            for b in populated
-            if b.lower >= threshold
-        )
-        false_off = sum(
-            b.weight * b.observed_rate for b in populated if b.lower < threshold
-        )
-        cost = false_on / truth_off_total + false_off / truth_on_total
+        cost = threshold_cost(metrics, threshold)
+        if cost is None:
+            return None
         if cost < best_cost:
             best_cost = cost
             best_threshold = threshold

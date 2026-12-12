@@ -519,6 +519,43 @@ def test_area_accuracy_pools_the_month_and_lists_each_day(
     assert [d["date"] for d in data["days"]] == [old, recent]
     assert data["days"][1]["scored_seconds"] == 9600.0
     assert data["days"][1]["right_all_day"] is False
+    # Only bins 0 and 9 are populated, so every edge from 0.1 to 0.9 splits
+    # them the same way: the suggestion (the lowest, 0.1) only ties the
+    # current threshold, and isn't offered as better (#824 review).
+    assert month["suggested_threshold"] == pytest.approx(0.1)
+    assert month["suggestion_improves"] is False
+
+
+def test_area_accuracy_offers_a_threshold_that_is_strictly_better(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """A populated bin between the suggestion and the current threshold.
+
+    Bin 0: 6000 s, all empty. Bin 3: 3000 s, all occupied. Bin 7: 3000 s,
+    all occupied. At the current 0.5, bin 3 is decided "off" while occupied
+    (false_off 3000 of 6000 occupied -> cost 0.5); at 0.1 nothing is wrong
+    (cost 0), so the suggestion strictly improves.
+    """
+    name = coordinator.get_area_names()[0]
+    area = coordinator.areas[name]
+    area.config.threshold = 0.5
+    recent = (dt_util.now().date() - timedelta(days=1)).isoformat()
+    tally = AccuracyTally(samples=400, true_on=6000, true_off=6000)
+    for index, weight, hit in (
+        (0, 6000.0, 0.0),
+        (3, 3000.0, 3000.0),
+        (7, 3000.0, 3000.0),
+    ):
+        tally.bin_weight[index] = weight
+        tally.bin_hit[index] = hit
+        tally.bin_count[index] = 100
+        tally.bin_prob[index] = (index + 0.5) / 10 * weight
+    coordinator.add_accuracy_tallies(name, {recent: tally}, dt_util.utcnow())
+
+    month = area_accuracy(area)["last_month"]
+
+    assert month["suggested_threshold"] == pytest.approx(0.1)
+    assert month["suggestion_improves"] is True
 
 
 def test_a_few_seconds_wrong_is_not_right_all_day(

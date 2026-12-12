@@ -22,6 +22,7 @@ from custom_components.area_occupancy.data.metrics import (
     metrics_to_diagnostics,
     suggest_threshold,
     tally_by_day,
+    threshold_cost,
 )
 from custom_components.area_occupancy.diagnostics import (
     async_get_config_entry_diagnostics,
@@ -335,6 +336,34 @@ class TestSuggestThreshold:
             bins=_ten_bins({0: (600.0, 0.0), 1: (200.0, 0.2), 8: (300.0, 1.0)}),
         )
         assert suggest_threshold(metrics) == pytest.approx(0.2)
+
+    def test_threshold_cost_matches_the_hand_computed_costs(self) -> None:
+        """threshold_cost is the cost suggest_threshold minimises (#824).
+
+        Same bins as above: 0.1 -> 160/760, 0.2 -> 40/340, and 0.5 (no
+        populated bin between 0.2 and 0.8) the same as 0.2, a tie, so the
+        0.2 suggestion is no better than a current 0.5.
+        """
+        metrics = AccuracyMetrics(
+            sample_count=SUGGEST_THRESHOLD_MIN_SAMPLES,
+            bins=_ten_bins({0: (600.0, 0.0), 1: (200.0, 0.2), 8: (300.0, 1.0)}),
+        )
+        assert threshold_cost(metrics, 0.1) == pytest.approx(160 / 760)
+        assert threshold_cost(metrics, 0.2) == pytest.approx(40 / 340)
+        assert threshold_cost(metrics, 0.5) == pytest.approx(40 / 340)
+        assert threshold_cost(metrics, 0.9) == pytest.approx(1.0)
+
+    def test_threshold_cost_none_where_no_suggestion_is_possible(self) -> None:
+        """The same guards as suggest_threshold."""
+        thin = AccuracyMetrics(
+            sample_count=SUGGEST_THRESHOLD_MIN_SAMPLES - 1,
+            bins=_ten_bins({0: (600.0, 0.0), 8: (300.0, 1.0)}),
+        )
+        one_class = AccuracyMetrics(
+            sample_count=1000, bins=_ten_bins({0: (600.0, 0.0), 8: (300.0, 0.0)})
+        )
+        assert threshold_cost(thin, 0.5) is None
+        assert threshold_cost(one_class, 0.5) is None
 
     def test_none_below_minimum_samples(self) -> None:
         """A near-empty window yields no suggestion."""
