@@ -353,6 +353,28 @@ class TestSuggestThreshold:
         assert threshold_cost(metrics, 0.5) == pytest.approx(40 / 340)
         assert threshold_cost(metrics, 0.9) == pytest.approx(1.0)
 
+    def test_a_threshold_inside_a_bin_gets_the_benefit_of_the_doubt(self) -> None:
+        """CodeRabbit's case on #826: a current 55% that is never wrong.
+
+        200 empty ticks at 0.05 and 200 occupied at 0.59, 20 s each. 55%
+        decides every tick right, but the bins can't see inside [0.5, 0.6):
+        the plain cost counts the whole bin "on" (lower 0.5 < 0.55 means
+        "off", so its occupied seconds are false_off: cost 1). The best case
+        counts that bin as no error, so 0 -- and 0.1, which also costs 0, is
+        no improvement.
+        """
+        metrics = AccuracyMetrics(
+            sample_count=400,
+            bins=_ten_bins({0: (4000.0, 0.0), 5: (4000.0, 1.0)}),
+        )
+        assert threshold_cost(metrics, 0.55) == pytest.approx(1.0)
+        assert threshold_cost(metrics, 0.55, best_case=True) == pytest.approx(0.0)
+        assert threshold_cost(metrics, 0.1) == pytest.approx(0.0)
+        # On a bin edge there is nothing to doubt: the same either way.
+        assert threshold_cost(metrics, 0.5, best_case=True) == pytest.approx(
+            threshold_cost(metrics, 0.5)
+        )
+
     def test_threshold_cost_none_where_no_suggestion_is_possible(self) -> None:
         """The same guards as suggest_threshold."""
         thin = AccuracyMetrics(

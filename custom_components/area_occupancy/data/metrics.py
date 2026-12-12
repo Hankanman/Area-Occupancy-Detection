@@ -462,13 +462,24 @@ def _class_totals(metrics: AccuracyMetrics) -> tuple[float, float] | None:
     return truth_on_total, truth_off_total
 
 
-def threshold_cost(metrics: AccuracyMetrics, threshold: float) -> float | None:
+def threshold_cost(
+    metrics: AccuracyMetrics, threshold: float, *, best_case: bool = False
+) -> float | None:
     """``false_on_rate + false_off_rate`` had the area decided at ``threshold``.
 
     The cost ``suggest_threshold`` minimises, for any threshold, so the
     Occupancy page can tell a suggestion that is strictly better than the
     current threshold from one that only ties it (#824). None when the window
     can't support a tradeoff (see ``suggest_threshold``).
+
+    A threshold on a bin edge (every candidate ``suggest_threshold`` tries)
+    is exact. One inside a populated bin isn't: the bin can't say which of
+    its ticks fell either side. Unless ``best_case``, such a bin counts as
+    wholly "on" (its lower edge is below the threshold, so it is "off" --
+    the bin-edge rule). With ``best_case``, it counts no error at all: the
+    least the threshold could have cost, so a suggestion must beat that to
+    be called better (#824 review: a current 55% with every tick in
+    [0.5, 0.6) truly occupied must not lose to a suggestion that only ties).
     """
     if metrics.sample_count < SUGGEST_THRESHOLD_MIN_SAMPLES:
         return None
@@ -477,12 +488,15 @@ def threshold_cost(metrics: AccuracyMetrics, threshold: float) -> float | None:
         return None
     truth_on_total, truth_off_total = totals
     populated = [b for b in metrics.bins if b.weight > 0]
+
+    def straddles(b: CalibrationBin) -> bool:
+        return b.lower + 1e-9 < threshold < b.upper - 1e-9
+
+    counted = [b for b in populated if not (best_case and straddles(b))]
     false_on = sum(
-        b.weight * (1.0 - b.observed_rate) for b in populated if b.lower >= threshold
+        b.weight * (1.0 - b.observed_rate) for b in counted if b.lower >= threshold
     )
-    false_off = sum(
-        b.weight * b.observed_rate for b in populated if b.lower < threshold
-    )
+    false_off = sum(b.weight * b.observed_rate for b in counted if b.lower < threshold)
     return false_on / truth_off_total + false_off / truth_on_total
 
 

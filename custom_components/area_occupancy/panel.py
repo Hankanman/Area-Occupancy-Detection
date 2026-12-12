@@ -579,7 +579,10 @@ def area_accuracy(area: Area) -> dict[str, Any]:
     # threshold: ties resolve to the lowest candidate, which would otherwise
     # be offered as a "fix" that changes nothing (#824).
     suggested = summary["suggested_threshold"]
-    current_cost = threshold_cost(month, area.threshold())
+    # The current threshold's least possible cost: one inside a populated bin
+    # can't be scored exactly from the bins, so it gets the benefit of the
+    # doubt (#824 review). Suggestions are bin edges, so theirs is exact.
+    current_cost = threshold_cost(month, area.threshold(), best_case=True)
     suggested_cost = threshold_cost(month, suggested) if suggested is not None else None
     improves = (
         suggested_cost is not None
@@ -592,7 +595,14 @@ def area_accuracy(area: Area) -> dict[str, Any]:
         "threshold": round(area.threshold(), 4),
         "summary_days": ACCURACY_SUMMARY_DAYS,
         "last_month": {
-            "days": len(recent),
+            # Days with scored time: a day stored with only fading
+            # observations has a tally but nothing scored (#824 review). It
+            # stays in "days" below, for the history chart.
+            "days": sum(
+                1
+                for day in recent
+                if (t := days[day]).true_on + t.true_off + t.false_on + t.false_off > 0
+            ),
             "agreement": summary["agreement"],
             "false_on_rate": summary["false_on_rate"],
             "false_off_rate": summary["false_off_rate"],

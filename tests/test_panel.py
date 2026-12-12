@@ -558,6 +558,56 @@ def test_area_accuracy_offers_a_threshold_that_is_strictly_better(
     assert month["suggestion_improves"] is True
 
 
+def test_area_accuracy_doesnt_offer_a_fix_for_a_threshold_inside_a_bin(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """CodeRabbit on #826: a current 55% inside the occupied bin [0.5, 0.6).
+
+    Every tick there could have been decided right, so 0.1 (also cost 0)
+    is no improvement and isn't offered.
+    """
+    name = coordinator.get_area_names()[0]
+    area = coordinator.areas[name]
+    area.config.threshold = 0.55
+    recent = (dt_util.now().date() - timedelta(days=1)).isoformat()
+    tally = AccuracyTally(samples=400, true_on=4000, true_off=4000)
+    for index, weight, hit in ((0, 4000.0, 0.0), (5, 4000.0, 4000.0)):
+        tally.bin_weight[index] = weight
+        tally.bin_hit[index] = hit
+        tally.bin_count[index] = 200
+        tally.bin_prob[index] = (index + 0.5) / 10 * weight
+    coordinator.add_accuracy_tallies(name, {recent: tally}, dt_util.utcnow())
+
+    month = area_accuracy(area)["last_month"]
+
+    assert month["suggestion_improves"] is False
+
+
+def test_area_accuracy_counts_only_days_with_scored_time(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """CodeRabbit on #826: a fading-only day has a tally but nothing scored."""
+    name = coordinator.get_area_names()[0]
+    area = coordinator.areas[name]
+    today = dt_util.now().date()
+    scored = (today - timedelta(days=2)).isoformat()
+    fading_only = (today - timedelta(days=1)).isoformat()
+    coordinator.add_accuracy_tallies(
+        name,
+        {
+            scored: AccuracyTally(samples=10, true_on=600, true_off=600),
+            fading_only: AccuracyTally(samples=10),
+        },
+        dt_util.utcnow(),
+    )
+
+    data = area_accuracy(area)
+
+    assert data["last_month"]["days"] == 1
+    # The fading-only day stays in the history.
+    assert [d["date"] for d in data["days"]] == [scored, fading_only]
+
+
 def test_a_few_seconds_wrong_is_not_right_all_day(
     coordinator: AreaOccupancyCoordinator,
 ) -> None:
