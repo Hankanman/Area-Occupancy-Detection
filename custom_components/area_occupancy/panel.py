@@ -87,6 +87,7 @@ from .data.metrics import (
     accuracy_summary,
     metrics_from_tally,
     pool_days,
+    threshold_cost,
 )
 from .data.prior import DEFAULT_SLOT_MINUTES
 from .data.prompts import pick_prompts
@@ -574,18 +575,40 @@ def area_accuracy(area: Area) -> dict[str, Any]:
     recent, pooled = pool_days(days, first_day)
     month = metrics_from_tally(pooled, min_class_seconds=ACCURACY_MIN_CLASS_SECONDS)
     summary = accuracy_summary(month)
+    # Offered only when it would have done strictly better than the current
+    # threshold: ties resolve to the lowest candidate, which would otherwise
+    # be offered as a "fix" that changes nothing (#824).
+    suggested = summary["suggested_threshold"]
+    # The current threshold's least possible cost: one inside a populated bin
+    # can't be scored exactly from the bins, so it gets the benefit of the
+    # doubt (#824 review). Suggestions are bin edges, so theirs is exact.
+    current_cost = threshold_cost(month, area.threshold(), best_case=True)
+    suggested_cost = threshold_cost(month, suggested) if suggested is not None else None
+    improves = (
+        suggested_cost is not None
+        and current_cost is not None
+        and suggested_cost < current_cost - 1e-9
+    )
     return {
         "area_name": area.area_name,
         "area_id": area.config.area_id,
         "threshold": round(area.threshold(), 4),
         "summary_days": ACCURACY_SUMMARY_DAYS,
         "last_month": {
-            "days": len(recent),
+            # Days with scored time: a day stored with only fading
+            # observations has a tally but nothing scored (#824 review). It
+            # stays in "days" below, for the history chart.
+            "days": sum(
+                1
+                for day in recent
+                if (t := days[day]).true_on + t.true_off + t.false_on + t.false_off > 0
+            ),
             "agreement": summary["agreement"],
             "false_on_rate": summary["false_on_rate"],
             "false_off_rate": summary["false_off_rate"],
             "calibration_error": summary["expected_calibration_error"],
-            "suggested_threshold": summary["suggested_threshold"],
+            "suggested_threshold": suggested,
+            "suggestion_improves": improves,
             "false_on_seconds": pooled.false_on,
             "false_off_seconds": pooled.false_off,
         },

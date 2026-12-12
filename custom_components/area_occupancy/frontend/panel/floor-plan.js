@@ -531,7 +531,7 @@ class AodFloorPlan extends HTMLElement {
       <div class="floors">${html.join("")}</div>
       <div class="legend">
         <span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Someone moving</span>
-        <span><i class="tile s-still" style="position:static;width:14px;height:10px;padding:0"></i>Someone still</span>
+        <span><i class="tile s-still" style="position:static;width:14px;height:10px;padding:0"></i>Someone still, or occupied</span>
         <span><i class="tile" style="position:static;width:14px;height:10px;padding:0"></i>Empty</span>
         <span><i class="tile s-phantom" style="position:static;width:14px;height:10px;padding:0"></i>Motion it doesn't trust</span>
         <span><i class="k-hold"></i>Staying occupied</span>
