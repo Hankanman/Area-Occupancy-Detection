@@ -514,7 +514,17 @@ export function timelineHtml(
     ? `<div class="hold-band" style="inset-block-start: ${th}%; block-size: ${(cl - th).toFixed(2)}%"></div>
        <div class="threshold-line clear-line" style="inset-block-start: ${cl}%"></div>`
     : "";
+  // The home's per-room probability lines share one key entry (#824): one
+  // per room filled a phone screen.
+  const grouped = model.series.filter((s) => s.sensor.input_type === "probability");
+  const group = grouped.length > 1
+    ? `<button type="button" class="series-toggle" data-series-group="probability"
+        aria-pressed="${grouped.some((s) => !hidden.has(s.sensor.entity_id))}"
+        title="Each room's probability, as a line in the room's colour on the same 0–100% scale">
+        <span class="key line" style="--c: var(--secondary-text-color, #5e5e5e)"></span><span>Each room's probability</span></button>`
+    : "";
   const legend = model.series
+    .filter((s) => !group || s.sensor.input_type !== "probability")
     .map((s) => {
       const on = !hidden.has(s.sensor.entity_id);
       const scaled = s.numeric && !s.sensor.percent ? " · on its own scale (its range ± 30%)" : "";
@@ -557,6 +567,7 @@ export function timelineHtml(
             : ""
       }
       ${legend}
+      ${group}
     </div>
     ${
       model.probability.length || model.series.some((s) => s.pts.length)

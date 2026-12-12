@@ -280,6 +280,13 @@ ha-label.status ha-icon { --mdc-icon-size: 16px; }
 }
 .driver:not(.active) .driver-evidence .meter { --meter-fill: var(--state-inactive-color, #9e9e9e); }
 :host([narrow]) .driver-evidence .meter { width: 40px; }
+/* "and 3 more sensors" under an overview card's short list */
+a.more-sensors {
+  display: inline-block;
+  margin-block-start: var(--ha-space-1, 4px);
+  color: var(--primary-color, #009ac7);
+  text-decoration: none;
+}
 
 /* Empty and loading states, inside a card or on their own */
 .empty, .loading {
@@ -558,6 +565,14 @@ export const insightCss = `
   font-size: var(--ha-font-size-s, 12px);
   color: var(--secondary-text-color, #5e5e5e);
 }
+.figure .label a { color: var(--primary-color, #009ac7); }
+/* The overview's summary: three answers in a row above the timeline */
+.home-summary { margin-block-end: var(--ha-space-4, 16px); }
+.summary-figures {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  margin-block-end: 0;
+}
+.summary-figures .label { font-size: var(--ha-font-size-m, 14px); }
 .swatch {
   display: inline-block;
   width: 10px;
