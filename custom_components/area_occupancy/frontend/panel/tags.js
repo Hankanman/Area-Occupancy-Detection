@@ -398,6 +398,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 `;
 const editorStyle = sheet(editorCss);
 
+/** Which tags a draft clashes with, as one comparable value. */
+const clashKey = (clashes) => clashes.map((t) => t.id).sort().join(" ");
+
 /** The windows a context's detected changes cover: its whole period, if it has one. */
 const nearOf = (context) =>
   context.from !== null && context.from !== undefined && context.to !== null && context.to !== undefined
@@ -577,7 +580,8 @@ class TagEditor extends HTMLElement {
     const others = this._context.tags.filter((t) => t.id !== d.tag_id);
     const band = others.length ? contextBandHtml(others, d) : "";
     const clashes = clashingTags(others, d);
-    if (!clashes.length) draft.overlap = null;
+    // A choice holds for the tags it was made for: clashing with others asks again.
+    if (draft.overlapFor !== clashKey(clashes)) draft.overlap = null;
     const named = clashes
       .map((t) => {
         const a = Date.parse(t.start);
@@ -767,6 +771,7 @@ class TagEditor extends HTMLElement {
     if (overlap) {
       if (overlap.disabled) return;
       this._draft.overlap = overlap.dataset.overlap;
+      this._draft.overlapFor = clashKey(clashingTags(this._context.tags, this._clashDraft()));
       return this._render();
     }
     const occupied = t.closest("[data-occupied]");
