@@ -635,6 +635,14 @@ export const insightCss = `
 }
 .summary-figures .label { font-size: var(--ha-font-size-m, 14px); }
 a.figure { color: inherit; text-decoration: none; border-radius: var(--ha-border-radius-md, 8px); }
+/* Moments to check (#788): one line under the figures */
+.to-check {
+  display: flex; align-items: center; gap: var(--ha-space-2, 8px);
+  padding-block-start: 0; color: var(--secondary-text-color, #5e5e5e);
+}
+.to-check ha-icon { --mdc-icon-size: 18px; }
+.to-check a { color: var(--primary-color, #009ac7); text-decoration: none; }
+.to-check a:hover, .to-check a:focus-visible { text-decoration: underline; }
 /* The three read alike; a link says so on hover and focus (#824) */
 a.figure:hover .label, a.figure:focus-visible .label { text-decoration: underline; color: var(--primary-color, #009ac7); }
 a.figure:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 4px; }

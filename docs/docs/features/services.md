@@ -293,3 +293,32 @@ A half-life of `0` means "follow this area's purpose default". If you set a valu
 Structural configuration stays in the UI: which entities belong to an area, the adjacent areas, custom sensors, and the area's purpose. Adjacency has to be mirrored onto the neighbouring areas to stay consistent, and reshaping an area from an automation is not something the integration tries to support.
 
 Per-sensor-type weights are also not settable. They are calibration rather than automation, and from 2026.12.1 learned sensor fusion adjusts them per home.
+
+## `area_occupancy.get_prompts`
+
+The moments from the last day most worth checking, best first across your areas: the same ones the Occupancy page's **Was this right?** list asks about (see [Activity Detection](activity-detection.md#learning-from-your-tags)). Use it to send yourself a reminder; answering is on the page, where correcting a moment teaches AOD your activities.
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `area_id` | no | Only this area's moments; leave out for every area |
+| `limit` | no | How many to return, 1 to 5 (default 2) |
+
+Each moment in the response's `prompts` list has its `area_id`, `area_name`, `start`, `end`, `occupied`, `activities`, AOD's `confidence` and how much an answer is worth (`worth`, 0 to 1), plus a one-line `message` such as "Kitchen, 18:10–18:40: was it cooking? (AOD was 40% sure)". The list is empty when there is nothing to ask.
+
+```yaml
+# The day's top two moments to check, sent to a phone each evening.
+automation:
+  - alias: "Moments to check"
+    triggers:
+      - trigger: time
+        at: "21:00:00"
+    actions:
+      - action: area_occupancy.get_prompts
+        response_variable: moments
+      - condition: template
+        value_template: "{{ moments.prompts | count > 0 }}"
+      - action: notify.mobile_app_my_phone
+        data:
+          title: "Was this right?"
+          message: "{{ moments.prompts | map(attribute='message') | join('\n') }}"
+```
