@@ -44,7 +44,7 @@ import {
   windowStart,
   zoomInRange,
 } from "./timeline.js";
-import { activityLabel, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
+import { activityLabel, nearestPoint, snapPoints, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
 import "./floor-plan.js";
 import "./config.js";
 import "./setup.js";
@@ -70,6 +70,9 @@ const TAGS_SAVE = "area_occupancy/tags/save";
 const TAGS_DELETE = "area_occupancy/tags/delete";
 // A drag narrower than this (share of the graph) is a click, not a period.
 const MIN_DRAG = 0.01;
+// A dragged edge within this share of the window of a detected change or a
+// tag's edge snaps to it (#788); Alt held drags freely.
+const SNAP_FRACTION = 0.012;
 const AREA_REFRESH_MS = 15000;
 const TIMELINE_REFRESH_MS = 30000;
 const RANGE_STORAGE_KEY = "area-occupancy-timeline-range";
@@ -349,7 +352,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._hoverAt = null;
     // The area's tags in the timeline's window (#773), and the activities
     // a tag may carry there; `key` is "<area id>|<start>|<end>".
-    this._tags = { key: null, list: [], activities: [], suggestions: [], error: null };
+    this._tags = { key: null, list: [], listArea: null, listFrom: null, listTo: null, activities: [], suggestions: [], error: null };
     this._prompts = { area: null, list: [], error: null, answerError: null, busy: false, open: false, at: 0 };
     this._promptSummary = { data: null, error: null, loading: false, tried: 0, again: false };
     this._promptsGen = 0;
@@ -695,15 +698,31 @@ class AreaOccupancyPanel extends HTMLElement {
       if (key !== this._tags.key) return;
       Object.assign(this._tags, {
         list: reply.tags || [],
+        listArea: areaId,
+        // The period that list covers, not the window shown now: a newer
+        // window's request may still be pending, or have failed.
+        listFrom: start,
+        listTo: end,
         activities: reply.activities || [],
         suggestions: reply.suggestions || [],
         suggestionsArea: areaId,
         error: null,
       });
+      // An editor open on this area takes the fresh tags (#788), merged
+      // into a wider context it already fetched rather than replacing it.
+      const editor = this._tagEditor;
+      if (editor?.isConnected && editor.dataset.areaId === areaId) {
+        const { from, to, tags, points } = this._editorContext(areaId, editor.editingId());
+        editor.refreshContext({ from, to, tags, points });
+      }
     } catch (err) {
       if (key !== this._tags.key) return;
       this._tags.error = err?.message || String(err);
       this._tags.suggestions = [];
+      // Its detected changes are gone: the list no longer stands for a
+      // fetched period, so an editor fetches what it needs.
+      this._tags.listFrom = null;
+      this._tags.listTo = null;
     }
     this._renderContent();
   }
@@ -906,7 +925,62 @@ class AreaOccupancyPanel extends HTMLElement {
     this._tagEditor.dataset.areaId = detail.area_id;
     this._tagReturnFocus = this.shadowRoot.activeElement;
     this.shadowRoot.append(this._tagEditor);
-    this._tagEditor.open(draft, detail.area_name, this._tags.activities);
+    this._tagEditor.open(draft, detail.area_name, this._tags.activities, this._editorContext(detail.area_id, draft.tag_id));
+  }
+
+  /**
+   * What the tag editor shows beside the period (#788): the area's tags and
+   * where its ends may snap. Only the area's own: while another area's
+   * tags are still loading (or failed to) there is none, and the editor is
+   * given the right ones when they land. `from`..`to` is the period the
+   * list covers. `load` fetches the area's tags and AOD's detected changes
+   * for a period outside it, as `{ tags, points }`.
+   */
+  _editorContext(areaId, excludeId = null) {
+    const own = areaId && areaId === this._tags.listArea;
+    return {
+      tags: own ? this._tags.list : [],
+      points: own ? this._snapPoints(excludeId) : [],
+      from: own ? this._tags.listFrom : null,
+      to: own ? this._tags.listTo : null,
+      load: async (from, to, near) => {
+        const now = Date.now();
+        const ask = (a, b, suggest) =>
+          this._hass.callWS({
+            type: TAGS,
+            area_id: areaId,
+            start: new Date(a).toISOString(),
+            end: new Date(Math.min(b, now)).toISOString(),
+            suggest,
+          });
+        // The tags over the whole period; the detected changes only in the
+        // windows `near` the draft's ends, since a snap point is only ever
+        // near an end and the backend suggests over at most two days.
+        const [whole, ...nearby] = await Promise.all([
+          ask(from, to, false),
+          ...near.map(([a, b]) => ask(a, b, true)),
+        ]);
+        const tags = whole.tags || [];
+        const suggestions = nearby.flatMap((r) => r.suggestions || []);
+        return { tags, points: snapPoints(tags, suggestions, excludeId) };
+      },
+    };
+  }
+
+  /** Where a tag's ends may snap: AOD's detected changes and the other tags' edges. */
+  _snapPoints(excludeId = null) {
+    const areaId = this._timelineSource()?.detail?.area_id;
+    if (!areaId || areaId !== this._tags.listArea) return [];
+    const suggestions = areaId === this._tags.suggestionsArea ? this._tags.suggestions : [];
+    return snapPoints(this._tags.list, suggestions, excludeId);
+  }
+
+  /** The time under a drag, snapped to a nearby change unless Alt is held. */
+  _dragAt(t, event) {
+    const model = this._timelineModel;
+    if (event.altKey || !model || !this._drag) return { t, point: null };
+    const point = nearestPoint(t, this._drag.points, SNAP_FRACTION * (model.end - model.start));
+    return point ? { t: point.t, point } : { t, point: null };
   }
 
   _closeTagEditor() {
@@ -1061,22 +1135,32 @@ class AreaOccupancyPanel extends HTMLElement {
       if (!this._timelineSource()?.detail?.area_id || this._tab !== "area") return;
       const t = this._timeAt(event);
       if (t === null) return;
-      this._drag = { from: t, to: t };
+      this._drag = { from: t, to: t, fromPoint: null, toPoint: null, points: this._snapPoints() };
+      const at = this._dragAt(t, event);
+      Object.assign(this._drag, { from: at.t, to: at.t, fromPoint: at.point });
       event.target.closest(".plot")?.setPointerCapture?.(event.pointerId);
       event.preventDefault();
     });
     this._content.addEventListener("pointerup", (event) => {
       if (!this._drag) return;
-      const { from, to } = this._drag;
+      const { from, to, fromPoint, toPoint } = this._drag;
       this._drag = null;
       this._applyDrag();
       const model = this._timelineModel;
       if (!model || Math.abs(to - from) < MIN_DRAG * (model.end - model.start)) return;
-      this._openTagEditor({
-        start: Math.round(Math.min(from, to) / 60e3) * 60e3,
-        end: Math.min(Date.now(), Math.round(Math.max(from, to) / 60e3) * 60e3),
-        occupied: true,
-      });
+      const [early, earlyPoint, late, latePoint] =
+        from <= to ? [from, fromPoint, to, toPoint] : [to, toPoint, from, fromPoint];
+      // A snapped end keeps the change's exact time (a start at or after it,
+      // an end at or before it); a free one rounds to the minute, unless
+      // that would cross the snapped end (then it keeps its raw time).
+      let start = earlyPoint ? earlyPoint.ceil : Math.round(early / 60e3) * 60e3;
+      let end = Math.min(Date.now(), latePoint ? latePoint.floor : Math.round(late / 60e3) * 60e3);
+      if (end < start) {
+        if (earlyPoint && !latePoint) end = Math.min(Date.now(), late);
+        else if (latePoint && !earlyPoint) start = early;
+      }
+      if (end < start) return;
+      this._openTagEditor({ start, end, occupied: true });
     });
     // Double-clicking the graph zooms in one step around that moment (#788).
     this._content.addEventListener("dblclick", (event) => {
@@ -1982,7 +2066,9 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     this._hoverAt = this._timeAt(event);
     if (this._drag && this._hoverAt !== null) {
-      this._drag.to = this._hoverAt;
+      const at = this._dragAt(this._hoverAt, event);
+      this._drag.to = at.t;
+      this._drag.toPoint = at.point;
       this._applyDrag();
     }
     this._applyHover();
@@ -2809,6 +2895,8 @@ class AreaOccupancyPanel extends HTMLElement {
           occupied: tag.occupied,
           activities: [...(tag.activities || [])],
           note: tag.note || "",
+          // Its stored times, to the microsecond, kept while untouched.
+          orig: { start: tag.start, end: tag.end },
         });
       }
       return;
