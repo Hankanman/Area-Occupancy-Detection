@@ -939,17 +939,25 @@ class AreaOccupancyPanel extends HTMLElement {
       from: own ? this._tags.listFrom : null,
       to: own ? this._tags.listTo : null,
       load: async (start, end) => {
-        const reply = await this._hass.callWS({
-          type: TAGS,
-          area_id: areaId,
-          start: new Date(start).toISOString(),
-          end: new Date(Math.min(end, Date.now())).toISOString(),
-          // The detected changes over the same period, so its snap points
-          // are complete, not just whatever the timeline's window had.
-          suggest: true,
-        });
-        const tags = reply.tags || [];
-        return { tags, points: snapPoints(tags, reply.suggestions || [], excludeId) };
+        end = Math.min(end, Date.now());
+        const ask = (from, to, suggest) =>
+          this._hass.callWS({
+            type: TAGS,
+            area_id: areaId,
+            start: new Date(from).toISOString(),
+            end: new Date(to).toISOString(),
+            suggest,
+          });
+        // The tags over the whole period. The detected changes come a day
+        // around each end: the backend suggests over at most the latest two
+        // days of an ask, and a snap point is only ever near an end.
+        const day = 24 * 3600e3;
+        const asks = [ask(start, end, false), ask(start, Math.min(start + day, end), true)];
+        if (end - start > day) asks.push(ask(Math.max(end - day, start), end, true));
+        const [whole, ...near] = await Promise.all(asks);
+        const tags = whole.tags || [];
+        const suggestions = near.flatMap((r) => r.suggestions || []);
+        return { tags, points: snapPoints(tags, suggestions, excludeId) };
       },
     };
   }
