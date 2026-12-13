@@ -352,7 +352,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._hoverAt = null;
     // The area's tags in the timeline's window (#773), and the activities
     // a tag may carry there; `key` is "<area id>|<start>|<end>".
-    this._tags = { key: null, list: [], listArea: null, activities: [], suggestions: [], error: null };
+    this._tags = { key: null, list: [], listArea: null, listFrom: null, listTo: null, activities: [], suggestions: [], error: null };
     this._prompts = { area: null, list: [], error: null, answerError: null, busy: false, open: false, at: 0 };
     this._promptSummary = { data: null, error: null, loading: false, tried: 0, again: false };
     this._promptsGen = 0;
@@ -699,6 +699,10 @@ class AreaOccupancyPanel extends HTMLElement {
       Object.assign(this._tags, {
         list: reply.tags || [],
         listArea: areaId,
+        // The period that list covers, not the window shown now: a newer
+        // window's request may still be pending, or have failed.
+        listFrom: start,
+        listTo: end,
         activities: reply.activities || [],
         suggestions: reply.suggestions || [],
         suggestionsArea: areaId,
@@ -923,17 +927,19 @@ class AreaOccupancyPanel extends HTMLElement {
    * What the tag editor shows beside the period (#788): the area's tags and
    * where its ends may snap. Only the area's own: while another area's
    * tags are still loading (or failed to) there is none, and the editor is
-   * given the right ones when they land. `load` fetches the area's tags for
-   * a period moved outside the window.
+   * given the right ones when they land. `from`..`to` is the period the
+   * list covers. `load` fetches the area's tags for a period outside it,
+   * and `pointsFor` gives the snap points for a fetched list.
    */
   _editorContext(areaId, excludeId = null) {
     const own = areaId && areaId === this._tags.listArea;
-    const [from, to] = own ? this._tagWindow() : [null, null];
+    const suggestions = own && areaId === this._tags.suggestionsArea ? this._tags.suggestions : [];
     return {
       tags: own ? this._tags.list : [],
       points: own ? this._snapPoints(excludeId) : [],
-      from,
-      to,
+      from: own ? this._tags.listFrom : null,
+      to: own ? this._tags.listTo : null,
+      pointsFor: (tags) => snapPoints(tags, suggestions, excludeId),
       load: async (start, end) => {
         const reply = await this._hass.callWS({
           type: TAGS,
