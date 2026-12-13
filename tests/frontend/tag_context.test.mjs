@@ -11,7 +11,7 @@ globalThis.CSSStyleSheet ??= class {
 globalThis.HTMLElement ??= class {};
 globalThis.customElements ??= { get: () => undefined, define: () => {} };
 
-const { clashingTags, contextBandHtml, microseconds, msBounds, nearbyPoints, nearestPoint, snapPoints } = await import(
+const { clashingTags, contextBandHtml, microseconds, msBounds, nearbyPoints, nearestPoint, overlapOptions, snapPoints } = await import(
   "../../custom_components/area_occupancy/frontend/panel/tags.js"
 );
 
@@ -129,6 +129,19 @@ test("a snap point is offered while its bound for that end would change the time
   assert.ok(nearbyPoints(at("18:00"), points, 3600e3, 4, "start").includes(edge));
   // An end at 18:00:00.000 is already at the floor: not offered.
   assert.ok(!nearbyPoints(at("18:00"), points, 3600e3, 4, "end").includes(edge));
+});
+
+test("what can be done with a clash follows what the backend allows", () => {
+  const closed = [tag("a", "18:00", "19:00")];
+  const period = { start: at("18:30"), end: at("19:30"), occupied: true };
+  assert.deepEqual(overlapOptions(closed, period), { combine: true, why: "" });
+  // Occupied over a clear tag, or a moment: replace only.
+  assert.equal(overlapOptions(closed, { ...period, occupied: false }).combine, false);
+  assert.equal(overlapOptions(closed, { start: at("18:30"), end: at("18:30"), occupied: true }).combine, false);
+  // An open tag in the way, or an open draft: neither.
+  assert.equal(overlapOptions([tag("open", "18:00", null)], period), null);
+  assert.equal(overlapOptions(closed, { ...period, end: null }), null);
+  assert.equal(overlapOptions([], period), null);
 });
 
 test("the context band outlines the draft and marks a clashing neighbour", () => {

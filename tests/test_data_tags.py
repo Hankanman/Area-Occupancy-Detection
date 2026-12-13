@@ -228,6 +228,254 @@ class TestTagStore:
         assert tags[1].activities == ["cooking"]
 
 
+class TestOverlap:
+    """Saving over other tags: replace them, or combine with them (#788)."""
+
+    @staticmethod
+    def _spans(tags: list[Tag]) -> list[tuple[float, float, bool, list[str]]]:
+        """Each tag as (hours ago it started, hours ago it ended, occupied, activities)."""
+        now = dt_util.utcnow()
+
+        def ago(t: Any) -> float:
+            return round((now - t).total_seconds() / 3600, 2)
+
+        return [(ago(t.start), ago(t.end), t.occupied, t.activities) for t in tags]
+
+    async def test_replace_splits_trims_and_removes_what_it_covers(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        # 10-6 h ago (contains the new tag), 5-3.5 h (trimmed at its end),
+        # 3.5-3 (covered), a moment at 3.5 (touching both), 3-1 (trimmed at
+        # its start). Shared edges are one instant each.
+        t35, t3 = _ago(hours=3.5), _ago(hours=3)
+        await store.async_save(
+            AREA,
+            start=_ago(hours=10),
+            end=_ago(hours=6),
+            occupied=True,
+            activities=["reading"],
+            note="kept",
+        )
+        await store.async_save(AREA, start=_ago(hours=5), end=t35, occupied=True)
+        await store.async_save(AREA, start=t35, end=t3, occupied=False)
+        await store.async_save(AREA, start=t35, end=t35, occupied=True)
+        await store.async_save(AREA, start=t3, end=_ago(hours=1), occupied=True)
+        await store.async_save(
+            AREA,
+            start=_ago(hours=9),
+            end=_ago(hours=8),
+            occupied=False,
+            overlap="replace",
+        )
+        await store.async_save(
+            AREA,
+            start=_ago(hours=4),
+            end=_ago(hours=2),
+            occupied=False,
+            activities=["cleaning"],
+            overlap="replace",
+        )
+        tags = await store.async_list(AREA)
+        assert self._spans(tags) == [
+            (10.0, 9.0, True, ["reading"]),
+            (9.0, 8.0, False, []),
+            (8.0, 6.0, True, ["reading"]),
+            (5.0, 4.0, True, []),
+            (4.0, 2.0, False, ["cleaning"]),
+            (2.0, 1.0, True, []),
+        ]
+        # Both halves of the split tag keep its note.
+        assert [t.note for t in tags if t.activities == ["reading"]] == ["kept", "kept"]
+
+    async def test_combine_shares_the_overlap_and_keeps_the_rest(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        await store.async_save(
+            AREA,
+            start=_ago(hours=4),
+            end=_ago(hours=2),
+            occupied=True,
+            activities=["cooking"],
+        )
+        saved = await store.async_save(
+            AREA,
+            start=_ago(hours=3),
+            end=_ago(hours=1),
+            occupied=True,
+            activities=["listening_to_music"],
+            overlap="combine",
+        )
+        tags = await store.async_list(AREA)
+        assert self._spans(tags) == [
+            (4.0, 3.0, True, ["cooking"]),
+            (3.0, 2.0, True, ["cooking", "listening_to_music"]),
+            (2.0, 1.0, True, ["listening_to_music"]),
+        ]
+        # The new tag's own piece is what comes back.
+        assert saved.tag_id == tags[2].tag_id
+
+    async def test_combining_across_a_hairline_gap_leaves_no_sliver(
+        self, hass: HomeAssistant
+    ) -> None:
+        # The page snaps a start to the millisecond after a tag's end.
+        store = TagStore(hass)
+        edge = _ago(hours=2)
+        await store.async_save(AREA, start=_ago(hours=3), end=edge, occupied=True)
+        await store.async_save(
+            AREA,
+            start=edge + timedelta(microseconds=700),
+            end=_ago(hours=1),
+            occupied=True,
+        )
+        await store.async_save(
+            AREA,
+            start=_ago(hours=2.5),
+            end=_ago(hours=1.5),
+            occupied=True,
+            activities=["reading"],
+            overlap="combine",
+        )
+        assert self._spans(await store.async_list(AREA)) == [
+            (3.0, 2.5, True, []),
+            (2.5, 2.0, True, ["reading"]),
+            (2.0, 1.5, True, ["reading"]),
+            (1.5, 1.0, True, []),
+        ]
+
+    async def test_combining_into_an_accepted_suggestion_corrects_it(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        start, end = _ago(hours=4), _ago(hours=2)
+        await store.async_save(
+            AREA,
+            start=start,
+            end=end,
+            occupied=True,
+            activities=["cooking"],
+            source=SOURCE_ACCEPTED,
+        )
+        await store.async_save(
+            AREA,
+            start=start,
+            end=end,
+            occupied=True,
+            activities=["listening_to_music"],
+            overlap="combine",
+        )
+        (tag,) = await store.async_list(AREA)
+        assert tag.activities == ["cooking", "listening_to_music"]
+        assert tag.source == SOURCE_CORRECTED
+
+    async def test_combine_carries_a_moment_inside_into_the_new_tag(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        moment = _ago(hours=2)
+        await store.async_save(
+            AREA, start=moment, end=moment, occupied=True, activities=["guests"]
+        )
+        await store.async_save(
+            AREA,
+            start=_ago(hours=3),
+            end=_ago(hours=1),
+            occupied=True,
+            activities=["socialising"],
+            overlap="combine",
+        )
+        assert self._spans(await store.async_list(AREA)) == [
+            (3.0, 1.0, True, ["socialising", "guests"])
+        ]
+
+    @pytest.mark.parametrize(
+        ("existing", "new"),
+        [
+            # Occupied and clear over one stretch contradict each other.
+            ({"occupied": True}, {"start": 3, "end": 1, "occupied": False}),
+            # A moment can't be combined with a period.
+            ({"occupied": True}, {"start": 2.5, "end": 2.5, "occupied": True}),
+        ],
+    )
+    async def test_combine_refuses_what_cant_be_combined(
+        self, hass: HomeAssistant, existing: dict[str, Any], new: dict[str, Any]
+    ) -> None:
+        store = TagStore(hass)
+        await store.async_save(AREA, start=_ago(hours=4), end=_ago(hours=2), **existing)
+        now = dt_util.utcnow()
+        with pytest.raises(TagError) as err:
+            await store.async_save(
+                AREA,
+                start=now - timedelta(hours=new["start"]),
+                end=now - timedelta(hours=new["end"]),
+                occupied=new["occupied"],
+                overlap="combine",
+            )
+        assert err.value.code == "overlap_state"
+        assert self._spans(await store.async_list(AREA)) == [(4.0, 2.0, True, [])]
+
+    async def test_an_open_tag_in_the_way_is_still_refused(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        await store.async_save(AREA, start=_ago(hours=2), end=None, occupied=True)
+        earlier = await store.async_save(
+            AREA, start=_ago(hours=5), end=_ago(hours=4), occupied=False
+        )
+        for mode in ("replace", "combine"):
+            with pytest.raises(TagError) as err:
+                await store.async_save(
+                    AREA,
+                    start=_ago(hours=3),
+                    end=_ago(hours=1),
+                    occupied=True,
+                    overlap=mode,
+                )
+            assert err.value.code == "overlap"
+        # Nothing changed: the open tag is still open, the earlier one intact.
+        tags = await store.async_list(AREA)
+        assert [(t.tag_id == earlier.tag_id, t.end is None) for t in tags] == [
+            (True, False),
+            (False, True),
+        ]
+
+    async def test_editing_a_tag_over_its_neighbour_replaces_that_part(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        first = await store.async_save(
+            AREA, start=_ago(hours=4), end=_ago(hours=3), occupied=True
+        )
+        await store.async_save(
+            AREA, start=_ago(hours=3), end=_ago(hours=1), occupied=False
+        )
+        edited = await store.async_save(
+            AREA,
+            tag_id=first.tag_id,
+            start=_ago(hours=4),
+            end=_ago(hours=2),
+            occupied=True,
+            overlap="replace",
+        )
+        assert edited.tag_id == first.tag_id
+        assert self._spans(await store.async_list(AREA)) == [
+            (4.0, 2.0, True, []),
+            (2.0, 1.0, False, []),
+        ]
+
+    async def test_an_unknown_mode_is_refused(self, hass: HomeAssistant) -> None:
+        with pytest.raises(TagError) as err:
+            await TagStore(hass).async_save(
+                AREA,
+                start=_ago(hours=2),
+                end=_ago(hours=1),
+                occupied=True,
+                overlap="merge",
+            )
+        assert err.value.code == "invalid_overlap"
+
+
 async def _client(
     hass: HomeAssistant, coordinator: AreaOccupancyCoordinator, hass_ws_client: Any
 ) -> Any:
@@ -288,12 +536,48 @@ async def test_websocket_tags_round_trip(
     )
     assert (await client.receive_json())["error"]["code"] == "overlap"
 
+    # Asked to, it replaces the part it covers (#788).
     await client.send_json(
-        {"id": 4, "type": f"{DOMAIN}/tags/delete", "area_id": area_id, "tag_id": tag_id}
+        {
+            "id": 4,
+            "type": f"{DOMAIN}/tags/save",
+            "area_id": area_id,
+            "start": _ago(minutes=90).isoformat(),
+            "end": _ago(minutes=30).isoformat(),
+            "occupied": False,
+            "overlap": "replace",
+        }
+    )
+    replaced = await client.receive_json()
+    assert replaced["success"] is True, replaced
+    await client.send_json({"id": 5, "type": f"{DOMAIN}/tags", "area_id": area_id})
+    listed = (await client.receive_json())["result"]["tags"]
+    # The trimmed tag keeps its id.
+    assert [(t["id"] == tag_id, t["occupied"]) for t in listed] == [
+        (True, True),
+        (False, False),
+    ]
+    await client.send_json(
+        {
+            "id": 6,
+            "type": f"{DOMAIN}/tags/delete",
+            "area_id": area_id,
+            "tag_id": replaced["result"]["id"],
+        }
+    )
+    assert (await client.receive_json())["success"] is True
+
+    await client.send_json(
+        {"id": 9, "type": f"{DOMAIN}/tags/delete", "area_id": area_id, "tag_id": tag_id}
     )
     assert (await client.receive_json())["success"] is True
     await client.send_json(
-        {"id": 5, "type": f"{DOMAIN}/tags/delete", "area_id": area_id, "tag_id": tag_id}
+        {
+            "id": 10,
+            "type": f"{DOMAIN}/tags/delete",
+            "area_id": area_id,
+            "tag_id": tag_id,
+        }
     )
     assert (await client.receive_json())["error"]["code"] == "not_found"
 

@@ -99,6 +99,8 @@ from .data.tags import (
     ACTIVITIES,
     MAX_ACTIVITIES,
     MAX_NOTE_LENGTH,
+    OVERLAP_MODES,
+    OVERLAP_REFUSE,
     TAG_SOURCES,
     Tag,
     TagError,
@@ -1328,6 +1330,9 @@ _TAGS_SAVE_SCHEMA: VolDictType = {
     # Leave out for the household's own tag (or to keep a changed tag's);
     # "accepted"/"corrected" when the tag comes from a suggestion (#788).
     vol.Optional("source"): vol.In(TAG_SOURCES),
+    # What to do with closed tags it overlaps: refuse (default), replace
+    # them where it covers them, or combine their activities (#788).
+    vol.Optional("overlap", default=OVERLAP_REFUSE): vol.In(OVERLAP_MODES),
 }
 
 
@@ -1351,6 +1356,7 @@ async def ws_tags_save(
             note=msg["note"],
             tag_id=msg.get("tag_id"),
             source=msg.get("source"),
+            overlap=msg["overlap"],
         )
     except TagError as err:
         connection.send_error(msg["id"], err.code, str(err))

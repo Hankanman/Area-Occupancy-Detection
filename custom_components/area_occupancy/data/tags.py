@@ -238,6 +238,114 @@ def _overlaps(a: Tag, b: Tag, now: datetime) -> bool:
     return a.start < b_end and b.start < a_end
 
 
+# What a save does with the closed tags it overlaps (#788). "refuse": nothing
+# is saved. "replace": they are cut back around the new tag (trimmed, split,
+# or removed where it covers them). "combine": the time they share takes both
+# tags' activities; the rest of each stays as it was. Combining needs the same
+# occupied state: "occupied" and "clear" over one stretch contradict, while
+# cooking with music on is two true things at once.
+OVERLAP_REFUSE: Final = "refuse"
+OVERLAP_REPLACE: Final = "replace"
+OVERLAP_COMBINE: Final = "combine"
+OVERLAP_MODES: Final = (OVERLAP_REFUSE, OVERLAP_REPLACE, OVERLAP_COMBINE)
+# Shorter leftovers are dropped: the page snaps a start to the millisecond
+# after a tag's end, so neighbouring tags can leave sub-millisecond gaps that
+# would otherwise become slivers of a tag.
+_MIN_PIECE: Final = timedelta(seconds=1)
+
+
+def _why_not_combine(tag: Tag, in_the_way: list[Tag]) -> str | None:
+    """Why ``tag`` can't be combined with the tags it overlaps, or None."""
+    if not in_the_way:
+        return None
+    if tag.start == tag.end:
+        return "A moment can't be combined with a period: replace it instead"
+    if any(t.occupied != tag.occupied for t in in_the_way):
+        return (
+            "Only tags that agree on occupied or clear can be combined: "
+            "replace it instead"
+        )
+    return None
+
+
+def _piece(source: Tag, start: datetime, end: datetime, now: datetime) -> Tag:
+    """Part of ``source`` over ``start``..``end``, as a tag of its own."""
+    return Tag(
+        tag_id=uuid.uuid4().hex,
+        start=start,
+        end=end,
+        occupied=source.occupied,
+        activities=list(source.activities),
+        note=source.note,
+        created=source.created,
+        updated=now,
+        source=source.source,
+    )
+
+
+def _make_room(
+    others: list[Tag], tag: Tag, mode: str, now: datetime
+) -> tuple[list[Tag], list[Tag]]:
+    """The area's other tags and the new tag's pieces, its overlaps resolved.
+
+    Only closed tags are resolved; ``tag`` must be closed too, and a period
+    (not a moment) to combine. Returns
+    ``(others, pieces)``: the other tags after cutting (each piece of one
+    that was split is a tag of its own) and the new tag as saved, which
+    "combine" may split around the time it shares.
+    """
+    tag_end = tag.ends(now)
+    kept: list[Tag] = []
+    shared: list[tuple[datetime, datetime]] = []
+    for other in others:
+        if other.end is None or not _overlaps(other, tag, now):
+            kept.append(other)
+            continue
+        if other.start == other.end:
+            # A moment inside the new period can't stay inside it: replacing
+            # drops it, combining carries what it said into the new tag.
+            if mode == OVERLAP_COMBINE:
+                added = [a for a in other.activities if a not in tag.activities]
+                tag.activities = [*tag.activities, *added][:MAX_ACTIVITIES]
+            continue
+        parts: list[Tag] = []
+        before = (other.start, min(other.end, tag.start))
+        after = (max(other.start, tag_end), other.end)
+        if before[1] - before[0] >= _MIN_PIECE:
+            parts.append(_piece(other, *before, now))
+        if mode == OVERLAP_COMBINE:
+            lo, hi = max(other.start, tag.start), min(other.end, tag_end)
+            both = _piece(other, lo, hi, now)
+            added = [a for a in tag.activities if a not in both.activities]
+            both.activities = [*both.activities, *added][:MAX_ACTIVITIES]
+            if added and both.source == SOURCE_ACCEPTED:
+                both.source = SOURCE_CORRECTED  # the household added to it
+            parts.append(both)
+            if lo < hi:  # a moment shares no time: the new tag runs past it
+                shared.append((lo, hi))
+        if after[1] - after[0] >= _MIN_PIECE:
+            parts.append(_piece(other, *after, now))
+        # Trimmed, the tag is still that tag: its earliest part keeps the id.
+        if parts:
+            parts[0].tag_id = other.tag_id
+        kept.extend(parts)
+    if mode != OVERLAP_COMBINE or not shared:
+        return kept, [tag]
+    # The new tag keeps the time it doesn't share; the first piece keeps its id.
+    pieces: list[Tag] = []
+    cursor = tag.start
+    for lo, hi in sorted(shared):
+        if lo - cursor >= _MIN_PIECE:
+            pieces.append(_piece(tag, cursor, lo, now))
+        cursor = max(cursor, hi)
+    if tag_end - cursor >= _MIN_PIECE:
+        pieces.append(_piece(tag, cursor, tag_end, now))
+    if pieces:
+        pieces[0].tag_id = tag.tag_id
+        pieces[0].created = tag.created
+    return kept, pieces
+
+
 _DATA_KEY: Final = "area_occupancy_tag_store"
 
 
@@ -322,6 +430,7 @@ class TagStore:
         note: str = "",
         tag_id: str | None = None,
         source: str | None = None,
+        overlap: str = OVERLAP_REFUSE,
     ) -> Tag:
         """Add a tag, or replace the one with ``tag_id``.
 
@@ -333,9 +442,16 @@ class TagStore:
         ``source`` defaults to "manual" for a new tag. A changed tag keeps
         its source unless one is given, except that changing an accepted
         suggestion's period, state or activities makes it "corrected".
+
+        ``overlap`` says what to do with closed tags the new one overlaps
+        (``OVERLAP_*``); an open tag in the way is always refused. Combined,
+        the returned tag is the new tag's first piece outside the shared time
+        (or the tag as asked for, if it shares all of it).
         """
         if source is not None and source not in TAG_SOURCES:
             raise TagError("invalid_source", f"Unknown source: {source}")
+        if overlap not in OVERLAP_MODES:
+            raise TagError("invalid_overlap", f"Unknown overlap: {overlap}")
         now = dt_util.utcnow()
         start, end = _parse(start), _parse(end) if end is not None else None
         acts = list(dict.fromkeys(activities))
@@ -399,7 +515,28 @@ class TagStore:
                 if other.end is None and other.start < tag.start:
                     closed.append((other, other.end))
                     other.end = min(tag.start, other.start + MAX_TAG_DURATION)
-            clash = next((t for t in tags if _overlaps(t, tag, now)), None)
+
+            def undo_closing() -> None:
+                for other, old_end in closed:
+                    other.end = old_end
+
+            pieces = [tag]
+            if overlap != OVERLAP_REFUSE and tag.end is not None:
+                in_the_way = [
+                    t for t in tags if t.end is not None and _overlaps(t, tag, now)
+                ]
+                error = (
+                    _why_not_combine(tag, in_the_way)
+                    if overlap == OVERLAP_COMBINE
+                    else None
+                )
+                if error is not None:
+                    undo_closing()
+                    raise TagError("overlap_state", error)
+                tags, pieces = _make_room(tags, tag, overlap, now)
+            clash = next(
+                (t for t in tags for p in pieces if _overlaps(t, p, now)), None
+            )
             if clash is None and tag.end is None:
                 # An open tag runs until the area's next tag: none may follow it.
                 clash = next((t for t in tags if t.start >= tag.start), None)
@@ -417,19 +554,18 @@ class TagStore:
                     None,
                 )
             if clash is not None:
-                for other, old_end in closed:
-                    other.end = old_end
+                undo_closing()
                 raise TagError(
                     "overlap",
                     f"Overlaps the tag from {clash.start.isoformat()}",
                 )
             for other, _ in closed:
                 other.updated = now
-            tags.append(tag)
+            tags.extend(pieces)
             tags.sort(key=lambda t: t.start)
             areas[area_id] = tags[-MAX_TAGS_PER_AREA:]
             await self._save(areas)
-            return tag
+            return pieces[0] if pieces else tag
 
     async def async_end(self, area_id: str, at: datetime | None = None) -> Tag | None:
         """End the area's open tag at ``at`` (now); None if none is open.
