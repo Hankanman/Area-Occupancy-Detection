@@ -134,6 +134,13 @@ export const fromLocalValue = (value) => {
 // millisecond at or after it (`ceil`, for a start) and the one at or before
 // it (`floor`, for an end). They differ by 1 ms at most, unseen.
 
+/** An ISO time as whole epoch microseconds (the backend's precision). */
+export function microseconds(iso) {
+  const ms = Date.parse(iso);
+  const frac = /\.(\d+)/.exec(String(iso))?.[1] ?? "";
+  return ms * 1000 + Number(frac.slice(3, 6).padEnd(3, "0"));
+}
+
 /** An ISO time as [floor, ceil] epoch milliseconds. */
 export function msBounds(iso) {
   const floor = Date.parse(iso);
@@ -197,10 +204,13 @@ export function nearestPoint(t, points, tolerance) {
  * The snap points within `within` ms of `t`, nearest first, at most `limit`,
  * and none at `t` itself (it is already there).
  */
-export function nearbyPoints(t, points, within = 2 * 3600e3, limit = 4) {
+export function nearbyPoints(t, points, within = 2 * 3600e3, limit = 4, field = "start") {
   if (t === null || t === undefined || !Number.isFinite(t)) return [];
+  // Hidden only where choosing it would change nothing: a start snaps to a
+  // point's ceil, an end to its floor.
+  const bound = (p) => (field === "end" ? p.floor : p.ceil);
   return (points || [])
-    .filter((p) => p.floor !== t && p.ceil !== t && Math.abs(p.t - t) <= within)
+    .filter((p) => bound(p) !== t && Math.abs(p.t - t) <= within)
     .sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))
     .slice(0, limit)
     .sort((a, b) => a.t - b.t);
@@ -213,19 +223,24 @@ export function nearbyPoints(t, points, within = 2 * 3600e3, limit = 4) {
  * inside; an open tag that started earlier is ended by the draft, not
  * clashed with; an open draft may have no tag after it; and no draft may
  * run past the start of an open tag after it.
+ *
+ * Compared in whole microseconds, the backend's precision. A draft's time
+ * is its millisecond unless it carries an exact one (`startIso`/`endIso`,
+ * an untouched suggestion's own time, which is what gets saved).
  */
 export function clashingTags(tags, draft, now = Date.now()) {
-  const start = draft.start;
-  if (start === null || start === undefined || !Number.isFinite(start)) return [];
-  const draftEnd = draft.end === null ? now : draft.end;
-  if (!Number.isFinite(draftEnd)) return [];
+  if (draft.start === null || draft.start === undefined || !Number.isFinite(draft.start)) return [];
+  if (draft.end !== null && !Number.isFinite(draft.end)) return [];
+  const nowUs = now * 1000;
+  const start = draft.startIso ? microseconds(draft.startIso) : draft.start * 1000;
+  const draftEnd = draft.end === null ? nowUs : draft.endIso ? microseconds(draft.endIso) : draft.end * 1000;
   return (tags || []).filter((tag) => {
     if (tag.id === draft.tag_id) return false;
-    const from = Date.parse(tag.start);
-    let to = tag.end ? Date.parse(tag.end) : now;
+    const from = microseconds(tag.start);
+    let to = tag.end ? microseconds(tag.end) : nowUs;
     if (!tag.end && from < start) to = start; // the draft ends it
     if (draft.end === null && from >= start) return true;
-    if (!tag.end && from >= start && (draft.end === null || draft.end > from)) return true;
+    if (!tag.end && from >= start && (draft.end === null || draftEnd > from)) return true;
     const aMoment = from === to;
     const bMoment = start === draftEnd;
     if (aMoment && bMoment) return from === start;
@@ -352,7 +367,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
   background: color-mix(in srgb, var(--divider-color, #0000001f) 35%, transparent);
 }
 .ctx-tag, .ctx-draft { position: absolute; inset-block: 2px; box-sizing: border-box; border-radius: 3px; }
-.ctx-tag { --tag-c: var(--success-color, #43a047); border: 1px solid var(--tag-c); background: color-mix(in srgb, var(--tag-c) 30%, var(--card-background-color, #fff)); }
+.ctx-tag { --tag-c: var(--state-binary_sensor-occupancy-on-color, var(--state-binary_sensor-active-color, var(--state-active-color, #43a047))); border: 1px solid var(--tag-c); background: color-mix(in srgb, var(--tag-c) 30%, var(--card-background-color, #fff)); }
 .ctx-tag.clear { --tag-c: var(--secondary-text-color, #5e5e5e); }
 .ctx-tag.clash { --tag-c: var(--error-color, #db4437); }
 .ctx-draft { inset-block: 0; border: 2px solid var(--primary-color, #009ac7); background: color-mix(in srgb, var(--primary-color, #009ac7) 14%, transparent); }
@@ -371,7 +386,7 @@ class TagEditor extends HTMLElement {
     this.shadowRoot.adoptedStyleSheets = [editorStyle];
     this._draft = null;
     this._activities = [];
-    this._context = { tags: [], points: [] };
+    this._context = { tags: [], points: [], from: null, to: null, load: null, loading: false };
     this._showAll = false;
     this._busy = false;
     this._error = "";
@@ -385,15 +400,23 @@ class TagEditor extends HTMLElement {
   /**
    * Open for `draft` ({ tag_id?, start, end (ms or null), occupied,
    * activities, note }) in `areaName`, offering `activities`
-   * ([{ id, suggested }]). `context` ({ tags, points }) is the area's other
-   * tags and the times worth snapping to (:func:`snapPoints`), shown beside
-   * the period being placed.
+   * ([{ id, suggested }]). `context` ({ tags, points, from, to, load }) is
+   * the area's other tags over `from`..`to` (ms) and the times worth
+   * snapping to (:func:`snapPoints`), shown beside the period being placed;
+   * `load(from, to)` fetches the area's tags when the draft moves outside.
    */
   open(draft, areaName, activities, context = {}) {
     this._draft = { activities: [], note: "", ...draft };
     this._areaName = areaName;
     this._activities = activities || [];
-    this._context = { tags: context.tags || [], points: context.points || [] };
+    this._context = {
+      tags: context.tags || [],
+      points: context.points || [],
+      from: context.from ?? null,
+      to: context.to ?? null,
+      load: context.load ?? null,
+      loading: false,
+    };
     this._showAll = this._draft.activities.some(
       (id) => !this._activities.find((a) => a.id === id && a.suggested)
     );
@@ -401,6 +424,9 @@ class TagEditor extends HTMLElement {
     this._error = "";
     this._render();
     this.shadowRoot.querySelector("[data-focus]")?.focus();
+    // Opened on a period outside the timeline's window (a "Was this right?"
+    // moment, say): fetch its neighbours.
+    this._widenContext();
   }
 
   /** Show a failed save or delete, and let it be tried again. */
@@ -501,7 +527,7 @@ class TagEditor extends HTMLElement {
     const d = this._draft;
     const value = d[field];
     if (field === "end" && value === null) return "";
-    const near = nearbyPoints(value, this._context.points);
+    const near = nearbyPoints(value, this._context.points, undefined, undefined, field);
     if (!near.length) return "";
     const buttons = near
       .map((p) => {
@@ -515,7 +541,7 @@ class TagEditor extends HTMLElement {
 
   /** The band of the area's other tags around the period, and any clash. */
   _contextHtml() {
-    const d = this._draft;
+    const d = this._clashDraft();
     const others = this._context.tags.filter((t) => t.id !== d.tag_id);
     const band = others.length ? contextBandHtml(others, d) : "";
     const clashes = clashingTags(others, d);
@@ -532,8 +558,62 @@ class TagEditor extends HTMLElement {
     return `${band ? `<span class="field">Other tags around this period</span>${band}` : ""}${warning}`;
   }
 
+  /**
+   * The draft as it will be saved, for the clash check: an untouched
+   * suggestion end keeps its own microsecond time (see `_save`).
+   */
+  _clashDraft() {
+    const d = this._draft;
+    const s = d.suggestion;
+    if (!s) return d;
+    return {
+      ...d,
+      startIso: d.start === Date.parse(s.start) ? s.start : undefined,
+      endIso: d.end !== null && d.end === Date.parse(s.end) ? s.end : undefined,
+    };
+  }
+
+  /** The id of the tag being edited, or null for a new one. */
+  editingId() {
+    return this._draft?.tag_id ?? null;
+  }
+
+  /** Swap in a newer context (the area's tags arrived or changed) and redraw. */
+  setContext(context) {
+    // A new object (an older load sees it isn't its own), not loading.
+    this._context = { ...this._context, ...context, loading: false };
+    if (this._draft) this._refreshTimes();
+  }
+
+  /**
+   * Fetch the area's tags around a draft moved outside the window the
+   * context covers, so the band and the clash check see its neighbours.
+   */
+  async _widenContext() {
+    const ctx = this._context;
+    const d = this._draft;
+    if (!ctx.load || ctx.loading || !Number.isFinite(d.start)) return;
+    const end = d.end === null ? Date.now() : d.end;
+    if (!Number.isFinite(end)) return;
+    if (ctx.from !== null && ctx.to !== null && d.start >= ctx.from && end <= ctx.to) return;
+    const from = Math.min(ctx.from ?? d.start, d.start) - 12 * 3600e3;
+    const to = Math.max(ctx.to ?? end, end) + 12 * 3600e3;
+    ctx.loading = true;
+    try {
+      const fetched = await ctx.load(from, to);
+      if (this._context !== ctx) return; // reopened meanwhile
+      const byId = new Map([...ctx.tags, ...fetched].map((t) => [t.id, t]));
+      this.setContext({ tags: [...byId.values()], from, to });
+    } catch {
+      /* the backend still refuses an overlap on save */
+    } finally {
+      ctx.loading = false;
+    }
+  }
+
   /** Redraw what follows the times, leaving the inputs (and typing) alone. */
   _refreshTimes() {
+    this._widenContext();
     for (const field of ["start", "end"]) {
       const box = this.shadowRoot.querySelector(`[data-snaps="${field}"]`);
       if (box) box.innerHTML = this._snapsHtml(field);

@@ -352,7 +352,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._hoverAt = null;
     // The area's tags in the timeline's window (#773), and the activities
     // a tag may carry there; `key` is "<area id>|<start>|<end>".
-    this._tags = { key: null, list: [], activities: [], suggestions: [], error: null };
+    this._tags = { key: null, list: [], listArea: null, activities: [], suggestions: [], error: null };
     this._prompts = { area: null, list: [], error: null, answerError: null, busy: false, open: false, at: 0 };
     this._promptSummary = { data: null, error: null, loading: false, tried: 0, again: false };
     this._promptsGen = 0;
@@ -698,11 +698,18 @@ class AreaOccupancyPanel extends HTMLElement {
       if (key !== this._tags.key) return;
       Object.assign(this._tags, {
         list: reply.tags || [],
+        listArea: areaId,
         activities: reply.activities || [],
         suggestions: reply.suggestions || [],
         suggestionsArea: areaId,
         error: null,
       });
+      // An editor open on this area takes the fresh tags (#788).
+      const editor = this._tagEditor;
+      if (editor?.isConnected && editor.dataset.areaId === areaId) {
+        const { from, to, tags, points } = this._editorContext(areaId, editor.editingId());
+        editor.setContext({ from, to, tags, points });
+      }
     } catch (err) {
       if (key !== this._tags.key) return;
       this._tags.error = err?.message || String(err);
@@ -909,16 +916,41 @@ class AreaOccupancyPanel extends HTMLElement {
     this._tagEditor.dataset.areaId = detail.area_id;
     this._tagReturnFocus = this.shadowRoot.activeElement;
     this.shadowRoot.append(this._tagEditor);
-    this._tagEditor.open(draft, detail.area_name, this._tags.activities, {
-      tags: this._tags.list,
-      points: this._snapPoints(draft.tag_id),
-    });
+    this._tagEditor.open(draft, detail.area_name, this._tags.activities, this._editorContext(detail.area_id, draft.tag_id));
+  }
+
+  /**
+   * What the tag editor shows beside the period (#788): the area's tags and
+   * where its ends may snap. Only the area's own: while another area's
+   * tags are still loading (or failed to) there is none, and the editor is
+   * given the right ones when they land. `load` fetches the area's tags for
+   * a period moved outside the window.
+   */
+  _editorContext(areaId, excludeId = null) {
+    const own = areaId && areaId === this._tags.listArea;
+    const [from, to] = own ? this._tagWindow() : [null, null];
+    return {
+      tags: own ? this._tags.list : [],
+      points: own ? this._snapPoints(excludeId) : [],
+      from,
+      to,
+      load: async (start, end) => {
+        const reply = await this._hass.callWS({
+          type: TAGS,
+          area_id: areaId,
+          start: new Date(start).toISOString(),
+          end: new Date(Math.min(end, Date.now())).toISOString(),
+        });
+        return reply.tags || [];
+      },
+    };
   }
 
   /** Where a tag's ends may snap: AOD's detected changes and the other tags' edges. */
   _snapPoints(excludeId = null) {
     const areaId = this._timelineSource()?.detail?.area_id;
-    const suggestions = areaId && areaId === this._tags.suggestionsArea ? this._tags.suggestions : [];
+    if (!areaId || areaId !== this._tags.listArea) return [];
+    const suggestions = areaId === this._tags.suggestionsArea ? this._tags.suggestions : [];
     return snapPoints(this._tags.list, suggestions, excludeId);
   }
 

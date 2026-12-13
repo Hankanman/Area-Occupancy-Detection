@@ -11,7 +11,7 @@ globalThis.CSSStyleSheet ??= class {
 globalThis.HTMLElement ??= class {};
 globalThis.customElements ??= { get: () => undefined, define: () => {} };
 
-const { clashingTags, contextBandHtml, msBounds, nearbyPoints, nearestPoint, snapPoints } = await import(
+const { clashingTags, contextBandHtml, microseconds, msBounds, nearbyPoints, nearestPoint, snapPoints } = await import(
   "../../custom_components/area_occupancy/frontend/panel/tags.js"
 );
 
@@ -105,6 +105,30 @@ test("an open tag that started earlier is ended by the draft, an open one after 
     ["open"]
   );
   assert.deepEqual(clashingTags(later, { start: at("18:00"), end: at("20:00") }, now), []);
+});
+
+test("clashes are judged at the backend's microsecond precision", () => {
+  const tags = [{ id: "a", start: iso("17:00"), end: "2026-12-12T18:00:00.000456+00:00", occupied: true }];
+  const now = at("23:00");
+  // A draft typed at 18:00:00.000 starts inside the tag's last 456 µs.
+  assert.deepEqual(clashingTags(tags, { start: at("18:00"), end: at("18:30") }, now).map((t) => t.id), ["a"]);
+  // Snapped to the millisecond after, or saved at the tag's own time (an
+  // untouched suggestion), it only touches.
+  assert.deepEqual(clashingTags(tags, { start: at("18:00") + 1, end: at("18:30") }, now), []);
+  assert.deepEqual(
+    clashingTags(tags, { start: at("18:00"), startIso: "2026-12-12T18:00:00.000456+00:00", end: at("18:30") }, now),
+    []
+  );
+  assert.equal(microseconds("2026-12-12T18:00:00.000456+00:00"), at("18:00") * 1000 + 456);
+});
+
+test("a snap point is offered while its bound for that end would change the time", () => {
+  const points = snapPoints([{ id: "a", start: iso("17:00"), end: "2026-12-12T18:00:00.000456+00:00", occupied: true }], []);
+  const edge = points.find((p) => p.floor === at("18:00"));
+  // A start at 18:00:00.000 still needs the ceil (.001): offered.
+  assert.ok(nearbyPoints(at("18:00"), points, 3600e3, 4, "start").includes(edge));
+  // An end at 18:00:00.000 is already at the floor: not offered.
+  assert.ok(!nearbyPoints(at("18:00"), points, 3600e3, 4, "end").includes(edge));
 });
 
 test("the context band outlines the draft and marks a clashing neighbour", () => {
