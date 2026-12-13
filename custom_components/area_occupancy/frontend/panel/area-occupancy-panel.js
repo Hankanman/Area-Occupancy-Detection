@@ -711,10 +711,8 @@ class AreaOccupancyPanel extends HTMLElement {
       // An editor open on this area takes the fresh tags (#788).
       const editor = this._tagEditor;
       if (editor?.isConnected && editor.dataset.areaId === areaId) {
-        // Everything but `load` (unchanged): `pointsFor` holds the fresh
-        // suggestions, for a period later moved outside the window.
-        const { from, to, tags, points, pointsFor } = this._editorContext(areaId, editor.editingId());
-        editor.setContext({ from, to, tags, points, pointsFor });
+        const { from, to, tags, points } = this._editorContext(areaId, editor.editingId());
+        editor.setContext({ from, to, tags, points });
       }
     } catch (err) {
       if (key !== this._tags.key) return;
@@ -930,26 +928,28 @@ class AreaOccupancyPanel extends HTMLElement {
    * where its ends may snap. Only the area's own: while another area's
    * tags are still loading (or failed to) there is none, and the editor is
    * given the right ones when they land. `from`..`to` is the period the
-   * list covers. `load` fetches the area's tags for a period outside it,
-   * and `pointsFor` gives the snap points for a fetched list.
+   * list covers. `load` fetches the area's tags and AOD's detected changes
+   * for a period outside it, as `{ tags, points }`.
    */
   _editorContext(areaId, excludeId = null) {
     const own = areaId && areaId === this._tags.listArea;
-    const suggestions = own && areaId === this._tags.suggestionsArea ? this._tags.suggestions : [];
     return {
       tags: own ? this._tags.list : [],
       points: own ? this._snapPoints(excludeId) : [],
       from: own ? this._tags.listFrom : null,
       to: own ? this._tags.listTo : null,
-      pointsFor: (tags) => snapPoints(tags, suggestions, excludeId),
       load: async (start, end) => {
         const reply = await this._hass.callWS({
           type: TAGS,
           area_id: areaId,
           start: new Date(start).toISOString(),
           end: new Date(Math.min(end, Date.now())).toISOString(),
+          // The detected changes over the same period, so its snap points
+          // are complete, not just whatever the timeline's window had.
+          suggest: true,
         });
-        return reply.tags || [];
+        const tags = reply.tags || [];
+        return { tags, points: snapPoints(tags, reply.suggestions || [], excludeId) };
       },
     };
   }

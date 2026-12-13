@@ -386,7 +386,7 @@ class TagEditor extends HTMLElement {
     this.shadowRoot.adoptedStyleSheets = [editorStyle];
     this._draft = null;
     this._activities = [];
-    this._context = { tags: [], points: [], from: null, to: null, load: null, pointsFor: null, loading: false };
+    this._context = { tags: [], points: [], from: null, to: null, load: null, loading: false };
     this._showAll = false;
     this._busy = false;
     this._error = "";
@@ -403,8 +403,8 @@ class TagEditor extends HTMLElement {
    * ([{ id, suggested }]). `context` ({ tags, points, from, to, load }) is
    * the area's other tags over `from`..`to` (ms) and the times worth
    * snapping to (:func:`snapPoints`), shown beside the period being placed;
-   * `load(from, to)` fetches the area's tags when the draft moves outside,
-   * and `pointsFor(tags)` gives the snap points for what it fetched.
+   * `load(from, to)` fetches `{ tags, points }` (the area's tags and its
+   * snap points, detected changes included) when the draft moves outside.
    */
   open(draft, areaName, activities, context = {}) {
     this._draft = { activities: [], note: "", ...draft };
@@ -416,7 +416,6 @@ class TagEditor extends HTMLElement {
       from: context.from ?? null,
       to: context.to ?? null,
       load: context.load ?? null,
-      pointsFor: context.pointsFor ?? null,
       loading: false,
     };
     this._showAll = this._draft.activities.some(
@@ -605,10 +604,9 @@ class TagEditor extends HTMLElement {
       const fetched = await ctx.load(from, to);
       if (this._context !== ctx) return; // reopened meanwhile
       // The fetch covers the old period too, so it is the whole current
-      // picture: a tag deleted meanwhile drops out. Its edges become the
-      // snap points (with the detected changes).
-      const points = ctx.pointsFor ? ctx.pointsFor(fetched) : ctx.points;
-      this.setContext({ tags: fetched, points, from, to });
+      // picture: a tag deleted meanwhile drops out, and the snap points
+      // are that period's tag edges and detected changes.
+      this.setContext({ tags: fetched.tags, points: fetched.points, from, to });
     } catch {
       /* the backend still refuses an overlap on save */
     } finally {
