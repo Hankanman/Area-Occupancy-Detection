@@ -604,6 +604,101 @@ class TestUpgrade:
         )
         assert upgrade.retired_stores("2026.11.1") == []
 
+    @staticmethod
+    def _area_upgrade(old_area: dict, new_area: dict, *, migrated: bool = True) -> dict:
+        """A capture pair differing only in kitchen's config; the target's migrations."""
+        before = _capture()
+        before["entry"]["areas"] = {"kitchen": {"area_id": "kitchen", **old_area}}
+        after = _capture()
+        after["entry"]["areas"] = {"kitchen": {"area_id": "kitchen", **new_area}}
+        if migrated:
+            after["code"] = {
+                **after["code"],
+                "migrated_config": {
+                    "retired_keys": ["wasp_weight", "wasp_motion_timeout"],
+                    "motion_timeout": [300, 90],
+                },
+            }
+        return {"before": before, "after": after}
+
+    def test_migrated_area_config_is_reported_not_flagged(self) -> None:
+        """Wasp in Box 2.0 and the 90 s motion timeout move config on purpose (#705)."""
+        pair = self._area_upgrade(
+            {
+                "wasp_enabled": True,
+                "wasp_weight": 0.85,
+                "wasp_motion_timeout": 300,
+                "motion_timeout": 300,
+            },
+            {"closed_door_hold": True, "motion_timeout": 90},
+        )
+
+        report = upgrade.diff(pair["before"], pair["after"])
+
+        assert report.flags == []
+        assert "- removed kitchen.wasp_weight (was 0.85)  (migrated)" in report.markdown
+        assert (
+            "~ changed kitchen.motion_timeout: 300 -> 90  (migrated)" in report.markdown
+        )
+        assert (
+            "- removed kitchen.wasp_enabled (was true)  (migrated)" in report.markdown
+        )
+
+    def test_a_target_without_the_migrations_still_flags_them(self) -> None:
+        pair = self._area_upgrade(
+            {"wasp_weight": 0.85, "motion_timeout": 300},
+            {"motion_timeout": 90},
+            migrated=False,
+        )
+
+        flags = "\n".join(upgrade.diff(pair["before"], pair["after"]).flags)
+
+        assert "kitchen.wasp_weight" in flags
+        assert "kitchen.motion_timeout" in flags
+
+    def test_a_custom_motion_timeout_changing_is_still_flagged(self) -> None:
+        """Only the legacy default moves; a user's own 120 s must be carried."""
+        pair = self._area_upgrade({"motion_timeout": 120}, {"motion_timeout": 90})
+
+        flags = upgrade.diff(pair["before"], pair["after"]).flags
+
+        assert flags == ["area config ~ changed kitchen.motion_timeout: 120 -> 90"]
+
+    @pytest.mark.parametrize(
+        "new_area",
+        [
+            {},  # no closed_door_hold at all
+            {"closed_door_hold": False},  # an enabled Wasp in Box that ended up off
+        ],
+    )
+    def test_an_enabled_wasp_in_box_lost_is_still_flagged(self, new_area: dict) -> None:
+        pair = self._area_upgrade({"wasp_enabled": True}, new_area)
+
+        flags = "\n".join(upgrade.diff(pair["before"], pair["after"]).flags)
+
+        assert "kitchen.wasp_enabled" in flags
+
+    def test_a_disabled_wasp_in_box_going_is_migrated(self) -> None:
+        pair = self._area_upgrade({"wasp_enabled": False}, {"closed_door_hold": False})
+
+        assert upgrade.diff(pair["before"], pair["after"]).flags == []
+
+    def test_migrated_config_is_read_from_the_ref(self, monkeypatch) -> None:
+        assert upgrade.migrated_config("working") == {
+            "retired_keys": list(const.RETIRED_WASP_KEYS),
+            "motion_timeout": [
+                const.LEGACY_DEFAULT_MOTION_TIMEOUT,
+                const.DEFAULT_MOTION_TIMEOUT,
+            ],
+        }
+        monkeypatch.setattr(
+            upgrade, "_const_source", lambda _ref: "CONF_VERSION = 20\n"
+        )
+        assert upgrade.migrated_config("2026.11.3") == {
+            "retired_keys": [],
+            "motion_timeout": None,
+        }
+
     def test_another_store_removed_is_flagged(self) -> None:
         before = _capture()
         before["stores"] = {"area_occupancy.fusion.x": {"version": 1, "data": {}}}
