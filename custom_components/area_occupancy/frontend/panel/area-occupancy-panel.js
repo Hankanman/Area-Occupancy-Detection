@@ -2846,6 +2846,9 @@ class AreaOccupancyPanel extends HTMLElement {
     if (rangeButton) {
       // Buttons fire click for Enter and Space themselves.
       if (event.type !== "click") return;
+      // The range already shown: nothing to do (a chosen calendar day must
+      // stay that day, not become a centred 24 h window).
+      if (rangeButton.dataset.range === this._range) return;
       // Looking back, the new range keeps the same moment in the middle;
       // live stays live. From the stored range and end, not the drawn
       // model, so a change made while history is loading keeps it too.

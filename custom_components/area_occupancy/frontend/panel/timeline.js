@@ -178,11 +178,19 @@ export function zoomInRange(rangeKey) {
  */
 export function centredEnd(centre, rangeKey, now = Date.now()) {
   const range = rangeOf(rangeKey);
-  let end = Math.round((centre + range.ms / 2) / 60e3) * 60e3;
+  const rounded = Math.round((centre + range.ms / 2) / 60e3) * 60e3;
   // A 24 h end landing on midnight reads as a calendar day (`windowStart`),
-  // which on a clock-change day is 23 or 25 hours and moves the centre. A
-  // minute later it is a plain 24 h window: the centre moves 30 s instead.
-  if (windowStart(rangeKey, end) !== end - range.ms) end += 60e3;
+  // which on a clock-change day is 23 or 25 hours and moves the centre. Of
+  // the minutes either side that make a plain window, take the one whose
+  // midpoint is nearest the centre.
+  const plain = (e) => windowStart(rangeKey, e) === e - range.ms;
+  const end = plain(rounded)
+    ? rounded
+    : [rounded - 60e3, rounded + 60e3]
+        .filter(plain)
+        .reduce((best, e) =>
+          Math.abs(e - range.ms / 2 - centre) < Math.abs(best - range.ms / 2 - centre) ? e : best
+        );
   return end >= now ? null : end;
 }
 

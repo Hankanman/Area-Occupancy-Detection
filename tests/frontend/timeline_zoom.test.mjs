@@ -52,6 +52,20 @@ test("a centred 24 h window stays 24 h long when it would end on a clock-change 
   }
 });
 
+test("off a clock-change midnight, the end minute is chosen by its midpoint", () => {
+  // CodeRabbit's case (#829): centred on 11:59:30 the day before a clock
+  // change, the rounded end is midnight. 23:59 keeps the midpoint 30 s off,
+  // 00:01 would put it 90 s off.
+  const now = Date.parse("2027-01-01T00:00:00Z");
+  for (let day = 0; day < 365; day += 1) {
+    const midnight = new Date(2026, 0, 1 + day).getTime();
+    const centre = midnight - 12 * 3600e3 - 30e3;
+    const end = centredEnd(centre, "24h", now);
+    const mid = (windowStart("24h", end) + end) / 2;
+    assert.ok(Math.abs(mid - centre) <= 30e3, new Date(midnight).toString());
+  }
+});
+
 test("a window that would reach now is the live one", () => {
   const now = at("23:00");
   assert.equal(centredEnd(at("22:55"), "15m", now), null);
