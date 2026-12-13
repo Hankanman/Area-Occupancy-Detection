@@ -378,6 +378,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 `;
 const editorStyle = sheet(editorCss);
 
+/** The windows a context's detected changes cover: its whole period, if it has one. */
+const nearOf = (context) =>
+  context.from !== null && context.from !== undefined && context.to !== null && context.to !== undefined
+    ? [[context.from, context.to]]
+    : [];
+
 /** The tag editor: a sheet over the page, for one new or existing tag. */
 class TagEditor extends HTMLElement {
   constructor() {
@@ -386,7 +392,7 @@ class TagEditor extends HTMLElement {
     this.shadowRoot.adoptedStyleSheets = [editorStyle];
     this._draft = null;
     this._activities = [];
-    this._context = { tags: [], points: [], from: null, to: null, load: null, loading: false };
+    this._context = { tags: [], points: [], from: null, to: null, near: [], load: null, loading: false };
     this._showAll = false;
     this._busy = false;
     this._error = "";
@@ -415,6 +421,8 @@ class TagEditor extends HTMLElement {
       points: context.points || [],
       from: context.from ?? null,
       to: context.to ?? null,
+      // The timeline's suggestions cover the same period as its tags.
+      near: context.near ?? nearOf(context),
       load: context.load ?? null,
       loading: false,
     };
@@ -581,8 +589,10 @@ class TagEditor extends HTMLElement {
 
   /** Swap in a newer context (the area's tags arrived or changed) and redraw. */
   setContext(context) {
-    // A new object (an older load sees it isn't its own), not loading.
-    this._context = { ...this._context, ...context, loading: false };
+    // A new object (an older load sees it isn't its own), not loading. The
+    // timeline's own context brings its window's suggestions with it.
+    const near = context.near ?? ("from" in context ? nearOf(context) : this._context.near);
+    this._context = { ...this._context, ...context, near, loading: false };
     if (this._draft) this._refreshTimes();
   }
 
@@ -596,17 +606,26 @@ class TagEditor extends HTMLElement {
     if (!ctx.load || ctx.loading || !Number.isFinite(d.start)) return;
     const end = d.end === null ? Date.now() : d.end;
     if (!Number.isFinite(end)) return;
-    if (ctx.from !== null && ctx.to !== null && d.start >= ctx.from && end <= ctx.to) return;
-    const from = Math.min(ctx.from ?? d.start, d.start) - 12 * 3600e3;
-    const to = Math.max(ctx.to ?? end, end) + 12 * 3600e3;
+    // Tags must cover the whole draft; detected changes only its two ends
+    // (`near`: the windows they were fetched for), which a draft can leave
+    // while staying inside the tags' period.
+    const tagsCovered = ctx.from !== null && ctx.to !== null && d.start >= ctx.from && end <= ctx.to;
+    const nearCovered = (t) => ctx.near.some(([a, b]) => a <= t && t <= b);
+    if (tagsCovered && nearCovered(d.start) && nearCovered(end)) return;
+    const pad = 12 * 3600e3;
+    const from = Math.min(ctx.from ?? d.start, d.start) - pad;
+    const to = Math.max(ctx.to ?? end, end) + pad;
+    const near = end - d.start <= 2 * pad
+      ? [[d.start - pad, end + pad]]
+      : [[d.start - pad, d.start + pad], [end - pad, end + pad]];
     ctx.loading = true;
     try {
-      const fetched = await ctx.load(from, to);
+      const fetched = await ctx.load(from, to, near);
       if (this._context !== ctx) return; // reopened meanwhile
       // The fetch covers the old period too, so it is the whole current
       // picture: a tag deleted meanwhile drops out, and the snap points
-      // are that period's tag edges and detected changes.
-      this.setContext({ tags: fetched.tags, points: fetched.points, from, to });
+      // are its tag edges and the detected changes near the draft's ends.
+      this.setContext({ tags: fetched.tags, points: fetched.points, from, to, near });
     } catch {
       /* the backend still refuses an overlap on save */
     } finally {

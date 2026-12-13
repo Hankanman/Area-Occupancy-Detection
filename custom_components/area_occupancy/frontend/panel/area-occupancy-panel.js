@@ -938,25 +938,25 @@ class AreaOccupancyPanel extends HTMLElement {
       points: own ? this._snapPoints(excludeId) : [],
       from: own ? this._tags.listFrom : null,
       to: own ? this._tags.listTo : null,
-      load: async (start, end) => {
-        end = Math.min(end, Date.now());
-        const ask = (from, to, suggest) =>
+      load: async (from, to, near) => {
+        const now = Date.now();
+        const ask = (a, b, suggest) =>
           this._hass.callWS({
             type: TAGS,
             area_id: areaId,
-            start: new Date(from).toISOString(),
-            end: new Date(to).toISOString(),
+            start: new Date(a).toISOString(),
+            end: new Date(Math.min(b, now)).toISOString(),
             suggest,
           });
-        // The tags over the whole period. The detected changes come a day
-        // around each end: the backend suggests over at most the latest two
-        // days of an ask, and a snap point is only ever near an end.
-        const day = 24 * 3600e3;
-        const asks = [ask(start, end, false), ask(start, Math.min(start + day, end), true)];
-        if (end - start > day) asks.push(ask(Math.max(end - day, start), end, true));
-        const [whole, ...near] = await Promise.all(asks);
+        // The tags over the whole period; the detected changes only in the
+        // windows `near` the draft's ends, since a snap point is only ever
+        // near an end and the backend suggests over at most two days.
+        const [whole, ...nearby] = await Promise.all([
+          ask(from, to, false),
+          ...near.map(([a, b]) => ask(a, b, true)),
+        ]);
         const tags = whole.tags || [];
-        const suggestions = near.flatMap((r) => r.suggestions || []);
+        const suggestions = nearby.flatMap((r) => r.suggestions || []);
         return { tags, points: snapPoints(tags, suggestions, excludeId) };
       },
     };
@@ -1146,12 +1146,16 @@ class AreaOccupancyPanel extends HTMLElement {
       const [early, earlyPoint, late, latePoint] =
         from <= to ? [from, fromPoint, to, toPoint] : [to, toPoint, from, fromPoint];
       // A snapped end keeps the change's exact time (a start at or after it,
-      // an end at or before it); a free one rounds to the minute.
-      this._openTagEditor({
-        start: earlyPoint ? earlyPoint.ceil : Math.round(early / 60e3) * 60e3,
-        end: Math.min(Date.now(), latePoint ? latePoint.floor : Math.round(late / 60e3) * 60e3),
-        occupied: true,
-      });
+      // an end at or before it); a free one rounds to the minute, unless
+      // that would cross the snapped end (then it keeps its raw time).
+      let start = earlyPoint ? earlyPoint.ceil : Math.round(early / 60e3) * 60e3;
+      let end = Math.min(Date.now(), latePoint ? latePoint.floor : Math.round(late / 60e3) * 60e3);
+      if (end < start) {
+        if (earlyPoint && !latePoint) end = Math.min(Date.now(), late);
+        else if (latePoint && !earlyPoint) start = early;
+      }
+      if (end < start) return;
+      this._openTagEditor({ start, end, occupied: true });
     });
     // Double-clicking the graph zooms in one step around that moment (#788).
     this._content.addEventListener("dblclick", (event) => {
