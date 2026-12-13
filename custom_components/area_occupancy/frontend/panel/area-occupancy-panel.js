@@ -44,7 +44,7 @@ import {
   windowStart,
   zoomInRange,
 } from "./timeline.js";
-import { activityLabel, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
+import { activityLabel, nearestPoint, snapPoints, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
 import "./floor-plan.js";
 import "./config.js";
 import "./setup.js";
@@ -70,6 +70,9 @@ const TAGS_SAVE = "area_occupancy/tags/save";
 const TAGS_DELETE = "area_occupancy/tags/delete";
 // A drag narrower than this (share of the graph) is a click, not a period.
 const MIN_DRAG = 0.01;
+// A dragged edge within this share of the window of a detected change or a
+// tag's edge snaps to it (#788); Alt held drags freely.
+const SNAP_FRACTION = 0.012;
 const AREA_REFRESH_MS = 15000;
 const TIMELINE_REFRESH_MS = 30000;
 const RANGE_STORAGE_KEY = "area-occupancy-timeline-range";
@@ -906,7 +909,25 @@ class AreaOccupancyPanel extends HTMLElement {
     this._tagEditor.dataset.areaId = detail.area_id;
     this._tagReturnFocus = this.shadowRoot.activeElement;
     this.shadowRoot.append(this._tagEditor);
-    this._tagEditor.open(draft, detail.area_name, this._tags.activities);
+    this._tagEditor.open(draft, detail.area_name, this._tags.activities, {
+      tags: this._tags.list,
+      points: this._snapPoints(draft.tag_id),
+    });
+  }
+
+  /** Where a tag's ends may snap: AOD's detected changes and the other tags' edges. */
+  _snapPoints(excludeId = null) {
+    const areaId = this._timelineSource()?.detail?.area_id;
+    const suggestions = areaId && areaId === this._tags.suggestionsArea ? this._tags.suggestions : [];
+    return snapPoints(this._tags.list, suggestions, excludeId);
+  }
+
+  /** The time under a drag, snapped to a nearby change unless Alt is held. */
+  _dragAt(t, event) {
+    const model = this._timelineModel;
+    if (event.altKey || !model || !this._drag) return { t, point: null };
+    const point = nearestPoint(t, this._drag.points, SNAP_FRACTION * (model.end - model.start));
+    return point ? { t: point.t, point } : { t, point: null };
   }
 
   _closeTagEditor() {
@@ -1061,20 +1082,26 @@ class AreaOccupancyPanel extends HTMLElement {
       if (!this._timelineSource()?.detail?.area_id || this._tab !== "area") return;
       const t = this._timeAt(event);
       if (t === null) return;
-      this._drag = { from: t, to: t };
+      this._drag = { from: t, to: t, fromPoint: null, toPoint: null, points: this._snapPoints() };
+      const at = this._dragAt(t, event);
+      Object.assign(this._drag, { from: at.t, to: at.t, fromPoint: at.point });
       event.target.closest(".plot")?.setPointerCapture?.(event.pointerId);
       event.preventDefault();
     });
     this._content.addEventListener("pointerup", (event) => {
       if (!this._drag) return;
-      const { from, to } = this._drag;
+      const { from, to, fromPoint, toPoint } = this._drag;
       this._drag = null;
       this._applyDrag();
       const model = this._timelineModel;
       if (!model || Math.abs(to - from) < MIN_DRAG * (model.end - model.start)) return;
+      const [early, earlyPoint, late, latePoint] =
+        from <= to ? [from, fromPoint, to, toPoint] : [to, toPoint, from, fromPoint];
+      // A snapped end keeps the change's exact time (a start at or after it,
+      // an end at or before it); a free one rounds to the minute.
       this._openTagEditor({
-        start: Math.round(Math.min(from, to) / 60e3) * 60e3,
-        end: Math.min(Date.now(), Math.round(Math.max(from, to) / 60e3) * 60e3),
+        start: earlyPoint ? earlyPoint.ceil : Math.round(early / 60e3) * 60e3,
+        end: Math.min(Date.now(), latePoint ? latePoint.floor : Math.round(late / 60e3) * 60e3),
         occupied: true,
       });
     });
@@ -1982,7 +2009,9 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     this._hoverAt = this._timeAt(event);
     if (this._drag && this._hoverAt !== null) {
-      this._drag.to = this._hoverAt;
+      const at = this._dragAt(this._hoverAt, event);
+      this._drag.to = at.t;
+      this._drag.toPoint = at.point;
       this._applyDrag();
     }
     this._applyHover();

@@ -126,6 +126,149 @@ export const fromLocalValue = (value) => {
   return Number.isFinite(t) ? t : null;
 };
 
+// --- Snapping and clashes (#788) ---------------------------------------------
+//
+// The backend keeps times to the microsecond and Date.parse drops the last
+// three digits. A start snapped to a tag's end must not fall that fraction
+// of a millisecond before it (an overlap), so a snap point keeps both: the
+// millisecond at or after it (`ceil`, for a start) and the one at or before
+// it (`floor`, for an end). They differ by 1 ms at most, unseen.
+
+/** An ISO time as [floor, ceil] epoch milliseconds. */
+export function msBounds(iso) {
+  const floor = Date.parse(iso);
+  const frac = /\.(\d+)/.exec(String(iso))?.[1] ?? "";
+  return [floor, /[1-9]/.test(frac.slice(3)) ? floor + 1 : floor];
+}
+
+/**
+ * The times worth snapping a tag's ends to: each edge of AOD's suggestions
+ * (its detected occupied/clear and activity changes, slivers already merged)
+ * and of the area's tags. Sorted, one per millisecond, each with what begins
+ * or ends there: [{ t, floor, ceil, what }].
+ */
+export function snapPoints(tags, suggestions, excludeId = null) {
+  const byTime = new Map();
+  const add = (iso, what) => {
+    if (!iso) return;
+    const [floor, ceil] = msBounds(iso);
+    if (!Number.isFinite(floor)) return;
+    const point = byTime.get(floor) ?? { t: floor, floor, ceil, what: [] };
+    point.ceil = Math.max(point.ceil, ceil);
+    if (!point.what.includes(what)) point.what.push(what);
+    byTime.set(floor, point);
+  };
+  for (const s of suggestions || []) {
+    add(s.start, `AOD: ${tagSummary(s)} starts`);
+    add(s.end, `AOD: ${tagSummary(s)} ends`);
+  }
+  for (const tag of tags || []) {
+    if (tag.id === excludeId) continue;
+    add(tag.start, `Tag ${tagSummary(tag)} starts`);
+    add(tag.end, `Tag ${tagSummary(tag)} ends`);
+  }
+  return [...byTime.values()].sort((a, b) => a.t - b.t);
+}
+
+/** The snap point nearest `t` within `tolerance` ms, or null. */
+export function nearestPoint(t, points, tolerance) {
+  let best = null;
+  for (const p of points || []) {
+    const d = Math.abs(p.t - t);
+    if (d <= tolerance && (best === null || d < Math.abs(best.t - t))) best = p;
+  }
+  return best;
+}
+
+/**
+ * The snap points within `within` ms of `t`, nearest first, at most `limit`,
+ * and none at `t` itself (it is already there).
+ */
+export function nearbyPoints(t, points, within = 2 * 3600e3, limit = 4) {
+  if (t === null || t === undefined || !Number.isFinite(t)) return [];
+  return (points || [])
+    .filter((p) => p.floor !== t && p.ceil !== t && Math.abs(p.t - t) <= within)
+    .sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))
+    .slice(0, limit)
+    .sort((a, b) => a.t - b.t);
+}
+
+/**
+ * The area's tags a draft ({ tag_id?, start, end (ms or null) }) would clash
+ * with on saving, by the backend's own rules (data/tags.py async_save):
+ * touching ends don't overlap; a moment overlaps a period it falls strictly
+ * inside; an open tag that started earlier is ended by the draft, not
+ * clashed with; an open draft may have no tag after it; and no draft may
+ * run past the start of an open tag after it.
+ */
+export function clashingTags(tags, draft, now = Date.now()) {
+  const start = draft.start;
+  if (start === null || start === undefined || !Number.isFinite(start)) return [];
+  const draftEnd = draft.end === null ? now : draft.end;
+  if (!Number.isFinite(draftEnd)) return [];
+  return (tags || []).filter((tag) => {
+    if (tag.id === draft.tag_id) return false;
+    const from = Date.parse(tag.start);
+    let to = tag.end ? Date.parse(tag.end) : now;
+    if (!tag.end && from < start) to = start; // the draft ends it
+    if (draft.end === null && from >= start) return true;
+    if (!tag.end && from >= start && (draft.end === null || draft.end > from)) return true;
+    const aMoment = from === to;
+    const bMoment = start === draftEnd;
+    if (aMoment && bMoment) return from === start;
+    if (aMoment) return start < from && from < draftEnd;
+    if (bMoment) return from < start && start < to;
+    return from < draftEnd && start < to;
+  });
+}
+
+const clock = (ms) => {
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+const dayOf = (ms) => new Date(ms).toDateString();
+/** "18:42", with the day when it isn't `relativeTo`'s day: "Sat 18:42". */
+export function shortTime(ms, relativeTo = ms) {
+  if (dayOf(ms) === dayOf(relativeTo)) return clock(ms);
+  return `${new Date(ms).toLocaleDateString(undefined, { weekday: "short" })} ${clock(ms)}`;
+}
+
+/**
+ * The other tags around a draft, as a small band: the draft's own period
+ * outlined, the area's other tags beside it (clashing ones marked), so a
+ * period can be placed without guessing where its neighbours are.
+ */
+export function contextBandHtml(tags, draft, now = Date.now()) {
+  const start = draft.start;
+  const end = draft.end === null ? now : draft.end;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return "";
+  const margin = Math.max(15 * 60e3, (end - start) * 0.5);
+  const from = start - margin;
+  const to = Math.min(now, end + margin);
+  const span = Math.max(to - from, 1);
+  const x = (t) => Math.min(100, Math.max(0, ((t - from) / span) * 100));
+  const clashes = new Set(clashingTags(tags, draft, now).map((t) => t.id));
+  const others = (tags || [])
+    .filter((tag) => tag.id !== draft.tag_id)
+    .map((tag) => {
+      const a = Date.parse(tag.start);
+      const b = tag.end ? Date.parse(tag.end) : now;
+      if (b < from || a > to) return "";
+      const left = x(a);
+      const width = Math.max(0, x(b) - left);
+      return `<span class="ctx-tag ${tag.occupied ? "occupied" : "clear"}${clashes.has(tag.id) ? " clash" : ""}"
+        title="${escape(tagSummary(tag))}, ${escape(shortTime(a))}–${tag.end ? escape(shortTime(b, a)) : "now"}"
+        style="inset-inline-start: ${left.toFixed(2)}%; width: max(3px, ${width.toFixed(2)}%)"></span>`;
+    })
+    .join("");
+  const left = x(start);
+  const width = Math.max(0, x(end) - left);
+  return `<div class="ctx-band" aria-hidden="true">${others}
+      <span class="ctx-draft" style="inset-inline-start: ${left.toFixed(2)}%; width: max(3px, ${width.toFixed(2)}%)"></span>
+    </div>
+    <div class="ctx-axis" aria-hidden="true"><span>${escape(shortTime(from))}</span><span>${escape(shortTime(to, from))}</span></div>`;
+}
+
 const editorCss = `
 :host { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; }
 .backdrop { position: absolute; inset: 0; background: rgb(0 0 0 / .32); }
@@ -179,6 +322,29 @@ textarea { min-height: 64px; resize: vertical; }
 .more { margin-block-start: var(--ha-space-2, 8px); background: none; border: none; padding: 0; font: inherit; color: var(--primary-color, #009ac7); cursor: pointer; }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 1px; }
 .error { color: var(--error-color, #db4437); margin: 0 0 var(--ha-space-3, 12px); }
+.snaps { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-1, 4px); margin-block-start: var(--ha-space-1, 4px); min-height: 0; }
+.snaps:empty { display: none; }
+.snap-label { font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color, #5e5e5e); }
+.snap {
+  font: inherit; font-size: var(--ha-font-size-s, 12px); cursor: pointer;
+  padding: 2px var(--ha-space-2, 8px); color: var(--primary-color, #009ac7); background: none;
+  border: 1px solid var(--divider-color, #0000001f); border-radius: var(--ha-border-radius-pill, 9999px);
+}
+.snap:hover { border-color: var(--primary-color, #009ac7); }
+.context { margin-block-end: var(--ha-space-4, 16px); }
+.context:empty { display: none; }
+.context .field { font-weight: var(--ha-font-weight-medium, 500); display: block; margin-block-end: var(--ha-space-1, 4px); }
+.ctx-band {
+  position: relative; height: 18px; border-radius: var(--ha-border-radius-sm, 4px);
+  background: color-mix(in srgb, var(--divider-color, #0000001f) 35%, transparent);
+}
+.ctx-tag, .ctx-draft { position: absolute; inset-block: 2px; box-sizing: border-box; border-radius: 3px; }
+.ctx-tag { --tag-c: var(--success-color, #43a047); border: 1px solid var(--tag-c); background: color-mix(in srgb, var(--tag-c) 30%, var(--card-background-color, #fff)); }
+.ctx-tag.clear { --tag-c: var(--secondary-text-color, #5e5e5e); }
+.ctx-tag.clash { --tag-c: var(--error-color, #db4437); }
+.ctx-draft { inset-block: 0; border: 2px solid var(--primary-color, #009ac7); background: color-mix(in srgb, var(--primary-color, #009ac7) 14%, transparent); }
+.ctx-axis { display: flex; justify-content: space-between; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color, #5e5e5e); margin-block-start: 2px; }
+.clash { color: var(--error-color, #db4437); margin: var(--ha-space-2, 8px) 0 0; }
 .actions { display: flex; align-items: center; gap: var(--ha-space-2, 8px); margin-block-start: var(--ha-space-4, 16px); }
 .actions .spacer { flex: 1; }
 `;
@@ -192,6 +358,7 @@ class TagEditor extends HTMLElement {
     this.shadowRoot.adoptedStyleSheets = [editorStyle];
     this._draft = null;
     this._activities = [];
+    this._context = { tags: [], points: [] };
     this._showAll = false;
     this._busy = false;
     this._error = "";
@@ -205,12 +372,15 @@ class TagEditor extends HTMLElement {
   /**
    * Open for `draft` ({ tag_id?, start, end (ms or null), occupied,
    * activities, note }) in `areaName`, offering `activities`
-   * ([{ id, suggested }]).
+   * ([{ id, suggested }]). `context` ({ tags, points }) is the area's other
+   * tags and the times worth snapping to (:func:`snapPoints`), shown beside
+   * the period being placed.
    */
-  open(draft, areaName, activities) {
+  open(draft, areaName, activities, context = {}) {
     this._draft = { activities: [], note: "", ...draft };
     this._areaName = areaName;
     this._activities = activities || [];
+    this._context = { tags: context.tags || [], points: context.points || [] };
     this._showAll = this._draft.activities.some(
       (id) => !this._activities.find((a) => a.id === id && a.suggested)
     );
@@ -281,14 +451,17 @@ class TagEditor extends HTMLElement {
           <div>
             <label class="field" for="start">From</label>
             <input id="start" type="datetime-local" data-field="start" value="${d.start ? localValue(d.start) : ""}" max="${localValue(Date.now())}">
+            <div class="snaps" data-snaps="start">${this._snapsHtml("start")}</div>
           </div>
           <div>
             <label class="field" for="end">Until</label>
             <input id="end" type="datetime-local" data-field="end" value="${d.end ? localValue(d.end) : ""}"
               max="${localValue(Date.now())}"${d.end === null ? " disabled" : ""}>
+            <div class="snaps" data-snaps="end">${this._snapsHtml("end")}</div>
           </div>
         </fieldset>
         <label class="open-row"><input type="checkbox" data-field="open"${d.end === null ? " checked" : ""}> Still going: ends at the next tag, or when ended</label>
+        <div class="context" data-context>${this._contextHtml()}</div>
         <fieldset>
           <legend>What was happening? <span class="secondary">(optional)</span></legend>
           <div class="chips">${chips}</div>
@@ -310,6 +483,56 @@ class TagEditor extends HTMLElement {
     }
   }
 
+  /** Buttons that move one end to a nearby detected change or tag edge. */
+  _snapsHtml(field) {
+    const d = this._draft;
+    const value = d[field];
+    if (field === "end" && value === null) return "";
+    const near = nearbyPoints(value, this._context.points);
+    if (!near.length) return "";
+    const buttons = near
+      .map((p) => {
+        const label = shortTime(p.t, value ?? p.t);
+        return `<button type="button" class="snap" data-snap-field="${field}" data-snap-at="${p.t}"
+          title="${escape(p.what.join("; "))}" aria-label="${field === "start" ? "Start" : "End"} at ${escape(label)}: ${escape(p.what.join("; "))}">${escape(label)}</button>`;
+      })
+      .join("");
+    return `<span class="snap-label">Changes near:</span>${buttons}`;
+  }
+
+  /** The band of the area's other tags around the period, and any clash. */
+  _contextHtml() {
+    const d = this._draft;
+    const others = this._context.tags.filter((t) => t.id !== d.tag_id);
+    const band = others.length ? contextBandHtml(others, d) : "";
+    const clashes = clashingTags(others, d);
+    const warning = clashes.length
+      ? `<p class="clash" role="status">Overlaps ${clashes
+          .map((t) => {
+            const a = Date.parse(t.start);
+            const span = t.end ? `${shortTime(a)}–${shortTime(Date.parse(t.end), a)}` : `${shortTime(a)} onwards`;
+            return `<b>${escape(tagSummary(t))}</b> (${escape(span)})`;
+          })
+          .join(", ")}. Tags in one area can't overlap: move the times, or change that tag first.</p>`
+      : "";
+    if (!band && !warning) return "";
+    return `${band ? `<span class="field">Other tags around this period</span>${band}` : ""}${warning}`;
+  }
+
+  /** Redraw what follows the times, leaving the inputs (and typing) alone. */
+  _refreshTimes() {
+    for (const field of ["start", "end"]) {
+      const box = this.shadowRoot.querySelector(`[data-snaps="${field}"]`);
+      if (box) box.innerHTML = this._snapsHtml(field);
+    }
+    const context = this.shadowRoot.querySelector("[data-context]");
+    if (context) context.innerHTML = this._contextHtml();
+    if (this._draft.suggestion) {
+      const save = this.shadowRoot.querySelector("[data-save]");
+      if (save) save.textContent = this._corrected() ? "Save correction" : "Accept";
+    }
+  }
+
   _onInput(event) {
     const field = event.target.dataset?.field;
     if (!field) return;
@@ -317,10 +540,7 @@ class TagEditor extends HTMLElement {
     if (field === "start") d.start = fromLocalValue(event.target.value);
     else if (field === "end") d.end = fromLocalValue(event.target.value);
     else if (field === "note") d.note = event.target.value;
-    if (d.suggestion && (field === "start" || field === "end")) {
-      const save = this.shadowRoot.querySelector("[data-save]");
-      if (save) save.textContent = this._corrected() ? "Save correction" : "Accept";
-    }
+    if (field === "start" || field === "end") this._refreshTimes();
     else if (field === "open") {
       d.end = event.target.checked ? null : Date.now();
       this._render();
@@ -336,6 +556,20 @@ class TagEditor extends HTMLElement {
       this._refocus = attr ? `[${attr}="${pressed.getAttribute(attr)}"]` : ".chip";
     }
     if (t.closest("[data-close]")) return this._close();
+    const snap = t.closest("[data-snap-field]");
+    if (snap) {
+      const field = snap.dataset.snapField;
+      const point = this._context.points.find((p) => p.t === Number(snap.dataset.snapAt));
+      if (!point) return;
+      // A start at or after the change, an end at or before it (msBounds).
+      this._draft[field] = field === "start" ? point.ceil : point.floor;
+      const input = this.shadowRoot.querySelector(`#${field}`);
+      if (input) {
+        input.value = localValue(this._draft[field]);
+        input.focus();
+      }
+      return this._refreshTimes();
+    }
     const occupied = t.closest("[data-occupied]");
     if (occupied) {
       this._draft.occupied = occupied.dataset.occupied === "true";
