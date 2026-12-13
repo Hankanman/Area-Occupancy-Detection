@@ -204,7 +204,10 @@ export function nearestPoint(t, points, tolerance) {
  * The snap points within `within` ms of `t`, nearest first, at most `limit`,
  * and none at `t` itself (it is already there).
  */
-export function nearbyPoints(t, points, within = 2 * 3600e3, limit = 4, field = "start") {
+/** How far from an end the editor offers snap points. */
+export const NEAR_WITHIN = 2 * 3600e3;
+
+export function nearbyPoints(t, points, within = NEAR_WITHIN, limit = 4, field = "start") {
   if (t === null || t === undefined || !Number.isFinite(t)) return [];
   // Hidden only where choosing it would change nothing: a start snaps to a
   // point's ceil, an end to its floor.
@@ -605,12 +608,13 @@ class TagEditor extends HTMLElement {
     const d = this._draft;
     if (!ctx.load || ctx.loading || !Number.isFinite(d.start)) return;
     const end = d.end === null ? Date.now() : d.end;
-    if (!Number.isFinite(end)) return;
-    // Tags must cover the whole draft; detected changes only its two ends
-    // (`near`: the windows they were fetched for), which a draft can leave
-    // while staying inside the tags' period.
+    // A reversed draft (being typed) has no period to fetch: Save refuses it.
+    if (!Number.isFinite(end) || end < d.start) return;
+    // Tags must cover the whole draft; detected changes the stretch around
+    // each end that snap buttons are offered from (`near`: the windows they
+    // were fetched for), which a draft can leave while inside the tags' period.
     const tagsCovered = ctx.from !== null && ctx.to !== null && d.start >= ctx.from && end <= ctx.to;
-    const nearCovered = (t) => ctx.near.some(([a, b]) => a <= t && t <= b);
+    const nearCovered = (t) => ctx.near.some(([a, b]) => a <= t - NEAR_WITHIN && t + NEAR_WITHIN <= b);
     if (tagsCovered && nearCovered(d.start) && nearCovered(end)) return;
     const pad = 12 * 3600e3;
     const from = Math.min(ctx.from ?? d.start, d.start) - pad;
