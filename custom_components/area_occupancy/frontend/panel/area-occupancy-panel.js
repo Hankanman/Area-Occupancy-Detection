@@ -2847,9 +2847,10 @@ class AreaOccupancyPanel extends HTMLElement {
       // Buttons fire click for Enter and Space themselves.
       if (event.type !== "click") return;
       // Looking back, the new range keeps the same moment in the middle;
-      // live stays live.
-      const model = this._timelineModel;
-      const centre = this._timelineEnd !== null && model ? (model.start + model.end) / 2 : null;
+      // live stays live. From the stored range and end, not the drawn
+      // model, so a change made while history is loading keeps it too.
+      const end = this._timelineEnd;
+      const centre = end !== null ? (windowStart(this._range, end) + end) / 2 : null;
       this._zoomTo(rangeButton.dataset.range, centre);
       return;
     }

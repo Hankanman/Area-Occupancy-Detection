@@ -38,6 +38,20 @@ test("a zoomed window is centred on the moment, to the minute", () => {
   assert.equal(centredEnd(at("10:00"), "6h", now), at("13:00"));
 });
 
+test("a centred 24 h window stays 24 h long when it would end on a clock-change midnight", () => {
+  // Whatever the zone running the test, a centred window's start is 24 h
+  // before its end and the centre within a minute of the moment asked for.
+  const now = Date.parse("2027-01-01T00:00:00Z");
+  for (let day = 0; day < 365; day += 1) {
+    const midnight = new Date(2026, 0, 1 + day).getTime(); // local midnight
+    const centre = midnight - 12 * 3600e3;
+    const end = centredEnd(centre, "24h", now);
+    const start = windowStart("24h", end);
+    assert.equal(end - start, 24 * 3600e3, new Date(midnight).toString());
+    assert.ok(Math.abs((start + end) / 2 - centre) <= 60e3);
+  }
+});
+
 test("a window that would reach now is the live one", () => {
   const now = at("23:00");
   assert.equal(centredEnd(at("22:55"), "15m", now), null);

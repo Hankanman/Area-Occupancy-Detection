@@ -177,7 +177,12 @@ export function zoomInRange(rangeKey) {
  * or null (live) once it would reach now. Zooming keeps the moment in view.
  */
 export function centredEnd(centre, rangeKey, now = Date.now()) {
-  const end = Math.round((centre + rangeOf(rangeKey).ms / 2) / 60e3) * 60e3;
+  const range = rangeOf(rangeKey);
+  let end = Math.round((centre + range.ms / 2) / 60e3) * 60e3;
+  // A 24 h end landing on midnight reads as a calendar day (`windowStart`),
+  // which on a clock-change day is 23 or 25 hours and moves the centre. A
+  // minute later it is a plain 24 h window: the centre moves 30 s instead.
+  if (windowStart(rangeKey, end) !== end - range.ms) end += 60e3;
   return end >= now ? null : end;
 }
 
