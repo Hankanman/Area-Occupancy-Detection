@@ -576,7 +576,8 @@ class TagEditor extends HTMLElement {
    */
   _clashDraft() {
     const d = this._draft;
-    const s = d.suggestion;
+    // A suggestion, or the stored tag being edited: either kept its exact time.
+    const s = d.suggestion || d.orig;
     if (!s) return d;
     return {
       ...d,
@@ -597,6 +598,27 @@ class TagEditor extends HTMLElement {
     const near = context.near ?? ("from" in context ? nearOf(context) : this._context.near);
     this._context = { ...this._context, ...context, near, loading: false };
     if (this._draft) this._refreshTimes();
+  }
+
+  /**
+   * The timeline's fresh tags for its window (`from`..`to`). Inside a wider
+   * context the editor already fetched, they replace only that window's
+   * share (tags touching it, snap points within it), so the wider period
+   * isn't lost and fetched again on every refresh; otherwise they become
+   * the context.
+   */
+  refreshContext(context) {
+    const ctx = this._context;
+    const { from, to } = context;
+    const wider =
+      ctx.from !== null && ctx.to !== null && from !== null && to !== null &&
+      ctx.from <= from && to <= ctx.to;
+    if (!wider) return this.setContext(context);
+    const touches = (tag) => Date.parse(tag.start) <= to && (tag.end ? Date.parse(tag.end) : Date.now()) >= from;
+    const tags = [...ctx.tags.filter((t) => !touches(t)), ...context.tags];
+    const points = [...ctx.points.filter((p) => p.t < from || p.t > to), ...context.points].sort((a, b) => a.t - b.t);
+    // Keeps the wider period and its detected-change windows.
+    this.setContext({ tags, points, from: ctx.from, to: ctx.to, near: ctx.near });
   }
 
   /**
@@ -640,12 +662,29 @@ class TagEditor extends HTMLElement {
   /** Redraw what follows the times, leaving the inputs (and typing) alone. */
   _refreshTimes() {
     this._widenContext();
+    // A redraw mustn't drop keyboard focus out of the dialog: a focused snap
+    // button (or overlap choice) is found again by what it does.
+    const focused = this.shadowRoot.activeElement;
+    const refocus = focused?.matches?.("[data-snap-at], [data-overlap]")
+      ? focused.dataset.snapAt
+        ? `[data-snap-field="${focused.dataset.snapField}"][data-snap-at="${focused.dataset.snapAt}"]`
+        : `[data-overlap="${focused.dataset.overlap}"]`
+      : null;
+    // Only what changed is rewritten, so the clash status isn't re-announced.
+    const replace = (el, html) => {
+      if (el && el.dataset.html !== html) {
+        el.innerHTML = html;
+        el.dataset.html = html;
+      }
+    };
     for (const field of ["start", "end"]) {
-      const box = this.shadowRoot.querySelector(`[data-snaps="${field}"]`);
-      if (box) box.innerHTML = this._snapsHtml(field);
+      replace(this.shadowRoot.querySelector(`[data-snaps="${field}"]`), this._snapsHtml(field));
     }
-    const context = this.shadowRoot.querySelector("[data-context]");
-    if (context) context.innerHTML = this._contextHtml();
+    replace(this.shadowRoot.querySelector("[data-context]"), this._contextHtml());
+    if (refocus && this.shadowRoot.activeElement !== focused) {
+      const again = this.shadowRoot.querySelector(refocus);
+      (again || this.shadowRoot.querySelector(focused.dataset.snapField ? `#${focused.dataset.snapField}` : "[data-save]"))?.focus();
+    }
     if (this._draft.suggestion) {
       const save = this.shadowRoot.querySelector("[data-save]");
       if (save) save.textContent = this._corrected() ? "Save correction" : "Accept";
@@ -657,7 +696,9 @@ class TagEditor extends HTMLElement {
     if (!field) return;
     const d = this._draft;
     if (field === "start") d.start = fromLocalValue(event.target.value);
-    else if (field === "end") d.end = fromLocalValue(event.target.value);
+    // Cleared or half-typed is no time (NaN), not "still going" (null, the
+    // checkbox's): Save then asks for one.
+    else if (field === "end") d.end = fromLocalValue(event.target.value) ?? Number.NaN;
     else if (field === "note") d.note = event.target.value;
     if (field === "start" || field === "end") this._refreshTimes();
     else if (field === "open") {
@@ -732,13 +773,14 @@ class TagEditor extends HTMLElement {
       note: d.note.trim(),
     };
     if (d.tag_id) payload.tag_id = d.tag_id;
-    if (d.suggestion) {
-      const s = d.suggestion;
-      payload.source = this._corrected() ? "corrected" : "accepted";
-      // An untouched end keeps the server's own precision (µs), so it can't
-      // overlap the real tag it was cut against by a rounding error.
+    if (d.suggestion) payload.source = this._corrected() ? "corrected" : "accepted";
+    // An untouched end (of a suggestion, or of the tag being edited) keeps
+    // the server's own precision (µs), so it can't overlap the tag next to
+    // it by a rounding error.
+    const s = d.suggestion || d.orig;
+    if (s) {
       if (d.start === Date.parse(s.start)) payload.start = s.start;
-      if (d.end !== null && d.end === Date.parse(s.end)) payload.end = s.end;
+      if (d.end !== null && s.end && d.end === Date.parse(s.end)) payload.end = s.end;
     }
     this.dispatchEvent(new CustomEvent("tag-save", { bubbles: true, composed: true, detail: payload }));
   }

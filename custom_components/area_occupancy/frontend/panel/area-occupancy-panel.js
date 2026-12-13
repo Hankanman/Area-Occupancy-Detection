@@ -708,16 +708,21 @@ class AreaOccupancyPanel extends HTMLElement {
         suggestionsArea: areaId,
         error: null,
       });
-      // An editor open on this area takes the fresh tags (#788).
+      // An editor open on this area takes the fresh tags (#788), merged
+      // into a wider context it already fetched rather than replacing it.
       const editor = this._tagEditor;
       if (editor?.isConnected && editor.dataset.areaId === areaId) {
         const { from, to, tags, points } = this._editorContext(areaId, editor.editingId());
-        editor.setContext({ from, to, tags, points });
+        editor.refreshContext({ from, to, tags, points });
       }
     } catch (err) {
       if (key !== this._tags.key) return;
       this._tags.error = err?.message || String(err);
       this._tags.suggestions = [];
+      // Its detected changes are gone: the list no longer stands for a
+      // fetched period, so an editor fetches what it needs.
+      this._tags.listFrom = null;
+      this._tags.listTo = null;
     }
     this._renderContent();
   }
@@ -2890,6 +2895,8 @@ class AreaOccupancyPanel extends HTMLElement {
           occupied: tag.occupied,
           activities: [...(tag.activities || [])],
           note: tag.note || "",
+          // Its stored times, to the microsecond, kept while untouched.
+          orig: { start: tag.start, end: tag.end },
         });
       }
       return;
