@@ -18,6 +18,8 @@ import { sheet } from "./styles.js";
 
 /** Time ranges the chart offers, longest last. */
 export const RANGES = [
+  // Short enough to place a tag to the minute (#788).
+  { key: "15m", label: "15 min", ms: 15 * 60e3, tick: 2 * 60e3 },
   { key: "1h", label: "1 h", ms: 3600e3, tick: 10 * 60e3 },
   { key: "6h", label: "6 h", ms: 6 * 3600e3, tick: 3600e3 },
   { key: "24h", label: "24 h", ms: 24 * 3600e3, tick: 3 * 3600e3 },
@@ -162,6 +164,34 @@ export function windowStart(rangeKey, end) {
   const range = rangeOf(rangeKey);
   if (range.key === "24h" && end === startOfDay(end)) return addDays(end, -1);
   return end - range.ms;
+}
+
+/** The next shorter range than `rangeKey`, or null at the shortest. */
+export function zoomInRange(rangeKey) {
+  const i = RANGES.findIndex((r) => r.key === rangeKey);
+  return i > 0 ? RANGES[i - 1].key : null;
+}
+
+/**
+ * Where a `rangeKey` window centred on `centre` ends (#788): to the minute,
+ * or null (live) once it would reach now. Zooming keeps the moment in view.
+ */
+export function centredEnd(centre, rangeKey, now = Date.now()) {
+  const range = rangeOf(rangeKey);
+  const rounded = Math.round((centre + range.ms / 2) / 60e3) * 60e3;
+  // A 24 h end landing on midnight reads as a calendar day (`windowStart`),
+  // which on a clock-change day is 23 or 25 hours and moves the centre. Of
+  // the minutes either side that make a plain window, take the one whose
+  // midpoint is nearest the centre.
+  const plain = (e) => windowStart(rangeKey, e) === e - range.ms;
+  const end = plain(rounded)
+    ? rounded
+    : [rounded - 60e3, rounded + 60e3]
+        .filter(plain)
+        .reduce((best, e) =>
+          Math.abs(e - range.ms / 2 - centre) < Math.abs(best - range.ms / 2 - centre) ? e : best
+        );
+  return end >= now ? null : end;
 }
 
 /** The history request for one area over one window ending at `end`. */
@@ -479,7 +509,7 @@ export function timelineHtml(
     now = Date.now(),
     probabilityLabel = "Probability",
     tags = "", // the tag band (tags.js), under the time axis
-    help = "Select a sensor in the key to show or hide it. Numeric sensors each have their own scale: their range over this window with 30% room above and below, so small drift stays small and real jumps stand out. Hover for their values.",
+    help = "Select a sensor in the key to show or hide it. Numeric sensors each have their own scale: their range over this window with 30% room above and below, so small drift stays small and real jumps stand out. Hover for their values; double-click the graph to zoom in there.",
   }
 ) {
   const picker = `
