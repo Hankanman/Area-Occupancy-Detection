@@ -182,6 +182,75 @@ def retired_stores(ref: str) -> list[str]:
     ]
 
 
+def migrated_config(ref: str) -> dict[str, Any]:
+    """Area config a ref's migrations drop or move on purpose.
+
+    Read from that ref's ``const.py``, like :func:`retired_stores`: an upgrade
+    to a ref without them must flag the same changes. ``retired_keys`` are the
+    wasp settings Wasp in Box 2.0 (#705) removes; ``motion_timeout`` is the
+    ``[legacy, new]`` default pair, for areas still on the legacy value.
+
+    Args:
+        ref: A git ref, or ``working``.
+
+    Returns:
+        ``{"retired_keys": [...], "motion_timeout": [legacy, new] | None}``.
+    """
+    source = _const_source(ref)
+    block = re.search(r"^RETIRED_WASP_KEYS\b.*?^\)", source, re.MULTILINE | re.DOTALL)
+    retired = re.findall(r'"([a-z0-9_]+)"', block.group(0)) if block else []
+    legacy = re.search(
+        r"^LEGACY_DEFAULT_MOTION_TIMEOUT\b[^=\n]*=\s*(\d+)", source, re.MULTILINE
+    )
+    default = re.search(
+        r"^DEFAULT_MOTION_TIMEOUT\b[^=\n]*=\s*(\d+)", source, re.MULTILINE
+    )
+    return {
+        "retired_keys": retired,
+        "motion_timeout": (
+            [int(legacy.group(1)), int(default.group(1))]
+            if legacy and default
+            else None
+        ),
+    }
+
+
+def _migrated(
+    change: str,
+    area_id: str,
+    old: dict[str, Any],
+    new: dict[str, Any],
+    migrated: dict[str, Any],
+) -> bool:
+    """Whether an area config change is one the target's migrations make on purpose.
+
+    Strict, so a real loss still shows: a retired key may go; ``wasp_enabled``
+    only goes with its value carried into ``closed_door_hold`` (an enabled
+    Wasp in Box that ended up off is not migrated); a motion timeout only
+    moves from exactly the legacy default to exactly the new one.
+
+    Args:
+        change: One line from :func:`_changes`.
+        area_id: The area.
+        old: Its config before the upgrade.
+        new: Its config after.
+        migrated: The target's :func:`migrated_config`.
+
+    Returns:
+        True if the change is intended.
+    """
+    retired = migrated.get("retired_keys") or []
+    if any(change.startswith(f"- removed {area_id}.{key} ") for key in retired):
+        return True
+    if retired and change.startswith(f"- removed {area_id}.wasp_enabled "):
+        hold = new.get("closed_door_hold")
+        return hold is not None and (not old.get("wasp_enabled") or bool(hold))
+    pair = migrated.get("motion_timeout")
+    if pair and change.startswith(f"~ changed {area_id}.motion_timeout:"):
+        return [old.get("motion_timeout"), new.get("motion_timeout")] == pair
+    return False
+
+
 def _stored_entry_version(instance: Instance, timeout: float = 60.0) -> int | None:
     """Wait for the entry to reach disk and return its stored version.
 
@@ -243,6 +312,8 @@ def install_code(instance: Instance, ref: str) -> str:
         "version": version,
         # Stores this code deletes on purpose, for the diff (#745).
         "retired_stores": retired_stores(ref),
+        # Area config its migrations drop or move on purpose (#705, #745).
+        "migrated_config": migrated_config(ref),
     }
     instance.save()
     return f"{ref} ({sha}, manifest {version})"
@@ -1054,6 +1125,7 @@ def diff(before: dict[str, Any], after: dict[str, Any]) -> Report:
         body.extend([f"## {title}", "", *(lines or ["(no change)"]), ""])
 
     old, new = before["entry"], after["entry"]
+    migrated = (after.get("code") or {}).get("migrated_config") or {}
     lines = [
         (
             f"- version {old['version']}.{old['minor_version']} -> "
@@ -1064,9 +1136,11 @@ def diff(before: dict[str, Any], after: dict[str, Any]) -> Report:
         if area_id not in new["areas"]:
             flags.append(f"area {area_id} missing after upgrade")
             continue
-        for change in _changes(
-            old["areas"].get(area_id, {}), new["areas"][area_id], area_id
-        ):
+        was, now = old["areas"].get(area_id, {}), new["areas"][area_id]
+        for change in _changes(was, now, area_id):
+            if _migrated(change, area_id, was, now, migrated):
+                lines.append(f"    {change}  (migrated)")
+                continue
             lines.append(f"    {change}")
             if not change.startswith("+"):
                 flags.append(f"area config {change}")
