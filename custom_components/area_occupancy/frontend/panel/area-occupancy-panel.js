@@ -711,8 +711,10 @@ class AreaOccupancyPanel extends HTMLElement {
       // An editor open on this area takes the fresh tags (#788).
       const editor = this._tagEditor;
       if (editor?.isConnected && editor.dataset.areaId === areaId) {
-        const { from, to, tags, points } = this._editorContext(areaId, editor.editingId());
-        editor.setContext({ from, to, tags, points });
+        // Everything but `load` (unchanged): `pointsFor` holds the fresh
+        // suggestions, for a period later moved outside the window.
+        const { from, to, tags, points, pointsFor } = this._editorContext(areaId, editor.editingId());
+        editor.setContext({ from, to, tags, points, pointsFor });
       }
     } catch (err) {
       if (key !== this._tags.key) return;
