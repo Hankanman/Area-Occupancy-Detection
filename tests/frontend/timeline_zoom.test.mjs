@@ -1,0 +1,45 @@
+// Zooming the timeline (frontend/panel/timeline.js, #788): a 15-minute range,
+// and a window that keeps the moment in view when it zooms.
+import assert from "node:assert/strict";
+import test from "node:test";
+
+// timeline.js builds a stylesheet on import.
+globalThis.CSSStyleSheet ??= class {
+  replaceSync() {}
+};
+
+const { RANGES, centredEnd, windowStart, zoomInRange } = await import(
+  "../../custom_components/area_occupancy/frontend/panel/timeline.js"
+);
+
+const at = (hhmm) => Date.parse(`2026-12-12T${hhmm}:00Z`);
+
+test("ranges run shortest first, from 15 minutes", () => {
+  assert.equal(RANGES[0].key, "15m");
+  assert.equal(RANGES[0].ms, 15 * 60e3);
+  const lengths = RANGES.map((r) => r.ms);
+  assert.deepEqual(lengths, [...lengths].sort((a, b) => a - b));
+});
+
+test("zooming in steps to the next shorter range, and stops at the shortest", () => {
+  assert.equal(zoomInRange("24h"), "6h");
+  assert.equal(zoomInRange("6h"), "1h");
+  assert.equal(zoomInRange("1h"), "15m");
+  assert.equal(zoomInRange("15m"), null);
+  assert.equal(zoomInRange("nonsense"), null);
+});
+
+test("a zoomed window is centred on the moment, to the minute", () => {
+  const now = at("23:00");
+  const end = centredEnd(at("16:20") + 20e3, "15m", now);
+  assert.equal(end, at("16:28"));
+  assert.equal(windowStart("15m", end), at("16:13"));
+  // Six hours centred on 10:00 end at 13:00, not now.
+  assert.equal(centredEnd(at("10:00"), "6h", now), at("13:00"));
+});
+
+test("a window that would reach now is the live one", () => {
+  const now = at("23:00");
+  assert.equal(centredEnd(at("22:55"), "15m", now), null);
+  assert.equal(centredEnd(at("22:00"), "6h", now), null);
+});

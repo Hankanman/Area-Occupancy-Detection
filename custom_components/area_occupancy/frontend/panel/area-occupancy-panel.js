@@ -34,6 +34,7 @@ import {
   RANGES,
   addDays,
   buildModel,
+  centredEnd,
   historyRequest,
   shortName,
   stepWindow,
@@ -41,6 +42,7 @@ import {
   timelineStyle,
   tooltipHtml,
   windowStart,
+  zoomInRange,
 } from "./timeline.js";
 import { activityLabel, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
 import "./floor-plan.js";
@@ -1076,6 +1078,15 @@ class AreaOccupancyPanel extends HTMLElement {
         occupied: true,
       });
     });
+    // Double-clicking the graph zooms in one step around that moment (#788).
+    this._content.addEventListener("dblclick", (event) => {
+      if (this._tab !== "area" && this._tab !== "overview") return;
+      const t = this._timeAt(event);
+      const shorter = zoomInRange(this._range);
+      if (t === null || !shorter) return;
+      event.preventDefault();
+      this._zoomTo(shorter, t);
+    });
     this._content.addEventListener("pointercancel", () => {
       this._drag = null;
       this._applyDrag();
@@ -1315,7 +1326,7 @@ class AreaOccupancyPanel extends HTMLElement {
         probabilityLabel: "Home",
         description:
           "When each room was occupied, one strip per room. The line is the likeliest room's chance. Hover to read a moment.",
-        help: "Select a room in the key to show or hide it. \"Each room's probability\" adds a line per room in its colour, on the same 0–100% scale.",
+        help: "Select a room in the key to show or hide it. \"Each room's probability\" adds a line per room in its colour, on the same 0–100% scale. Double-click the graph to zoom in there.",
       });
     } else {
       const error = this._home.error;
@@ -1844,6 +1855,22 @@ class AreaOccupancyPanel extends HTMLElement {
     this._prompts.busy = false;
     // Refetching the tags refetches the prompts too.
     await this._fetchTags(true);
+  }
+
+  /**
+   * Show `rangeKey`, centred on `centre` (ms), or ending where it does now
+   * when `centre` is null (#788). Remembered for the next visit.
+   */
+  _zoomTo(rangeKey, centre = null) {
+    if (!rangeKey) return;
+    this._range = rangeKey;
+    if (centre !== null) this._timelineEnd = centredEnd(centre, rangeKey);
+    try {
+      localStorage.setItem(RANGE_STORAGE_KEY, this._range);
+    } catch { /* not remembered */ }
+    this._hoverAt = null;
+    this._renderContent();
+    this._fetchTimeline(true);
   }
 
   /** Move the timeline's window (null: live) and fetch its history. */
@@ -2819,12 +2846,11 @@ class AreaOccupancyPanel extends HTMLElement {
     if (rangeButton) {
       // Buttons fire click for Enter and Space themselves.
       if (event.type !== "click") return;
-      this._range = rangeButton.dataset.range;
-      try {
-        localStorage.setItem(RANGE_STORAGE_KEY, this._range);
-      } catch { /* not remembered */ }
-      this._renderContent();
-      this._fetchTimeline(true);
+      // Looking back, the new range keeps the same moment in the middle;
+      // live stays live.
+      const model = this._timelineModel;
+      const centre = this._timelineEnd !== null && model ? (model.start + model.end) / 2 : null;
+      this._zoomTo(rangeButton.dataset.range, centre);
       return;
     }
     const navButton = event.target.closest("button[data-nav]");
