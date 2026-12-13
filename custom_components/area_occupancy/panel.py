@@ -1252,7 +1252,7 @@ async def ws_prompts(
 
 
 async def async_area_prompts(
-    hass: HomeAssistant, area: Area, limit: int = MAX_PROMPTS
+    hass: HomeAssistant, area: Area, limit: int | None = MAX_PROMPTS
 ) -> list[dict[str, Any]]:
     """The moments in the area's last day most worth asking about, best first.
 
@@ -1292,7 +1292,10 @@ async def ws_prompts_summary(
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     areas = tagged_areas(hass)
-    found = await asyncio.gather(*(async_area_prompts(hass, a) for a in areas))
+    # Every eligible moment counts, not just the five the list shows.
+    found = await asyncio.gather(
+        *(async_area_prompts(hass, a, limit=None) for a in areas)
+    )
     connection.send_result(
         msg["id"],
         {

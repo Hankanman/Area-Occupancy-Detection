@@ -349,7 +349,7 @@ class AreaOccupancyPanel extends HTMLElement {
     // a tag may carry there; `key` is "<area id>|<start>|<end>".
     this._tags = { key: null, list: [], activities: [], suggestions: [], error: null };
     this._prompts = { area: null, list: [], error: null, answerError: null, busy: false, open: false, at: 0 };
-    this._promptSummary = { data: null, error: null, loading: false, tried: 0 };
+    this._promptSummary = { data: null, error: null, loading: false, tried: 0, again: false };
     this._promptsGen = 0;
     // A drag across the graph selecting a period to tag: { from, to } (ms).
     this._drag = null;
@@ -467,7 +467,12 @@ class AreaOccupancyPanel extends HTMLElement {
    */
   async _fetchPromptSummary(force = false) {
     const state = this._promptSummary;
-    if (!this._hass || state.loading) return;
+    if (!this._hass) return;
+    if (state.loading) {
+      // One in flight may have read the old tags: fetch again once it lands.
+      if (force || state.tried === 0) state.again = true;
+      return;
+    }
     if (!force && Date.now() - state.tried < PROMPTS_FRESH_MS) return;
     state.loading = true;
     state.tried = Date.now();
@@ -478,6 +483,11 @@ class AreaOccupancyPanel extends HTMLElement {
       state.error = err?.message || err?.code || String(err);
     } finally {
       state.loading = false;
+    }
+    if (state.again) {
+      state.again = false;
+      this._fetchPromptSummary(true);
+      return;
     }
     if (this._tab === "overview") this._renderContent();
   }
@@ -651,6 +661,13 @@ class AreaOccupancyPanel extends HTMLElement {
 
   /** The area's tags over the timeline's window (area tab only). */
   async _fetchTags(force = false) {
+    // Forced after every save: a saved tag can answer a moment, so the
+    // overview's count is stale, even if the page has moved to the overview
+    // while the save was pending (and so stops just below).
+    if (force) {
+      this._promptSummary.tried = 0;
+      if (this._tab === "overview") this._fetchPromptSummary();
+    }
     const areaId = this._tab === "area" ? this._timelineSource()?.detail?.area_id : null;
     if (!this._hass || !areaId) return;
     const [start, end] = this._tagWindow();
@@ -664,8 +681,6 @@ class AreaOccupancyPanel extends HTMLElement {
     // The prompts follow the area; they refetch on a change of tags too.
     // The last day moves on: older than PROMPTS_FRESH_MS, they refetch too.
     if (force || this._prompts.area !== areaId || Date.now() - this._prompts.at > PROMPTS_FRESH_MS) this._fetchPrompts();
-    // A saved tag can answer a moment: the overview's count refetches next time.
-    if (force) this._promptSummary.tried = 0;
     try {
       const reply = await this._hass.callWS({
         type: TAGS,

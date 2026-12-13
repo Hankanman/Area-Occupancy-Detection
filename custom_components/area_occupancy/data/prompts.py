@@ -41,19 +41,21 @@ def prompt_worth(suggestion: dict[str, Any]) -> float:
 
 
 def pick_prompts(
-    suggestions: Iterable[dict[str, Any]], limit: int = MAX_PROMPTS
+    suggestions: Iterable[dict[str, Any]], limit: int | None = MAX_PROMPTS
 ) -> list[dict[str, Any]]:
-    """The ``limit`` suggestions most worth asking about, best first.
+    """The ``limit`` suggestions most worth asking about (all, for None), best first.
 
-    Ties go to the longer run, then the newer.
+    Ties go to the longer run, then the newer. Ranked on the worth as
+    returned (rounded), so anyone re-ranking the results across areas
+    orders them the same way.
     """
     ranked: list[tuple[float, float, datetime, dict[str, Any]]] = []
     for suggestion in suggestions:
-        worth = prompt_worth(suggestion)
+        worth = round(prompt_worth(suggestion), 3)
         if worth < MIN_WORTH:
             continue
         start = datetime.fromisoformat(suggestion["start"])
         end = datetime.fromisoformat(suggestion["end"])
         ranked.append((worth, (end - start).total_seconds(), start, suggestion))
     ranked.sort(key=lambda r: r[:3], reverse=True)
-    return [{**r[3], "worth": round(r[0], 3)} for r in ranked[:limit]]
+    return [{**r[3], "worth": r[0]} for r in ranked[:limit]]

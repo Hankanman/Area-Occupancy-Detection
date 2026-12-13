@@ -596,17 +596,19 @@ async def test_websocket_prompt_summary_counts_each_area(
     first = areas[0]
 
     async def fake(
-        _hass: HomeAssistant, area: Any, limit: int = 5
+        _hass: HomeAssistant, area: Any, limit: int | None = 5
     ) -> list[dict[str, Any]]:
-        return [_prompt(2, 10, 0.6), _prompt(1, 10, 0.5)] if area is first else []
+        moments = [_prompt(h, 10, 0.6) for h in range(1, 8)] if area is first else []
+        return moments[:limit]
 
     with patch("custom_components.area_occupancy.panel.async_area_prompts", fake):
         await client.send_json({"id": 1, "type": f"{DOMAIN}/prompts/summary"})
         reply = await client.receive_json()
     assert reply["success"] is True, reply
-    # Areas with nothing to check are left out.
+    # Every eligible moment counts, not just the five the list shows; areas
+    # with nothing to check are left out.
     assert reply["result"]["areas"] == [
-        {"area_id": first.config.area_id, "area_name": first.area_name, "count": 2}
+        {"area_id": first.config.area_id, "area_name": first.area_name, "count": 7}
     ]
 
 
