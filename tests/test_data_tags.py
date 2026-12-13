@@ -464,6 +464,135 @@ class TestOverlap:
             (2.0, 1.0, False, []),
         ]
 
+    async def test_combine_keeps_both_notes_and_returns_a_stored_tag(
+        self, hass: HomeAssistant
+    ) -> None:
+        """#828 review: the new tag's note was lost where they overlapped."""
+        store = TagStore(hass)
+        await store.async_save(
+            AREA, start=_ago(hours=4), end=_ago(hours=1), occupied=True, note="old"
+        )
+        saved = await store.async_save(
+            AREA,
+            start=_ago(hours=3),
+            end=_ago(hours=2),
+            occupied=True,
+            activities=["reading"],
+            note="new",
+            overlap="combine",
+        )
+        tags = await store.async_list(AREA)
+        assert [(t.note, t.activities) for t in tags] == [
+            ("old", []),
+            ("old · new", ["reading"]),
+            ("old", []),
+        ]
+        # Wholly inside: the save stands for the shared stretch, which is stored.
+        assert saved.tag_id in {t.tag_id for t in tags}
+        assert saved.note == "old · new"
+
+    async def test_editing_a_tag_into_another_by_combining_keeps_what_it_said(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        await store.async_save(
+            AREA, start=_ago(hours=6), end=_ago(hours=1), occupied=True
+        )
+        mine = await store.async_save(
+            AREA,
+            start=_ago(hours=9),
+            end=_ago(hours=8),
+            occupied=True,
+            activities=["cooking"],
+            note="mine",
+        )
+        saved = await store.async_save(
+            AREA,
+            tag_id=mine.tag_id,
+            start=_ago(hours=3),
+            end=_ago(hours=2),
+            occupied=True,
+            activities=["cooking"],
+            note="mine",
+            overlap="combine",
+        )
+        tags = await store.async_list(AREA)
+        assert saved.tag_id in {t.tag_id for t in tags}
+        assert [(t.note, t.activities) for t in tags] == [
+            ("", []),
+            ("mine", ["cooking"]),
+            ("", []),
+        ]
+
+    async def test_combine_carries_a_moments_note_and_activities_everywhere(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        moment = _ago(hours=2.5)
+        await store.async_save(
+            AREA, start=_ago(hours=5), end=_ago(hours=4), occupied=True
+        )
+        await store.async_save(
+            AREA,
+            start=moment,
+            end=moment,
+            occupied=True,
+            activities=["guests"],
+            note="grandma arrived",
+        )
+        await store.async_save(
+            AREA,
+            start=_ago(hours=4.5),
+            end=_ago(hours=1),
+            occupied=True,
+            activities=["socialising"],
+            overlap="combine",
+        )
+        tags = await store.async_list(AREA)
+        # The shared stretch (before the moment in the loop) gets it as well.
+        assert [(t.note, t.activities) for t in tags] == [
+            ("", []),
+            ("grandma arrived", ["socialising", "guests"]),
+            ("grandma arrived", ["socialising", "guests"]),
+        ]
+
+    async def test_combine_refuses_rather_than_dropping_activities(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        many = list(ACTIVITIES)[:8]
+        await store.async_save(
+            AREA, start=_ago(hours=4), end=_ago(hours=2), occupied=True, activities=many
+        )
+        with pytest.raises(TagError) as err:
+            await store.async_save(
+                AREA,
+                start=_ago(hours=3),
+                end=_ago(hours=1),
+                occupied=True,
+                activities=list(ACTIVITIES)[8:12],
+                overlap="combine",
+            )
+        assert err.value.code == "overlap_state"
+
+    async def test_combining_across_a_hairline_overlap_leaves_no_sliver(
+        self, hass: HomeAssistant
+    ) -> None:
+        store = TagStore(hass)
+        edge = _ago(hours=2)
+        await store.async_save(AREA, start=_ago(hours=3), end=edge, occupied=True)
+        await store.async_save(
+            AREA,
+            start=edge - timedelta(microseconds=500),
+            end=_ago(hours=1),
+            occupied=True,
+            overlap="combine",
+        )
+        durations = [
+            (t.end - t.start).total_seconds() for t in await store.async_list(AREA)
+        ]
+        assert min(durations) >= 1
+
     async def test_an_unknown_mode_is_refused(self, hass: HomeAssistant) -> None:
         with pytest.raises(TagError) as err:
             await TagStore(hass).async_save(

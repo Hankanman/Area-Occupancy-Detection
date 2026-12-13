@@ -265,7 +265,27 @@ def _why_not_combine(tag: Tag, in_the_way: list[Tag]) -> str | None:
             "Only tags that agree on occupied or clear can be combined: "
             "replace it instead"
         )
+    # Every activity is kept, so the combination must fit: the new tag takes
+    # the moments' activities, and each shared stretch takes both sides'.
+    own = _merged(
+        tag.activities, *(t.activities for t in in_the_way if t.start == t.end)
+    )
+    for other in in_the_way:
+        if len(_merged(other.activities, own)) > MAX_ACTIVITIES:
+            return (
+                f"Combined, a stretch would have more than {MAX_ACTIVITIES} activities"
+            )
     return None
+
+
+def _merged(*lists: Iterable[str]) -> list[str]:
+    """Activities from each list in turn, each once."""
+    return list(dict.fromkeys(a for items in lists for a in items))
+
+
+def _merged_note(*notes: str) -> str:
+    """Notes joined, each once, cut to the longest a note may be."""
+    return " · ".join(dict.fromkeys(n for n in notes if n))[:MAX_NOTE_LENGTH]
 
 
 def _piece(source: Tag, start: datetime, end: datetime, now: datetime) -> Tag:
@@ -285,52 +305,60 @@ def _piece(source: Tag, start: datetime, end: datetime, now: datetime) -> Tag:
 
 def _make_room(
     others: list[Tag], tag: Tag, mode: str, now: datetime
-) -> tuple[list[Tag], list[Tag]]:
+) -> tuple[list[Tag], list[Tag], Tag]:
     """The area's other tags and the new tag's pieces, its overlaps resolved.
 
     Only closed tags are resolved; ``tag`` must be closed too, and a period
-    (not a moment) to combine. Returns
-    ``(others, pieces)``: the other tags after cutting (each piece of one
-    that was split is a tag of its own) and the new tag as saved, which
-    "combine" may split around the time it shares.
+    (not a moment) to combine (see :func:`_why_not_combine`). Returns
+    ``(others, pieces, saved)``: the other tags after cutting (each piece of
+    one that was split is a tag of its own), the new tag as stored, which
+    "combine" may split around the time it shares, and the stored tag that
+    stands for the save (the new tag's first piece, or the first shared
+    stretch when it shares all its time).
+
+    Combining loses nothing the household wrote: a shared stretch takes both
+    tags' activities and notes, and a moment inside the new period gives it
+    its activities and note.
     """
     tag_end = tag.ends(now)
-    kept: list[Tag] = []
+    combine = mode == OVERLAP_COMBINE
+    overlapping = [o for o in others if o.end is not None and _overlaps(o, tag, now)]
+    if combine:
+        # The moments first, so every shared stretch gets what they said.
+        moments = [o for o in overlapping if o.start == o.end]
+        tag.activities = _merged(tag.activities, *(m.activities for m in moments))
+        tag.note = _merged_note(tag.note, *(m.note for m in moments))
+    kept: list[Tag] = [o for o in others if o not in overlapping]
     shared: list[tuple[datetime, datetime]] = []
-    for other in others:
-        if other.end is None or not _overlaps(other, tag, now):
-            kept.append(other)
-            continue
-        if other.start == other.end:
-            # A moment inside the new period can't stay inside it: replacing
-            # drops it, combining carries what it said into the new tag.
-            if mode == OVERLAP_COMBINE:
-                added = [a for a in other.activities if a not in tag.activities]
-                tag.activities = [*tag.activities, *added][:MAX_ACTIVITIES]
-            continue
+    shared_pieces: list[Tag] = []
+    for other in overlapping:
+        other_end = other.end
+        if other_end is None or other.start == other_end:
+            continue  # a moment: replaced, dropped; combined, carried into the new tag
         parts: list[Tag] = []
-        before = (other.start, min(other.end, tag.start))
-        after = (max(other.start, tag_end), other.end)
+        before = (other.start, min(other_end, tag.start))
+        after = (max(other.start, tag_end), other_end)
         if before[1] - before[0] >= _MIN_PIECE:
             parts.append(_piece(other, *before, now))
-        if mode == OVERLAP_COMBINE:
-            lo, hi = max(other.start, tag.start), min(other.end, tag_end)
+        lo, hi = max(other.start, tag.start), min(other_end, tag_end)
+        if combine and hi - lo >= _MIN_PIECE:
             both = _piece(other, lo, hi, now)
             added = [a for a in tag.activities if a not in both.activities]
-            both.activities = [*both.activities, *added][:MAX_ACTIVITIES]
+            both.activities = _merged(both.activities, added)
+            both.note = _merged_note(other.note, tag.note)
             if added and both.source == SOURCE_ACCEPTED:
                 both.source = SOURCE_CORRECTED  # the household added to it
             parts.append(both)
-            if lo < hi:  # a moment shares no time: the new tag runs past it
-                shared.append((lo, hi))
+            shared_pieces.append(both)
+            shared.append((lo, hi))
         if after[1] - after[0] >= _MIN_PIECE:
             parts.append(_piece(other, *after, now))
         # Trimmed, the tag is still that tag: its earliest part keeps the id.
         if parts:
             parts[0].tag_id = other.tag_id
         kept.extend(parts)
-    if mode != OVERLAP_COMBINE or not shared:
-        return kept, [tag]
+    if not shared:
+        return kept, [tag], tag
     # The new tag keeps the time it doesn't share; the first piece keeps its id.
     pieces: list[Tag] = []
     cursor = tag.start
@@ -343,7 +371,9 @@ def _make_room(
     if pieces:
         pieces[0].tag_id = tag.tag_id
         pieces[0].created = tag.created
-    return kept, pieces
+        return kept, pieces, pieces[0]
+    # Wholly inside other tags: what it said lives on in the shared stretches.
+    return kept, pieces, min(shared_pieces, key=lambda p: p.start)
 
 
 _DATA_KEY: Final = "area_occupancy_tag_store"
@@ -445,8 +475,9 @@ class TagStore:
 
         ``overlap`` says what to do with closed tags the new one overlaps
         (``OVERLAP_*``); an open tag in the way is always refused. Combined,
-        the returned tag is the new tag's first piece outside the shared time
-        (or the tag as asked for, if it shares all of it).
+        the returned tag is the new tag's first piece outside the shared time,
+        or, if it shares all of it, the first shared stretch (which carries its
+        activities and note). Whatever is returned is stored.
         """
         if source is not None and source not in TAG_SOURCES:
             raise TagError("invalid_source", f"Unknown source: {source}")
@@ -520,7 +551,7 @@ class TagStore:
                 for other, old_end in closed:
                     other.end = old_end
 
-            pieces = [tag]
+            pieces, saved = [tag], tag
             if overlap != OVERLAP_REFUSE and tag.end is not None:
                 in_the_way = [
                     t for t in tags if t.end is not None and _overlaps(t, tag, now)
@@ -533,7 +564,7 @@ class TagStore:
                 if error is not None:
                     undo_closing()
                     raise TagError("overlap_state", error)
-                tags, pieces = _make_room(tags, tag, overlap, now)
+                tags, pieces, saved = _make_room(tags, tag, overlap, now)
             clash = next(
                 (t for t in tags for p in pieces if _overlaps(t, p, now)), None
             )
@@ -565,7 +596,7 @@ class TagStore:
             tags.sort(key=lambda t: t.start)
             areas[area_id] = tags[-MAX_TAGS_PER_AREA:]
             await self._save(areas)
-            return pieces[0] if pieces else tag
+            return saved
 
     async def async_end(self, area_id: str, at: datetime | None = None) -> Tag | None:
         """End the area's open tag at ``at`` (now); None if none is open.
