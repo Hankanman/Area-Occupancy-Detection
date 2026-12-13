@@ -53,6 +53,19 @@ test("snap points are the suggestions' and tags' edges, one per instant, without
   assert.match(seven.what.join(" "), /Clear starts/);
 });
 
+test("edges less than a second apart are one change, keeping a start after both and an end before both", () => {
+  const tags = [
+    { id: "a", start: iso("16:00"), end: "2026-12-12T16:26:25.720301+00:00", occupied: true },
+    { id: "b", start: "2026-12-12T16:26:25.721000+00:00", end: iso("16:40"), occupied: true },
+  ];
+  const points = snapPoints(tags, []);
+  assert.equal(points.length, 3);
+  const edge = points[1];
+  assert.equal(edge.floor, Date.parse("2026-12-12T16:26:25.720Z"));
+  assert.equal(edge.ceil, Date.parse("2026-12-12T16:26:25.721Z"));
+  assert.equal(edge.what.length, 2);
+});
+
 test("a drag snaps only within the tolerance, to the nearest point", () => {
   const points = snapPoints([], [{ start: iso("18:00"), end: iso("18:30"), occupied: true }]);
   assert.equal(nearestPoint(at("18:02"), points, 5 * 60e3).t, at("18:00"));

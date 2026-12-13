@@ -167,7 +167,20 @@ export function snapPoints(tags, suggestions, excludeId = null) {
     add(tag.start, `Tag ${tagSummary(tag)} starts`);
     add(tag.end, `Tag ${tagSummary(tag)} ends`);
   }
-  return [...byTime.values()].sort((a, b) => a.t - b.t);
+  // Within a second is one change: a tag saved snapped to another's end
+  // starts a millisecond after it. The merged point keeps the earliest
+  // floor (for an end) and the latest ceil (for a start).
+  const merged = [];
+  for (const p of [...byTime.values()].sort((a, b) => a.t - b.t)) {
+    const last = merged[merged.length - 1];
+    if (last && p.floor - last.floor < 1000) {
+      last.ceil = Math.max(last.ceil, p.ceil);
+      for (const w of p.what) if (!last.what.includes(w)) last.what.push(w);
+    } else {
+      merged.push(p);
+    }
+  }
+  return merged;
 }
 
 /** The snap point nearest `t` within `tolerance` ms, or null. */
