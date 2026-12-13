@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 import contextlib
 from dataclasses import asdict
@@ -46,9 +47,11 @@ from .data import statistics_store
 from .data.forecast import build_aggregate_time_priors, build_area_time_priors
 from .data.house_context import HOUSE_STATISTICS_KEY, house_series
 from .data.prior import DEFAULT_SLOT_MINUTES, PRIOR_FACTOR
+from .data.prompts import MAX_PROMPTS
 from .data.purpose import get_default_decay_half_life
 from .data.tags import ACTIVITIES, MAX_ACTIVITIES, MAX_NOTE_LENGTH, TagError, tag_store
 from .data.training_export import Point, RawArea, RawSensor, build_export
+from .panel import async_area_prompts, tagged_areas
 from .utils import get_coordinator
 
 if TYPE_CHECKING:
@@ -106,6 +109,17 @@ END_AREA_TAG_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
         vol.Optional("at"): cv.datetime,
+    }
+)
+
+# The day's top moments to ask about, for a notification (#788).
+DEFAULT_PROMPT_LIMIT = 2
+GET_PROMPTS_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
+        vol.Optional("limit", default=DEFAULT_PROMPT_LIMIT): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=MAX_PROMPTS)
+        ),
     }
 )
 
@@ -848,6 +862,58 @@ async def _end_area_tag(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any
     return {"ended": tag.as_dict() if tag is not None else None}
 
 
+def _prompt_message(area_name: str, prompt: dict[str, Any]) -> str:
+    """A prompt in one line, for a notification: "Kitchen, 18:10–18:40: was it cooking?"."""
+
+    def clock(iso: str) -> str:
+        when = dt_util.parse_datetime(iso) or dt_util.utcnow()
+        return dt_util.as_local(when).strftime("%H:%M")
+
+    when = f"{area_name}, {clock(prompt['start'])}–{clock(prompt['end'])}"
+    if not prompt["occupied"]:
+        return f"{when}: was it really empty?"
+    if not prompt["activities"]:
+        return f"{when}: someone was there; what were they doing?"
+    names = " and ".join(a.replace("_", " ") for a in prompt["activities"])
+    confidence = prompt.get("confidence")
+    sure = (
+        f" (AOD was {round(confidence * 100)}% sure)" if confidence is not None else ""
+    )
+    return f"{when}: was it {names}?{sure}"
+
+
+async def _get_prompts(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    """The moments from the last day most worth checking, across areas (#788).
+
+    For a notification: each comes with a one-line ``message``. Answering is
+    on the Occupancy page's Area tab, where they are listed.
+    """
+    areas = tagged_areas(hass)
+    if requested := call.data.get(CONF_AREA_ID):
+        area_id = _tag_area_id(hass, requested)  # a validation error if not AOD's
+        areas = [a for a in areas if a.config.area_id == area_id]
+    found = await asyncio.gather(*(async_area_prompts(hass, a) for a in areas))
+    prompts = [
+        {
+            "area_id": area.config.area_id,
+            "area_name": area.area_name,
+            **prompt,
+            "message": _prompt_message(area.area_name, prompt),
+        }
+        for area, area_prompts in zip(areas, found, strict=True)
+        for prompt in area_prompts
+    ]
+
+    def length(prompt: dict[str, Any]) -> float:
+        start = dt_util.parse_datetime(prompt["start"])
+        end = dt_util.parse_datetime(prompt["end"])
+        return (end - start).total_seconds() if start and end else 0.0
+
+    # Best first across areas; ties to the longer, then the newer.
+    prompts.sort(key=lambda p: (p["worth"], length(p), p["start"]), reverse=True)
+    return {"prompts": prompts[: call.data["limit"]]}
+
+
 async def async_setup_services(hass: HomeAssistant) -> None:
     """Register custom services for area occupancy."""
 
@@ -878,6 +944,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     async def handle_end_area_tag(call: ServiceCall) -> dict[str, Any]:
         return await _end_area_tag(hass, call)
+
+    async def handle_get_prompts(call: ServiceCall) -> dict[str, Any]:
+        return await _get_prompts(hass, call)
 
     # Register service with async wrapper function
     hass.services.async_register(
@@ -952,6 +1021,14 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         supports_response=SupportsResponse.OPTIONAL,
     )
 
+    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
+        DOMAIN,
+        "get_prompts",
+        handle_get_prompts,
+        schema=GET_PROMPTS_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+
 
 def async_unload_services(hass: HomeAssistant) -> None:
     """Remove the domain services.
@@ -969,5 +1046,6 @@ def async_unload_services(hass: HomeAssistant) -> None:
         "set_area_option",
         "tag_area",
         "end_area_tag",
+        "get_prompts",
     ):
         hass.services.async_remove(DOMAIN, service)

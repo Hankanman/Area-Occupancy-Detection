@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -497,6 +497,119 @@ async def test_services_tag_and_end(
                 {"area_id": "nowhere", "occupied": True},
                 blocking=True,
             )
+
+
+def _prompt(
+    hours_ago: float, minutes: float, worth: float, **extra: Any
+) -> dict[str, Any]:
+    start = dt_util.utcnow() - timedelta(hours=hours_ago)
+    return {
+        "start": start.isoformat(),
+        "end": (start + timedelta(minutes=minutes)).isoformat(),
+        "occupied": True,
+        "activities": [],
+        "confidence": None,
+        "worth": worth,
+        **extra,
+    }
+
+
+async def test_service_get_prompts_ranks_across_areas_with_a_message(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """get_prompts (#788): the best few across areas, each with a line to send."""
+    from custom_components.area_occupancy.service import async_setup_services  # noqa: PLC0415
+
+    hass.data[DOMAIN] = coordinator
+    await async_setup_services(hass)
+    areas = [a for a in coordinator.areas.values() if a.config.area_id]
+    first = areas[0]
+    by_area = {
+        a.area_name: (
+            [
+                _prompt(3, 20, 0.6),
+                _prompt(2, 30, 0.7, activities=["cooking"], confidence=0.3),
+            ]
+            if a is first
+            else [_prompt(1, 10, 0.3, occupied=False)]
+        )
+        for a in areas
+    }
+
+    async def fake(
+        _hass: HomeAssistant, area: Any, limit: int = 5
+    ) -> list[dict[str, Any]]:
+        return by_area[area.area_name]
+
+    with (
+        patch("custom_components.area_occupancy.service.async_area_prompts", fake),
+        patch(
+            "custom_components.area_occupancy.service.get_coordinator",
+            return_value=coordinator,
+        ),
+    ):
+        result = await hass.services.async_call(
+            DOMAIN, "get_prompts", {}, blocking=True, return_response=True
+        )
+        assert result is not None
+        prompts = cast("list[dict[str, Any]]", result["prompts"])
+        # Two by default, best first.
+        assert [p["worth"] for p in prompts] == [0.7, 0.6]
+        assert prompts[0]["area_name"] == first.area_name
+        assert prompts[0]["message"].endswith("was it cooking? (AOD was 30% sure)")
+        assert prompts[1]["message"].endswith(
+            "someone was there; what were they doing?"
+        )
+
+        if len(areas) > 1:
+            other = areas[1]
+            only = await hass.services.async_call(
+                DOMAIN,
+                "get_prompts",
+                {"area_id": other.config.area_id, "limit": 5},
+                blocking=True,
+                return_response=True,
+            )
+            assert only is not None
+            assert [
+                p["message"].endswith("was it really empty?") for p in only["prompts"]
+            ] == [True]
+
+        with pytest.raises(ServiceValidationError):
+            await hass.services.async_call(
+                DOMAIN,
+                "get_prompts",
+                {"area_id": "nowhere"},
+                blocking=True,
+                return_response=True,
+            )
+
+
+async def test_websocket_prompt_summary_counts_each_area(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    """prompts/summary (#788): how many each area has, for the overview."""
+    client = await _client(hass, coordinator, hass_ws_client)
+    areas = [a for a in coordinator.areas.values() if a.config.area_id]
+    first = areas[0]
+
+    async def fake(
+        _hass: HomeAssistant, area: Any, limit: int | None = 5
+    ) -> list[dict[str, Any]]:
+        moments = [_prompt(h, 10, 0.6) for h in range(1, 8)] if area is first else []
+        return moments[:limit]
+
+    with patch("custom_components.area_occupancy.panel.async_area_prompts", fake):
+        await client.send_json({"id": 1, "type": f"{DOMAIN}/prompts/summary"})
+        reply = await client.receive_json()
+    assert reply["success"] is True, reply
+    # Every eligible moment counts, not just the five the list shows; areas
+    # with nothing to check are left out.
+    assert reply["result"]["areas"] == [
+        {"area_id": first.config.area_id, "area_name": first.area_name, "count": 7}
+    ]
 
 
 class TestTagStoreReview:

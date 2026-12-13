@@ -65,3 +65,19 @@ def test_only_a_few_a_day() -> None:
     many = [_s(i * 40) for i in range(20)]
     assert len(pick_prompts(many)) == MAX_PROMPTS
     assert len(pick_prompts(many, limit=2)) == 2
+    assert len(pick_prompts(many, limit=None)) == 20
+
+
+def test_ranked_on_the_worth_it_returns() -> None:
+    """1 - 0.7 is 0.30000000000000004: it mustn't outrank a clear 0.3 (#830 review).
+
+    A longer clear run ties on the returned worth and wins on length, so
+    re-ranking the results across areas agrees with the per-area cut.
+    """
+    cooking = [
+        _s(i * 20, activity="cooking", confidence=0.7, length=10) for i in range(5)
+    ]
+    clear = _s(200, occupied=False, length=60)
+    picks = pick_prompts([*cooking, clear])
+    assert picks[0]["start"] == clear["start"]
+    assert {p["worth"] for p in picks} == {0.3}

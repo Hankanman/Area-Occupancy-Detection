@@ -252,3 +252,27 @@ end_area_tag:
       required: false
       selector:
         datetime:
+
+get_prompts:
+  name: Get moments to check
+  description: >-
+    The moments from the last day most worth checking, across your areas,
+    best first: what the Occupancy page's "Was this right?" list asks about.
+    Each comes with a one-line message, for a notification.
+  fields:
+    area_id:
+      name: Area
+      description: Only this area's moments. Leave empty for every area.
+      required: false
+      selector:
+        area: {}
+    limit:
+      name: Limit
+      description: How many to return.
+      required: false
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 5
+          mode: box

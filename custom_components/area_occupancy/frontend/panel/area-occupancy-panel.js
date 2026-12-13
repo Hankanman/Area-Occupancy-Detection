@@ -62,6 +62,7 @@ const HOUSE_SAVE = "area_occupancy/house/save";
 const HOME = "area_occupancy/home";
 const TAGS = "area_occupancy/tags";
 const PROMPTS = "area_occupancy/prompts";
+const PROMPTS_SUMMARY = "area_occupancy/prompts/summary";
 const PROMPTS_FRESH_MS = 5 * 60e3;
 const TAGS_SAVE = "area_occupancy/tags/save";
 const TAGS_DELETE = "area_occupancy/tags/delete";
@@ -348,6 +349,7 @@ class AreaOccupancyPanel extends HTMLElement {
     // a tag may carry there; `key` is "<area id>|<start>|<end>".
     this._tags = { key: null, list: [], activities: [], suggestions: [], error: null };
     this._prompts = { area: null, list: [], error: null, answerError: null, busy: false, open: false, at: 0 };
+    this._promptSummary = { data: null, error: null, loading: false, tried: 0, again: false };
     this._promptsGen = 0;
     // A drag across the graph selecting a period to tag: { from, to } (ms).
     this._drag = null;
@@ -429,8 +431,9 @@ class AreaOccupancyPanel extends HTMLElement {
     if (this._tab === "overview") {
       this._fetchHome();
       this._fetchTimeline();
-      // The summary's accuracy figure.
+      // The summary's accuracy figure, and its moments to check.
       this._fetchInsight("accuracy");
+      this._fetchPromptSummary();
     }
     if (this._tab === "area") this._fetchArea();
     if (this._tab in INSIGHTS) this._fetchInsight(this._tab);
@@ -455,6 +458,43 @@ class AreaOccupancyPanel extends HTMLElement {
       state.loading = false;
     }
     if (this._tab === name || (name === "accuracy" && this._tab === "overview")) this._renderContent();
+  }
+
+  /**
+   * How many moments each area has to check (#788), for the overview. The
+   * last day moves on, so at most every PROMPTS_FRESH_MS; a tag saved
+   * anywhere marks it stale.
+   */
+  async _fetchPromptSummary(force = false) {
+    const state = this._promptSummary;
+    if (!this._hass) return;
+    if (state.loading) {
+      // One in flight may have read the old tags: fetch again once it lands.
+      if (force || state.tried === 0) state.again = true;
+      return;
+    }
+    if (!force && Date.now() - state.tried < PROMPTS_FRESH_MS) return;
+    state.loading = true;
+    state.tried = Date.now();
+    try {
+      state.data = await this._hass.callWS({ type: PROMPTS_SUMMARY });
+      state.error = null;
+    } catch (err) {
+      state.error = err?.message || err?.code || String(err);
+    } finally {
+      state.loading = false;
+    }
+    if (state.again) {
+      state.again = false;
+      this._fetchPromptSummary(true);
+      return;
+    }
+    if (this._tab === "overview") this._renderContent();
+  }
+
+  /** Moments to check per area name, from the summary (empty until it loads). */
+  _toCheck() {
+    return new Map((this._promptSummary.data?.areas || []).map((a) => [a.area_name, Number(a.count) || 0]));
   }
 
   async _fetchArea(force = false) {
@@ -621,6 +661,13 @@ class AreaOccupancyPanel extends HTMLElement {
 
   /** The area's tags over the timeline's window (area tab only). */
   async _fetchTags(force = false) {
+    // Forced after every save: a saved tag can answer a moment, so the
+    // overview's count is stale, even if the page has moved to the overview
+    // while the save was pending (and so stops just below).
+    if (force) {
+      this._promptSummary.tried = 0;
+      if (this._tab === "overview") this._fetchPromptSummary();
+    }
     const areaId = this._tab === "area" ? this._timelineSource()?.detail?.area_id : null;
     if (!this._hass || !areaId) return;
     const [start, end] = this._tagWindow();
@@ -1084,6 +1131,7 @@ class AreaOccupancyPanel extends HTMLElement {
     if (name === "overview") {
       this._fetchHome();
       this._fetchInsight("accuracy");
+      this._fetchPromptSummary();
     }
     if (name === "area") this._fetchArea(true);
     if (name === "plan") this._fetchPlan();
@@ -1196,7 +1244,7 @@ class AreaOccupancyPanel extends HTMLElement {
   _focusedControl() {
     const el = this.shadowRoot.activeElement;
     if (!el || !this._content?.contains(el)) return null;
-    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-prompts-toggle"]) {
+    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-check-area", "data-prompts-toggle"]) {
       if (el.hasAttribute(attr)) {
         const value = el.getAttribute(attr);
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
@@ -1368,7 +1416,26 @@ class AreaOccupancyPanel extends HTMLElement {
               : figure(`${learned}<span class="unit"> of ${total}</span>`, "routines learned", learningTitle, "health")
           }
         </div>
+        ${this._toCheckLine()}
       </ha-card>`;
+  }
+
+  /**
+   * "5 moments to check, most in Kitchen" under the summary (#788): a link
+   * to that area's "Was this right?" list. Nothing while there's none.
+   */
+  _toCheckLine() {
+    const counts = [...this._toCheck()].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+    if (!counts.length) return "";
+    const total = counts.reduce((sum, [, n]) => sum + n, 0);
+    const [busiest] = counts[0];
+    const where = counts.length === 1 ? `in ${escape(busiest)}` : `most in ${escape(busiest)}`;
+    return `
+      <div class="card-content to-check">
+        <ha-icon icon="mdi:comment-question-outline"></ha-icon>
+        <a href="#" data-check-area="${escape(busiest)}"
+          title="Moments from the last day AOD is least sure of. Saying what really happened teaches it your activities.">${total} moment${total === 1 ? "" : "s"} to check, ${where}</a>
+      </div>`;
   }
 
   /**
@@ -2805,6 +2872,17 @@ class AreaOccupancyPanel extends HTMLElement {
     const setThreshold = event.target.closest("[data-set-threshold]");
     if (setThreshold) {
       if (event.type === "click") this._setThreshold(setThreshold.dataset.setThreshold, setThreshold.dataset.value);
+      return;
+    }
+    const checkLink = event.target.closest("[data-check-area]");
+    if (checkLink) {
+      // The area's "Was this right?" list, opened (#788).
+      if (event.type === "keydown" && event.key !== "Enter") return;
+      event.preventDefault();
+      this._areaName = checkLink.dataset.checkArea;
+      this._detail = null;
+      this._prompts.open = true;
+      this._showTab("area");
       return;
     }
     const tabLink = event.target.closest("[data-tab]");

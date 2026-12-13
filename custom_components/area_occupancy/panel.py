@@ -13,6 +13,7 @@ which Home Assistant can't unregister, so that part is done once per start.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from functools import partial
@@ -90,7 +91,7 @@ from .data.metrics import (
     threshold_cost,
 )
 from .data.prior import DEFAULT_SLOT_MINUTES
-from .data.prompts import pick_prompts
+from .data.prompts import MAX_PROMPTS, pick_prompts
 from .data.purpose import get_default_decay_half_life
 from .data.room_tracker import ENGAGE_DAYS, STEP_SECONDS, STUCK_SHARE
 from .data.suggestions import MAX_SUGGEST_WINDOW, suggest_tags
@@ -144,6 +145,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             ws_floor_plan_save,
             ws_tags,
             ws_prompts,
+            ws_prompts_summary,
             ws_tags_save,
             ws_tags_delete,
             ws_area_setup,
@@ -1240,15 +1242,72 @@ async def ws_prompts(
     area = _tag_area(hass, connection, msg)
     if area is None:
         return
-    end = dt_util.utcnow()
-    start = end - _PROMPTS_WINDOW
-    tags = await tag_store(hass).async_list(msg["area_id"], start, end)
-    suggestions = await _suggestions(hass, area, start, end, tags)
     connection.send_result(
         msg["id"],
         {
-            "prompts": pick_prompts(suggestions),
+            "prompts": await async_area_prompts(hass, area),
             "activities": activities_for(str(area.config.purpose)),
+        },
+    )
+
+
+async def async_area_prompts(
+    hass: HomeAssistant, area: Area, limit: int | None = MAX_PROMPTS
+) -> list[dict[str, Any]]:
+    """The moments in the area's last day most worth asking about, best first.
+
+    Tagged stretches are already cut out. Shared by the Area tab's list, the
+    overview's count and the ``get_prompts`` action (#788).
+    """
+    area_id = area.config.area_id
+    if not area_id:
+        return []
+    end = dt_util.utcnow()
+    start = end - _PROMPTS_WINDOW
+    tags = await tag_store(hass).async_list(area_id, start, end)
+    return pick_prompts(await _suggestions(hass, area, start, end, tags), limit)
+
+
+def tagged_areas(hass: HomeAssistant) -> list[Area]:
+    """Every configured area that can be tagged (not the All Areas aggregate)."""
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    if coordinator is None:
+        return []
+    return [
+        a
+        for a in coordinator.areas.values()
+        if a.config.area_id and a.config.area_id != ALL_AREAS_IDENTIFIER
+    ]
+
+
+@websocket_command({vol.Required("type"): f"{DOMAIN}/prompts/summary"})
+@websocket_api.async_response
+async def ws_prompts_summary(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """How many moments each area has to check, for the overview (#788)."""
+    if hass.data.get(DOMAIN) is None:
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
+    areas = tagged_areas(hass)
+    # Every eligible moment counts, not just the five the list shows.
+    found = await asyncio.gather(
+        *(async_area_prompts(hass, a, limit=None) for a in areas)
+    )
+    connection.send_result(
+        msg["id"],
+        {
+            "areas": [
+                {
+                    "area_id": area.config.area_id,
+                    "area_name": area.area_name,
+                    "count": len(prompts),
+                }
+                for area, prompts in zip(areas, found, strict=True)
+                if prompts
+            ]
         },
     )
 

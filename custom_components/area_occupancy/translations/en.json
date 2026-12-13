@@ -1340,6 +1340,20 @@
                     "description": "When it ended. Leave empty for now."
                 }
             }
+        },
+        "get_prompts": {
+            "name": "Get moments to check",
+            "description": "The moments from the last day most worth checking, across your areas, best first: what the Occupancy page's \"Was this right?\" list asks about. Each comes with a one-line message, for a notification.",
+            "fields": {
+                "area_id": {
+                    "name": "Area",
+                    "description": "Only this area's moments. Leave empty for every area."
+                },
+                "limit": {
+                    "name": "Limit",
+                    "description": "How many to return."
+                }
+            }
         }
     },
     "issues": {
