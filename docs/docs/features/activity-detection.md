@@ -70,7 +70,12 @@ The rules above are where every area starts. Once you tag what was happening on 
 - "Other" is never learned.
 - Learning happens in the regular analysis run, from the last 60 days of tags.
 
-When you drag across the timeline to tag a period, each end snaps to a nearby change AOD detected (occupied to clear, or one activity to another) or to the edge of another tag. Hold **Alt** to drag freely. The tag editor lists the changes near each end, so a click moves it there, and shows a band of the area's other tags around the period. Tags in one area can't overlap, so the editor names any tag the period would overlap before you save.
+When you drag across the timeline to tag a period, each end snaps to a nearby change AOD detected (occupied to clear, or one activity to another) or to the edge of another tag. Hold **Alt** to drag freely. The tag editor lists the changes near each end, so a click moves it there, and shows a band of the area's other tags around the period. Tags in one area can't overlap, so the editor names any tag the period would overlap and asks what should happen to the time they share:
+
+- **Replace that time:** the new tag takes it, and the other tag is trimmed, split in two or removed where they overlap.
+- **Combine with it:** the shared time keeps both tags' activities (cooking with music on), and the rest of each stays as it was. This needs both tags to say occupied, or both clear, and a period rather than a moment.
+
+A tag that is still going can't be replaced or combined: end it first.
 
 Under the Area tab's timeline, a folded **Was this right?** list (click it to open) shows up to five moments from the last day that are worth checking: activities AOD is least sure of, occupied stretches it couldn't name, and clear stretches. **Yes** records the moment as checked; **No, edit** lets you correct it, which is what teaches AOD. Moments you've already tagged aren't asked about again. The Overview says how many moments there are to check and links to the area with the most. To be reminded, the [`area_occupancy.get_prompts`](services.md#area_occupancyget_prompts) action returns the day's top moments for a notification.
 

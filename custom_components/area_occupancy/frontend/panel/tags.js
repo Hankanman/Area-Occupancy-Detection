@@ -253,6 +253,21 @@ export function clashingTags(tags, draft, now = Date.now()) {
   });
 }
 
+/**
+ * What can be done with the tags a draft clashes with (#788), as the backend
+ * allows it: null when nothing can (an open tag is in the way, or the draft
+ * is open), else { combine, why } where combine is false, with the reason,
+ * for a moment or tags that disagree on occupied or clear.
+ */
+export function overlapOptions(clashes, draft) {
+  if (!clashes.length || draft.end === null || clashes.some((t) => !t.end)) return null;
+  if (draft.start === draft.end) return { combine: false, why: "A moment can't be combined with a period: replace it instead" };
+  if (clashes.some((t) => t.occupied !== draft.occupied)) {
+    return { combine: false, why: "Occupied and clear can't both be true: replace it instead" };
+  }
+  return { combine: true, why: "" };
+}
+
 const clock = (ms) => {
   const d = new Date(ms);
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -376,10 +391,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .ctx-draft { inset-block: 0; border: 2px solid var(--primary-color, #009ac7); background: color-mix(in srgb, var(--primary-color, #009ac7) 14%, transparent); }
 .ctx-axis { display: flex; justify-content: space-between; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color, #5e5e5e); margin-block-start: 2px; }
 .clash { color: var(--error-color, #db4437); margin: var(--ha-space-2, 8px) 0 0; }
+.overlap-choice { margin-block-start: var(--ha-space-2, 8px); }
+.choice button:disabled { opacity: .45; cursor: not-allowed; }
 .actions { display: flex; align-items: center; gap: var(--ha-space-2, 8px); margin-block-start: var(--ha-space-4, 16px); }
 .actions .spacer { flex: 1; }
 `;
 const editorStyle = sheet(editorCss);
+
+/** Which tags a draft clashes with, as one comparable value. */
+const clashKey = (clashes) => clashes.map((t) => t.id).sort().join(" ");
 
 /** The windows a context's detected changes cover: its whole period, if it has one. */
 const nearOf = (context) =>
@@ -553,19 +573,36 @@ class TagEditor extends HTMLElement {
 
   /** The band of the area's other tags around the period, and any clash. */
   _contextHtml() {
+    // `draft` is the real one (the overlap choice is kept on it); `d` is how
+    // it will be saved, for the clash check.
+    const draft = this._draft;
     const d = this._clashDraft();
     const others = this._context.tags.filter((t) => t.id !== d.tag_id);
     const band = others.length ? contextBandHtml(others, d) : "";
     const clashes = clashingTags(others, d);
-    const warning = clashes.length
-      ? `<p class="clash" role="status">Overlaps ${clashes
-          .map((t) => {
-            const a = Date.parse(t.start);
-            const span = t.end ? `${shortTime(a)}–${shortTime(Date.parse(t.end), a)}` : `${shortTime(a)} onwards`;
-            return `<b>${escape(tagSummary(t))}</b> (${escape(span)})`;
-          })
-          .join(", ")}. Tags in one area can't overlap: move the times, or change that tag first.</p>`
-      : "";
+    // A choice holds for the tags it was made for: clashing with others asks again.
+    if (draft.overlapFor !== clashKey(clashes)) draft.overlap = null;
+    const named = clashes
+      .map((t) => {
+        const a = Date.parse(t.start);
+        const span = t.end ? `${shortTime(a)}–${shortTime(Date.parse(t.end), a)}` : `${shortTime(a)} onwards`;
+        return `<b>${escape(tagSummary(t))}</b> (${escape(span)})`;
+      })
+      .join(", ");
+    let warning = "";
+    if (clashes.length) {
+      const options = overlapOptions(clashes, d);
+      if (!options || (!options.combine && draft.overlap === "combine")) draft.overlap = null;
+      warning = options
+        ? `<p class="clash" role="status">Overlaps ${named}. Tags in one area can't overlap: move the times, or choose what happens to that time.</p>
+          <div class="choice overlap-choice" role="group" aria-label="What happens to the time they share">
+            <button type="button" data-overlap="replace" aria-pressed="${draft.overlap === "replace"}"
+              title="This tag takes that time; the other is trimmed, split or removed where they overlap">Replace that time</button>
+            <button type="button" data-overlap="combine" aria-pressed="${draft.overlap === "combine"}"${options.combine ? "" : " disabled"}
+              title="${escape(options.combine ? "The time they share keeps both tags' activities" : options.why)}">Combine with it</button>
+          </div>`
+        : `<p class="clash" role="status">Overlaps ${named}. A tag that is still going can't be replaced or combined: end it first, or move the times.</p>`;
+    }
     if (!band && !warning) return "";
     return `${band ? `<span class="field">Other tags around this period</span>${band}` : ""}${warning}`;
   }
@@ -710,9 +747,9 @@ class TagEditor extends HTMLElement {
   _onClick(event) {
     const t = event.target;
     // A re-render replaces the buttons: keep focus on the one pressed.
-    const pressed = t.closest("[data-occupied], [data-activity], [data-more]");
+    const pressed = t.closest("[data-occupied], [data-activity], [data-overlap], [data-more]");
     if (pressed) {
-      const attr = ["data-occupied", "data-activity"].find((a) => pressed.hasAttribute(a));
+      const attr = ["data-occupied", "data-activity", "data-overlap"].find((a) => pressed.hasAttribute(a));
       this._refocus = attr ? `[${attr}="${pressed.getAttribute(attr)}"]` : ".chip";
     }
     if (t.closest("[data-close]")) return this._close();
@@ -729,6 +766,13 @@ class TagEditor extends HTMLElement {
         input.focus();
       }
       return this._refreshTimes();
+    }
+    const overlap = t.closest("[data-overlap]");
+    if (overlap) {
+      if (overlap.disabled) return;
+      this._draft.overlap = overlap.dataset.overlap;
+      this._draft.overlapFor = clashKey(clashingTags(this._context.tags, this._clashDraft()));
+      return this._render();
     }
     const occupied = t.closest("[data-occupied]");
     if (occupied) {
@@ -762,6 +806,10 @@ class TagEditor extends HTMLElement {
     if (d.start === null || d.start === undefined) return this.fail("Choose when the period started.");
     if (d.end !== null && (d.end === undefined || Number.isNaN(d.end))) return this.fail("Choose when it ended, or tick Still going.");
     if (d.end !== null && d.end < d.start) return this.fail("The end is before the start.");
+    const clashes = clashingTags(this._context.tags, this._clashDraft());
+    if (clashes.length && overlapOptions(clashes, d) && !d.overlap) {
+      return this.fail("It overlaps another tag: choose Replace that time or Combine with it, or move the times.");
+    }
     this._busy = true;
     this._error = "";
     this._render();
@@ -773,6 +821,7 @@ class TagEditor extends HTMLElement {
       note: d.note.trim(),
     };
     if (d.tag_id) payload.tag_id = d.tag_id;
+    if (clashes.length && d.overlap) payload.overlap = d.overlap;
     if (d.suggestion) payload.source = this._corrected() ? "corrected" : "accepted";
     // An untouched end (of a suggestion, or of the tag being edited) keeps
     // the server's own precision (µs), so it can't overlap the tag next to
