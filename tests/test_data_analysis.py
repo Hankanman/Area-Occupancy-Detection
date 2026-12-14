@@ -584,7 +584,7 @@ class TestHealthEnabledToggle:
         """With the toggle on, ``check_pipeline_health`` is invoked normally.
 
         The area's age comes from when AOD first saw it (the learned-state
-        Store); the occupied-intervals cache went with the database.
+        Store).
         """
         created = dt_util.utcnow() - timedelta(days=30)
         for area in coordinator.areas.values():
@@ -604,7 +604,6 @@ class TestHealthEnabledToggle:
                 area.health_monitor.clear_all_issues.assert_not_called()
                 kwargs = area.health_monitor.check_pipeline_health.call_args.kwargs
                 assert kwargs["area_age_hours"] == pytest.approx(30 * 24, abs=0.1)
-                assert kwargs["cache_age_hours"] is None
 
 
 class TestSensorHealthAwayMode:

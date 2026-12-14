@@ -208,7 +208,6 @@ class TestDiagnosticsExport:
                 area.health_monitor.check_pipeline_health(
                     area_age_hours=24 * 14,
                     has_global_prior=False,
-                    cache_age_hours=1.0,
                     last_analysis_duration_ms=None,
                     correlation_failure_count=0,
                     correlatable_entity_count=0,
