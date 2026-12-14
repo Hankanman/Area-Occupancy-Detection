@@ -183,9 +183,9 @@ async def async_register_panel(hass: HomeAssistant) -> None:
         webcomponent_name=PANEL_COMPONENT,
         sidebar_title=PANEL_TITLE,
         sidebar_icon=PANEL_ICON,
-        # The version in the URL is the cache key, so each release loads
-        # the page it shipped with.
-        module_url=f"{base}/{PANEL_ENTRY}?v={integration.version}",
+        # The version is a folder, not a query, so the modules the entry
+        # imports get new URLs too and each release loads all of its own.
+        module_url=f"{base}/{integration.version}/{PANEL_ENTRY}",
         require_admin=False,
         # The app bar pads for the notch and home bar itself; HA's panel
         # host would pad again.
@@ -211,12 +211,13 @@ _PANEL_MODULE = re.compile(r"[a-z0-9][a-z0-9-]*\.js")
 
 
 class PanelFilesView(HomeAssistantView):
-    """The page's modules, which the browser checks are current on each load.
+    """The page's modules, under a folder named for the release.
 
-    Only the entry module has the version in its URL; the modules it imports
-    don't. Left to its own cache rules a browser could pair a new entry module
-    with an old sibling after an upgrade, and the page wouldn't load.
-    ``no-cache`` makes it ask first: an unchanged file is a 304, no body.
+    A tab left open across an upgrade keeps every module it has imported, by
+    URL. With the version in the path, the new entry module's relative imports
+    resolve to new URLs, so it is never paired with an old sibling (#845).
+    The folder name is only a cache key; the files are the installed ones, so
+    ``no-cache`` still makes the browser ask: an unchanged file is a 304.
     """
 
     requires_auth: bool = False  # like any frontend file: the data needs a login
@@ -224,12 +225,15 @@ class PanelFilesView(HomeAssistantView):
 
     def __init__(self, hass: HomeAssistant, base: str, folder: Path) -> None:
         """Serve ``folder``'s modules under ``base``."""
-        self.url: str = f"{base}/{{filename}}"
+        self.url: str = f"{base}/{{version}}/{{filename}}"
         self._hass: HomeAssistant = hass
         self._folder: Path = folder
 
-    async def get(self, _request: web.Request, filename: str) -> web.StreamResponse:
+    async def get(
+        self, _request: web.Request, version: str, filename: str
+    ) -> web.StreamResponse:
         """One module, or 404."""
+        del version  # only there to give each release its own URLs
         path = self._folder / filename
         if not _PANEL_MODULE.fullmatch(filename) or not (
             await self._hass.async_add_executor_job(path.is_file)
