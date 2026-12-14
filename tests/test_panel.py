@@ -39,6 +39,7 @@ from homeassistant.components import frontend
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.loader import async_get_integration
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -142,7 +143,7 @@ async def test_page_modules_are_revalidated_on_each_load(
     ):
         await async_register_panel(hass)
     client = await hass_client_no_auth()
-    base = f"/{DOMAIN}/frontend/panel"
+    base = f"/{DOMAIN}/frontend/panel/1.2.3"
 
     reply = await client.get(f"{base}/floor-layout.js")
     assert reply.status == 200
@@ -238,9 +239,10 @@ async def test_register_adds_the_sidebar_page(hass: HomeAssistant) -> None:
     assert kwargs["webcomponent_name"] == PANEL_COMPONENT
     assert kwargs["sidebar_title"] == PANEL_TITLE
     assert kwargs["require_admin"] is False
-    assert (
-        "/area_occupancy/frontend/panel/area-occupancy-panel.js?v="
-        in (kwargs["module_url"])
+    # The version is a folder, so the entry's relative imports carry it (#845).
+    version = (await async_get_integration(hass, DOMAIN)).version
+    assert kwargs["module_url"] == (
+        f"/{DOMAIN}/frontend/panel/{version}/area-occupancy-panel.js"
     )
 
 
