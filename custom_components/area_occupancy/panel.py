@@ -233,6 +233,7 @@ class PanelFilesView(HomeAssistantView):
         self, _request: web.Request, version: str, filename: str
     ) -> web.StreamResponse:
         """One module, or 404."""
+        del version  # only there to give each release its own URLs
         path = self._folder / filename
         if not _PANEL_MODULE.fullmatch(filename) or not (
             await self._hass.async_add_executor_job(path.is_file)
