@@ -11,9 +11,17 @@ globalThis.CSSStyleSheet ??= class {
 globalThis.HTMLElement ??= class {};
 globalThis.customElements ??= { get: () => undefined, define: () => {} };
 
-const { clashingTags, contextBandHtml, microseconds, msBounds, nearbyPoints, nearestPoint, overlapOptions, snapPoints } = await import(
-  "../../custom_components/area_occupancy/frontend/panel/tags.js"
-);
+const {
+  clashingTags, contextBandHtml, fromLocalValue, localValue, microseconds, msBounds,
+  nearbyPoints, nearestPoint, overlapOptions, shortSpan, snapPoints,
+} = await import("../../custom_components/area_occupancy/frontend/panel/tags.js");
+
+test("the editor keeps seconds, so a visit of a few seconds can be tagged (#841)", () => {
+  const start = Date.parse("2026-12-12T18:00:05Z");
+  assert.equal(fromLocalValue(localValue(start)), start);
+  assert.match(shortSpan(start, start + 15e3), /:05–\d\d:00:20$/);
+  assert.match(shortSpan(start, start + 30 * 60e3), /^\d\d:\d\d–\d\d:\d\d$/);
+});
 
 const at = (hhmm) => Date.parse(`2026-12-12T${hhmm}:00Z`);
 const iso = (hhmm) => new Date(at(hhmm)).toISOString();

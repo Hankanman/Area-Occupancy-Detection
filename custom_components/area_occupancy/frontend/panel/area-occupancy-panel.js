@@ -1149,10 +1149,12 @@ class AreaOccupancyPanel extends HTMLElement {
       const [early, earlyPoint, late, latePoint] =
         from <= to ? [from, fromPoint, to, toPoint] : [to, toPoint, from, fromPoint];
       // A snapped end keeps the change's exact time (a start at or after it,
-      // an end at or before it); a free one rounds to the minute, unless
-      // that would cross the snapped end (then it keeps its raw time).
-      let start = earlyPoint ? earlyPoint.ceil : Math.round(early / 60e3) * 60e3;
-      let end = Math.min(Date.now(), latePoint ? latePoint.floor : Math.round(late / 60e3) * 60e3);
+      // an end at or before it); a free one rounds to the minute (to the
+      // second on a window of an hour or less, #841), unless that would
+      // cross the snapped end (then it keeps its raw time).
+      const grain = model.end - model.start <= 3600e3 ? 1e3 : 60e3;
+      let start = earlyPoint ? earlyPoint.ceil : Math.round(early / grain) * grain;
+      let end = Math.min(Date.now(), latePoint ? latePoint.floor : Math.round(late / grain) * grain);
       if (end < start) {
         if (earlyPoint && !latePoint) end = Math.min(Date.now(), late);
         else if (latePoint && !earlyPoint) start = early;
