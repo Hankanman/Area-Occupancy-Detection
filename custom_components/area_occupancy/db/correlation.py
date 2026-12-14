@@ -55,7 +55,9 @@ _LOGGER = logging.getLogger(__name__)
 # ``motion_sensor_excluded``). Single source of truth — the pipeline
 # health monitor in ``data.health`` imports this set to compute the
 # correlation_failures ratio. Keep in sync with the literal strings
-# assigned to ``analysis_error`` in this file.
+# assigned to ``analysis_error`` in this file. ``no_correlation`` is left out:
+# the analysis ran and found that the sensor doesn't follow occupancy, which
+# is a result, not a failure (#843).
 CORRELATION_FAILURE_ERRORS: frozenset[str] = frozenset(
     {
         "no_occupied_intervals",
@@ -68,7 +70,6 @@ CORRELATION_FAILURE_ERRORS: frozenset[str] = frozenset(
         "no_active_during_occupied",
         "no_occupied_samples",
         "no_unoccupied_samples",
-        "no_correlation",
         "insufficient_data",
         "too_few_samples",
         "too_few_samples_after_filtering",

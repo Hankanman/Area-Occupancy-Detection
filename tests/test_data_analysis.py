@@ -28,6 +28,7 @@ from custom_components.area_occupancy.data.analysis import (
 from custom_components.area_occupancy.data.health import HealthIssueType
 from custom_components.area_occupancy.data.metrics import TickSample
 from custom_components.area_occupancy.data.occupancy_statistics import PriorsFromHours
+from custom_components.area_occupancy.db.correlation import CORRELATION_FAILURE_ERRORS
 from custom_components.area_occupancy.db.utils import (
     apply_motion_timeout,
     find_overlapping_motion_intervals,
@@ -549,6 +550,12 @@ class TestRunFullAnalysisCancellation:
         info_messages = [call.args[0] for call in mock_logger.info.call_args_list]
         assert any("cancelled mid-run" in msg for msg in info_messages), info_messages
         assert not any("succeeded" in msg for msg in info_messages), info_messages
+
+
+def test_no_correlation_is_a_result_not_a_failure() -> None:
+    """A sensor that doesn't follow occupancy isn't a broken pipeline (#843)."""
+    assert "no_correlation" not in CORRELATION_FAILURE_ERRORS
+    assert "too_few_samples" in CORRELATION_FAILURE_ERRORS
 
 
 class TestHealthEnabledToggle:
