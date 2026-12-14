@@ -119,7 +119,7 @@ export function tagRowHtml(tags, start, end, now = Date.now(), suggestions = [])
 const pad = (n) => String(n).padStart(2, "0");
 export const localValue = (ms) => {
   const d = new Date(ms);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 };
 export const fromLocalValue = (value) => {
   const t = new Date(value).getTime();
@@ -268,15 +268,21 @@ export function overlapOptions(clashes, draft) {
   return { combine: true, why: "" };
 }
 
-const clock = (ms) => {
+const clock = (ms, seconds) => {
   const d = new Date(ms);
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}${seconds ? `:${pad(d.getSeconds())}` : ""}`;
 };
 const dayOf = (ms) => new Date(ms).toDateString();
 /** "18:42", with the day when it isn't `relativeTo`'s day: "Sat 18:42". */
-export function shortTime(ms, relativeTo = ms) {
-  if (dayOf(ms) === dayOf(relativeTo)) return clock(ms);
-  return `${new Date(ms).toLocaleDateString(undefined, { weekday: "short" })} ${clock(ms)}`;
+export function shortTime(ms, relativeTo = ms, seconds = false) {
+  if (dayOf(ms) === dayOf(relativeTo)) return clock(ms, seconds);
+  return `${new Date(ms).toLocaleDateString(undefined, { weekday: "short" })} ${clock(ms, seconds)}`;
+}
+
+/** "18:42–19:10"; a period of under two minutes shows its seconds (#841). */
+export function shortSpan(start, end) {
+  const seconds = end - start < 2 * 60e3;
+  return `${shortTime(start, start, seconds)}–${shortTime(end, start, seconds)}`;
 }
 
 /**
@@ -303,7 +309,7 @@ export function contextBandHtml(tags, draft, now = Date.now()) {
       const left = x(a);
       const width = Math.max(0, x(b) - left);
       return `<span class="ctx-tag ${tag.occupied ? "occupied" : "clear"}${clashes.has(tag.id) ? " clash" : ""}"
-        title="${escape(tagSummary(tag))}, ${escape(shortTime(a))}–${tag.end ? escape(shortTime(b, a)) : "now"}"
+        title="${escape(tagSummary(tag))}, ${tag.end ? escape(shortSpan(a, b)) : `${escape(shortTime(a))}–now`}"
         style="inset-inline-start: ${left.toFixed(2)}%; width: max(3px, ${width.toFixed(2)}%)"></span>`;
     })
     .join("");
@@ -521,12 +527,12 @@ class TagEditor extends HTMLElement {
         <fieldset class="times">
           <div>
             <label class="field" for="start">From</label>
-            <input id="start" type="datetime-local" data-field="start" value="${d.start ? localValue(d.start) : ""}" max="${localValue(Date.now())}">
+            <input id="start" type="datetime-local" step="1" data-field="start" value="${d.start ? localValue(d.start) : ""}" max="${localValue(Date.now())}">
             <div class="snaps" data-snaps="start">${this._snapsHtml("start")}</div>
           </div>
           <div>
             <label class="field" for="end">Until</label>
-            <input id="end" type="datetime-local" data-field="end" value="${d.end ? localValue(d.end) : ""}"
+            <input id="end" type="datetime-local" step="1" data-field="end" value="${d.end ? localValue(d.end) : ""}"
               max="${localValue(Date.now())}"${d.end === null ? " disabled" : ""}>
             <div class="snaps" data-snaps="end">${this._snapsHtml("end")}</div>
           </div>
@@ -585,7 +591,7 @@ class TagEditor extends HTMLElement {
     const named = clashes
       .map((t) => {
         const a = Date.parse(t.start);
-        const span = t.end ? `${shortTime(a)}–${shortTime(Date.parse(t.end), a)}` : `${shortTime(a)} onwards`;
+        const span = t.end ? shortSpan(a, Date.parse(t.end)) :`${shortTime(a)} onwards`;
         return `<b>${escape(tagSummary(t))}</b> (${escape(span)})`;
       })
       .join(", ");

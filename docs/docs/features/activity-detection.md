@@ -70,7 +70,7 @@ The rules above are where every area starts. Once you tag what was happening on 
 - "Other" is never learned.
 - Learning happens in the regular analysis run, from the last 60 days of tags.
 
-When you drag across the timeline to tag a period, each end snaps to a nearby change AOD detected (occupied to clear, or one activity to another) or to the edge of another tag. Hold **Alt** to drag freely. The tag editor lists the changes near each end, so a click moves it there, and shows a band of the area's other tags around the period. Tags in one area can't overlap, so the editor names any tag the period would overlap and asks what should happen to the time they share:
+When you drag across the timeline to tag a period, each end snaps to a nearby change AOD detected (occupied to clear, or one activity to another) or to the edge of another tag. Hold **Alt** to drag freely. The editor's times take seconds, and on a window of an hour or less a free drag is kept to the second, so a visit of a few seconds can be tagged. The tag editor lists the changes near each end, so a click moves it there, and shows a band of the area's other tags around the period. Tags in one area can't overlap, so the editor names any tag the period would overlap and asks what should happen to the time they share:
 
 - **Replace that time:** the new tag takes it, and the other tag is trimmed, split in two or removed where they overlap.
 - **Combine with it:** the shared time keeps both tags' activities (cooking with music on), and the rest of each stays as it was. This needs both tags to say occupied, or both clear, and a period rather than a moment.
