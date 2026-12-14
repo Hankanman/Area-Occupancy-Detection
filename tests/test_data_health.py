@@ -906,7 +906,6 @@ class TestPipelineHealth:
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,  # mature area
                 has_global_prior=True,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=2_000.0,
                 correlation_failure_count=0,
                 correlatable_entity_count=10,
@@ -921,7 +920,6 @@ class TestPipelineHealth:
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 14,  # 14 days
                 has_global_prior=False,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=0,
                 correlatable_entity_count=0,
@@ -938,7 +936,6 @@ class TestPipelineHealth:
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 3,  # 3 days
                 has_global_prior=False,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=0,
                 correlatable_entity_count=0,
@@ -952,14 +949,12 @@ class TestPipelineHealth:
         ``has_global_prior=True`` alone meant this check never fired again,
         no matter how long recalculation had actually stopped. 30h since
         the last successful calculation clears the 25h staleness threshold
-        (``PRIOR_RECALCULATION_STALE_THRESHOLD``, mirrors
-        ``STALE_CACHE_THRESHOLD``).
+        (``PRIOR_RECALCULATION_STALE_THRESHOLD``).
         """
         with patch("custom_components.area_occupancy.data.health.ir"):
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=0,
                 correlatable_entity_count=0,
@@ -977,7 +972,6 @@ class TestPipelineHealth:
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=0,
                 correlatable_entity_count=0,
@@ -998,7 +992,6 @@ class TestPipelineHealth:
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=0,
                 correlatable_entity_count=0,
@@ -1006,46 +999,29 @@ class TestPipelineHealth:
             )
         assert issues == []
 
-    def test_stale_cache_above_threshold(self, monitor: HealthMonitor) -> None:
-        """Cache older than threshold triggers stale_intervals_cache."""
-        with patch("custom_components.area_occupancy.data.health.ir"):
-            issues = monitor.check_pipeline_health(
-                area_age_hours=24 * 30,
-                has_global_prior=True,
-                cache_age_hours=48.0,
-                last_analysis_duration_ms=None,
-                correlation_failure_count=0,
-                correlatable_entity_count=0,
-            )
-        types = {i.issue_type for i in issues}
-        assert HealthIssueType.STALE_INTERVALS_CACHE in types
+    def test_stored_stale_cache_repair_is_cleared(self, hass: HomeAssistant) -> None:
+        """A repair an older release stored for the retired cache goes (#842)."""
+        repair_id = "pipeline_health_lounge_stale_intervals_cache"
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            repair_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="pipeline_health_stale_intervals_cache",
+        )
+        monitor = HealthMonitor("Lounge", "lounge", hass)
 
-    def test_missing_cache_after_grace_period(self, monitor: HealthMonitor) -> None:
-        """Mature area with no cache at all also flags stale_intervals_cache."""
-        with patch("custom_components.area_occupancy.data.health.ir"):
-            issues = monitor.check_pipeline_health(
-                area_age_hours=24 * 14,
-                has_global_prior=True,
-                cache_age_hours=None,
-                last_analysis_duration_ms=None,
-                correlation_failure_count=0,
-                correlatable_entity_count=0,
-            )
-        types = {i.issue_type for i in issues}
-        assert HealthIssueType.STALE_INTERVALS_CACHE in types
+        issues = monitor.check_pipeline_health(
+            area_age_hours=24 * 30,
+            has_global_prior=True,
+            last_analysis_duration_ms=None,
+            correlation_failure_count=0,
+            correlatable_entity_count=0,
+        )
 
-    def test_missing_cache_within_grace_period(self, monitor: HealthMonitor) -> None:
-        """Young area with no cache yet is not flagged."""
-        with patch("custom_components.area_occupancy.data.health.ir"):
-            issues = monitor.check_pipeline_health(
-                area_age_hours=24 * 1,  # 1 day
-                has_global_prior=False,
-                cache_age_hours=None,
-                last_analysis_duration_ms=None,
-                correlation_failure_count=0,
-                correlatable_entity_count=0,
-            )
         assert issues == []
+        assert ir.async_get(hass).async_get_issue(DOMAIN, repair_id) is None
 
     def test_slow_analysis_above_threshold(self, monitor: HealthMonitor) -> None:
         """Last analysis past the 3-minute threshold triggers slow_analysis."""
@@ -1053,7 +1029,6 @@ class TestPipelineHealth:
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=240_000.0,  # 4 minutes
                 correlation_failure_count=0,
                 correlatable_entity_count=0,
@@ -1067,7 +1042,6 @@ class TestPipelineHealth:
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=45_000.0,
                 correlation_failure_count=0,
                 correlatable_entity_count=0,
@@ -1080,7 +1054,6 @@ class TestPipelineHealth:
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=6,
                 correlatable_entity_count=10,
@@ -1094,7 +1067,6 @@ class TestPipelineHealth:
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=3,
                 correlatable_entity_count=10,
@@ -1109,7 +1081,6 @@ class TestPipelineHealth:
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 30,
                 has_global_prior=True,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=0,
                 correlatable_entity_count=0,
@@ -1131,7 +1102,6 @@ class TestPipelineHealth:
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 3,  # 3 days — inside 7d grace
                 has_global_prior=False,
-                cache_age_hours=None,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=8,
                 correlatable_entity_count=10,
@@ -1144,7 +1114,6 @@ class TestPipelineHealth:
             issues = monitor.check_pipeline_health(
                 area_age_hours=None,
                 has_global_prior=False,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=8,
                 correlatable_entity_count=10,
@@ -1161,7 +1130,6 @@ class TestPipelineHealth:
             monitor.check_pipeline_health(
                 area_age_hours=24 * 14,
                 has_global_prior=False,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=0,
                 correlatable_entity_count=0,
@@ -1192,7 +1160,6 @@ class TestPipelineHealth:
             issues = monitor.check_pipeline_health(
                 area_age_hours=24 * 14,
                 has_global_prior=False,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=0,
                 correlatable_entity_count=0,
@@ -1215,7 +1182,6 @@ class TestPipelineHealth:
             first = monitor.check_pipeline_health(
                 area_age_hours=24 * 14,
                 has_global_prior=False,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=0,
                 correlatable_entity_count=0,
@@ -1227,7 +1193,6 @@ class TestPipelineHealth:
             second = monitor.check_pipeline_health(
                 area_age_hours=24 * 14,
                 has_global_prior=True,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=0,
                 correlatable_entity_count=0,
@@ -1280,7 +1245,6 @@ class TestPipelinePlaceholderFormatting:
             monitor.check_pipeline_health(
                 area_age_hours=24 * 14,
                 has_global_prior=False,
-                cache_age_hours=1.0,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=0,
                 correlatable_entity_count=0,
@@ -2050,7 +2014,6 @@ class TestPriorAboveThreshold:
             return monitor.check_pipeline_health(
                 area_age_hours=None,
                 has_global_prior=True,
-                cache_age_hours=None,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=0,
                 correlatable_entity_count=0,
@@ -2439,7 +2402,6 @@ class TestPipelineRepairsSurviveTheSensorCheck:
         monitor.check_pipeline_health(
             area_age_hours=None,
             has_global_prior=True,
-            cache_age_hours=1.0,
             last_analysis_duration_ms=10_000_000.0,
             correlation_failure_count=0,
             correlatable_entity_count=0,
@@ -2470,7 +2432,6 @@ class TestPipelineRepairsAcrossARestart:
     SLOW = {
         "area_age_hours": None,
         "has_global_prior": True,
-        "cache_age_hours": 1.0,
         "last_analysis_duration_ms": 10_000_000.0,
         "correlation_failure_count": 0,
         "correlatable_entity_count": 0,
@@ -2515,7 +2476,6 @@ class TestPipelineIssuesKeepTheirFirstSeenTime:
     CALL = {
         "area_age_hours": None,
         "has_global_prior": True,
-        "cache_age_hours": 1.0,
         "last_analysis_duration_ms": 1.0,
         "correlation_failure_count": 0,
         "correlatable_entity_count": 0,
@@ -3082,7 +3042,6 @@ class TestSharedSensorRepairs:
             monitor.check_pipeline_health(
                 area_age_hours=24 * 14,
                 has_global_prior=False,
-                cache_age_hours=1,
                 last_analysis_duration_ms=None,
                 correlation_failure_count=0,
                 correlatable_entity_count=0,

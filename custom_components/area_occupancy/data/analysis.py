@@ -458,8 +458,6 @@ async def _run_pipeline_health_check(
             area_age_hours=area_age_hours,
             has_global_prior=area.prior.global_prior is not None,
             last_prior_calculation_hours_ago=last_prior_calculation_hours_ago,
-            # The occupied-intervals cache went with the database.
-            cache_age_hours=None,
             last_analysis_duration_ms=coordinator.last_analysis_duration_ms,
             correlation_failure_count=failure_count,
             correlatable_entity_count=correlatable_count,

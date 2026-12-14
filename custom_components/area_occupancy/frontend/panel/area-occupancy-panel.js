@@ -88,7 +88,6 @@ const ISSUE_LABELS = {
   unavailable: "Unavailable",
   never_triggered: "Never triggered",
   insufficient_priors: "No learned baseline yet",
-  stale_intervals_cache: "Occupancy history not refreshing",
   slow_analysis: "Learning is slow",
   correlation_failures: "Sensors not learning",
   prior_above_threshold: "Threshold may be too low",
@@ -104,7 +103,6 @@ const ISSUE_PLAIN = {
 
 const LEARNING_ICONS = {
   insufficient_priors: "mdi:chart-bell-curve",
-  stale_intervals_cache: "mdi:history",
   slow_analysis: "mdi:timer-sand",
   correlation_failures: "mdi:school-outline",
   prior_above_threshold: "mdi:arrow-collapse-up",

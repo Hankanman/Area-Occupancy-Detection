@@ -338,7 +338,7 @@ TIME_PRIOR_PSEUDO_WEEKS: Final[float] = 2.0
 # occupied/elapsed ratio is dominated by sampling noise (e.g. a single short
 # occupied interval minutes after a sensor swap or "Reset learning" computes
 # occupied/elapsed ~= 1.0, which clamps to MAX_PRIOR every time — issue
-# #520 Bug B). 25h mirrors ``STALE_CACHE_THRESHOLD`` in data/health.py: both
+# #520 Bug B). 25h mirrors ``PRIOR_RECALCULATION_STALE_THRESHOLD`` in data/health.py: both
 # describe "one full day plus buffer for a missed hourly analysis cycle" for
 # data fed by the same occupied-intervals pipeline, so reusing the value
 # keeps the two thresholds conceptually aligned instead of introducing an
