@@ -125,7 +125,9 @@ PANEL_COMPONENT: Final = "area-occupancy-panel"
 PANEL_DIR: Final = "panel"
 PANEL_ENTRY: Final = "area-occupancy-panel.js"
 PANEL_TITLE: Final = "Occupancy"
-PANEL_ICON: Final = "mdi:home-analytics"
+# Registered by frontend/area-occupancy-icons.js (#860): a house with a person
+# walking in it. Home Assistant's sidebar can only draw `mdi:` icons itself.
+PANEL_ICON: Final = "aod:occupancy"
 _STATIC_KEY: Final = f"{DOMAIN}_panel_static"
 _COMMANDS_KEY: Final = f"{DOMAIN}_panel_commands"
 

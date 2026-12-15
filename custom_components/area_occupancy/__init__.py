@@ -44,6 +44,7 @@ from .const import (
     FUSION_STORE_VERSION,
     GROUND_TRUTH_STORE_KEY_PREFIX,
     GROUND_TRUTH_STORE_VERSION,
+    ICONS_FILENAME,
     PLATFORMS,
     RETIRED_STORES,
     ROOM_TRACKER_STORE_KEY_PREFIX,
@@ -271,25 +272,41 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
     if hass.data.get(FRONTEND_REGISTERED_KEY):
         return
 
-    card_path = Path(__file__).parent / FRONTEND_DIR / TIME_PRIORS_CARD_FILENAME
-    if not await hass.async_add_executor_job(card_path.is_file):
-        _LOGGER.warning(
-            "Time-priors card not found at %s; the dashboard card will not be "
-            "available",
-            card_path,
-        )
+    found: list[tuple[str, str]] = []
+    for filename, missing in (
+        (
+            TIME_PRIORS_CARD_FILENAME,
+            "Time-priors card not found at %s; the card will not be available",
+        ),
+        (
+            ICONS_FILENAME,
+            "Icon set not found at %s; the sidebar entry will have no icon",
+        ),
+    ):
+        path = Path(__file__).parent / FRONTEND_DIR / filename
+        if await hass.async_add_executor_job(path.is_file):
+            found.append((filename, str(path)))
+        else:
+            _LOGGER.warning(missing, path)
+    if not found:
         return
 
-    url_path = f"{FRONTEND_URL_BASE}/{TIME_PRIORS_CARD_FILENAME}"
     await hass.http.async_register_static_paths(
-        [StaticPathConfig(url_path, str(card_path), cache_headers=True)]
+        [
+            StaticPathConfig(
+                f"{FRONTEND_URL_BASE}/{filename}", path, cache_headers=True
+            )
+            for filename, path in found
+        ]
     )
     integration = await async_get_integration(hass, DOMAIN)
-    add_extra_js_url(hass, f"{url_path}?v={integration.version}")
+    for filename, _ in found:
+        url_path = f"{FRONTEND_URL_BASE}/{filename}"
+        add_extra_js_url(hass, f"{url_path}?v={integration.version}")
+        _LOGGER.debug(
+            "Registered %s at %s (v%s)", filename, url_path, integration.version
+        )
     hass.data[FRONTEND_REGISTERED_KEY] = True
-    _LOGGER.debug(
-        "Registered time-priors card at %s (v%s)", url_path, integration.version
-    )
 
 
 def _resolve_db_path(hass: HomeAssistant) -> Path | None:
