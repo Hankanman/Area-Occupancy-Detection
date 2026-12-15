@@ -26,7 +26,7 @@ window.customIconsets.aod = async (name) => ({ path: ICONS[name] ?? "" });
 
 // Home Assistant starts extra modules without waiting for them, so the sidebar
 // can mount first. `ha-icon` only looks an icon up when its `icon` property
-// changes, so an `aod:` icon drawn before this ran stays blank. Nudge any that
+// changes, so an `aod:` icon drawn before this ran stays blank. Redraw any that
 // are already on the page (they sit inside nested shadow roots).
 function* iconsIn(root) {
   for (const el of root.querySelectorAll("*")) {
@@ -42,6 +42,9 @@ async function refreshRenderedIcons() {
     // Leave icons that already drew, so the later passes don't flicker them.
     if (el.shadowRoot?.querySelector("ha-svg-icon")?.path) continue;
     const icon = el.icon;
+    // `ha-icon` falls back to its legacy renderer for an icon set it doesn't
+    // know yet, and stays there until told otherwise.
+    el._legacy = false;
     el.icon = "";
     await el.updateComplete;
     el.icon = icon;
