@@ -9,6 +9,23 @@ export const chosen = (found, ticked) => ({
   additions: found.additions.filter((a) => ticked.additions.has(a.entity_id)),
 });
 
+/** The pages to walk through: one per new room, then the sensors for existing rooms, then a review. */
+export const pages = (found) => [
+  ...found.new_areas.map((a) => ({ kind: "room", area_id: a.area_id })),
+  ...(found.additions.length ? [{ kind: "additions" }] : []),
+  { kind: "review" },
+];
+
+/** Existing rooms with sensors proposed for them, in the order found. */
+export const additionsByArea = (additions) => {
+  const byArea = new Map();
+  for (const a of additions) {
+    if (!byArea.has(a.area_id)) byArea.set(a.area_id, { name: a.area_name, items: [] });
+    byArea.get(a.area_id).items.push(a);
+  }
+  return [...byArea.values()];
+};
+
 class AutoSetup extends HTMLElement {
   constructor() {
     super();
@@ -22,7 +39,9 @@ class AutoSetup extends HTMLElement {
         <p class="error" role="alert" hidden></p>
         <div class="actions">
           <ha-button appearance="plain" data-close>Cancel</ha-button>
-          <ha-button data-save disabled>Add selected</ha-button>
+          <ha-button appearance="plain" data-back hidden>Back</ha-button>
+          <ha-button data-next hidden>Next</ha-button>
+          <ha-button data-save hidden disabled>Add selected</ha-button>
         </div>
       </div>`;
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
@@ -41,6 +60,8 @@ class AutoSetup extends HTMLElement {
     this._found = found;
     this._hass = hass;
     this._purposes = purposes;
+    this._pages = pages(found);
+    this._page = 0;
     this._ticked = {
       areas: new Set(found.new_areas.map((a) => a.area_id)),
       additions: new Set(found.additions.map((a) => a.entity_id)),
@@ -62,41 +83,92 @@ class AutoSetup extends HTMLElement {
     return this._hass.states[id]?.attributes?.friendly_name || id;
   }
 
+  _roomPage(a, position, total) {
+    const sensors = Object.values(a.sensors).flat();
+    const purpose = this._ticked.purposes[a.area_id] ?? a.purpose;
+    const options = this._purposes
+      .map((p) => `<option value="${escape(p.value)}"${p.value === purpose ? " selected" : ""}>${escape(p.label)}</option>`)
+      .join("");
+    return `
+      <p class="hint">Room ${position} of ${total}</p>
+      <h3>${escape(a.name)}</h3>
+      <p>Area Occupancy Detection will start tracking this room from these sensors.</p>
+      <label class="check"><input type="checkbox" data-area="${escape(a.area_id)}"${this._ticked.areas.has(a.area_id) ? " checked" : ""}>
+        <strong>Set up ${escape(a.name)}</strong></label>
+      <fieldset><legend>What is this room for?</legend>
+        <select aria-label="What ${escape(a.name)} is for" data-purpose="${escape(a.area_id)}">${options}</select></fieldset>
+      <fieldset><legend>Sensors it will use</legend>
+        <ul class="plain">${sensors.map((id) => `<li>${escape(this._name(id))}</li>`).join("")}</ul></fieldset>`;
+  }
+
+  _additionsPage() {
+    const reason = (a) =>
+      a.reason === "name" ? `Its name fits ${a.area_name}` : `In the ${a.area_name} area in Home Assistant`;
+    const groups = additionsByArea(this._found.additions)
+      .map(
+        (g) => `<fieldset><legend>Add to ${escape(g.name)}</legend>${g.items
+          .map(
+            (a) => `<label class="check"><input type="checkbox" data-add="${escape(a.entity_id)}"${this._ticked.additions.has(a.entity_id) ? " checked" : ""}>
+              <span>${escape(this._name(a.entity_id))} <small class="hint">as ${escape(a.label.toLowerCase())}. ${escape(reason(a))}</small></span></label>`
+          )
+          .join("")}</fieldset>`
+      )
+      .join("");
+    return `
+      <h3>Sensors for rooms you already have</h3>
+      <p>These sensors look like they belong in rooms that are already set up. Untick any that don't.</p>
+      ${groups}`;
+  }
+
+  _reviewPage() {
+    const plan = chosen(this._found, this._ticked);
+    const rooms = plan.areas.map((a) => {
+      const label = this._purposes.find((p) => p.value === a.purpose)?.label ?? a.purpose;
+      const names = Object.values(a.sensors).flat().map((id) => this._name(id));
+      return `<li><strong>${escape(this._roomName(a.area_id))}</strong> (${escape(label)}): ${escape(names.join(", "))}</li>`;
+    });
+    const added = plan.additions.map(
+      (a) => `<li>${escape(this._name(a.entity_id))} to <strong>${escape(a.area_name)}</strong> as ${escape(a.label.toLowerCase())}</li>`
+    );
+    this._empty = !rooms.length && !added.length;
+    return `
+      <h3>Review</h3>
+      ${this._empty ? `<p>Nothing is selected, so nothing will change.</p>` : `<p>This is everything that will be added. Nothing has been changed yet.</p>`}
+      ${rooms.length ? `<fieldset><legend>Rooms to set up</legend><ul class="plain">${rooms.join("")}</ul></fieldset>` : ""}
+      ${added.length ? `<fieldset><legend>Sensors to add to existing rooms</legend><ul class="plain">${added.join("")}</ul></fieldset>` : ""}`;
+  }
+
+  _roomName(areaId) {
+    return this._found.new_areas.find((a) => a.area_id === areaId)?.name ?? areaId;
+  }
+
   _render() {
     const { new_areas: rooms, additions, skipped } = this._found;
     const body = this.shadowRoot.querySelector(".body");
     const scroll = body.scrollTop;
-    const reason = (a) =>
-      a.reason === "name" ? `Its name fits ${a.area_name}` : `In the ${a.area_name} area in Home Assistant`;
-    const roomHtml = rooms
-      .map((a) => {
-        const sensors = Object.values(a.sensors).flat().map((id) => this._name(id));
-        const options = this._purposes
-          .map((p) => `<option value="${escape(p.value)}"${p.value === (this._ticked.purposes[a.area_id] ?? a.purpose) ? " selected" : ""}>${escape(p.label)}</option>`)
-          .join("");
-        return `<section class="person">
-          <label class="check"><input type="checkbox" data-area="${escape(a.area_id)}"${this._ticked.areas.has(a.area_id) ? " checked" : ""}>
-            <strong>${escape(a.name)}</strong></label>
-          <select aria-label="Purpose of ${escape(a.name)}" data-purpose="${escape(a.area_id)}">${options}</select>
-          <small class="hint">${escape(sensors.join(", "))}</small>
-        </section>`;
-      })
-      .join("");
-    const addHtml = additions
-      .map(
-        (a) => `<label class="check"><input type="checkbox" data-add="${escape(a.entity_id)}"${this._ticked.additions.has(a.entity_id) ? " checked" : ""}>
-          <span>${escape(this._name(a.entity_id))} → ${escape(a.area_name)} (${escape(a.label.toLowerCase())})
-          <small class="hint">${escape(reason(a))}</small></span></label>`
-      )
-      .join("");
-    const none = !rooms.length && !additions.length;
-    body.innerHTML = `
-      ${none ? `<p>Nothing to add: every area with a motion or presence sensor is already set up.</p>` : ""}
-      ${rooms.length ? `<h3>Rooms to set up</h3>${roomHtml}` : ""}
-      ${additions.length ? `<h3>Sensors that look like they belong</h3>${addHtml}` : ""}
-      ${skipped.length ? `<p class="hint">Left out, with no motion or presence sensor: ${escape(skipped.join(", "))}.</p>` : ""}`;
+    const set = (selector, on) => this.shadowRoot.querySelector(selector).toggleAttribute("hidden", !on);
+    if (!rooms.length && !additions.length) {
+      body.innerHTML = `<p>Nothing to add: every area with a motion or presence sensor is already set up.</p>
+        ${skipped.length ? `<p class="hint">Left out, with no motion or presence sensor: ${escape(skipped.join(", "))}.</p>` : ""}`;
+      return;
+    }
+    const page = this._pages[this._page];
+    const last = page.kind === "review";
+    let html;
+    if (page.kind === "room") {
+      const a = rooms.find((r) => r.area_id === page.area_id);
+      html = this._roomPage(a, this._page + 1, rooms.length);
+    } else if (page.kind === "additions") {
+      html = this._additionsPage();
+    } else {
+      html = this._reviewPage();
+    }
+    body.innerHTML = html + (last && skipped.length ? `<p class="hint">Left out, with no motion or presence sensor: ${escape(skipped.join(", "))}.</p>` : "");
+    set("[data-back]", this._page > 0);
+    set("[data-next]", !last);
+    set("[data-save]", last);
+    this.shadowRoot.querySelector("[data-save]").toggleAttribute("disabled", Boolean(last && this._empty));
     body.scrollTop = scroll;
-    this.shadowRoot.querySelector("[data-save]").toggleAttribute("disabled", none);
   }
 
   _onChange(event) {
@@ -108,9 +180,19 @@ class AutoSetup extends HTMLElement {
     else if (purpose) this._ticked.purposes[purpose] = el.value;
   }
 
+  _go(step) {
+    this._page = Math.min(Math.max(this._page + step, 0), this._pages.length - 1);
+    this.shadowRoot.querySelector(".body").scrollTop = 0;
+    this._render();
+    this.shadowRoot.querySelector(".sheet").focus();
+  }
+
   _onClick(event) {
     if (event.target.closest("[data-close]")) return this._emit("setup-close");
-    if (!event.target.closest("[data-save]") || this._busy || !this._found) return undefined;
+    if (this._busy || !this._found) return undefined;
+    if (event.target.closest("[data-next]")) return this._go(1);
+    if (event.target.closest("[data-back]")) return this._go(-1);
+    if (!event.target.closest("[data-save]")) return undefined;
     const plan = chosen(this._found, this._ticked);
     if (!plan.areas.length && !plan.additions.length) return this._emit("setup-close");
     this._busy = true;
