@@ -5,9 +5,21 @@ import { escape, sheetStyle } from "./setup.js";
 export const chosen = (found, ticked) => ({
   areas: found.new_areas
     .filter((a) => ticked.areas.has(a.area_id))
-    .map((a) => ({ area_id: a.area_id, purpose: ticked.purposes[a.area_id] ?? a.purpose, sensors: a.sensors })),
+    .map((a) => ({ area_id: a.area_id, purpose: ticked.purposes[a.area_id] ?? a.purpose, sensors: keptSensors(a, ticked) }))
+    // A room is tracked from its motion or presence sensors: without one, skip it.
+    .filter((a) => a.sensors.motion_sensors?.length),
   additions: found.additions.filter((a) => ticked.additions.has(a.entity_id)),
 });
+
+/** A new room's sensors, by field, without the ones unticked (all, if none were touched). */
+export const keptSensors = (area, ticked) => {
+  const kept = ticked.sensors?.[area.area_id];
+  return Object.fromEntries(
+    Object.entries(area.sensors)
+      .map(([field, ids]) => [field, kept ? ids.filter((id) => kept.has(id)) : ids])
+      .filter(([, ids]) => ids.length)
+  );
+};
 
 /** The pages to walk through: one per new room, then the sensors for existing rooms, then a review. */
 export const pages = (found) => [
@@ -66,6 +78,7 @@ class AutoSetup extends HTMLElement {
       areas: new Set(found.new_areas.map((a) => a.area_id)),
       additions: new Set(found.additions.map((a) => a.entity_id)),
       purposes: {},
+      sensors: {},
     };
     this._render();
   }
@@ -85,6 +98,8 @@ class AutoSetup extends HTMLElement {
 
   _roomPage(a, position, total) {
     const sensors = Object.values(a.sensors).flat();
+    const kept = keptSensors(a, this._ticked);
+    const hasMotion = Boolean(kept.motion_sensors?.length);
     const purpose = this._ticked.purposes[a.area_id] ?? a.purpose;
     const options = this._purposes
       .map((p) => `<option value="${escape(p.value)}"${p.value === purpose ? " selected" : ""}>${escape(p.label)}</option>`)
@@ -98,7 +113,14 @@ class AutoSetup extends HTMLElement {
       <fieldset><legend>What is this room for?</legend>
         <select aria-label="What ${escape(a.name)} is for" data-purpose="${escape(a.area_id)}">${options}</select></fieldset>
       <fieldset><legend>Sensors it will use</legend>
-        <ul class="plain">${sensors.map((id) => `<li>${escape(this._name(id))}</li>`).join("")}</ul></fieldset>`;
+        ${sensors
+          .map((id) => {
+            const on = Object.values(kept).some((ids) => ids.includes(id));
+            return `<label class="check"><input type="checkbox" data-sensor-area="${escape(a.area_id)}" data-sensor="${escape(id)}"${on ? " checked" : ""}>
+              <span>${escape(this._name(id))}</span></label>`;
+          })
+          .join("")}
+        ${hasMotion ? "" : `<p class="hint">Keep at least one motion or presence sensor, or this room is skipped.</p>`}</fieldset>`;
   }
 
   _additionsPage() {
@@ -133,7 +155,13 @@ class AutoSetup extends HTMLElement {
     this._empty = !rooms.length && !added.length;
     return `
       <h3>Review</h3>
-      ${this._empty ? `<p>Nothing is selected, so nothing will change.</p>` : `<p>This is everything that will be added. Nothing has been changed yet.</p>`}
+      ${
+        this._empty
+          ? `<p>Nothing is selected, so nothing will change.</p>`
+          : this._tried
+          ? `<p>This is what you chose. A save was attempted and failed, so some of it may already have been added.</p>`
+          : `<p>This is everything that will be added. Nothing has been changed yet.</p>`
+      }
       ${rooms.length ? `<fieldset><legend>Rooms to set up</legend><ul class="plain">${rooms.join("")}</ul></fieldset>` : ""}
       ${added.length ? `<fieldset><legend>Sensors to add to existing rooms</legend><ul class="plain">${added.join("")}</ul></fieldset>` : ""}`;
   }
@@ -173,9 +201,15 @@ class AutoSetup extends HTMLElement {
 
   _onChange(event) {
     const el = event.target;
-    const { area, add, purpose } = el.dataset;
+    const { area, add, purpose, sensor, sensorArea } = el.dataset;
     const flip = (set, key) => (el.checked ? set.add(key) : set.delete(key));
-    if (area) flip(this._ticked.areas, area);
+    if (sensor) {
+      const room = this._found.new_areas.find((a) => a.area_id === sensorArea);
+      const kept = this._ticked.sensors[sensorArea] ?? new Set(Object.values(room.sensors).flat());
+      this._ticked.sensors[sensorArea] = kept;
+      flip(kept, sensor);
+      this._render();
+    } else if (area) flip(this._ticked.areas, area);
     else if (add) flip(this._ticked.additions, add);
     else if (purpose) this._ticked.purposes[purpose] = el.value;
   }
@@ -196,6 +230,7 @@ class AutoSetup extends HTMLElement {
     const plan = chosen(this._found, this._ticked);
     if (!plan.areas.length && !plan.additions.length) return this._emit("setup-close");
     this._busy = true;
+    this._tried = true;
     this.shadowRoot.querySelector(".error").hidden = true;
     this.shadowRoot.querySelector(".body").inert = true;
     return this._emit("setup-save", plan);
