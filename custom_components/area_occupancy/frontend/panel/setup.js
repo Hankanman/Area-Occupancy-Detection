@@ -133,7 +133,14 @@ class AreaSetup extends HTMLElement {
     this.shadowRoot.querySelector("select")?.focus();
     // HA loads its picker lazily: swap it in once it is there.
     if (!customElements.get("ha-entity-picker")) {
-      loadEntityPicker().then((ready) => ready && this._before === setup && this._render());
+      loadEntityPicker().then((ready) => {
+        if (!ready || this._before !== setup) return;
+        // The redraw replaces the fields: put focus back only if it was in them.
+        const body = this.shadowRoot.querySelector(".body");
+        const hadFocus = body.contains(this.shadowRoot.activeElement);
+        this._render();
+        if (hadFocus) this.shadowRoot.querySelector("select")?.focus();
+      });
     }
   }
 
@@ -205,6 +212,17 @@ class AreaSetup extends HTMLElement {
     body.scrollTop = scroll;
   }
 
+  /** Focus a field's Add control; HA's picker is focused through its inner control. */
+  _focusAdd(field) {
+    const el = this.shadowRoot.querySelector(`[data-add="${CSS.escape(field)}"]`);
+    if (!el) return;
+    if (el.localName !== "ha-entity-picker") return el.focus();
+    Promise.resolve(el.updateComplete).then(() => {
+      const inner = el.shadowRoot?.querySelector("ha-combo-box, ha-picker-combo-box, input");
+      (inner?.focus ? inner : el).focus();
+    });
+  }
+
   /** Give each Home Assistant picker its entities, and listen for a choice. */
   _wirePickers(body) {
     for (const picker of body.querySelectorAll("ha-entity-picker[data-add]")) {
@@ -216,7 +234,7 @@ class AreaSetup extends HTMLElement {
         if (!id) return;
         const field = picker.dataset.add;
         this._set(field, (list) => (list.includes(id) ? list : [...list, id]));
-        this.shadowRoot.querySelector(`[data-add="${CSS.escape(field)}"]`)?.focus();
+        this._focusAdd(field);
       });
     }
   }
@@ -237,7 +255,7 @@ class AreaSetup extends HTMLElement {
     const id = select.value;
     this._set(field, (list) => [...list, id]);
     // The re-render replaced the list: keep focus on it.
-    this.shadowRoot.querySelector(`[data-add="${CSS.escape(field)}"]`)?.focus();
+    this._focusAdd(field);
   }
 
   _onClick(event) {
@@ -246,7 +264,7 @@ class AreaSetup extends HTMLElement {
     if (chip) {
       const { field, remove } = chip.dataset;
       this._set(field, (list) => list.filter((id) => id !== remove));
-      this.shadowRoot.querySelector(`[data-add="${CSS.escape(field)}"]`)?.focus();
+      this._focusAdd(field);
       return undefined;
     }
     if (!event.target.closest("[data-save]") || this._busy || !this._before) return undefined;
