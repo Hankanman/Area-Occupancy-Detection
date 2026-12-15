@@ -21,6 +21,7 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.database_seed import read_saved_state
 from custom_components.area_occupancy.db.correlation import (
     save_binary_likelihood_result,
     save_correlation_result,
@@ -32,7 +33,6 @@ from custom_components.area_occupancy.db.operations import (
     delete_area_data,
     delete_stale_entities,
     ensure_area_exists,
-    load_data,
     prune_old_intervals,
     save_area_data,
     save_entity_data,
@@ -42,6 +42,17 @@ from custom_components.area_occupancy.db.operations import (
 )
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
+
+
+async def load_data(db) -> None:
+    """The upgrade's restore of what the old database saved (#721).
+
+    The runtime ``load_data`` is gone: the upgrade reads the same rows from
+    a copy of the database (``read_saved_state``) and the coordinator puts
+    them back (``apply_saved_state``). These tests hold that path to what
+    ``load_data`` restored.
+    """
+    db.coordinator.apply_saved_state(read_saved_state(db))
 
 
 def _create_mock_entity(
@@ -178,7 +189,8 @@ class TestLoadData:
         reloaded_entity = area.entities.get_entity(entity_id)
         assert reloaded_entity.prob_given_true == 0.85
         assert reloaded_entity.prob_given_false == 0.05
-        assert reloaded_entity.type.weight == 0.9
+        # The weight is configuration: the database's saved one isn't restored.
+        assert reloaded_entity.type.weight == 0.85
 
         # Verify motion entities preserve configured values, not DB values
         motion_id = "binary_sensor.test_motion"
@@ -1404,61 +1416,6 @@ class TestLoadDataCorrelationPriority:
         assert not hasattr(reloaded_entity, "correlation_coefficient") or (
             getattr(reloaded_entity, "correlation_coefficient", None) is None
         )
-
-
-class TestLoadDataEntityCreation:
-    """Test entity creation from database in load_data."""
-
-    @pytest.mark.asyncio
-    async def test_load_data_creates_entity_from_database(
-        self, coordinator: AreaOccupancyCoordinator
-    ):
-        """Test that load_data creates entity from database when entity is in config but not initialized."""
-        db = coordinator.db
-        area_name = db.coordinator.get_area_names()[0]
-        area = db.coordinator.get_area(area_name)
-
-        save_area_data(db, area_name)
-
-        # Create entity via factory and add to entities manager, then save to database
-        # Use APPLIANCE type (not MOTION) because motion sensors use configured values, not database values
-        entity_id = "binary_sensor.database_only"
-        entity = area.factory.create_from_config_spec(
-            entity_id, InputType.APPLIANCE.value
-        )
-        entity.prob_given_true = 0.8
-        entity.prob_given_false = 0.05
-        entity.type.weight = 0.85
-        area.entities.add_entity(entity)
-        save_entity_data(db)
-
-        # Now remove from coordinator (simulating entity not initialized after reload)
-        # But keep it in database. We need to mock entity_ids to include it so it's not marked as stale
-        del area.entities._entities[entity_id]
-
-        # Mock entity_ids property to include the entity_id so it's not marked as stale
-        # This simulates the entity being in config but not initialized in _entities
-        original_entity_ids_list = list(area.entities._entities.keys())
-        original_entity_ids_list.append(entity_id)  # Include the entity_id in the list
-
-        # Create a mock property that returns the list including our entity_id
-        mock_entity_ids_prop = property(lambda self: original_entity_ids_list)
-
-        with patch.object(type(area.entities), "entity_ids", mock_entity_ids_prop):
-            # Verify entity doesn't exist in coordinator but is in database
-            assert entity_id not in area.entities._entities
-            assert entity_id in area.entities.entity_ids  # Mocked to include it
-
-            # Load data - should create entity from database
-            await load_data(db)
-
-            # Verify entity was created from database
-            created_entity = area.entities.get_entity(entity_id)
-            assert created_entity is not None
-            assert created_entity.entity_id == entity_id
-            assert created_entity.prob_given_true == 0.8
-            assert created_entity.prob_given_false == 0.05
-            assert created_entity.type.weight == 0.85
 
 
 class TestSaveTimePriors:

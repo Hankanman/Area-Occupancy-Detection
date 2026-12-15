@@ -27,6 +27,11 @@ jobs:
 
   hacs: # https://github.com/hacs/action
     name: HACS validation
+    # What HACS checks is what's published (hacs.json, the release zip,
+    # brands), so it runs for the release PR into main, pushes to main, the
+    # daily schedule and by hand, not on every PR into next. Hassfest, above,
+    # checks the integration's own files on every PR.
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Run HACS validation

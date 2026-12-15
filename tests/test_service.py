@@ -10,10 +10,10 @@ import voluptuous as vol
 from custom_components.area_occupancy.const import (
     CONF_AREA_ID,
     CONF_AREAS,
+    CONF_CLOSED_DOOR_HOLD,
     CONF_DECAY_HALF_LIFE,
     CONF_MOTION_SENSORS,
     CONF_THRESHOLD,
-    CONF_WASP_ENABLED,
     DEVICE_SW_VERSION,
     DOMAIN,
 )
@@ -23,6 +23,7 @@ from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.prior import DEFAULT_SLOT_MINUTES
 from custom_components.area_occupancy.data.purpose import get_default_decay_half_life
+from custom_components.area_occupancy.data.room_tracker import RoomTracker
 from custom_components.area_occupancy.data.types import GaussianParams
 from custom_components.area_occupancy.service import (
     SET_AREA_OPTION_SCHEMA,
@@ -41,6 +42,7 @@ from custom_components.area_occupancy.service import (
 )
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.util import dt as dt_util
 
 
 # Helper functions to reduce code duplication
@@ -703,36 +705,50 @@ class TestPurgeAreaHistory:
         mock_config_entry: Mock,
         coordinator: AreaOccupancyCoordinator,
     ) -> None:
-        """The refresh path's in-memory adjacency copy follows the purge."""
+        """The purge drops the area's learned transitions from the snapshot."""
         _setup_coordinator_test(hass, mock_config_entry, coordinator)
         target_name = coordinator.get_area_names()[0]
         target_area = coordinator.get_area(target_name)
 
-        db = coordinator.db
-        db.save_area_data(target_name)
-        with db.get_session() as session:
-            session.add(
-                db.AreaRelationships(
-                    entry_id=coordinator.entry_id,
-                    area_name=target_name,
-                    related_area_name="Hallway",
-                    relationship_type="adjacent",
-                    influence_weight=0.3,
-                )
-            )
-            session.commit()
+        coordinator.transition_shadow.seed(
+            {"Hallway|": {0: {target_name: 4.0}}}, dt_util.utcnow()
+        )
         await coordinator.async_load_adjacency_snapshot()
         snapshot = coordinator._adjacency_snapshot  # noqa: SLF001
-        assert snapshot.adjacency_index == {target_name: {"Hallway"}}
+        assert snapshot.counts == {("Hallway", ""): {0: {target_name: 4.0}}}
 
         coordinator.async_request_refresh = AsyncMock()
         call = _create_service_call(area_id=target_area.config.area_id)
         await _purge_area_history(hass, call)
 
-        # The purge deleted the row, and the re-persisted shell has no
-        # configured neighbours to re-sync.
         snapshot = coordinator._adjacency_snapshot  # noqa: SLF001
-        assert snapshot.adjacency_index == {}
+        assert snapshot.counts == {}
+
+    async def test_purge_removes_only_the_target_rooms_tracker(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: Mock,
+        coordinator: AreaOccupancyCoordinator,
+    ) -> None:
+        """The purge resets the target's tracker and occupancy decision."""
+        _setup_coordinator_test(hass, mock_config_entry, coordinator)
+        target = coordinator.get_area_names()[0]
+        area = coordinator.get_area(target)
+        other = RoomTracker()
+        coordinator._room_trackers.update(  # noqa: SLF001
+            {target: RoomTracker(), "Other": other}
+        )
+        coordinator._occupied_latch.update({target: True, "Other": True})  # noqa: SLF001
+        coordinator.async_request_refresh = AsyncMock()
+
+        await _purge_area_history(
+            hass, _create_service_call(area_id=area.config.area_id)
+        )
+
+        assert coordinator.room_tracker_for(target) is None
+        assert not coordinator.occupied_latch(target)
+        assert coordinator.room_tracker_for("Other") is other
+        assert coordinator.occupied_latch("Other")
 
     def test_find_area_by_area_id_returns_match(
         self,
@@ -865,7 +881,10 @@ class TestSetAreaOption:
             _create_service_call(area_id=area.config.area_id, wasp_enabled=True),
         )
 
-        assert area.config.update_config.await_args[0][0] == {CONF_WASP_ENABLED: True}
+        # wasp_enabled is the hold's switch under its old name (#705).
+        assert area.config.update_config.await_args[0][0] == {
+            CONF_CLOSED_DOOR_HOLD: True
+        }
 
     async def test_invalid_value_is_rejected_before_it_is_stored(
         self,
@@ -1066,8 +1085,12 @@ class TestGetTimePriors:
             assert data["global_prior"] == 0.5
             assert data["slot_minutes"] == DEFAULT_SLOT_MINUTES
             # Slots keyed "day,slot"; the response wires through prior_for().
-            assert data["slots"]["0,0"] == round(area.prior.prior_for(0, 0), 4)
-            assert data["slots"]["6,23"] == round(area.prior.prior_for(6, 23), 4)
+            # The baseline, not "slots": those blend in the live probability
+            # for the slots just ahead of now, so they'd depend on the clock.
+            assert data["slots_baseline"]["0,0"] == round(area.prior.prior_for(0, 0), 4)
+            assert data["slots_baseline"]["6,23"] == round(
+                area.prior.prior_for(6, 23), 4
+            )
 
     async def test_get_time_priors_single_area(
         self,
@@ -1135,9 +1158,10 @@ class TestGetTimePriors:
         agg = result["areas"]["All Areas"]
         assert agg["area_id"] == "all_areas"
         assert agg["aggregate"] is True
-        # Single member → the aggregate equals that member's forecast.
+        # Single member → the aggregate equals that member's forecast
+        # (the baseline: "slots" near now depend on the clock).
         area = coordinator.get_area(coordinator.get_area_names()[0])
-        assert agg["slots"]["0,0"] == round(area.prior.prior_for(0, 0), 4)
+        assert agg["slots_baseline"]["0,0"] == round(area.prior.prior_for(0, 0), 4)
 
     async def test_get_time_priors_filter_selects_aggregate(
         self,

@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools==78.1.1"]
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "area-occupancy-detection"
-version = "2026.11.3"
+version = "2026.12.1"
 license = "Apache-2.0"
 description = "Home Assistant integration for intelligent room occupancy detection using learned, weighted sensor probability."
 readme = "README.md"  # Assuming you'll have a README.md
@@ -25,37 +25,46 @@ dependencies = [
   # These companions are not used by the integration; they are the
   # requirements Home Assistant's own bundled components declare, pinned so
   # the dev and test environment resolves. They have to move with the
-  # homeassistant pin above: 2026.9.0's conversation component calls
-  # get_intent_info(), which the older home-assistant-intents does not have,
-  # and the frontend fails to boot on the exception that raises.
+  # homeassistant pin: copy them from that release's
+  # homeassistant/package_constraints.txt and component manifests (a
+  # mismatched home-assistant-intents, for example, stops the frontend
+  # booting). The homeassistant pin is the release the ha-harness pin below
+  # is built for (its PyPI release pins homeassistant exactly), so it can sit
+  # ahead of hacs.json's minimum (2026.11.0): the tests run on that newer
+  # release, not on the minimum.
   # The frontend, radio_frequency, infrared and google_translate pins are
   # there because scripts/harness boots with --skip-pip: without them in the
   # venv the frontend fails, Home Assistant drops into recovery mode, and
   # recovery mode loads no custom integrations at all.
-  "homeassistant==2026.9.0",
-  "home-assistant-frontend==20260826.4",
+  "homeassistant==2026.12.2",
+  "home-assistant-frontend==20261125.5",
   "rf-protocols==4.3.0",
-  "infrared-protocols==9.0.0",
+  "infrared-protocols==10.9.0",
   "gTTS==2.5.4",
-  "hassil==3.12.0",
-  "unicode-rbnf==2.4.0",
-  "home-assistant-intents==2026.8.28",
+  "hassil==3.13.1",
+  "unicode-rbnf==2.4.1",
+  "home-assistant-intents==2026.12.1",
   "gazetteer-matcher==1.1.0",
-  "mutagen==1.47.0",
+  "mutagen==1.48.1",
   "ha-ffmpeg==3.2.2",
-  "pymicro-vad==2.0.1",
-  "pyspeex-noise==2.0.0",
+  "pymicro-vad==1.0.1",
+  "pyspeex-noise==1.0.2",
   "PyTurboJPEG"
 ]
 
 [project.optional-dependencies]
 dev = [
-  "ruff==0.15.2",
+  "ruff==0.17.7",
   "basedpyright==1.40.2",
   "pre-commit",
+  # The test harness (scripts/harness), published on PyPI. Its version is its
+  # own (YEAR.MONTH.PATCH) and says nothing about Home Assistant, but each
+  # release pins homeassistant exactly, so moving this pin moves the
+  # homeassistant and pytest-homeassistant pins with it.
+  "ha-harness==2026.12.0",
 ]
 test = [
-  "pytest-homeassistant-custom-component==0.13.363",
+  "pytest-homeassistant==2026.12.2",
   "pytest-cov",
 ]
 viz = [
@@ -66,6 +75,11 @@ shots = [
   # the harness or the test suite needs a browser.
   "playwright",
 ]
+
+[tool.uv]
+# Home Assistant's own constraints (package_constraints.txt) for packages
+# its dependencies leave open; without them the lock picks a yanked grpcio.
+constraint-dependencies = ["grpcio==1.83.1", "grpcio-status==1.83.1"]
 
 [project.urls]
 "Homepage" = "https://github.com/hankanman/Area-Occupancy-Detection" # Add your repo URL
@@ -81,6 +95,16 @@ include-package-data = true
 where = ["."]
 include = ["custom_components.area_occupancy*"] # Find package within custom_components
 
+# The test harness (scripts/harness): what `new` installs without --with, and
+# this repo's own plugin, which replaces the harness's bundled `aod` with the
+# developer tooling in harness_aod/ (legacy entries, --seed-db, verify,
+# shots, upgrade testing). See docs/docs/technical/dev-harness.md.
+[tool.harness]
+integrations = ["aod"]
+
+[tool.harness.plugins]
+aod = "harness_aod:plugin"
+
 # Ruff is the primary linter for this project
 
 [tool.pytest.ini_options]
@@ -90,6 +114,9 @@ log_format = "%(asctime)s.%(msecs)03d %(levelname)-8s %(threadName)s %(name)s:%(
 log_date_format = "%Y-%m-%d %H:%M:%S"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# Let Home Assistant install its httpx alias before respx is imported
+# (pytest-homeassistant's documented setting; its mocks still use respx).
+addopts = "-p no:respx"
 markers = [
   "expected_lingering_timers: mark test as expected to have lingering timers (Home Assistant test plugin)"
 ]
@@ -165,7 +192,7 @@ reportImplicitStringConcatenation = false
 [tool.ruff]
 # Shipped integration code must import on the Python of the oldest supported
 # HA runtime: keep this at the runtime floor, not the dev interpreter version.
-# hacs.json's minimum is HA 2026.9.0, which needs Python 3.14, so py314 (and
+# hacs.json's minimum is HA 2026.11.0, which needs Python 3.14, so py314 (and
 # PEP 758's unparenthesised except, which is a SyntaxError on 3.13) is safe.
 # Lowering hacs.json's minimum below a 3.14-only HA means lowering this too.
 target-version = "py314"
@@ -288,6 +315,7 @@ ignore = [
   "PLR0911", # Too many return statements ({returns} > {max_returns})
   "PLR0912", # Too many branches ({branches} > {max_branches})
   "PLR0913", # Too many arguments to function call ({c_args} > {max_args})
+  "PLR0917", # Too many positional arguments: same reason as PLR0913
   "PLR0915", # Too many statements ({statements} > {max_statements})
   "PLR2004", # Magic value used in comparison, consider replacing {value} with a constant variable
   "PLW1641", # __eq__ without __hash__
@@ -358,9 +386,9 @@ split-on-trailing-comma = false
 # TID251: the shared fixtures live in tests/conftest.py, so test modules
 # importing helpers from it is the intended structure, not a layering breach.
 "tests/**" = ["PTH", "D101", "D102", "D103", "D104", "D105", "D106", "D107", "TID251"]
-# The harness is a developer CLI: printing is its output, and it launches and
-# signals a real Home Assistant process on purpose.
-"harness/**" = ["T20", "S603", "S606", "TID252"]
+# The harness tooling is a developer CLI: printing is its output, and it
+# launches and signals a real Home Assistant process on purpose.
+"harness_aod/**" = ["T20", "S603", "S606", "TID252"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 25

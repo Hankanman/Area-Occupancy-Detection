@@ -216,16 +216,18 @@ vol.Required("my_entity"): EntitySelector(
 Entity, device, and area selectors support powerful filtering:
 
 ```python
-EntitySelector(EntitySelectorConfig(
-    domain=["sensor", "binary_sensor"],       # One or multiple domains
-    device_class="temperature",               # Device class filter
-    integration="mqtt",                       # Integration filter
-    supported_features=4,                     # Feature bitmask
-    multiple=True,                            # Allow multi-select
-    reorder=True,                             # Allow drag reorder (requires multiple)
-    exclude_entities=["sensor.excluded"],      # Exclude specific entities
-    include_entities=["sensor.specific_one"],  # Only show these entities
-))
+EntitySelector(
+    EntitySelectorConfig(
+        domain=["sensor", "binary_sensor"],  # One or multiple domains
+        device_class="temperature",  # Device class filter
+        integration="mqtt",  # Integration filter
+        supported_features=4,  # Feature bitmask
+        multiple=True,  # Allow multi-select
+        reorder=True,  # Allow drag reorder (requires multiple)
+        exclude_entities=["sensor.excluded"],  # Exclude specific entities
+        include_entities=["sensor.specific_one"],  # Only show these entities
+    )
+)
 ```
 
 ### Read-Only Mode
@@ -268,10 +270,12 @@ class MyConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         return self.async_show_form(
             step_id="credentials",
-            data_schema=vol.Schema({
-                vol.Required("username"): str,
-                vol.Required("password"): str,
-            }),
+            data_schema=vol.Schema(
+                {
+                    vol.Required("username"): str,
+                    vol.Required("password"): str,
+                }
+            ),
             last_step=True,  # Shows "Submit" button
         )
 ```
@@ -312,13 +316,11 @@ async def async_step_init(self, user_input=None):
         menu_options=["add_area", "edit_area", "remove_area"],
     )
 
+
 # Each option maps to an async_step_<option> method:
-async def async_step_add_area(self, user_input=None):
-    ...
-async def async_step_edit_area(self, user_input=None):
-    ...
-async def async_step_remove_area(self, user_input=None):
-    ...
+async def async_step_add_area(self, user_input=None): ...
+async def async_step_edit_area(self, user_input=None): ...
+async def async_step_remove_area(self, user_input=None): ...
 ```
 
 ### What the User Sees
@@ -378,9 +380,7 @@ async def async_show_progress_done(self, *, next_step_id: str) -> FlowResultT
 ```python
 async def async_step_setup(self, user_input=None):
     if not hasattr(self, "_setup_task"):
-        self._setup_task = self.hass.async_create_task(
-            self._do_setup()
-        )
+        self._setup_task = self.hass.async_create_task(self._do_setup())
 
     if not self._setup_task.done():
         return self.async_show_progress(
@@ -395,6 +395,7 @@ async def async_step_setup(self, user_input=None):
         return self.async_abort(reason="setup_failed")
 
     return self.async_show_progress_done(next_step_id="finish")
+
 
 async def async_step_finish(self, user_input=None):
     return self.async_create_entry(title="Device", data={...})
@@ -453,18 +454,22 @@ Groups form fields into collapsible sections. Available since HA 2024.x.
 ```python
 from homeassistant.data_entry_flow import section
 
-data_schema = vol.Schema({
-    vol.Required("name"): str,
-    vol.Required("host"): str,
-    # Collapsible section:
-    vol.Required("advanced_options"): section(
-        vol.Schema({
-            vol.Optional("timeout", default=30): int,
-            vol.Optional("retry_count", default=3): int,
-        }),
-        {"collapsed": True},  # Start collapsed
-    ),
-})
+data_schema = vol.Schema(
+    {
+        vol.Required("name"): str,
+        vol.Required("host"): str,
+        # Collapsible section:
+        vol.Required("advanced_options"): section(
+            vol.Schema(
+                {
+                    vol.Optional("timeout", default=30): int,
+                    vol.Optional("retry_count", default=3): int,
+                }
+            ),
+            {"collapsed": True},  # Start collapsed
+        ),
+    }
+)
 ```
 
 ### Parameters
@@ -483,7 +488,7 @@ User input nests section data:
     "advanced_options": {
         "timeout": 30,
         "retry_count": 3,
-    }
+    },
 }
 ```
 
@@ -573,10 +578,12 @@ vol.Optional(
 For options flows where you want to populate a static schema with existing values:
 
 ```python
-OPTIONS_SCHEMA = vol.Schema({
-    vol.Optional("scan_interval", default=30): int,
-    vol.Optional("name"): str,
-})
+OPTIONS_SCHEMA = vol.Schema(
+    {
+        vol.Optional("scan_interval", default=30): int,
+        vol.Optional("name"): str,
+    }
+)
 
 return self.async_show_form(
     step_id="init",
@@ -759,6 +766,7 @@ Triggered when authentication fails (token expired, password changed):
 async def async_step_reauth(self, entry_data: Mapping[str, Any]):
     return await self.async_step_reauth_confirm()
 
+
 async def async_step_reauth_confirm(self, user_input=None):
     if user_input is not None:
         entry = self._get_reauth_entry()
@@ -785,6 +793,7 @@ Allow users to modify mutable settings after initial setup:
 def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlowHandler:
     return MyOptionsFlow()
 
+
 class MyOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input=None):
         if user_input is not None:
@@ -810,6 +819,7 @@ Key differences from config flows:
 
 ```python
 from homeassistant.config_entries import OptionsFlowWithReload
+
 
 class MyOptionsFlow(OptionsFlowWithReload):
     async def async_step_init(self, user_input=None):
@@ -852,6 +862,7 @@ class MyConfigFlow(ConfigFlow, domain=DOMAIN):
         cls, config_entry: ConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         return {"location": LocationSubentryFlowHandler}
+
 
 class LocationSubentryFlowHandler(ConfigSubentryFlow):
     async def async_step_user(self, user_input=None):
@@ -948,10 +959,11 @@ OPTIONS_FLOW = {
     "advanced": SchemaFlowFormStep(schema=ADVANCED_SCHEMA),
 }
 
+
 class MyConfigFlow(SchemaConfigFlowHandler, domain=DOMAIN):
     config_flow = CONFIG_FLOW
     options_flow = OPTIONS_FLOW
-    options_flow_reloads = True     # Auto-reload on options change
+    options_flow_reloads = True  # Auto-reload on options change
 
     def async_config_entry_title(self, options):
         return options["name"]
@@ -963,8 +975,8 @@ class MyConfigFlow(SchemaConfigFlowHandler, domain=DOMAIN):
 @dataclass
 class SchemaFlowFormStep:
     schema: vol.Schema | Callable | None = None
-    validate_user_input: Callable | None = None    # Async validator
-    next_step: str | Callable | None = None         # Next step or callable returning step name
+    validate_user_input: Callable | None = None  # Async validator
+    next_step: str | Callable | None = None  # Next step or callable returning step name
     suggested_values: Callable | None | UNDEFINED = UNDEFINED
     preview: str | None = None
     description_placeholders: Callable | UNDEFINED = UNDEFINED
@@ -1020,23 +1032,27 @@ The frontend automatically maps these specific key names:
 
 ```python
 from homeassistant.helpers.selector import (
-    TextSelector, TextSelectorConfig, TextSelectorType
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
 )
 
-vol.Schema({
-    vol.Required("username"): TextSelector(
-        TextSelectorConfig(
-            type=TextSelectorType.EMAIL,
-            autocomplete="username",
-        )
-    ),
-    vol.Required("password"): TextSelector(
-        TextSelectorConfig(
-            type=TextSelectorType.PASSWORD,
-            autocomplete="current-password",
-        )
-    ),
-})
+vol.Schema(
+    {
+        vol.Required("username"): TextSelector(
+            TextSelectorConfig(
+                type=TextSelectorType.EMAIL,
+                autocomplete="username",
+            )
+        ),
+        vol.Required("password"): TextSelector(
+            TextSelectorConfig(
+                type=TextSelectorType.PASSWORD,
+                autocomplete="current-password",
+            )
+        ),
+    }
+)
 ```
 
 ---
@@ -1105,8 +1121,8 @@ Used in reconfigure and reauth flows to update an entry and reload:
 ```python
 return self.async_update_reload_and_abort(
     self._get_reconfigure_entry(),
-    data_updates={"host": new_host},         # Merge into entry.data
-    options_updates={"interval": 60},        # Merge into entry.options
+    data_updates={"host": new_host},  # Merge into entry.data
+    options_updates={"interval": 60},  # Merge into entry.options
 )
 ```
 
@@ -1114,11 +1130,11 @@ return self.async_update_reload_and_abort(
 
 ```python
 await self.async_set_unique_id("unique_device_id")
-self._abort_if_unique_id_configured()         # Abort if ID exists
+self._abort_if_unique_id_configured()  # Abort if ID exists
 self._abort_if_unique_id_configured(
-    updates={"host": new_host}                # Update existing entry data
+    updates={"host": new_host}  # Update existing entry data
 )
-self._abort_if_unique_id_mismatch()           # For reauth/reconfigure safety
+self._abort_if_unique_id_mismatch()  # For reauth/reconfigure safety
 ```
 
 ### Matching Flows
@@ -1126,6 +1142,7 @@ self._abort_if_unique_id_mismatch()           # For reauth/reconfigure safety
 ```python
 if hass.config_entries.flow.async_has_matching_flow(self):
     return self.async_abort(reason="already_in_progress")
+
 
 def is_matching(self, other_flow: Self) -> bool:
     return other_flow.context.get("unique_id") == self.context.get("unique_id")

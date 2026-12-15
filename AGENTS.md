@@ -70,9 +70,17 @@ frontend rejects, entity-to-subentry filing, migrations that run but do not
 persist, or learned values coming out pinned.
 
 ```bash
-scripts/harness profiles                      # what can be built
-scripts/harness new                           # five areas, 14 days of history, started
+scripts/harness profiles                      # what can be built: family (default), couple, home, minimal
+scripts/harness new                           # the family's nine-room house, 14 days lived through HA (backfill), started
+scripts/harness new --seed-db                 # the same in seconds: history written straight into the DB
 scripts/harness new --entry-version 18        # seed a pre-subentry entry so startup migrates
+scripts/harness new --name rel --with aod@latest   # the newest release instead of this checkout (@pre, @<tag>, @ref:next)
+scripts/harness new --name showcase --profile family --days 30 --detach  # a month, for the Occupancy page (family has a TV on a timer, a dropping-out and a stuck sensor)
+#   new/start/restore keep the sensors moving through the routine while it runs
+#   (input_boolean.harness_pause_simulation pauses; --no-simulate opts out)
+scripts/harness simulate --name showcase --speed 30   # foreground replay at speed (start it --no-simulate)
+scripts/harness snapshot --name showcase --label month   # keep a long backfill (one file, instances/snapshots/)
+scripts/harness restore month --name showcase --force --detach   # replace it from the snapshot, backfilling only the gap since
 scripts/harness verify                        # build, run every check, report, delete
 scripts/harness upgrade-base --from 2026.8.1  # live on a real release (its own config flow)
 scripts/harness upgrade --to next             # restore that, upgrade, diff; run before every release
@@ -80,9 +88,13 @@ scripts/harness destroy --name dev            # or clean up by hand
 ```
 
 Instances live in `instances/` (gitignored) and are entirely self-contained;
-they never touch the repo's own `config/`. See
+they never touch the repo's own `config/`. The core is the separate
+[ha-harness](https://github.com/Hankanman/ha-harness) package (a dev
+dependency, versioned like Home Assistant); change it there with a PR and
+tests, not here. AOD-specific tooling goes in `harness_aod/`, registered as
+the `aod` plugin in `pyproject.toml`. See
 [`docs/docs/technical/dev-harness.md`](docs/docs/technical/dev-harness.md)
-for profiles, what gets seeded, and how to add a check.
+for what this repo adds and how to add a check.
 
 ### Development Environment
 
@@ -185,15 +197,15 @@ The integration uses Home Assistant's config flow with a **subentry-per-area arc
 
 ### Testing Architecture
 
-Tests use `pytest-homeassistant-custom-component` with extensive mocking:
+Tests use `pytest-homeassistant`, Home Assistant's official test package (its version must match the `homeassistant` pin), with extensive mocking:
 - `tests/conftest.py`: Shared fixtures for Home Assistant, coordinator, database
 - Coverage: 85% enforced in CI (`fail_under` in pyproject.toml); aim for 90%+ on core calculation modules
 - Tests organized by component: area, coordinator, db, entities, config flow, etc.
 - Mock Home Assistant services, entity states, recorder data
 - Use `pytest-cov` for coverage reporting
-- `tests/test_harness.py` covers the deterministic parts of the harness
-  (profiles, generated YAML, seeded storage, synthesised history); the
-  instance-level checks run through `scripts/harness verify`, not pytest
+- `tests/test_harness_aod.py` covers the AOD plugin and tooling (the core's
+  own tests live in ha-harness). The instance-level checks run through
+  `scripts/harness verify`, not pytest
 
 ## Important Development Notes
 
@@ -243,6 +255,22 @@ The integration uses timezone-aware datetimes throughout:
 - Database retention policies automatically prune old data
 - Correlation analysis requires minimum 50 samples for reliability
 
+### Issues Before Pull Requests
+
+Every pull request needs an issue first (see `CONTRIBUTING.md`). For agents this means:
+
+- **Don't open a pull request for work that has no issue.** Search the open issues first, and if one fits, work from it and link it in the PR body (`Closes #N`, or `Part of #N` for one step of several).
+- **A new feature or behaviour change with no agreed issue: propose it, then stop.** Draft a feature-request issue (the problem, the proposed solution, alternatives, open questions) and leave it for the maintainer to discuss. Don't write the code until the approach is agreed in the issue. If you're asked to build something that conflicts with an open pull request or issue, say so before starting.
+- **A bug fix:** a bug issue, however short, comes first, so the fix has a record of what was wrong.
+- **Exceptions:** Dependabot updates and the maintainer's release PRs (which merge `next` into `main`).
+- **UI changes:** add screenshots at 1080p (a 1920×1080 viewport) to the PR body.
+- **Keep each pull request to one concern and a few hundred changed lines of code** (tests and lock files aside). Past about 500, split it.
+  - **A larger feature is a series of PRs**, each `Part of #N`, each working on its own and leaving `next` releasable. Plan the steps in the issue before starting.
+  - **A bug found along the way** gets its own issue and PR, not a commit in an unrelated one.
+  - **Don't mix in refactors, renames, reformatting or dependency bumps.**
+
+  Check the size before opening a PR (`git diff --stat origin/next...HEAD`; in a fork, fetch the upstream repository's `next` and compare with that), and split rather than explain.
+
 ### Branch and Release Strategy
 
 - Two-line model since 2026-07: `main` holds the current stable release only; `next` is the integration branch
@@ -266,7 +294,7 @@ Pre-commit runs ruff formatting and linting automatically. If it fails:
 - Use ruff for formatting and linting (matches Home Assistant core standards)
 - basedpyright type-checks `custom_components/area_occupancy` (config in `pyproject.toml`, recommended mode, `db/` excluded because it goes in 2026.12.1). Findings that existed when it was added are in `.basedpyright/baseline.json`, so only new ones fail. Fix some and shrink the baseline with `uv run basedpyright --writebaseline`; don't add suppressions to hide new findings. `Any` is allowed, as in Home Assistant's own APIs.
 - Full type annotations required
-- The dev/test environment runs Python 3.14 (`.python-version`, required by the pinned `homeassistant` test dependency). Shipped code must import on the Python of the oldest supported HA: `hacs.json`'s minimum, HA 2026.9.0, needs 3.14, so `[tool.ruff] target-version = "py314"` (and PEP 758's unparenthesised `except`) is safe. Lowering the HA minimum below a 3.14-only release means lowering the target too
+- The dev/test environment runs Python 3.14 (`.python-version`, required by the pinned `homeassistant` test dependency). Shipped code must import on the Python of the oldest supported HA: `hacs.json`'s minimum, HA 2026.11.0, needs 3.14, so `[tool.ruff] target-version = "py314"` (and PEP 758's unparenthesised `except`) is safe. Lowering the HA minimum below a 3.14-only release means lowering the target too
 - Google-style docstrings for public APIs
 - Log at appropriate levels: debug for internals, info for user-visible events, warning/error for issues
 - Use `_LOGGER` from module-level `logging.getLogger(__name__)`

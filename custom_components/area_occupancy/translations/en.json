@@ -73,6 +73,8 @@
                         "description": "Configure motion and presence sensors",
                         "data": {
                             "motion_sensors": "Motion/Presence Sensors",
+                            "partial_coverage_sensors": "Sensors covering part of the room",
+                            "whole_room_sensors": "Sensors covering the whole room",
                             "weight_motion": "Motion Weight",
                             "motion_timeout": "Motion Timeout",
                             "motion_prob_given_true": "P(Active | Occupied)",
@@ -80,6 +82,8 @@
                         },
                         "data_description": {
                             "motion_sensors": "These will be used to detect occupancy and presence. They can be motion sensors, occupancy sensors, or presence sensors.",
+                            "partial_coverage_sensors": "Optional. Sensors above that only see part of the room, such as a bed or chair sensor. When one is off, the room tracker doesn't take that as the room being empty. Leave empty and it learns this itself.",
+                            "whole_room_sensors": "Optional. Sensors above that see the whole room, such as a ceiling mmWave sensor, for when the room tracker wrongly learns one covers only part of it.",
                             "weight_motion": "The weight given to motion sensor inputs in the occupancy calculation.",
                             "motion_timeout": "For PIR-style motion sensors, which pulse briefly per detection and go quiet while someone sits still, each detection keeps counting in full for this long after the sensor turns off, before the area starts to clear, and is learned as occupied time. That bridges the gaps between detections instead of treating them as empty. Sensors that hold \"on\" while someone is there (most mmWave presence sensors) aren't extended; the integration tells the two apart from each sensor's own history.",
                             "motion_prob_given_true": "The probability that a motion sensor is active when the area is actually occupied. Higher values (closer to 1.0) mean the motion sensor is more reliable when the area is occupied. Default: 0.95 (95%).",
@@ -117,20 +121,14 @@
                     },
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Configure wasp-in-box behavior for single-entry rooms",
+                        "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens.",
                         "data": {
-                            "wasp_enabled": "Enable Wasp in Box (deprecated)",
-                            "wasp_motion_timeout": "Motion Timeout",
-                            "wasp_weight": "Sensor Weight",
-                            "wasp_max_duration": "Max Duration",
-                            "wasp_verification_delay": "Verification Delay"
+                            "closed_door_hold": "Enable Wasp in Box",
+                            "wasp_max_duration": "Maximum duration"
                         },
                         "data_description": {
-                            "wasp_enabled": "Deprecated: being replaced by a built-in closed-door hold that takes over this setting automatically. Enable wasp-in-box behavior and entity for this area.",
-                            "wasp_motion_timeout": "How long motion remains valid after detection.",
-                            "wasp_weight": "The weight given to this sensor in the occupancy calculation.",
-                            "wasp_max_duration": "Maximum duration that the wasp-in-box stays active after the last detected motion, even if no door opens. This is to end a false positive.",
-                            "wasp_verification_delay": "The delay after closing the last door before any detected motion is considered as actual occupancy. This gives time for the motion sensor to stop reporting motion. (0 = disabled)."
+                            "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. It clears the moment a door opens. Needs a door sensor.",
+                            "wasp_max_duration": "How long the area stays held after the last motion, if no door opens, before it fades out. Ends a hold that was wrong. 0 means no limit."
                         }
                     },
                     "media": {
@@ -276,6 +274,8 @@
                 "description": "Configure motion and presence sensors for this area. At least one motion sensor is required.",
                 "data": {
                     "motion_sensors": "Motion/Presence Sensors",
+                    "partial_coverage_sensors": "Sensors covering part of the room",
+                    "whole_room_sensors": "Sensors covering the whole room",
                     "weight_motion": "Motion Weight",
                     "motion_timeout": "Motion Timeout",
                     "motion_prob_given_true": "P(Active | Occupied)",
@@ -283,6 +283,8 @@
                 },
                 "data_description": {
                     "motion_sensors": "These will be used to detect occupancy and presence. They can be motion sensors, occupancy sensors, or presence sensors.",
+                    "partial_coverage_sensors": "Optional. Sensors above that only see part of the room, such as a bed or chair sensor. When one is off, the room tracker doesn't take that as the room being empty. Leave empty and it learns this itself.",
+                    "whole_room_sensors": "Optional. Sensors above that see the whole room, such as a ceiling mmWave sensor, for when the room tracker wrongly learns one covers only part of it.",
                     "weight_motion": "The weight given to motion sensor inputs in the occupancy calculation.",
                     "motion_timeout": "For PIR-style motion sensors, which pulse briefly per detection and go quiet while someone sits still, each detection keeps counting in full for this long after the sensor turns off, before the area starts to clear, and is learned as occupied time. That bridges the gaps between detections instead of treating them as empty. Sensors that hold \"on\" while someone is there (most mmWave presence sensors) aren't extended; the integration tells the two apart from each sensor's own history.",
                     "motion_prob_given_true": "The probability that a motion sensor is active when the area is actually occupied. Higher values (closer to 1.0) mean the motion sensor is more reliable when the area is occupied. Default: 0.95 (95%).",
@@ -456,40 +458,32 @@
             },
             "area_behavior": {
                 "title": "Detection Behavior — {area_name}",
-                "description": "Configure occupancy threshold, time decay, and wasp-in-box detection.",
+                "description": "Configure the occupancy threshold, time decay and Wasp in Box.",
                 "data": {
                     "threshold": "Occupancy Threshold (%)",
                     "decay_enabled": "Enable Time Decay",
                     "decay_half_life": "Decay Half-Life",
                     "min_prior_override": "Minimum Prior Override",
-                    "exclude_from_all_areas": "Exclude from All Areas",
-                    "closed_door_hold": "Closed door means still occupied"
+                    "exclude_from_all_areas": "Exclude from All Areas"
                 },
                 "data_description": {
                     "threshold": "The probability threshold above which the area is considered occupied.",
                     "decay_enabled": "Whether to enable time-based decay of occupancy probability.",
                     "decay_half_life": "Time window over which occupancy probability decays by half. Set to 0 to use the purpose-based default value, or enter a value between 10 seconds and 1 hour to override.",
                     "min_prior_override": "The minimum prior probability that will be used regardless of learned patterns. Set to 0.0 to disable (default).",
-                    "exclude_from_all_areas": "When enabled, this area won't contribute to the All Areas aggregate sensors. Useful for garages, driveways, and outdoor areas.",
-                    "closed_door_hold": "For a room with one way in, such as a bathroom. While its doors stay closed after motion, the area stays occupied, even if motion loses someone keeping still. It clears when a door opens, or after the Wasp in Box maximum duration (an hour by default). Needs a door sensor. Replaces Wasp in Box."
+                    "exclude_from_all_areas": "When enabled, this area won't contribute to the All Areas aggregate sensors. Useful for garages, driveways, and outdoor areas."
                 },
                 "sections": {
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Configure wasp-in-box behavior for single-entry rooms",
+                        "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens.",
                         "data": {
-                            "wasp_enabled": "Enable Wasp in Box (deprecated)",
-                            "wasp_motion_timeout": "Motion Timeout",
-                            "wasp_weight": "Sensor Weight",
-                            "wasp_max_duration": "Max Duration",
-                            "wasp_verification_delay": "Verification Delay"
+                            "closed_door_hold": "Enable Wasp in Box",
+                            "wasp_max_duration": "Maximum duration"
                         },
                         "data_description": {
-                            "wasp_enabled": "Deprecated: being replaced by a built-in closed-door hold that takes over this setting automatically. Enable wasp-in-box behavior and entity for this area. Useful for single-entry rooms like bathrooms.",
-                            "wasp_motion_timeout": "How long motion remains valid after detection.",
-                            "wasp_weight": "The weight given to this sensor in the occupancy calculation.",
-                            "wasp_max_duration": "Maximum duration that the wasp-in-box stays active after the last detected motion.",
-                            "wasp_verification_delay": "The delay after closing the last door before any detected motion is considered as actual occupancy. (0 = disabled)."
+                            "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. It clears the moment a door opens. Needs a door sensor.",
+                            "wasp_max_duration": "How long the area stays held after the last motion, if no door opens, before it fades out. Ends a hold that was wrong. 0 means no limit."
                         }
                     }
                 }
@@ -510,6 +504,8 @@
             "purpose_required": "Purpose is required.",
             "motion_required": "At least one motion sensor is required.",
             "prob_true_must_exceed_false": "P(Active | Occupied) must be greater than P(Active | Not Occupied).",
+            "coverage_in_both": "A sensor can't cover both part of the room and the whole room.",
+            "coverage_not_motion": "Coverage settings can only name this area's own motion/presence sensors.",
             "invalid_threshold": "Threshold must be between 1 and 100.",
             "invalid_weight": "Weight must be between 0 and 1.",
             "invalid_decay_half_life": "Decay half-life must be 0 (use purpose default) or between 10 seconds and 1 hour.",
@@ -603,6 +599,8 @@
                         "description": "Configure motion and presence sensors",
                         "data": {
                             "motion_sensors": "Motion/Presence Sensors",
+                            "partial_coverage_sensors": "Sensors covering part of the room",
+                            "whole_room_sensors": "Sensors covering the whole room",
                             "weight_motion": "Motion Weight",
                             "motion_timeout": "Motion Timeout",
                             "motion_prob_given_true": "P(Active | Occupied)",
@@ -610,6 +608,8 @@
                         },
                         "data_description": {
                             "motion_sensors": "These will be used to detect occupancy and presence. They can be motion sensors, occupancy sensors, or presence sensors.",
+                            "partial_coverage_sensors": "Optional. Sensors above that only see part of the room, such as a bed or chair sensor. When one is off, the room tracker doesn't take that as the room being empty. Leave empty and it learns this itself.",
+                            "whole_room_sensors": "Optional. Sensors above that see the whole room, such as a ceiling mmWave sensor, for when the room tracker wrongly learns one covers only part of it.",
                             "weight_motion": "The weight given to motion sensor inputs in the occupancy calculation.",
                             "motion_timeout": "For PIR-style motion sensors, which pulse briefly per detection and go quiet while someone sits still, each detection keeps counting in full for this long after the sensor turns off, before the area starts to clear, and is learned as occupied time. That bridges the gaps between detections instead of treating them as empty. Sensors that hold \"on\" while someone is there (most mmWave presence sensors) aren't extended; the integration tells the two apart from each sensor's own history.",
                             "motion_prob_given_true": "The probability that a motion sensor is active when the area is actually occupied. Higher values (closer to 1.0) mean the motion sensor is more reliable when the area is occupied. Default: 0.95 (95%).",
@@ -647,20 +647,14 @@
                     },
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Configure wasp-in-box behavior for single-entry rooms",
+                        "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens.",
                         "data": {
-                            "wasp_enabled": "Enable Wasp in Box (deprecated)",
-                            "wasp_motion_timeout": "Motion Timeout",
-                            "wasp_weight": "Sensor Weight",
-                            "wasp_max_duration": "Max Duration",
-                            "wasp_verification_delay": "Verification Delay"
+                            "closed_door_hold": "Enable Wasp in Box",
+                            "wasp_max_duration": "Maximum duration"
                         },
                         "data_description": {
-                            "wasp_enabled": "Deprecated: being replaced by a built-in closed-door hold that takes over this setting automatically. Enable wasp-in-box behavior and entity for this area.",
-                            "wasp_motion_timeout": "How long motion remains valid after detection.",
-                            "wasp_weight": "The weight given to this sensor in the occupancy calculation.",
-                            "wasp_max_duration": "Maximum duration that the wasp-in-box stays active after the last detected motion, even if no door opens. This is to end a false positive.",
-                            "wasp_verification_delay": "The delay after closing the last door before any detected motion is considered as actual occupancy. This gives time for the motion sensor to stop reporting motion. (0 = disabled)."
+                            "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. It clears the moment a door opens. Needs a door sensor.",
+                            "wasp_max_duration": "How long the area stays held after the last motion, if no door opens, before it fades out. Ends a hold that was wrong. 0 means no limit."
                         }
                     },
                     "media": {
@@ -806,6 +800,8 @@
                 "description": "Configure motion and presence sensors for this area. At least one motion sensor is required.",
                 "data": {
                     "motion_sensors": "Motion/Presence Sensors",
+                    "partial_coverage_sensors": "Sensors covering part of the room",
+                    "whole_room_sensors": "Sensors covering the whole room",
                     "weight_motion": "Motion Weight",
                     "motion_timeout": "Motion Timeout",
                     "motion_prob_given_true": "P(Active | Occupied)",
@@ -813,6 +809,8 @@
                 },
                 "data_description": {
                     "motion_sensors": "These will be used to detect occupancy and presence. They can be motion sensors, occupancy sensors, or presence sensors.",
+                    "partial_coverage_sensors": "Optional. Sensors above that only see part of the room, such as a bed or chair sensor. When one is off, the room tracker doesn't take that as the room being empty. Leave empty and it learns this itself.",
+                    "whole_room_sensors": "Optional. Sensors above that see the whole room, such as a ceiling mmWave sensor, for when the room tracker wrongly learns one covers only part of it.",
                     "weight_motion": "The weight given to motion sensor inputs in the occupancy calculation.",
                     "motion_timeout": "For PIR-style motion sensors, which pulse briefly per detection and go quiet while someone sits still, each detection keeps counting in full for this long after the sensor turns off, before the area starts to clear, and is learned as occupied time. That bridges the gaps between detections instead of treating them as empty. Sensors that hold \"on\" while someone is there (most mmWave presence sensors) aren't extended; the integration tells the two apart from each sensor's own history.",
                     "motion_prob_given_true": "The probability that a motion sensor is active when the area is actually occupied. Higher values (closer to 1.0) mean the motion sensor is more reliable when the area is occupied. Default: 0.95 (95%).",
@@ -986,40 +984,32 @@
             },
             "area_behavior": {
                 "title": "Detection Behavior — {area_name}",
-                "description": "Configure occupancy threshold, time decay, and wasp-in-box detection.",
+                "description": "Configure the occupancy threshold, time decay and Wasp in Box.",
                 "data": {
                     "threshold": "Occupancy Threshold (%)",
                     "decay_enabled": "Enable Time Decay",
                     "decay_half_life": "Decay Half-Life",
                     "min_prior_override": "Minimum Prior Override",
-                    "exclude_from_all_areas": "Exclude from All Areas",
-                    "closed_door_hold": "Closed door means still occupied"
+                    "exclude_from_all_areas": "Exclude from All Areas"
                 },
                 "data_description": {
                     "threshold": "The probability threshold above which the area is considered occupied.",
                     "decay_enabled": "Whether to enable time-based decay of occupancy probability.",
                     "decay_half_life": "Time window over which occupancy probability decays by half. Set to 0 to use the purpose-based default value, or enter a value between 10 seconds and 1 hour to override.",
                     "min_prior_override": "The minimum prior probability that will be used regardless of learned patterns. Set to 0.0 to disable (default).",
-                    "exclude_from_all_areas": "When enabled, this area won't contribute to the All Areas aggregate sensors. Useful for garages, driveways, and outdoor areas.",
-                    "closed_door_hold": "For a room with one way in, such as a bathroom. While its doors stay closed after motion, the area stays occupied, even if motion loses someone keeping still. It clears when a door opens, or after the Wasp in Box maximum duration (an hour by default). Needs a door sensor. Replaces Wasp in Box."
+                    "exclude_from_all_areas": "When enabled, this area won't contribute to the All Areas aggregate sensors. Useful for garages, driveways, and outdoor areas."
                 },
                 "sections": {
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Configure wasp-in-box behavior for single-entry rooms",
+                        "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens.",
                         "data": {
-                            "wasp_enabled": "Enable Wasp in Box (deprecated)",
-                            "wasp_motion_timeout": "Motion Timeout",
-                            "wasp_weight": "Sensor Weight",
-                            "wasp_max_duration": "Max Duration",
-                            "wasp_verification_delay": "Verification Delay"
+                            "closed_door_hold": "Enable Wasp in Box",
+                            "wasp_max_duration": "Maximum duration"
                         },
                         "data_description": {
-                            "wasp_enabled": "Deprecated: being replaced by a built-in closed-door hold that takes over this setting automatically. Enable wasp-in-box behavior and entity for this area. Useful for single-entry rooms like bathrooms.",
-                            "wasp_motion_timeout": "How long motion remains valid after detection.",
-                            "wasp_weight": "The weight given to this sensor in the occupancy calculation.",
-                            "wasp_max_duration": "Maximum duration that the wasp-in-box stays active after the last detected motion.",
-                            "wasp_verification_delay": "The delay after closing the last door before any detected motion is considered as actual occupancy. (0 = disabled)."
+                            "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. It clears the moment a door opens. Needs a door sensor.",
+                            "wasp_max_duration": "How long the area stays held after the last motion, if no door opens, before it fades out. Ends a hold that was wrong. 0 means no limit."
                         }
                     }
                 }
@@ -1108,6 +1098,8 @@
             "purpose_required": "Purpose is required.",
             "motion_required": "At least one motion sensor is required.",
             "prob_true_must_exceed_false": "P(Active | Occupied) must be greater than P(Active | Not Occupied).",
+            "coverage_in_both": "A sensor can't cover both part of the room and the whole room.",
+            "coverage_not_motion": "Coverage settings can only name this area's own motion/presence sensors.",
             "invalid_threshold": "Threshold must be between 1 and 100.",
             "invalid_weight": "Weight must be between 0 and 1.",
             "invalid_decay_half_life": "Decay half-life must be 0 (use purpose default) or between 10 seconds and 1 hour.",
@@ -1154,16 +1146,43 @@
             "detected_activity": {
                 "name": "Detected Activity",
                 "state": {
-                    "bathing": "Bathing",
-                    "cooking": "Cooking",
-                    "eating": "Eating",
                     "idle": "Idle",
-                    "listening_to_music": "Listening to Music",
-                    "showering": "Showering",
-                    "sleeping": "Sleeping",
                     "unoccupied": "Unoccupied",
+                    "sleeping": "Sleeping",
+                    "napping": "Napping",
+                    "relaxing": "Relaxing",
+                    "reading": "Reading",
                     "watching_tv": "Watching TV",
-                    "working": "Working"
+                    "listening_to_music": "Listening to music",
+                    "gaming": "Gaming",
+                    "working": "Working",
+                    "studying": "Studying",
+                    "call": "Phone or video call",
+                    "cooking": "Cooking",
+                    "barbecue": "Barbecue",
+                    "eating": "Eating",
+                    "washing_up": "Washing up",
+                    "showering": "Showering",
+                    "bathing": "Bathing",
+                    "using_the_toilet": "Using the toilet",
+                    "getting_ready": "Getting ready",
+                    "guests": "Guests",
+                    "socialising": "Socialising",
+                    "playing": "Playing",
+                    "childcare": "Childcare",
+                    "pets": "Pets",
+                    "exercising": "Exercising",
+                    "hobby": "Hobby",
+                    "diy": "DIY",
+                    "gardening": "Gardening",
+                    "car": "Working on or with the car",
+                    "cleaning": "Cleaning",
+                    "tidying": "Tidying",
+                    "laundry": "Laundry",
+                    "storage": "Fetching or storing things",
+                    "passing_through": "Passing through",
+                    "arriving_or_leaving": "Arriving or leaving",
+                    "other": "Other"
                 }
             },
             "activity_confidence": {
@@ -1210,6 +1229,30 @@
                 }
             }
         },
+        "backfill_room_tracker": {
+            "name": "Backfill Room Tracker",
+            "description": "Rebuild the room tracker's history from the recorder and fit it now, so a room can switch from decay to its tracker without waiting a week of live history. A room's live history is kept if it is already longer.",
+            "fields": {
+                "area_id": {
+                    "name": "Area",
+                    "description": "The area to backfill. Leave empty for every area."
+                },
+                "days": {
+                    "name": "Days",
+                    "description": "Days of recorder history to replay (1 to 14). The recorder keeps 10 days unless configured otherwise."
+                }
+            }
+        },
+        "export_training_data": {
+            "name": "Export Training Data",
+            "description": "Write an anonymised copy of the recorder's recent history to a file in the Home Assistant config folder, to check and then attach to an issue so a model can be trained on more homes. Entities and areas become numbers, dates are removed, and nothing is sent anywhere.",
+            "fields": {
+                "days": {
+                    "name": "Days",
+                    "description": "Days of recorder history to export (1 to 14). The recorder keeps 10 days unless configured otherwise."
+                }
+            }
+        },
         "get_time_priors": {
             "name": "Get Time Priors",
             "description": "Return the learned weekly occupancy-prior forecast for each area: for every weekly slot (day of week x time of day) the probability that the area tends to be occupied. Unlike the occupancy probability sensor (a current-state estimate), this exposes priors for future slots so other integrations can build a forward-looking occupancy profile, for example to pre-heat a room before its habitual occupancy. Returns response data only.",
@@ -1246,11 +1289,69 @@
                 },
                 "wasp_enabled": {
                     "name": "Enable Wasp in Box",
-                    "description": "Whether the Wasp in Box virtual sensor runs for this area."
+                    "description": "Whether the area stays occupied while its doors stay closed after someone arrives (Wasp in Box)."
                 },
                 "closed_door_hold": {
-                    "name": "Closed door means still occupied",
-                    "description": "Whether the area stays occupied while its doors stay closed after motion."
+                    "name": "Enable Wasp in Box (closed_door_hold)",
+                    "description": "The same switch as wasp_enabled, under its configuration key."
+                }
+            }
+        },
+        "tag_area": {
+            "name": "Tag area",
+            "description": "Record that an area was occupied or clear over a period, and what was happening. Tags are reference data for checking accuracy; they never change the area's occupancy.",
+            "fields": {
+                "area_id": {
+                    "name": "Area",
+                    "description": "The area to tag."
+                },
+                "occupied": {
+                    "name": "Occupied",
+                    "description": "Whether someone was in the area."
+                },
+                "activities": {
+                    "name": "Activities",
+                    "description": "What was happening, if anything."
+                },
+                "note": {
+                    "name": "Note",
+                    "description": "Anything else worth remembering about this period."
+                },
+                "start": {
+                    "name": "Start",
+                    "description": "When the period started. Leave empty for now."
+                },
+                "end": {
+                    "name": "End",
+                    "description": "When the period ended. Leave empty to keep the tag open until End area tag is called or the area's next tag starts."
+                }
+            }
+        },
+        "end_area_tag": {
+            "name": "End area tag",
+            "description": "End the area's open tag.",
+            "fields": {
+                "area_id": {
+                    "name": "Area",
+                    "description": "The area whose open tag to end."
+                },
+                "at": {
+                    "name": "At",
+                    "description": "When it ended. Leave empty for now."
+                }
+            }
+        },
+        "get_prompts": {
+            "name": "Get moments to check",
+            "description": "The moments from the last day most worth checking, across your areas, best first: what the Occupancy page's \"Was this right?\" list asks about. Each comes with a one-line message, for a notification.",
+            "fields": {
+                "area_id": {
+                    "name": "Area",
+                    "description": "Only this area's moments. Leave empty for every area."
+                },
+                "limit": {
+                    "name": "Limit",
+                    "description": "How many to return."
                 }
             }
         }
@@ -1276,10 +1377,6 @@
             "title": "Priors haven't trained for {area}",
             "description": "The integration has been running for {duration} in **{area}** but no global occupancy prior has been learned yet. Without a learned prior, every probability calculation falls back to a minimum baseline, reducing accuracy.\n\n{details}\n\n**What to do:**\n- Confirm that motion sensors are configured and triggering — they're the ground truth used for prior learning\n- Check that the Home Assistant recorder is retaining at least 7 days of history for the configured sensors\n- Look for a `correlation_failures` repair below — many failed correlations starve prior learning too\n\nThis issue will resolve automatically once enough historical occupancy is recorded for the area."
         },
-        "pipeline_health_stale_intervals_cache": {
-            "title": "Occupancy data hasn't refreshed for {area}",
-            "description": "The occupied-intervals cache for **{area}** is {duration} old. The hourly analysis pipeline rebuilds this cache from your sensor history; if it stops refreshing, prior learning and correlation analysis silently degrade.\n\n{details}\n\n**What to do:**\n- Check the Home Assistant logs for `Area Occupancy Detection` errors during the analysis pipeline\n- Verify the `recorder` integration is healthy (the cache is built from recorder history)\n- Try the **Run Analysis** service to force a rebuild\n\nThis issue will resolve automatically when the next successful analysis cycle rebuilds the cache."
-        },
         "pipeline_health_slow_analysis": {
             "title": "Analysis cycle is slow for {area}",
             "description": "The most recent analysis cycle took longer than 3 minutes. This usually indicates a database under pressure, a very large sensor / area count, or a long-running correlation run.\n\n{details}\n\n**What to do:**\n- Check `Settings → System → Repairs` for related warnings\n- If the database is large, consider lowering retention via integration options\n- Open a GitHub issue with a downloaded diagnostic if the slowness persists across cycles\n\nThis issue will resolve automatically when the next analysis cycle completes within the threshold."
@@ -1287,10 +1384,6 @@
         "pipeline_health_correlation_failures": {
             "title": "Sensor correlation analysis is failing in {area}",
             "description": "Half or more of the correlatable sensors in **{area}** failed correlation analysis on the last cycle. Without correlations, sensors fall back to default likelihoods and the integration can't learn how reliable each one is for *your* installation.\n\n{details}\n\n**What to do:**\n- Open the integration's downloaded diagnostics and check each entity's `analysis_error` field\n- Common causes: insufficient historical data (`too_few_samples`), no occupied periods to compare against (`no_occupied_intervals`), or sensors that never change state\n- Confirm motion sensors are configured and triggering — they're the ground truth used to score every other sensor\n\nThis issue will resolve automatically once enough sensors complete correlation analysis successfully."
-        },
-        "wasp_in_box_deprecated": {
-            "title": "Wasp in Box is being replaced by a built-in closed-door hold",
-            "description": "Wasp in Box is enabled for: **{areas}**.\n\nIt is being replaced by occupancy that is built into the areas themselves: an area stays occupied while its door stays closed after motion, and while nobody is seen leaving. When that ships, these areas switch over automatically with the same behaviour, and the Wasp in Box setting and sensor are removed in the release after.\n\n**What to do:**\n- Keep Wasp in Box on until then: turning it off now only loses the hold early.\n- If an automation or dashboard uses a Wasp in Box sensor, point it at the area's Occupancy Status sensor instead, which will carry the hold.\n- Once nothing uses the Wasp in Box sensor, you can ignore this notice."
         },
         "pipeline_health_prior_above_threshold": {
             "title": "{area} has learned it is occupied most of the time",
@@ -1344,6 +1437,8 @@
                     "description": "Configure motion and presence sensors for this area. At least one motion sensor is required.",
                     "data": {
                         "motion_sensors": "Motion/Presence Sensors",
+                        "partial_coverage_sensors": "Sensors covering part of the room",
+                        "whole_room_sensors": "Sensors covering the whole room",
                         "weight_motion": "Motion Weight",
                         "motion_timeout": "Motion Timeout",
                         "motion_prob_given_true": "P(Active | Occupied)",
@@ -1351,6 +1446,8 @@
                     },
                     "data_description": {
                         "motion_sensors": "These will be used to detect occupancy and presence. They can be motion sensors, occupancy sensors, or presence sensors.",
+                        "partial_coverage_sensors": "Optional. Sensors above that only see part of the room, such as a bed or chair sensor. When one is off, the room tracker doesn't take that as the room being empty. Leave empty and it learns this itself.",
+                        "whole_room_sensors": "Optional. Sensors above that see the whole room, such as a ceiling mmWave sensor, for when the room tracker wrongly learns one covers only part of it.",
                         "weight_motion": "The weight given to motion sensor inputs in the occupancy calculation.",
                         "motion_timeout": "For PIR-style motion sensors, which pulse briefly per detection and go quiet while someone sits still, each detection keeps counting in full for this long after the sensor turns off, before the area starts to clear, and is learned as occupied time. That bridges the gaps between detections instead of treating them as empty. Sensors that hold \"on\" while someone is there (most mmWave presence sensors) aren't extended; the integration tells the two apart from each sensor's own history.",
                         "motion_prob_given_true": "The probability that a motion sensor is active when the area is actually occupied. Higher values (closer to 1.0) mean the motion sensor is more reliable when the area is occupied. Default: 0.95 (95%).",
@@ -1524,40 +1621,32 @@
                 },
                 "area_behavior": {
                     "title": "Detection Behavior — {area_name}",
-                    "description": "Configure occupancy threshold, time decay, and wasp-in-box detection.",
+                    "description": "Configure the occupancy threshold, time decay and Wasp in Box.",
                     "data": {
                         "threshold": "Occupancy Threshold (%)",
                         "decay_enabled": "Enable Time Decay",
                         "decay_half_life": "Decay Half-Life",
                         "min_prior_override": "Minimum Prior Override",
-                        "exclude_from_all_areas": "Exclude from All Areas",
-                        "closed_door_hold": "Closed door means still occupied"
+                        "exclude_from_all_areas": "Exclude from All Areas"
                     },
                     "data_description": {
                         "threshold": "The probability threshold above which the area is considered occupied.",
                         "decay_enabled": "Whether to enable time-based decay of occupancy probability.",
                         "decay_half_life": "Time window over which occupancy probability decays by half. Set to 0 to use the purpose-based default value, or enter a value between 10 seconds and 1 hour to override.",
                         "min_prior_override": "The minimum prior probability that will be used regardless of learned patterns. Set to 0.0 to disable (default).",
-                        "exclude_from_all_areas": "When enabled, this area won't contribute to the All Areas aggregate sensors. Useful for garages, driveways, and outdoor areas.",
-                        "closed_door_hold": "For a room with one way in, such as a bathroom. While its doors stay closed after motion, the area stays occupied, even if motion loses someone keeping still. It clears when a door opens, or after the Wasp in Box maximum duration (an hour by default). Needs a door sensor. Replaces Wasp in Box."
+                        "exclude_from_all_areas": "When enabled, this area won't contribute to the All Areas aggregate sensors. Useful for garages, driveways, and outdoor areas."
                     },
                     "sections": {
                         "wasp_in_box": {
                             "name": "Wasp in Box",
-                            "description": "Configure wasp-in-box behavior for single-entry rooms",
+                            "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens.",
                             "data": {
-                                "wasp_enabled": "Enable Wasp in Box (deprecated)",
-                                "wasp_motion_timeout": "Motion Timeout",
-                                "wasp_weight": "Sensor Weight",
-                                "wasp_max_duration": "Max Duration",
-                                "wasp_verification_delay": "Verification Delay"
+                                "closed_door_hold": "Enable Wasp in Box",
+                                "wasp_max_duration": "Maximum duration"
                             },
                             "data_description": {
-                                "wasp_enabled": "Deprecated: being replaced by a built-in closed-door hold that takes over this setting automatically. Enable wasp-in-box behavior and entity for this area. Useful for single-entry rooms like bathrooms.",
-                                "wasp_motion_timeout": "How long motion remains valid after detection.",
-                                "wasp_weight": "The weight given to this sensor in the occupancy calculation.",
-                                "wasp_max_duration": "Maximum duration that the wasp-in-box stays active after the last detected motion.",
-                                "wasp_verification_delay": "The delay after closing the last door before any detected motion is considered as actual occupancy. (0 = disabled)."
+                                "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. It clears the moment a door opens. Needs a door sensor.",
+                                "wasp_max_duration": "How long the area stays held after the last motion, if no door opens, before it fades out. Ends a hold that was wrong. 0 means no limit."
                             }
                         }
                     }
@@ -1570,6 +1659,8 @@
                 "purpose_required": "Purpose is required.",
                 "motion_required": "At least one motion sensor is required.",
                 "prob_true_must_exceed_false": "P(Active | Occupied) must be greater than P(Active | Not Occupied).",
+                "coverage_in_both": "A sensor can't cover both part of the room and the whole room.",
+                "coverage_not_motion": "Coverage settings can only name this area's own motion/presence sensors.",
                 "invalid_threshold": "Threshold must be between 1 and 100.",
                 "invalid_weight": "Weight must be between 0 and 1.",
                 "invalid_decay_half_life": "Decay half-life must be 0 (use purpose default) or between 10 seconds and 1 hour.",
@@ -1588,6 +1679,47 @@
                 "area_required": "Select a Home Assistant area first.",
                 "area_already_configured": "That area is already configured.",
                 "reconfigure_successful": "The area's settings were saved."
+            }
+        }
+    },
+    "selector": {
+        "activity": {
+            "options": {
+                "sleeping": "Sleeping",
+                "napping": "Napping",
+                "relaxing": "Relaxing",
+                "reading": "Reading",
+                "watching_tv": "Watching TV",
+                "listening_to_music": "Listening to music",
+                "gaming": "Gaming",
+                "working": "Working",
+                "studying": "Studying",
+                "call": "Phone or video call",
+                "cooking": "Cooking",
+                "barbecue": "Barbecue",
+                "eating": "Eating",
+                "washing_up": "Washing up",
+                "showering": "Showering",
+                "bathing": "Bathing",
+                "using_the_toilet": "Using the toilet",
+                "getting_ready": "Getting ready",
+                "guests": "Guests",
+                "socialising": "Socialising",
+                "playing": "Playing",
+                "childcare": "Childcare",
+                "pets": "Pets",
+                "exercising": "Exercising",
+                "hobby": "Hobby",
+                "diy": "DIY",
+                "gardening": "Gardening",
+                "car": "Working on or with the car",
+                "cleaning": "Cleaning",
+                "tidying": "Tidying",
+                "laundry": "Laundry",
+                "storage": "Fetching or storing things",
+                "passing_through": "Passing through",
+                "arriving_or_leaving": "Arriving or leaving",
+                "other": "Other (see note)"
             }
         }
     }

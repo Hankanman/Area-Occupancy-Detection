@@ -1,5 +1,6 @@
 """Tests for utils module."""
 
+from dataclasses import dataclass
 import math
 from typing import Any
 from unittest.mock import Mock
@@ -14,7 +15,9 @@ from custom_components.area_occupancy.utils import (
     clamp_probability,
     combine_priors,
     combined_probability,
+    device_info_identifiers,
     environmental_confidence,
+    extract_device_identifier_from_device_info,
     format_float,
     format_percentage,
     logit,
@@ -22,7 +25,59 @@ from custom_components.area_occupancy.utils import (
     presence_probability,
     sigmoid,
     sigmoid_probability,
+    tracker_presence_probability,
 )
+
+_UNDEFINED = object()
+
+
+@dataclass(slots=True)
+class _DataclassDeviceInfo:
+    """The shape of HA 2026.12's DeviceInfo: a dataclass, not a mapping.
+
+    Unset fields hold a sentinel, and the deprecated dict-style ``.get`` must
+    not be called (it logs a deprecation and breaks in HA 2027.12).
+    """
+
+    identifiers: Any = _UNDEFINED
+
+    def get(self, key: str, default: Any = None) -> Any:
+        """Fail if the deprecated dict-style read is used."""
+        raise AssertionError(f"dict-style DeviceInfo.get({key!r}) was called")
+
+
+class TestDeviceInfoIdentifiers:
+    """Identifiers are read from both DeviceInfo shapes (#819)."""
+
+    def test_dict_device_info(self) -> None:
+        """A 2026.11 TypedDict DeviceInfo is read with .get."""
+        assert device_info_identifiers(
+            {"identifiers": {("area_occupancy", "kitchen")}}
+        ) == {("area_occupancy", "kitchen")}
+
+    def test_dict_without_identifiers(self) -> None:
+        """A dict with no identifiers gives an empty set."""
+        assert device_info_identifiers({}) == set()
+
+    def test_dataclass_device_info_reads_attribute(self) -> None:
+        """A 2026.12 dataclass DeviceInfo is read by attribute, never .get."""
+        info = _DataclassDeviceInfo(identifiers={("area_occupancy", "kitchen")})
+        assert device_info_identifiers(info) == {("area_occupancy", "kitchen")}  # type: ignore[arg-type]
+
+    def test_dataclass_unset_identifiers(self) -> None:
+        """An unset (sentinel) identifiers field gives an empty set."""
+        assert device_info_identifiers(_DataclassDeviceInfo()) == set()  # type: ignore[arg-type]
+
+    def test_extract_identifier_from_dataclass(self) -> None:
+        """The unique-id helper takes the identifier from a dataclass too."""
+        info = _DataclassDeviceInfo(identifiers={("area_occupancy", "kitchen")})
+        assert extract_device_identifier_from_device_info(info) == "kitchen"  # type: ignore[arg-type]
+
+    def test_extract_identifier_unset(self) -> None:
+        """No identifiers means no device identifier."""
+        assert (
+            extract_device_identifier_from_device_info(_DataclassDeviceInfo()) is None
+        )  # type: ignore[arg-type]
 
 
 def _create_mock_entity(
@@ -1262,3 +1317,71 @@ class TestOneDeviceCountsOnce:
             threshold=0.5,
         )
         assert with_door > alone
+
+
+class TestTrackerPresenceSleepFloor:
+    """An active sleep sensor keeps its floor on the room tracker's path (#743)."""
+
+    PRIOR = 0.5
+
+    @staticmethod
+    def _sleep(**overrides: Any) -> Mock:
+        params: dict[str, Any] = {
+            "evidence": True,
+            "prob_given_true": 0.95,
+            "prob_given_false": 0.005,
+            "weight": 1.0,
+            "input_type": InputType.SLEEP,
+        }
+        return _create_mock_entity(**(params | overrides))
+
+    def test_a_low_tracker_does_not_drown_a_sleeper(self) -> None:
+        alone = sigmoid_probability(
+            {"s": self._sleep()}, prior=self.PRIOR, threshold=0.5
+        )
+        result = tracker_presence_probability(
+            {"s": self._sleep()}, 0.01, [], prior=self.PRIOR, threshold=0.5
+        )
+        assert alone >= 0.75
+        assert result == pytest.approx(alone)
+
+    def test_a_high_tracker_still_adds_the_sleeper(self) -> None:
+        sleep = self._sleep()
+        expected = sigmoid(
+            logit(0.9)
+            + _evidence_logit_of({"s": sleep}, self.PRIOR)
+            - logit(self.PRIOR)
+        )
+        result = tracker_presence_probability(
+            {"s": sleep}, 0.9, [], prior=self.PRIOR, threshold=0.5
+        )
+        assert result == pytest.approx(clamp_probability(expected))
+
+    def test_a_hand_worked_case(self) -> None:
+        # An idle sensor adds nothing to the weighted sum beyond the prior's
+        # own bias, so the other sensors read exactly the prior and the
+        # tracker stands alone, whatever the prior. Worked by hand, with a
+        # tracker at 0.9 and a prior of 0.2:
+        #   z = logit(0.9) + (logit(0.2) + 0) - logit(0.2) = logit(0.9)
+        #   probability = 0.9
+        # A wrong sign or a missing prior term would move it off 0.9.
+        result = tracker_presence_probability(
+            {"s": self._sleep(evidence=False)},
+            0.9,
+            [],
+            prior=0.2,
+            threshold=0.5,
+        )
+        assert result == pytest.approx(0.9)
+
+    def test_an_idle_sleep_sensor_sets_no_floor(self) -> None:
+        result = tracker_presence_probability(
+            {"s": self._sleep(evidence=False)}, 0.01, [], prior=self.PRIOR
+        )
+        assert result < 0.05
+
+
+def _evidence_logit_of(entities: dict[str, Mock], prior: float) -> float:
+    from custom_components.area_occupancy.utils import evidence_logit  # noqa: PLC0415
+
+    return evidence_logit(entities, prior, None, 0.5)

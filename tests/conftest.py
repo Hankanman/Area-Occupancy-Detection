@@ -14,7 +14,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 import sqlalchemy as sa
 from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -54,14 +54,11 @@ from custom_components.area_occupancy.const import (
     CONF_VERSION_MINOR,
     CONF_WASP_ENABLED,
     CONF_WASP_MAX_DURATION,
-    CONF_WASP_MOTION_TIMEOUT,
-    CONF_WASP_WEIGHT,
     CONF_WEIGHT_APPLIANCE,
     CONF_WEIGHT_DOOR,
     CONF_WEIGHT_ENVIRONMENTAL,
     CONF_WEIGHT_MEDIA,
     CONF_WEIGHT_MOTION,
-    CONF_WEIGHT_WASP,
     CONF_WEIGHT_WINDOW,
     CONF_WINDOW_ACTIVE_STATE,
     CONF_WINDOW_SENSORS,
@@ -73,8 +70,6 @@ from custom_components.area_occupancy.const import (
     DEFAULT_PURPOSE,
     DEFAULT_THRESHOLD,
     DEFAULT_WASP_MAX_DURATION,
-    DEFAULT_WASP_MOTION_TIMEOUT,
-    DEFAULT_WASP_WEIGHT,
     DEFAULT_WEIGHT_APPLIANCE,
     DEFAULT_WEIGHT_DOOR,
     DEFAULT_WEIGHT_ENVIRONMENTAL,
@@ -100,7 +95,7 @@ from custom_components.area_occupancy.data.entity import Entity, EntityManager
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.prior import Prior as PriorClass
 from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
-from custom_components.area_occupancy.db import Base
+from custom_components.area_occupancy.db import AreaOccupancyDB, Base
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryState,
@@ -120,12 +115,23 @@ from homeassistant.util import dt as dt_util
 # creation and cleanup automatically.
 
 
+@pytest.fixture
+def hass_config_dir(hass_tmp_config_dir: str) -> str:
+    """Give each test its own writable config directory.
+
+    pytest-homeassistant's ``hass`` uses a shared, uncreated
+    ``tests/testing_config`` by default; the integration writes its
+    database and Stores under ``.storage``, so it needs a real directory.
+    """
+    return hass_tmp_config_dir
+
+
 # Ensure all config entries have state attribute for hass fixture teardown
 @pytest.fixture(autouse=True)
 def ensure_config_entries_have_state(hass: HomeAssistant) -> Generator[None]:
     """Ensure all config entries returned by async_entries() have state attribute.
 
-    The hass fixture from pytest-homeassistant-custom-component checks entry.state
+    The hass fixture from pytest-homeassistant checks entry.state
     during teardown. This fixture ensures all entries have state set to prevent
     AttributeError during teardown.
     """
@@ -206,7 +212,7 @@ def mock_config_entry() -> MockConfigEntry:
     # Set state attribute explicitly in constructor kwargs is not supported by MockConfigEntry
     # We need to set it before it's frozen or use a workaround if it's already frozen
     # MockConfigEntry inherits from ConfigEntry which freezes state.
-    # However, pytest-homeassistant-custom-component's MockConfigEntry might behave differently.
+    # However, pytest-homeassistant's MockConfigEntry might behave differently.
     # Let's try to set it via __init__ if possible, or use the property mock.
 
     entry = MockConfigEntry(
@@ -238,10 +244,7 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_WEIGHT_DOOR: DEFAULT_WEIGHT_DOOR,
             CONF_WEIGHT_WINDOW: DEFAULT_WEIGHT_WINDOW,
             CONF_WEIGHT_ENVIRONMENTAL: DEFAULT_WEIGHT_ENVIRONMENTAL,
-            CONF_WEIGHT_WASP: DEFAULT_WASP_WEIGHT,
             CONF_WASP_ENABLED: False,
-            CONF_WASP_MOTION_TIMEOUT: DEFAULT_WASP_MOTION_TIMEOUT,
-            CONF_WASP_WEIGHT: DEFAULT_WASP_WEIGHT,
             CONF_WASP_MAX_DURATION: DEFAULT_WASP_MAX_DURATION,
             CONF_DOOR_ACTIVE_STATE: DEFAULT_DOOR_ACTIVE_STATE,
             CONF_WINDOW_ACTIVE_STATE: DEFAULT_WINDOW_ACTIVE_STATE,
@@ -372,8 +375,12 @@ def coordinator(
     """
     coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
 
-    # Configure DB to use in-memory engine
-    db = coordinator.db
+    # The runtime no longer has a database (#721): learning runs on
+    # statistics and Stores. The ``db`` package still seeds them, so its own
+    # tests get a database here, as ``coordinator.db``, on the in-memory
+    # engine. Nothing outside ``db/`` and ``database_seed`` reads it.
+    db = AreaOccupancyDB(coordinator)
+    coordinator.db = db  # type: ignore[attr-defined]
 
     # Dispose of the original engine if it exists (to prevent leaks)
     if db.engine:
@@ -549,6 +556,12 @@ def mock_frame_helper(hass: HomeAssistant) -> Generator[Mock]:
         mock_frame.filename = "/workspaces/Area-Occupancy-Detection/custom_components/area_occupancy/coordinator.py"
         mock_frame.lineno = 1
         mock_frame.function = "test_function"
+        # Strings, not Mocks: since HA 2026.12 helpers that import
+        # report_usage directly (the DeviceInfo mapping deprecation) reach
+        # async_suggest_report_issue, which does `in` on the module.
+        mock_frame.integration = "area_occupancy"
+        mock_frame.module = "custom_components.area_occupancy.coordinator"
+        mock_frame.custom_integration = True
         mock_get_frame.return_value = mock_frame
 
         # Mock the report functions to do nothing
@@ -1260,16 +1273,13 @@ def mock_config() -> Mock:
         door=0.5,
         window=0.4,
         environmental=0.3,
-        wasp=0.8,
     )
 
     # Create decay configuration
     config.decay = DecayConfig(half_life=300, enabled=True)
 
     # Create wasp configuration
-    config.wasp_in_box = WaspInBox(
-        enabled=False, motion_timeout=60, weight=0.8, max_duration=600
-    )
+    config.wasp_in_box = WaspInBox(enabled=False, max_duration=600)
 
     # Add properties that might be accessed
     config.start_time = dt_util.utcnow() - timedelta(days=HA_RECORDER_DAYS)
@@ -1453,17 +1463,17 @@ def auto_cancel_timers(monkeypatch: Any) -> Generator[None]:
 def db_engine() -> Generator[Any]:
     """Create an in-memory SQLite engine for testing.
 
-    Uses shared cache mode so data saved in one connection is visible
-    to other connections in the same process (important for executor threads).
+    StaticPool hands every caller the same connection, so data saved from
+    one executor thread is visible to the others. (A ``?cache=shared`` query
+    string does nothing here: pysqlite ignores it without ``uri=true``, and
+    SQLAlchemy 2.1 warns about it.)
     """
-    # Create in-memory SQLite engine with shared cache
-    # Use StaticPool to reuse connections (required for shared cache)
     # We'll explicitly close all connections in cleanup
     engine = create_engine(
-        "sqlite:///:memory:?cache=shared",
+        "sqlite:///:memory:",
         echo=False,
         pool_pre_ping=False,  # Not needed for in-memory
-        poolclass=sa.pool.StaticPool,  # Use StaticPool for shared cache
+        poolclass=sa.pool.StaticPool,  # One connection shared by every thread
         connect_args={"check_same_thread": False},
         # Explicitly close connections when returned to pool
         pool_reset_on_return="commit",

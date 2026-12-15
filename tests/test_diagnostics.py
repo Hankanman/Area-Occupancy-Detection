@@ -8,9 +8,10 @@ from unittest.mock import patch
 import pytest
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.adjacency import (
-    BoostContribution,
-    DecayModifierContribution,
+from custom_components.area_occupancy.data.room_tracker import (
+    GROUP_OTHER,
+    KIND_PIR,
+    RoomTracker,
 )
 from custom_components.area_occupancy.diagnostics import (
     async_get_config_entry_diagnostics,
@@ -35,6 +36,38 @@ def entry_with_runtime_data(
 class TestDiagnosticsExport:
     """Cover the public async_get_config_entry_diagnostics entry point."""
 
+    @pytest.mark.parametrize("decay_enabled", [True, False])
+    async def test_room_tracker_distinguishes_engagement_from_use(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        entry_with_runtime_data,
+        decay_enabled: bool,
+    ) -> None:
+        """An engaged tracker is visible even when decay is disabled."""
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+        tracker = RoomTracker()
+        tracker.configure(["binary_sensor.room_motion"], [KIND_PIR], GROUP_OTHER)
+        tracker.state.engaged = True
+        with (
+            patch.object(area.config.decay, "enabled", decay_enabled),
+            patch.object(coordinator, "room_tracker_for", return_value=tracker),
+        ):
+            result = await async_get_config_entry_diagnostics(
+                hass, entry_with_runtime_data
+            )
+
+        snapshot = next(a for a in result["areas"] if a["area_name"] == area_name)
+        block = snapshot["current"]["room_tracker"]
+        assert block["engaged"] is True
+        assert block["in_use"] is decay_enabled
+        assert block["channels"] == {"binary_sensor.room_motion": KIND_PIR}
+        assert block["on_threshold"] == area.threshold()
+        assert block["clear_threshold"] == 0.03
+        assert block["learned_threshold"]["on"] is None
+        assert block["learned_threshold"]["clear"] is None
+
     @pytest.mark.asyncio
     async def test_returns_full_snapshot(
         self,
@@ -42,12 +75,13 @@ class TestDiagnosticsExport:
         coordinator: AreaOccupancyCoordinator,
         entry_with_runtime_data,
     ) -> None:
-        """Happy path: snapshot has integration, areas, database sections."""
+        """Happy path: snapshot has integration, areas and storage sections."""
         result = await async_get_config_entry_diagnostics(hass, entry_with_runtime_data)
 
         assert "integration" in result
         assert "areas" in result
-        assert "database" in result
+        assert "storage" in result
+        assert "database" not in result
 
         integration = result["integration"]
         assert integration["entry_id"] == entry_with_runtime_data.entry_id
@@ -174,7 +208,6 @@ class TestDiagnosticsExport:
                 area.health_monitor.check_pipeline_health(
                     area_age_hours=24 * 14,
                     has_global_prior=False,
-                    cache_age_hours=1.0,
                     last_analysis_duration_ms=None,
                     correlation_failure_count=0,
                     correlatable_entity_count=0,
@@ -193,26 +226,23 @@ class TestDiagnosticsExport:
             assert pipeline[0]["entity_id"] is None
 
     @pytest.mark.asyncio
-    async def test_database_section_includes_counts(
+    async def test_storage_section_reports_the_seeding(
         self,
         hass: HomeAssistant,
         coordinator: AreaOccupancyCoordinator,
         entry_with_runtime_data,
     ) -> None:
-        """Database section reports row counts and per-area cache freshness."""
-        coordinator.db.init_db()
+        """The storage section says where learning lives and how seeding went."""
+        coordinator.learned_state.migrated = True
 
         result = await async_get_config_entry_diagnostics(hass, entry_with_runtime_data)
 
-        database = result["database"]
-        assert "interval_count" in database
-        assert "prior_count" in database
-        assert "correlation_count" in database
-        assert "occupied_intervals_cache" in database
-
-        cache = database["occupied_intervals_cache"]
-        for area_name in coordinator.areas:
-            assert area_name in cache
+        storage = result["storage"]
+        assert storage["backend"] == "statistics"
+        assert storage["migrated_from_database"] is True
+        assert storage["all_seeded"] is False
+        assert "all_areas" in storage["zones"]
+        assert result["transitions"] == {"seeded": False, "chains": 0}
 
     @pytest.mark.asyncio
     async def test_resilient_to_per_area_failure(
@@ -242,76 +272,42 @@ class TestDiagnosticsExport:
             assert "health" in area
 
     @pytest.mark.asyncio
-    async def test_adjacency_block_present_when_cached(
+    async def test_house_context_block_after_a_tick(
         self,
         hass: HomeAssistant,
         coordinator: AreaOccupancyCoordinator,
         entry_with_runtime_data,
     ) -> None:
-        """Adjacency boost + decay modifier surface under current.adjacency."""
+        """Each area's context cells and the house's current context (#690)."""
         area_name = coordinator.get_area_names()[0]
-        coordinator._adjacency_boosts = {  # noqa: SLF001
-            area_name: BoostContribution(
-                fired=True,
-                trajectory_prev="hallway",
-                trajectory_prev_prev="kitchen",
-                hour_of_week=42,
-                raw_probability=0.8,
-                fallback_level="2hop_hour_of_week",
-                observed_count=8.0,
-                total_count=10.0,
-                logit_contribution=0.69,
-            )
-        }
-        coordinator._adjacency_decay_modifiers = {  # noqa: SLF001
-            area_name: DecayModifierContribution(
-                fired=True,
-                silence_score=0.8,
-                decay_modifier=1.6,
-                base_half_life_seconds=1.0,
-                effective_half_life_seconds=1.6,
-                silent_neighbours=[("hallway", 0.1, 0.8)],
-            )
-        }
+        await coordinator.update()
 
         result = await async_get_config_entry_diagnostics(hass, entry_with_runtime_data)
 
         area_snapshot = next(a for a in result["areas"] if a["area_name"] == area_name)
-        adjacency = area_snapshot["current"]["adjacency"]
-        boost = adjacency["boost"]
-        assert boost["fired"] is True
-        assert boost["trajectory_prev"] == "hallway"
-        assert boost["trajectory_prev_prev"] == "kitchen"
-        assert boost["hour_of_week"] == 42
-        assert boost["fallback_level"] == "2hop_hour_of_week"
-        assert boost["logit_contribution"] == 0.69
-
-        modifier = adjacency["decay_modifier"]
-        assert modifier["fired"] is True
-        assert modifier["silence_score"] == 0.8
-        assert modifier["decay_modifier"] == 1.6
-        assert modifier["silent_neighbours"] == [
-            {
-                "neighbour": "hallway",
-                "lagged_probability": 0.1,
-                "transition_probability": 0.8,
-            }
-        ]
-
-        # And the whole thing must stay JSON-serializable
+        block = area_snapshot["current"]["house_context"]
+        assert block["current_cell"] is not None
+        # No counted day yet: context leaves the prior alone.
+        assert block["current_factor"] == 0.0
+        assert result["house_context"]["current"]["home"] in (
+            "home",
+            "away",
+            "unknown",
+        )
+        assert "adjacency" not in area_snapshot["current"]
         json.dumps(result)
 
     @pytest.mark.asyncio
-    async def test_adjacency_block_omitted_before_first_tick(
+    async def test_house_context_block_omitted_before_first_tick(
         self,
         hass: HomeAssistant,
         coordinator: AreaOccupancyCoordinator,
         entry_with_runtime_data,
     ) -> None:
-        """No cached adjacency state → no adjacency key in the snapshot."""
+        """No tick yet → no context counts for the area."""
         area_name = coordinator.get_area_names()[0]
 
         result = await async_get_config_entry_diagnostics(hass, entry_with_runtime_data)
 
         area_snapshot = next(a for a in result["areas"] if a["area_name"] == area_name)
-        assert "adjacency" not in area_snapshot["current"]
+        assert "house_context" not in area_snapshot["current"]

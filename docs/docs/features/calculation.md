@@ -79,7 +79,7 @@ strength = hold
 ```
 
 - **Floor:** while active, one such sensor at full weight reads at least 75%.
-- **Motion timeout:** a PIR-style motion sensor (one whose "on" stretches are typically under two minutes) keeps counting in full for the area's motion timeout (default 90 s) after it turns off. Only then does it start to decay. Sensors that hold "on" while someone is there, such as most mmWave sensors, start decaying at once.
+- **Motion timeout:** a PIR-style motion sensor (one whose "on" stretches are typically under two minutes) keeps counting in full for the area's motion timeout (default 90 s) after it turns off. Only then does it start to decay. Sensors that hold "on" while someone is there, such as most mmWave sensors, start decaying at once, and quickly: their evidence halves every 60 s (or the area's half-life, if that is shorter). A presence sensor turning off is itself the room emptying, so its last reading shouldn't hold the room for the full half-life.
 - **Hold:** once it decays, its strength is exactly the hold, and decay halves it every half-life, so the area stays at or above its threshold for **one half-life** of the area's purpose and then releases, whatever its prior. A 2.5%-prior bathroom with a 450 s half-life stays occupied for 450 s after decay starts, rather than the ~170 s the floor alone gave. A 42%-prior bedroom (threshold 50%) also releases after one half-life, where fading from motion's fixed 2.85 took 3.1 half-lives (about 48 minutes).
 
 So a room releases at **motion timeout + one half-life** after the last PIR detection: a hallway with a 45 s half-life after about 2¼ minutes.
@@ -159,6 +159,20 @@ Default weights by entity type:
 - Power sensors: 0.30 (lower reliability)
 - Window sensors: 0.20 (low reliability)
 - Environmental sensors: 0.10 (very low reliability) - includes temperature, humidity, illuminance, CO2, sound pressure, atmospheric pressure, air quality, VOC, PM2.5, and PM10 sensors
+
+### Learned weights
+
+From 2026.12.1, each area also learns how much each of its sensors is really worth, from its own history. The configured weights above are where it starts.
+
+- **What it learns from.** Each sensor's weight is fitted against the same ground truth the accuracy figures use (motion, media and sleep). It learns only what the sensor adds to everything else: a door that always opens while motion is already on adds little, while a computer in a room the motion sensor can't see adds a lot.
+- **Motion and sleep keep their configured weights**, because the ground truth is made from them. Media is part of the ground truth too but is still learned; the check below decides whether its learned weight helps.
+- **Gradually.** A sensor's weight moves from its configured value towards the learned one as it gathers evidence: halfway after about a day of the sensor being active, most of the way after a couple of weeks.
+- **Only where it helps.** Every hour, before learning from the new data, the area scores that data twice: once with the configured weights and once with the learned ones. The area uses its learned weights only while the last two weeks of these scores say they are right at least as often as the configured weights, with a calibration error at most 0.01 worse. A new install, or an area with less than a week of scores, uses the configured weights exactly. If the learned weights stop helping (a sensor moved, say), the area goes back to the configured weights by itself.
+- **Never negative, never above 0.99.** A sensor can learn that it counts for nothing, but not that it counts against occupancy.
+
+Changing a sensor's configured weight still counts: the learned weight is a shift from it, so the slider moves the result as before. Changing a sensor's active states makes it start learning again.
+
+The Occupancy page's sensor list shows a learned weight next to the configured one while it applies. The [diagnostics export](../technical/diagnostics.md) has the full detail under `fusion`.
 
 ## Decay Interpolation
 

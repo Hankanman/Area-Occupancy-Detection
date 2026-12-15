@@ -32,21 +32,27 @@ PLATFORMS = [Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SENSOR]
 # every release is a new cache key despite the long-lived cache headers.
 FRONTEND_DIR: Final = "frontend"
 FRONTEND_URL_BASE: Final = f"/{DOMAIN}/frontend"
+
+# Sent once an entry is set up, so open pages follow a reload.
+SIGNAL_LOADED: Final = f"{DOMAIN}_loaded"
 TIME_PRIORS_CARD_FILENAME: Final = "area-occupancy-time-priors-card.js"
+# Registers the `aod` icon set the sidebar entry uses (#860).
+ICONS_FILENAME: Final = "area-occupancy-icons.js"
 FRONTEND_REGISTERED_KEY: Final = f"{DOMAIN}_frontend_registered"
 
 # Device information
 DEVICE_MANUFACTURER: Final = "Hankanman"
 DEVICE_MODEL: Final = "Area Occupancy Detector"
-DEVICE_SW_VERSION: Final = "2026.11.3"
+DEVICE_SW_VERSION: Final = "2026.12.1"
 # Oldest Home Assistant this release runs on; keep in step with hacs.json.
-# HACS doesn't always enforce that file, so the migration checks it too.
-MIN_HA_VERSION: Final = "2026.9.0"
+# The Marketplace enforces that file, but a manual install doesn't, so the
+# package checks it on import (_ha_version.py) and the migration checks too.
+MIN_HA_VERSION: Final = "2026.11.0"
 # Config entry format. v19 moves each area out of the legacy CONF_AREAS list
 # into its own config subentry (see migrations.py). Bumping this no longer
 # costs anyone their learned history -- that is what DB_SCHEMA_VERSION below
 # is for.
-CONF_VERSION: Final = 20
+CONF_VERSION: Final = 21
 CONF_VERSION_MINOR: Final = 0
 # Version stamp of the SQLite schema, stored in the ``metadata`` table as
 # ``db_version``. Deliberately independent of ``CONF_VERSION`` (the config
@@ -92,6 +98,12 @@ CONF_ADJACENT_AREAS: Final = (
     "adjacent_areas"  # JSON list of adjacent area_ids; consumed by AreaRelationships
 )
 CONF_MOTION_SENSORS: Final = "motion_sensors"
+# Motion sensors whose coverage the room tracker should take as given,
+# overriding what it learns (#767): partial covers a bed, a chair or a desk
+# (its "off" isn't evidence the room is empty); whole room covers it all.
+# Optional; absent means learned, so no migration is needed.
+CONF_PARTIAL_COVERAGE_SENSORS: Final = "partial_coverage_sensors"
+CONF_WHOLE_ROOM_SENSORS: Final = "whole_room_sensors"
 CONF_MOTION_PROB_GIVEN_TRUE: Final = "motion_prob_given_true"
 CONF_MOTION_PROB_GIVEN_FALSE: Final = "motion_prob_given_false"
 CONF_MEDIA_DEVICES: Final = "media_devices"
@@ -169,7 +181,6 @@ CONF_WEIGHT_POWER: Final = "weight_power"
 CONF_WEIGHT_WIFI_CLIENTS: Final = "weight_wifi_clients"
 CONF_WEIGHT_CUSTOM_BINARY: Final = "weight_custom_binary"
 CONF_WEIGHT_CUSTOM_NUMERIC: Final = "weight_custom_numeric"
-CONF_WEIGHT_WASP: Final = "weight_wasp"
 
 # Default values
 DEFAULT_THRESHOLD: Final = 50.0
@@ -189,6 +200,11 @@ DEFAULT_NAME: Final = "Area Occupancy"
 # 90 s bridges the gaps between a PIR's pulses during one visit (live PIR
 # medians 65-112 s); 300 s mostly added phantom time after people left.
 DEFAULT_MOTION_TIMEOUT: Final = 90
+# Half-life of a presence sensor's (mmWave's) evidence once it turns off:
+# it held "on" while someone was there, so off is the room emptying (#697).
+# First-pass value, chosen and measured on the dev harness only (bathroom
+# clear lag 18 -> 10 min, no lost recall); retune from real homes.
+PRESENCE_RELEASE_HALF_LIFE: Final = 60.0
 # The default before CONF_VERSION 20, migrated to the new one (#604).
 LEGACY_DEFAULT_MOTION_TIMEOUT: Final = 300
 DEFAULT_MOTION_PROB_GIVEN_TRUE: Final = 0.95  # Matches DEFAULT_TYPES[InputType.MOTION]
@@ -255,6 +271,9 @@ ACTIVITY_BOOST_FADE_LOGIT: Final[float] = 1.0
 # Safety bounds
 MIN_PROBABILITY: Final = 0.01
 MAX_PROBABILITY: Final = 0.99
+# How much of the environmental channel's logit is added to presence's
+# (utils.combined_probability): environmental readings support, never drive.
+ENVIRONMENTAL_DAMPING: Final = 0.2
 
 # Lowest probability a single fully active ground-truth sensor (motion, sleep)
 # at full weight implies, whatever the area's prior. The fixed logit
@@ -274,9 +293,8 @@ GROUND_TRUTH_ACTIVE_FLOOR: Final[float] = 0.75
 # 30%-prior room does (~1.75 half-lives), are unchanged.
 GROUND_TRUTH_HOLD_HALF_LIVES: Final[float] = 1.0
 
-# Wasp in Box is deprecated in favour of the built-in presence-continuity
-# model (#558), which takes over wasp_enabled automatically; it is removed one
-# release after that ships. Until then a repair lists the areas using it.
+# 2026.11.1's repair announcing Wasp in Box's removal. Wasp in Box 2.0
+# (#705) made it an upgrade instead, so setup clears any left behind.
 WASP_IN_BOX_DEPRECATION_ISSUE: Final = "wasp_in_box_deprecated"
 # Home Assistant's Home zone: its state counts the person entities at home
 # (#485, inactivity alerts pause while it is 0).
@@ -289,9 +307,6 @@ AWAY_MODE_ENTITY_DOMAINS: Final[tuple[str, ...]] = (
     "switch",
 )
 
-WASP_IN_BOX_DOCS_URL: Final = (
-    "https://hankanman.github.io/Area-Occupancy-Detection/features/wasp-in-box/"
-)
 MIN_PRIOR: Final[float] = 0.01
 MAX_PRIOR: Final[float] = 0.99
 MIN_WEIGHT: Final[float] = 0.01
@@ -302,10 +317,10 @@ MAX_WEIGHT: Final[float] = 0.99
 # hold an area above the threshold with no active evidence — see issue #435.
 PRIOR_FLOOR_THRESHOLD_MARGIN: Final[float] = 0.01
 
-# The prior away mode would give every room while the away-mode entity is
-# on (#584). Shadow mode for now: recorded beside the live probability,
-# never applied. With it, one active motion sensor (its hold floor scales
-# with the prior) still reads ~99%; a TV left playing reads ~3%.
+# The away prior an area starts from while the house is away (#584), before
+# it has learned its own (data/away.py). With it, one active motion sensor
+# (its hold floor scales with the prior) still reads ~99%; a TV left
+# playing reads ~3%.
 AWAY_PRIOR: Final[float] = 0.01
 
 # Time Prior Bounds
@@ -325,7 +340,7 @@ TIME_PRIOR_PSEUDO_WEEKS: Final[float] = 2.0
 # occupied/elapsed ratio is dominated by sampling noise (e.g. a single short
 # occupied interval minutes after a sensor swap or "Reset learning" computes
 # occupied/elapsed ~= 1.0, which clamps to MAX_PRIOR every time — issue
-# #520 Bug B). 25h mirrors ``STALE_CACHE_THRESHOLD`` in data/health.py: both
+# #520 Bug B). 25h mirrors ``PRIOR_RECALCULATION_STALE_THRESHOLD`` in data/health.py: both
 # describe "one full day plus buffer for a missed hourly analysis cycle" for
 # data fed by the same occupied-intervals pipeline, so reusing the value
 # keeps the two thresholds conceptually aligned instead of introducing an
@@ -346,18 +361,6 @@ ADJACENCY_RECENCY_HALF_LIFE_DAYS: Final[int] = 30
 # How far back to look for the recent-history slots used to build the
 # two-step trajectory feeding the Bayesian boost.
 ADJACENCY_TRAJECTORY_WINDOW_S: Final[int] = 300
-
-# k - multiplier applied to the logit-space adjacency boost
-# (post-Bayesian, before decay).
-ADJACENCY_BOOST_GAIN: Final[float] = 0.5
-
-# alpha - multiplier on the silence-score that slows decay when adjacent
-# exit paths have been quiet since the area's last evidence.
-ADJACENCY_DECAY_MODIFIER_GAIN: Final[float] = 0.75
-
-# Cap on effective_half_life / base_half_life from the silence modifier -
-# silence can stretch decay but never invert it.
-ADJACENCY_DECAY_MODIFIER_MAX: Final[float] = 1.75
 
 # Smoothing fallback thresholds for the per-chain, per-time-bucket lookup.
 # Higher levels require more observations before they are trusted.
@@ -410,6 +413,9 @@ RETENTION_WEEKLY_NUMERIC_YEARS: Final = (
 
 # Database filename
 DB_NAME: Final = "area_occupancy.db"
+# The throwaway copy the statistics are seeded from, beside it in .storage
+# (database_seed, #721).
+SEED_DB_NAME: Final = "area_occupancy.seed.db"
 
 # States to exclude from intervals
 INVALID_STATES: Final = {"unknown", "unavailable", None, "", "NaN"}
@@ -440,31 +446,34 @@ ACCURACY_TICK_BUFFER_MAXLEN: Final = 8640
 # Hours of tick history scored against ground truth each analysis cycle.
 ACCURACY_WINDOW_HOURS: Final = 24
 
-# --- Online prior (#500, shadow mode) ---
-# Store version and key prefix for the per-entry online-prior estimator
-# state. Shared between the coordinator (persistence) and __init__.py
-# (removal cleanup) so the two never drift apart.
-# v1->v2 (2026.9.1): added the 168 weekly slot accumulators and the
-# divergence history. The migration is a passthrough (OnlinePriorState.
-# from_dict tolerates a v1 payload, preserving the scalar accumulators) —
-# see OnlinePriorStore in coordinator.py.
-ONLINE_PRIOR_STORE_VERSION: Final = 2
-ONLINE_PRIOR_STORE_KEY_PREFIX: Final = f"{DOMAIN}.online_prior"
-# The scalar shadow diff a day must stay within to count toward the #500
-# promotion gate's "30 days within tolerance". First-pass value: wider
-# than the issue's ~1e-3 aspiration because the online estimator samples
-# ticks rather than reading exact intervals, which bounds the expected diff
-# well above that on real homes. Tune from the
-# collected history before the gate is ever evaluated.
-ONLINE_PRIOR_DIFF_TOLERANCE: Final = 0.02
-# How many daily divergence summaries the store retains per area.
-ONLINE_PRIOR_DIFF_HISTORY_DAYS: Final = 90
+# Longest gap between two ticks that the per-tick learners still credit
+# to the earlier tick's state. Ticks come every DECAY_INTERVAL seconds, so
+# a longer gap means Home Assistant was stopped or stalled, and nothing is
+# known about that time.
+MAX_TICK_GAP_SECONDS: Final = 60.0
+
+# --- Stores retired in 2026.12.1 (#745) ---
+# The online prior (#500) and the shadow likelihoods (#603) duplicated what
+# the statistics learn live. The shadow fusion learner's weights were learned
+# on the wrong model (#501) and start again under a new key. The sojourn
+# learner, presence continuity (#558) and the showering stretch (#676) were
+# superseded by the room tracker (#743), which holds a still person, a shut
+# door and a shower by modelling the room. Their Stores are deleted at
+# startup and on entry removal: (version, key prefix).
+RETIRED_STORES: Final[tuple[tuple[int, str], ...]] = (
+    (2, f"{DOMAIN}.online_prior"),
+    (1, f"{DOMAIN}.likelihood_shadow"),
+    (1, f"{DOMAIN}.fusion"),
+    (1, f"{DOMAIN}.sojourn"),
+    (1, f"{DOMAIN}.sojourn_learner"),
+    (1, f"{DOMAIN}.continuity"),
+    (1, f"{DOMAIN}.shower_shadow"),
+)
 
 # --- Accuracy history (#499, shadow mode) ---
 # The tick window is in memory and restarts with Home Assistant, so each
 # hour's ticks are folded into a per-day tally of seconds that is persisted
-# and can be pooled over a month. Same Store lifecycle as the online-prior
-# pair above. v2 (2026.11.1-pre3): tallies replace the daily rate snapshots.
+# and can be pooled over a month. v2 (2026.11.1-pre3): tallies replace the daily rate snapshots.
 ACCURACY_STORE_VERSION: Final = 2
 ACCURACY_STORE_KEY_PREFIX: Final = f"{DOMAIN}.accuracy"
 ACCURACY_HISTORY_DAYS: Final = 90
@@ -479,48 +488,107 @@ GROUND_TRUTH_STORE_KEY_PREFIX: Final = f"{DOMAIN}.ground_truth"
 DOOR_HOLD_STORE_VERSION: Final = 1
 DOOR_HOLD_STORE_KEY_PREFIX: Final = f"{DOMAIN}.door_hold"
 
-# --- Shadow sensor likelihoods without the database (#603) ---
-LIKELIHOOD_SHADOW_STORE_VERSION: Final = 1
-LIKELIHOOD_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.likelihood_shadow"
-# Largest gap to the database's values (probabilities, correlations) that
-# counts as agreeing for the switch-over streak.
-LIKELIHOOD_DIFF_TOLERANCE: Final = 0.05
-
 # --- Shadow area transitions without the database (#603) ---
 TRANSITION_SHADOW_STORE_VERSION: Final = 1
 TRANSITION_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.transition_shadow"
-
-# --- Shadow presence continuity for open-plan rooms (#558) ---
-CONTINUITY_STORE_VERSION: Final = 1
-CONTINUITY_STORE_KEY_PREFIX: Final = f"{DOMAIN}.continuity"
-# --- Shadow showering decay stretch (#676) ---
-SHOWER_SHADOW_STORE_VERSION: Final = 1
-SHOWER_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.shower_shadow"
 # Largest gap in any next-room share that counts as agreeing.
 TRANSITION_DIFF_TOLERANCE: Final = 0.1
 
-# --- Away mode lowering occupancy (#584, shadow mode) ---
-AWAY_SHADOW_STORE_VERSION: Final = 1
-AWAY_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.away_shadow"
+# --- The Occupancy page's floor plan ---
+# Each room's rectangle in centimetres, as arranged on the page: the page's
+# own layout, not area config (no options flow reads it).
+FLOOR_PLAN_STORE_VERSION: Final = 1
+FLOOR_PLAN_STORE_KEY: Final = f"{DOMAIN}.floor_plan"
 
-# --- Learned sensor fusion (#501, shadow mode) ---
-# Store version and key prefix for the per-entry learned-weight state,
-# shared between the coordinator (persistence) and __init__.py (removal
-# cleanup), mirroring the online-prior pair above.
+# --- Tags: the household's account of a period in an area (#773) ---
+# Reference data for scoring; never area config and never the live state.
+TAGS_STORE_VERSION: Final = 1
+TAGS_STORE_KEY: Final = f"{DOMAIN}.tags"
+
+# --- The room tracker (#743, data/room_tracker.py) ---
+# Each area's tracker: its recent steps and its own fitted values.
+ROOM_TRACKER_STORE_VERSION: Final = 1
+ROOM_TRACKER_STORE_KEY_PREFIX: Final = f"{DOMAIN}.room_tracker"
+# Its history is the largest thing the integration keeps, so it is written
+# at most this often (and at shutdown), not on every periodic save.
+ROOM_TRACKER_SAVE_INTERVAL_SECONDS: Final = 3600.0
+# Each area refits its own values this often, one area at a time.
+ROOM_TRACKER_ADAPT_INTERVAL_SECONDS: Final = 86400.0
+# An engaged area stays occupied until its probability falls below this
+# (it switches on at the threshold): the clear level until the learned
+# threshold (#499) has learned the area's own. 0.03 rather than 0.05: on the
+# harness it cut false clears by about a quarter (kitchens most, where
+# someone stands still while the next room is busy) for about 1 point of
+# accuracy, keeping every household ahead of decay on all three measures.
+ROOM_TRACKER_CLEAR_DEFAULT: Final = 0.03
+#: Days of recorder history the backfill service replays by default (the
+#: recorder's own default keep), and the most it will (the tracker's).
+ROOM_TRACKER_BACKFILL_DAYS: Final = 10
+ROOM_TRACKER_BACKFILL_MAX_DAYS: Final = 14
+
+# --- Away mode lowering occupancy (#584) ---
+# Each area's learned away prior. The key keeps its shadow-era name so the
+# away time recorded in shadow mode carries over.
+AWAY_STORE_VERSION: Final = 1
+AWAY_STORE_KEY_PREFIX: Final = f"{DOMAIN}.away_shadow"
+# People moving about end "away" until this long after the last motion:
+# phones notice an arrival late, and guests have no phone at all.
+AWAY_MOTION_GRACE_SECONDS: Final = 1800.0
+# Motion in two different areas within this long counts as people moving
+# about: someone arriving crosses the hall into a room, a cat mostly
+# settles in one place.
+AWAY_MOTION_PAIR_SECONDS: Final = 300.0
+# How much away time the fixed AWAY_PRIOR counts for when it's blended
+# with an area's learned away prior: a day, so a single outing barely
+# moves it and a few weeks of outings decide it.
+AWAY_PRIOR_PSEUDO_SECONDS: Final = 86400.0
+
+# --- House-wide context (#690) ---
+# All three are chosen on the harness's family profile (14 days, false
+# sources); none is validated on a real home's recorder yet. The 2026.12.1
+# pre-release soak is that field check.
+#
+# How much observed time the area's overall share counts for when a cell's
+# share is blended with it: twelve hours, so a context moves the prior far
+# only once the area has spent many hours in it. Harness: four hours let
+# bedroom contexts with mislabelled sleepers swing too hard.
+CONTEXT_PSEUDO_SECONDS: Final = 43200.0
+# Counted time an area needs before context adjusts its prior at all: a
+# day, so a new install (or a new area) reads exactly as without it. A
+# design choice for cold start rather than a tuned value.
+CONTEXT_MIN_OBSERVED_SECONDS: Final = 86400.0
+# Largest logit offset context can give a prior (about a 2.7× change in
+# the odds), however lopsided a cell's history. Harness: ±2 let a bedroom's
+# night context hold it occupied. A raise is also stopped short of the
+# area's threshold (coordinator.prior_in_force).
+CONTEXT_MAX_LOGIT: Final = 1.0
+
+# --- Learned sensor fusion (#501) ---
+# Per-entry learned-weight state. A new key in 2026.12.1: the shadow
+# learner's Store ({DOMAIN}.fusion, retired above) trained against the
+# prior alone, without motion, so its weights don't carry over.
 FUSION_STORE_VERSION: Final = 1
-FUSION_STORE_KEY_PREFIX: Final = f"{DOMAIN}.fusion"
-# First-pass tunables (shadow-only: they shape what the diagnostics
-# report, not any live behavior). Tune from real diagnostics exports
-# before the #499-gated promotion is ever considered.
+FUSION_STORE_KEY_PREFIX: Final = f"{DOMAIN}.learned_fusion"
 # One gradient pass per hourly analysis cycle over a ~24h tick window;
 # the small rate + L2 anchor keep a day's batch from swinging a weight
-# far from its live default without sustained evidence.
+# far from its configured value without sustained evidence.
 FUSION_LEARNING_RATE: Final = 0.05
 FUSION_L2: Final = 0.01
-# Ticks observed for an area before learned weights are even reported
-# (~3h at the 10s cadence — enough to stop reporting pure noise, small
-# enough that diagnostics become informative on day one).
+# Ticks observed for an area before learned weights are reported or scored
+# (~3h at the 10s cadence).
 FUSION_MIN_SAMPLES: Final = 1000
+# Ticks of evidence at which a sensor's weight sits halfway between its
+# configured and learned values: a day of the sensor being active. Its
+# weight is configured + n/(n + this) × (learned − configured).
+FUSION_SHRINK_SAMPLES: Final = 8640
+# The gate: an area uses its learned weights only while its latest days of
+# out-of-sample scoring say they do no worse than the configured weights.
+# Days pooled, and the scored time needed before it can open.
+FUSION_GATE_DAYS: Final = 14
+FUSION_GATE_MIN_SECONDS: Final = 7 * 86400.0
+# How much worse the learned weights' calibration error may be while they
+# match or beat the configured weights' agreement.
+FUSION_GATE_ECE_TOLERANCE: Final = 0.01
 
 MIN_CORRELATION_SAMPLES: Final = 50
 # Minimum confidence for correlation to be considered significant
@@ -554,21 +622,24 @@ SAVE_INTERVAL: Final = 600  # seconds (10 minutes) - periodic database save inte
 NAME_WASP_IN_BOX: Final = "Wasp in Box"
 NAME_SLEEP_PRESENCE: Final = "Sleeping"
 
-# Configuration keys
+# Configuration keys. Wasp in Box 2.0 (#705): ``closed_door_hold`` is the
+# switch (shown as Wasp in Box) and ``wasp_max_duration`` the hold's limit.
+# ``wasp_enabled`` survives only as the set_area_option alias and as the
+# value the v21 migration copies; the retired keys are dropped by it.
 CONF_WASP_ENABLED: Final = "wasp_enabled"
-CONF_WASP_MOTION_TIMEOUT: Final = "wasp_motion_timeout"
-CONF_WASP_WEIGHT: Final = "wasp_weight"
 CONF_WASP_MAX_DURATION: Final = "wasp_max_duration"
-CONF_WASP_VERIFICATION_DELAY: Final = "wasp_verification_delay"
+RETIRED_WASP_KEYS: Final[tuple[str, ...]] = (
+    "wasp_motion_timeout",
+    "wasp_weight",
+    "wasp_verification_delay",
+)
 
 # Default values
-DEFAULT_WASP_MOTION_TIMEOUT: Final = 300  # 5 minutes in seconds
-DEFAULT_WASP_WEIGHT: Final = 0.8
 DEFAULT_WASP_MAX_DURATION: Final = 3600  # 1 hour in seconds
-DEFAULT_WASP_VERIFICATION_DELAY: Final = 0  # Disabled by default (0 = no verification)
 
 # Attributes
 ATTR_DOOR_STATE: Final = "door_state"
+ATTR_HELD_SINCE: Final = "held_since"
 ATTR_MOTION_STATE: Final = "motion_state"
 ATTR_LAST_MOTION_TIME: Final = "last_motion_time"
 ATTR_LAST_DOOR_TIME: Final = "last_door_time"
@@ -783,7 +854,5 @@ DURATION_FIELDS: Final[set[str]] = {
     CONF_DECAY_HALF_LIFE,
     CONF_MOTION_TIMEOUT,
     CONF_WASP_MAX_DURATION,
-    CONF_WASP_MOTION_TIMEOUT,
-    CONF_WASP_VERIFICATION_DELAY,
     CONF_BUTTON_PULSE_DURATION,
 }

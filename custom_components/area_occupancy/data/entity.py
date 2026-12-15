@@ -28,13 +28,12 @@ from .decay import Decay
 from .entity_type import (
     BINARY_INPUT_TYPES,
     DEFAULT_TYPES,
-    GROUND_TRUTH_INPUT_TYPES,
-    GROUND_TRUTH_RULE_VERSION,
     AnalysisStatus,
     CorrelationType,
     EntityType,
     InputType,
 )
+from .fusion import blend_weight
 from .purpose import AreaPurpose, get_default_decay_half_life
 from .types import GaussianParams
 
@@ -157,6 +156,10 @@ class Entity:
     analysis_error: str | None = None
     correlation_type: str | None = None
     correlation_coefficient: float | None = None
+    # Where the learned likelihoods came from: "statistics" once an analysis
+    # has learned them, "database" while they are still the old database's
+    # carried over by the upgrade (#721), "none" before anything.
+    likelihood_source: str = "none"
     # Set by the health check when this sensor is flagged stuck active and
     # the user hasn't ignored the repair: the start of the stuck stretch.
     # While set, the sensor contributes no evidence (see ``is_stuck``).
@@ -174,6 +177,10 @@ class Entity:
     # starts to decay: the area's motion timeout for a PIR-like motion
     # sensor (set by the coordinator from the live labeller's call), else 0.
     decay_delay: float = 0.0
+    # Learned sensor fusion (#501): (learned weight, samples) while the
+    # area's gate is open, set by the coordinator after each analysis; None
+    # uses the configured weight. Never set for motion or sleep.
+    learned_fusion: tuple[float, int] | None = None
 
     def __post_init__(self) -> None:
         """Validate that either hass or state_provider is provided.
@@ -548,9 +555,21 @@ class Entity:
         return min(1.0, abs(pgt - pgf) / denominator)
 
     @property
-    def effective_weight(self) -> float:
-        """Weight scaled by information gain — uninformative sensors contribute less."""
+    def configured_weight(self) -> float:
+        """Weight scaled by information gain: uninformative sensors count less."""
         return self.weight * self.information_gain
+
+    @property
+    def effective_weight(self) -> float:
+        """The weight the probability uses.
+
+        The configured weight, moved towards the learned one (#501) while
+        the area's fusion gate is open.
+        """
+        if self.learned_fusion is None:
+            return self.configured_weight
+        learned, samples = self.learned_fusion
+        return blend_weight(self.configured_weight, learned, samples)
 
     @property
     def evidence(self) -> bool | None:
@@ -566,18 +585,25 @@ class Entity:
             age = (dt_util.utcnow() - self.press_recorded_at).total_seconds()
             return 0 <= age <= self.button_pulse_duration
 
-        if self.state is None:
+        return self.evidence_for(self.state)
+
+    def evidence_for(self, state: Any) -> bool | None:
+        """Whether ``state`` would count as active for this entity.
+
+        The state-based part of :attr:`evidence`, for any state, such as one
+        read back from the recorder (#743 backfill). Buttons aren't covered:
+        their evidence is a pulse after a press, not a state.
+        """
+        if state is None:
             return None
 
         if self.active_states:
-            mapped_state = map_binary_state_to_semantic(
-                str(self.state), self.active_states
-            )
+            mapped_state = map_binary_state_to_semantic(str(state), self.active_states)
             return mapped_state in self.active_states
         if self.active_range:
             min_val, max_val = self.active_range
             try:
-                return min_val <= float(self.state) <= max_val
+                return min_val <= float(state) <= max_val
             except ValueError, TypeError:
                 return False
 
@@ -898,22 +924,6 @@ def entity_signature(entity: Entity) -> str:
     return f"{entity.type.input_type.value}|{states}|{entity.type.active_range}"
 
 
-def ground_truth_signature(entities: dict[str, Entity], motion_timeout: int) -> str:
-    """Fingerprint an area's ground truth: its sensors and how they're read.
-
-    Covers the motion, media and sleep sensors, the labelling rule and the
-    motion timeout, since a change to any of them changes what counts as
-    occupied.
-    """
-    sensors = sorted(
-        f"{entity_id}|{entity_signature(entity)}"
-        for entity_id, entity in entities.items()
-        if entity.type.input_type in GROUND_TRUTH_INPUT_TYPES
-    )
-    rule = f"rule={GROUND_TRUTH_RULE_VERSION}|motion_timeout={motion_timeout}"
-    return "\n".join([rule, *sensors])
-
-
 class EntityFactory:
     """Factory for creating entities from various sources."""
 
@@ -1077,7 +1087,6 @@ class EntityFactory:
             )
 
         # Create decay object
-        # Wasp-in-Box sensors should not have decay (immediate vacancy)
         # Sleep sensors use a very long half-life (persistent presence)
         half_life = self.config.decay.half_life
         # If half_life is 0, resolve from purpose
@@ -1085,16 +1094,13 @@ class EntityFactory:
             half_life = get_default_decay_half_life(self.config.purpose)
 
         area = self.coordinator.areas.get(self.area_name)
-        is_wasp = area and area.wasp_entity_id == entity_id
         is_sleep = area and area.sleep_entity_id == entity_id
-        if is_wasp:
-            half_life = 0.1  # Effectively zero decay (clears in <0.5s)
-        elif is_sleep:
+        if is_sleep:
             half_life = SLEEP_PRESENCE_HALF_LIFE
 
         # Get sleep settings from integration config
-        # For WASP/SLEEP entities, bypass sleeping semantics
-        if is_wasp or is_sleep:
+        # For SLEEP entities, bypass sleeping semantics
+        if is_sleep:
             purpose_for_decay = None
             sleep_start = None
             sleep_end = None
@@ -1187,7 +1193,6 @@ class EntityFactory:
             active_range=active_range,
         )
 
-        # Wasp-in-Box sensors should not have decay (immediate vacancy)
         # Sleep sensors use a very long half-life (persistent presence)
         half_life = self.config.decay.half_life
         # If half_life is 0, resolve from purpose
@@ -1195,16 +1200,13 @@ class EntityFactory:
             half_life = get_default_decay_half_life(self.config.purpose)
 
         area = self.coordinator.areas.get(self.area_name)
-        is_wasp = area and area.wasp_entity_id == entity_id
         is_sleep = area and area.sleep_entity_id == entity_id
-        if is_wasp:
-            half_life = 0.1  # Effectively zero decay (clears in <0.5s)
-        elif is_sleep:
+        if is_sleep:
             half_life = SLEEP_PRESENCE_HALF_LIFE
 
         # Get sleep settings from integration config
-        # For WASP/SLEEP entities, bypass sleeping semantics
-        if is_wasp or is_sleep:
+        # For SLEEP entities, bypass sleeping semantics
+        if is_sleep:
             purpose_for_decay = None
             sleep_start = None
             sleep_end = None
@@ -1298,15 +1300,11 @@ class EntityFactory:
 
         # Process each sensor type using the mapping
         for sensor_type, input_type in get_sensor_type_mapping().items():
-            # Skip sleep — handled separately below (virtual sensor like wasp)
+            # Skip sleep — handled separately below (a virtual sensor)
             if sensor_type == "sleep":
                 continue
 
             sensor_list = getattr(self.config.sensors, sensor_type, [])
-
-            # Special handling for motion sensors (includes wasp)
-            if sensor_type == "motion":
-                sensor_list = self.config.sensors.get_motion_sensors(self.coordinator)
 
             for entity_id in sensor_list:
                 specs[entity_id] = input_type.value
@@ -1414,7 +1412,33 @@ class EntityManager:
         """Remove an entity from the manager if it exists."""
         self._entities.pop(entity_id, None)
 
-    def refresh_from_config(self) -> None:
+    def rename_entity(self, old: str, new: str) -> bool:
+        """Re-key a sensor whose entity id changed, keeping all it knows.
+
+        The config is rewritten with the new id right after, and
+        :meth:`refresh_from_config` carries state over by id, so the sensor
+        keeps its learned likelihoods, decay and evidence.
+
+        Returns:
+            Whether the area had the sensor.
+        """
+        entity = self._entities.pop(old, None)
+        if entity is None:
+            return False
+        entity.entity_id = new
+        self._entities[new] = entity
+        return True
+
+    def forget_learned(self) -> None:
+        """Drop every sensor's learned likelihoods, keeping its live state.
+
+        For a purge: the sensors go back to their type defaults until the
+        next analysis learns them again, but an occupied area doesn't blink
+        empty (decay and evidence are carried, as a settings edit does).
+        """
+        self.refresh_from_config(keep_learned=False)
+
+    def refresh_from_config(self, *, keep_learned: bool = True) -> None:
         """Rebuild the entities from config, keeping what is still true.
 
         A settings edit (a threshold, a weight, one sensor added or removed)
@@ -1428,7 +1452,12 @@ class EntityManager:
         states and active range. Anything else starts fresh, as it must: a
         media player whose active states changed has learned what the old
         states meant. Motion and sleep likelihoods come from config and are
-        never carried. Weights always come from config.
+        never carried. Configured weights always come from config; a learned
+        fusion weight (#501) is carried with the likelihoods.
+
+        Args:
+            keep_learned: Carry the learned likelihoods too (``False`` for a
+                purge, which keeps only the live state).
         """
         previous = self._entities
         self._entities = self._factory.create_all_from_config()
@@ -1441,13 +1470,19 @@ class EntityManager:
                 or old.type.active_range != new.type.active_range
             ):
                 continue
-            if new.type.input_type not in (InputType.MOTION, InputType.SLEEP):
+            if keep_learned and new.type.input_type not in (
+                InputType.MOTION,
+                InputType.SLEEP,
+            ):
                 new.prob_given_true = old.prob_given_true
                 new.prob_given_false = old.prob_given_false
                 new.analysis_error = old.analysis_error
                 new.correlation_type = old.correlation_type
+                new.correlation_coefficient = old.correlation_coefficient
+                new.likelihood_source = old.likelihood_source
                 new.learned_gaussian_params = old.learned_gaussian_params
                 new.learned_active_range = old.learned_active_range
+                new.learned_fusion = old.learned_fusion
             new.update_decay(old.decay.decay_start, old.decay.is_decaying)
             new.previous_evidence = old.previous_evidence
             new.last_updated = old.last_updated

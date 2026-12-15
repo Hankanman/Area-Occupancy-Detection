@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 
-# script/harness: Build, run and check throwaway Home Assistant instances.
+# scripts/harness: Build, run and score throwaway Home Assistant instances.
+#
+# The harness itself is integration-agnostic (harness/); this repo installs
+# Area Occupancy Detection into every instance by default and adds its own
+# tooling (harness_aod/), both set in pyproject.toml under [tool.harness].
 
 set -e
 
 cd "$(dirname "$0")/.."
 
-exec uv run python -m harness "$@"
+HARNESS_PROG=scripts/harness exec uv run python -m harness "$@"

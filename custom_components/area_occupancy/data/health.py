@@ -5,8 +5,8 @@ Two families of checks are run per area:
 - **Sensor health** — per-entity anomalies (stuck active/inactive,
   unavailable, never-triggered).
 - **Pipeline health** — per-area calculation anomalies (priors haven't
-  trained, occupied-intervals cache is stale, last analysis cycle was
-  slow, correlation analysis is failing for too many sensors).
+  trained, last analysis cycle was slow, correlation analysis is failing
+  for too many sensors).
 
 Both surfaces emit Home Assistant repair issues with distinct
 translation-key namespaces (``sensor_health_*`` vs ``pipeline_health_*``)
@@ -124,16 +124,11 @@ NEVER_TRIGGERED_THRESHOLD: timedelta = timedelta(days=7)
 # warming up and don't flag missing global priors.
 PRIORS_TRAINING_GRACE_PERIOD: timedelta = timedelta(days=7)
 
-# Occupied-intervals cache is rebuilt hourly; flag if it's older than this
-# (a slightly larger margin than the 24h validity window in db.queries).
-STALE_CACHE_THRESHOLD: timedelta = timedelta(hours=25)
-
-# The global prior is recomputed every hourly analysis cycle alongside the
-# occupied-intervals cache above, from the same underlying data — reuse the
-# same 25h margin (one day plus buffer for a missed cycle) to flag a prior
-# that has stopped updating (#520 Bug A: a silent no-op previously left a
-# frozen value in place indefinitely with no signal anything had stopped).
-PRIOR_RECALCULATION_STALE_THRESHOLD: timedelta = STALE_CACHE_THRESHOLD
+# The global prior is recomputed every hourly analysis cycle, so 25h (one day
+# plus a buffer for a missed cycle) flags a prior that has stopped updating
+# (#520 Bug A: a silent no-op previously left a frozen value in place
+# indefinitely with no signal anything had stopped).
+PRIOR_RECALCULATION_STALE_THRESHOLD: timedelta = timedelta(hours=25)
 
 # Last full analysis cycle is flagged as "slow" if it took longer than this.
 # Set conservatively to 3 minutes for now — large installations with many
@@ -165,6 +160,8 @@ class HealthIssueType(StrEnum):
 
     # Pipeline-scope (per-area, no entity_id)
     INSUFFICIENT_PRIORS = "insufficient_priors"
+    # Retired with the database (#842) and never raised now. It stays listed so
+    # a repair stored by an older release is loaded, then resolved.
     STALE_INTERVALS_CACHE = "stale_intervals_cache"
     SLOW_ANALYSIS = "slow_analysis"
     CORRELATION_FAILURES = "correlation_failures"
@@ -197,6 +194,9 @@ class HealthIssue:
     since: datetime
     duration_hours: float
     details: str
+    # A threshold that would resolve the issue (0-1), where there is one, so
+    # the Occupancy page can offer it as a one-click fix (#824).
+    suggested_threshold: float | None = None
 
 
 def _format_duration_human(hours: float) -> str:
@@ -886,7 +886,6 @@ class HealthMonitor:
         *,
         area_age_hours: float | None,
         has_global_prior: bool,
-        cache_age_hours: float | None,
         last_analysis_duration_ms: float | None,
         correlation_failure_count: int,
         correlatable_entity_count: int,
@@ -929,10 +928,6 @@ class HealthMonitor:
         issue = self._check_insufficient_priors(
             area_age_hours, has_global_prior, last_prior_calculation_hours_ago, now
         )
-        if issue:
-            new_issues.append(issue)
-
-        issue = self._check_stale_cache(cache_age_hours, area_age_hours, now)
         if issue:
             new_issues.append(issue)
 
@@ -1353,53 +1348,6 @@ class HealthMonitor:
             )
         return None
 
-    def _check_stale_cache(
-        self,
-        cache_age_hours: float | None,
-        area_age_hours: float | None,
-        now: datetime,
-    ) -> HealthIssue | None:
-        """Flag stale occupied-intervals cache.
-
-        Two cases:
-        - Cache exists but is older than ``STALE_CACHE_THRESHOLD`` — the
-          analysis pipeline that rebuilds it has stopped running for this
-          area.
-        - Cache is missing entirely (``None``) and the area is past its
-          grace period — population step has never succeeded.
-        """
-        threshold_hours = STALE_CACHE_THRESHOLD.total_seconds() / 3600
-        grace_hours = PRIORS_TRAINING_GRACE_PERIOD.total_seconds() / 3600
-
-        if cache_age_hours is None:
-            if area_age_hours is None or area_age_hours < grace_hours:
-                return None
-            return HealthIssue(
-                entity_id=None,
-                issue_type=HealthIssueType.STALE_INTERVALS_CACHE,
-                input_type=None,
-                since=now,
-                duration_hours=round(area_age_hours, 1),
-                details=(
-                    "Occupied-intervals cache has never been populated "
-                    f"({area_age_hours / 24:.0f} days since area was added)"
-                ),
-            )
-
-        if cache_age_hours < threshold_hours:
-            return None
-        return HealthIssue(
-            entity_id=None,
-            issue_type=HealthIssueType.STALE_INTERVALS_CACHE,
-            input_type=None,
-            since=now,
-            duration_hours=round(cache_age_hours, 1),
-            details=(
-                f"Occupied-intervals cache is {cache_age_hours:.0f}h old "
-                f"(threshold: {threshold_hours:.0f}h)"
-            ),
-        )
-
     def _check_slow_analysis(
         self,
         last_analysis_duration_ms: float | None,
@@ -1472,6 +1420,7 @@ class HealthMonitor:
             since=now,
             duration_hours=0.0,
             details=details,
+            suggested_threshold=suggested,
         )
 
     def _check_correlation_failures(
@@ -1488,8 +1437,8 @@ class HealthMonitor:
         ``too_few_samples``, ``no_occupied_time``, etc.) that are the
         *expected* outcome on a fresh install or when a non-motion sensor is
         first added. Firing during warm-up produces a repair the user can't
-        action — the same grace period used for ``insufficient_priors`` and
-        ``stale_intervals_cache`` applies here.
+        action — the same grace period used for ``insufficient_priors`` applies
+        here.
         """
         if total_count <= 0:
             return None
@@ -1533,11 +1482,7 @@ class HealthMonitor:
                 DOMAIN,
                 repair_id,
                 is_fixable=False,
-                severity=(
-                    ir.IssueSeverity.ERROR
-                    if issue.issue_type == HealthIssueType.STALE_INTERVALS_CACHE
-                    else ir.IssueSeverity.WARNING
-                ),
+                severity=ir.IssueSeverity.WARNING,
                 translation_key=f"pipeline_health_{issue.issue_type}",
                 translation_placeholders={
                     "area": self._area_name,

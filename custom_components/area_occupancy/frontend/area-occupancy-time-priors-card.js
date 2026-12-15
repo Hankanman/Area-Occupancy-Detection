@@ -51,9 +51,13 @@ const RAMP_STOPS = [0, 0.34, 0.64, 1];
 
 // Localised short weekday names, Monday-first (AOD day_of_week: 0=Monday).
 const DAYS = (() => {
+  // The dates below are midnight UTC, so they must be formatted in UTC too.
+  // In the browser's own timezone, anywhere west of UTC (all of the Americas)
+  // sees midnight Monday as Sunday evening, and every row is labelled one day
+  // early.
   const fmt = new Intl.DateTimeFormat(
     (typeof navigator !== "undefined" && navigator.language) || "en",
-    { weekday: "short" }
+    { weekday: "short", timeZone: "UTC" }
   );
   // 2024-01-01 is a Monday.
   return Array.from({ length: 7 }, (_, d) => fmt.format(new Date(Date.UTC(2024, 0, 1 + d))));

@@ -51,6 +51,7 @@ from ..const import (
     CONF_MOTION_PROB_GIVEN_TRUE,
     CONF_MOTION_SENSORS,
     CONF_MOTION_TIMEOUT,
+    CONF_PARTIAL_COVERAGE_SENSORS,
     CONF_PEOPLE,
     CONF_PERSON_CONFIDENCE_THRESHOLD,
     CONF_PERSON_DEVICE_TRACKER,
@@ -72,9 +73,6 @@ from ..const import (
     CONF_VOC_SENSORS,
     CONF_WASP_ENABLED,
     CONF_WASP_MAX_DURATION,
-    CONF_WASP_MOTION_TIMEOUT,
-    CONF_WASP_VERIFICATION_DELAY,
-    CONF_WASP_WEIGHT,
     CONF_WEIGHT_APPLIANCE,
     CONF_WEIGHT_BUTTON,
     CONF_WEIGHT_COVER,
@@ -88,6 +86,7 @@ from ..const import (
     CONF_WEIGHT_POWER,
     CONF_WEIGHT_WIFI_CLIENTS,
     CONF_WEIGHT_WINDOW,
+    CONF_WHOLE_ROOM_SENSORS,
     CONF_WIFI_CLIENTS_SENSORS,
     CONF_WINDOW_ACTIVE_STATE,
     CONF_WINDOW_SENSORS,
@@ -116,9 +115,6 @@ from ..const import (
     DEFAULT_SLEEP_START,
     DEFAULT_THRESHOLD,
     DEFAULT_WASP_MAX_DURATION,
-    DEFAULT_WASP_MOTION_TIMEOUT,
-    DEFAULT_WASP_VERIFICATION_DELAY,
-    DEFAULT_WASP_WEIGHT,
     DEFAULT_WEIGHT_APPLIANCE,
     DEFAULT_WEIGHT_BUTTON,
     DEFAULT_WEIGHT_COVER,
@@ -320,6 +316,9 @@ class Sensors:
     """Sensors configuration."""
 
     motion: list[str] = field(default_factory=list)
+    #: Coverage overrides for the room tracker (#767), subsets of ``motion``.
+    partial_coverage: list[str] = field(default_factory=list)
+    whole_room: list[str] = field(default_factory=list)
     motion_timeout: int = DEFAULT_MOTION_TIMEOUT
     motion_prob_given_true: float = DEFAULT_MOTION_PROB_GIVEN_TRUE
     motion_prob_given_false: float = DEFAULT_MOTION_PROB_GIVEN_FALSE
@@ -347,52 +346,6 @@ class Sensors:
     window: list[str] = field(default_factory=list)
     cover: list[str] = field(default_factory=list)
     _parent_config: AreaConfig | None = field(default=None, repr=False, compare=False)
-
-    def get_motion_sensors(self, coordinator: AreaOccupancyCoordinator) -> list[str]:
-        """Get motion sensors including wasp sensor if enabled and available.
-
-        Args:
-            coordinator: The coordinator instance to get wasp entity_id from
-
-        Returns:
-            list[str]: List of motion sensor entity_ids including wasp if applicable
-
-        """
-
-        motion_sensors = self.motion.copy()
-
-        # Add wasp sensor if enabled and entity_id is available
-        # Use parent config if available, otherwise fall back to checking coordinator
-        if self._parent_config and hasattr(self._parent_config, "wasp_in_box"):
-            wasp_enabled = self._parent_config.wasp_in_box.enabled
-        else:
-            # Fallback for cases where parent config isn't set
-            wasp_enabled = False
-
-        # With the closed-door hold on, the hold replaces Wasp in Box's
-        # entity: counting it as motion too would double the hold and learn
-        # every held hour as real occupancy (#558).
-        if wasp_enabled and not getattr(self._parent_config, "closed_door_hold", False):
-            # In multi-area architecture, wasp_entity_id is stored per area
-            wasp_id = None
-            if (
-                self._parent_config
-                and hasattr(self._parent_config, "area_name")
-                and self._parent_config.area_name
-                and self._parent_config.area_name in coordinator.areas
-            ):
-                # Get wasp_entity_id from the area's data
-                area_data = coordinator.areas[self._parent_config.area_name]
-                wasp_id = getattr(area_data, "wasp_entity_id", None)
-
-            if wasp_id is not None:
-                motion_sensors.append(wasp_id)
-                _LOGGER.debug(
-                    "Adding wasp sensor %s to motion sensors list",
-                    wasp_id,
-                )
-
-        return motion_sensors
 
     def get_sleep_sensors(self, coordinator: AreaOccupancyCoordinator) -> list[str]:
         """Get sleep presence sensors assigned to this area.
@@ -456,7 +409,6 @@ class Weights:
     environmental: float = DEFAULT_WEIGHT_ENVIRONMENTAL
     power: float = DEFAULT_WEIGHT_POWER
     wifi_clients: float = DEFAULT_WEIGHT_WIFI_CLIENTS
-    wasp: float = DEFAULT_WASP_WEIGHT
 
 
 @dataclass
@@ -469,13 +421,15 @@ class DecayConfig:
 
 @dataclass
 class WaspInBox:
-    """Wasp in box configuration."""
+    """Wasp in Box: the closed-door hold (#558, #705).
+
+    On, the area stays occupied while its doors stay closed after someone
+    arrived; ``max_duration`` is how long the hold lasts after the last
+    motion (0: no limit) before it fades.
+    """
 
     enabled: bool = False
-    motion_timeout: int = DEFAULT_WASP_MOTION_TIMEOUT
-    weight: float = DEFAULT_WASP_WEIGHT
     max_duration: int = DEFAULT_WASP_MAX_DURATION
-    verification_delay: int = DEFAULT_WASP_VERIFICATION_DELAY
 
 
 class AreaConfig:
@@ -500,7 +454,6 @@ class AreaConfig:
         self.coordinator = coordinator
         self.config_entry = coordinator.config_entry
         self.hass = coordinator.hass
-        self.db = coordinator.db
         self.area_name = area_name  # Area identifier for multi-area support
         self.subentry_id = subentry_id
 
@@ -577,6 +530,8 @@ class AreaConfig:
 
         self.sensors = Sensors(
             motion=data.get(CONF_MOTION_SENSORS, []),
+            partial_coverage=list(data.get(CONF_PARTIAL_COVERAGE_SENSORS, [])),
+            whole_room=list(data.get(CONF_WHOLE_ROOM_SENSORS, [])),
             motion_timeout=int(data.get(CONF_MOTION_TIMEOUT, DEFAULT_MOTION_TIMEOUT)),
             motion_prob_given_true=float(
                 data.get(CONF_MOTION_PROB_GIVEN_TRUE, DEFAULT_MOTION_PROB_GIVEN_TRUE)
@@ -649,7 +604,6 @@ class AreaConfig:
             custom_numeric=data.get(
                 CONF_WEIGHT_CUSTOM_NUMERIC, DEFAULT_WEIGHT_CUSTOM_NUMERIC
             ),
-            wasp=data.get(CONF_WASP_WEIGHT, DEFAULT_WASP_WEIGHT),
             button=data.get(CONF_WEIGHT_BUTTON, DEFAULT_WEIGHT_BUTTON),
         )
 
@@ -680,17 +634,16 @@ class AreaConfig:
             enabled=bool(data.get(CONF_DECAY_ENABLED, DEFAULT_DECAY_ENABLED)),
         )
 
+        # Wasp in Box 2.0 (#705): the closed-door hold is Wasp in Box. An
+        # area saved before v21 without the hold set follows wasp_enabled,
+        # as the v21 migration writes it.
+        self.closed_door_hold: bool = bool(
+            data.get(CONF_CLOSED_DOOR_HOLD, data.get(CONF_WASP_ENABLED, False))
+        )
         self.wasp_in_box = WaspInBox(
-            enabled=bool(data.get(CONF_WASP_ENABLED, False)),
-            motion_timeout=int(
-                data.get(CONF_WASP_MOTION_TIMEOUT, DEFAULT_WASP_MOTION_TIMEOUT)
-            ),
-            weight=float(data.get(CONF_WASP_WEIGHT, DEFAULT_WASP_WEIGHT)),
+            enabled=self.closed_door_hold,
             max_duration=int(
                 data.get(CONF_WASP_MAX_DURATION, DEFAULT_WASP_MAX_DURATION)
-            ),
-            verification_delay=int(
-                data.get(CONF_WASP_VERIFICATION_DELAY, DEFAULT_WASP_VERIFICATION_DELAY)
             ),
         )
 
@@ -700,12 +653,6 @@ class AreaConfig:
 
         self.exclude_from_all_areas = bool(
             data.get(CONF_EXCLUDE_FROM_ALL_AREAS, DEFAULT_EXCLUDE_FROM_ALL_AREAS)
-        )
-
-        # Closed-door hold (#558). Unset, it follows Wasp in Box, which it
-        # replaces: areas using Wasp keep their hold, no one else gains one.
-        self.closed_door_hold = bool(
-            data.get(CONF_CLOSED_DOOR_HOLD, self.wasp_in_box.enabled)
         )
 
     @property

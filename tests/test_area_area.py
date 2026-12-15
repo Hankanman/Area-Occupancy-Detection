@@ -14,6 +14,10 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.activity import ActivityId
+from custom_components.area_occupancy.data.activity_learning import (
+    ActivityModel,
+    LearnedActivity,
+)
 from custom_components.area_occupancy.data.entity_type import DEFAULT_TYPES, InputType
 from custom_components.area_occupancy.data.purpose import AreaPurpose
 
@@ -28,11 +32,11 @@ class TestAreaMethods:
 
         assert device_info is not None
         # Device identifier should use area_id when available
-        assert device_info["identifiers"] == {(DOMAIN, default_area.config.area_id)}
-        assert device_info["name"] == default_area.config.name
-        assert device_info["manufacturer"] == DEVICE_MANUFACTURER
-        assert device_info["model"] == DEVICE_MODEL
-        assert device_info["sw_version"] == DEVICE_SW_VERSION
+        assert device_info.identifiers == {(DOMAIN, default_area.config.area_id)}
+        assert device_info.name == default_area.config.name
+        assert device_info.manufacturer == DEVICE_MANUFACTURER
+        assert device_info.model == DEVICE_MODEL
+        assert device_info.sw_version == DEVICE_SW_VERSION
 
     def test_device_info_property(self, coordinator: AreaOccupancyCoordinator) -> None:
         """Test device_info property structure."""
@@ -41,12 +45,10 @@ class TestAreaMethods:
         area = coordinator.get_area(area_name)
         device_info = area.device_info()
 
-        assert "identifiers" in device_info
-        assert "name" in device_info
-        assert "manufacturer" in device_info
-        assert "model" in device_info
-        assert isinstance(device_info["identifiers"], set)
-        assert isinstance(device_info["name"], str)
+        assert isinstance(device_info.identifiers, set)
+        assert isinstance(device_info.name, str)
+        assert isinstance(device_info.manufacturer, str)
+        assert isinstance(device_info.model, str)
 
     def test_device_info_with_real_constants(
         self, coordinator: AreaOccupancyCoordinator
@@ -57,12 +59,11 @@ class TestAreaMethods:
         area = coordinator.get_area(area_name)
         device_info = area.device_info()
 
-        assert device_info.get("manufacturer") == DEVICE_MANUFACTURER
-        assert device_info.get("model") == DEVICE_MODEL
-        assert device_info.get("sw_version") == DEVICE_SW_VERSION
+        assert device_info.manufacturer == DEVICE_MANUFACTURER
+        assert device_info.model == DEVICE_MODEL
+        assert device_info.sw_version == DEVICE_SW_VERSION
 
-        identifiers = device_info.get("identifiers")
-        assert identifiers is not None
+        identifiers = device_info.identifiers
         assert isinstance(identifiers, set)
         # In multi-area architecture, device_info uses area_id as identifier (stable even if area is renamed)
         expected_identifier = (DOMAIN, area.config.area_id)
@@ -82,8 +83,8 @@ class TestAreaMethods:
         # Device identifier should fallback to area_name when area_id is None
         # Note: Current implementation may not have this fallback - this test documents expected behavior
         expected_identifier = default_area.config.area_id or default_area.area_name
-        assert device_info["identifiers"] == {(DOMAIN, expected_identifier)}
-        assert device_info["name"] == default_area.config.name
+        assert device_info.identifiers == {(DOMAIN, expected_identifier)}
+        assert device_info.name == default_area.config.name
 
         # Restore original area_id
         default_area.config.area_id = original_area_id
@@ -527,6 +528,35 @@ class TestTwoPhaseActivityBoost:
         # The boosted probability should be higher than base
         assert full > base
 
+    def test_learned_activity_names_the_sensor_but_never_moves_occupancy(
+        self, default_area: Area
+    ) -> None:
+        """#788: tags change what the sensor says, not the probability."""
+        # The TV-and-motion lounge above: the rules say watching TV.
+        self.test_probability_boosted_when_activity_detected(default_area)
+        assert default_area.detected_activity().activity_id == ActivityId.WATCHING_TV
+        before = default_area.probability()
+
+        model = Mock(spec=ActivityModel)
+        model.ready = frozenset({"gaming", "bathing"})
+        model.entity_types = {"media_player.tv": InputType.MEDIA}
+        model.predict.return_value = LearnedActivity("gaming", 0.9, ["media_player.tv"])
+        default_area.activity_model = model
+
+        result = default_area.detected_activity()
+        assert result.activity_id == ActivityId.GAMING
+        assert result.confidence == 0.9
+        # Only activities that fit a social area were offered.
+        assert model.predict.call_args.args == ({"media_player.tv": True}, ["gaming"])
+        assert default_area.probability() == before
+
+        # Not confident: the rules' answer stands.
+        model.predict.return_value = None
+        default_area.activity_model = Mock(wraps=model, spec=ActivityModel)
+        default_area.activity_model.ready = model.ready
+        default_area.activity_model.entity_types = model.entity_types
+        assert default_area.detected_activity().activity_id == ActivityId.WATCHING_TV
+
     def test_probability_no_stack_overflow(self, default_area: Area) -> None:
         """Calling probability() should not cause infinite recursion."""
         default_area.entities._entities = {}
@@ -616,3 +646,65 @@ class TestTwoPhaseActivityBoost:
 
         result = default_area.detected_activity()
         assert result.activity_id == ActivityId.UNOCCUPIED
+
+
+class TestTickReads:
+    """What shows a refresh reads it, rather than recalculating it."""
+
+    def test_before_any_refresh_it_is_the_live_value(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area = coordinator.areas[coordinator.get_area_names()[0]]
+        coordinator.data = None
+        assert area.tick_probability() == area.probability()
+        assert area.tick_occupied() == area.occupied()
+        # A refresh payload that doesn't name the area falls back too.
+        coordinator.data = {"ready": True}
+        assert area.tick_probability() == area.probability()
+
+    async def test_after_a_refresh_it_is_exactly_the_refresh(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        name = coordinator.get_area_names()[0]
+        area = coordinator.areas[name]
+        coordinator.data = await coordinator.update()
+        stored = coordinator.data[name]
+
+        assert area.tick_probability() == stored["probability"]
+        assert area.tick_occupied() is stored["occupied"]
+        # Something changes before the next refresh: the live value moves,
+        # what the refresh showed stays put until the next one.
+        with patch.object(Area, "probability", return_value=0.987):
+            assert area.probability() == 0.987
+            assert area.tick_probability() == stored["probability"]
+
+    async def test_showing_a_refresh_costs_no_recalculation(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        from custom_components.area_occupancy.area.all_areas import AllAreas  # noqa: PLC0415
+        from custom_components.area_occupancy.binary_sensor import Occupancy  # noqa: PLC0415
+        from custom_components.area_occupancy.panel import area_overview  # noqa: PLC0415
+        from custom_components.area_occupancy.sensor import ProbabilitySensor  # noqa: PLC0415
+
+        names = coordinator.get_area_names()
+        with patch.object(
+            Area, "probability", autospec=True, side_effect=lambda self: 0.42
+        ) as probability:
+            coordinator.data = await coordinator.update()
+            # update() works each area out once.
+            assert probability.call_count == len(names)
+            probability.reset_mock()
+
+            all_areas = AllAreas(coordinator)
+            for name in names:
+                handle = coordinator.get_area_handle(name)
+                assert ProbabilitySensor(area_handle=handle).native_value == 42.0
+                assert Occupancy(area_handle=handle).is_on is False
+                assert area_overview(coordinator.hass, coordinator.areas[name])[
+                    "probability"
+                ] == pytest.approx(0.42)
+            assert all_areas.probability() == pytest.approx(0.42)
+            assert all_areas.occupied() is False
+
+            # Every reader above, for every area, without one recalculation.
+            assert probability.call_count == 0

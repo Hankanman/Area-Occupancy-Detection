@@ -43,7 +43,6 @@ from custom_components.area_occupancy.const import (
     CONF_THRESHOLD,
     CONF_VOC_SENSORS,
     CONF_WASP_ENABLED,
-    CONF_WASP_WEIGHT,
     CONF_WEIGHT_APPLIANCE,
     CONF_WEIGHT_BUTTON,
     CONF_WEIGHT_DOOR,
@@ -67,11 +66,7 @@ from custom_components.area_occupancy.const import (
     HA_RECORDER_DAYS,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.config import (
-    AreaConfig,
-    IntegrationConfig,
-    Sensors,
-)
+from custom_components.area_occupancy.data.config import AreaConfig, IntegrationConfig
 from custom_components.area_occupancy.data.purpose import get_default_decay_half_life
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -98,106 +93,6 @@ def _setup_area_config(
     coordinator.config_entry.options = {}
     coordinator.config_entry.subentries = make_area_subentries([area_data])
     coordinator._load_areas_from_config()
-
-
-class TestSensorsGetMotionSensors:
-    """Test Sensors.get_motion_sensors business logic.
-
-    This tests the important logic of including wasp sensors in motion sensor lists.
-    """
-
-    @pytest.mark.parametrize(
-        ("wasp_enabled", "wasp_entity_id", "expected_result"),
-        [
-            (False, None, ["binary_sensor.motion1"]),
-            (
-                True,
-                "binary_sensor.wasp",
-                ["binary_sensor.motion1", "binary_sensor.wasp"],
-            ),
-            (True, None, ["binary_sensor.motion1"]),
-        ],
-    )
-    def test_get_motion_sensors_with_wasp_config(
-        self, wasp_enabled: bool, wasp_entity_id: str | None, expected_result: list[str]
-    ) -> None:
-        """Test get_motion_sensors includes wasp sensor when enabled and available."""
-        mock_parent_config = Mock()
-        mock_parent_config.wasp_in_box = Mock()
-        mock_parent_config.wasp_in_box.enabled = wasp_enabled
-        mock_parent_config.closed_door_hold = False
-        mock_parent_config.area_name = "Test Area"
-
-        sensors = Sensors(
-            motion=["binary_sensor.motion1"], _parent_config=mock_parent_config
-        )
-
-        mock_coordinator = Mock()
-        mock_area_data = Mock()
-        mock_area_data.wasp_entity_id = wasp_entity_id
-        mock_coordinator.areas = {"Test Area": mock_area_data}
-
-        result = sensors.get_motion_sensors(mock_coordinator)
-        assert result == expected_result
-
-    def test_closed_door_hold_replaces_the_wasp_entity(self) -> None:
-        """With the hold on, Wasp in Box's entity is not counted as motion (#558)."""
-        mock_parent_config = Mock()
-        mock_parent_config.wasp_in_box = Mock()
-        mock_parent_config.wasp_in_box.enabled = True
-        mock_parent_config.closed_door_hold = True
-        mock_parent_config.area_name = "Test Area"
-        sensors = Sensors(
-            motion=["binary_sensor.motion1"], _parent_config=mock_parent_config
-        )
-        mock_coordinator = Mock()
-        mock_coordinator.areas = {
-            "Test Area": Mock(wasp_entity_id="binary_sensor.wasp")
-        }
-
-        assert sensors.get_motion_sensors(mock_coordinator) == ["binary_sensor.motion1"]
-
-    def test_get_motion_sensors_with_none_coordinator(self) -> None:
-        """Test get_motion_sensors handles None coordinator gracefully."""
-        sensors = Sensors(motion=["binary_sensor.motion1"])
-        result = sensors.get_motion_sensors(None)
-        assert result == ["binary_sensor.motion1"]
-
-    def test_get_motion_sensors_with_empty_motion_list(self) -> None:
-        """Test get_motion_sensors returns wasp sensor when motion list is empty."""
-        mock_parent_config = Mock()
-        mock_parent_config.wasp_in_box = Mock()
-        mock_parent_config.wasp_in_box.enabled = True
-        mock_parent_config.closed_door_hold = False
-        mock_parent_config.area_name = "Test Area"
-
-        sensors = Sensors(motion=[], _parent_config=mock_parent_config)
-        mock_coordinator = Mock()
-        mock_area_data = Mock()
-        mock_area_data.wasp_entity_id = "binary_sensor.wasp"
-        mock_coordinator.areas = {"Test Area": mock_area_data}
-
-        result = sensors.get_motion_sensors(mock_coordinator)
-        assert result == ["binary_sensor.wasp"]
-
-    def test_get_motion_sensors_multi_area_mode(self) -> None:
-        """Test get_motion_sensors works correctly in multi-area architecture."""
-        mock_parent_config = Mock()
-        mock_parent_config.wasp_in_box = Mock()
-        mock_parent_config.wasp_in_box.enabled = True
-        mock_parent_config.closed_door_hold = False
-        mock_parent_config.area_name = "Living Room"
-
-        sensors = Sensors(
-            motion=["binary_sensor.motion1"], _parent_config=mock_parent_config
-        )
-        mock_coordinator = Mock()
-        mock_area_data = Mock()
-        mock_area_data.wasp_entity_id = "binary_sensor.living_room_wasp"
-        mock_coordinator.areas = {"Living Room": mock_area_data}
-
-        result = sensors.get_motion_sensors(mock_coordinator)
-        assert result == ["binary_sensor.motion1", "binary_sensor.living_room_wasp"]
 
 
 class TestAreaConfigInitialization:
@@ -243,7 +138,6 @@ class TestAreaConfigInitialization:
                 CONF_WEIGHT_DOOR: 0.5,
                 CONF_WEIGHT_WINDOW: 0.4,
                 CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
             },
         )
 
@@ -287,7 +181,6 @@ class TestAreaConfigInitialization:
                 CONF_WEIGHT_DOOR: 0.5,
                 CONF_WEIGHT_WINDOW: 0.4,
                 CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
             },
         )
 
@@ -405,7 +298,6 @@ class TestAreaConfigInitialization:
                 CONF_WEIGHT_DOOR: 0.5,
                 CONF_WEIGHT_WINDOW: 0.4,
                 CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
             },
         )
 
@@ -581,7 +473,6 @@ class TestAreaConfigProperties:
                 CONF_WEIGHT_WINDOW: 0.4,
                 CONF_WEIGHT_ENVIRONMENTAL: 0.3,
                 CONF_WEIGHT_WIFI_CLIENTS: 0.35,
-                CONF_WASP_WEIGHT: 0.8,
             },
         )
 
@@ -632,44 +523,43 @@ class TestAreaConfigProperties:
                 CONF_WEIGHT_DOOR: 0.5,
                 CONF_WEIGHT_WINDOW: 0.4,
                 CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
             },
         )
 
         config = AreaConfig(coordinator, area_name=area_name)
         assert config.entity_ids == []
 
-    def test_entity_ids_excludes_wasp_sensor(
-        self, coordinator: AreaOccupancyCoordinator, setup_area_registry: dict[str, str]
+    @pytest.mark.parametrize(
+        ("stored", "expected"),
+        [
+            ({CONF_WASP_ENABLED: True}, True),
+            ({CONF_WASP_ENABLED: False}, False),
+            ({}, False),
+            ({CONF_WASP_ENABLED: True, "closed_door_hold": False}, False),
+            ({CONF_WASP_ENABLED: False, "closed_door_hold": True}, True),
+        ],
+    )
+    def test_wasp_in_box_is_the_closed_door_hold(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        setup_area_registry: dict[str, str],
+        stored: dict[str, bool],
+        expected: bool,
     ) -> None:
-        """Test entity_ids property does not include wasp sensor (it's virtual).
-
-        Note: Wasp sensor is added dynamically via get_motion_sensors(), not in entity_ids.
-        """
+        """Wasp in Box 2.0 (#705): one switch, the hold's; unset, wasp_enabled."""
         area_name = coordinator.get_area_names()[0]
         area_id = setup_area_registry.get(area_name, "test_area")
-
         _setup_area_config(
             coordinator,
             area_id,
-            {
-                CONF_MOTION_SENSORS: ["binary_sensor.motion1"],
-                CONF_WASP_ENABLED: True,
-                CONF_WEIGHT_MOTION: 0.9,
-                CONF_WEIGHT_MEDIA: 0.7,
-                CONF_WEIGHT_APPLIANCE: 0.6,
-                CONF_WEIGHT_DOOR: 0.5,
-                CONF_WEIGHT_WINDOW: 0.4,
-                CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
-            },
+            {CONF_MOTION_SENSORS: ["binary_sensor.motion1"], **stored},
         )
 
         config = AreaConfig(coordinator, area_name=area_name)
-        # entity_ids should only include configured sensors, not wasp
-        assert "binary_sensor.motion1" in config.entity_ids
-        # Wasp sensor is added via get_motion_sensors(), not entity_ids
-        assert config.wasp_in_box.enabled is True
+        assert config.closed_door_hold is expected
+        assert config.wasp_in_box.enabled is expected
+        # The virtual sensor is never one of the area's inputs.
+        assert config.entity_ids == ["binary_sensor.motion1"]
 
 
 class TestAreaConfigUpdate:
@@ -805,7 +695,6 @@ class TestAreaConfigUpdate:
                     CONF_WEIGHT_DOOR: 0.5,
                     CONF_WEIGHT_WINDOW: 0.4,
                     CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                    CONF_WASP_WEIGHT: 0.8,
                 }
             ]
         )
@@ -958,7 +847,6 @@ class TestAreaConfigReload:
                 CONF_WEIGHT_DOOR: 0.5,
                 CONF_WEIGHT_WINDOW: 0.4,
                 CONF_WEIGHT_ENVIRONMENTAL: 0.3,
-                CONF_WASP_WEIGHT: 0.8,
             },
         )
 

@@ -20,7 +20,7 @@ The reliable fix is a sensor that is on exactly while someone is in the shower o
 | **Water flow** on the shower supply | Use or make a binary sensor that is on while water flows, show it as **Occupancy**, and add it as a motion sensor. |
 | **Electric shower** or **shower pump** power | Make a threshold helper, or a template binary sensor, that is on above standby power, show it as **Occupancy**, and add it as a motion sensor. |
 | **Extractor fan** | The same, but only if the fan runs while the room is in use (on with the light), not on an overrun timer that keeps it running after you've left. |
-| **Door** sensor | Turn on *Closed door means still occupied* for the area. It is ideal for households that close the bathroom door. See the [closed-door hold](wasp-in-box.md#closed-door-hold). |
+| **Door** sensor | Keep [Wasp in Box](wasp-in-box.md) on for the area (it is on by default for bathrooms). It is ideal for households that close the bathroom door. |
 
 To show a binary sensor as Occupancy, open the entity's settings in Home Assistant and set **Show as** to *Occupancy*. Template and threshold helpers have the same option. It then appears in the area's motion sensor list.
 

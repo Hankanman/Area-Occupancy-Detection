@@ -4,11 +4,21 @@
 integration against a real Home Assistant, rather than against the mocks a
 unit test provides.
 
+The harness itself is its own project,
+[ha-harness](https://github.com/Hankanman/ha-harness). It knows nothing about
+Area Occupancy Detection: it builds a house (mock devices in areas, a family
+or a couple living in it, their history lived through Home Assistant) and
+installs whichever integrations it is asked to. **Everything generic is
+documented there** (its
+[guide](https://github.com/Hankanman/ha-harness/blob/main/docs/guide.md)
+covers profiles, the household, mock devices and faults, backfill, snapshots,
+live simulation, scoring, and the gotchas of driving a real instance). This
+page covers only what this repo adds.
+
 Each instance is one directory under `instances/` (gitignored) containing a
-generated `configuration.yaml`, a seeded `.storage`, a seeded
-`area_occupancy.db`, the logs, and a `harness.json` recording how it was
-built. Destroying an instance is a single recursive delete, so there is no
-state to clean up by hand and nothing shared with the repo's own `config/`
+generated `configuration.yaml`, a seeded `.storage`, the logs, and a
+`harness.json` recording how it was built. Destroying an instance is a single
+recursive delete, so nothing is shared with the repo's own `config/`
 development instance.
 
 ## Why it exists
@@ -26,126 +36,101 @@ those two sits a class of failure neither reaches:
 
 All of those need a real instance, real storage and the real frontend API.
 
-## Quick start
+## How this repo uses it
+
+ha-harness is a dev dependency (`uv sync --extra dev`), pinned to a
+[PyPI release](https://pypi.org/project/ha-harness/). Its version is its own
+(`YEAR.MONTH.PATCH`) and says nothing about Home Assistant, but each release
+pins `homeassistant` and `pytest-homeassistant` exactly, so moving the
+ha-harness pin moves those two (and the companion pins beside them) in the
+same change. That puts the tests on a newer Home Assistant than the minimum in
+`hacs.json`.
+
+The profiles it ships are `family` (the default: two adults and three
+children in nine rooms, with a TV on a timer, a motion sensor that drops out
+and an appliance that sticks on), `couple`, `home` and `minimal`. Anything
+else is a profile in YAML passed by path (`--profile ./my-house.yaml`).
+Profiles belong to ha-harness; this repo doesn't keep its own.
+
+| Layer | Where | Knows about Area Occupancy Detection? |
+| --- | --- | --- |
+| The core: profiles, household, mock devices, history, backfill, live simulation, scoring, snapshots | the `ha-harness` package | No. |
+| The bundled `aod` plugin: seeds the integration for the profile, names its Occupancy Status for `score` | `harness.plugins.aod`, in ha-harness | Its config keys only, spelled out, since a downloaded release can't be imported. |
+| This repo's tooling: legacy entries, `--seed-db`, the room tracker replay, `verify`, `shots`, upgrade testing | `harness_aod/` | Yes. It imports the integration freely. |
+
+`pyproject.toml` registers `harness_aod:plugin` as `aod` under
+`[tool.harness.plugins]`, which replaces the bundled plugin, so `--with aod`
+here gets all of the tooling below. `scripts/harness plugins` lists what can
+be installed. Changes to the core go to ha-harness as pull requests with
+tests, not into this repo.
+
+Everyday use:
 
 ```bash
-# Build a five-area instance with two weeks of history and start it
-scripts/harness new
-
-# Same, but seeded as a pre-subentry (v18) entry so startup runs the
-# real migration
-scripts/harness new --name upgrade --entry-version 18
-
-# Build, run every check, report, and delete it again
-scripts/harness verify
-
-# What can be built
-scripts/harness profiles
+scripts/harness new                            # the family's nine rooms, 14 days lived through HA
+scripts/harness new --seed-db                  # the same in seconds, history written into the DB
+scripts/harness new --entry-version 18         # a pre-subentry entry, so startup runs the migration
+scripts/harness new --name rel --with aod@latest   # the newest release instead of this checkout
+scripts/harness verify                         # build, run every check, report, delete
 ```
 
-`new` and `start` print the instance's URL, its login and a bearer token.
-The instance listens on a free port, so several can run at once.
-
-## Commands
-
-| Command | What it does |
-| --- | --- |
-| `new` | Create an instance and start it. `--no-start` to only build it, `--detach` to leave it running in the background. |
-| `start` | Start an existing instance. |
-| `stop` | Stop it, waiting for a clean shutdown. |
-| `info` | Print what an instance is and whether it is running. |
-| `destroy` | Stop and delete it. |
-| `profiles` | List the available profiles. |
-| `verify` | Build an instance, run every check, print a report, delete it. `--keep` to keep it, `--reuse` to check an existing one. |
-| `shots` | Capture the documentation screenshots from a running instance into `docs/docs/images/`. |
-| `upgrade-base` | Build a lived-in instance on a released version (`--from <tag>`) and snapshot it. See [Upgrade testing](#upgrade-testing). |
-| `upgrade` | Restore that snapshot, swap in another ref (`--to next`, `--to working`), and report what the upgrade changed. |
-
-Build options (`new` and `verify`): `--profile`, `--entry-version`, `--days`,
-`--seed`, `--time-zone`, `--port`, `--no-frontend`, `--no-priors`, `--force`.
-
-## Profiles
-
-A profile declares which areas exist, which mock sensors each has, and how
-those sensors behave relative to occupancy. It is the single source of truth
-for an instance: the generated YAML, the seeded config entry and the
-synthesised history are all derived from it, so adding a channel to a profile
-adds it in all three places.
-
-| Profile | Contents |
-| --- | --- |
-| `minimal` | One social area, motion only. Fastest to boot. |
-| `single` | One area with every channel. For sensor-group and preview work. |
-| `house` | Five adjacent areas covering every purpose. The default. |
-
-Profiles live in `harness/profiles.py`. Adding one is a `Profile` entry in
-`PROFILES`; adding a sensor class is a `ChannelSpec` in `CHANNELS`.
-
-## What gets seeded
-
-### Mock entities
-
-Every configured sensor is a template entity (or a universal media player)
-over an `input_boolean`, `input_select` or `input_number` helper. Moving the
-helper moves what the integration sees, which is how an instance is driven by
-hand or from a script:
-
-```yaml
-input_boolean.mock_living_room_motion_1   ->   binary_sensor.living_room_motion_1
-input_select.mock_living_room_media_1     ->   media_player.living_room_media_1
-input_number.mock_living_room_co2_1       ->   sensor.living_room_co2_1
-```
-
-Only the components the harness needs are configured -- no `default_config`
--- so an instance boots in seconds and its log is not buried in
-missing-dependency errors for integrations nobody is testing.
+## What this repo adds _(aod)_
 
 ### The config entry
 
-Written straight into `.storage/core.config_entries` before Home Assistant
-starts, along with one Home Assistant area per profile area. This is the only
-way to get a **historical** entry version: the config flow can only ever
-create an entry at the current `CONF_VERSION`, so testing the v18 to v19
-migration means fabricating a v18-shaped entry whose areas are still in the
-legacy `areas` list.
+The bundled plugin writes one subentry per area at the entry version the
+installed code writes, with the household's people set up for sleep
+detection, Wasp in Box in the bathrooms and, for `family`, away mode on the
+vacation switch. Only the keys a profile actually decides are written;
+everything else is left absent so the integration's own defaults apply, which
+is a standing test that those defaults hold.
+
+Writing the entry is also the only way to get a **historical** entry
+version: the config flow can only ever create one at the current
+`CONF_VERSION`, so testing the v18 to v19 migration means fabricating a
+v18-shaped entry whose areas are still in the legacy `areas` list:
 
 ```bash
-scripts/harness new --entry-version 18   # areas in the legacy list
-scripts/harness new --entry-version 19   # one config subentry per area
+scripts/harness new --entry-version 18
 ```
 
-Only the keys a profile actually decides are written. Everything else is left
-absent so the integration's own defaults apply -- which is both closer to a
-hand-configured entry and a standing test that those defaults hold.
+### Database seeding
 
-### Learned history
+`new --seed-db` (and always `verify` and the upgrade tests) writes the history
+straight into the integration's SQLite database instead of living it through
+Home Assistant. Seconds instead of minutes, but only the inputs exist:
+accuracy, the shadow learners and health start empty, and Home Assistant's
+own history and statistics have nothing in them. The household's devices
+(phones, sleep sensors, vacation mode) have no recorder history, so sleep and
+away mode only learn from what happens after start; use the backfill (the
+default) whenever sleep matters.
 
-An instance with no history is only half an instance: priors sit at the
-default and nothing that depends on learning can be looked at. `--days N`
-synthesises N days of it.
-
-Occupancy is generated per area as a two-state Markov chain: the rate out of
-"occupied" comes from the profile's `mean_visit_minutes`, and the rate into it
-is solved so the stationary occupancy matches the hourly routine. Visits
-therefore have realistic dwell times while the day still adds up to the
-routine asked for. Every sensor is then a second chain conditioned on that
-occupancy, with its own dwell time, so a motion sensor stays on for a couple
-of minutes rather than flickering every slot.
-
-Because a sensor with a dwell time cannot track occupancy exactly, the
-realised correlation always drifts from the profile's declared
-`p_active_occupied` / `p_active_empty`. The generator measures what it
-actually produced and seeds *that* as each entity's likelihood, so the
-database is internally consistent with its own intervals.
-
-Rows go into the integration's own SQLite database -- the same `intervals`
-table the recorder sync fills -- so everything downstream runs on them
-unchanged: the occupied-interval cache, priors, correlation analysis and
-transition learning. The database is stamped with `DB_SCHEMA_VERSION`, so the
-integration adopts it rather than deciding it is stale and recreating it.
+Rows go into the integration's old `intervals` table. Since 2026.12.1 the
+integration only reads that database to seed its statistics on the upgrade
+(see [Where learning is kept](learning-storage.md)), so a seeded instance
+starts exactly like an upgraded install: the first start copies the file,
+restores its saved state, and the first analysis seeds every series from the
+copy. The file itself is never written. The database is stamped with
+`DB_SCHEMA_VERSION`, so the copy is adopted rather than judged stale and
+recreated.
 
 `--no-priors` seeds the intervals but not the priors they imply, which is the
 state a real install is in before its first analysis run.
+
+### Grading the room tracker
+
+To grade the [room tracker](room-tracker.md) on a recording as a home would
+run it (shipped defaults, its own daily fit, the live filter and the on/clear
+decision) next to the recorded Occupancy Status, and to refit the shipped
+defaults from instances' truth:
+
+```bash
+python scripts/fit_tracker_defaults.py evaluate instances/family
+python scripts/fit_tracker_defaults.py fit instances/a instances/b
+```
+
+The replay itself is `harness_aod/tracker_replay.py`. It reads the instance's
+recorder and `truth.jsonl` with ha-harness's public scoring helpers.
 
 ## Verification
 
@@ -210,7 +195,7 @@ scripts/harness upgrade --to working       # the working tree, symlinked
 5. Makes the changes a user would: enables two areas' diagnostic entities,
    renames and re-ids the "All Areas" occupancy sensor, and moves a threshold slider.
 6. Walks the house live (motion on, area by area) so the trajectory tracker,
-   online prior and shadow learners have real ticks, then runs the analysis.
+   statistics and shadow learners have real ticks, then runs the analysis.
 7. Captures everything below as `captures/baseline.json` and snapshots the
    stopped instance to `instances/upgrade@baseline`.
 
@@ -225,7 +210,7 @@ the analysis, captures again, and writes
 | Entity registry | An entity lost its registry entry, or its entity id, name, or enabled/hidden state changed. Keyed by unique id; a unique-id change is reported as a re-key. |
 | Entity states | An entity that had a state became `unavailable`/`unknown`. |
 | Services | A service disappeared. |
-| Persisted stores | A store vanished or lost a non-empty field (online prior, fusion). |
+| Persisted stores | A store vanished or lost a non-empty field (fusion, accuracy). Stores the integration deletes on purpose (`RETIRED_STORES`: the online prior and shadow likelihoods, from 2026.12.1) are listed as retired, not flagged. |
 | Integration database | Never flagged. Row counts, metadata and priors are reported so a deliberate `DB_SCHEMA_VERSION` reset is visible. |
 | Diagnostics | The download fails. |
 | Log | Any `ERROR`, or any `WARNING` from the integration, since the upgraded boot. |
@@ -238,38 +223,14 @@ hold a real old entry to the same bar as a fabricated one. They encode the
 working tree's expectations, so they are skipped for any other target.
 
 `scripts/harness upgrade --to <the base's own tag>` is the null test: it
-should report no red flags, which is what shows the diff does not cry wolf. The exit code is non-zero on any red flag or failed check,
-and the upgraded instance is left running to poke at.
+should report no red flags, which is what shows the diff does not cry wolf.
+The exit code is non-zero on any red flag or failed check, and the upgraded
+instance is left running to poke at.
 
 The config-flow driver speaks the 2026.7-2026.8 single-entry wizard (an
 area wizard, then an `add_area` / `finish_setup` menu). Once a release using
-subentries becomes the base, `run_config_flow` in `harness/upgrade.py` needs
-a subentry-flow branch.
-
-## Three things worth knowing
-
-**A pinned port has to be the *confirmed* HTTP config.** Since 2026.9 the
-HTTP configuration is a user-managed store holding a confirmed `stable`
-config and an unconfirmed `pending` one. A port arriving any other way -- in
-YAML, or as a changed built-in default -- is staged as a pending *trial*, and
-if nothing promotes it within five minutes Home Assistant reverts to stable
-and restarts itself to do it. An instance whose port came from YAML therefore
-died five minutes in, and the next start looked for a port nothing was
-listening on. The harness seeds the port into `stable` with no pending
-config, and marks the YAML migration done so a stray `http:` block cannot
-restage it.
-
-**Home Assistant defers writes while it is starting.** Stores and registries
-are not flushed until it reaches `RUNNING`, so reading `.storage` before then
-shows pre-startup state -- a migration that ran looks like one that never
-happened. The harness waits for `RUNNING` before any check reads from disk,
-and `stop` waits for a clean shutdown rather than killing the process.
-
-**Entity ids are not stable across Home Assistant versions.** Since 2026.9
-core builds them from area name, device name and entity name, so an area
-device named after its area produces
-`sensor.living_room_living_room_occupancy_probability`. The checks match on
-friendly name instead, which stayed stable.
+subentries becomes the base, `run_config_flow` in `harness_aod/upgrade.py`
+needs a subentry-flow branch.
 
 ## Documentation screenshots
 
@@ -279,28 +240,28 @@ following a walkthrough goes looking for a button that moved two releases ago.
 whole set after a UI change is one command:
 
 ```bash
-scripts/harness new --name shots --profile house --days 14 --detach
+scripts/harness new --name shots --profile family --days 14 --detach
 scripts/harness shots --name shots
 scripts/harness destroy --name shots
 ```
 
 It needs Playwright, which is an optional extra (`uv sync --extra shots`);
 everything else in the harness works without it. The shot list lives in
-`harness/screenshots.py` — each entry is the clicks to reach a screen and the
-element to crop to. `--only <name>` re-takes a single one.
+`harness_aod/screenshots.py` — each entry is the clicks to reach a screen and
+the element to crop to. `--only <name>` re-takes a single one.
 
 Because the shots come from a seeded instance, they show a populated
-installation rather than an empty one: five areas with their devices and
+installation rather than an empty one: nine areas with their devices and
 entities, learned values in the summaries, and a live preview with a real
 number in it.
 
 ## Adding a check
 
-Checks live in `harness/verify.py` and return a `Result`. A live check takes
+Checks live in `harness_aod/verify.py` and return a `Result`. A live check takes
 the instance and a client and is added to `LIVE_CHECKS`. A stopped check takes
 only the instance, runs after shutdown (for anything that reads `.storage`),
 and is added to `STOPPED_CHECKS`.
 
-The client in `harness/client.py` is a small stdlib-only REST wrapper with
-helpers for states, services, config entries and the three flow managers, so
-a check usually needs no HTTP of its own.
+The client in ha-harness (`harness.client`) is a small stdlib-only REST
+wrapper with helpers for states, services, config entries and the three flow
+managers, so a check usually needs no HTTP of its own.

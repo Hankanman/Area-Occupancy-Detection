@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from custom_components.area_occupancy import (
     _async_entry_updated,
-    _async_sync_wasp_deprecation_issue,
-    _purge_entry_database_data,
     async_remove_entry,
     async_setup_entry,
     async_unload_entry,
@@ -23,14 +22,16 @@ from custom_components.area_occupancy.const import (
     CONF_VERSION,
     DB_NAME,
     DOMAIN as DOMAIN_CONST,
-    ONLINE_PRIOR_STORE_KEY_PREFIX,
-    ONLINE_PRIOR_STORE_VERSION,
     PLATFORMS,
+    RETIRED_STORES,
+    ROOM_TRACKER_STORE_KEY_PREFIX,
+    ROOM_TRACKER_STORE_VERSION,
     SENSOR_HEALTH_IGNORE_STORE_KEY,
     SENSOR_HEALTH_IGNORE_STORE_VERSION,
     WASP_IN_BOX_DEPRECATION_ISSUE,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.database_seed import SEED_DB_NAME
 from custom_components.area_occupancy.db import Base
 from custom_components.area_occupancy.db.schema import Areas, Entities
 from custom_components.area_occupancy.service import async_setup_services
@@ -104,11 +105,51 @@ class TestAsyncSetupEntry:
             ):
                 await async_setup_entry(hass, mock_config_entry)
 
+    async def test_setup_reads_the_tracker_defaults_off_the_event_loop(
+        self, hass: HomeAssistant, mock_config_entry: Mock
+    ) -> None:
+        """The defaults file is read in the executor, before the first refresh."""
+        self._ensure_domain_not_in_hass_data(hass)
+        order: list[str] = []
+        thread_names: list[str] = []
+
+        def preload() -> None:
+            order.append("preload")
+            thread_names.append(threading.current_thread().name)
+
+        async def refresh() -> None:
+            order.append("refresh")
+            raise RuntimeError("stop after the first refresh")
+
+        with (
+            patch("custom_components.area_occupancy.preload_defaults", new=preload),
+            patch(
+                "custom_components.area_occupancy.AreaOccupancyCoordinator"
+            ) as mock_coordinator_class,
+        ):
+            mock_coordinator = Mock()
+            mock_coordinator.async_config_entry_first_refresh = refresh
+            mock_coordinator_class.return_value = mock_coordinator
+            with pytest.raises(ConfigEntryNotReady):
+                await async_setup_entry(hass, mock_config_entry)
+
+        assert order == ["preload", "refresh"]
+        assert thread_names != [threading.main_thread().name]
+
     async def test_async_setup_entry_success(
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
-        """Test successful setup flow with real database initialization."""
+        """Test successful setup flow; no database is created (#721)."""
         self._ensure_domain_not_in_hass_data(hass)
+        # A repair left by 2026.11.1's Wasp in Box deprecation (#705).
+        ir.async_create_issue(
+            hass,
+            DOMAIN_CONST,
+            WASP_IN_BOX_DEPRECATION_ISSUE,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=WASP_IN_BOX_DEPRECATION_ISSUE,
+        )
 
         # Use real coordinator to test actual database initialization
         coordinator = AreaOccupancyCoordinator(hass, mock_config_entry)
@@ -122,9 +163,6 @@ class TestAsyncSetupEntry:
             patch.object(
                 coordinator, "async_config_entry_first_refresh", new=AsyncMock()
             ),
-            patch.object(
-                coordinator, "async_init_database", new=AsyncMock()
-            ) as mock_init_db,
             patch(
                 "custom_components.area_occupancy.AreaOccupancyCoordinator",
                 return_value=coordinator,
@@ -141,34 +179,17 @@ class TestAsyncSetupEntry:
 
         assert result is True
         mock_coord.assert_called_once_with(hass, mock_config_entry)
+        # Wasp in Box became an upgrade, so the old repair is cleared.
+        assert (
+            ir.async_get(hass).async_get_issue(
+                DOMAIN_CONST, WASP_IN_BOX_DEPRECATION_ISSUE
+            )
+            is None
+        )
 
-        # Verify database initialization was called
-        mock_init_db.assert_awaited_once()
-
-        # Verify database initialization was called and completed successfully
-        # Since we're in test environment with AREA_OCCUPANCY_AUTO_INIT_DB=1,
-        # the database should already be initialized in the coordinator's __init__
-        assert coordinator.db is not None
-
-        # Verify the database file exists and is accessible
-        assert coordinator.db.db_path is not None
-
-        # Verify coordinator is stored in hass.data[DOMAIN]
-        assert hass.data[DOMAIN_CONST] == coordinator
-        assert coordinator.db.db_path.exists()
-
-        # Verify we can create a session without errors (indicates tables exist)
-        try:
-            with coordinator.db.get_session() as session:
-                # Simple query to verify database is functional
-                result = session.execute(
-                    text("SELECT name FROM sqlite_master WHERE type='table' LIMIT 1")
-                )
-                tables = result.fetchall()
-                # Should have at least one table (areas, entities, etc.)
-                assert len(tables) > 0
-        except Exception as e:  # noqa: BLE001
-            pytest.fail(f"Database initialization failed - cannot query database: {e}")
+        # Learning runs on statistics and Stores: the coordinator has no
+        # database of its own.
+        assert not hasattr(coordinator, "db")
 
         # Verify services setup was called
         mock_services.assert_awaited_once()
@@ -192,7 +213,6 @@ class TestAsyncSetupEntry:
             patch.object(
                 coordinator, "async_config_entry_first_refresh", new=AsyncMock()
             ),
-            patch.object(coordinator, "async_init_database", new=AsyncMock()),
             patch(
                 "custom_components.area_occupancy.AreaOccupancyCoordinator",
                 return_value=coordinator,
@@ -266,7 +286,6 @@ class TestAsyncSetupEntry:
             patch.object(
                 coordinator, "async_config_entry_first_refresh", new=AsyncMock()
             ),
-            patch.object(coordinator, "async_init_database", new=AsyncMock()),
             patch(
                 "custom_components.area_occupancy.AreaOccupancyCoordinator",
                 return_value=coordinator,
@@ -375,30 +394,6 @@ class TestAsyncSetupEntry:
         # Verify runtime_data was set
         assert new_entry.runtime_data == existing_coordinator
 
-    async def test_async_setup_entry_database_init_failure(
-        self, hass: HomeAssistant, mock_config_entry: Mock
-    ) -> None:
-        """Test database initialization failure."""
-        self._ensure_domain_not_in_hass_data(hass)
-
-        # Use real coordinator
-        coordinator = AreaOccupancyCoordinator(hass, mock_config_entry)
-        coordinator.get_area_names = Mock(return_value=["Test Area"])
-
-        with (
-            patch.object(
-                coordinator,
-                "async_init_database",
-                new=AsyncMock(side_effect=Exception("DB init failed")),
-            ),
-            patch(
-                "custom_components.area_occupancy.AreaOccupancyCoordinator",
-                return_value=coordinator,
-            ),
-            pytest.raises(ConfigEntryNotReady),
-        ):
-            await async_setup_entry(hass, mock_config_entry)
-
     async def test_async_setup_entry_services_idempotency(
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
@@ -418,7 +413,6 @@ class TestAsyncSetupEntry:
             patch.object(
                 coordinator, "async_config_entry_first_refresh", new=AsyncMock()
             ),
-            patch.object(coordinator, "async_init_database", new=AsyncMock()),
             patch(
                 "custom_components.area_occupancy.AreaOccupancyCoordinator",
                 return_value=coordinator,
@@ -586,6 +580,7 @@ class TestEntryUpdated:
         mock_coordinator = Mock()
         mock_coordinator.async_request_refresh = AsyncMock()
         mock_coordinator.track_entity_state_changes = AsyncMock()
+        mock_coordinator.async_load_adjacency_snapshot = AsyncMock()
         mock_config_entry.runtime_data = mock_coordinator
 
         # Build areas dict with mock Area objects
@@ -597,8 +592,10 @@ class TestEntryUpdated:
             mock_area.entities.cleanup = AsyncMock()
             mock_area.entities.refresh_from_config = Mock()
             mock_area.entities.entity_ids = [f"binary_sensor.{aid}_motion"]
+            mock_area.config.closed_door_hold = False
             areas[f"Area {aid}"] = mock_area
         mock_coordinator.areas = areas
+        mock_coordinator.wasp_sensor_areas = set()
 
         return mock_coordinator
 
@@ -611,6 +608,42 @@ class TestEntryUpdated:
 
         # Should return without error
         await _async_entry_updated(hass, mock_config_entry)
+
+    @pytest.mark.parametrize(
+        ("hold_on", "sensor_exists", "reloads"),
+        [(True, False, True), (False, True, True), (True, True, False)],
+        ids=["turned-on", "turned-off", "unchanged"],
+    )
+    async def test_wasp_in_box_toggle_reloads_for_its_sensor(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: Mock,
+        hold_on: bool,
+        sensor_exists: bool,
+        reloads: bool,
+    ) -> None:
+        """Turning Wasp in Box on or off adds or removes its sensor (#705)."""
+        area_data = {CONF_AREA_ID: "test_area"}
+        object.__setattr__(mock_config_entry, "data", {})
+        object.__setattr__(
+            mock_config_entry, "subentries", make_area_subentries([area_data])
+        )
+        object.__setattr__(mock_config_entry, "options", {})
+        mock_coordinator = self._setup_coordinator_mock(
+            hass, mock_config_entry, area_ids=["test_area"]
+        )
+        mock_coordinator.areas["Area test_area"].config.closed_door_hold = hold_on
+        mock_coordinator.wasp_sensor_areas = (
+            {"Area test_area"} if sensor_exists else set()
+        )
+        hass.data[DOMAIN_CONST] = mock_coordinator
+
+        with patch.object(
+            hass.config_entries, "async_reload", new=AsyncMock()
+        ) as mock_reload:
+            await _async_entry_updated(hass, mock_config_entry)
+
+        assert mock_reload.await_count == (1 if reloads else 0)
 
     async def test_settings_change_lightweight_update(
         self, hass: HomeAssistant, mock_config_entry: Mock
@@ -753,6 +786,11 @@ def _path_exists(path: Path) -> bool:
     return path.exists()
 
 
+def _read_bytes(path: Path) -> bytes:
+    """Sync wrapper around Path.read_bytes for async tests (see _path_exists)."""
+    return path.read_bytes()
+
+
 def _seed_test_db(db_path: Path, areas: list[tuple[str, str, str]]) -> None:
     """Create a SQLite DB file and seed it with Areas + Entities for testing.
 
@@ -796,19 +834,19 @@ class TestAsyncRemoveEntry:
     def isolated_db(self, tmp_path: Path, hass: HomeAssistant) -> Path:
         """Route hass's .storage to a temporary directory."""
         storage_dir = tmp_path / ".storage"
-        storage_dir.mkdir()
+        storage_dir.mkdir(exist_ok=True)
         db_path = storage_dir / DB_NAME
         # Redirect hass.config.config_dir so _resolve_db_path finds tmp_path
         object.__setattr__(hass.config, "config_dir", str(tmp_path))
         return db_path
 
-    async def test_removes_rows_and_drops_file_when_last_entry(
+    async def test_drops_the_file_and_its_seed_copy_when_last_entry(
         self,
         hass: HomeAssistant,
         mock_config_entry: Mock,
         isolated_db: Path,
     ) -> None:
-        """Last entry removal deletes rows AND removes the DB file itself."""
+        """Uninstalling (the last entry) removes the old database file."""
         entry_id = mock_config_entry.entry_id
         _seed_test_db(
             isolated_db,
@@ -824,6 +862,8 @@ class TestAsyncRemoveEntry:
             isolated_db.with_name(isolated_db.name + suffix)
             for suffix in ("-wal", "-shm", "-journal")
         ]
+        # A throwaway seed copy left by an interrupted upgrade goes too.
+        sidecar_paths.append(isolated_db.with_name(SEED_DB_NAME))
         for path in sidecar_paths:
             path.write_bytes(b"sidecar")
             assert _path_exists(path)
@@ -870,13 +910,17 @@ class TestAsyncRemoveEntry:
                 f"Sidecar file should be removed when DB is dropped: {path.name}"
             )
 
-    async def test_removes_rows_but_keeps_file_when_other_entries_remain(
+    async def test_leaves_the_file_untouched_when_other_entries_remain(
         self,
         hass: HomeAssistant,
         mock_config_entry: Mock,
         isolated_db: Path,
     ) -> None:
-        """Other entries remain: rows for this entry's areas are deleted but file stays."""
+        """Other entries remain: the old database isn't touched at all (#721).
+
+        It is kept as it was, as a way back, until a later release removes
+        it: not a row is deleted, the file's bytes are unchanged.
+        """
         entry_id = mock_config_entry.entry_id
         other_entry_id = "other_entry_id"
         _seed_test_db(
@@ -901,38 +945,23 @@ class TestAsyncRemoveEntry:
         hass.config_entries.async_entries = Mock(
             return_value=[mock_config_entry, other_entry]
         )
+        before = _read_bytes(isolated_db)
 
         await async_remove_entry(hass, mock_config_entry)
 
-        # DB file must remain because another entry still uses it
         assert _path_exists(isolated_db)
+        assert _read_bytes(isolated_db) == before
 
-        # Kitchen rows should be gone; Bedroom rows should remain
-        engine = create_engine(f"sqlite:///{isolated_db}")
-        try:
-            SessionLocal = sessionmaker(bind=engine)
-            session = SessionLocal()
-            try:
-                remaining_area_names = sorted(
-                    row[0] for row in session.query(Areas.area_name).all()
-                )
-                assert remaining_area_names == ["Bedroom"]
-            finally:
-                session.close()
-        finally:
-            engine.dispose()
-
-    async def test_removes_online_prior_store(
+    async def test_removes_retired_stores_and_room_tracker(
         self,
         hass: HomeAssistant,
         mock_config_entry: Mock,
         isolated_db: Path,
     ) -> None:
-        """Removal deletes the shadow-mode online-prior Store file (#500).
+        """Removal clears the room tracker Store and its retired predecessors.
 
-        Regression test: DB purging above doesn't touch HA's storage helper
-        files, so without explicit cleanup a stale online-prior Store would
-        survive entry removal forever.
+        An entry removed before it ever started on 2026.12.1 still has
+        them on disk; HA's storage files survive unless deleted explicitly.
         """
         entry_id = mock_config_entry.entry_id
         object.__setattr__(mock_config_entry, "data", {})
@@ -940,25 +969,25 @@ class TestAsyncRemoveEntry:
         object.__setattr__(mock_config_entry, "options", {})
         hass.config_entries.async_entries = Mock(return_value=[mock_config_entry])
 
-        store_key = f"{ONLINE_PRIOR_STORE_KEY_PREFIX}.{entry_id}"
-        store: Store[dict[str, dict]] = Store(
-            hass, ONLINE_PRIOR_STORE_VERSION, store_key
-        )
-        await store.async_save({"Kitchen": {"occupied_seconds": 10.0}})
-        # A fresh Store instance avoids Store's own load-result cache, so this
-        # actually re-reads the backing (mocked) storage rather than the
-        # in-memory value from the async_save above.
-        assert (
-            await Store(hass, ONLINE_PRIOR_STORE_VERSION, store_key).async_load()
-            is not None
-        )
+        stores = {
+            *RETIRED_STORES,
+            (ROOM_TRACKER_STORE_VERSION, ROOM_TRACKER_STORE_KEY_PREFIX),
+            (1, f"{DOMAIN_CONST}.sojourn"),
+            (1, f"{DOMAIN_CONST}.sojourn_learner"),
+            (1, f"{DOMAIN_CONST}.continuity"),
+            (1, f"{DOMAIN_CONST}.shower_shadow"),
+        }
+        for version, prefix in stores:
+            store_key = f"{prefix}.{entry_id}"
+            await Store(hass, version, store_key).async_save({"Kitchen": {"k": 1}})
+            # A fresh Store instance avoids Store's own load-result cache.
+            assert await Store(hass, version, store_key).async_load() is not None
 
         await async_remove_entry(hass, mock_config_entry)
 
-        assert (
-            await Store(hass, ONLINE_PRIOR_STORE_VERSION, store_key).async_load()
-            is None
-        )
+        for version, prefix in stores:
+            store = Store(hass, version, f"{prefix}.{entry_id}")
+            assert await store.async_load() is None, prefix
 
     async def test_never_raises_even_when_db_missing(
         self,
@@ -979,75 +1008,3 @@ class TestAsyncRemoveEntry:
 
         # Should not raise
         await async_remove_entry(hass, mock_config_entry)
-
-    def test_purge_entry_database_data_offline(self, tmp_path: Path) -> None:
-        """_purge_entry_database_data works without a running coordinator."""
-        db_path = tmp_path / DB_NAME
-        _seed_test_db(
-            db_path,
-            [
-                ("Kitchen", "kitchen_id", "entry_a"),
-                ("LivingRoom", "living_id", "entry_a"),
-                ("Bedroom", "bedroom_id", "entry_b"),
-            ],
-        )
-
-        stats = _purge_entry_database_data(
-            db_path, ["Kitchen", "LivingRoom"], "entry_a"
-        )
-
-        assert stats["areas_attempted"] == 2
-        assert stats["areas_deleted"] >= 1
-        # Confirm only Bedroom remains
-        engine = create_engine(f"sqlite:///{db_path}")
-        try:
-            SessionLocal = sessionmaker(bind=engine)
-            session = SessionLocal()
-            try:
-                remaining = sorted(
-                    row[0] for row in session.query(Areas.area_name).all()
-                )
-                assert remaining == ["Bedroom"]
-            finally:
-                session.close()
-        finally:
-            engine.dispose()
-
-
-class TestWaspDeprecationIssue:
-    """The Wasp in Box deprecation repair tracks which areas still use it."""
-
-    @staticmethod
-    def _coordinator(enabled: dict[str, bool]) -> Mock:
-        coordinator = Mock()
-        coordinator.areas = {}
-        for name, on in enabled.items():
-            area = Mock()
-            area.config.wasp_in_box.enabled = on
-            coordinator.areas[name] = area
-        return coordinator
-
-    async def test_issue_lists_areas_with_wasp_enabled(
-        self, hass: HomeAssistant
-    ) -> None:
-        _async_sync_wasp_deprecation_issue(
-            hass, self._coordinator({"Kitchen": False, "Bathroom": True, "Attic": True})
-        )
-
-        issue = ir.async_get(hass).async_get_issue(
-            DOMAIN_CONST, WASP_IN_BOX_DEPRECATION_ISSUE
-        )
-        assert issue is not None
-        assert issue.severity == ir.IssueSeverity.WARNING
-        assert issue.translation_placeholders == {"areas": "Attic, Bathroom"}
-
-    async def test_issue_clears_when_no_area_uses_it(self, hass: HomeAssistant) -> None:
-        _async_sync_wasp_deprecation_issue(hass, self._coordinator({"Bathroom": True}))
-        _async_sync_wasp_deprecation_issue(hass, self._coordinator({"Bathroom": False}))
-
-        assert (
-            ir.async_get(hass).async_get_issue(
-                DOMAIN_CONST, WASP_IN_BOX_DEPRECATION_ISSUE
-            )
-            is None
-        )

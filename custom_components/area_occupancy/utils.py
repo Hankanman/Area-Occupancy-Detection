@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -14,6 +15,7 @@ from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 from .const import (
     ACTIVITY_BOOST_FADE_LOGIT,
     DOMAIN,
+    ENVIRONMENTAL_DAMPING,
     GROUND_TRUTH_ACTIVE_FLOOR,
     GROUND_TRUTH_HOLD_HALF_LIVES,
     MAX_PROBABILITY,
@@ -25,8 +27,30 @@ _LOGGER = logging.getLogger(__name__)
 
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from .coordinator import AreaOccupancyCoordinator
     from .data.entity import Entity
+
+
+def device_info_identifiers(
+    device_info: DeviceInfo | ChildDeviceInfo | Mapping[str, Any],
+) -> set[tuple[str, str]]:
+    """Return a device info's identifiers, or an empty set if it has none.
+
+    Up to HA 2026.11 ``DeviceInfo`` is a ``TypedDict``, so a plain dict. From
+    2026.12 it is a dataclass whose unset fields hold the ``Undefined``
+    sentinel, and its dict-style ``.get()`` is deprecated (it stops working in
+    2027.12). Read the attribute when it isn't a mapping, ``.get`` when it is,
+    until the minimum supported HA reaches 2026.12.
+    """
+    if isinstance(device_info, Mapping):
+        identifiers: object = device_info.get("identifiers")
+    else:
+        identifiers = getattr(device_info, "identifiers", None)
+    if isinstance(identifiers, set | frozenset):
+        return cast("set[tuple[str, str]]", identifiers)
+    return set()
 
 
 def assign_device_to_ha_area(
@@ -47,7 +71,7 @@ def assign_device_to_ha_area(
     """
     if not area_id or not device_info:
         return
-    identifier = next(iter(device_info.get("identifiers", set())), None)
+    identifier = next(iter(device_info_identifiers(device_info)), None)
     if identifier is None:
         return
     device_registry = dr.async_get(hass)
@@ -193,7 +217,22 @@ def sigmoid_probability(
     correlations: dict[str, float] | None = None,
     threshold: float | None = None,
 ) -> float:
-    """Calculate occupancy probability using weighted sigmoid model.
+    """Occupancy probability from the weighted sigmoid model.
+
+    ``clamp(sigmoid(evidence_logit(...)))``: see :func:`evidence_logit`.
+    """
+    return clamp_probability(
+        sigmoid(evidence_logit(entities, prior, correlations, threshold))
+    )
+
+
+def evidence_logit(
+    entities: dict[str, Entity],
+    prior: float = 0.5,
+    correlations: dict[str, float] | None = None,
+    threshold: float | None = None,
+) -> float:
+    """The weighted sigmoid model's logit, before the probability clamp.
 
     This replaces Bayesian calculation with logistic regression-style probability:
     z = bias + Σ(weight_i × evidence_i × correlation_i × strength_factor)
@@ -222,12 +261,12 @@ def sigmoid_probability(
                    ``None`` applies only the probability floor.
 
     Returns:
-        Probability in range MIN_PROBABILITY to MAX_PROBABILITY
+        The log-odds, unclamped
     """
     from .data.entity_type import InputType  # noqa: PLC0415
 
     if not entities:
-        return clamp_probability(prior)
+        return logit(prior)
 
     # Start with bias from prior (logit transforms prior to log-odds space)
     # logit(0.5) = 0, logit(0.7) = 0.85, logit(0.3) = -0.85
@@ -311,7 +350,7 @@ def sigmoid_probability(
             z += contribution
 
     z += sum(device_contributions.values())
-    return clamp_probability(sigmoid(z))
+    return z
 
 
 def presence_probability(
@@ -349,6 +388,64 @@ def presence_probability(
         return clamp_probability(prior * 0.5)
 
     return sigmoid_probability(presence_entities, prior, correlations, threshold)
+
+
+def tracker_presence_probability(
+    entities: dict[str, Entity],
+    tracker_probability: float,
+    tracker_channels: Iterable[str],
+    prior: float = 0.5,
+    correlations: dict[str, float] | None = None,
+    threshold: float | None = None,
+) -> float:
+    """Presence probability for an area on its room tracker (#743).
+
+    The tracker's own channels (motion sensors and media players) are
+    already in its belief, so they leave the weighted sum, and the tracker
+    stands in for them and for the prior::
+
+        z = logit(P_tracker) + (evidence_logit(other presence sensors) - logit(prior))
+
+    The other presence sensors (appliances, doors, windows, covers, power,
+    Wi-Fi clients, sleep) add exactly what they add today, relative to the
+    prior in force. With none, the presence probability is the tracker's.
+
+    An active sleep sensor is ground truth, so it keeps its floor: the area
+    reads at least what the active sleep sensors alone give it without the
+    tracker (``GROUND_TRUTH_ACTIVE_FLOOR``, and the threshold, at full
+    weight), however low the tracker is.
+
+    Args:
+        entities: The area's entities.
+        tracker_probability: The tracker's P(occupied).
+        tracker_channels: Its channel entity ids.
+        prior: The prior in force, which the other sensors' contributions
+            are measured against.
+        correlations: As :func:`presence_probability`.
+        threshold: As :func:`presence_probability`.
+
+    Returns:
+        Probability in range MIN_PROBABILITY to MAX_PROBABILITY
+    """
+    from .data.entity_type import PRESENCE_INPUT_TYPES, InputType  # noqa: PLC0415
+
+    channels = set(tracker_channels)
+    others = {
+        eid: e
+        for eid, e in entities.items()
+        if e.type.input_type in PRESENCE_INPUT_TYPES and eid not in channels
+    }
+    z = logit(tracker_probability)
+    if others:
+        z += evidence_logit(others, prior, correlations, threshold) - logit(prior)
+        asleep = {
+            eid: e
+            for eid, e in others.items()
+            if e.type.input_type == InputType.SLEEP and e.evidence is True
+        }
+        if asleep:
+            z = max(z, evidence_logit(asleep, prior, correlations, threshold))
+    return clamp_probability(sigmoid(z))
 
 
 def environmental_confidence(
@@ -412,9 +509,51 @@ def combined_probability(
     z_env = logit(environmental)
 
     # Additive update (environmental damped to 20% of its logit contribution)
-    z_combined = z_presence + 0.2 * z_env
+    z_combined = z_presence + ENVIRONMENTAL_DAMPING * z_env
 
     return clamp_probability(sigmoid(z_combined))
+
+
+def fusion_logit(
+    entities: dict[str, Entity],
+    prior: float,
+    correlations: dict[str, float] | None = None,
+    threshold: float | None = None,
+) -> float:
+    """The live sensor logit before any clamp, for learned fusion (#501).
+
+    Presence evidence plus environmental evidence at its damping, as
+    :func:`combined_probability` adds them, but without the 0.01/0.99 clamp
+    on presence or on the result: a tick pinned at 0.99 (a television
+    playing in an empty room) keeps the logit that put it there.
+    Environmental confidence keeps its clamp, as in the live path, where it
+    bounds that channel's share before damping. The activity boost and
+    the closed-door hold come after this and are not part of it.
+    """
+    from .data.entity_type import ENVIRONMENTAL_INPUT_TYPES, PRESENCE_INPUT_TYPES  # noqa: PLC0415
+
+    presence = {
+        eid: e
+        for eid, e in entities.items()
+        if e.type.input_type in PRESENCE_INPUT_TYPES
+    }
+    environmental = {
+        eid: e
+        for eid, e in entities.items()
+        if e.type.input_type in ENVIRONMENTAL_INPUT_TYPES
+    }
+    # As presence_probability: no presence sensors reads half the prior.
+    z = (
+        evidence_logit(presence, prior, correlations, threshold)
+        if presence
+        else logit(prior * 0.5)
+    )
+    if environmental:
+        # The live path clamps environmental confidence before damping it,
+        # so do the same: that clamp is part of the model, not an output cap.
+        z_env = evidence_logit(environmental, prior=0.5, correlations=correlations)
+        z += ENVIRONMENTAL_DAMPING * logit(clamp_probability(sigmoid(z_env)))
+    return z
 
 
 def activity_boost_fade(base_probability: float, threshold: float) -> float:
@@ -568,7 +707,7 @@ def get_coordinator(hass: HomeAssistant) -> AreaOccupancyCoordinator:
 
 
 def extract_device_identifier_from_device_info(
-    device_info: DeviceInfo | ChildDeviceInfo | dict[str, Any],
+    device_info: DeviceInfo | ChildDeviceInfo | Mapping[str, Any],
 ) -> str | None:
     """Extract device identifier from DeviceInfo identifiers.
 
@@ -578,7 +717,7 @@ def extract_device_identifier_from_device_info(
     Returns:
         Device identifier string (second element of tuple) or None if not found
     """
-    identifiers = device_info.get("identifiers")
+    identifiers = device_info_identifiers(device_info)
     if not identifiers:
         return None
     # Identifiers is a set of tuples like {(DOMAIN, device_identifier)}
