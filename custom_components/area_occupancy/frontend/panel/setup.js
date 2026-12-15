@@ -7,6 +7,24 @@ export const escape = (value) =>
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
   );
 
+/**
+ * Make sure Home Assistant's `ha-entity-picker` is defined. HA only loads it
+ * when something needs it, so ask a card editor to, as custom cards do.
+ * Resolves whether it is available; callers keep a plain list if not.
+ */
+export const loadEntityPicker = async () => {
+  if (!customElements.get("ha-entity-picker")) {
+    try {
+      const helpers = await window.loadCardHelpers?.();
+      const card = await helpers?.createCardElement({ type: "entities", entities: [] });
+      await card?.constructor?.getConfigElement?.();
+    } catch {
+      // Not available here: the plain list stays.
+    }
+  }
+  return Boolean(customElements.get("ha-entity-picker"));
+};
+
 const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 
 /** Only what changed, as the save command takes it. */
@@ -113,6 +131,10 @@ class AreaSetup extends HTMLElement {
     this._render();
     this.shadowRoot.querySelector("[data-save]").removeAttribute("disabled");
     this.shadowRoot.querySelector("select")?.focus();
+    // HA loads its picker lazily: swap it in once it is there.
+    if (!customElements.get("ha-entity-picker")) {
+      loadEntityPicker().then((ready) => ready && this._before === setup && this._render());
+    }
   }
 
   fail(message) {
@@ -129,7 +151,7 @@ class AreaSetup extends HTMLElement {
   }
 
   /** Chips for what is chosen (press to remove) and a list to add from. */
-  _picker(field, label, chosen, options, name) {
+  _picker(field, label, chosen, options, name, entities = false) {
     const chips = chosen
       .map(
         (id) => `<button type="button" class="chip" data-field="${escape(field)}" data-remove="${escape(id)}"
@@ -140,7 +162,15 @@ class AreaSetup extends HTMLElement {
       .filter((id) => !chosen.includes(id))
       .map((id) => [id, name(id)])
       .sort((a, b) => a[1].localeCompare(b[1]));
-    const add = rest.length
+    // Sensors get Home Assistant's own entity picker once it has loaded;
+    // rooms, and any browser without it, keep the plain list.
+    const useHa = entities && customElements.get("ha-entity-picker");
+    const add = useHa
+      ? rest.length
+        ? `<ha-entity-picker data-add="${escape(field)}" data-include="${escape(rest.map(([id]) => id).join(","))}"
+            label="Add to ${escape(label)}"></ha-entity-picker>`
+        : ""
+      : rest.length
       ? `<select data-add="${escape(field)}" aria-label="Add to ${escape(label)}">
           <option value="">Add…</option>
           ${rest.map(([id, text]) => `<option value="${escape(id)}" title="${escape(id)}">${escape(text)}</option>`).join("")}
@@ -169,9 +199,26 @@ class AreaSetup extends HTMLElement {
       }
       ${fields
         .filter((f) => f.candidates.length || draft.sensors[f.key].length)
-        .map((f) => this._picker(f.key, f.label, draft.sensors[f.key], f.candidates, (id) => this._name(id)))
+        .map((f) => this._picker(f.key, f.label, draft.sensors[f.key], f.candidates, (id) => this._name(id), true))
         .join("")}`;
+    this._wirePickers(body);
     body.scrollTop = scroll;
+  }
+
+  /** Give each Home Assistant picker its entities, and listen for a choice. */
+  _wirePickers(body) {
+    for (const picker of body.querySelectorAll("ha-entity-picker[data-add]")) {
+      picker.hass = this._hass;
+      picker.includeEntities = picker.dataset.include.split(",");
+      picker.value = "";
+      picker.addEventListener("value-changed", (e) => {
+        const id = e.detail?.value;
+        if (!id) return;
+        const field = picker.dataset.add;
+        this._set(field, (list) => (list.includes(id) ? list : [...list, id]));
+        this.shadowRoot.querySelector(`[data-add="${CSS.escape(field)}"]`)?.focus();
+      });
+    }
   }
 
   _set(field, change) {
@@ -182,6 +229,8 @@ class AreaSetup extends HTMLElement {
 
   _onChange(event) {
     const select = event.target;
+    // The HA picker reports through value-changed, not here.
+    if (select.localName === "ha-entity-picker") return;
     if (select.hasAttribute("data-purpose")) this._draft.purpose = select.value;
     const field = select.dataset.add;
     if (!field || !select.value) return;
