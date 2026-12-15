@@ -20,12 +20,15 @@ from custom_components.area_occupancy.const import (
     FRONTEND_DIR,
     FRONTEND_REGISTERED_KEY,
     FRONTEND_URL_BASE,
+    ICONS_FILENAME,
     TIME_PRIORS_CARD_FILENAME,
 )
+from custom_components.area_occupancy.panel import PANEL_ICON
 from homeassistant.core import HomeAssistant
 
 COMPONENT_DIR = Path(aod_init.__file__).parent
 CARD_URL = f"{FRONTEND_URL_BASE}/{TIME_PRIORS_CARD_FILENAME}"
+ICONS_URL = f"{FRONTEND_URL_BASE}/{ICONS_FILENAME}"
 
 
 @pytest.fixture
@@ -53,23 +56,39 @@ async def test_registers_static_path_for_bundled_card(
 
     register.assert_awaited_once()
     (configs,) = register.await_args.args
-    assert len(configs) == 1
-    config = configs[0]
-    assert config.url_path == CARD_URL
+    by_url = {config.url_path: config for config in configs}
+    assert set(by_url) == {CARD_URL, ICONS_URL}
+    config = by_url[CARD_URL]
     assert Path(config.path) == COMPONENT_DIR / FRONTEND_DIR / TIME_PRIORS_CARD_FILENAME
-    assert config.cache_headers is True
+    assert all(config.cache_headers is True for config in configs)
 
 
-async def test_registers_versioned_js_url_once(
+async def test_registers_icon_set_for_the_sidebar(
     hass: HomeAssistant, frontend_mocks
 ) -> None:
-    """The extra module URL carries the integration version and is added once."""
+    """The `aod` icon set is served and loaded next to the card (#860)."""
+    register, _ = frontend_mocks
+
+    assert await async_setup(hass, {}) is True
+
+    (configs,) = register.await_args.args
+    config = next(c for c in configs if c.url_path == ICONS_URL)
+    assert Path(config.path) == COMPONENT_DIR / FRONTEND_DIR / ICONS_FILENAME
+
+
+async def test_registers_versioned_js_urls_once(
+    hass: HomeAssistant, frontend_mocks
+) -> None:
+    """Each extra module URL carries the integration version and is added once."""
     register, add_js = frontend_mocks
 
     assert await async_setup(hass, {}) is True
     assert await async_setup(hass, {}) is True
 
-    add_js.assert_called_once_with(hass, f"{CARD_URL}?v=2026.9.99")
+    assert [call.args for call in add_js.call_args_list] == [
+        (hass, f"{CARD_URL}?v=2026.9.99"),
+        (hass, f"{ICONS_URL}?v=2026.9.99"),
+    ]
     register.assert_awaited_once()
     assert hass.data[FRONTEND_REGISTERED_KEY] is True
 
@@ -77,7 +96,7 @@ async def test_registers_versioned_js_url_once(
 async def test_missing_card_file_warns_and_setup_continues(
     hass: HomeAssistant, frontend_mocks, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A missing card file is logged and skipped; setup still succeeds."""
+    """A missing card file is logged and skipped; the icon set still loads."""
     register, add_js = frontend_mocks
 
     with (
@@ -86,10 +105,37 @@ async def test_missing_card_file_warns_and_setup_continues(
     ):
         assert await async_setup(hass, {}) is True
 
+    (configs,) = register.await_args.args
+    assert [config.url_path for config in configs] == [ICONS_URL]
+    add_js.assert_called_once_with(hass, f"{ICONS_URL}?v=2026.9.99")
+    assert "Time-priors card not found" in caplog.text
+
+
+async def test_missing_files_register_nothing(
+    hass: HomeAssistant, frontend_mocks, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With nothing to serve, setup still succeeds and nothing is registered."""
+    register, add_js = frontend_mocks
+
+    with (
+        patch.object(aod_init, "TIME_PRIORS_CARD_FILENAME", "does-not-exist.js"),
+        patch.object(aod_init, "ICONS_FILENAME", "does-not-exist-either.js"),
+        caplog.at_level(logging.WARNING, logger=aod_init.__name__),
+    ):
+        assert await async_setup(hass, {}) is True
+
     register.assert_not_awaited()
     add_js.assert_not_called()
     assert FRONTEND_REGISTERED_KEY not in hass.data
-    assert "Time-priors card not found" in caplog.text
+    assert "Icon set not found" in caplog.text
+
+
+def test_icon_set_ships_and_matches_the_panel() -> None:
+    """The icon the sidebar asks for is the one the script registers."""
+    source = (COMPONENT_DIR / FRONTEND_DIR / ICONS_FILENAME).read_text(encoding="utf-8")
+    prefix, name = PANEL_ICON.split(":")
+    assert f"window.customIconsets.{prefix} = " in source
+    assert re.search(rf"^  {name}:$", source, re.MULTILINE)
 
 
 def test_card_ships_inside_integration() -> None:

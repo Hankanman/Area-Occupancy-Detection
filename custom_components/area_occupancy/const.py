@@ -36,6 +36,8 @@ FRONTEND_URL_BASE: Final = f"/{DOMAIN}/frontend"
 # Sent once an entry is set up, so open pages follow a reload.
 SIGNAL_LOADED: Final = f"{DOMAIN}_loaded"
 TIME_PRIORS_CARD_FILENAME: Final = "area-occupancy-time-priors-card.js"
+# Registers the `aod` icon set the sidebar entry uses (#860).
+ICONS_FILENAME: Final = "area-occupancy-icons.js"
 FRONTEND_REGISTERED_KEY: Final = f"{DOMAIN}_frontend_registered"
 
 # Device information
