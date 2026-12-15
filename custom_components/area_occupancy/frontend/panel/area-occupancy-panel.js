@@ -1077,7 +1077,7 @@ class AreaOccupancyPanel extends HTMLElement {
         <div slot="title">Occupancy</div>
         <ha-tab-group slot="subRow" class="page-tabs">
           <ha-tab-group-tab slot="nav" panel="overview" active>Overview</ha-tab-group-tab>
-          <ha-tab-group-tab slot="nav" panel="plan">Floor plan</ha-tab-group-tab>
+          <!-- Floor plan tab (panel="plan") is held back until it is ready (#855); its code stays. -->
           <ha-tab-group-tab slot="nav" panel="area">Area</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="accuracy">Accuracy</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="health">Health</ha-tab-group-tab>
