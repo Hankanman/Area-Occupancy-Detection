@@ -332,13 +332,14 @@ class Area:
         """Floor the probability while the closed-door hold is on (#558).
 
         Applied last, as a floor rather than evidence, so it never adds to
-        what the sensors say and nothing can dilute it.
+        what the sensors say and nothing can dilute it. It applies on the
+        room tracker as well (#866): the tracker only hears a door when it
+        opens, so once it has wrongly decided the room emptied, someone
+        keeping still behind the shut door can't bring it back. The floor
+        clears the switch-on level the area is actually using (a tracker's
+        learned level may sit above the slider).
         """
         if not self.config.closed_door_hold:
-            return result
-        if self.room_tracker() is not None:
-            # A shut door is already in the tracker: nobody leaves without
-            # it opening, which is a signal (#743).
             return result
         hold = self.coordinator.door_hold_for(self.area_name)
         if not isinstance(hold, DoorHold):
@@ -346,7 +347,10 @@ class Area:
         floor = hold.floor_logit(
             dt_util.utcnow(),
             bias=logit(self.prior.value),
-            threshold=self.config.threshold,
+            threshold=max(
+                self.config.threshold,
+                self.coordinator.on_threshold(self.area_name, self),
+            ),
             fade_half_life=self.config.decay.half_life,
         )
         if floor is None:

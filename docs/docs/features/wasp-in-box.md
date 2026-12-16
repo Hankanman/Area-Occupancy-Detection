@@ -37,6 +37,8 @@ While Wasp in Box is on:
 
 **Environmental sensors.** Humidity, temperature and other environmental readings don't confirm a hold. They lag, so they can't tell someone leaving a steamy room from someone staying in it.
 
+**Room tracker.** The hold applies to an area on the [room tracker](room-tracker.md) as well. The tracker only hears a door when it opens, so once it has decided the room emptied, someone keeping still behind the shut door can't bring it back on its own. While held, the area's probability stays above the level it switches on at.
+
 **Learning.** Held time is never learned as real occupancy. The hold floors the probability; it isn't an input to it.
 
 ## The Wasp in Box sensor
