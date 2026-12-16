@@ -22,6 +22,7 @@ from custom_components.area_occupancy.data.metrics import (
     metrics_to_diagnostics,
     suggest_threshold,
     tally_by_day,
+    threshold_cost,
 )
 from custom_components.area_occupancy.diagnostics import (
     async_get_config_entry_diagnostics,
@@ -335,6 +336,56 @@ class TestSuggestThreshold:
             bins=_ten_bins({0: (600.0, 0.0), 1: (200.0, 0.2), 8: (300.0, 1.0)}),
         )
         assert suggest_threshold(metrics) == pytest.approx(0.2)
+
+    def test_threshold_cost_matches_the_hand_computed_costs(self) -> None:
+        """threshold_cost is the cost suggest_threshold minimises (#824).
+
+        Same bins as above: 0.1 -> 160/760, 0.2 -> 40/340, and 0.5 (no
+        populated bin between 0.2 and 0.8) the same as 0.2, a tie, so the
+        0.2 suggestion is no better than a current 0.5.
+        """
+        metrics = AccuracyMetrics(
+            sample_count=SUGGEST_THRESHOLD_MIN_SAMPLES,
+            bins=_ten_bins({0: (600.0, 0.0), 1: (200.0, 0.2), 8: (300.0, 1.0)}),
+        )
+        assert threshold_cost(metrics, 0.1) == pytest.approx(160 / 760)
+        assert threshold_cost(metrics, 0.2) == pytest.approx(40 / 340)
+        assert threshold_cost(metrics, 0.5) == pytest.approx(40 / 340)
+        assert threshold_cost(metrics, 0.9) == pytest.approx(1.0)
+
+    def test_a_threshold_inside_a_bin_gets_the_benefit_of_the_doubt(self) -> None:
+        """CodeRabbit's case on #826: a current 55% that is never wrong.
+
+        200 empty ticks at 0.05 and 200 occupied at 0.59, 20 s each. 55%
+        decides every tick right, but the bins can't see inside [0.5, 0.6):
+        the plain cost counts the whole bin "on" (lower 0.5 < 0.55 means
+        "off", so its occupied seconds are false_off: cost 1). The best case
+        counts that bin as no error, so 0 -- and 0.1, which also costs 0, is
+        no improvement.
+        """
+        metrics = AccuracyMetrics(
+            sample_count=400,
+            bins=_ten_bins({0: (4000.0, 0.0), 5: (4000.0, 1.0)}),
+        )
+        assert threshold_cost(metrics, 0.55) == pytest.approx(1.0)
+        assert threshold_cost(metrics, 0.55, best_case=True) == pytest.approx(0.0)
+        assert threshold_cost(metrics, 0.1) == pytest.approx(0.0)
+        # On a bin edge there is nothing to doubt: the same either way.
+        assert threshold_cost(metrics, 0.5, best_case=True) == pytest.approx(
+            threshold_cost(metrics, 0.5)
+        )
+
+    def test_threshold_cost_none_where_no_suggestion_is_possible(self) -> None:
+        """The same guards as suggest_threshold."""
+        thin = AccuracyMetrics(
+            sample_count=SUGGEST_THRESHOLD_MIN_SAMPLES - 1,
+            bins=_ten_bins({0: (600.0, 0.0), 8: (300.0, 1.0)}),
+        )
+        one_class = AccuracyMetrics(
+            sample_count=1000, bins=_ten_bins({0: (600.0, 0.0), 8: (300.0, 0.0)})
+        )
+        assert threshold_cost(thin, 0.5) is None
+        assert threshold_cost(one_class, 0.5) is None
 
     def test_none_below_minimum_samples(self) -> None:
         """A near-empty window yields no suggestion."""

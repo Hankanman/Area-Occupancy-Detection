@@ -22,6 +22,53 @@ purge_area_history:
       selector:
         area: {}
 
+backfill_room_tracker:
+  name: Backfill Room Tracker
+  description: >-
+    Rebuild the room tracker's history from the recorder and fit it now, so a
+    room can switch from decay to its tracker without waiting a week of live
+    history. A room's live history is kept if it is already longer.
+  fields:
+    area_id:
+      name: Area
+      description: The area to backfill. Leave empty for every area.
+      required: false
+      selector:
+        area: {}
+    days:
+      name: Days
+      description: >-
+        Days of recorder history to replay (1 to 14). The recorder keeps 10
+        days unless configured otherwise.
+      required: false
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 14
+          unit_of_measurement: days
+
+export_training_data:
+  name: Export Training Data
+  description: >-
+    Write an anonymised copy of the recorder's recent history to a file in the
+    Home Assistant config folder, to check and then attach to an issue so a
+    model can be trained on more homes. Entities and areas become numbers,
+    dates are removed, and nothing is sent anywhere.
+  fields:
+    days:
+      name: Days
+      description: >-
+        Days of recorder history to export (1 to 14). The recorder keeps 10
+        days unless configured otherwise.
+      required: false
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 14
+          unit_of_measurement: days
+
 get_time_priors:
   name: Get Time Priors
   description: >-
@@ -94,11 +141,138 @@ set_area_option:
           step: 0.01
     wasp_enabled:
       name: Enable Wasp in Box
-      description: Whether the Wasp in Box virtual sensor runs for this area.
+      description: >-
+        Whether the area stays occupied while its doors stay closed after
+        someone arrives (Wasp in Box).
       selector:
         boolean:
     closed_door_hold:
-      name: Closed door means still occupied
-      description: Whether the area stays occupied while its doors stay closed after motion.
+      name: Enable Wasp in Box (closed_door_hold)
+      description: The same switch as wasp_enabled, under its configuration key.
       selector:
         boolean:
+
+tag_area:
+  name: Tag area
+  description: >-
+    Record that an area was occupied or clear over a period, and what was
+    happening. Tags are reference data for checking accuracy; they never
+    change the area's occupancy.
+  fields:
+    area_id:
+      name: Area
+      description: The area to tag.
+      required: true
+      selector:
+        area: {}
+    occupied:
+      name: Occupied
+      description: Whether someone was in the area.
+      required: true
+      selector:
+        boolean:
+    activities:
+      name: Activities
+      description: What was happening, if anything.
+      required: false
+      selector:
+        select:
+          multiple: true
+          translation_key: activity
+          options:
+            - sleeping
+            - napping
+            - relaxing
+            - reading
+            - watching_tv
+            - listening_to_music
+            - gaming
+            - working
+            - studying
+            - call
+            - cooking
+            - barbecue
+            - eating
+            - washing_up
+            - showering
+            - bathing
+            - using_the_toilet
+            - getting_ready
+            - guests
+            - socialising
+            - playing
+            - childcare
+            - pets
+            - exercising
+            - hobby
+            - diy
+            - gardening
+            - car
+            - cleaning
+            - tidying
+            - laundry
+            - storage
+            - passing_through
+            - arriving_or_leaving
+            - other
+    note:
+      name: Note
+      description: Anything else worth remembering about this period.
+      required: false
+      selector:
+        text:
+    start:
+      name: Start
+      description: When the period started. Leave empty for now.
+      required: false
+      selector:
+        datetime:
+    end:
+      name: End
+      description: >-
+        When the period ended. Leave empty to keep the tag open until End
+        area tag is called or the area's next tag starts.
+      required: false
+      selector:
+        datetime:
+
+end_area_tag:
+  name: End area tag
+  description: End the area's open tag.
+  fields:
+    area_id:
+      name: Area
+      description: The area whose open tag to end.
+      required: true
+      selector:
+        area: {}
+    at:
+      name: At
+      description: When it ended. Leave empty for now.
+      required: false
+      selector:
+        datetime:
+
+get_prompts:
+  name: Get moments to check
+  description: >-
+    The moments from the last day most worth checking, across your areas,
+    best first: what the Occupancy page's "Was this right?" list asks about.
+    Each comes with a one-line message, for a notification.
+  fields:
+    area_id:
+      name: Area
+      description: Only this area's moments. Leave empty for every area.
+      required: false
+      selector:
+        area: {}
+    limit:
+      name: Limit
+      description: How many to return.
+      required: false
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 5
+          mode: box

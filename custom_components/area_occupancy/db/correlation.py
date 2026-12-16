@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 import warnings
 
 import numpy as np
+import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
 
 from homeassistant.util import dt as dt_util
@@ -37,6 +38,8 @@ from ..utils import clamp_probability, map_binary_state_to_semantic
 from .utils import (
     get_occupied_intervals_for_analysis,
     is_timestamp_in_prepared_intervals,
+    occupied_reach,
+    overlap_seconds,
     prepare_occupied_intervals,
     validate_sample_count,
 )
@@ -52,7 +55,9 @@ _LOGGER = logging.getLogger(__name__)
 # ``motion_sensor_excluded``). Single source of truth — the pipeline
 # health monitor in ``data.health`` imports this set to compute the
 # correlation_failures ratio. Keep in sync with the literal strings
-# assigned to ``analysis_error`` in this file.
+# assigned to ``analysis_error`` in this file. ``no_correlation`` is left out:
+# the analysis ran and found that the sensor doesn't follow occupancy, which
+# is a result, not a failure (#843).
 CORRELATION_FAILURE_ERRORS: frozenset[str] = frozenset(
     {
         "no_occupied_intervals",
@@ -65,7 +70,6 @@ CORRELATION_FAILURE_ERRORS: frozenset[str] = frozenset(
         "no_active_during_occupied",
         "no_occupied_samples",
         "no_unoccupied_samples",
-        "no_correlation",
         "insufficient_data",
         "too_few_samples",
         "too_few_samples_after_filtering",
@@ -380,6 +384,32 @@ def analyze_binary_likelihoods(
                 "calculation_date": to_db_utc(dt_util.utcnow()),
             }
 
+            # The window starts where the sensor's history does: a home (or
+            # a sensor) younger than the window has had less empty time than
+            # the window's clock time, and dividing by the window made
+            # p(active | empty) several times too small.
+            first_interval = (
+                session.query(sa.func.min(db.Intervals.start_time))
+                .filter(
+                    db.Intervals.entry_id == db.coordinator.entry_id,
+                    db.Intervals.area_name == area_name,
+                    db.Intervals.entity_id == entity_id,
+                    db.Intervals.end_time > period_start_db,
+                )
+                .scalar()
+            )
+            if first_interval is not None:
+                # From the start of its first hour, as the hourly statistics
+                # count it (data.sensor_statistics), so the two agree.
+                first_hour = from_db_utc(first_interval).replace(
+                    minute=0, second=0, microsecond=0
+                )
+                period_start_utc = max(period_start_utc, first_hour)
+                period_start = period_start_utc
+                period_start_db = to_db_utc(period_start_utc)
+                # Report the window the figures were worked out over.
+                base_result["analysis_period_start"] = period_start
+
             # Get occupied intervals for the area
             occupied_intervals = get_occupied_intervals_for_analysis(
                 db, area_name, period_start, period_end
@@ -461,11 +491,20 @@ def analyze_binary_likelihoods(
             found_active_intervals = False
             unique_states = set()
 
+            # Indexed once: each active interval then visits only the
+            # occupied intervals that can overlap it, not all of them. A
+            # month of a busy house has thousands of each, and the full
+            # scan (two UTC conversions per pair) grew with the square of
+            # the history.
+            occupied_starts, occupied_ends = prepare_occupied_intervals(
+                occupied_intervals
+            )
+            reach = occupied_reach(occupied_ends)
+
             for interval in binary_intervals:
-                # Coarse cancellation check on the outer loop. The inner
-                # overlap loop is bounded by the number of occupied
-                # intervals (typically tens to low hundreds) so per-interval
-                # granularity is enough to keep shutdown latency bounded.
+                # Coarse cancellation check on the outer loop; the indexed
+                # overlap below is short, so per-interval granularity keeps
+                # shutdown latency bounded.
                 if db.coordinator.stop_requested:
                     raise AnalysisCancelled  # noqa: TRY301
                 interval_start = from_db_utc(interval.start_time)
@@ -496,18 +535,9 @@ def analyze_binary_likelihoods(
                 found_active_intervals = True
 
                 # Calculate overlap with occupied periods
-                # occupied_intervals are already timezone-aware UTC from get_occupied_intervals_for_analysis
-                occupied_overlap = 0.0
-                for occ_start, occ_end in occupied_intervals:
-                    occ_start_utc = to_utc(occ_start)
-                    occ_end_utc = to_utc(occ_end)
-                    # Calculate overlap
-                    overlap_start = max(clamped_start, occ_start_utc)
-                    overlap_end = min(clamped_end, occ_end_utc)
-                    if overlap_start < overlap_end:
-                        occupied_overlap += (
-                            overlap_end - overlap_start
-                        ).total_seconds()
+                occupied_overlap = overlap_seconds(
+                    clamped_start, clamped_end, occupied_starts, occupied_ends, reach
+                )
 
                 # Calculate unoccupied overlap: remainder of interval duration after occupied overlap
                 # The entire clamped interval duration is either occupied or unoccupied (no gaps)
@@ -1932,7 +1962,7 @@ async def run_correlation_analysis(
     # surface the mismatch loudly rather than silently dropping results.
     for area_name, area_result in zip(area_names, area_results, strict=True):
         if isinstance(area_result, BaseException):
-            _LOGGER.exception(
+            _LOGGER.error(
                 "Sensor analysis raised for area '%s'",
                 area_name,
                 exc_info=area_result,

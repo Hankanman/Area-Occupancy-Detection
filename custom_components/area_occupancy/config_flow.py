@@ -13,7 +13,7 @@ import logging
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
-import voluptuous as vol
+import probatio as vol
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass
@@ -71,6 +71,7 @@ from .config_helpers import (
     WEIGHT_MIN,
     WEIGHT_STEP,
     apply_purpose_based_decay_default,
+    coverage_error,
     find_area_by_id,
     find_area_subentry_id,
     flatten_sectioned_input,
@@ -124,6 +125,7 @@ from .const import (
     CONF_MOTION_SENSORS,
     CONF_MOTION_TIMEOUT,
     CONF_OPTION_PREFIX_AREA,
+    CONF_PARTIAL_COVERAGE_SENSORS,
     CONF_PEOPLE,
     CONF_PERSON_CONFIDENCE_THRESHOLD,
     CONF_PERSON_DEVICE_TRACKER,
@@ -146,9 +148,6 @@ from .const import (
     CONF_VOC_SENSORS,
     CONF_WASP_ENABLED,
     CONF_WASP_MAX_DURATION,
-    CONF_WASP_MOTION_TIMEOUT,
-    CONF_WASP_VERIFICATION_DELAY,
-    CONF_WASP_WEIGHT,
     CONF_WEIGHT_APPLIANCE,
     CONF_WEIGHT_BUTTON,
     CONF_WEIGHT_COVER,
@@ -162,6 +161,7 @@ from .const import (
     CONF_WEIGHT_POWER,
     CONF_WEIGHT_WIFI_CLIENTS,
     CONF_WEIGHT_WINDOW,
+    CONF_WHOLE_ROOM_SENSORS,
     CONF_WIFI_CLIENTS_SENSORS,
     CONF_WINDOW_ACTIVE_STATE,
     CONF_WINDOW_SENSORS,
@@ -187,9 +187,6 @@ from .const import (
     DEFAULT_SLEEP_START,
     DEFAULT_THRESHOLD,
     DEFAULT_WASP_MAX_DURATION,
-    DEFAULT_WASP_MOTION_TIMEOUT,
-    DEFAULT_WASP_VERIFICATION_DELAY,
-    DEFAULT_WASP_WEIGHT,
     DEFAULT_WEIGHT_APPLIANCE,
     DEFAULT_WEIGHT_BUTTON,
     DEFAULT_WEIGHT_COVER,
@@ -358,7 +355,7 @@ def _is_weather_entity(entity_id: str, platform: str | None) -> bool:
     return any(keyword in entity_lower for keyword in weather_keywords)
 
 
-def _get_include_entities(hass: HomeAssistant) -> dict[str, list[str]]:
+def get_include_entities(hass: HomeAssistant) -> dict[str, list[str]]:
     """Get lists of entities to include for specific selectors."""
     registry = er.async_get(hass)
     include_appliance_entities = []
@@ -1023,7 +1020,7 @@ def _create_wifi_clients_section_schema(
     Unlike power sensors, Wi-Fi client-count sensors (e.g. from the UniFi
     Network integration) have no reliable SensorDeviceClass to auto-filter
     by, so this offers every sensor-domain entity except this integration's
-    own output sensors (see ``_get_include_entities``'s ``wifi_clients`` key)
+    own output sensors (see ``get_include_entities``'s ``wifi_clients`` key)
     rather than a device_class-scanned include list.
     """
     return vol.Schema(
@@ -1146,44 +1143,23 @@ def _create_custom_section_schema(
 
 
 def _create_wasp_in_box_section_schema(defaults: dict[str, Any]) -> vol.Schema:
-    """Create schema for the wasp in box section."""
+    """Create schema for the Wasp in Box section (#705).
+
+    The switch is the closed-door hold's: Wasp in Box is the hold since
+    2026.12.1. The maximum duration is how long the hold lasts after the
+    last motion (0: no limit).
+    """
     return vol.Schema(
         {
             vol.Optional(
-                CONF_WASP_ENABLED, default=defaults.get(CONF_WASP_ENABLED, False)
+                CONF_CLOSED_DOOR_HOLD, default=_closed_door_hold_default(defaults)
             ): BooleanSelector(),
-            vol.Optional(
-                CONF_WASP_MOTION_TIMEOUT,
-                default=seconds_to_duration(
-                    defaults.get(CONF_WASP_MOTION_TIMEOUT, DEFAULT_WASP_MOTION_TIMEOUT)
-                ),
-            ): DurationSelector(DurationSelectorConfig(enable_day=False)),
-            vol.Optional(
-                CONF_WASP_WEIGHT,
-                default=defaults.get(CONF_WASP_WEIGHT, DEFAULT_WASP_WEIGHT),
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=0.0,
-                    max=1.0,
-                    step=0.05,
-                    mode=NumberSelectorMode.SLIDER,
-                    unit_of_measurement="weight",
-                )
-            ),
             vol.Optional(
                 CONF_WASP_MAX_DURATION,
                 default=seconds_to_duration(
                     defaults.get(CONF_WASP_MAX_DURATION, DEFAULT_WASP_MAX_DURATION)
                 ),
             ): DurationSelector(DurationSelectorConfig(enable_day=True)),
-            vol.Optional(
-                CONF_WASP_VERIFICATION_DELAY,
-                default=seconds_to_duration(
-                    defaults.get(
-                        CONF_WASP_VERIFICATION_DELAY, DEFAULT_WASP_VERIFICATION_DELAY
-                    )
-                ),
-            ): DurationSelector(DurationSelectorConfig(enable_day=False)),
         }
     )
 
@@ -1239,10 +1215,23 @@ def _create_motion_step_schema(
 ) -> dict[vol.Marker, Any]:
     """Create schema for wizard step 2: motion sensor configuration."""
     if include_entities is None:
-        include_entities = _get_include_entities(hass)
+        include_entities = get_include_entities(hass)
 
     fields: dict[vol.Marker, Any] = {
         vol.Required(CONF_MOTION_SENSORS, default=[]): EntitySelector(
+            EntitySelectorConfig(
+                include_entities=include_entities["motion"],
+                multiple=True,
+            )
+        ),
+        # Coverage overrides for the room tracker (#767). Empty: learned.
+        vol.Optional(CONF_PARTIAL_COVERAGE_SENSORS, default=[]): EntitySelector(
+            EntitySelectorConfig(
+                include_entities=include_entities["motion"],
+                multiple=True,
+            )
+        ),
+        vol.Optional(CONF_WHOLE_ROOM_SENSORS, default=[]): EntitySelector(
             EntitySelectorConfig(
                 include_entities=include_entities["motion"],
                 multiple=True,
@@ -1303,7 +1292,7 @@ def _create_sensors_step_schema(
             rendered expanded (the edit hub's per-group spoke).
     """
     if include_entities is None:
-        include_entities = _get_include_entities(hass)
+        include_entities = get_include_entities(hass)
     selected = tuple(groups) if groups else SENSOR_GROUPS
     collapsed = len(selected) > 1
 
@@ -1399,9 +1388,6 @@ def _create_behavior_step_schema(
             CONF_EXCLUDE_FROM_ALL_AREAS, default=DEFAULT_EXCLUDE_FROM_ALL_AREAS
         ): BooleanSelector(),
         vol.Optional(
-            CONF_CLOSED_DOOR_HOLD, default=_closed_door_hold_default(defaults)
-        ): BooleanSelector(),
-        vol.Optional(
             CONF_DECAY_HALF_LIFE,
             default=seconds_to_duration(DEFAULT_DECAY_HALF_LIFE),
         ): DurationSelector(DurationSelectorConfig(enable_day=False)),
@@ -1447,6 +1433,8 @@ def _nest_config_for_sections(flat_config: dict[str, Any]) -> dict[str, Any]:  #
     motion: dict[str, Any] = {}
     for key in (
         CONF_MOTION_SENSORS,
+        CONF_PARTIAL_COVERAGE_SENSORS,
+        CONF_WHOLE_ROOM_SENSORS,
         CONF_WEIGHT_MOTION,
         CONF_MOTION_TIMEOUT,
         CONF_MOTION_PROB_GIVEN_TRUE,
@@ -1563,13 +1551,7 @@ def _nest_config_for_sections(flat_config: dict[str, Any]) -> dict[str, Any]:  #
 
     # Wasp in box section
     wasp: dict[str, Any] = {}
-    for key in (
-        CONF_WASP_ENABLED,
-        CONF_WASP_MOTION_TIMEOUT,
-        CONF_WASP_WEIGHT,
-        CONF_WASP_MAX_DURATION,
-        CONF_WASP_VERIFICATION_DELAY,
-    ):
+    for key in (CONF_CLOSED_DOOR_HOLD, CONF_WASP_MAX_DURATION):
         if key in flat_config:
             val = flat_config[key]
             if key in DURATION_FIELDS:
@@ -1746,7 +1728,7 @@ def _build_area_description_placeholders(
             int(threshold) if float(threshold).is_integer() else threshold
         ),
         "decay": decay,
-        "wasp": "on" if area_config.get(CONF_WASP_ENABLED, False) else "off",
+        "wasp": "on" if _closed_door_hold_default(area_config) else "off",
     }
 
 
@@ -1876,7 +1858,7 @@ def _create_area_selector_schema(
     )
 
 
-def _create_global_settings_schema(defaults: Mapping[str, Any]) -> vol.Schema:
+def create_global_settings_schema(defaults: Mapping[str, Any]) -> vol.Schema:
     """Create schema for global settings."""
     return vol.Schema(
         {
@@ -1939,6 +1921,23 @@ if TYPE_CHECKING:
 
 else:
     _FlowBase = object
+
+
+@callback
+def async_write_area_rows(
+    hass: HomeAssistant, entry: ConfigEntry, areas: list[dict[str, Any]]
+) -> None:
+    """Write each changed area's data back to its own subentry."""
+    by_area_id = {
+        data.get(CONF_AREA_ID): data for data in areas if data.get(CONF_AREA_ID)
+    }
+    for subentry_id, existing in iter_area_subentries(entry):
+        new_data = by_area_id.get(existing.get(CONF_AREA_ID))
+        if new_data is None or new_data == existing:
+            continue
+        _ = hass.config_entries.async_update_subentry(
+            entry, entry.subentries[subentry_id], data=new_data
+        )
 
 
 class BaseOccupancyFlow(_FlowBase):
@@ -2108,21 +2107,9 @@ class BaseOccupancyFlow(_FlowBase):
         """
         areas = [data for _, data in iter_area_subentries(entry)]
         updated = update_area_in_list(areas, config, area_id_being_edited)
-
-        by_area_id = {
-            data.get(CONF_AREA_ID): data for data in updated if data.get(CONF_AREA_ID)
-        }
+        async_write_area_rows(self.hass, entry, updated)
         target_area_id = config.get(CONF_AREA_ID)
-
-        for subentry_id, existing in iter_area_subentries(entry):
-            area_id = existing.get(CONF_AREA_ID)
-            new_data = by_area_id.get(area_id)
-            if new_data is None or new_data == existing:
-                continue
-            subentry = entry.subentries[subentry_id]
-            self.hass.config_entries.async_update_subentry(
-                entry, subentry, data=new_data
-            )
+        by_area_id = {data.get(CONF_AREA_ID): data for data in updated}
 
         if (
             create_missing
@@ -2408,6 +2395,9 @@ class BaseOccupancyFlow(_FlowBase):
             if prob_true <= prob_false:
                 errors["base"] = "prob_true_must_exceed_false"
 
+            if coverage := coverage_error(flattened):
+                errors["base"] = coverage
+
             if not errors:
                 if self._editing_single_section:
                     errors, result = await self._complete_section_edit(flattened)
@@ -2423,6 +2413,8 @@ class BaseOccupancyFlow(_FlowBase):
         # Suggested values
         motion_keys = {
             CONF_MOTION_SENSORS,
+            CONF_PARTIAL_COVERAGE_SENSORS,
+            CONF_WHOLE_ROOM_SENSORS,
             CONF_WEIGHT_MOTION,
             CONF_MOTION_TIMEOUT,
             CONF_MOTION_PROB_GIVEN_TRUE,
@@ -2541,7 +2533,6 @@ class BaseOccupancyFlow(_FlowBase):
             CONF_DECAY_HALF_LIFE,
             CONF_MIN_PRIOR_OVERRIDE,
             CONF_EXCLUDE_FROM_ALL_AREAS,
-            CONF_CLOSED_DOOR_HOLD,
         }
         if user_input is not None:
             data_schema = self.add_suggested_values_to_schema(base_schema, user_input)
@@ -3265,7 +3256,7 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
         """
         # Lazy import to avoid pulling service.py into the config-flow load path.
         from .service import (  # noqa: PLC0415
-            _find_area_by_area_id,
+            _find_area_by_area_id,  # pyright: ignore[reportPrivateUsage]
             async_purge_area_data,
         )
 
@@ -3328,7 +3319,7 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
         """Manage global settings."""
         if user_input is not None:
             # Validate and coerce using the schema
-            schema = _create_global_settings_schema(self.config_entry.options)
+            schema = create_global_settings_schema(self.config_entry.options)
             validated = cast("dict[str, Any]", schema(user_input))
 
             # Update the config entry options directly
@@ -3360,7 +3351,7 @@ class AreaOccupancyOptionsFlow(OptionsFlow, BaseOccupancyFlow):
 
         return self.async_show_form(
             step_id="global_settings",
-            data_schema=_create_global_settings_schema(defaults),
+            data_schema=create_global_settings_schema(defaults),
         )
 
     def _get_person_display_name(self, person_entity: str) -> str:

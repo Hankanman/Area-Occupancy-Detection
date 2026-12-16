@@ -82,7 +82,7 @@ reviews:
         Helper classes and functions used throughout the codebase, following
         the pattern of one module per concern (config, entity, entity_type,
         prior, decay, purpose, analysis, adjacency, trajectory, metrics,
-        online_prior, activity, door_hold, health, ground_truth and the
+        activity, door_hold, health, ground_truth and the
         shadow-mode modules). Should not import from area/ or coordinator.py.
 
     - path: "custom_components/area_occupancy/{utils,area/area,area/all_areas,data/prior,data/decay,data/entity,data/activity,data/adjacency,db/correlation}.py"
@@ -141,10 +141,10 @@ reviews:
           area reloads.
         - Use `create_test_area(coordinator, area_name=..., entity_ids=...,
           **config_overrides)` for standardized test-area creation.
-        - Use the `hass` fixture from `pytest-homeassistant-custom-component`
-          directly; import `HomeAssistant` from `homeassistant.core`.
+        - Use the `hass` fixture from `pytest-homeassistant` directly;
+          import `HomeAssistant` from `homeassistant.core`.
         - Use the `device_registry`/`entity_registry` fixtures from
-          `pytest-homeassistant-custom-component` for registry interactions
+          `pytest-homeassistant` for registry interactions
           instead of manual mocking.
 
         Database testing:

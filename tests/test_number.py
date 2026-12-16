@@ -10,11 +10,13 @@ import pytest
 from custom_components.area_occupancy.const import CONF_THRESHOLD
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.number import Threshold, async_setup_entry
+from custom_components.area_occupancy.utils import device_info_identifiers
 from homeassistant.components.number import NumberMode
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import area_registry as ar
 from tests.conftest import create_test_area
 
 
@@ -93,7 +95,7 @@ class TestAsyncSetupEntry:
         # Verify unique_id format for first entity
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
-        device_id = next(iter(area.device_info()["identifiers"]))[1]
+        device_id = next(iter(area.device_info().identifiers))[1]
         expected_unique_id = f"{coordinator.entry_id}_{device_id}_occupancy_threshold"
         assert entities[0].unique_id == expected_unique_id
 
@@ -235,10 +237,10 @@ class TestThreshold:
         coordinator: AreaOccupancyCoordinator,
     ) -> None:
         """Test async_added_to_hass assigns device to Home Assistant area when area_id is configured."""
-        # Arrange
+        # Arrange: the area has to exist (HA 2026.12 validates it on update)
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
-        area.config.area_id = "test_area_id"
+        area.config.area_id = ar.async_get(hass).async_get_or_create("test_area_id").id
 
         # Register config entry in hass.config_entries so device registry can link to it
         if not hasattr(coordinator.config_entry, "setup_lock"):
@@ -248,7 +250,7 @@ class TestThreshold:
         # Create device in registry
         device_entry = device_registry.async_get_or_create(
             config_entry_id=coordinator.entry_id,
-            identifiers=threshold_entity_with_hass.device_info["identifiers"],
+            identifiers=device_info_identifiers(threshold_entity_with_hass.device_info),
             name=f"{area_name} Occupancy",
         )
         # Initially device has no area_id
@@ -263,7 +265,7 @@ class TestThreshold:
 
         # Assert: Device should now have area_id assigned
         device_entry = device_registry.async_get_device_by_identifier(
-            next(iter(threshold_entity_with_hass.device_info["identifiers"])),
+            next(iter(device_info_identifiers(threshold_entity_with_hass.device_info))),
             coordinator.entry_id,
         )
         assert device_entry is not None
@@ -298,10 +300,10 @@ class TestThreshold:
         coordinator: AreaOccupancyCoordinator,
     ) -> None:
         """Test async_added_to_hass does not update device if it already has correct area_id."""
-        # Arrange
+        # Arrange: the area has to exist (HA 2026.12 validates it on update)
         area_name = coordinator.get_area_names()[0]
         area = coordinator.get_area(area_name)
-        area.config.area_id = "test_area_id"
+        area.config.area_id = ar.async_get(hass).async_get_or_create("test_area_id").id
 
         # Register config entry in hass.config_entries so device registry can link to it
         if not hasattr(coordinator.config_entry, "setup_lock"):
@@ -311,13 +313,13 @@ class TestThreshold:
         # Create device in registry with area_id already set
         device_entry = device_registry.async_get_or_create(
             config_entry_id=coordinator.entry_id,
-            identifiers=threshold_entity_with_hass.device_info["identifiers"],
+            identifiers=device_info_identifiers(threshold_entity_with_hass.device_info),
             name=f"{area_name} Occupancy",
         )
         device_registry.async_update_device(device_entry.id, area_id="test_area_id")
         # Re-fetch device to get updated area_id
         device_entry = device_registry.async_get_device_by_identifier(
-            next(iter(threshold_entity_with_hass.device_info["identifiers"])),
+            next(iter(device_info_identifiers(threshold_entity_with_hass.device_info))),
             coordinator.entry_id,
         )
         assert device_entry is not None

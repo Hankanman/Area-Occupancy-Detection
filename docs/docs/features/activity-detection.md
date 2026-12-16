@@ -8,13 +8,15 @@ The system evaluates a set of predefined activities against the current sensor s
 
 ## Available Activities
 
+The sensor shares one list of activities with tags (the Occupancy page's timeline and the `tag_area` action): every activity you can tag is a state the sensor can take. Today only the activities below have built-in rules, so only they are detected; the rest are listed so the sensor's states, history and automations already cover them as later releases add detection.
+
 | Activity | Description | Allowed Room Purposes |
 | --- | --- | --- |
 | **Showering** | Hot water running in a bathroom | Bathroom |
 | **Bathing** | Extended bathroom use with door closed | Bathroom |
 | **Cooking** | Active kitchen use with appliances and environmental changes | Kitchen |
 | **Watching TV** | Media playback on a TV or receiver | Living Room, Media Room, Bedroom |
-| **Listening to Music** | Audio playback on a speaker | Living Room, Media Room, Office |
+| **Listening to music** | Audio playback on a speaker | Living Room, Media Room, Office |
 | **Working** | Desk work with computer/appliance use | Office |
 | **Eating** | Seated meal time with environmental cues | Dining Room |
 | **Sleeping** | Sleep detected via sleep presence sensor | Bedroom |
@@ -56,6 +58,28 @@ Restart Home Assistant afterwards; the class appears on the entity's next state 
 ### Environmental Indicators
 
 Some indicators check whether an environmental sensor reading is **elevated** or **suppressed** relative to learned Gaussian parameters, rather than using hardcoded thresholds. For example, the "Showering" activity checks for elevated humidity — what counts as "elevated" is learned from historical data specific to your home.
+
+## Learning from your tags
+
+The rules above are where every area starts. Once you tag what was happening on an area's timeline (or accept and correct AOD's suggested tags), the area learns your activities from your own sensors:
+
+- For each tagged activity, AOD learns how often each of the area's sensors is active while you do it, compared with the other times you tagged the area as occupied.
+- An activity is learned in an area after **3 tags, 1 hour and 2 different days** of it there, so a few tags can't swing it. Until then the rules decide.
+- The learned answer is used only when AOD is at least 50% sure; otherwise the rules' answer stands. An activity your sensors can't tell apart is never named.
+- Your own tags and the ones you correct count fully. Suggestions you accept unchanged teach nothing new, since they repeat what AOD already said.
+- "Other" is never learned.
+- Learning happens in the regular analysis run, from the last 60 days of tags.
+
+When you drag across the timeline to tag a period, each end snaps to a nearby change AOD detected (occupied to clear, or one activity to another) or to the edge of another tag. Hold **Alt** to drag freely. The editor's times take seconds, and on a window of an hour or less a free drag is kept to the second, so a visit of a few seconds can be tagged. The tag editor lists the changes near each end, so a click moves it there, and shows a band of the area's other tags around the period. Tags in one area can't overlap, so the editor names any tag the period would overlap and asks what should happen to the time they share:
+
+- **Replace that time:** the new tag takes it, and the other tag is trimmed, split in two or removed where they overlap.
+- **Combine with it:** the shared time keeps both tags' activities (cooking with music on), and the rest of each stays as it was. This needs both tags to say occupied, or both clear, and a period rather than a moment.
+
+A tag that is still going can't be replaced or combined: end it first.
+
+Under the Area tab's timeline, a folded **Was this right?** list (click it to open) shows up to five moments from the last day that are worth checking: activities AOD is least sure of, occupied stretches it couldn't name, and clear stretches. **Yes** records the moment as checked; **No, edit** lets you correct it, which is what teaches AOD. Moments you've already tagged aren't asked about again. The Overview says how many moments there are to check and links to the area with the most. To be reminded, the [`area_occupancy.get_prompts`](services.md#area_occupancyget_prompts) action returns the day's top moments for a notification.
+
+Learning only changes what the **Detected Activity** sensor reports. The occupancy probability still takes its activity boost from the rules, so tagging never changes when an area is occupied.
 
 ## Created Entities
 

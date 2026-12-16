@@ -25,18 +25,14 @@ from .const import (
     CONF_VERSION,
     CONF_VERSION_MINOR,
     DEVICE_SW_VERSION,
-    LIKELIHOOD_DIFF_TOLERANCE,
-    ONLINE_PRIOR_DIFF_TOLERANCE,
-    TRANSITION_DIFF_TOLERANCE,
 )
 from .data.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
-    AccuracyTally,
     accuracy_summary,
     metrics_from_tally,
     metrics_to_diagnostics,
+    pool_days,
 )
-from .db import queries
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -76,6 +72,7 @@ def _entity_snapshot(entity: Entity, correlation: float | None) -> dict[str, Any
         "previous_evidence": entity.previous_evidence,
         "last_updated": _isoformat(entity.last_updated),
         "analysis_error": entity.analysis_error,
+        "likelihood_source": entity.likelihood_source,
         "correlation_type": entity.correlation_type,
         "correlation_strength": correlation,
         "learned_active_range": (
@@ -138,10 +135,7 @@ def _area_config_snapshot(area: Area) -> dict[str, Any]:
         "decay": {"enabled": decay.enabled, "half_life": decay.half_life},
         "wasp_in_box": {
             "enabled": wasp.enabled,
-            "motion_timeout": wasp.motion_timeout,
-            "weight": wasp.weight,
             "max_duration": wasp.max_duration,
-            "verification_delay": wasp.verification_delay,
         },
         "weights": {
             "motion": weights.motion,
@@ -157,7 +151,6 @@ def _area_config_snapshot(area: Area) -> dict[str, Any]:
             "wifi_clients": weights.wifi_clients,
             "custom_binary": weights.custom_binary,
             "custom_numeric": weights.custom_numeric,
-            "wasp": weights.wasp,
         },
         "min_prior_override": getattr(config, "min_prior_override", None),
         "motion_timeout": sensors.motion_timeout,
@@ -193,6 +186,30 @@ def _health_snapshot(area: Area) -> dict[str, Any]:
     }
 
 
+def _prior_statistics(
+    coordinator: AreaOccupancyCoordinator, area_name: str, area: Area
+) -> dict[str, Any]:
+    """Where the prior comes from, and its statistics' state (#500)."""
+    prior = area.prior
+    series = coordinator.prior_statistics.series(area_name)
+    occupied, observed, *_ = series.accumulator.current if series else (0.0, 0.0)
+    return {
+        "source": prior.source,
+        "global_prior": round(prior.global_prior, 4)
+        if prior.global_prior is not None
+        else None,
+        "statistics_key": area.statistics_key,
+        "seeded": series.seeded if series else False,
+        "ready": series.ready if series else False,
+        "last_hour_written": series.last_written.isoformat()
+        if series and series.last_written
+        else None,
+        "pending_hours": len(series.pending) if series else 0,
+        "current_hour_occupied_seconds": round(occupied, 1),
+        "current_hour_observed_seconds": round(observed, 1),
+    }
+
+
 def _accuracy_days(
     coordinator: AreaOccupancyCoordinator, area_name: str
 ) -> dict[str, Any]:
@@ -212,20 +229,15 @@ def _accuracy_days(
         }
         for day, tally in list(days.items())[-14:]
     ]
-    # By calendar date, not the last N stored days: after a gap in the
-    # history those would reach back past the month.
-    cutoff = (
-        dt_util.now().date() - timedelta(days=ACCURACY_SUMMARY_DAYS - 1)
-    ).isoformat()
-    recent = [(day, tally) for day, tally in days.items() if day >= cutoff]
-    pooled = AccuracyTally()
-    for _day, tally in recent:
-        pooled.add(tally)
+    recent, pooled = pool_days(
+        days,
+        (dt_util.now().date() - timedelta(days=ACCURACY_SUMMARY_DAYS - 1)).isoformat(),
+    )
     return {
         "history": history,
         "last_30_days": {
             "days": len(recent),
-            "first_day": recent[0][0] if recent else None,
+            "first_day": recent[0] if recent else None,
             **accuracy_summary(
                 metrics_from_tally(pooled, min_class_seconds=ACCURACY_MIN_CLASS_SECONDS)
             ),
@@ -233,52 +245,7 @@ def _accuracy_days(
     }
 
 
-def _adjacency_snapshot(
-    coordinator: AreaOccupancyCoordinator, area_name: str
-) -> dict[str, Any]:
-    """Capture this tick's adjacency boost + decay modifier for the area.
-
-    Returns an empty dict (omitted from the diagnostic) when neither has
-    fired yet — for example before the first ``update`` tick or when
-    the area has no configured neighbours.
-    """
-    out: dict[str, Any] = {}
-
-    boost = coordinator.adjacency_boost_for(area_name)
-    if boost is not None:
-        out["boost"] = {
-            "fired": boost.fired,
-            "trajectory_prev": boost.trajectory_prev,
-            "trajectory_prev_prev": boost.trajectory_prev_prev,
-            "hour_of_week": boost.hour_of_week,
-            "raw_probability": boost.raw_probability,
-            "fallback_level": boost.fallback_level,
-            "observed_count": boost.observed_count,
-            "total_count": boost.total_count,
-            "logit_contribution": boost.logit_contribution,
-        }
-
-    modifier = coordinator.adjacency_decay_modifier_for(area_name)
-    if modifier is not None:
-        out["decay_modifier"] = {
-            "fired": modifier.fired,
-            "silence_score": modifier.silence_score,
-            "decay_modifier": modifier.decay_modifier,
-            # Per-neighbour breakdown: each entry is
-            # ``(neighbour, P_neighbour_lagged, P(target → neighbour | trajectory))``.
-            "silent_neighbours": [
-                {
-                    "neighbour": neighbour,
-                    "lagged_probability": lagged_p,
-                    "transition_probability": transition_p,
-                }
-                for neighbour, lagged_p, transition_p in modifier.silent_neighbours
-            ],
-        }
-    return out
-
-
-def _area_snapshot(
+def area_snapshot(
     coordinator: AreaOccupancyCoordinator, area_name: str, area: Area
 ) -> dict[str, Any]:
     """Capture a snapshot for a single area, defending each subsection.
@@ -315,70 +282,44 @@ def _area_snapshot(
             "decaying_entity_count": len(area.entities.decaying_entities),
             "entity_count": len(area.entities.entities),
         }
-        adjacency = _adjacency_snapshot(coordinator, area_name)
-        if adjacency:
-            current["adjacency"] = adjacency
+        # House-wide context (#690): the area's cells, and the logit offset
+        # its current one gives the prior.
+        house_counts = coordinator.house_context.counts_for(area_name)
+        if house_counts is not None:
+            current["house_context"] = house_counts.snapshot()
         accuracy = coordinator.accuracy_metrics_for(area_name)
         if accuracy is not None:
             current["accuracy"] = metrics_to_diagnostics(accuracy)
             current["accuracy"].update(_accuracy_days(coordinator, area_name))
-        estimator = coordinator.online_prior_for(area_name)
-        if estimator is not None:
-            now = dt_util.utcnow()
-            online_value = estimator.prior(now)
-            if online_value is not None:
-                db_prior = area.prior.global_prior
-                current["online_prior"] = {
-                    "shadow_mode": True,
-                    "value": round(online_value, 4),
-                    "db_prior": round(db_prior, 4) if db_prior is not None else None,
-                    "diff": round(online_value - db_prior, 4)
-                    if db_prior is not None
-                    else None,
-                    "observed_days": round(estimator.observed_days(now), 2),
-                    # Weekly-bucket extension (#500 phase 2)
-                    "observed_slots": estimator.observed_slot_count(),
-                    "days_within_tolerance": estimator.days_within_tolerance(
-                        ONLINE_PRIOR_DIFF_TOLERANCE
-                    ),
-                    "diff_tolerance": ONLINE_PRIOR_DIFF_TOLERANCE,
-                    # Recent daily worst-case divergence summaries; the
-                    # full 90-day history lives in the Store.
-                    "diff_history": estimator.state.diff_history[-14:],
-                    # Each completed day compared on its own (diff is the
-                    # share of the day); partial days don't count.
-                    "daily_days_within_tolerance": (
-                        estimator.daily_days_within_tolerance(
-                            ONLINE_PRIOR_DIFF_TOLERANCE
-                        )
-                    ),
-                    "daily_history": estimator.state.day_diff_history[-14:],
-                }
-        likelihood_shadow = coordinator.likelihood_shadow_for(area_name)
-        if likelihood_shadow is not None:
-            from .data.analysis import db_likelihoods  # noqa: PLC0415
-
-            comparison = likelihood_shadow.compare(db_likelihoods(area))
-            current["likelihood_shadow"] = {
-                "shadow_mode": True,
-                "engaged": False,
-                "max_diff": comparison["max_diff"],
-                "diff_tolerance": LIKELIHOOD_DIFF_TOLERANCE,
-                "days_within_tolerance": likelihood_shadow.days_within_tolerance(
-                    LIKELIHOOD_DIFF_TOLERANCE
-                ),
-                "diff_history": likelihood_shadow.state.diff_history[-14:],
-                "sensors": comparison["sensors"],
+        current["prior_statistics"] = _prior_statistics(coordinator, area_name, area)
+        sensors = coordinator.sensor_statistics.area(area_name)
+        current["sensor_statistics"] = {
+            "seeded": sensors.seeded if sensors else False,
+            "ready": sensors.ready if sensors else False,
+            "last_hour_written": sensors.last_written.isoformat()
+            if sensors and sensors.last_written
+            else None,
+            "pending_hours": len(sensors.pending) if sensors else 0,
+            "from_statistics": sorted(
+                entity_id
+                for entity_id, entity in area.entities.entities.items()
+                if entity.likelihood_source == "statistics"
+            ),
+        }
+        away_prior = coordinator.away_prior_for(area_name)
+        if away_prior is not None:
+            current["away"] = away_prior.snapshot(
+                area.prior.value, engaged=coordinator.household_away()
+            )
+        tracker = coordinator.room_tracker_for(area_name)
+        if tracker is not None:
+            current["room_tracker"] = {
+                **tracker.summary(),
+                "on_threshold": coordinator.on_threshold(area_name, area),
+                "clear_threshold": coordinator.clear_threshold(area_name),
+                # Engaged but decay turned off: the area keeps the old engine.
+                "in_use": area.room_tracker() is not None,
             }
-        away_shadow = coordinator.away_shadow_for(area_name)
-        if away_shadow is not None:
-            current["away"] = away_shadow.snapshot()
-        continuity = coordinator.continuity_for(area_name)
-        if continuity is not None and (summary := continuity.summary()):
-            current["continuity"] = summary
-        shower = coordinator.shower_shadow_for(area_name)
-        if shower is not None and (summary := shower.summary()):
-            current["shower_stretch"] = summary
         door_hold = coordinator.door_hold_for(area_name)
         current["door_hold"] = {
             "enabled": area.config.closed_door_hold,
@@ -387,12 +328,12 @@ def _area_snapshot(
         fusion = coordinator.fusion_learner_for(area_name)
         if fusion is not None:
             fusion_defaults = {
-                entity_id: getattr(entity, "effective_weight", entity.weight)
+                entity_id: entity.configured_weight
                 for entity_id, entity in area.entities.entities.items()
             }
-            current["fusion"] = fusion.snapshot(fusion_defaults)
+            current["fusion"] = fusion.snapshot(fusion_defaults, dt_util.utcnow())
         snapshot["current"] = current
-    except Exception as err:  # noqa: BLE001 — see docstring
+    except Exception as err:
         _LOGGER.warning(
             "Diagnostics: failed to compute current state for '%s': %s",
             area_name,
@@ -403,7 +344,7 @@ def _area_snapshot(
 
     try:
         snapshot["prior"] = area.prior.diagnostic_snapshot()
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         _LOGGER.warning(
             "Diagnostics: failed to read prior snapshot for '%s': %s",
             area_name,
@@ -429,7 +370,7 @@ def _area_snapshot(
             _entity_snapshot(entity, correlations.get(entity.entity_id))
             for entity in area.entities.entities.values()
         ]
-    except Exception as err:  # noqa: BLE001
+    except Exception as err:
         _LOGGER.warning(
             "Diagnostics: failed to capture entity snapshots for '%s': %s",
             area_name,
@@ -452,50 +393,30 @@ def _area_snapshot(
     return snapshot
 
 
-def _collect_db_stats(coordinator: AreaOccupancyCoordinator) -> dict[str, Any]:
-    """Collect database row counts and per-area cache freshness.
-
-    Runs on the executor pool — caller must wrap with async_add_executor_job.
-    """
-    db = coordinator.db
-    stats: dict[str, Any] = {}
-
-    try:
-        with db.get_session() as session:
-            stats["interval_count"] = session.query(db.Intervals).count()
-            stats["prior_count"] = session.query(db.Priors).count()
-            stats["correlation_count"] = session.query(db.Correlations).count()
-            stats["entity_count"] = session.query(db.Entities).count()
-            stats["area_count"] = session.query(db.Areas).count()
-    except _DB_EXCEPTIONS as err:
-        _LOGGER.warning(
-            "Diagnostics: failed to read DB row counts: %s", err, exc_info=True
-        )
-        stats["counts_error"] = repr(err)
-
-    cache_status: dict[str, dict[str, Any]] = {}
-    for area_name in coordinator.areas:
-        try:
-            cache_status[area_name] = {
-                "valid": queries.is_occupied_intervals_cache_valid(db, area_name),
-            }
-        except _DB_EXCEPTIONS as err:
-            _LOGGER.warning(
-                "Diagnostics: failed to check cache validity for '%s': %s",
-                area_name,
-                err,
-                exc_info=True,
-            )
-            cache_status[area_name] = {"error": repr(err)}
-    stats["occupied_intervals_cache"] = cache_status
-
-    return stats
+def _storage_section(coordinator: AreaOccupancyCoordinator) -> dict[str, Any]:
+    """Where learning is kept, and how far the upgrade's seeding has got (#721)."""
+    zones: dict[str, Any] = {}
+    for key in coordinator.zone_members():
+        series = coordinator.zone_statistics.series(key)
+        zones[key] = {
+            "seeded": series.seeded if series else False,
+            "ready": series.ready if series else False,
+        }
+    return {
+        # Long-term statistics and Stores; the old database is only read
+        # to seed them, from a copy, until migrated is true.
+        "backend": "statistics",
+        "migrated_from_database": coordinator.learned_state.migrated,
+        "all_seeded": coordinator.statistics_seeded(),
+        "zones": zones,
+    }
 
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
     """Return a diagnostic snapshot of integration runtime state."""
+    del hass  # The platform's signature; everything comes from the entry.
     coordinator: AreaOccupancyCoordinator | None = getattr(entry, "runtime_data", None)
     if coordinator is None:
         return {
@@ -525,38 +446,32 @@ async def async_get_config_entry_diagnostics(
         integration_section["config_error"] = repr(err)
 
     areas_section = [
-        _area_snapshot(coordinator, area_name, area)
+        area_snapshot(coordinator, area_name, area)
         for area_name, area in coordinator.areas.items()
     ]
 
     try:
-        database_section = await hass.async_add_executor_job(
-            _collect_db_stats, coordinator
-        )
-    except Exception as err:  # noqa: BLE001 — executor failure is opaque
+        storage_section = _storage_section(coordinator)
+    except Exception as err:
         _LOGGER.warning(
-            "Diagnostics: failed to dispatch DB stats collection: %s",
-            err,
-            exc_info=True,
+            "Diagnostics: failed to describe storage: %s", err, exc_info=True
         )
-        database_section = {"error": repr(err)}
+        storage_section = {"error": repr(err)}
 
     transitions = coordinator.transition_shadow
-    comparison = transitions.compare(coordinator.db_transition_counts())
     return {
         "integration": integration_section,
         "areas": areas_section,
-        "database": database_section,
-        # Area transitions learned live, beside the database's (#603).
-        "transition_shadow": {
-            "shadow_mode": True,
-            "engaged": False,
-            "max_diff": comparison["max_diff"],
-            "diff_tolerance": TRANSITION_DIFF_TOLERANCE,
-            "days_within_tolerance": transitions.days_within_tolerance(
-                TRANSITION_DIFF_TOLERANCE
-            ),
-            "diff_history": transitions.state.diff_history[-14:],
-            "chains": comparison["chains"],
+        "storage": storage_section,
+        # Area transitions, learned live (#603), for sojourn and prediction.
+        "transitions": {
+            "seeded": transitions.state.seeded,
+            "chains": len(transitions.snapshot_counts()),
         },
+        # Away mode (#584): what the phones say, and whether motion has
+        # overridden them.
+        "household": coordinator.household_snapshot(),
+        # House-wide context (#690): the current context and the hourly
+        # series' state.
+        "house_context": coordinator.house_context.snapshot(),
     }

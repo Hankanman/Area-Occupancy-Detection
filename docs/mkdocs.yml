@@ -110,15 +110,17 @@ nav:
       - Prior Learning: features/prior-learning.md
       - Sensor Likelihoods: features/likelihood.md
       - Sensor Correlation: features/sensor-correlation.md
-      - Adjacent Areas: features/adjacent-areas.md
+      - Adjacent Areas and House Context: features/adjacent-areas.md
       - Wasp in Box: features/wasp-in-box.md
       - Sleep Presence: features/sleep-presence.md
       - Activity Detection: features/activity-detection.md
       - Bathrooms and Showers: features/bathrooms.md
+      - Room Tracker: features/room-tracker.md
       - Decay: features/decay.md
       - Entities: features/entities.md
       - Sensor Health: features/sensor-health.md
       - Services: features/services.md
+      - Sharing Your Data: features/sharing-data.md
       - Time Priors Card: features/time-priors-card.md
   - Technical:
       - Deep Dive: technical/deep-dive.md
@@ -130,9 +132,11 @@ nav:
       - Time Prior Flow: technical/time-prior-flow.md
       - Occupancy Forecast: technical/occupancy-forecast.md
       - Transition Learning: technical/transition-learning.md
+      - "Room Tracker: the Sojourn Model": technical/room-tracker.md
       - Entity Evidence: technical/entity-evidence.md
       - Likelihood Calculation: technical/likelihood-calculation.md
-      - Database Schema: technical/database-schema.md
+      - Where Learning Is Kept: technical/learning-storage.md
+      - Database Schema (legacy): technical/database-schema.md
       - Pre-Releases: technical/prerelease.md
       - Diagnostics: technical/diagnostics.md
       - Debugging: technical/debug.md

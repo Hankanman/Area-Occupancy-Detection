@@ -8,25 +8,30 @@ This represents a single device area in the multi-area architecture.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.util import dt as dt_util
 
 from ..const import (
-    AWAY_PRIOR,
     DEVICE_MANUFACTURER,
     DEVICE_MODEL,
     DEVICE_SW_VERSION,
     DOMAIN,
     MIN_PROBABILITY,
 )
-from ..data.activity import ActivityId, DetectedActivity, detect_activity
-from ..data.adjacency import apply_logit_boost
+from ..data.activity import (
+    ActivityId,
+    DetectedActivity,
+    activity_fits_purpose,
+    detect_activity,
+)
+from ..data.activity_learning import ActivityModel
 from ..data.analysis import start_prior_analysis
 from ..data.door_hold import DoorHold
 from ..data.entity_type import InputType
 from ..data.health import HealthMonitor, delete_pipeline_repairs
+from ..data.room_tracker import RoomTracker
 from ..utils import (
     activity_boost_fade,
     apply_activity_boost,
@@ -36,6 +41,7 @@ from ..utils import (
     logit,
     presence_probability as calc_presence,
     sigmoid,
+    tracker_presence_probability,
 )
 
 if TYPE_CHECKING:
@@ -143,13 +149,21 @@ class Area:
 
         # Entity IDs for platform entities (set by platform modules)
         self.occupancy_entity_id: str | None = None
-        self.wasp_entity_id: str | None = None
         self.sleep_entity_id: str | None = None
 
+        # Learned from the area's tags (#788); None until a fit finds an
+        # activity ready, and the rules alone decide.
+        self.activity_model: ActivityModel | None = None
         # Activity detection cache
         self._activity_cache: DetectedActivity | None = None
         self._activity_cache_key: (
-            tuple[frozenset[str], float, frozenset[tuple[str, str | None, bool]]] | None
+            tuple[
+                frozenset[str],
+                float,
+                frozenset[tuple[str, str | None, bool]],
+                tuple[int, frozenset[tuple[str, bool]]] | None,
+            ]
+            | None
         ) = None
 
     @property
@@ -196,6 +210,11 @@ class Area:
                 sensor_repairs=self.coordinator.sensor_health_repairs,
             )
         return self._health_monitor
+
+    @property
+    def statistics_key(self) -> str:
+        """The key of the area's long-term statistics: its id, which survives a rename."""
+        return self.config.area_id or self.area_name
 
     async def run_prior_analysis(self) -> None:
         """Run prior analysis for this area."""
@@ -276,32 +295,22 @@ class Area:
         return calc_combined(presence, env)
 
     def probability(self) -> float:
-        """Calculate occupancy probability with activity- and adjacency-based boosts.
+        """Calculate occupancy probability with the activity boost.
 
-        Three-phase calculation:
-        1. ``_base_probability()`` computes sensor-only probability.
+        Two phases:
+        1. ``_base_probability()`` computes the sensor-only probability,
+           from the prior in force (:meth:`area_prior`: away mode and the
+           house-wide context, #584 and #690, act there).
         2. Activity detection runs against the base probability;
            a strong activity boosts in logit space.
-        3. The adjacency boost (Phase 4) bends the result toward what
-           the household's learned transitions suggest comes next given
-           the recent trajectory.
 
         Returns:
             Probability value (0.0-1.0)
         """
         return self._probability_from_base(self._base_probability())
 
-    def away_adjusted_probability(self) -> float:
-        """The probability with the away prior in place of the learned one.
-
-        Shadow mode (#584): computed while the away-mode entity is on and
-        recorded beside the live probability, never used for occupancy.
-        Same pipeline as :meth:`probability`, only the prior differs.
-        """
-        return self._probability_from_base(self._base_probability(prior=AWAY_PRIOR))
-
     def _probability_from_base(self, base: float) -> float:
-        """Apply the activity and adjacency boosts to a base probability."""
+        """Apply the activity boost and the door hold to a base probability."""
         is_occupied = base >= self.config.threshold
 
         activity = detect_activity(self, base_probability=base, is_occupied=is_occupied)
@@ -317,10 +326,6 @@ class Area:
                 activity.occupancy_boost,
                 activity.confidence * activity_boost_fade(base, self.config.threshold),
             )
-
-        boost = self.coordinator.adjacency_boost_for(self.area_name)
-        if boost is not None:
-            result = apply_logit_boost(result, boost)
         return self._apply_door_hold(result)
 
     def _apply_door_hold(self, result: float) -> float:
@@ -330,6 +335,10 @@ class Area:
         what the sensors say and nothing can dilute it.
         """
         if not self.config.closed_door_hold:
+            return result
+        if self.room_tracker() is not None:
+            # A shut door is already in the tracker: nobody leaves without
+            # it opening, which is a signal (#743).
             return result
         hold = self.coordinator.door_hold_for(self.area_name)
         if not isinstance(hold, DoorHold):
@@ -351,8 +360,8 @@ class Area:
         Wi-Fi client-count sensors to determine presence likelihood.
 
         Args:
-            prior: Prior to use instead of the area's learned one (the
-                away shadow, #584). ``None`` uses ``self.prior.value``.
+            prior: Prior to use instead of the one in force. ``None`` uses
+                :meth:`area_prior`.
 
         Returns:
             Probability value (0.0-1.0)
@@ -362,13 +371,41 @@ class Area:
             return MIN_PROBABILITY
 
         correlations = self._get_entity_correlations()
+        prior_in_force = self.area_prior() if prior is None else prior
+        tracker = self.room_tracker()
+        if tracker is not None:
+            # On its room tracker (#743): the tracker stands in for the
+            # motion and media sensors, their fades and the prior.
+            return tracker_presence_probability(
+                entities,
+                tracker.probability,
+                tracker.state.channels,
+                prior=prior_in_force,
+                correlations=correlations,
+                threshold=self.config.threshold,
+            )
 
         return calc_presence(
             entities,
-            prior=self.prior.value if prior is None else prior,
+            prior=prior_in_force,
             correlations=correlations,
             threshold=self.config.threshold,
         )
+
+    def room_tracker(self) -> RoomTracker | None:
+        """The area's room tracker when it is engaged, else None.
+
+        Engaged once it has a week of history and passes its own check
+        (see ``data/room_tracker.py``). Never for an area with decay turned
+        off: there the user has asked for the room not to be held.
+        """
+        if not self.config.decay.enabled:
+            return None
+        getter = getattr(self.coordinator, "room_tracker_for", None)
+        tracker = getter(self.area_name) if callable(getter) else None
+        if isinstance(tracker, RoomTracker) and tracker.engaged:
+            return tracker
+        return None
 
     def environmental_confidence(self) -> float:
         """Calculate environmental support confidence.
@@ -399,14 +436,17 @@ class Area:
         return self.coordinator.get_cached_correlations(self.area_name)
 
     def area_prior(self) -> float:
-        """Get the area's baseline occupancy prior from historical data.
+        """The prior in force: P(area occupied) before any sensor evidence.
 
-        This returns the pure P(area occupied) without any sensor weighting.
+        The learned prior (``self.prior.value``) normally, and the area's
+        away prior while the house is away (#584).
 
         Returns:
             Prior probability (0.0-1.0)
         """
-        return self.prior.value
+        return self.coordinator.prior_in_force(
+            self.area_name, self.prior.value, self.config.threshold
+        )
 
     def decay(self) -> float:
         """Calculate the current decay probability (0.0-1.0) for this area.
@@ -433,10 +473,55 @@ class Area:
     def occupied(self) -> bool:
         """Return the current occupancy state (True/False) for this area.
 
+        On its room tracker, an occupied area stays occupied until the
+        probability falls below the clear level (the coordinator's latch).
+
         Returns:
             True if occupied, False otherwise
         """
-        return self.probability() >= self.config.threshold
+        probability = self.probability()
+        if self.room_tracker() is None:
+            return probability >= self.config.threshold
+        coordinator = self.coordinator
+        if probability >= coordinator.on_threshold(self.area_name, self):
+            return True
+        return coordinator.occupied_latch(self.area_name) and probability >= (
+            coordinator.clear_threshold(self.area_name)
+        )
+
+    def _tick_entry(self) -> dict[str, Any] | None:
+        """This area's figures from the coordinator's latest refresh, if any."""
+        # None until the first refresh, whatever the coordinator's type says.
+        data: dict[str, Any] | None = self.coordinator.data
+        if not data:
+            return None
+        entry = data.get(self.area_name)
+        return cast("dict[str, Any]", entry) if isinstance(entry, dict) else None
+
+    def tick_probability(self) -> float:
+        """The probability the coordinator's latest refresh worked out.
+
+        For what shows a refresh's result (the entities, the All Areas and
+        floor figures, the Occupancy page): read from the refresh instead
+        of recalculated by every reader, which cost several full
+        recalculations per area per refresh. Before the first refresh it
+        is ``probability()``. The integration's own logic keeps calling
+        ``probability()``, as it needs the value at that moment.
+        """
+        entry = self._tick_entry()
+        if entry is None:
+            return self.probability()
+        return float(entry["probability"])
+
+    def tick_occupied(self) -> bool:
+        """Whether the coordinator's latest refresh found the area occupied.
+
+        The counterpart of :meth:`tick_probability` for :meth:`occupied`.
+        """
+        entry = self._tick_entry()
+        if entry is None:
+            return self.occupied()
+        return bool(entry["occupied"])
 
     def detected_activity(self) -> DetectedActivity:
         """Detect the current activity in this area.
@@ -457,7 +542,15 @@ class Area:
         )
         base = self._base_probability()
         prob = round(base, 4)
-        cache_key = (active_ids, prob, media)
+        model = self.activity_model
+        # The learned model reads every sensor it knows, unknown left out:
+        # that whole snapshot is part of the key (an inactive sensor going
+        # unavailable changes the answer, not the active set).
+        evidence = self._learned_evidence(model) if model is not None else None
+        learned_key = (
+            (id(model), frozenset(evidence.items())) if evidence is not None else None
+        )
+        cache_key = (active_ids, prob, media, learned_key)
 
         if self._activity_cache_key == cache_key and self._activity_cache is not None:
             return self._activity_cache
@@ -465,9 +558,48 @@ class Area:
         result = detect_activity(
             self, base_probability=base, is_occupied=base >= self.config.threshold
         )
+        if (
+            model is not None
+            and evidence is not None
+            and result.activity_id != ActivityId.UNOCCUPIED
+        ):
+            result = self._learned_activity(model, evidence, result)
         self._activity_cache = result
         self._activity_cache_key = cache_key
         return result
+
+    def _learned_evidence(self, model: ActivityModel) -> dict[str, bool]:
+        """Each sensor the model knows: active or not, unknown left out."""
+        evidence: dict[str, bool] = {}
+        for entity_id in model.entity_types:
+            entity = self.entities.entities.get(entity_id)
+            active = entity.evidence if entity is not None else None
+            if active is not None:
+                evidence[entity_id] = active
+        return evidence
+
+    def _learned_activity(
+        self, model: ActivityModel, evidence: dict[str, bool], rule: DetectedActivity
+    ) -> DetectedActivity:
+        """The tags' answer where it is confident, else the rules' (#788).
+
+        Only for the sensor: the probability takes its boost from the rules
+        in :meth:`_probability_from_base`, so learning never moves occupancy.
+        """
+        purpose = self.purpose.purpose
+        allowed = [
+            a for a in model.ready if activity_fits_purpose(ActivityId(a), purpose)
+        ]
+        learned = model.predict(evidence, allowed)
+        if learned is None:
+            return rule
+        return DetectedActivity(
+            activity_id=ActivityId(learned.activity_id),
+            confidence=learned.confidence,
+            matching_indicators=learned.matching,
+            # Not applied anywhere: occupancy reads the rules' boost.
+            occupancy_boost=0.0,
+        )
 
     def threshold(self) -> float:
         """Return the current occupancy threshold (0.0-1.0) for this area.

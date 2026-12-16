@@ -18,6 +18,11 @@ def _mock_area(**overrides: object) -> MagicMock:
     """Create a mock area with exclude_from_all_areas defaulting to False."""
     area = MagicMock()
     area.config.exclude_from_all_areas = False
+    # At a refresh, the stored figures are what probability()/occupied()
+    # give, so the mocks answer the tick reads from whatever a test sets.
+    # Looked up at call time: tests replace probability/occupied later.
+    area.tick_probability.side_effect = lambda: area.probability()  # noqa: PLW0108
+    area.tick_occupied.side_effect = lambda: area.occupied()  # noqa: PLW0108
     for key, value in overrides.items():
         setattr(area, key, value)
     return area
@@ -32,11 +37,11 @@ class TestAllAreas:
         device_info = all_areas.device_info()
 
         assert device_info is not None
-        assert device_info["identifiers"] == {("area_occupancy", ALL_AREAS_IDENTIFIER)}
-        assert device_info["name"] == "All Areas"
-        assert device_info["manufacturer"] == DEVICE_MANUFACTURER
-        assert device_info["model"] == DEVICE_MODEL
-        assert device_info["sw_version"] == DEVICE_SW_VERSION
+        assert device_info.identifiers == {("area_occupancy", ALL_AREAS_IDENTIFIER)}
+        assert device_info.name == "All Areas"
+        assert device_info.manufacturer == DEVICE_MANUFACTURER
+        assert device_info.model == DEVICE_MODEL
+        assert device_info.sw_version == DEVICE_SW_VERSION
 
     @pytest.mark.parametrize(
         ("method_name", "value1", "value2", "expected"),

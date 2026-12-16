@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -15,17 +17,20 @@ from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinato
 from custom_components.area_occupancy.data import activity as activity_module
 from custom_components.area_occupancy.data.activity import (
     ACTIVITY_DEFINITIONS,
+    NON_ACTIVITY_STATES,
     ActivityDefinition,
     ActivityId,
     DetectedActivity,
     Indicator,
     _environmental_signal_strength,
+    activity_fits_purpose,
     detect_activity,
 )
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
+from custom_components.area_occupancy.data.tags import ACTIVITIES
 from custom_components.area_occupancy.data.types import GaussianParams
 
 # ruff: noqa: SLF001
@@ -104,25 +109,33 @@ def _make_area(
 class TestEnvironmentalSignalStrength:
     """Test _environmental_signal_strength helper."""
 
-    def test_elevated_full_signal(self) -> None:
-        """Value at mean_occupied → 1.0."""
-        assert _environmental_signal_strength(25.0, 25.0, 20.0, "elevated") == 1.0
+    def test_elevated_zero_at_the_occupied_mean(self) -> None:
+        """An ordinary visit reads about the occupied mean: no signal."""
+        assert _environmental_signal_strength(25.0, 25.0, 20.0, "elevated", 2.0) == 0.0
 
-    def test_elevated_zero_signal(self) -> None:
-        """Value at mean_unoccupied → 0.0."""
-        assert _environmental_signal_strength(20.0, 25.0, 20.0, "elevated") == 0.0
+    def test_elevated_zero_between_the_means(self) -> None:
+        """Above the empty room but below the occupied mean: no signal."""
+        assert _environmental_signal_strength(22.5, 25.0, 20.0, "elevated", 2.0) == 0.0
 
-    def test_elevated_midpoint(self) -> None:
-        """Value halfway between means → 0.5."""
-        assert _environmental_signal_strength(22.5, 25.0, 20.0, "elevated") == 0.5
+    def test_elevated_ramps_over_one_occupied_std(self) -> None:
+        """Half a std past the occupied mean is half strength."""
+        assert _environmental_signal_strength(26.0, 25.0, 20.0, "elevated", 2.0) == 0.5
 
-    def test_elevated_clamped_above(self) -> None:
-        """Value above mean_occupied → clamped to 1.0."""
-        assert _environmental_signal_strength(30.0, 25.0, 20.0, "elevated") == 1.0
+    def test_elevated_full_one_std_past_and_clamped(self) -> None:
+        assert _environmental_signal_strength(27.0, 25.0, 20.0, "elevated", 2.0) == 1.0
+        assert _environmental_signal_strength(40.0, 25.0, 20.0, "elevated", 2.0) == 1.0
 
-    def test_elevated_clamped_below(self) -> None:
-        """Value below mean_unoccupied → clamped to 0.0."""
-        assert _environmental_signal_strength(15.0, 25.0, 20.0, "elevated") == 0.0
+    def test_elevated_without_a_spread_ramps_over_the_span(self) -> None:
+        """No usable std: the ramp is one span long rather than a step."""
+        assert _environmental_signal_strength(27.5, 25.0, 20.0, "elevated") == 0.5
+
+    def test_elevated_when_occupied_reads_lower(self) -> None:
+        """The direction follows the span's sign."""
+        assert _environmental_signal_strength(19.0, 20.0, 25.0, "elevated", 2.0) == 0.5
+
+    def test_always_damp_room_short_visit_is_not_a_shower(self) -> None:
+        """68% empty, 72% occupied on average: a 70% visit scores nothing."""
+        assert _environmental_signal_strength(70.0, 72.0, 68.0, "elevated", 6.0) == 0.0
 
     def test_suppressed_full_signal(self) -> None:
         """Illuminance at mean_occupied (low) → 1.0 for suppressed."""
@@ -481,12 +494,30 @@ class TestGracefulDegradation:
             },
         )
         result = detect_activity(area)
-        # Without humidity signal, showering still possible from motion+door,
-        # but humidity indicator scores 0 (has sensors but no params).
-        assert result.activity_id in (
-            ActivityId.SHOWERING,
-            ActivityId.BATHING,
+        # The humidity indicator scores 0 (no learned params), and door plus
+        # motion alone don't name a wet-room activity (#791).
+        assert result.activity_id == ActivityId.IDLE
+
+    def test_a_toilet_with_door_and_motion_is_idle(self) -> None:
+        """#791: no humidity or temperature sensor, so never bathing."""
+        motion = _make_entity("binary_sensor.m1", InputType.MOTION, evidence=True)
+        door = _make_entity("binary_sensor.door", InputType.DOOR, evidence=True)
+        area = _make_area(
+            purpose=AreaPurpose.BATHROOM,
+            entities_by_type={InputType.MOTION: [motion], InputType.DOOR: [door]},
         )
+        assert detect_activity(area).activity_id == ActivityId.IDLE
+
+    def test_wet_rooms_need_wet_evidence(self) -> None:
+        """Only the bathroom rules require humidity or temperature."""
+        required = {
+            d.activity_id: d.requires_any
+            for d in ACTIVITY_DEFINITIONS
+            if d.requires_any
+        }
+        assert set(required) == {ActivityId.SHOWERING, ActivityId.BATHING}
+        for types in required.values():
+            assert types == {InputType.HUMIDITY, InputType.TEMPERATURE}
 
     def test_missing_sensors_reduce_confidence(self) -> None:
         """Missing sensor types reduce confidence via total weight normalization."""
@@ -522,6 +553,7 @@ class TestAreaDetectedActivityCache:
 
         # Initialize cache attributes.
         area._activity_cache = None
+        area.activity_model = None
         area._activity_cache_key = None
 
         # Call the real method by using the unbound method pattern.
@@ -529,7 +561,8 @@ class TestAreaDetectedActivityCache:
         assert result1.activity_id == ActivityId.UNOCCUPIED
 
         # Now set up a cached result.
-        cache_key = (frozenset(), round(0.3, 4), frozenset())
+        # The last part is the learned model in use (#788): none here.
+        cache_key = (frozenset(), round(0.3, 4), frozenset(), None)
         area._activity_cache_key = cache_key
         area._activity_cache = result1
 
@@ -550,6 +583,7 @@ class TestAreaDetectedActivityCache:
         area.entities.active_entities = []
         area._base_probability.return_value = 0.3
         area._activity_cache = None
+        area.activity_model = None
         area._activity_cache_key = None
 
         result1 = Area.detected_activity(area)
@@ -819,9 +853,15 @@ class TestActivityIdEnum:
             assert isinstance(activity.value, str)
             assert len(activity.value) > 0
 
-    def test_expected_members(self) -> None:
-        """Verify expected members exist."""
-        expected = {
+    def test_one_list_with_tags(self) -> None:
+        """The sensor's states are the tag activities plus idle and unoccupied."""
+        actual = {a.value for a in ActivityId}
+        assert actual == set(ACTIVITIES) | {"idle", "unoccupied"}
+        assert {a.value for a in NON_ACTIVITY_STATES} == {"idle", "unoccupied"}
+
+    def test_existing_states_keep_their_values(self) -> None:
+        """States from before #788 keep their values: history and automations."""
+        before = {
             "bathing",
             "cooking",
             "eating",
@@ -833,8 +873,31 @@ class TestActivityIdEnum:
             "watching_tv",
             "working",
         }
-        actual = {a.value for a in ActivityId}
-        assert actual == expected
+        assert before <= {a.value for a in ActivityId}
+
+    def test_every_state_has_a_label(self) -> None:
+        """strings.json and en.json label every state the sensor can take."""
+        root = Path(activity_module.__file__).parent.parent
+        for rel in ("strings.json", "translations/en.json"):
+            data = json.loads((root / rel).read_text(encoding="utf-8"))
+            states = data["entity"]["sensor"]["detected_activity"]["state"]
+            assert set(states) == {a.value for a in ActivityId}, rel
+
+    def test_rules_fit_their_tag_purposes(self) -> None:
+        """A rule is only offered where the tag list says the activity fits."""
+        for defn in ACTIVITY_DEFINITIONS:
+            assert defn.purposes, defn.activity_id
+            for purpose in defn.purposes:
+                assert activity_fits_purpose(defn.activity_id, purpose), (
+                    defn.activity_id,
+                    purpose,
+                )
+
+    def test_fits_purpose(self) -> None:
+        """Purposes come from the tag list; idle and unoccupied fit nowhere."""
+        assert activity_fits_purpose(ActivityId.BARBECUE, AreaPurpose.GARDEN)
+        assert not activity_fits_purpose(ActivityId.BARBECUE, AreaPurpose.BATHROOM)
+        assert not activity_fits_purpose(ActivityId.IDLE, AreaPurpose.SOCIAL)
 
 
 # ─── Device Class Filtering ─────────────────────────────────────────

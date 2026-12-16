@@ -20,6 +20,7 @@ from ..const import (
 )
 from .entity_type import InputType
 from .purpose import AreaPurpose
+from .tags import ACTIVITIES
 
 if TYPE_CHECKING:
     from ..area.area import Area
@@ -41,18 +42,76 @@ _MIN_SEPARATION_IN_STD = 0.5
 
 
 class ActivityId(StrEnum):
-    """Detectable activities."""
+    """The Detected activity sensor's states (#788).
 
-    BATHING = "bathing"
-    COOKING = "cooking"
-    EATING = "eating"
+    One list with tags: every activity in ``data.tags.ACTIVITIES``, plus
+    ``idle`` (occupied, no activity recognised) and ``unoccupied``, the two
+    states that aren't activities. Only activities with a rule in
+    ``ACTIVITY_DEFINITIONS`` are detected today; the rest are states the
+    sensor can take once an area's tags teach it them.
+    """
+
     IDLE = "idle"
-    LISTENING_TO_MUSIC = "listening_to_music"
-    SHOWERING = "showering"
-    SLEEPING = "sleeping"
     UNOCCUPIED = "unoccupied"
+    # Rest
+    SLEEPING = "sleeping"
+    NAPPING = "napping"
+    RELAXING = "relaxing"
+    READING = "reading"
     WATCHING_TV = "watching_tv"
+    LISTENING_TO_MUSIC = "listening_to_music"
+    GAMING = "gaming"
+    # Work and study
     WORKING = "working"
+    STUDYING = "studying"
+    CALL = "call"
+    # Food
+    COOKING = "cooking"
+    BARBECUE = "barbecue"
+    EATING = "eating"
+    WASHING_UP = "washing_up"
+    # Personal care
+    SHOWERING = "showering"
+    BATHING = "bathing"
+    USING_THE_TOILET = "using_the_toilet"
+    GETTING_READY = "getting_ready"
+    # People
+    GUESTS = "guests"
+    SOCIALISING = "socialising"
+    PLAYING = "playing"
+    CHILDCARE = "childcare"
+    PETS = "pets"
+    # Activity
+    EXERCISING = "exercising"
+    HOBBY = "hobby"
+    DIY = "diy"
+    GARDENING = "gardening"
+    CAR = "car"
+    # Housework
+    CLEANING = "cleaning"
+    TIDYING = "tidying"
+    LAUNDRY = "laundry"
+    STORAGE = "storage"
+    # Movement
+    PASSING_THROUGH = "passing_through"
+    ARRIVING_OR_LEAVING = "arriving_or_leaving"
+    # Anything else
+    OTHER = "other"
+
+
+# The two states that aren't activities.
+NON_ACTIVITY_STATES: frozenset[ActivityId] = frozenset(
+    {ActivityId.IDLE, ActivityId.UNOCCUPIED}
+)
+
+
+def activity_fits_purpose(activity_id: ActivityId, purpose: AreaPurpose) -> bool:
+    """Whether ``activity_id`` may be detected in an area with ``purpose``.
+
+    The purposes come from the tag list (``data.tags.ACTIVITIES``), so tags
+    and detection agree on where an activity can happen.
+    """
+    return purpose in ACTIVITIES.get(activity_id.value, frozenset())
 
 
 class EnvironmentalCondition(StrEnum):
@@ -99,6 +158,14 @@ class ActivityDefinition:
     min_match_weight: float = 0.3
     purposes: frozenset[AreaPurpose] = frozenset()
     occupancy_boost: float = 0.0
+    # When set, at least one indicator of these types must score above zero:
+    # the activity is never named from the other, generic indicators alone.
+    requires_any: frozenset[InputType] = frozenset()
+
+
+_WET_EVIDENCE: frozenset[InputType] = frozenset(
+    {InputType.HUMIDITY, InputType.TEMPERATURE}
+)
 
 
 @dataclass
@@ -137,6 +204,7 @@ ACTIVITY_DEFINITIONS: tuple[ActivityDefinition, ...] = (
         ),
         purposes=frozenset({AreaPurpose.BATHROOM}),
         occupancy_boost=ACTIVITY_BOOST_HIGH,
+        requires_any=_WET_EVIDENCE,
     ),
     ActivityDefinition(
         activity_id=ActivityId.BATHING,
@@ -159,6 +227,7 @@ ACTIVITY_DEFINITIONS: tuple[ActivityDefinition, ...] = (
         min_match_weight=0.3,
         purposes=frozenset({AreaPurpose.BATHROOM}),
         occupancy_boost=ACTIVITY_BOOST_HIGH,
+        requires_any=_WET_EVIDENCE,
     ),
     ActivityDefinition(
         activity_id=ActivityId.COOKING,
@@ -327,11 +396,16 @@ def _environmental_signal_strength(
     mean_occupied: float,
     mean_unoccupied: float,
     condition: str | None,
+    std_occupied: float = 0.0,
 ) -> float:
     """Compute 0-1 signal strength for an environmental reading.
 
-    Uses learned Gaussian means to determine how far the current value
-    has moved from unoccupied toward occupied (or away, for suppressed).
+    "suppressed" uses learned Gaussian means to measure how far the value has
+    dropped below the unoccupied mean. "elevated" counts only readings past
+    the occupied mean, ramping to full strength one occupied standard
+    deviation beyond it: a room that is always damp reads above its empty
+    mean for every visit, so a position between the two means (the old rule)
+    named every short visit a shower.
 
     Returns 0.0 when means are too close to distinguish or when any input
     is not a finite number.
@@ -348,11 +422,16 @@ def _environmental_signal_strength(
     if abs(span) < _MIN_MEAN_SPAN:
         return 0.0
 
-    # NOTE: "elevated" measures movement toward the occupied mean (sign
-    # follows ``span``); "suppressed" measures a drop below the unoccupied
-    # mean regardless of ``span``'s sign. Behaviour intentionally unchanged.
     if condition == EnvironmentalCondition.ELEVATED:
-        position = (value - mean_unoccupied) / span
+        # Past the occupied mean, in the direction the span points. A
+        # non-positive spread falls back to the span, so the ramp is never
+        # a step.
+        spread = (
+            std_occupied
+            if math.isfinite(std_occupied) and std_occupied > 0
+            else abs(span)
+        )
+        position = math.copysign(1.0, span) * (value - mean_occupied) / spread
     elif condition == EnvironmentalCondition.SUPPRESSED:
         position = (mean_unoccupied - value) / abs(span)
     else:
@@ -522,6 +601,7 @@ def _score_environmental_indicator(
             params.mean_occupied,
             params.mean_unoccupied,
             indicator.environmental_condition,
+            params.std_occupied,
         )
 
         best_strength = _update_best(best_strength, matched_ids, entity_id, strength)
@@ -593,6 +673,7 @@ def detect_activity(
 
         matched_weight = 0.0
         all_matched_ids: list[str] = []
+        required_seen = not defn.requires_any
 
         for indicator in defn.indicators:
             score, matched_ids = _score_indicator(
@@ -604,6 +685,13 @@ def detect_activity(
                 continue
             matched_weight += score
             all_matched_ids.extend(matched_ids)
+            if score > 0 and indicator.input_type in defn.requires_any:
+                required_seen = True
+
+        # A wet-room activity needs its own evidence (#791): door and
+        # motion alone are just someone in the room.
+        if not required_seen:
+            continue
 
         # Raw matched weight must meet the minimum threshold to prevent
         # single-sensor false positives after normalization.

@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 import contextlib
 from dataclasses import asdict
+from datetime import timedelta
+from functools import partial
+import json
 import logging
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
-import voluptuous as vol
+import probatio as vol
 
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.components.recorder import get_instance, history
+from homeassistant.core import HomeAssistant, ServiceCall, State, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
@@ -34,10 +40,18 @@ from .const import (
     DEFAULT_PURPOSE,
     DEVICE_SW_VERSION,
     DOMAIN,
+    ROOM_TRACKER_BACKFILL_DAYS,
+    ROOM_TRACKER_BACKFILL_MAX_DAYS,
 )
+from .data import statistics_store
 from .data.forecast import build_aggregate_time_priors, build_area_time_priors
+from .data.house_context import HOUSE_STATISTICS_KEY, house_series
 from .data.prior import DEFAULT_SLOT_MINUTES, PRIOR_FACTOR
+from .data.prompts import MAX_PROMPTS
 from .data.purpose import get_default_decay_half_life
+from .data.tags import ACTIVITIES, MAX_ACTIVITIES, MAX_NOTE_LENGTH, TagError, tag_store
+from .data.training_export import Point, RawArea, RawSensor, build_export
+from .panel import async_area_prompts, tagged_areas
 from .utils import get_coordinator
 
 if TYPE_CHECKING:
@@ -52,9 +66,60 @@ PURGE_AREA_HISTORY_SCHEMA = vol.Schema(
     }
 )
 
+BACKFILL_ROOM_TRACKER_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
+        vol.Optional("days", default=ROOM_TRACKER_BACKFILL_DAYS): vol.All(
+            vol.Coerce(float), vol.Range(min=1, max=ROOM_TRACKER_BACKFILL_MAX_DAYS)
+        ),
+    }
+)
+
+EXPORT_TRAINING_DATA_SCHEMA = vol.Schema(
+    {
+        vol.Optional("days", default=ROOM_TRACKER_BACKFILL_DAYS): vol.All(
+            vol.Coerce(float), vol.Range(min=1, max=ROOM_TRACKER_BACKFILL_MAX_DAYS)
+        ),
+    }
+)
+
+# Written to the Home Assistant config folder, where the household can read it.
+TRAINING_EXPORT_FILE = "area_occupancy_training_export.json"
+
 GET_TIME_PRIORS_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
+    }
+)
+
+TAG_AREA_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
+        vol.Required("occupied"): cv.boolean,
+        vol.Optional("activities", default=list): vol.All(
+            cv.ensure_list, [vol.In(list(ACTIVITIES))], vol.Length(max=MAX_ACTIVITIES)
+        ),
+        vol.Optional("note", default=""): vol.All(str, vol.Length(max=MAX_NOTE_LENGTH)),
+        vol.Optional("start"): cv.datetime,
+        vol.Optional("end"): cv.datetime,
+    }
+)
+
+END_AREA_TAG_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
+        vol.Optional("at"): cv.datetime,
+    }
+)
+
+# The day's top moments to ask about, for a notification (#788).
+DEFAULT_PROMPT_LIMIT = 2
+GET_PROMPTS_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
+        vol.Optional("limit", default=DEFAULT_PROMPT_LIMIT): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=MAX_PROMPTS)
+        ),
     }
 )
 
@@ -329,12 +394,15 @@ async def async_purge_area_data(
     area_name: str,
     area: Area,
 ) -> dict[str, Any]:
-    """Purge DB rows + in-memory state for a single configured area.
+    """Purge the learned history and in-memory state of one configured area.
 
-    Deletes all database rows for the area (intervals, priors, correlations,
-    caches, etc.) without removing the area from configuration. The area's
-    in-memory prior cache is cleared and a coordinator refresh is requested so
-    the UI immediately reflects the purge.
+    Deletes the area's long-term statistics (prior and sensors), its saved
+    learned state and its transition counts, without removing the area
+    from configuration. The area's in-memory prior is cleared and a
+    coordinator refresh is requested so the UI immediately reflects the
+    purge. The next analysis seeds the area again from the recorder's
+    history (ten days by default), as the old database re-read a purged
+    area's sensors.
 
     Shared by the public ``purge_area_history`` service and the options-flow
     "Reset learning" action — both want the same effect (data wiped, area
@@ -344,65 +412,46 @@ async def async_purge_area_data(
 
     Returns the same result dict the service handler exposes:
     ``{"area_id", "area_name", "entities_deleted", "shell_repersisted",
-    "purged_at"}``. Raises ``HomeAssistantError`` on hard DB failure.
+    "purged_at"}``; ``entities_deleted`` counts the sensors whose learned
+    history was cleared.
     """
-    try:
-        deleted = await hass.async_add_executor_job(
-            coordinator.db.delete_area_data, area_name
-        )
-    except Exception as err:
-        error_msg = f"Failed to purge database records for area '{area_name}': {err}"
-        _LOGGER.exception(error_msg)
-        raise HomeAssistantError(error_msg) from err
-
+    del hass  # Kept for the callers; everything goes through the coordinator.
     # Reset in-memory prior state so next calculation rebuilds cleanly.
     with contextlib.suppress(AttributeError):
         area.prior.clear_cache()
-
-    # Re-persist the area shell so subsequent operations still find it.
-    # A failure here does not invalidate the purge itself (the user-visible
-    # history has been deleted) — the shell is re-created on the next save
-    # cycle. Surfaced via the response and at warning level so callers can
-    # see partial failures without the service raising.
-    shell_repersisted = True
+        area.prior.source = "none"
+    entity_ids = list(area.entities.entities)
+    coordinator.prior_statistics.remove(area_name, area.statistics_key)
+    coordinator.sensor_statistics.remove(area_name, area.statistics_key, entity_ids)
+    coordinator.transition_shadow.forget_area(area_name)
+    # Its house-wide context counts (#690) are learned history too.
+    coordinator.house_context.forget_area(area_name)
+    # Its room tracker's history and fitted values too (#743).
+    coordinator.forget_room_tracker(area_name)
+    # The live sensors forget too, or the next save would write their
+    # learned likelihoods straight back into the learned state.
+    area.entities.forget_learned()
+    coordinator.forget_correlations(area_name)
+    coordinator.learned_state.forget(area.statistics_key)
+    await coordinator.async_forget_seed_history(area_name)
+    # Saved now, so a crash before the next periodic save can't bring the
+    # purged history back. The area is saved again as it now is: unlearned.
     try:
-        await hass.async_add_executor_job(coordinator.db.save_area_data, area_name)
-    except Exception:  # noqa: BLE001
-        shell_repersisted = False
-        _LOGGER.warning(
-            "Failed to re-persist area shell for '%s' after purge; "
-            "it will be recreated on the next save cycle",
-            area_name,
-            exc_info=True,
-        )
+        await coordinator.async_save_stores()
+    except Exception:
+        _LOGGER.warning("Saving the Stores after purge failed", exc_info=True)
 
-    # Reload priors/correlations/entity state from DB (now empty for this area).
-    try:
-        await coordinator.db.load_data()
-    except Exception:  # noqa: BLE001
-        _LOGGER.warning("db.load_data() after purge raised; continuing", exc_info=True)
-
-    # The purge deleted this area's AreaRelationships rows (and the shell
-    # re-persist above re-synced them), so refresh the in-memory copy.
     try:
         await coordinator.async_load_adjacency_snapshot()
-    except Exception:  # noqa: BLE001
+    except Exception:
         _LOGGER.warning(
             "async_load_adjacency_snapshot() after purge raised; continuing",
             exc_info=True,
         )
 
     try:
-        await coordinator.async_refresh_correlations()
-    except Exception:  # noqa: BLE001
-        _LOGGER.warning(
-            "async_refresh_correlations() after purge raised; continuing",
-            exc_info=True,
-        )
-
-    try:
         await coordinator.async_request_refresh()
-    except Exception:  # noqa: BLE001
+    except Exception:
         _LOGGER.warning(
             "async_request_refresh() after purge raised; continuing", exc_info=True
         )
@@ -410,8 +459,8 @@ async def async_purge_area_data(
     return {
         "area_id": area.config.area_id,
         "area_name": area_name,
-        "entities_deleted": int(deleted),
-        "shell_repersisted": shell_repersisted,
+        "entities_deleted": len(entity_ids),
+        "shell_repersisted": True,
         "purged_at": dt_util.utcnow().isoformat(),
     }
 
@@ -446,6 +495,174 @@ async def _purge_area_history(hass: HomeAssistant, call: ServiceCall) -> dict[st
     )
 
     return await async_purge_area_data(hass, coordinator, area_name, area)
+
+
+async def _backfill_room_tracker(
+    hass: HomeAssistant, call: ServiceCall
+) -> dict[str, Any]:
+    """Service handler: rebuild room tracker history from the recorder (#743).
+
+    One area with ``area_id``, else every area, one after another (each
+    replay and fit runs in the executor). A failure in one area is reported
+    in its result and doesn't stop the rest.
+    """
+    coordinator = get_coordinator(hass)
+    if "recorder" not in hass.config.components:
+        raise ServiceValidationError("The recorder isn't loaded: no history to replay")
+    days = float(call.data["days"])
+    area_id = call.data.get(CONF_AREA_ID)
+    if area_id is not None:
+        area_name, area = _find_area_by_area_id(coordinator, area_id)
+        if area_name is None or area is None:
+            known = sorted(
+                a.config.area_id
+                for a in coordinator.areas.values()
+                if isinstance(a.config.area_id, str)
+            )
+            raise ServiceValidationError(
+                f"No configured area found for area_id '{area_id}'. "
+                f"Known area_ids: {', '.join(known) if known else '(none)'}"
+            )
+        names = [area_name]
+    else:
+        names = list(coordinator.areas)
+
+    results: dict[str, Any] = {}
+    for name in names:
+        _LOGGER.info("Backfilling the room tracker for '%s' from %s days", name, days)
+        try:
+            results[name] = await coordinator.async_backfill_room_tracker(name, days)
+        except Exception as err:
+            _LOGGER.warning("Room tracker backfill failed for %s", name, exc_info=True)
+            results[name] = {"backfilled": False, "reason": f"failed: {err}"}
+    with contextlib.suppress(Exception):
+        await coordinator.async_request_refresh()
+    return {"days": days, "areas": results}
+
+
+def _on_off(state: str) -> bool | None:
+    """A binary state as on, off or unknown."""
+    return True if state == "on" else False if state == "off" else None
+
+
+def _state_points(rows: list[Any], parse: Callable[[str], bool | None]) -> list[Point]:
+    """A recorder history list (State objects or minimal dicts) as points."""
+    points: list[Point] = []
+    for row in rows:
+        if isinstance(row, State):
+            when, value = row.last_changed, row.state
+        elif isinstance(row, dict):
+            minimal = cast(dict[str, Any], row)
+            when = dt_util.parse_datetime(str(minimal.get("last_changed")))
+            value = minimal.get("state")
+        else:
+            continue
+        if when is not None:
+            points.append((dt_util.as_local(when), parse(str(value))))
+    return points
+
+
+async def _export_training_data(
+    hass: HomeAssistant, call: ServiceCall
+) -> dict[str, Any]:
+    """Service handler: write an anonymised training export (#690).
+
+    Reads the recorder's history for every area's sensors and occupancy
+    label, strips every name and date (see ``data/training_export.py``) and
+    writes one JSON file to the config folder for the household to check and
+    attach to an issue. Nothing is sent anywhere.
+    """
+    coordinator = get_coordinator(hass)
+    if "recorder" not in hass.config.components:
+        raise ServiceValidationError("The recorder isn't loaded: no history to export")
+    days = float(call.data["days"])
+    end = dt_util.utcnow()
+    start = end - timedelta(days=days)
+
+    ids = sorted(
+        {
+            entity_id
+            for a in coordinator.areas.values()
+            for entity_id in a.entities.entities
+        }
+        | {
+            a.occupancy_entity_id
+            for a in coordinator.areas.values()
+            if a.occupancy_entity_id
+        }
+    )
+    rows = await get_instance(hass).async_add_executor_job(
+        partial(
+            history.get_significant_states,
+            hass,
+            start,
+            end,
+            ids,
+            include_start_time_state=True,
+            significant_changes_only=False,
+            minimal_response=True,
+            no_attributes=True,
+        )
+    )
+
+    # The hourly series the recorder keeps in long-term statistics (#690).
+    hour_floor = start.replace(minute=0, second=0, microsecond=0)
+    house_hours = await statistics_store.async_read_series(
+        hass, house_series(HOUSE_STATISTICS_KEY), hour_floor
+    )
+    raw_areas: list[RawArea] = []
+    for name, area in coordinator.areas.items():
+        area_hours = await statistics_store.async_read_hours(
+            hass, area.statistics_key, hour_floor
+        )
+        sensors = [
+            RawSensor(
+                entity.type.input_type.value,
+                _state_points(rows.get(entity_id, []), entity.evidence_for),
+            )
+            for entity_id, entity in area.entities.entities.items()
+        ]
+        occupied = _state_points(
+            rows.get(area.occupancy_entity_id or "", []),
+            _on_off,
+        )
+        counts = coordinator.house_context.counts_for(name)
+        raw_areas.append(
+            RawArea(
+                purpose=str(area.config.purpose),
+                threshold=area.threshold(),
+                half_life=area.config.decay.half_life,
+                sensors=sensors,
+                occupied=occupied,
+                accuracy=coordinator.accuracy_days_for(name),
+                context=counts.cells if counts is not None else {},
+                hours={
+                    hour: (totals.occupied, totals.observed)
+                    for hour, totals in area_hours.items()
+                },
+            )
+        )
+
+    document = build_export(
+        raw_areas,
+        dt_util.as_local(start),
+        dt_util.as_local(end),
+        {dt_util.as_local(hour): values for hour, values in house_hours.items()},
+    )
+    path = hass.config.path(TRAINING_EXPORT_FILE)
+    text = json.dumps(document, indent=1)
+
+    def _write() -> None:
+        with open(path, "w", encoding="utf-8") as handle:  # noqa: PTH123
+            _ = handle.write(text)
+
+    await hass.async_add_executor_job(_write)
+    return {
+        "file": TRAINING_EXPORT_FILE,
+        "areas": len(document["areas"]),
+        "days": days,
+        "bytes": len(text.encode()),
+    }
 
 
 async def _get_time_priors(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
@@ -557,6 +774,11 @@ async def _set_area_option(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
         for option in SETTABLE_AREA_OPTIONS
         if option in call.data
     }
+    # Wasp in Box 2.0 (#705): wasp_enabled is the closed-door hold's switch
+    # under its old name, kept so automations using it keep working.
+    if CONF_WASP_ENABLED in requested:
+        wasp = requested.pop(CONF_WASP_ENABLED)
+        requested.setdefault(CONF_CLOSED_DOOR_HOLD, wasp)
 
     subentry_id = area.config.subentry_id
     subentry = (
@@ -599,6 +821,99 @@ async def _set_area_option(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
     }
 
 
+def _tag_area_id(hass: HomeAssistant, area_id: str) -> str:
+    """The area id if it names an AOD area; otherwise a validation error."""
+    _, area = _find_area_by_area_id(get_coordinator(hass), area_id)
+    if area is None:
+        raise ServiceValidationError(
+            f"No configured area found for area_id '{area_id}'"
+        )
+    return area_id
+
+
+async def _tag_area(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    """Tag a period in an area (#773): reference data, never the live state.
+
+    With no start the tag starts now; with no end it stays open until
+    ``end_area_tag`` or the area's next tag.
+    """
+    area_id = _tag_area_id(hass, call.data[CONF_AREA_ID])
+    try:
+        tag = await tag_store(hass).async_save(
+            area_id,
+            start=call.data.get("start") or dt_util.utcnow(),
+            end=call.data.get("end"),
+            occupied=call.data["occupied"],
+            activities=call.data["activities"],
+            note=call.data["note"],
+        )
+    except TagError as err:
+        raise ServiceValidationError(str(err)) from err
+    return tag.as_dict()
+
+
+async def _end_area_tag(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    """End the area's open tag, now or at ``at``."""
+    area_id = _tag_area_id(hass, call.data[CONF_AREA_ID])
+    try:
+        tag = await tag_store(hass).async_end(area_id, call.data.get("at"))
+    except TagError as err:
+        raise ServiceValidationError(str(err)) from err
+    return {"ended": tag.as_dict() if tag is not None else None}
+
+
+def _prompt_message(area_name: str, prompt: dict[str, Any]) -> str:
+    """A prompt in one line, for a notification: "Kitchen, 18:10–18:40: was it cooking?"."""
+
+    def clock(iso: str) -> str:
+        when = dt_util.parse_datetime(iso) or dt_util.utcnow()
+        return dt_util.as_local(when).strftime("%H:%M")
+
+    when = f"{area_name}, {clock(prompt['start'])}–{clock(prompt['end'])}"
+    if not prompt["occupied"]:
+        return f"{when}: was it really empty?"
+    if not prompt["activities"]:
+        return f"{when}: someone was there; what were they doing?"
+    names = " and ".join(a.replace("_", " ") for a in prompt["activities"])
+    confidence = prompt.get("confidence")
+    sure = (
+        f" (AOD was {round(confidence * 100)}% sure)" if confidence is not None else ""
+    )
+    return f"{when}: was it {names}?{sure}"
+
+
+async def _get_prompts(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    """The moments from the last day most worth checking, across areas (#788).
+
+    For a notification: each comes with a one-line ``message``. Answering is
+    on the Occupancy page's Area tab, where they are listed.
+    """
+    areas = tagged_areas(hass)
+    if requested := call.data.get(CONF_AREA_ID):
+        area_id = _tag_area_id(hass, requested)  # a validation error if not AOD's
+        areas = [a for a in areas if a.config.area_id == area_id]
+    found = await asyncio.gather(*(async_area_prompts(hass, a) for a in areas))
+    prompts = [
+        {
+            "area_id": area.config.area_id,
+            "area_name": area.area_name,
+            **prompt,
+            "message": _prompt_message(area.area_name, prompt),
+        }
+        for area, area_prompts in zip(areas, found, strict=True)
+        for prompt in area_prompts
+    ]
+
+    def length(prompt: dict[str, Any]) -> float:
+        start = dt_util.parse_datetime(prompt["start"])
+        end = dt_util.parse_datetime(prompt["end"])
+        return (end - start).total_seconds() if start and end else 0.0
+
+    # Best first across areas; ties to the longer, then the newer.
+    prompts.sort(key=lambda p: (p["worth"], length(p), p["start"]), reverse=True)
+    return {"prompts": prompts[: call.data["limit"]]}
+
+
 async def async_setup_services(hass: HomeAssistant) -> None:
     """Register custom services for area occupancy."""
 
@@ -612,11 +927,26 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     async def handle_purge_area_history(call: ServiceCall) -> dict[str, Any]:
         return await _purge_area_history(hass, call)
 
+    async def handle_backfill_room_tracker(call: ServiceCall) -> dict[str, Any]:
+        return await _backfill_room_tracker(hass, call)
+
+    async def handle_export_training_data(call: ServiceCall) -> dict[str, Any]:
+        return await _export_training_data(hass, call)
+
     async def handle_get_time_priors(call: ServiceCall) -> dict[str, Any]:
         return await _get_time_priors(hass, call)
 
     async def handle_set_area_option(call: ServiceCall) -> dict[str, Any]:
         return await _set_area_option(hass, call)
+
+    async def handle_tag_area(call: ServiceCall) -> dict[str, Any]:
+        return await _tag_area(hass, call)
+
+    async def handle_end_area_tag(call: ServiceCall) -> dict[str, Any]:
+        return await _end_area_tag(hass, call)
+
+    async def handle_get_prompts(call: ServiceCall) -> dict[str, Any]:
+        return await _get_prompts(hass, call)
 
     # Register service with async wrapper function
     hass.services.async_register(
@@ -645,6 +975,22 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     hass.services.async_register(
         DOMAIN,
+        "backfill_room_tracker",
+        handle_backfill_room_tracker,
+        schema=BACKFILL_ROOM_TRACKER_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
+    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
+        DOMAIN,
+        "export_training_data",
+        handle_export_training_data,
+        schema=EXPORT_TRAINING_DATA_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
+    hass.services.async_register(
+        DOMAIN,
         "get_time_priors",
         handle_get_time_priors,
         schema=GET_TIME_PRIORS_SCHEMA,
@@ -659,6 +1005,30 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         supports_response=SupportsResponse.OPTIONAL,
     )
 
+    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
+        DOMAIN,
+        "tag_area",
+        handle_tag_area,
+        schema=TAG_AREA_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
+    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
+        DOMAIN,
+        "end_area_tag",
+        handle_end_area_tag,
+        schema=END_AREA_TAG_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
+    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
+        DOMAIN,
+        "get_prompts",
+        handle_get_prompts,
+        schema=GET_PROMPTS_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+
 
 def async_unload_services(hass: HomeAssistant) -> None:
     """Remove the domain services.
@@ -670,7 +1040,12 @@ def async_unload_services(hass: HomeAssistant) -> None:
         "run_analysis",
         "export_config",
         "purge_area_history",
+        "backfill_room_tracker",
+        "export_training_data",
         "get_time_priors",
         "set_area_option",
+        "tag_area",
+        "end_area_tag",
+        "get_prompts",
     ):
         hass.services.async_remove(DOMAIN, service)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 import itertools
 import logging
@@ -583,11 +584,19 @@ def coalesce_stored_intervals(db: AreaOccupancyDB) -> int:
     return removed
 
 
-async def sync_states(db: AreaOccupancyDB) -> None:
-    """Fetch states history from recorder and commit to Intervals table for all areas."""
+async def sync_states(db: AreaOccupancyDB, only: Iterable[str] | None = None) -> None:
+    """Fetch states history from recorder and commit to Intervals table.
+
+    Args:
+        db: The database.
+        only: Sync just these entities (the statistics seed of one new
+            sensor or area); all areas' entities when ``None``. One that
+            has no intervals yet is backfilled, as always.
+    """
     hass = db.coordinator.hass
     recorder = get_instance(hass)
-    start_time = queries.get_latest_interval(db)
+    # A SQLite query: off the event loop.
+    start_time = await hass.async_add_executor_job(queries.get_latest_interval, db)
     end_time = dt_util.utcnow()
 
     # Collect all entity IDs from all areas
@@ -597,6 +606,9 @@ async def sync_states(db: AreaOccupancyDB) -> None:
         if area_data is not None:
             all_entity_ids.extend(area_data.entities.entity_ids)
     entity_ids = list(set(all_entity_ids))  # Remove duplicates
+    if only is not None:
+        wanted = set(only)
+        entity_ids = [entity_id for entity_id in entity_ids if entity_id in wanted]
 
     if not entity_ids:
         _LOGGER.debug("No entity IDs to sync, skipping recorder query")

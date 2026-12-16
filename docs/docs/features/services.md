@@ -50,7 +50,7 @@ The `analysis_error` field in each entity's likelihood data indicates why correl
 
 - This service always runs analysis for all configured areas.
 - Services that query historical data can be resource-intensive.
-- Analysis results (including `analysis_error` values) are persisted to the database and will be restored when entities are reloaded. This ensures that `analysis_error` values are preserved across Home Assistant restarts and entity reloads.
+- Analysis results (including `analysis_error` values) are saved and restored when entities are reloaded, so they survive Home Assistant restarts and entity reloads. See [Where learning is kept](../technical/learning-storage.md).
 
 ## `area_occupancy.get_time_priors`
 
@@ -176,7 +176,7 @@ The full merged configuration (config entry data + options) as a dictionary. Eac
 
 ## `area_occupancy.purge_area_history`
 
-Deletes **all learned history** for a single configured area without removing the area itself. This clears the area's intervals, priors, correlations, aggregates, and cached occupied intervals from the database, then reloads and refreshes the coordinator so the UI immediately reflects the purge.
+Deletes **all learned history** for a single configured area without removing the area itself. This clears the area's long-term statistics (prior and sensors), its saved learned state and its learned transitions, then refreshes the coordinator so the UI immediately reflects the purge. The next analysis learns the area again from the recorder's history (ten days by default).
 
 Use this when a room's learned behaviour is no longer accurate — for example after significantly changing the sensor layout, swapping hardware, or repurposing a room — and you want the integration to re-learn from scratch.
 
@@ -200,8 +200,8 @@ data:
 |-----|-------------|
 | `area_id` | The area_id that was purged |
 | `area_name` | The area's display name |
-| `entities_deleted` | Number of entity rows removed from the database for this area |
-| `shell_repersisted` | `true` if the empty area shell was successfully re-saved, `false` on a non-fatal re-persist failure (the purge itself still succeeds; the shell is recreated on the next save cycle) |
+| `entities_deleted` | Number of sensors whose learned history was cleared |
+| `shell_repersisted` | Always `true`; kept for automations that read it |
 | `purged_at` | ISO timestamp of when the purge completed |
 
 **Errors:**
@@ -209,14 +209,50 @@ data:
 - Calling the service with an unknown `area_id` raises a `ServiceValidationError` listing the currently configured area_ids.
 
 !!! warning "This is destructive"
-    All learned priors, correlations, intervals, and aggregates for the selected area are permanently deleted. The integration will start re-learning from scratch on the next analysis cycle (hourly by default). Other areas are unaffected.
+    All learned priors, likelihoods and transitions for the selected area are permanently deleted. The integration re-learns on the next analysis cycle (hourly by default), from the recorder's history and then live. Other areas are unaffected.
 
 !!! tip "Resetting everything"
-    To wipe learned history for *every* area, remove the integration entirely (which now also deletes the database file — see the [2026.4.1 release notes](https://github.com/Hankanman/Area-Occupancy-Detection/releases/tag/2026.4.1)) and reinstall. Use `purge_area_history` when you only want to reset one area.
+    To wipe learned history for *every* area, remove the integration entirely (which deletes its statistics, its Stores and the old database file) and reinstall. Use `purge_area_history` when you only want to reset one area.
 
 ### Resetting from the UI
 
 The same purge is available without writing a service call. Open the integration's options (**Settings → Devices & Services → Area Occupancy Detection → Configure**), pick **Manage Areas**, choose the area, and click **Reset Learning**. A yes/no confirmation appears before anything is deleted, and you'll land back on the area's management menu when it's done. Same destructive behaviour — same trade-offs as the service call above.
+
+## `area_occupancy.backfill_room_tracker`
+
+A room switches from decay to its [room tracker](../technical/room-tracker.md) once it has 7 days of history, which it normally collects live. This service rebuilds that history from Home Assistant's recorder instead, then runs the room's fit straight away, so a new install or a room you just reset can use its tracker the same day.
+
+| Field | Required | Default | Description |
+|---|---|---|---|
+| `area_id` | No | every area | The area to backfill. |
+| `days` | No | `10` | Days of recorder history to replay, 1 to 14. The recorder keeps 10 days unless you've changed `purge_keep_days`. |
+
+```yaml
+service: area_occupancy.backfill_room_tracker
+data:
+  area_id: living_room
+  days: 10
+```
+
+The response lists each area with `backfilled` and, when it was, the tracker's summary: `engaged`, `reason` (why not, if it isn't), `history_days` and the rest. When the live history was already as long, the room keeps its live tracker and the response shows that tracker's summary instead, with `reason` saying why there was no backfill and `engagement_reason` why the room isn't engaged, if it isn't.
+
+A room keeps its live history if that is already as long as what the recorder holds. If the recorder holds more, the replay replaces it, and a replay can miss what live ticks caught between steps (a door opened and closed within a few seconds), so run it once on a room rather than repeatedly. A purge during a backfill wins: the backfill doesn't install. The replay reads raw recorded states, so a sensor that was stuck on in that time counts as active, where live it would have been ignored. Rooms run one after another. For 10 days, each takes about 7 seconds on a desktop (half replay, half fit) and several times that on a small server or a Raspberry Pi, so a dozen rooms can take a few minutes. The action returns when all are done.
+
+## `area_occupancy.export_training_data`
+
+Writes an anonymised copy of the recorder's recent history to `area_occupancy_training_export.json` in your config folder, for you to read and then, if you choose, attach to an issue. Nothing is sent anywhere. See [Sharing your data](sharing-data.md) for what's in the file.
+
+| Field | Required | Default | Description |
+|---|---|---|---|
+| `days` | No | `10` | Days of recorder history to export, 1 to 14. |
+
+```yaml
+service: area_occupancy.export_training_data
+data:
+  days: 10
+```
+
+The response gives the file name, the number of areas, the days and the file size.
 
 ## `area_occupancy.set_area_option`
 
@@ -229,8 +265,8 @@ Change one area's detection tunables from an automation or script. This is the o
 | `decay_enabled` | no | Whether probability decays once evidence stops |
 | `decay_half_life` | no | Decay half-life; 0 follows the area's purpose default, any other value must be 10 seconds to 1 hour |
 | `min_prior_override` | no | Floor for the learned prior, 0 to 1; 0 disables it |
-| `wasp_enabled` | no | Whether the Wasp in Box virtual sensor runs |
-| `closed_door_hold` | no | Whether the area stays occupied while its doors stay closed after motion ([closed-door hold](wasp-in-box.md#closed-door-hold)) |
+| `wasp_enabled` | no | Whether [Wasp in Box](wasp-in-box.md) is on: the area stays occupied while its doors stay closed after someone arrives |
+| `closed_door_hold` | no | The same switch as `wasp_enabled`, under its configuration key |
 
 At least one option besides `area_id` must be given. Only the options you name are written; everything else in the area is left alone.
 
@@ -256,4 +292,33 @@ A half-life of `0` means "follow this area's purpose default". If you set a valu
 
 Structural configuration stays in the UI: which entities belong to an area, the adjacent areas, custom sensors, and the area's purpose. Adjacency has to be mirrored onto the neighbouring areas to stay consistent, and reshaping an area from an automation is not something the integration tries to support.
 
-Per-sensor-type weights are also not settable. They are calibration rather than automation, and learned sensor fusion is intended to derive them per home.
+Per-sensor-type weights are also not settable. They are calibration rather than automation, and from 2026.12.1 learned sensor fusion adjusts them per home.
+
+## `area_occupancy.get_prompts`
+
+The moments from the last day most worth checking, best first across your areas: the same ones the Occupancy page's **Was this right?** list asks about (see [Activity Detection](activity-detection.md#learning-from-your-tags)). Use it to send yourself a reminder; answering is on the page, where correcting a moment teaches AOD your activities.
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `area_id` | no | Only this area's moments; leave out for every area |
+| `limit` | no | How many to return, 1 to 5 (default 2) |
+
+Each moment in the response's `prompts` list has its `area_id`, `area_name`, `start`, `end`, `occupied`, `activities`, AOD's `confidence` and how much an answer is worth (`worth`, 0 to 1), plus a one-line `message` such as "Kitchen, 18:10–18:40: was it cooking? (AOD was 40% sure)". The list is empty when there is nothing to ask.
+
+```yaml
+# The day's top two moments to check, sent to a phone each evening.
+automation:
+  - alias: "Moments to check"
+    triggers:
+      - trigger: time
+        at: "21:00:00"
+    actions:
+      - action: area_occupancy.get_prompts
+        response_variable: moments
+      - condition: template
+        value_template: "{{ moments.prompts | count > 0 }}"
+      - action: notify.mobile_app_my_phone
+        data:
+          title: "Was this right?"
+          message: "{{ moments.prompts | map(attribute='message') | join('\n') }}"
+```

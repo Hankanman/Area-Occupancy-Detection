@@ -39,25 +39,30 @@ The live calculation snapshot at the moment the diagnostic ran.
 | Field | Meaning |
 |---|---|
 | `probability` | Computed occupancy probability (0.0–1.0) |
-| `occupied` | Whether `probability >= threshold` |
+| `occupied` | On decay: whether `probability >= threshold`. On the room tracker (`room_tracker.in_use`): on at `room_tracker.on_threshold`, then held until the probability falls below `room_tracker.clear_threshold`, so it can stay true below the threshold |
 | `decay_factor` | Average decay multiplier across all entities |
 | `active_entity_count` | How many sensors are currently in their "active" state |
 | `decaying_entity_count` | How many sensors are currently mid-decay |
 | `entity_count` | Total sensors configured for the area |
 
-`current` also carries five **shadow-mode** blocks. Each is marked `shadow_mode: true`: computed and recorded, but never used by the live probability. They exist to gather evidence before any of them is allowed to change behaviour.
+`current` also carries **shadow-mode** blocks. Each is marked `shadow_mode: true`: computed and recorded, but never used by the live probability. They exist to gather evidence before any of them is allowed to change behaviour.
 
 - **`accuracy`** (#499): how well the area's decisions matched the live ground truth. The top-level numbers cover the last 24 hours: agreement, calibration error, false-on and false-off rates, and a suggested threshold. A rate (and the suggestion) stays blank until the window has at least an hour of that truth class. That window lives in memory and restarts with Home Assistant, so each hour's results are also added to a per-day tally of seconds that survives restarts (90 days kept): `history` shows the last 14 days, and `last_30_days` pools the seconds of the last 30 into one figure, which is the one to judge the suggested threshold by. While an area fades out after its motion timeout and the ground truth is "empty", the time is neither right nor wrong (it is the configured hold): it is left out of the rates and reported as `fade_seconds`. A sensor that stays active all day doesn't stop that: environmental readings (a temperature sensor whose range covers the room's everyday values) and standing states (a door left open) don't count as something holding the area on, so the fade still counts as a fade. An active motion, media, sleep, appliance, power, Wi-Fi, button or custom sensor does, and then the time is scored as usual.
-- **`online_prior`** (#500): a continuously updated estimate of the area's prior, compared with the hourly database calculation (`diff`, `diff_history`, `days_within_tolerance`). `daily_history` compares each finished day's occupied time with the database's for the same day, and `daily_days_within_tolerance` counts the agreeing days in a row; days with less than 98% of the day observed (Home Assistant was down) are marked `partial` and skipped. It restarts automatically when the area's motion, media or sleep sensors (or their active states) change, when the rule for what counts as occupied or the area's motion timeout changes, or when its history predates the database by more than a day (after a database reset), because statistics from another sensor set never line up with the database again.
-- **`away`** (#584): appears once the away-mode entity has been on. It shows what lowering every room to the 1% away prior *would* have done: `away_hours`, `learned_away_prior` (share of away time the area was really occupied, after an hour away), `would_differ_hours` (time the away-adjusted decision differed from the live one) and `would_hide_presence_hours` (differing time when someone was actually there, the number that must stay near zero before this can go live).
-- **`likelihood_shadow`** (#603): each sensor's likelihoods learned without the database, tick by tick against the live ground truth. Binary sensors get `p(active | occupied)` and `p(active | empty)`; numeric sensors get the mean and spread of their readings in each state, plus their correlation with occupancy. Each sits beside the database's value for the same sensor, with the day's largest gap (`max_diff`) and how many days running it has stayed within `diff_tolerance` (`days_within_tolerance`). This is the evidence for retiring the database in 2026.11.1.
-- **`continuity`** (#558, shadow): for open-plan rooms (no closed-door hold, decay on), whether "don't clear a room because motion lost you, clear it when you're seen leaving" would do better than today's decay. Each time the room's sensors go quiet while it reads occupied, an episode starts. It ends as `resumed` (the sensors fired again with no exit seen: the person never left), `exits` (a door of the room opened, or a neighbouring room lit up within 60 s), or `unexplained` (neither within two hours: they left by a way nothing watches). `missed_hold_rate_live` and `missed_hold_rate_continuity` are the share of resumed episodes in which each model had already cleared the room. `false_hold_rate` and `false_hold_minutes` count unexplained episodes in which continuity would have kept the room occupied longer than today. `recovered_minutes` is the occupied time continuity would have added while the person was still there. Continuity would decay on `1 + 2 × silence` times the room's half-life (at most 30 minutes) until an exit, and its clear time is estimated by scaling today's by the ratio of the two half-lives. It stays shadow until an area has 14 days and 50 episodes with a false-hold rate of at most 5%.
-- **`shower_stretch`** (#676, shadow): for areas with a humidity sensor and decay on, whether decaying more slowly while Showering (or Bathing) is detected would do better than today. An episode opens while the room's sensors are quiet, it reads occupied, Showering is detected and humidity is less than 1.5 points below its peak (at 1.5 points it counts as falling); it counts from when the sensors went quiet. Gaps today's model rode through aren't counted. The rest end as `resumed` (the sensors fired again within 18 minutes: the person was still there) or `ended` (they didn't: the person left). `false_vacancies_live` counts resumed episodes in which today's model had already cleared the room. For each candidate multiplier of the half-life (`x1.5`, `x2`), the stretched room clears at today's clear time × the multiplier, or when humidity falls if that is sooner (never before today's). `false_vacancies_avoided` counts the false vacancies it would still have been holding through, and `extra_occupancy_minutes` (and `mean_extra_minutes_per_exit`) the time it would have kept the room occupied after the person left.
-- **`door_hold`** (#558): the [closed-door hold](../features/wasp-in-box.md#closed-door-hold). `enabled` is the area's setting; with door sensors, `held_from` is set while the area is held (the last motion seen behind the closed door), `fade_from` while the hold fades after its maximum duration, plus the last motion and door state it saw.
-- **`fusion`** (#501): learned per-sensor weights, reported once the area has `min_samples` ticks. For each sensor, `learned_weight` is what the learner has arrived at, `effective_weight` is the live pipeline's weight (configured weight × information gain, so `0` when the sensor's learned likelihoods carry no information), and `samples` is how many ticks that sensor contributed. A sensor removed from the area, or whose active states change, is forgotten.
-    - `calibration`: whether the learned weights would do better than today's. Each hour, before the learner trains on the new ticks, it scores them twice against the ground truth: once with the live probability (`live`), and once with the learned weights swapped into it and everything else unchanged (`learned`). Each side reports `expected_calibration_error`, `agreement`, `false_on_rate` and `false_off_rate` (as in `accuracy`, deciding at the area's threshold; a rate needs an hour of its class) over the last `days` (up to 30), plus `daily` calibration error for each. Scoring starts once the weights are reported (`min_samples`). Learned weights become a promotion candidate only if `learned` beats `live` here over a month.
+- **`away`** (#584, live): the area's away prior, the baseline it uses while the house is away. `away_prior` is the value now (1% until the area has been through some away time, then learned), `away_hours` is how long the phones or the away mode entity have said away, `engaged_hours` is how much of that the house actually read away (people moving about end it for 30 minutes), and `occupied_away_hours` is how much of that the area's motion sensors were on (bridged by its motion timeout). `engaged` is true while the house reads away. The top-level `household` block shows what the phones say (`anyone_home`), whether the away mode entity is on, whether the house reads away, and `last_override`, when people moving about last ended away (motion in two rooms within 5 minutes; then motion anywhere keeps it ended for 30 minutes).
+- **`room_tracker`** (#743, live): the area's [room tracker](room-tracker.md). `in_use` is whether the area's probability comes from it now (it is `engaged` and decay is on); `reason` says why not (`collecting history (3.2 of 7 days)`, or `stuck on: held the room through 64% of its long silences`). `group` is the purpose group its defaults come from, and `channels` its motion sensors and media players with their kind (`pir`, `presence`, `media`). `history_days` is how much it has seen (up to 14; time Home Assistant was off doesn't count), `fitted_at` when it last refitted its own values (daily), and `empty_agreement` the share of the past week's long silences (every sensor quiet for 3 hours, 16 in a bedroom) it let go of, deciding as it does live (below 50% it counts as stuck on and the area goes back to decay). `learned_threshold` is reserved for learned levels (#499): an object with `on`, `clear` and `reason`; for now `on` and `clear` are `null` and `reason` is `not learning yet (#499)`. `probability` and `belief` (`active`, `still`, `empty`, `phantom`) are its view now, and `clear_threshold` the level below which an occupied area clears.
+- **`door_hold`** (#558, #705): [Wasp in Box](../features/wasp-in-box.md), the closed-door hold. `enabled` is the area's setting. With door sensors:
+  - `held_since` is when the current hold began
+  - `held_from` is what the maximum duration counts from: the last motion seen behind the closed door, or the arming time when a stronger signal (media, an appliance, mmWave) armed the hold without motion
+  - `fade_from` is set while the hold fades after its maximum duration
+  - the last motion and door state it saw are included too
+- **`fusion`** (#501, live): learned per-sensor weights. `engaged` is whether the area uses them now, and `gate` says why: `collecting` (under a week of scores), `worse_agreement` or `worse_calibration` (the learned weights did worse over the last 14 days, so the configured ones apply), or `no_worse` (they apply). Once the area has `min_samples` ticks, `weights` lists each learnable sensor (not motion or sleep):
+    - `configured_weight`: the configured weight × information gain (`0` when the sensor's learned likelihoods carry no information). It is where learning starts.
+    - `learned_weight`: what the learner has arrived at.
+    - `blended_weight`: what applies while the gate is open: the configured weight moved towards the learned one by the sensor's `samples` (halfway at a day of evidence).
+    - A sensor removed from the area, or whose active states change, is forgotten.
+    - `calibration`: how the two sets of weights score. Each hour, before the learner trains on the new ticks, it scores them twice against the ground truth, with everything but the weights unchanged: once with the configured weights (`configured`) and once with the blended learned ones (`learned`). Each side reports `expected_calibration_error`, `agreement`, `false_on_rate` and `false_off_rate` (as in `accuracy`, deciding at the area's threshold; a rate needs an hour of its class) over the last `days` (up to 30), plus `daily` calibration error for each. The gate pools the last 14 of these days.
 
-The export also has a top-level **`transition_shadow`** block (#603): which room people go to next, learned live from each area's ground-truth label instead of from the database. It follows the same rules as the database's transition learning. For each "from" room (and two-room chain) it shows the share of each next room on both sides, the day's largest gap (`max_diff`), and `days_within_tolerance`, which together are the evidence for retiring the database.
+The export also has a top-level **`transitions`** block: whether the learned transitions (which room people go to next) have been seeded, and how many chains they hold. They are counted live from each area's ground-truth label, for sojourn and prediction. A top-level **`house_context`** block shows the house's current context (`home`, `rooms_occupied`, each area's cell) and the state of its hourly statistics; each area's own `house_context` block (under `current`) shows its cells and the shift its current one gives its prior (see [Adjacent Areas and House Context](../features/adjacent-areas.md)).
 
 #### `prior`
 
@@ -65,7 +70,7 @@ The learned prior breakdown — surfaces *which term* is driving the occupancy p
 
 | Field | Meaning |
 |---|---|
-| `prior_value` | Effective prior used in the current calculation |
+| `prior_value` | The area's learned prior. While the house reads away (`current.away.engaged` is true) the calculation uses `current.away.away_prior` instead |
 | `global_prior` | Long-term learned probability for the area (`null` if not learned yet) |
 | `time_prior` | Day-of-week + time-slot specific prior |
 | `min_prior_floor_applied` | One of `none`, `purpose`, `override` — which floor (if any) raised the learned prior |
@@ -73,7 +78,7 @@ The learned prior breakdown — surfaces *which term* is driving the occupancy p
 
 #### `config`
 
-The shape of how the area is configured — sensor counts (not entity IDs), weights, decay, and wasp-in-box settings.
+The shape of how the area is configured: sensor counts (not entity IDs), weights, decay, and the Wasp in Box settings (`enabled`, `max_duration`).
 
 #### `entities`
 
@@ -97,23 +102,25 @@ One row per configured sensor. The most useful fields when debugging:
 
 The cached output of the [Sensor Health Monitoring](../features/sensor-health.md) checks — no re-check is triggered to capture them, so you see exactly what the user sees in **Repairs**. Both sensor-scope issues (with `entity_id` and `input_type` populated) and pipeline-scope issues (with both `null`) appear in the same `issues` array; the `issue_type` field tells them apart — e.g. `stuck_active` vs. `insufficient_priors`, `stale_intervals_cache`, `slow_analysis`, `correlation_failures`.
 
-### `database`
+### `storage`
+
+Where learning is kept (see [Where learning is kept](learning-storage.md)).
 
 | Field | Meaning |
 |---|---|
-| `interval_count` | Total occupancy-state intervals stored |
-| `prior_count` | Time-prior rows (1 per day-of-week × time-slot × area) |
-| `correlation_count` | Stored sensor-correlation rows |
-| `entity_count` / `area_count` | Persisted entity / area row totals |
-| `occupied_intervals_cache` | Per-area cache freshness — `{ "area": { "valid": true } }`. A stale cache means the next analysis cycle will rebuild it. |
+| `backend` | Always `statistics`: long-term statistics and Stores |
+| `migrated_from_database` | `true` once the upgrade has seeded everything from the old database (or there was none to migrate) |
+| `all_seeded` | Whether every area, sensor, zone and the transitions have been seeded |
+| `zones` | For All Areas and each floor: whether its statistics are `seeded` and `ready` |
+
+Each area's `current` block also has `prior_statistics` and `sensor_statistics`: whether its series are seeded and ready, the last hour written, and which sensors' likelihoods came from statistics.
 
 ## What questions diagnostics can answer
 
 - **"Why is the area stuck occupied?"** → check `current.probability`, `current.decay_factor`, and the `entities` list for any sensor with `evidence: true` you didn't expect, or a high `correlation_strength` paired with a frozen `last_updated`. Also look at `prior.min_prior_floor_applied` — a floor (`purpose` or `override`) might be holding the value above the threshold.
-- **"Has the integration finished learning?"** → `prior.global_prior` is `null` until enough history is collected; `prior.time_prior` populates per slot. Compare `database.prior_count` against your area count × 168 (24h × 7 days × 1 slot/hour).
+- **"Has the integration finished learning?"** → `prior.global_prior` is `null` until enough history is collected (25 observed hours); `prior.time_prior` populates per slot. `storage.all_seeded` says whether every series has its history.
 - **"Is correlation analysis working for sensor X?"** → find the entity in `entities` and read `analysis_error`. `not_analyzed` means it hasn't run yet; `too_few_samples` means there isn't enough data; `motion_excluded` is by design (motion sensors always use configured priors).
 - **"Is my health repair stale?"** → `health.last_check` shows when the last check ran (hourly).
-- **"Is the cache fresh?"** → `database.occupied_intervals_cache.<area>.valid` — if `false`, the next analysis cycle will rebuild it.
 
 ## Privacy
 
