@@ -338,11 +338,19 @@ class Area:
         keeping still behind the shut door can't bring it back. The floor
         clears the switch-on level the area is actually using (a tracker's
         learned level may sit above the slider).
+
+        On the tracker only a confirmed hold floors: motion started behind
+        the shut door, or a stronger signal said someone is there. A hold
+        armed only by "came through the door, then it shut" is also someone
+        shutting it on their way out, and the tracker reads those better
+        than an hour-long floor would.
         """
         if not self.config.closed_door_hold:
             return result
         hold = self.coordinator.door_hold_for(self.area_name)
         if not isinstance(hold, DoorHold):
+            return result
+        if self.room_tracker() is not None and not hold.state.confirmed:
             return result
         floor = hold.floor_logit(
             dt_util.utcnow(),

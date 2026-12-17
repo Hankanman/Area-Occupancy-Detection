@@ -119,18 +119,36 @@ class TestDecision:
 
 
 class TestDoorHold:
-    """The hold floors a tracker area too (#866).
+    """A confirmed hold floors a tracker area too (#866).
 
     The tracker only hears a door when it opens. Once it has wrongly decided
     the room emptied, someone keeping still behind the shut door can't
-    bring it back, so the hold must not step aside for it.
+    bring it back, so a hold confirmed by motion behind the shut door must
+    not step aside for it. A hold armed only by someone coming through the
+    door does: that is also someone shutting it on their way out.
     """
 
     @staticmethod
-    def _held(coordinator: AreaOccupancyCoordinator, area_name: str) -> None:
+    def _held(
+        coordinator: AreaOccupancyCoordinator,
+        area_name: str,
+        *,
+        confirmed: bool = True,
+    ) -> None:
         coordinator._door_holds[area_name] = DoorHold(
-            DoorHoldState(held_from=dt_util.utcnow(), doors_open=False)
+            DoorHoldState(
+                held_from=dt_util.utcnow(), doors_open=False, confirmed=confirmed
+            )
         )
+
+    def test_an_unconfirmed_hold_leaves_the_tracker_alone(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.01)
+        self._held(coordinator, area_name, confirmed=False)
+        with patch.object(area.config, "closed_door_hold", True):
+            assert area._apply_door_hold(0.01) == 0.01
 
     def test_a_held_tracker_area_is_floored_and_occupied(
         self, coordinator: AreaOccupancyCoordinator, area_name: str

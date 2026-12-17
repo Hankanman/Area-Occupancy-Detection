@@ -283,6 +283,92 @@ class TestArming:
         assert _floor(hold, 300) is None
 
 
+class TestConfirmation:
+    """Whether the hold has evidence of someone behind the shut door (#866).
+
+    Opening the door, coming in and shutting it looks the same as opening
+    it, going in briefly and shutting it on the way out: the PIR's run
+    started while the door was open either way. Only something seen after
+    the door shut tells them apart.
+    """
+
+    def _arrived_and_shut(self, hold: DoorHold) -> None:
+        # Door opens, the PIR fires as they come through, the door shuts
+        # 70 s later with the PIR still on, and the PIR clears a minute on.
+        _observe(hold, 0, doors_open=False, motion_on=False)
+        _observe(hold, 2, doors_open=True, motion_on=False)
+        _observe(hold, 4, doors_open=True, motion_on=True)
+        _observe(hold, 74, doors_open=False, motion_on=True)
+        _observe(hold, 134, doors_open=False, motion_on=False)
+
+    def test_arrival_alone_holds_but_is_not_confirmed(self) -> None:
+        hold = DoorHold()
+        self._arrived_and_shut(hold)
+        assert hold.held
+        assert not hold.state.confirmed
+
+    def test_fresh_motion_behind_the_shut_door_confirms(self) -> None:
+        hold = DoorHold()
+        self._arrived_and_shut(hold)
+        _observe(hold, 600, doors_open=False, motion_on=True)
+        assert hold.state.confirmed
+        _observe(hold, 610, doors_open=False, motion_on=False)
+        assert hold.state.confirmed
+
+    def test_pir_trailing_on_after_the_close_does_not_confirm(self) -> None:
+        hold = DoorHold()
+        _observe(hold, 0, doors_open=False, motion_on=False)
+        _observe(hold, 2, doors_open=True, motion_on=False)
+        _observe(hold, 4, doors_open=True, motion_on=True)
+        for seconds in range(74, 200, 10):
+            _observe(hold, seconds, doors_open=False, motion_on=True)
+        assert hold.held
+        assert not hold.state.confirmed
+
+    def test_presence_at_the_close_confirms(self) -> None:
+        hold = DoorHold()
+        _observe(hold, 0, doors_open=True, motion_on=True)
+        _observe(hold, 30, doors_open=False, motion_on=True, presence_on=True)
+        assert hold.state.confirmed
+
+    def test_presence_coming_on_behind_the_shut_door_confirms(self) -> None:
+        hold = DoorHold()
+        self._arrived_and_shut(hold)
+        _observe(hold, 300, doors_open=False, motion_on=False, presence_on=True)
+        assert hold.state.confirmed
+
+    def test_opening_clears_confirmation(self) -> None:
+        hold = DoorHold()
+        self._arrived_and_shut(hold)
+        _observe(hold, 600, doors_open=False, motion_on=True)
+        _observe(hold, 700, doors_open=True, motion_on=False)
+        assert not hold.state.confirmed
+        _observe(hold, 704, doors_open=True, motion_on=True)
+        _observe(hold, 740, doors_open=False, motion_on=True)
+        assert hold.held
+        assert not hold.state.confirmed
+
+    def test_confirmation_lasts_through_the_fade_then_clears(self) -> None:
+        hold = DoorHold()
+        self._arrived_and_shut(hold)
+        _observe(hold, 600, doors_open=False, motion_on=True)
+        _observe(hold, 610, doors_open=False, motion_on=False)
+        _observe(hold, 610 + MAX_HOLD + 1, doors_open=False, motion_on=False)
+        assert not hold.held
+        assert hold.state.confirmed
+        _observe(
+            hold, 610 + MAX_HOLD + 7 * HALF_LIFE, doors_open=False, motion_on=False
+        )
+        assert not hold.state.confirmed
+
+    def test_confirmed_survives_a_restart(self) -> None:
+        hold = DoorHold()
+        self._arrived_and_shut(hold)
+        _observe(hold, 600, doors_open=False, motion_on=True)
+        restored = DoorHold(DoorHoldState.from_dict(hold.state.to_dict()))
+        assert restored.state.confirmed
+
+
 class TestExpiry:
     def test_held_since_stays_through_renewals(self) -> None:
         hold = DoorHold()
