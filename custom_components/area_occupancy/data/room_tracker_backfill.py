@@ -177,9 +177,7 @@ def replay(
         observed = not motion or any(readable)
         tracker.observe(
             now,
-            channel_on={
-                entity_id: value is True for entity_id, value in values.items()
-            },
+            channel_on=values,
             doors_open=open_now,
             neighbour_present=present,
             night=is_night(now, sleep_start, sleep_end),

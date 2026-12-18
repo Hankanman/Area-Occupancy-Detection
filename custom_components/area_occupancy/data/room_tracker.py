@@ -822,15 +822,6 @@ def _valid_belief(value: Any) -> list[float] | None:
     return [x / total for x in belief] if math.isfinite(total) and total > 0 else None
 
 
-def _optional_level(value: Any) -> float | None:
-    if value is None:
-        return None
-    level = float(value)
-    if not 0 < level < 1:
-        raise ValueError(f"malformed learned level: {value!r}")
-    return level
-
-
 # --- Persisted state and fit snapshots --------------------------------------
 
 _STATE_VERSION = 3
@@ -1154,6 +1145,11 @@ class RoomTracker:
             state.params = state.fitted_at = state.empty_agreement = None
             state.engaged, state.stuck_days = False, 0
             state.reason = "refit required after configuration change"
+            # The window's motion-known flags were computed under the old kinds.
+            self._window.clear()
+            self._before_window.clear()
+            self._before = None
+            self._quiet_run = self._quiet_before = 0
         elif override != state.partial_override:
             # Old emissions were fitted under a different missing-evidence rule.
             state.partial_override = override

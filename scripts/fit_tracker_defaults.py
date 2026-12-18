@@ -191,9 +191,9 @@ def evaluate(instance: Path, defaults: Path, on: float, clear: float) -> None:
             emission_prior=rt.ADAPT_EMISSION_PRIOR,
             kinds=room.kinds,
         )
-        keys = rt.signal_series(room.steps).astype(int) * 2 + room.steps.night.astype(
+        keys = rt.signal_series(room.steps, room.kinds).astype(
             int
-        )
+        ) * 2 + room.steps.night.astype(int)
         belief = rt.forward(
             fitted,
             rt._emission_matrix(fitted, room.steps, None, room.kinds),  # noqa: SLF001

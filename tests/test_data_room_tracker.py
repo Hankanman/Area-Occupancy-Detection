@@ -16,7 +16,14 @@ PIR = "binary_sensor.room_motion_1"
 
 
 def _steps(
-    on: list[list[int]], edge: list[int], neighbour: list[int] | None = None
+    on: list[list[int]],
+    edge: list[int],
+    neighbour: list[int] | None = None,
+    *,
+    access: list[int] | None = None,
+    adjacent_edge: list[int] | None = None,
+    observed: list[int] | None = None,
+    known: list[list[int]] | None = None,
 ) -> rt.Steps:
     total = len(edge)
     return rt.Steps(
@@ -24,7 +31,12 @@ def _steps(
         edge=np.array(edge, dtype=np.int8),
         neighbour=np.array(neighbour or [0] * total, dtype=np.int8),
         night=np.zeros(total, dtype=np.int8),
-        observed=np.ones(total, dtype=np.int8),
+        observed=np.array([1] * total if observed is None else observed, dtype=np.int8),
+        access=None if access is None else np.array(access, dtype=np.int8),
+        adjacent_edge=None
+        if adjacent_edge is None
+        else np.array(adjacent_edge, dtype=np.int8),
+        known=None if known is None else np.array(known, dtype=bool),
     )
 
 
@@ -139,54 +151,95 @@ class TestSignal:
 
 
 class TestEmptyLabels:
-    def test_between_a_departure_and_an_arrival_is_empty(self) -> None:
-        total = 400
+    """Weak empty labels need corroboration; silence alone never labels."""
+
+    @staticmethod
+    def _visit_gap(total: int = 400) -> tuple[list[int], list[int], list[int]]:
+        """PIR off between two visits; a generic edge and door access at each end."""
         pir = [0] * total
         edge = [0] * total
+        access = [0] * total
         for t in range(10, 20):  # a visit
             pir[t] = 1
-        edge[22] = 1  # left
+        edge[22] = access[22] = 1  # left
         for t in range(300, 310):  # the next visit, someone coming in
             pir[t] = 1
-        edge[299] = 1
-        labels = rt.empty_labels(_steps([pir], edge), [0], sleeping=False)
+        edge[299] = access[299] = 1
+        return pir, edge, access
+
+    def test_a_door_corroborated_gap_is_empty(self) -> None:
+        pir, edge, access = self._visit_gap()
+        labels = rt.empty_labels(
+            _steps([pir], edge, access=access), [0], sleeping=False
+        )
         assert (labels[60:280] == 1).all()
         assert (labels[:20] == -1).all()
 
-    def test_hours_of_silence_are_empty_but_not_a_night_in_a_bedroom(self) -> None:
+    def test_silence_alone_is_never_a_label(self) -> None:
         hour = round(3600 / STEP)
         total = 6 * hour
         pir = [1] * 10 + [0] * (total - 20) + [1] * 10
-        living = rt.empty_labels(_steps([pir], [0] * total), [0], sleeping=False)
-        bedroom = rt.empty_labels(_steps([pir], [0] * total), [0], sleeping=True)
-        assert (living == 1).sum() > 4 * hour
+        # Even with the provenance arrays present but empty, hours of quiet
+        # between two blips are not evidence of an empty room.
+        access = [0] * total
+        living = rt.empty_labels(
+            _steps([pir], [0] * total, access=access), [0], sleeping=False
+        )
+        bedroom = rt.empty_labels(
+            _steps([pir], [0] * total, access=access), [0], sleeping=True
+        )
+        assert not (living == 1).any()
         assert not (bedroom == 1).any()
 
-    def test_empty_does_not_carry_across_a_restart(self) -> None:
-        quiet = round(4 * 3600 / STEP)
-        total = 10 + quiet + 5 + 20
-        on = [1] * 10 + [0] * quiet + [0] * 5 + [1] * 20
-        steps = _steps([on], [0] * total)
-        steps.observed[10 + quiet : 10 + quiet + 5] = 0  # a restart
-        labels = rt.empty_labels(steps, [0], sleeping=False)
-        # The silence is empty; whoever moves after the restart is not.
-        assert labels[10 + quiet // 2] == 1
-        assert (labels[10 + quiet + 5 :] == -1).all()
+    def test_a_restart_inside_the_gap_keeps_it_unknown(self) -> None:
+        pir, edge, access = self._visit_gap()
+        observed = [1] * len(edge)
+        for t in range(100, 105):  # unseen: anyone could have come in
+            observed[t] = 0
+        labels = rt.empty_labels(
+            _steps([pir], edge, access=access, observed=observed),
+            [0],
+            sleeping=False,
+        )
+        assert not (labels == 1).any()
 
-    def test_empty_carries_across_a_phantom_until_someone_comes_in(self) -> None:
-        hour = round(3600 / STEP)
-        quiet = 4 * hour
-        total = quiet + 400
-        pir = [1] * 5 + [0] * quiet + [0] * 395
-        edge = [0] * total
-        phantom = 5 + quiet + 50
-        pir[phantom] = 1  # a stray trigger, no way in
-        arrival = 5 + quiet + 200
-        edge[arrival - 1] = 1
-        pir[arrival] = 1
-        labels = rt.empty_labels(_steps([pir], edge), [0], sleeping=False)
-        assert labels[phantom] == 1
-        assert labels[arrival] == -1
+    def test_activity_inside_the_gap_blocks_the_label(self) -> None:
+        pir, edge, access = self._visit_gap()
+        pir[150] = 1  # a stray trigger mid-gap: not a visit, but not empty either
+        labels = rt.empty_labels(
+            _steps([pir], edge, access=access), [0], sleeping=False
+        )
+        assert not (labels == 1).any()
+
+    def test_an_unreadable_channel_keeps_the_gap_unknown(self) -> None:
+        pir, edge, access = self._visit_gap()
+        known = [[1] * len(edge)]
+        for t in range(100, 105):
+            known[0][t] = 0
+        labels = rt.empty_labels(
+            _steps([pir], edge, access=access, known=known),
+            [0],
+            sleeping=False,
+        )
+        assert not (labels == 1).any()
+
+    def test_two_neighbour_onsets_corroborate_without_doors(self) -> None:
+        pir, edge, _ = self._visit_gap()
+        total = len(edge)
+        adjacent = [0] * total
+        adjacent[25] = 1  # a neighbour room lighting up as they leave
+        adjacent[295] = 1  # and again as the next visit starts
+        labels = rt.empty_labels(
+            _steps([pir], edge, adjacent_edge=adjacent),
+            [0],
+            sleeping=False,
+        )
+        assert (labels[60:280] == 1).all()
+
+    def test_a_sleeping_room_is_never_labelled(self) -> None:
+        pir, edge, access = self._visit_gap()
+        labels = rt.empty_labels(_steps([pir], edge, access=access), [0], sleeping=True)
+        assert not (labels == 1).any()
 
 
 class TestBehaviour:
@@ -323,12 +376,12 @@ class TestLearnedThreshold:
             np.ones(p_occ.shape[0]),
             slider=0.5,
             current_on=None,
-            current_clear=None,
+            current_clear=0.10,
         )
         assert reason == ""
         assert clear is not None
-        assert clear < rt.CLEAR_DEFAULT
-        assert rt.CLEAR_DEFAULT - clear <= rt.THRESHOLD_MAX_STEP + 1e-9
+        assert clear < 0.10
+        assert 0.10 - clear <= rt.THRESHOLD_MAX_STEP + 1e-9
         assert on is not None
         assert abs(on - 0.5) <= rt.THRESHOLD_MAX_STEP + 1e-9
 
@@ -359,14 +412,16 @@ class TestLearnedThreshold:
         )
         assert on == pytest.approx(0.8 - rt.THRESHOLD_BAND)
 
-    def test_levels_survive_a_restart(self) -> None:
+    def test_levels_are_not_reactivated(self) -> None:
+        # Learned levels were trained on the tracker's own hindsight, which
+        # is not independent evidence (#499): a restart must not revive them.
         state = rt.TrackerState(
             learned_on=0.43, learned_clear=0.03, threshold_reason=""
         )
         restored = rt.TrackerState.from_dict(state.to_dict())
-        assert (restored.learned_on, restored.learned_clear) == (0.43, 0.03)
-        with pytest.raises(ValueError, match="malformed"):
-            rt.TrackerState.from_dict({**state.to_dict(), "learned_on": 1.5})
+        assert (restored.learned_on, restored.learned_clear) == (None, None)
+        # A malformed stored level is ignored rather than rejected.
+        rt.TrackerState.from_dict({**state.to_dict(), "learned_on": 1.5})
 
 
 class TestHistory:
@@ -556,14 +611,15 @@ class TestTracker:
         """#767: a lived-in bedroom never goes 16 h quiet; daytime 3 h does."""
         total = round(4 * 3600 / STEP)
         steps = _steps([[1] + [0] * (total - 1)], [0] * total)
-        assert rt.long_silences(steps, sleeping=True).any()
+        # With a sleep window configured, a silence outside it uses 3 h.
+        assert rt.long_silences(steps, sleeping=True, sleep_window_known=True).any()
 
     def test_bedroom_silence_touching_the_night_needs_sixteen_hours(self) -> None:
         """A sleeper lying still all night isn't an empty room."""
         total = round(10 * 3600 / STEP)
         steps = _steps([[1] + [0] * (total - 1)], [0] * total)
         steps.night[total // 2 :] = 1
-        assert not rt.long_silences(steps, sleeping=True).any()
+        assert not rt.long_silences(steps, sleeping=True, sleep_window_known=True).any()
         assert rt.long_silences(steps, sleeping=False).any()
 
     def test_a_silence_still_going_on_is_checked(self) -> None:
@@ -704,18 +760,33 @@ class TestTracker:
         summary = room.tracker.adapt(T0, "23:00:00", "07:00:00")
         assert summary["engaged"] is False
         assert summary["reason"].startswith("collecting history")
-        assert room.tracker.state.params is not None
+        # No fit yet: the tracker runs on the shipped defaults.
+        assert room.tracker.state.params is None
+        assert room.tracker.params is not None
 
     @staticmethod
     def _week_job() -> rt.AdaptJob:
-        """Eight days of a room: a visit, all quiet, and a visit at the end."""
-        steps_per_day = round(86400 / STEP)
+        """Eight days of a room: two visits around each of two empty gaps.
+
+        Each gap is corroborated by a verified door opening (the access bit)
+        at both ends — at the departure and again within the last moments
+        before the next arrival — which is what lets the fit call it empty;
+        silence alone never does.
+        """
         visit = rt._record([True], False, False)  # noqa: SLF001
         quiet = rt._record([False], False, False)  # noqa: SLF001
-        history = rt.History(
-            start=T0,
-            runs=[[quiet, 10], [visit, 30], [quiet, 8 * steps_per_day], [visit, 30]],
-        )
+        access = quiet | (1 << (1 + 2))
+        gap = 34000
+        cycle = [
+            [quiet, 10],
+            [visit, 30],
+            [access, 1],
+            [quiet, gap + 6],
+            [access, 1],
+            [quiet, 4],
+            [visit, 30],
+        ]
+        history = rt.History(start=T0, runs=[list(run) for run in cycle * 2])
         defaults = rt.default_params(rt.GROUP_OTHER, [rt.KIND_PIR])
         return rt.AdaptJob(
             channels=[PIR],
@@ -802,7 +873,7 @@ class TestTracker:
         result = rt.run_adapt(self._week_job(), None, None)
         assert result.params is None
         assert result.engaged is False
-        assert "non-finite" in result.reason
+        assert "invalid probabilities" in result.reason
 
     def test_stuck_days_round_trip(self) -> None:
         state = rt.TrackerState(stuck_days=1)
@@ -817,15 +888,21 @@ class TestTracker:
         assert room.tracker.state.belief != before
 
     def test_state_round_trip(self) -> None:
-        room = Room()
-        room.walk_in()
-        room.tracker.adapt(T0, None, None)
-        restored = rt.TrackerState.from_dict(room.tracker.state.to_dict())
+        defaults = rt.default_params(rt.GROUP_OTHER, [rt.KIND_PIR])
+        state = rt.TrackerState(
+            channels=[PIR],
+            kinds=[rt.KIND_PIR],
+            group=rt.GROUP_OTHER,
+            params=defaults.copy(),
+            belief=[0.1, 0.2, 0.6, 0.1],
+            engaged=True,
+        )
+        restored = rt.TrackerState.from_dict(state.to_dict())
         assert restored.channels == [PIR]
         assert restored.params is not None
-        assert restored.params.transitions == pytest.approx(
-            room.tracker.state.params.transitions
-        )
+        assert restored.params.transitions == pytest.approx(state.params.transitions)
+        assert restored.belief == pytest.approx([0.1, 0.2, 0.6, 0.1])
+        assert restored.engaged is True
 
     def test_malformed_params_are_rejected(self) -> None:
         with pytest.raises(ValueError, match="malformed"):
@@ -838,7 +915,7 @@ class TestDefaultsFile:
         reads: list[str] = []
 
         class Fake:
-            def read_text(self) -> str:
+            def read_text(self, encoding: str | None = None) -> str:
                 reads.append("read")
                 return '{"groups": {}}'
 
@@ -918,7 +995,7 @@ class TestNoDoorOnsetEdges:
             **kwargs,
         )
 
-    def test_an_outage_is_not_quiet(self) -> None:
+    def test_an_outage_is_a_possible_crossing(self) -> None:
         tracker = self._tracker()
         for i in range(3):
             self._look(tracker, i * STEP, False, has_doors=False)
@@ -926,7 +1003,9 @@ class TestNoDoorOnsetEdges:
             self._look(tracker, i * STEP, False, has_doors=False, observed=False)
         self._look(tracker, 10 * STEP, True, has_doors=False)
         steps = tracker.state.history.steps(1, None, None)
-        assert steps.edge.tolist()[-1] == 0
+        # The unseen stretch counts towards the outage: a door may have
+        # opened while the sensors were out, so the step is an edge.
+        assert steps.edge.tolist()[-1] == 1
 
     def test_a_revise_uses_the_current_door_setting(self) -> None:
         tracker = self._tracker()

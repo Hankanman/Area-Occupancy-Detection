@@ -72,6 +72,10 @@ came on, within the last 120 s; or the room went quiet within the last
 180 s with such an edge from 120 s before that until now. It counts only
 if the room's own sensors were active within the last 120 s (the *gate*):
 leaving means moving to the door. Transitions are keyed by (signal, night).
+Only motion channels feed the gate — a media player is emission evidence,
+not a crossing cue — and in a room with no door sensor, motion coming on
+after 60 s of seen quiet opens it too (#777). A restart or a long outage
+marks the step as a possible crossing rather than a verified one.
 
 **Structural constraints** (fixed in the fit):
 
@@ -100,37 +104,32 @@ emission cell. 8 rounds the first time, then 2 a day from yesterday's
 values.
 
 There are no labels in a real home, so the fit is clamped only where the
-room is known to be empty from hindsight:
-
-1. between a visit that ended with an edge and one that began with one
-   (visits are clusters of PIR runs, split at a way in), after 5 minutes;
-2. every channel silent for 3 hours (16 in a sleeping room: a sleeper is
-   still for a night, never that long), trimmed by 30 minutes at each end;
-3. carried on from such a silence through any activity with no way in (no
-   door, no neighbour activity in the 120 s before it), until something
-   starts with one.
-
-On both harness households these were right 95-100% of the time. The
-occupied side can't be labelled reliably from sensors (every rule tried
-mislabelled either sleepers or phantoms), so it is left to the model.
+room is plausibly empty from hindsight — and silence alone is never
+enough. A gap between two PIR visits (clusters of PIR runs, split at a
+way in) is labelled empty only when both ends are corroborated: a verified
+door opening at the departure and again at the arrival, or — without
+doors — two independently observed neighbour onsets around a quiet
+interval of at least 30 minutes. The whole gap must be fully observed
+(every channel readable), completely silent, and free of any crossing
+cue. Sleeping rooms get no labels at all: a shared bedroom's quiet hours
+can't be told from an empty room. At most a minute of steps per gap,
+spread across it, enters the fit — correlated steps in one gap are not
+independent labels. The occupied side can't be labelled reliably from
+sensors, so it is left to the model.
 
 ## Engagement
 
 An area uses its tracker once it has seen 7 days (time Home Assistant was
-off doesn't count), unless it is **stuck on**: deciding as it does live
-(on at the threshold, held until below the clear level), it holds the room
-through more than half of the past week's long silences (every channel
-quiet for 3 hours; in a sleeping room, 16 if the silence touches the sleep
-window; a silence still going on counts once it is that long). Those
-silences are mostly real emptiness (79-100% on the harness), so a working
-tracker sits well under half and a stuck one near all of it.
-
-A lived-in bedroom never goes 16 hours quiet, so until #767 sleeping rooms
-counted only nights-long silences and in practice were never checked (11 of
-12 bedrooms across the harness households had none). Daytime silences of 3
-hours wholly outside the sleep window are 90-100% truly empty in those
-bedrooms, and the shipped defaults let go of the room through 86-100% of
-them, well clear of the stuck line. The check reruns with each daily fit. A room that is not yet
+off doesn't count). Without corroborated empty history it engages on the
+shipped defaults rather than fitting: an unlabeled quiet history must not
+redefine what "occupied" looks like. It is **stuck on** when, deciding as
+it does live (on at the threshold, held until below the clear level), it
+holds the room through more than half of the past week's *corroborated*
+quiet time: the parts of qualifying empty gaps (the label rule above) that
+are also long silences (every channel quiet for 3 hours; in a sleeping
+room, 16 if the silence touches the sleep window). Raw long silences no
+longer count — a tracker that correctly holds a quiet sleeper is not
+stuck. The check reruns with each daily fit. A room that is not yet
 engaged waits for one clean check; an engaged room goes back to decay only
 after two stuck checks in a row (`STUCK_DAYS_TO_DISENGAGE`), so one odd day
 doesn't flip it. Areas with decay turned off never engage.
@@ -216,8 +215,9 @@ python scripts/fit_tracker_defaults.py evaluate instances/<name>
 ## Storage
 
 `.storage/area_occupancy.room_tracker.<entry>`: per area, its channels and
-kinds, the last 14 days of steps (run-length encoded: channel bits, edge,
-neighbour activity), its fitted values, its engagement state and its
-belief, so a restart carries on where it left off. Written at most hourly
+kinds, the last 14 days of steps (run-length encoded: channel bits, the
+crossing edge, neighbour activity, verified door openings, neighbour
+onsets and per-channel readability), its fitted values, its engagement
+state and its belief, so a restart carries on where it left off. Written at most hourly
 and at shutdown. Changing an area's motion or media sensors, or resetting
 its learning, starts its tracker over.
