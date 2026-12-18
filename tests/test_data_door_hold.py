@@ -315,6 +315,38 @@ class TestConfirmation:
         _observe(hold, 610, doors_open=False, motion_on=False)
         assert hold.state.confirmed
 
+    @staticmethod
+    def _look(hold: DoorHold, seconds: float, doors_open: bool, active: list[str]):
+        hold.observe(
+            T0 + timedelta(seconds=seconds),
+            doors_open=doors_open,
+            motion_on=bool(active),
+            active_motion=active,
+            motion_window=WINDOW,
+            max_hold=MAX_HOLD,
+            fade_half_life=HALF_LIFE,
+        )
+
+    def test_a_second_pir_starting_while_the_first_is_on_confirms(self) -> None:
+        """PIR A on through the close, then PIR B starts: fresh motion."""
+        hold = DoorHold()
+        self._look(hold, 0, False, [])
+        self._look(hold, 2, True, [])
+        self._look(hold, 4, True, ["a"])
+        self._look(hold, 30, False, ["a"])  # shut with A on: an arrival
+        assert hold.held
+        assert not hold.state.confirmed
+        self._look(hold, 40, False, ["a"])  # A carrying on alone: no
+        assert not hold.state.confirmed
+        self._look(hold, 50, False, ["a", "b"])  # B starts behind the door
+        assert hold.state.confirmed
+
+    def test_per_sensor_state_survives_a_restart(self) -> None:
+        hold = DoorHold()
+        self._look(hold, 0, False, ["a"])
+        restored = DoorHold(DoorHoldState.from_dict(hold.state.to_dict()))
+        assert restored.state.motion_active == ["a"]
+
     def test_pir_trailing_on_after_the_close_does_not_confirm(self) -> None:
         hold = DoorHold()
         _observe(hold, 0, doors_open=False, motion_on=False)

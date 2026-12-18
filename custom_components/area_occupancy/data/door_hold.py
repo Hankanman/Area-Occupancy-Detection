@@ -38,6 +38,7 @@ per-area setting (``closed_door_hold``), not something learned.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import math
@@ -101,6 +102,10 @@ class DoorHoldState:
     doors_open: bool | None = None
     # Whether motion was on at the previous observation (for rising edges).
     motion_on_previous: bool | None = None
+    # Which motion sensors were on at the previous observation, when the
+    # caller says (None: not known), so one starting while another is
+    # already on still counts as motion starting.
+    motion_active: list[str] | None = None
     # Whether a stronger signal was on at the previous observation.
     presence_on_previous: bool | None = None
     # When motion last started while a door was open (cleared on opening and
@@ -125,6 +130,7 @@ class DoorHoldState:
             "fade_from": self.fade_from.isoformat() if self.fade_from else None,
             "doors_open": self.doors_open,
             "motion_on_previous": self.motion_on_previous,
+            "motion_active": self.motion_active,
             "presence_on_previous": self.presence_on_previous,
             "motion_rising_at": (
                 self.motion_rising_at.isoformat() if self.motion_rising_at else None
@@ -146,7 +152,11 @@ class DoorHoldState:
             motion_on = data.get("motion_on_previous")
             presence_on = data.get("presence_on_previous")
             awaiting = data.get("awaiting")
+            active = data.get("motion_active")
             return cls(
+                motion_active=(
+                    [str(e) for e in active] if isinstance(active, list) else None
+                ),
                 held_from=_ts("held_from"),
                 held_since=_ts("held_since"),
                 fade_from=_ts("fade_from"),
@@ -185,6 +195,7 @@ class DoorHold:
         max_hold: float,
         fade_half_life: float,
         presence_on: bool = False,
+        active_motion: Collection[str] | None = None,
     ) -> None:
         """Update the hold from the area's doors and motion at ``now``.
 
@@ -206,6 +217,10 @@ class DoorHold:
             presence_on: Whether a stronger current signal than the PIR (an
                 mmWave presence sensor, media, an appliance, power...)
                 confirms someone is in the area.
+            active_motion: The motion sensors on now, if known. Motion then
+                "starts" when any one of them comes on, even while another
+                is already on; otherwise when ``motion_on`` goes from off to
+                on.
         """
         now = ensure_utc_datetime(now)
         state = self.state
@@ -220,6 +235,12 @@ class DoorHold:
             stamp = getattr(state, name)
             if stamp is not None and stamp > now:
                 setattr(state, name, now)
+        motion_rising = motion_on and state.motion_on_previous is not True
+        if active_motion is not None:
+            active = sorted(set(active_motion))
+            if state.motion_active is not None:
+                motion_rising = bool(set(active) - set(state.motion_active))
+            state.motion_active = active
         if doors_open is None:
             # Nothing known about the doors: keep what we have. The pending
             # arrival is dropped (we can't tell it from a departure now) but
@@ -232,7 +253,6 @@ class DoorHold:
             return
         just_closed = state.doors_open is True and not doors_open
         just_opened = state.doors_open is not True and doors_open
-        motion_rising = motion_on and state.motion_on_previous is not True
         presence_rising = presence_on and state.presence_on_previous is not True
         state.doors_open = doors_open
         state.motion_on_previous = motion_on
