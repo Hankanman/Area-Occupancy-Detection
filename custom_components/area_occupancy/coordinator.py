@@ -204,17 +204,18 @@ def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
     )
 
 
-def _channel_on(entity: Any) -> bool:
+def _channel_on(entity: Any) -> bool | None:
     """A room tracker channel's raw state: in one of its configured active states.
 
     Raw, without the motion timeout, as the defaults were fitted. A media
     player counts in any state configured active (playing and paused by
     default), as it did in the weighted sum. A sensor flagged stuck active
-    is off: a repair, not evidence.
+    is off: a repair, not evidence. None when the entity can't be read:
+    unknown carries no evidence, it is not an "off".
     """
     if getattr(entity, "is_stuck", False) is True:
         return False
-    return entity.evidence is True
+    return entity.evidence
 
 
 #: Recorded states that read as unreadable, as ``Entity.state`` treats them.

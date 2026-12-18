@@ -183,12 +183,15 @@ def replay(config_dir: Path) -> list[RoomReplay]:
             by_slug[s]["name"] for s in area.get("adjacent_areas", []) if s in by_slug
         ]
         edge = np.zeros(total, dtype=np.int8)
+        access = np.zeros(total, dtype=np.int8)
+        adjacent_edge = np.zeros(total, dtype=np.int8)
         neighbour = np.zeros(total, dtype=np.int8)
         for door in doors_of[name]:
-            edge |= rises(_mark(spans.get(door, []), start, total))
+            access |= rises(_mark(spans.get(door, []), start, total))
         for other in neighbours:
-            edge |= rises(activity[other])
+            adjacent_edge |= rises(activity[other])
             neighbour |= activity[other]
+        edge = access | adjacent_edge
         on = (
             np.array(
                 [_mark(spans.get(e, []), start, total) for e in ids], dtype=np.int8
@@ -211,6 +214,8 @@ def replay(config_dir: Path) -> list[RoomReplay]:
                     neighbour=neighbour,
                     night=night.copy(),
                     observed=covered.copy(),
+                    access=access,
+                    adjacent_edge=adjacent_edge,
                 ),
                 occupied=occupied,
                 start=start,
