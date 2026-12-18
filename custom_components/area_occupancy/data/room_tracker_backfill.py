@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from typing import Generic, TypeVar
 
 from ..time_utils import ensure_utc_datetime
-from .room_tracker import STEP_SECONDS, RoomTracker, is_night
+from .room_tracker import KIND_PIR, STEP_SECONDS, RoomTracker, is_night
 
 T = TypeVar("T")
 
@@ -79,6 +79,23 @@ class _Cursor(Generic[T]):
             self.value = self._series.values[self._next]
             self._next += 1
         return self.value
+
+    def on_within(self, until: datetime) -> bool:
+        """Whether the value is True now or turns True before ``until``.
+
+        Doesn't move the cursor. Used for a PIR, which counts as on for a
+        step it was on at any moment of (#841), as it does live.
+        """
+        if self.value is True:
+            return True
+        times = self._series.times
+        values = self._series.values
+        i = self._next
+        while i < len(times) and times[i] < until:
+            if values[i] is True:
+                return True
+            i += 1
+        return False
 
 
 @dataclass
@@ -156,11 +173,30 @@ def replay(
     motion = [_Cursor(series) for series in inputs.motion]
     step = timedelta(seconds=STEP_SECONDS)
 
+    pir = {
+        entity_id
+        for entity_id, kind in zip(inputs.channels, inputs.kinds, strict=False)
+        if kind == KIND_PIR
+    }
+
+    # A look at ``now`` falls in the step centred on it (``History.slot_of``
+    # rounds), so the step runs from half a step before to half after.
+    half = step / 2
+
     now = start
     while now <= end:
+        pir_seen = {}
+        for entity_id in pir:
+            # On at any moment of the step, as live (#841): live, a look on
+            # the pulse's change revises the step and the PIR stays on in it.
+            _ = channels[entity_id].advance(now - half)
+            pir_seen[entity_id] = channels[entity_id].on_within(now + half)
         values = {
             entity_id: cursor.advance(now) for entity_id, cursor in channels.items()
         }
+        for entity_id, seen in pir_seen.items():
+            if seen and values[entity_id] is not None:
+                values[entity_id] = True
         door_states = [cursor.advance(now) for cursor in doors]
         open_now = (
             doors_open(
@@ -185,6 +221,7 @@ def replay(
             night=is_night(now, sleep_start, sleep_end),
             observed=observed,
             has_doors=bool(inputs.doors),
+            whole_step=True,
         )
         now += step
     return tracker

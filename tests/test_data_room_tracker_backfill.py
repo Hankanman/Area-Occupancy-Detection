@@ -98,11 +98,20 @@ def _inputs(end: datetime) -> RoomInputs:
 
 
 def _live(end: datetime) -> rt.RoomTracker:
-    """The same room, ticked live as the coordinator does."""
+    """The same room, ticked live as the coordinator does.
+
+    A look every step, and one on every PIR change, as a sensor changing
+    refreshes the coordinator.
+    """
     tracker = rt.RoomTracker()
     tracker.configure([PIR, MEDIA], [rt.KIND_PIR, rt.KIND_MEDIA], rt.GROUP_OTHER)
-    now = T0
-    while now <= end:
+    looks = set()
+    tick = T0
+    while tick <= end:
+        looks.add(tick)
+        tick += STEP
+    looks.update(at for at, _ in _changes(PIR_ON, end) if T0 <= at <= end)
+    for now in sorted(looks):
         readable = PIR_READABLE(now)
         tracker.observe(
             now,
@@ -112,7 +121,6 @@ def _live(end: datetime) -> rt.RoomTracker:
             night=False,
             observed=readable,
         )
-        now += STEP
     return tracker
 
 
