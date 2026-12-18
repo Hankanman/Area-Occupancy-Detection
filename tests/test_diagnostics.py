@@ -141,6 +141,10 @@ class TestDiagnosticsExport:
             assert "occupied" in current
             assert "decay_factor" in current
             assert "entity_count" in current
+            # Each motion sensor's kind and the rule behind it (#896).
+            for kind in current["sensor_kinds"].values():
+                assert kind["kind"] in ("pir", "presence")
+                assert kind["why"]
 
             prior = area["prior"]
             assert "prior_value" in prior
