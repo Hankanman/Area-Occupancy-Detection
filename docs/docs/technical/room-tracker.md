@@ -67,6 +67,28 @@ switched on for 6 of 13 lone onsets. The learned share line stays at 50%: a
 wider one made such a channel partial but left the room occupied for about
 9 h a week with every sensor quiet.
 
+**A quiet PIR never clears someone sitting still (#850):** a PIR channel
+reading "off" contributes a factor of 1 in every state at any step where
+another channel of the room has stayed on (on at that step and the one
+before), live and in the fit alike. Someone still under a mmWave, or in
+front of the TV, doesn't set the PIR off. With the shipped values a minute of
+that silence read as the room emptying, and the room cleared 6–13 minutes
+after they sat down. The cost: a sensor stuck on holds the room until it
+goes off or the health check flags it stuck.
+
+**A sensor staying on never favours empty (#850):** for every motion and
+presence channel, P(on | active or still, previous on) is raised to at least
+P(on | empty, previous on), by day and by night, in the fit and in a stored
+fit read back. The shipped "other" group had learned the opposite at night
+(0.76 occupied against 0.93 empty), so a held presence sensor cleared a room
+in its sleep window. Media players keep their learned values.
+
+**Media while away (#831):** while the house reads away (the phones say
+away and nothing has moved anywhere for the grace period), the tracker reads
+every media channel as off, as if it had stopped. A speaker left playing
+otherwise held an empty room at 99%. A backfill replays the recorder as it
+was, so it doesn't apply this.
+
 **The signal:** a door of the room opened, or an adjacent room's sensors
 came on, within the last 120 s; or the room went quiet within the last
 180 s with such an edge from 120 s before that until now. It counts only

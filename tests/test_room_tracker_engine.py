@@ -181,6 +181,35 @@ class TestFeeding:
         runs = coordinator.room_tracker_for(area_name).state.history.runs
         assert runs[-1] == [rt._BREAK, 1]
 
+    @pytest.mark.parametrize("away", [False, True])
+    def test_media_left_playing_while_away_reads_off(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str, away: bool
+    ) -> None:
+        """#831: while the house reads away, a media player is not someone."""
+        area = coordinator.get_area(area_name)
+        motion, media = list(area.entities.entities)[:2]
+        seen: dict[str, bool] = {}
+
+        def _observe(_self: rt.RoomTracker, _now: datetime, **kwargs: object) -> None:
+            seen.update(kwargs["channel_on"])  # type: ignore[arg-type]
+
+        with (
+            patch.object(
+                coordinator,
+                "_room_tracker_inputs",
+                return_value=([motion, media], [rt.KIND_PIR, rt.KIND_MEDIA], "other"),
+            ),
+            patch(
+                "custom_components.area_occupancy.coordinator._channel_on",
+                return_value=True,
+            ),
+            patch.object(coordinator, "household_away", return_value=away),
+            patch.object(rt.RoomTracker, "observe", _observe),
+        ):
+            coordinator._observe_room_tracker(area_name, area, T0)
+        assert seen[motion] is True  # motion is never gated
+        assert seen[media] is (not away)
+
     async def test_the_store_is_written_at_most_hourly(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:

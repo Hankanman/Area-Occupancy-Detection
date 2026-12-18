@@ -1016,3 +1016,70 @@ class TestPhantomBounds:
             quiet, cued = params.transitions[night], params.transitions[2 + night]
             for source in (rt.EMPTY, rt.PHANTOM):
                 assert cued[source, rt.ACTIVE] >= quiet[source, rt.ACTIVE]
+
+
+class TestStillUnderAHeldSensor:
+    """Someone sitting still under a sensor that stays on keeps the room (#850).
+
+    With the shipped values, a quiet PIR beside a held sensor read as the
+    room emptying, and in the "other" group at night a held presence sensor
+    was itself evidence of empty: the room cleared within minutes.
+    """
+
+    MMWAVE = "binary_sensor.room_mmwave"
+
+    def _sit(self, kind: str, group: str, *, night: bool) -> list[float]:
+        """Walk in (a minute of PIR), then sit still under the held sensor."""
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, self.MMWAVE], [rt.KIND_PIR, kind], group)
+        out = []
+        for i in range(int(3600 / STEP)):
+            t = i * STEP
+            tracker.observe(
+                T0 + timedelta(seconds=t),
+                channel_on={PIR: 300 <= t < 360, self.MMWAVE: t >= 300},
+                doors_open=False,
+                neighbour_present={"hall": 290 <= t < 310},
+                night=night,
+                has_doors=False,
+            )
+            out.append(tracker.probability)
+        return out
+
+    @pytest.mark.parametrize("kind", [rt.KIND_PRESENCE, rt.KIND_PIR])
+    @pytest.mark.parametrize(
+        "group", [rt.GROUP_OTHER, rt.GROUP_SLEEPING, rt.GROUP_BATHROOM]
+    )
+    @pytest.mark.parametrize("night", [False, True])
+    def test_the_room_stays_occupied(self, kind: str, group: str, night: bool) -> None:
+        probability = self._sit(kind, group, night=night)
+        # From 15 minutes in to the end of the hour.
+        assert min(probability[int(900 / STEP) :]) > 0.5
+
+    def test_a_quiet_pir_beside_a_held_channel_says_nothing(self) -> None:
+        on = np.array([[1, 0, 0, 0], [0, 1, 1, 0]])
+        ignored = rt.pir_off_ignored(on, [rt.KIND_PIR, rt.KIND_PRESENCE])
+        # Held from the third step (on then and before), until it goes off.
+        assert ignored[0].tolist() == [False, False, True, False]
+        assert not ignored[1].any()  # only a PIR's silence is ignored
+
+    def test_a_pir_holding_itself_on_silences_nothing(self) -> None:
+        on = np.array([[1, 1, 1], [0, 0, 0]])
+        ignored = rt.pir_off_ignored(on, [rt.KIND_PIR, rt.KIND_PIR])
+        assert not ignored[0].any()  # it's on, nothing to silence
+        assert ignored[1].tolist() == [False, True, True]
+
+    @pytest.mark.parametrize("kind", [rt.KIND_PRESENCE, rt.KIND_PIR])
+    def test_a_held_sensor_never_favours_empty(self, kind: str) -> None:
+        for group in (rt.GROUP_OTHER, rt.GROUP_PASSAGEWAY, rt.GROUP_SLEEPING):
+            table = rt.tie_phantom(rt.default_params(group, [kind]), [kind])
+            table = table.emissions[0]
+            for state in (rt.ACTIVE, rt.STILL):
+                assert (table[state, :, 1] >= table[rt.EMPTY, :, 1]).all()
+
+    def test_media_keeps_its_learned_values(self) -> None:
+        before = rt.default_params(rt.GROUP_OTHER, [rt.KIND_MEDIA]).emissions[0]
+        after = rt.tie_phantom(
+            rt.default_params(rt.GROUP_OTHER, [rt.KIND_MEDIA]), [rt.KIND_MEDIA]
+        ).emissions[0]
+        assert np.array_equal(before[rt.STILL], after[rt.STILL])
