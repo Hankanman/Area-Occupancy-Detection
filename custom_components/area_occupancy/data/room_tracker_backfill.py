@@ -22,10 +22,12 @@ from bisect import bisect_right
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from heapq import merge
+from itertools import groupby
 from typing import Generic, TypeVar
 
 from ..time_utils import ensure_utc_datetime
-from .room_tracker import STEP_SECONDS, RoomTracker, is_night
+from .room_tracker import KIND_PIR, STEP_SECONDS, RoomTracker, is_night
 
 T = TypeVar("T")
 
@@ -120,15 +122,14 @@ def replay(
 ) -> RoomTracker:
     """A new tracker with the room's history from ``start`` to ``end``.
 
-    Steps run every ``STEP_SECONDS`` from ``start``, each a look exactly as
-    the coordinator takes one live. A step none of the room's motion sensors
-    can be read in is unseen, so a recorder gap or an outage stays a break
-    in the history rather than becoming quiet.
+    Take a look every ``STEP_SECONDS`` and at each PIR change through ``end``.
+    A step with no readable motion sensors stays unseen, so a recorder
+    gap or an outage stays a break in the history.
 
     Args:
         inputs: The room's channels and the entities' histories.
         start: The first step.
-        end: The last step is at or before this.
+        end: Inclusive cutoff, even between ticks.
         doors_open: Turns the doors' states into open, closed or unreadable
             (the coordinator's rule, passed in to keep this module free of it).
         sleep_start: The sleep window's start, for night.
@@ -156,8 +157,19 @@ def replay(
     motion = [_Cursor(series) for series in inputs.motion]
     step = timedelta(seconds=STEP_SECONDS)
 
-    now = start
-    while now <= end:
+    # Merge sorted streams lazily. Simultaneous changes and a coincident
+    # tick share a single look, after all cursors have advanced.
+    ticks = (start + i * step for i in range((end - start) // step + 1))
+    changes = [
+        inputs.channel_on[channel].times
+        for channel, kind in zip(inputs.channels, inputs.kinds, strict=True)
+        if kind == KIND_PIR and channel in inputs.channel_on
+    ]
+    for now, _ in groupby(merge(ticks, *changes)):
+        if now < start:
+            continue
+        if now > end:
+            break
         values = {
             entity_id: cursor.advance(now) for entity_id, cursor in channels.items()
         }
@@ -186,5 +198,4 @@ def replay(
             observed=observed,
             has_doors=bool(inputs.doors),
         )
-        now += step
     return tracker

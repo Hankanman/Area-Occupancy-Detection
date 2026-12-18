@@ -101,8 +101,9 @@ def _live(end: datetime) -> rt.RoomTracker:
     """The same room, ticked live as the coordinator does."""
     tracker = rt.RoomTracker()
     tracker.configure([PIR, MEDIA], [rt.KIND_PIR, rt.KIND_MEDIA], rt.GROUP_OTHER)
-    now = T0
-    while now <= end:
+    ticks = {T0 + i * STEP for i in range((end - T0) // STEP + 1)}
+    changes = {at for at, _ in _changes(PIR_ON, end) if at >= T0}
+    for now in sorted(ticks | changes):
         readable = PIR_READABLE(now)
         tracker.observe(
             now,
@@ -112,12 +113,123 @@ def _live(end: datetime) -> rt.RoomTracker:
             night=False,
             observed=readable,
         )
-        now += STEP
     return tracker
 
 
+@pytest.mark.parametrize(
+    ("rise", "fall", "end", "expected"),
+    [
+        (98364, 102561, 130000, [10]),
+        (103938, 108135, 130000, [10]),
+        (100100, 104297, 130000, [10]),
+        (104999, 105000, 130000, [10]),
+        (105000, 106000, 130000, [11]),
+        (105000, 106000, 105000, [11]),
+        (105000, 106000, 104999, []),
+        (101000, 103000, 103000, [10]),
+        (101000, 121000, 130000, [10, 11, 12]),
+    ],
+)
+def test_pir_observations(rise: int, fall: int, end: int, expected: list[int]) -> None:
+    """Only steps with an ON observation count, even at a partial cutoff."""
+
+    def at(ms: int) -> datetime:
+        return T0 + timedelta(milliseconds=ms)
+
+    pir = Series[bool | None].from_changes(
+        [(at(rise), True), (at(fall), False)], before=False
+    )
+    inputs = RoomInputs([PIR], [rt.KIND_PIR], rt.GROUP_BATHROOM, {PIR: pir}, [pir])
+    live = rt.RoomTracker()
+    live.configure(inputs.channels, inputs.kinds, inputs.group)
+    for ms in sorted({*range(0, end + 1, 10000), rise, fall}):
+        if ms <= end:
+            live.observe(
+                at(ms),
+                channel_on={PIR: rise <= ms < fall},
+                doors_open=False,
+                neighbour_present={},
+                night=False,
+                has_doors=False,
+            )
+    rebuilt = replay(
+        inputs, T0, at(end), doors_open=_doors_open, sleep_start=None, sleep_end=None
+    )
+    for tracker in (live, rebuilt):
+        restored = rt.RoomTracker(rt.TrackerState.from_dict(tracker.state.to_dict()))
+        steps = restored.snapshot().history.steps(1, None, None)
+        assert steps.on[0].nonzero()[0].tolist() == expected
+        assert steps.edge.nonzero()[0].tolist() == expected[:1]
+    assert rebuilt.state.history.runs == live.state.history.runs
+    assert rebuilt.belief == pytest.approx(live.belief)
+    fitted = rt.run_adapt(live.snapshot(), None, None).params
+    replayed = rt.run_adapt(rebuilt.snapshot(), None, None).params
+    assert fitted is not None and replayed is not None
+    assert replayed.emissions[0] == pytest.approx(fitted.emissions[0])
+    assert replayed.transitions == pytest.approx(fitted.transitions)
+
+
+def test_pir_recovery_inside_unseen_step() -> None:
+    """A real ON after an outage counts once. Missing data alone stays unseen."""
+    pir = Series[bool | None].from_changes(
+        [
+            (T0 + timedelta(seconds=s), value)
+            for s, value in [(6, None), (21, True), (22, None)]
+        ],
+        before=False,
+    )
+    room = replay(
+        RoomInputs([PIR], [rt.KIND_PIR], rt.GROUP_OTHER, {PIR: pir}, [pir]),
+        T0,
+        T0 + 3 * STEP,
+        doors_open=_doors_open,
+        sleep_start=None,
+        sleep_end=None,
+    )
+    steps = room.state.history.steps(1, None, None)
+    assert steps.observed.tolist() == [True, False, True, False]
+    assert steps.on.tolist() == [[0, 0, 1, 0]]
+    assert not steps.edge.any()
+
+
+def test_only_pirs_retain_positive_looks() -> None:
+    """Revising a step many times has the same weight as one combined look."""
+    channels = [PIR, HALL, MEDIA, "binary_sensor.presence"]
+    kinds = [rt.KIND_PIR, rt.KIND_PIR, rt.KIND_MEDIA, rt.KIND_PRESENCE]
+
+    def run(looks: list[list[bool]]) -> rt.RoomTracker:
+        tracker = rt.RoomTracker()
+        tracker.configure(channels, kinds, rt.GROUP_OTHER)
+        for i, values in enumerate(looks):
+            tracker.observe(
+                T0 + timedelta(seconds=i),
+                channel_on=dict(zip(channels, values, strict=True)),
+                doors_open=False,
+                neighbour_present={},
+                night=False,
+            )
+        return tracker
+
+    combined = run([[True, True, False, False]])
+    revised = run(
+        [
+            [True, False, True, True],
+            [False] * 4,
+            [False, True, False, False],
+            [False] * 4,
+        ]
+    )
+    assert revised.belief == pytest.approx(combined.belief)
+    assert revised.state.history.steps(4, None, None).on.tolist() == [
+        [1],
+        [1],
+        [0],
+        [0],
+    ]
+
+
 def test_replay_matches_live_ticks() -> None:
-    """A replayed history is the one the live ticks would have stored."""
+    """Replay matches live ticks and PIR-triggered refreshes."""
     end = T0 + timedelta(hours=2)
     live = _live(end)
     rebuilt = replay(

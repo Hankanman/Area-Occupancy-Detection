@@ -1600,9 +1600,9 @@ class RoomTracker:
 
         Steps sit on the 10 s clock counted from the history's start, so the
         history keeps wall-clock time. A look within the step already taken
-        revises that step (the latest look stands; an edge seen in either
-        counts), so an arrival shows on the refresh it triggers rather than
-        at the next tick. Missed steps are recorded as breaks, which carry no
+        revises that step. Each PIR hit and edge survives later looks.
+        Other channels use the latest state. An arrival shows on the refresh
+        it triggers. Missed steps are recorded as breaks, which carry no
         evidence, and the belief carries on across them. After a gap of more
         than ``MAX_GAP_SECONDS``, or on the first look after a restart, the
         step counts as an edge: a door may have opened unseen.
@@ -1678,11 +1678,17 @@ class RoomTracker:
         history = self.state.history
         if count >= _HISTORY_STEPS:
             self.state.history = History()
-        else:
-            history.append(_BREAK, now, count=count)
-        self._coast(count, night)
-        # A later look in this step mustn't redo it from an older belief.
-        self._before = None
+            self._coast(count, night)
+            self._before = None
+            return
+        history.append(_BREAK, now, count=count)
+        # A PIR may become readable before the step ends. Save the belief
+        # just before this last break so a revision replaces its transition.
+        self._coast(count - 1, night)
+        self._before = (list(self._belief), self._doors_open, dict(self._neighbours))
+        self._quiet_before = 0
+        self._edge = not self._started or (count - 1) * STEP_SECONDS > MAX_GAP_SECONDS
+        self._coast(1, night)
 
     @staticmethod
     def _onset(on: list[bool], quiet_steps: int) -> bool:
@@ -1701,6 +1707,11 @@ class RoomTracker:
         if self._before is None:
             return
         belief, doors_before, neighbours_before = self._before
+        self._started = True
+        previous = self._window[-1][0]
+        for index, kind in enumerate(self.state.kinds):
+            if kind == KIND_PIR and previous[index]:
+                on[index] = True
         self._edge = (
             self._edge
             or _rising(doors_open, neighbour_present, doors_before, neighbours_before)
