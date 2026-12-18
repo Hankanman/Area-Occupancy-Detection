@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data import room_tracker as rt
 from custom_components.area_occupancy.data.room_tracker import KIND_PIR, KIND_PRESENCE
 from custom_components.area_occupancy.data.sensor_kind import (
     SensorFacts,
@@ -198,6 +201,17 @@ class TestClassify:
         assert classify(pir)[0] == KIND_PIR
         assert classify(mmwave)[0] == KIND_PRESENCE
 
+    def test_a_pir_named_plainly_on_a_board_whose_id_says_presence(self) -> None:
+        """The integration's name decides before a device id that says both."""
+        facts = SensorFacts(
+            has_device=True,
+            platform="esphome",
+            unique_id="presence-board-binary_sensor-pir",
+            own_name=" PIR",
+            siblings=("presence_board_mmwave_distance",),
+        )
+        assert classify(facts)[0] == KIND_PIR
+
     def test_a_barometer_beside_a_pir_is_not_a_pad(self) -> None:
         """A multisensor's air pressure isn't a bed pad's."""
         facts = SensorFacts(
@@ -339,3 +353,33 @@ class TestCoordinatorCache:
         await hass.async_block_till_done()
         assert "binary_sensor.x" not in coordinator._sensor_kinds  # noqa: SLF001
         await coordinator.track_entity_state_changes([])
+
+
+class TestKindChangeRefits:
+    """A sensor that changes kind refits; the history stays (#896)."""
+
+    def test_a_changed_kind_drops_the_fit_and_keeps_the_history(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure(["binary_sensor.a"], [KIND_PIR], rt.GROUP_OTHER)
+        tracker.state.params = tracker.defaults
+        tracker.state.fitted_at = datetime(2026, 12, 18, tzinfo=UTC)
+        history = tracker.state.history
+        # The same kinds again (every tick): the fit stays.
+        tracker.configure(["binary_sensor.a"], [KIND_PIR], rt.GROUP_OTHER)
+        assert tracker.state.params is not None
+        tracker.configure(["binary_sensor.a"], [KIND_PRESENCE], rt.GROUP_OTHER)
+        assert tracker.state.params is None
+        assert tracker.state.fitted_at is None
+        assert tracker.state.history is history
+
+    def test_a_restored_tracker_keeps_its_fit(self) -> None:
+        """The first configure after a restart, kinds unchanged, isn't a change."""
+        state = rt.TrackerState(
+            channels=["binary_sensor.a"],
+            kinds=[KIND_PRESENCE],
+            group=rt.GROUP_OTHER,
+            fitted_at=datetime(2026, 12, 18, tzinfo=UTC),
+        )
+        tracker = rt.RoomTracker(rt.TrackerState.from_dict(state.to_dict()))
+        tracker.configure(["binary_sensor.a"], [KIND_PRESENCE], rt.GROUP_OTHER)
+        assert tracker.state.fitted_at is not None

@@ -137,7 +137,9 @@ def classify(facts: SensorFacts) -> tuple[str, str]:
     radar = next((s for s in facts.siblings if _RADAR.search(s)), None)
     pir = next((s for s in facts.siblings if _PIR.search(s)), None)
     if radar is not None:
-        if _name_kind(own + "_" + uid) == KIND_PIR:
+        # The integration's name first; the unique id only when the name
+        # settles nothing (a device id can carry "presence" in it).
+        if (_name_kind(own) or _name_kind(uid)) == KIND_PIR:
             # A device with both (a PIR beside an mmWave): this one is the PIR.
             return KIND_PIR, f"the device's PIR entity (beside {radar})"
         return KIND_PRESENCE, f"radar on the same device ({radar})"

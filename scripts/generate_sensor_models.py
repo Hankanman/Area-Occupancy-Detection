@@ -132,7 +132,11 @@ def main(root: Path) -> None:
     """Write the table from the zigbee-herdsman-converters checkout at ``root``."""
     table: dict[str, str] = {}
     dropped: set[str] = set()
-    for path in sorted((root / "src" / "devices").glob("*.ts")):
+    sources = sorted((root / "src" / "devices").glob("*.ts"))
+    if len(sources) < 100:
+        # A wrong path would otherwise replace the table with the corrections.
+        sys.exit(f"{root} is not a zigbee-herdsman-converters checkout")
+    for path in sources:
         for block in DEF_START.split(path.read_text(errors="ignore")):
             if "model:" not in block or "vendor:" not in block:
                 continue
