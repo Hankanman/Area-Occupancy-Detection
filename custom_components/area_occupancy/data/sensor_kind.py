@@ -65,14 +65,27 @@ _PAD = re.compile(
     r"(^|_)fsr(_|$)|(^|_)mat(_|$)|mat_(left|right)"
     r"|(^|_)(bed|seat|chair|mattress)_(pressure|presence|occupied|occupancy|sensor)"
 )
-#: Words in a sensor's own name.
-_OWN_PRESENCE = re.compile(r"(^|_)(presence|mmwave|radar|human|target|still)(_|$)")
-_OWN_PIR = re.compile(r"(^|_)(pir|motion)(_|$)")
-#: Words in a device-less helper's entity id that mean it holds while used.
-_HELPER_PRESENCE = re.compile(
-    r"(^|_)(presence|present|occupied|in_use|inuse|active_use|mmwave|radar"
-    r"|bed|seat|chair|desk|couch|sofa)(_|$)"
+#: Words in a sensor's name that mean it holds while someone is there.
+_OWN_PRESENCE = re.compile(
+    r"(^|_)(presence|present|mmwave|radar|human|target|still|occupied|in_use"
+    r"|inuse|bed|pad|seat|chair|desk|couch|sofa)(_|$)"
 )
+#: Words in a sensor's name that mean it sees movement.
+_OWN_PIR = re.compile(r"(^|_)(pir|motion)(_|$)")
+
+
+def _name_kind(name: str) -> str | None:
+    """The kind a name says, or None when it says neither or both.
+
+    Both happens when an area or device name carries one word and the
+    sensor's own part the other ("Hall presence motion"): that settles
+    nothing, so the next rule decides.
+    """
+    presence = _OWN_PRESENCE.search(name) is not None
+    pir = _OWN_PIR.search(name) is not None
+    if presence == pir:
+        return None
+    return KIND_PRESENCE if presence else KIND_PIR
 
 
 def _norm(value: object) -> str:
@@ -124,7 +137,7 @@ def classify(facts: SensorFacts) -> tuple[str, str]:
     radar = next((s for s in facts.siblings if _RADAR.search(s)), None)
     pir = next((s for s in facts.siblings if _PIR.search(s)), None)
     if radar is not None:
-        if _OWN_PIR.search(own + "_" + uid) and not _OWN_PRESENCE.search(own):
+        if _name_kind(own + "_" + uid) == KIND_PIR:
             # A device with both (a PIR beside an mmWave): this one is the PIR.
             return KIND_PIR, f"the device's PIR entity (beside {radar})"
         return KIND_PRESENCE, f"radar on the same device ({radar})"
@@ -143,18 +156,19 @@ def classify(facts: SensorFacts) -> tuple[str, str]:
                     KIND_PRESENCE if kind == "radar" else KIND_PIR,
                     f"known {label} model ({model})",
                 )
-    # 4. Its own name.
-    if _OWN_PRESENCE.search(own):
+    # 4. Its own name (one that says both, or neither, decides nothing).
+    named = _name_kind(own)
+    if named == KIND_PRESENCE:
         return KIND_PRESENCE, "named as a presence sensor by its integration"
-    if _OWN_PIR.search(own):
+    if named == KIND_PIR:
         return KIND_PIR, "named as a motion sensor by its integration"
     # 5. Device class.
     if facts.device_class == "motion":
         return KIND_PIR, "motion device class"
-    # 6. A template or helper has no device: its entity id and name are all
-    # there is to go on (a PC "in use", a bed "occupied").
+    # 6. A template or helper has no device: its entity id is all there is
+    # to go on (a PC "in use", a bed "occupied").
     if not facts.has_device:
-        if _HELPER_PRESENCE.search(_norm(facts.entity_id)):
+        if _name_kind(_norm(facts.entity_id)) == KIND_PRESENCE:
             return KIND_PRESENCE, "no device; named as presence or in use"
         return KIND_PIR, "no device, and its name doesn't say presence"
     return KIND_PIR, "nothing on the device says otherwise"

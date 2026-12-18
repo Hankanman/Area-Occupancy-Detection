@@ -207,6 +207,29 @@ class TestClassify:
         )
         assert classify(facts)[0] == KIND_PIR
 
+    def test_a_bed_pad_with_nothing_else_on_its_device(self) -> None:
+        """A pad named as one by its integration holds, siblings or not."""
+        facts = SensorFacts(
+            has_device=True,
+            platform="withings",
+            own_name="in_bed In bed",
+            device_class="occupancy",
+        )
+        assert classify(facts)[0] == KIND_PRESENCE
+
+    @pytest.mark.parametrize(
+        "own_name", [" Hall presence motion 1", " Study presence PIR"]
+    )
+    def test_a_name_that_says_both_decides_nothing(self, own_name: str) -> None:
+        """A presence word from the area and a motion word from the sensor."""
+        facts = SensorFacts(
+            has_device=True,
+            platform="demo",
+            own_name=own_name,
+            device_class="occupancy",
+        )
+        assert classify(facts) == (KIND_PIR, "nothing on the device says otherwise")
+
     def test_nothing_telling_is_a_pir(self) -> None:
         facts = SensorFacts(has_device=True, platform="zha", device_class="occupancy")
         assert classify(facts) == (KIND_PIR, "nothing on the device says otherwise")
@@ -218,6 +241,8 @@ class TestClassify:
             ("binary_sensor.sofa_presence", KIND_PRESENCE),
             ("binary_sensor.downstairs_motion_group", KIND_PIR),
             ("binary_sensor.test_motion", KIND_PIR),
+            # An area called "... presence" doesn't make its PIR one.
+            ("binary_sensor.hall_presence_motion_1", KIND_PIR),
         ],
     )
     def test_a_helper_with_no_device_goes_by_its_entity_id(
