@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import dataclasses
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -28,6 +29,7 @@ from custom_components.area_occupancy.service import (
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.json import prepare_save_json
 from homeassistant.util import dt as dt_util
 
 T0 = datetime(2026, 11, 20, 12, 0, 3, tzinfo=UTC)
@@ -281,6 +283,46 @@ class TestCoordinatorBackfill:
         assert tracker.state.fitted_at is not None  # fitted straight away
         assert tracker.state.channels == channels
         coordinator.async_save_room_trackers.assert_awaited_once()
+
+    async def test_an_engaged_backfill_saves_as_plain_json(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        # The replayed belief is numpy, so a decision taken from it is a
+        # numpy bool unless coerced, and the Store refuses to write it (#871).
+        area_name = coordinator.get_area_names()[0]
+        channels = _motion_of(coordinator, area_name)
+        start = dt_util.utcnow() - timedelta(days=3, minutes=1)
+        recorded = {eid: [(start, "on")] for eid in channels}
+        coordinator.hass.async_add_executor_job = AsyncMock(  # run inline
+            side_effect=lambda fn, *args: fn(*args)
+        )
+
+        def engaged_fit(*args: Any) -> rt.AdaptResult:
+            # Engaging needs a week of history; the fit itself is real.
+            return dataclasses.replace(rt.run_adapt(*args), engaged=True, reason="")
+
+        saved: list[dict[str, Any]] = []
+
+        async def _save(data: dict[str, Any]) -> None:
+            saved.append(data)
+
+        recorder_patch, instance_patch = _recorder(recorded)
+        with (
+            recorder_patch,
+            instance_patch,
+            patch(
+                "custom_components.area_occupancy.coordinator.run_adapt", engaged_fit
+            ),
+            patch.object(coordinator._room_tracker_store, "async_save", _save),  # noqa: SLF001
+        ):
+            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+
+        assert result["backfilled"] is True
+        assert result["engaged"] is True
+        assert type(coordinator.occupied_latch(area_name)) is bool
+        assert type(saved[0][area_name]["occupied"]) is bool
+        # The Store's own serializer, which raises on what it can't write.
+        _ = prepare_save_json({"data": saved[0]})
 
     async def test_backfill_keeps_a_longer_live_history(
         self, coordinator: AreaOccupancyCoordinator

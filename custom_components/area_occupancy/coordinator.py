@@ -1508,7 +1508,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if isinstance(saved, bool):
                     self._occupied_latch[area_name] = saved
                 elif restored.engaged:
-                    self._occupied_latch[area_name] = (
+                    # bool(): the tracker's belief is numpy, and HA's Store
+                    # can't write a numpy bool (#871).
+                    self._occupied_latch[area_name] = bool(
                         restored.probability >= self.clear_threshold(area_name)
                     )
             except (ValueError, KeyError, TypeError, AttributeError) as err:
@@ -1709,7 +1711,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
         self._room_trackers[area_name] = tracker
         if tracker.engaged:
-            self._occupied_latch[area_name] = (
+            # bool(): the replayed belief is numpy (#871).
+            self._occupied_latch[area_name] = bool(
                 tracker.probability >= self.clear_threshold(area_name)
             )
         self._room_tracker_saved = None
@@ -1760,14 +1763,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         and that must not clear someone sitting still. Decay areas keep the
         single threshold.
         """
-        occupied = probability >= self.on_threshold(area_name, area)
+        occupied = bool(probability >= self.on_threshold(area_name, area))
         if (
             not occupied
             and self._occupied_latch.get(area_name, False)
             # In use, not just engaged: decay off keeps an area off it.
             and area.room_tracker() is not None
         ):
-            occupied = probability >= self.clear_threshold(area_name)
+            occupied = bool(probability >= self.clear_threshold(area_name))
         self._occupied_latch[area_name] = occupied
         return occupied
 
@@ -1924,7 +1927,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             {
                 name: {
                     **t.state.to_dict(),
-                    "occupied": self._occupied_latch.get(name, False),
+                    # A plain bool: the Store refuses numpy types (#871).
+                    "occupied": bool(self._occupied_latch.get(name, False)),
                 }
                 for name, t in self._room_trackers.items()
             }
