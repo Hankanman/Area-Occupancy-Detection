@@ -973,8 +973,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._async_remove_retired_stores()
 
             # Restore the prior statistics' hours in progress (#500)
-            await self.prior_statistics.async_load(list(self.areas))
-            await self.sensor_statistics.async_load(list(self.areas))
+            # Keyed by each area's id, so a rename keeps them (#892).
+            await self.prior_statistics.async_load(self._area_statistics_keys())
+            await self.sensor_statistics.async_load(self._area_statistics_keys())
             # The house-wide context counts and hour in progress (#690)
             await self.house_context.async_load(self._area_statistics_keys())
 
@@ -1018,9 +1019,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             stored_away = await self._away_store.async_load() or {}
             for area_name in self.areas:
                 if area_name in stored_away:
-                    self._away_priors[area_name] = AwayPrior(
-                        AwayPriorState.from_dict(stored_away[area_name])
-                    )
+                    restored = AwayPriorState.from_dict(stored_away[area_name])
+                    # Downtime isn't away time: credit nothing for it (#891).
+                    restored.last_tick = None
+                    self._away_priors[area_name] = AwayPrior(restored)
 
             # Restore learned fusion (#501) for known areas, and hand the
             # sensors of any area whose gate is open their learned weights.
@@ -1083,7 +1085,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             # Build floor-based aggregators from area floor assignments
             self._build_floor_aggregators()
-            await self.zone_statistics.async_load(list(self.zone_members()))
+            await self.zone_statistics.async_load(
+                {key: self.zone_statistics_key(key) for key in self.zone_members()}
+            )
 
             # Mark setup as complete before initial refresh to prevent debouncer conflicts
             self._setup_complete = True

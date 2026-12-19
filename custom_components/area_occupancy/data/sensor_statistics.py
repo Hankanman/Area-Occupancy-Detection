@@ -276,26 +276,41 @@ class SensorStatistics:
             hass, STORE_VERSION, f"{STORE_KEY_PREFIX}.{entry_id}"
         )
         self._areas: dict[str, AreaSensors] = {}
+        # Each area's statistics key: the Store's key, so a rename keeps the
+        # hour in progress and the seeded sensors (#892).
+        self._keys: dict[str, str] = {}
 
     def area(self, area_name: str) -> AreaSensors | None:
         """An area's state, if it has any."""
         return self._areas.get(area_name)
 
-    async def async_load(self, area_names: Sequence[str]) -> None:
-        """Restore the hours in progress and seeded flags for known areas."""
+    async def async_load(self, area_keys: Mapping[str, str]) -> None:
+        """Restore the hours in progress and seeded flags for known areas.
+
+        Args:
+            area_keys: Each area's name to its statistics key, which the
+                Store is keyed by (#892). An entry saved under the area's
+                name, before that, is read once and saved under the key.
+        """
         stored = await self._store.async_load() or {}
-        for name in area_names:
-            data = stored.get(name)
+        for name, key in area_keys.items():
+            self._keys[name] = key
+            data = stored.get(key)
+            if not isinstance(data, dict):
+                data = stored.get(name)
             if not isinstance(data, dict):
                 continue
             accumulator = data.get("accumulator")
             sensors = data.get("sensors")
-            self._areas[name] = AreaSensors(
-                accumulator=SensorHourAccumulator.from_dict(
-                    cast(dict[str, object], accumulator)
-                )
+            restored = (
+                SensorHourAccumulator.from_dict(cast(dict[str, object], accumulator))
                 if isinstance(accumulator, dict)
-                else SensorHourAccumulator(),
+                else SensorHourAccumulator()
+            )
+            # Downtime isn't observed time (#891).
+            restored.last_tick = None
+            self._areas[name] = AreaSensors(
+                accumulator=restored,
                 seeded=data.get("seeded") is True,
                 sensors={s for s in cast(list[object], sensors) if isinstance(s, str)}
                 if isinstance(sensors, list)
@@ -306,7 +321,7 @@ class SensorStatistics:
         """Save the hours in progress, seeded flags and seeded sensors."""
         await self._store.async_save(
             {
-                name: {
+                self._keys.get(name, name): {
                     "accumulator": a.accumulator.to_dict(),
                     "seeded": a.seeded,
                     **({"sensors": sorted(a.sensors)} if a.sensors is not None else {}),
@@ -327,6 +342,7 @@ class SensorStatistics:
         max_gap_seconds: float,
     ) -> None:
         """Record one tick, writing (or holding) any hour it completed."""
+        self._keys[area_name] = stat_key
         state = self._areas.setdefault(area_name, AreaSensors())
         done = state.accumulator.observe(
             now,
@@ -389,6 +405,7 @@ class SensorStatistics:
         since) is seeded on its own, so it learns from its history, as the
         old database backfilled a sensor it hadn't seen before.
         """
+        self._keys[area_name] = stat_key
         if not recorder_ready(self.hass):
             return
         state = self._areas.setdefault(area_name, AreaSensors())
@@ -555,6 +572,8 @@ class SensorStatistics:
         # Before the await: an hour rolling over meanwhile would otherwise
         # hand over totals from after ``now``.
         current = state.accumulator.current
+        # A just-completed hour is queued, not committed: wait for it (#893).
+        await get_instance(self.hass).async_block_till_done()
         series = series_for(stat_key, area_name, list(sensors.binary), sensors.numeric)
         values = await async_read_series(self.hass, series, hour_start(window_start))
         hours = {hour: _from_values(row, sensors) for hour, row in values.items()}
@@ -620,6 +639,7 @@ class SensorStatistics:
     def remove(self, area_name: str, stat_key: str, entity_ids: Sequence[str]) -> None:
         """Forget an area and delete its sensor statistics."""
         _ = self._areas.pop(area_name, None)
+        _ = self._keys.pop(area_name, None)
         if recorder_ready(self.hass):
             clear_series(self.hass, statistic_ids(stat_key, entity_ids))
 

@@ -26,7 +26,7 @@ Store saved a little behind the recorder can't make a sum go backwards.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
@@ -127,31 +127,48 @@ class PriorStatistics:
             hass, STORE_VERSION, f"{store_key_prefix}.{entry_id}"
         )
         self._series: dict[str, AreaSeries] = {}
+        # Each area's statistics key (its area id), which the Store is keyed
+        # by so a rename keeps the hour in progress (#892).
+        self._keys: dict[str, str] = {}
 
     def series(self, area_name: str) -> AreaSeries | None:
         """An area's state, if it has any."""
         return self._series.get(area_name)
 
-    async def async_load(self, area_names: Sequence[str]) -> None:
-        """Restore the hours in progress and seeded flags for known areas."""
+    async def async_load(self, area_keys: Mapping[str, str]) -> None:
+        """Restore the hours in progress and seeded flags for known areas.
+
+        Args:
+            area_keys: Each area's name to its statistics key, which the
+                Store is keyed by (#892). An entry saved under the area's
+                name, before that, is read once and saved under the key.
+        """
         stored = await self._store.async_load() or {}
-        for name in area_names:
-            data = stored.get(name)
+        for name, key in area_keys.items():
+            self._keys[name] = key
+            data = stored.get(key)
+            if not isinstance(data, dict):
+                data = stored.get(name)
             if not isinstance(data, dict):
                 continue
             accumulator = data.get("accumulator")
-            self._series[name] = AreaSeries(
-                accumulator=HourAccumulator.from_dict(cast(dict[str, Any], accumulator))
+            restored = (
+                HourAccumulator.from_dict(cast(dict[str, Any], accumulator))
                 if isinstance(accumulator, dict)
-                else HourAccumulator(),
-                seeded=data.get("seeded") is True,
+                else HourAccumulator()
+            )
+            # Downtime isn't observed time: the first tick after a restart
+            # sets the state and credits nothing (#891).
+            restored.last_tick = None
+            self._series[name] = AreaSeries(
+                accumulator=restored, seeded=data.get("seeded") is True
             )
 
     async def async_save(self) -> None:
         """Save the hours in progress and seeded flags."""
         await self._store.async_save(
             {
-                name: {
+                self._keys.get(name, name): {
                     "accumulator": series.accumulator.to_dict(),
                     "seeded": series.seeded,
                 }
@@ -170,6 +187,7 @@ class PriorStatistics:
         max_gap_seconds: float,
     ) -> None:
         """Record one tick, writing (or holding) any hour it completed."""
+        self._keys[area_name] = stat_key
         series = self._series.setdefault(area_name, AreaSeries())
         done = series.accumulator.observe(
             now, occupied=occupied, observed=observed, max_gap_seconds=max_gap_seconds
@@ -212,6 +230,7 @@ class PriorStatistics:
             seed: Returns the history so far; only called when the area
                 hasn't been seeded.
         """
+        self._keys[area_name] = stat_key
         if not recorder_ready(self.hass):
             return
         series = self._series.setdefault(area_name, AreaSeries())
@@ -280,6 +299,9 @@ class PriorStatistics:
         # Before the await: an hour rolling over meanwhile would otherwise
         # hand over totals from after ``now``.
         current = series.accumulator.current
+        # An hour that just completed is queued, not yet committed: wait for
+        # the recorder so the read includes it (#893).
+        await get_instance(self.hass).async_block_till_done()
         hours = await statistics_store.async_read_hours(
             self.hass, stat_key, hour_start(window_start)
         )
@@ -288,5 +310,6 @@ class PriorStatistics:
     def remove(self, area_name: str, stat_key: str) -> None:
         """Forget an area and delete its statistics (the area was removed)."""
         _ = self._series.pop(area_name, None)
+        _ = self._keys.pop(area_name, None)
         if recorder_ready(self.hass):
             statistics_store.clear(self.hass, stat_key)

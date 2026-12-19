@@ -1,6 +1,7 @@
 """Tests for the live prior statistics: seed, accumulate, read back (#500)."""
 
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
@@ -18,7 +19,7 @@ from custom_components.area_occupancy.data.occupancy_statistics import (
 from custom_components.area_occupancy.data.prior_statistics import PriorStatistics
 from custom_components.area_occupancy.data.statistics_store import async_read_hours
 from custom_components.area_occupancy.database_seed import prior_hours
-from homeassistant.components.recorder import Recorder
+from homeassistant.components.recorder import Recorder, get_instance
 from homeassistant.core import HomeAssistant
 
 # The recorder must be set up before ``hass``; see test_data_statistics_store.
@@ -135,7 +136,7 @@ async def test_a_restart_reads_the_sums_back_and_never_reseeds(
     sums = stats.series("Lounge").sums  # type: ignore[union-attr]
 
     restarted = PriorStatistics(hass, "entry")
-    await restarted.async_load(["Lounge"])
+    await restarted.async_load({"Lounge": "lounge"})
 
     async def no_seed(now: datetime) -> tuple[HourlyTotals, HourTotals]:
         raise AssertionError("seeded twice")
@@ -167,7 +168,7 @@ async def test_hours_wait_until_ready_then_flush(
     stats, _ = await _seeded(hass)
     await stats.async_save()
     restarted = PriorStatistics(hass, "entry")
-    await restarted.async_load(["Lounge"])
+    await restarted.async_load({"Lounge": "lounge"})
 
     # Ticks before the first analysis: the sums aren't known yet.
     later = NOW + timedelta(hours=3)
@@ -229,3 +230,102 @@ async def test_nothing_without_the_recorder(hass: HomeAssistant) -> None:
 
     await stats.async_prepare("Lounge", "lounge", NOW, no_seed)
     assert await stats.async_priors("Lounge", "lounge", NOW, DAYS) is None
+
+
+async def test_a_rename_keeps_the_hour_in_progress(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """The Store is keyed by the area id, not its name (#892)."""
+    stats, _ = await _seeded(hass)
+    stats.observe(
+        "Lounge", "lounge", NOW, occupied=True, observed=True, max_gap_seconds=600
+    )
+    stats.observe(
+        "Lounge",
+        "lounge",
+        NOW + timedelta(minutes=5),
+        occupied=True,
+        observed=True,
+        max_gap_seconds=600,
+    )
+    before = stats.series("Lounge").accumulator.current  # type: ignore[union-attr]
+    await stats.async_save()
+
+    renamed = PriorStatistics(hass, "entry")
+    await renamed.async_load({"Living Room": "lounge"})
+    series = renamed.series("Living Room")
+    assert series is not None
+    assert series.seeded
+    assert series.accumulator.current == before
+
+
+async def test_a_store_keyed_by_name_is_read_once_then_saved_by_key(
+    recorder_mock: Recorder, hass: HomeAssistant, hass_storage: dict
+) -> None:
+    """Stores from before #892 still load, and move to the key."""
+    key = "area_occupancy.prior_statistics.entry"
+    hass_storage[key] = {
+        "version": 1,
+        "key": key,
+        "data": {"Lounge": {"accumulator": {}, "seeded": True}},
+    }
+    stats = PriorStatistics(hass, "entry")
+    await stats.async_load({"Lounge": "lounge"})
+    assert stats.series("Lounge").seeded  # type: ignore[union-attr]
+    await stats.async_save()
+    assert set(hass_storage[key]["data"]) == {"lounge"}
+
+
+async def test_a_restart_credits_no_downtime(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """The first tick after a load credits nothing for the gap (#891)."""
+    stats = PriorStatistics(hass, "entry")
+    stats.observe(
+        "Lounge", "lounge", NOW, occupied=True, observed=True, max_gap_seconds=600
+    )
+    await stats.async_save()
+
+    restarted = PriorStatistics(hass, "entry")
+    await restarted.async_load({"Lounge": "lounge"})
+    series = restarted.series("Lounge")
+    assert series is not None
+    assert series.accumulator.last_tick is None
+    restarted.observe(
+        "Lounge",
+        "lounge",
+        NOW + timedelta(minutes=3),  # a three-minute restart
+        occupied=True,
+        observed=True,
+        max_gap_seconds=600,
+    )
+    assert series.accumulator.current.occupied == 0
+    assert series.accumulator.current.observed == 0
+
+
+async def test_the_read_waits_for_the_recorder(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """A just-completed hour is committed before the read (#893)."""
+    stats, _ = await _seeded(hass)
+    order: list[str] = []
+    instance = get_instance(hass)
+    real_block = instance.async_block_till_done
+
+    async def _block() -> None:
+        order.append("wait")
+        await real_block()
+
+    async def _read(*args: object, **kwargs: object) -> dict:
+        order.append("read")
+        return await async_read_hours(*args, **kwargs)  # type: ignore[arg-type]
+
+    with (
+        patch.object(instance, "async_block_till_done", _block),
+        patch(
+            "custom_components.area_occupancy.data.prior_statistics.statistics_store.async_read_hours",
+            _read,
+        ),
+    ):
+        await stats.async_priors("Lounge", "lounge", NOW, DAYS)
+    assert order == ["wait", "read"]

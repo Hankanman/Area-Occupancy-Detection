@@ -154,7 +154,7 @@ async def test_a_restart_reads_the_sums_back_and_never_reseeds(
     sums = stats.area("Lounge").sums  # type: ignore[union-attr]
 
     restarted = SensorStatistics(hass, "entry")
-    await restarted.async_load(["Lounge"])
+    await restarted.async_load({"Lounge": "lounge"})
     await restarted.async_prepare("Lounge", "lounge", SENSORS, NOW, _no_seed)
     area = restarted.area("Lounge")
     assert area is not None
@@ -511,3 +511,20 @@ def test_statistic_ids_are_valid() -> None:
     assert "area_occupancy:living_room_occupied_time_with_away" in ids
     assert "area_occupancy:living_room_binary_sensor_front_door_active_occupied" in ids
     assert all(":" in i and "__" not in i for i in ids)
+
+
+async def test_a_rename_keeps_the_seeded_sensors(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Keyed by the area id, a rename keeps which sensors were seeded (#892)."""
+    stats, _ = await _seeded(hass)
+    seeded = stats.area("Lounge").sensors  # type: ignore[union-attr]
+    assert seeded
+    await stats.async_save()
+
+    renamed = SensorStatistics(hass, "entry")
+    await renamed.async_load({"Living Room": "lounge"})
+    area = renamed.area("Living Room")
+    assert area is not None
+    assert area.sensors == seeded
+    assert area.accumulator.last_tick is None  # downtime credits nothing (#891)
