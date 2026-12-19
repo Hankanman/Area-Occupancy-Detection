@@ -913,6 +913,34 @@ class TestNoDoorOnset:
         edges = tracker.state.history.steps(1, None, None).edge.tolist()
         assert edges[-1] == (0 if masked else 1)
 
+    def test_a_player_held_off_then_released_in_the_same_step_is_not_an_entry(
+        self,
+    ) -> None:
+        # Quiet, then the player starts while away (held off), and away ends
+        # within the same 10 s step: the later look revises that step.
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_MEDIA], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        for i in range(12):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: False},
+                has_doors=False,
+                **look,
+            )
+        start = T0 + timedelta(seconds=12 * STEP)
+        tracker.observe(
+            start, channel_on={PIR: False}, has_doors=False, masked=True, **look
+        )
+        tracker.observe(
+            start + timedelta(seconds=3),
+            channel_on={PIR: True},
+            has_doors=False,
+            **look,
+        )
+        edges = tracker.state.history.steps(1, None, None).edge.tolist()
+        assert edges[-1] == 0
+
 
 class TestTiePhantom:
     """#777: a presence channel is no evidence for a phantom."""

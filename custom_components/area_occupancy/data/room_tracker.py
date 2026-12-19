@@ -1758,7 +1758,9 @@ class RoomTracker:
             or (not has_doors and self._onset(on, self._quiet_run))
         )
         self._has_doors = has_doors
-        self._quiet_before = self._quiet_run
+        # A held-off channel means the room wasn't quiet: a later look in
+        # this step mustn't count an onset from the quiet before it.
+        self._quiet_before = 0 if masked else self._quiet_run
         self._quiet_run = 0 if any(on) or masked else self._quiet_run + 1
         self._before = (list(self._belief), self._doors_open, dict(self._neighbours))
         self._step_on = list(on)
@@ -1808,6 +1810,8 @@ class RoomTracker:
         on = held_pir(on, self._step_on, self.state.kinds)
         self._step_on = list(on)
         belief, doors_before, neighbours_before = self._before
+        if masked:
+            self._quiet_before = 0  # not quiet, for this look and any later one
         self._edge = (
             self._edge
             or _rising(doors_open, neighbour_present, doors_before, neighbours_before)
