@@ -121,13 +121,13 @@
                     },
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
+                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'un mouvement montre qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
                         "data": {
                             "closed_door_hold": "Activer Wasp in Box",
                             "wasp_max_duration": "Durée maximale"
                         },
                         "data_description": {
-                            "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
+                            "closed_door_hold": "Dès qu'un mouvement montre qu'une personne se trouve à l'intérieur portes fermées, la pièce reste occupée, même si les détecteurs de mouvement perdent ensuite une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
                             "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
                         }
                     },
@@ -476,13 +476,13 @@
                 "sections": {
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
+                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'un mouvement montre qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
                         "data": {
                             "closed_door_hold": "Activer Wasp in Box",
                             "wasp_max_duration": "Durée maximale"
                         },
                         "data_description": {
-                            "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
+                            "closed_door_hold": "Dès qu'un mouvement montre qu'une personne se trouve à l'intérieur portes fermées, la pièce reste occupée, même si les détecteurs de mouvement perdent ensuite une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
                             "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
                         }
                     }
@@ -647,13 +647,13 @@
                     },
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
+                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'un mouvement montre qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
                         "data": {
                             "closed_door_hold": "Activer Wasp in Box",
                             "wasp_max_duration": "Durée maximale"
                         },
                         "data_description": {
-                            "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
+                            "closed_door_hold": "Dès qu'un mouvement montre qu'une personne se trouve à l'intérieur portes fermées, la pièce reste occupée, même si les détecteurs de mouvement perdent ensuite une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
                             "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
                         }
                     },
@@ -1002,13 +1002,13 @@
                 "sections": {
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
+                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'un mouvement montre qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
                         "data": {
                             "closed_door_hold": "Activer Wasp in Box",
                             "wasp_max_duration": "Durée maximale"
                         },
                         "data_description": {
-                            "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
+                            "closed_door_hold": "Dès qu'un mouvement montre qu'une personne se trouve à l'intérieur portes fermées, la pièce reste occupée, même si les détecteurs de mouvement perdent ensuite une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
                             "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
                         }
                     }
@@ -1639,13 +1639,13 @@
                     "sections": {
                         "wasp_in_box": {
                             "name": "Wasp in Box",
-                            "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
+                            "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'un mouvement montre qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
                             "data": {
                                 "closed_door_hold": "Activer Wasp in Box",
                                 "wasp_max_duration": "Durée maximale"
                             },
                             "data_description": {
-                                "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
+                                "closed_door_hold": "Dès qu'un mouvement montre qu'une personne se trouve à l'intérieur portes fermées, la pièce reste occupée, même si les détecteurs de mouvement perdent ensuite une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
                                 "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
                             }
                         }
