@@ -888,6 +888,89 @@ class TestNoDoorOnset:
         room.step(pir=True, has_doors=False)
         assert room.tracker.state.history.steps(1, None, None).edge.tolist()[-1] == 0
 
+    @pytest.mark.parametrize("masked", [False, True])
+    def test_a_channel_held_off_then_released_is_not_an_entry(
+        self, masked: bool
+    ) -> None:
+        # #831: media held off while away reads on again when away ends.
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_MEDIA], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        for i in range(12):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: False},
+                has_doors=False,
+                masked=masked,
+                **look,
+            )
+        tracker.observe(
+            T0 + timedelta(seconds=12 * STEP),
+            channel_on={PIR: True},
+            has_doors=False,
+            **look,
+        )
+        edges = tracker.state.history.steps(1, None, None).edge.tolist()
+        assert edges[-1] == (0 if masked else 1)
+
+    def test_a_player_held_off_then_released_in_the_same_step_is_not_an_entry(
+        self,
+    ) -> None:
+        # Quiet, then the player starts while away (held off), and away ends
+        # within the same 10 s step: the later look revises that step.
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_MEDIA], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        for i in range(12):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: False},
+                has_doors=False,
+                **look,
+            )
+        start = T0 + timedelta(seconds=12 * STEP)
+        tracker.observe(
+            start, channel_on={PIR: False}, has_doors=False, masked=True, **look
+        )
+        tracker.observe(
+            start + timedelta(seconds=3),
+            channel_on={PIR: True},
+            has_doors=False,
+            **look,
+        )
+        edges = tracker.state.history.steps(1, None, None).edge.tolist()
+        assert edges[-1] == 0
+
+    def test_motion_in_a_revised_step_with_a_held_off_player_is_an_entry(
+        self,
+    ) -> None:
+        # A PIR comes on later in the step, as a player starts while away:
+        # the motion is a real onset even though the player is held off.
+        media = "media_player.room_tv"
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, media], [rt.KIND_PIR, rt.KIND_MEDIA], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        for i in range(30):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: False, media: False},
+                has_doors=False,
+                **look,
+            )
+        start = T0 + timedelta(seconds=30 * STEP)
+        tracker.observe(
+            start, channel_on={PIR: False, media: False}, has_doors=False, **look
+        )
+        tracker.observe(
+            start + timedelta(seconds=3),
+            channel_on={PIR: True, media: False},
+            has_doors=False,
+            masked=True,
+            **look,
+        )
+        edges = tracker.state.history.steps(2, None, None).edge.tolist()
+        assert edges[-1] == 1
+
 
 class TestTiePhantom:
     """#777: a presence channel is no evidence for a phantom."""
@@ -1021,6 +1104,73 @@ class TestPhantomBounds:
             quiet, cued = params.transitions[night], params.transitions[2 + night]
             for source in (rt.EMPTY, rt.PHANTOM):
                 assert cued[source, rt.ACTIVE] >= quiet[source, rt.ACTIVE]
+
+
+class TestStillUnderAHeldSensor:
+    """Someone sitting still under a sensor that stays on keeps the room (#850).
+
+    With the shipped values, a quiet PIR beside a held sensor read as the
+    room emptying, and in the "other" group at night a held presence sensor
+    was itself evidence of empty: the room cleared within minutes.
+    """
+
+    MMWAVE = "binary_sensor.room_mmwave"
+
+    def _sit(self, kind: str, group: str, *, night: bool) -> list[float]:
+        """Walk in (a minute of PIR), then sit still under the held sensor."""
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, self.MMWAVE], [rt.KIND_PIR, kind], group)
+        out = []
+        for i in range(int(3600 / STEP)):
+            t = i * STEP
+            tracker.observe(
+                T0 + timedelta(seconds=t),
+                channel_on={PIR: 300 <= t < 360, self.MMWAVE: t >= 300},
+                doors_open=False,
+                neighbour_present={"hall": 290 <= t < 310},
+                night=night,
+                has_doors=False,
+            )
+            out.append(tracker.probability)
+        return out
+
+    @pytest.mark.parametrize("kind", [rt.KIND_PRESENCE, rt.KIND_PIR])
+    @pytest.mark.parametrize(
+        "group", [rt.GROUP_OTHER, rt.GROUP_SLEEPING, rt.GROUP_BATHROOM]
+    )
+    @pytest.mark.parametrize("night", [False, True])
+    def test_the_room_stays_occupied(self, kind: str, group: str, night: bool) -> None:
+        probability = self._sit(kind, group, night=night)
+        # From 15 minutes in to the end of the hour.
+        assert min(probability[int(900 / STEP) :]) > 0.5
+
+    def test_a_quiet_pir_beside_a_held_channel_says_nothing(self) -> None:
+        on = np.array([[1, 0, 0, 0], [0, 1, 1, 0]])
+        ignored = rt.pir_off_ignored(on, [rt.KIND_PIR, rt.KIND_PRESENCE])
+        # Held from the third step (on then and before), until it goes off.
+        assert ignored[0].tolist() == [False, False, True, False]
+        assert not ignored[1].any()  # only a PIR's silence is ignored
+
+    def test_a_pir_holding_itself_on_silences_nothing(self) -> None:
+        on = np.array([[1, 1, 1], [0, 0, 0]])
+        ignored = rt.pir_off_ignored(on, [rt.KIND_PIR, rt.KIND_PIR])
+        assert not ignored[0].any()  # it's on, nothing to silence
+        assert ignored[1].tolist() == [False, True, True]
+
+    @pytest.mark.parametrize("kind", [rt.KIND_PRESENCE, rt.KIND_PIR])
+    def test_a_held_sensor_never_favours_empty(self, kind: str) -> None:
+        for group in (rt.GROUP_OTHER, rt.GROUP_PASSAGEWAY, rt.GROUP_SLEEPING):
+            table = rt.tie_phantom(rt.default_params(group, [kind]), [kind])
+            table = table.emissions[0]
+            for state in (rt.ACTIVE, rt.STILL):
+                assert (table[state, :, 1] >= table[rt.EMPTY, :, 1]).all()
+
+    def test_media_keeps_its_learned_values(self) -> None:
+        before = rt.default_params(rt.GROUP_OTHER, [rt.KIND_MEDIA]).emissions[0]
+        after = rt.tie_phantom(
+            rt.default_params(rt.GROUP_OTHER, [rt.KIND_MEDIA]), [rt.KIND_MEDIA]
+        ).emissions[0]
+        assert np.array_equal(before[rt.STILL], after[rt.STILL])
 
 
 class TestShortPulses:

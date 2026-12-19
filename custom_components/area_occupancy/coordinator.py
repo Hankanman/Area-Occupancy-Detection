@@ -1874,11 +1874,25 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         observed = not motion or any(
             e.state not in (None, "unknown", "unavailable") for e in motion
         )
+        # While the household reads away, a media player left playing is not
+        # someone in the room (#831): it reads off, as it does when it stops.
+        # The room isn't seen quiet, though, so the player reading on again
+        # when away ends isn't an arrival.
+        away = self.household_away(now)
+        raw = {
+            entity_id: _channel_on(area.entities.entities[entity_id])
+            for entity_id in channels
+        }
+        held_off = {
+            entity_id
+            for entity_id, kind in zip(channels, kinds, strict=False)
+            if away and kind == KIND_MEDIA and raw[entity_id]
+        }
         tracker.observe(
             now,
             channel_on={
-                entity_id: _channel_on(area.entities.entities[entity_id])
-                for entity_id in channels
+                entity_id: on and entity_id not in held_off
+                for entity_id, on in raw.items()
             },
             doors_open=doors_open,
             neighbour_present={
@@ -1893,6 +1907,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             observed=observed,
             has_doors=bool(doors),
+            masked=bool(held_off),
         )
 
     def _maybe_adapt_room_tracker(
