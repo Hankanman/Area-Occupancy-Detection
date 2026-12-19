@@ -1810,13 +1810,16 @@ class RoomTracker:
         on = held_pir(on, self._step_on, self.state.kinds)
         self._step_on = list(on)
         belief, doors_before, neighbours_before = self._before
-        if masked:
-            self._quiet_before = 0  # not quiet, for this look and any later one
         self._edge = (
             self._edge
             or _rising(doors_open, neighbour_present, doors_before, neighbours_before)
             or (not has_doors and self._onset(on, self._quiet_before))
         )
+        if masked:
+            # As in observe: this look's own onset (a PIR) still counts, but
+            # a later look in the step mustn't count the held-off player
+            # reading on again as one.
+            self._quiet_before = 0
         self._has_doors = has_doors
         self._quiet_run = 0 if any(on) or masked else self._quiet_before + 1
         self._doors_open = doors_open

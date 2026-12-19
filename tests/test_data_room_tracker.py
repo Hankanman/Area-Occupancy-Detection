@@ -941,6 +941,36 @@ class TestNoDoorOnset:
         edges = tracker.state.history.steps(1, None, None).edge.tolist()
         assert edges[-1] == 0
 
+    def test_motion_in_a_revised_step_with_a_held_off_player_is_an_entry(
+        self,
+    ) -> None:
+        # A PIR comes on later in the step, as a player starts while away:
+        # the motion is a real onset even though the player is held off.
+        media = "media_player.room_tv"
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, media], [rt.KIND_PIR, rt.KIND_MEDIA], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        for i in range(30):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: False, media: False},
+                has_doors=False,
+                **look,
+            )
+        start = T0 + timedelta(seconds=30 * STEP)
+        tracker.observe(
+            start, channel_on={PIR: False, media: False}, has_doors=False, **look
+        )
+        tracker.observe(
+            start + timedelta(seconds=3),
+            channel_on={PIR: True, media: False},
+            has_doors=False,
+            masked=True,
+            **look,
+        )
+        edges = tracker.state.history.steps(2, None, None).edge.tolist()
+        assert edges[-1] == 1
+
 
 class TestTiePhantom:
     """#777: a presence channel is no evidence for a phantom."""
