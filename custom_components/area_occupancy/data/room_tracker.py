@@ -1523,7 +1523,9 @@ class RoomTracker:
 
         A change of channels makes the history and fitted values meaningless,
         so both are dropped and the room starts over (on decay meanwhile).
-        Kinds and group only change which defaults apply. The partial-coverage
+        A change of group only changes which defaults apply; a change of a
+        channel's kind also drops the stored fit, keeping the history, so the
+        next tick refits under the new kind's rules. The partial-coverage
         settings (#767) apply from the next step; the history is kept.
         """
         override = {
@@ -1549,6 +1551,20 @@ class RoomTracker:
             self._quiet_before = 0
             self._generation += 1
         if kinds != self.state.kinds or group != self.state.group:
+            if self.state.kinds and kinds != self.state.kinds:
+                # A sensor changed kind (#896): the stored fit was made under
+                # the old kind's rules, so the defaults stand in until the
+                # next tick refits from the history, which stays.
+                self.state.params = None
+                self.state.fitted_at = None
+                # Learned coverage was learned under the old kind too: a PIR
+                # mustn't keep a presence channel's "partial" flag. Explicit
+                # overrides stay.
+                for channel, old, new in zip(
+                    self.state.channels, self.state.kinds, kinds, strict=False
+                ):
+                    if old != new:
+                        _ = self.state.partial_learned.pop(channel, None)
             self.state.kinds = list(kinds)
             self.state.group = group
             self._defaults = None
