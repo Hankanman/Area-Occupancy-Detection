@@ -14,6 +14,7 @@ and the sensors' series are defined on top of it.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -52,6 +53,33 @@ _NAMES: Final = {
     FIRST_OCCUPIED: "occupied time, first half-hour",
     FIRST_OBSERVED: "observed time, first half-hour",
 }
+
+
+RECORDER_WAIT_SECONDS: Final = 30.0
+
+
+async def async_recorder_settled(hass: HomeAssistant) -> None:
+    """Wait for the recorder to commit what's queued, for a bounded time.
+
+    The wait only ends when the recorder thread handles it, so a stopped or
+    dead recorder would hang the caller for good: skip it while stopping or
+    when the thread isn't running, and give up after
+    ``RECORDER_WAIT_SECONDS`` (#893).
+    """
+    timeout = RECORDER_WAIT_SECONDS
+    if hass.is_stopping:
+        return
+    instance = get_instance(hass)
+    if not instance.is_alive():
+        return
+    try:
+        async with asyncio.timeout(timeout):
+            await instance.async_block_till_done()
+    except TimeoutError:
+        _LOGGER.warning(
+            "The recorder didn't settle within %.0f s; reading without the latest hour",
+            timeout,
+        )
 
 
 def _slug(text: str) -> str:

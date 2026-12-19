@@ -490,6 +490,9 @@ class HouseContext:
                     (now - counts.last_tick).total_seconds() > MAX_TICK_GAP_SECONDS
                 ):
                     counts.last_cell = None
+                # The time since the last tick was downtime, not observed:
+                # the first tick after the load credits nothing (#891).
+                counts.last_tick = None
                 self._counts[name] = counts
                 seen = _when(payload.get("last_occupied"))
                 if (
@@ -500,6 +503,7 @@ class HouseContext:
         hours = stored.get("hours")
         if isinstance(hours, dict):
             self.hours = HouseHours.from_dict(cast(dict[str, Any], hours))
+            self.hours.last_tick = None  # downtime credits nothing (#891)
         pending = stored.get("pending")
         if isinstance(pending, dict):
             for raw_hour, raw_totals in cast(dict[object, object], pending).items():
