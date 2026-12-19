@@ -144,10 +144,13 @@ class PriorStatistics:
                 name, before that, is read once and saved under the key.
         """
         stored = await self._store.async_load() or {}
+        keys = set(area_keys.values())
         for name, key in area_keys.items():
             self._keys[name] = key
             data = stored.get(key)
-            if not isinstance(data, dict):
+            if not isinstance(data, dict) and name not in keys:
+                # An entry under the name, from before #892; never one that
+                # is another area's key.
                 data = stored.get(name)
             if not isinstance(data, dict):
                 continue
@@ -301,7 +304,7 @@ class PriorStatistics:
         current = series.accumulator.current
         # An hour that just completed is queued, not yet committed: wait for
         # the recorder so the read includes it (#893).
-        await get_instance(self.hass).async_block_till_done()
+        await statistics_store.async_recorder_settled(self.hass)
         hours = await statistics_store.async_read_hours(
             self.hass, stat_key, hour_start(window_start)
         )

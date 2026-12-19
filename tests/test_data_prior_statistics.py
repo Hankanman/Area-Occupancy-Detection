@@ -1,5 +1,6 @@
 """Tests for the live prior statistics: seed, accumulate, read back (#500)."""
 
+import asyncio
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
@@ -329,3 +330,42 @@ async def test_the_read_waits_for_the_recorder(
     ):
         await stats.async_priors("Lounge", "lounge", NOW, DAYS)
     assert order == ["wait", "read"]
+
+
+async def test_a_stuck_recorder_doesnt_hang_the_read(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """The wait is bounded: a recorder that never answers is given up on."""
+    stats, _ = await _seeded(hass)
+    instance = get_instance(hass)
+
+    async def _never() -> None:
+        await asyncio.Event().wait()
+
+    with (
+        patch.object(instance, "async_block_till_done", _never),
+        patch(
+            "custom_components.area_occupancy.data.statistics_store.RECORDER_WAIT_SECONDS",
+            0.05,
+        ),
+    ):
+        result = await asyncio.wait_for(
+            stats.async_priors("Lounge", "lounge", NOW, DAYS), timeout=5
+        )
+    assert result is not None
+
+
+async def test_the_name_fallback_never_takes_another_areas_key(
+    recorder_mock: Recorder, hass: HomeAssistant, hass_storage: dict
+) -> None:
+    """A new area named like another area's key starts fresh."""
+    key = "area_occupancy.prior_statistics.entry"
+    hass_storage[key] = {
+        "version": 1,
+        "key": key,
+        "data": {"lounge": {"accumulator": {}, "seeded": True}},
+    }
+    stats = PriorStatistics(hass, "entry")
+    await stats.async_load({"Lounge": "lounge", "lounge": "area-2"})
+    assert stats.series("Lounge").seeded  # type: ignore[union-attr]
+    assert stats.series("lounge") is None

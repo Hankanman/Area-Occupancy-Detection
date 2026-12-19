@@ -54,6 +54,7 @@ from .statistics_store import (
     async_last_series,
     async_move_series,
     async_read_series,
+    async_recorder_settled,
     clear_series,
     object_id,
     write_series,
@@ -293,10 +294,13 @@ class SensorStatistics:
                 name, before that, is read once and saved under the key.
         """
         stored = await self._store.async_load() or {}
+        keys = set(area_keys.values())
         for name, key in area_keys.items():
             self._keys[name] = key
             data = stored.get(key)
-            if not isinstance(data, dict):
+            if not isinstance(data, dict) and name not in keys:
+                # An entry under the name, from before #892; never one that
+                # is another area's key.
                 data = stored.get(name)
             if not isinstance(data, dict):
                 continue
@@ -573,7 +577,7 @@ class SensorStatistics:
         # hand over totals from after ``now``.
         current = state.accumulator.current
         # A just-completed hour is queued, not committed: wait for it (#893).
-        await get_instance(self.hass).async_block_till_done()
+        await async_recorder_settled(self.hass)
         series = series_for(stat_key, area_name, list(sensors.binary), sensors.numeric)
         values = await async_read_series(self.hass, series, hour_start(window_start))
         hours = {hour: _from_values(row, sensors) for hour, row in values.items()}
