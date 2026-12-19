@@ -206,9 +206,9 @@ class TestFeeding:
             for c, k in zip(channels, kinds, strict=True)
             if c in motion
         )
-        labeler = Mock()
-        labeler.state.pulse = dict.fromkeys(motion, False)
-        coordinator._labelers[area_name] = labeler
+        # The kind comes from the device (data.sensor_kind), not behaviour.
+        for entity_id in motion:
+            coordinator._sensor_kinds[entity_id] = (rt.KIND_PRESENCE, "test")
         channels, kinds, _ = coordinator._room_tracker_inputs(area_name, area)
         assert all(
             k == rt.KIND_PRESENCE

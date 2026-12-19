@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.data.room_tracker import (
     GROUP_OTHER,
     KIND_PIR,
@@ -141,6 +142,20 @@ class TestDiagnosticsExport:
             assert "occupied" in current
             assert "decay_factor" in current
             assert "entity_count" in current
+            # Each motion sensor's kind and the rule behind it (#896): every
+            # motion sensor, and nothing else.
+            entities = coordinator.areas[area["area_name"]].entities.entities
+            motion = {
+                entity_id
+                for entity_id, entity in entities.items()
+                if entity.type.input_type == InputType.MOTION
+            }
+            assert motion, "the fixture area should have a motion sensor"
+            assert len(motion) < len(entities), "and a non-motion sensor"
+            assert set(current["sensor_kinds"]) == motion
+            for kind in current["sensor_kinds"].values():
+                assert kind["kind"] in ("pir", "presence")
+                assert kind["why"]
 
             prior = area["prior"]
             assert "prior_value" in prior

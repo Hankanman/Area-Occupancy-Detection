@@ -9,6 +9,7 @@ from custom_components.area_occupancy.const import PRESENCE_RELEASE_HALF_LIFE
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.decay import Decay
 from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.data.room_tracker import KIND_PRESENCE
 
 T0 = datetime(2026, 10, 22, 12, 0, 0, tzinfo=UTC)
 
@@ -95,16 +96,15 @@ class TestCoordinatorSetsTheDelay:
         area.config.sensors.motion_timeout = 90
         now = datetime.now(UTC)
 
-        # Too little history to judge: treated as PIR, at the room's pace.
+        # Nothing on the device says presence: a PIR, at the room's pace.
         coordinator._label_ground_truth(area_name, area, now)  # noqa: SLF001
         assert all(e.decay_delay == 90.0 for e in motion)
         assert all(e.decay.release_half_life is None for e in motion)
 
-        # Classified as a presence sensor (holds "on"): no timeout, and
-        # it releases quickly.
-        labeler = coordinator._labelers[area_name]  # noqa: SLF001
+        # The device says presence (holds "on"): no timeout, and it releases
+        # quickly.
         for e in motion:
-            labeler.state.pulse[e.entity_id] = False
+            coordinator._sensor_kinds[e.entity_id] = (KIND_PRESENCE, "test")  # noqa: SLF001
         coordinator._label_ground_truth(area_name, area, now)  # noqa: SLF001
         assert all(e.decay_delay == 0.0 for e in motion)
         assert all(

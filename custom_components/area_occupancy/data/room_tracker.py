@@ -1513,6 +1513,20 @@ def long_silences(steps: Steps, *, sleeping: bool) -> np.ndarray:
     return mask
 
 
+def held_pir(on: list[bool], earlier: list[bool], kinds: list[str]) -> list[bool]:
+    """``on``, with each PIR channel kept on if it was on ``earlier`` in the step.
+
+    A PIR pulse shorter than a step is on at one look and off at the next;
+    the step still saw someone move (#841). Other kinds keep their latest
+    state.
+    """
+    return [
+        value
+        or (c < len(earlier) and earlier[c] and c < len(kinds) and kinds[c] == KIND_PIR)
+        for c, value in enumerate(on)
+    ]
+
+
 class RoomTracker:
     """One room's tracker: steps live, adapts daily, decides when to engage."""
 
@@ -1536,6 +1550,13 @@ class RoomTracker:
         #: it has an edge. None when there's no step to redo.
         self._before: tuple[list[float], bool, dict[str, bool]] | None = None
         self._edge: bool = False
+        #: The step in progress's channel bits, so a later look in the same
+        #: step keeps a PIR that was on earlier in it (#841).
+        self._step_on: list[bool] = []
+        #: The last look's raw channel states. A sensor changing refreshes the
+        #: coordinator, so a PIR on at the last look of the step before was
+        #: still on when this step began (#841). Empty after a gap.
+        self._last_look: list[bool] = []
         #: Whether this process has taken a step since it started (or since
         #: the room was reconfigured): the first one counts as an edge.
         self._started: bool = False
@@ -1558,7 +1579,9 @@ class RoomTracker:
 
         A change of channels makes the history and fitted values meaningless,
         so both are dropped and the room starts over (on decay meanwhile).
-        Kinds and group only change which defaults apply. The partial-coverage
+        A change of group only changes which defaults apply; a change of a
+        channel's kind also drops the stored fit, keeping the history, so the
+        next tick refits under the new kind's rules. The partial-coverage
         settings (#767) apply from the next step; the history is kept.
         """
         override = {
@@ -1579,11 +1602,27 @@ class RoomTracker:
             self._belief = list(INITIAL_BELIEF)
             self._window.clear()
             self._before = None
+            self._step_on = []
+            self._last_look = []
             self._started = False
             self._quiet_run = 0
             self._quiet_before = 0
             self._generation += 1
         if kinds != self.state.kinds or group != self.state.group:
+            if self.state.kinds and kinds != self.state.kinds:
+                # A sensor changed kind (#896): the stored fit was made under
+                # the old kind's rules, so the defaults stand in until the
+                # next tick refits from the history, which stays.
+                self.state.params = None
+                self.state.fitted_at = None
+                # Learned coverage was learned under the old kind too: a PIR
+                # mustn't keep a presence channel's "partial" flag. Explicit
+                # overrides stay.
+                for channel, old, new in zip(
+                    self.state.channels, self.state.kinds, kinds, strict=False
+                ):
+                    if old != new:
+                        _ = self.state.partial_learned.pop(channel, None)
             self.state.kinds = list(kinds)
             self.state.group = group
             self._defaults = None
@@ -1631,6 +1670,7 @@ class RoomTracker:
         observed: bool = True,
         has_doors: bool = True,
         masked: bool = False,
+        whole_step: bool = False,
     ) -> None:
         """Take one look: record the step and update the belief.
 
@@ -1659,6 +1699,9 @@ class RoomTracker:
             masked: A channel that is on reads off only because it is held
                 off (media while away, #831). The room isn't seen quiet, so
                 the channel reading on again later isn't an arrival.
+            whole_step: ``channel_on`` already says what each channel did
+                over the whole step (a replay, which reads the recorder), so
+                a PIR isn't carried over from the last look (#841).
         """
         now = ensure_utc_datetime(now)
         if doors_open is None:
@@ -1674,6 +1717,8 @@ class RoomTracker:
             slot = history.slot_of(now)
             last = history.length - 1
             if slot <= last:
+                if not observed:
+                    self._last_look = []  # an unreadable look: nothing carries
                 # An unreadable look doesn't revise the step: the last
                 # readable one stands (unseen, not quiet).
                 if observed and slot == last and self._before is not None:
@@ -1686,6 +1731,8 @@ class RoomTracker:
                 # The motion sensors can't be read: an unseen step, like a gap.
                 self._skip(missing + 1, now, night)
                 return
+            if missing:
+                self._last_look = []  # unseen steps between: nothing carries
             resumed = not self._started or missing * STEP_SECONDS > MAX_GAP_SECONDS
             if missing >= _HISTORY_STEPS:
                 # Away for longer than the history holds: it starts over.
@@ -1695,6 +1742,13 @@ class RoomTracker:
             self._coast(missing, night)
         if not observed:
             return
+        if whole_step:
+            # A whole-step reading isn't a look: a live look after a replay
+            # mustn't carry it over.
+            self._last_look = []
+        else:
+            carried, self._last_look = self._last_look, list(on)
+            on = held_pir(on, carried, self.state.kinds)
         self._started = True
         edge = (
             resumed
@@ -1707,6 +1761,7 @@ class RoomTracker:
         self._quiet_before = self._quiet_run
         self._quiet_run = 0 if any(on) or masked else self._quiet_run + 1
         self._before = (list(self._belief), self._doors_open, dict(self._neighbours))
+        self._step_on = list(on)
         self._edge = edge
         self._doors_open = doors_open
         self._neighbours = dict(neighbour_present)
@@ -1724,6 +1779,7 @@ class RoomTracker:
         self._coast(count, night)
         # A later look in this step mustn't redo it from an older belief.
         self._before = None
+        self._last_look = []
 
     @staticmethod
     def _onset(on: list[bool], quiet_steps: int) -> bool:
@@ -1739,9 +1795,18 @@ class RoomTracker:
         has_doors: bool = True,
         masked: bool = False,
     ) -> None:
-        """Redo the step in progress with a later look."""
+        """Redo the step in progress with a later look.
+
+        The latest look stands, except that a PIR on at any look in the step
+        stays on for it: a pulse shorter than a step, on at one look and off
+        by the next, is still someone moving (#841). A presence sensor or
+        media player keeps its latest state.
+        """
         if self._before is None:
             return
+        self._last_look = list(on)
+        on = held_pir(on, self._step_on, self.state.kinds)
+        self._step_on = list(on)
         belief, doors_before, neighbours_before = self._before
         self._edge = (
             self._edge

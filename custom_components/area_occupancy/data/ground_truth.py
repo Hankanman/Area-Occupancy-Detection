@@ -176,6 +176,7 @@ class LiveLabeler:
         motion: Mapping[str, bool],
         other_present: bool,
         timeout_seconds: float,
+        pulse: Mapping[str, bool] | None = None,
     ) -> bool:
         """Record one tick and return whether the area is occupied.
 
@@ -184,6 +185,9 @@ class LiveLabeler:
             motion: entity_id -> whether that motion sensor is active.
             other_present: Whether a media or sleep sensor is active.
             timeout_seconds: The area's motion timeout.
+            pulse: entity_id -> whether it is a PIR, when that is known from
+                the device (data.sensor_kind); it replaces the guess from
+                how long the sensor stays on.
 
         Returns:
             The ground-truth label for this moment.
@@ -202,6 +206,8 @@ class LiveLabeler:
                 state.pulse[entity_id] = is_pulse_like(
                     history, state.pulse.get(entity_id)
                 )
+        if pulse is not None:
+            state.pulse.update(pulse)
         if other_present or any(motion.values()):
             return True
         window = timedelta(seconds=timeout_seconds)
