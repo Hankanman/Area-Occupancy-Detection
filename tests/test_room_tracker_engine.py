@@ -7,12 +7,15 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock, patch
 
+import numpy as np
 import pytest
 
 from custom_components.area_occupancy.const import ROOM_TRACKER_CLEAR_DEFAULT
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import room_tracker as rt
+from custom_components.area_occupancy.data.door_hold import DoorHold, DoorHoldState
 from custom_components.area_occupancy.utils import clamp_probability
+from homeassistant.helpers.json import json_bytes
 from homeassistant.util import dt as dt_util
 
 T0 = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
@@ -118,18 +121,76 @@ class TestDecision:
 
 
 class TestDoorHold:
-    def test_the_door_hold_floor_steps_aside(
+    """A confirmed hold floors a tracker area too (#866).
+
+    The tracker only hears a door when it opens. Once it has wrongly decided
+    the room emptied, someone keeping still behind the shut door can't
+    bring it back, so a hold confirmed by motion behind the shut door must
+    not step aside for it. A hold armed only by someone coming through the
+    door does: that is also someone shutting it on their way out.
+    """
+
+    @staticmethod
+    def _held(
+        coordinator: AreaOccupancyCoordinator,
+        area_name: str,
+        *,
+        confirmed: bool = True,
+    ) -> None:
+        coordinator._door_holds[area_name] = DoorHold(
+            DoorHoldState(
+                held_from=dt_util.utcnow(), doors_open=False, confirmed=confirmed
+            )
+        )
+
+    def test_an_unconfirmed_hold_leaves_the_tracker_alone(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.01)
+        self._held(coordinator, area_name, confirmed=False)
+        with patch.object(area.config, "closed_door_hold", True):
+            assert area._apply_door_hold(0.01) == 0.01
+
+    def test_a_held_tracker_area_is_floored_and_occupied(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.01)
+        assert area.room_tracker() is not None
+        self._held(coordinator, area_name)
+        with patch.object(area.config, "closed_door_hold", True):
+            floored = area._apply_door_hold(0.01)
+            assert floored >= 0.75
+            with patch.object(type(area), "probability", return_value=floored):
+                assert area.occupied()
+        coordinator._occupied_latch[area_name] = False
+        assert coordinator._decide_occupied(area_name, area, floored)
+
+    def test_the_floor_clears_a_learned_switch_on_level(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # A learned level above both the slider and the 75% floor.
+        area = coordinator.get_area(area_name)
+        tracker = _engage(coordinator, area_name, 0.01)
+        tracker.state.learned_on = 0.85
+        self._held(coordinator, area_name)
+        with (
+            patch.object(area.config, "closed_door_hold", True),
+            patch.object(area.config, "threshold", 0.8),
+        ):
+            floored = area._apply_door_hold(0.01)
+        assert floored > coordinator.on_threshold(area_name, area) == 0.85
+        assert coordinator._decide_occupied(area_name, area, floored)
+
+    def test_no_hold_leaves_the_tracker_alone(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:
         area = coordinator.get_area(area_name)
         _engage(coordinator, area_name, 0.2)
-        door_hold_for = Mock()
-        with (
-            patch.object(area.config, "closed_door_hold", True),
-            patch.object(coordinator, "door_hold_for", door_hold_for),
-        ):
+        coordinator._door_holds.pop(area_name, None)
+        with patch.object(area.config, "closed_door_hold", True):
             assert area._apply_door_hold(0.2) == 0.2
-        door_hold_for.assert_not_called()
 
 
 class TestFeeding:
@@ -227,6 +288,59 @@ class TestFeeding:
             coordinator._stop_requested = True  # shutdown always writes
             await coordinator.async_save_room_trackers()
             assert save.call_count == 2
+
+
+class TestStoreIsJsonSafe:
+    """The tracker store must be writable by Home Assistant's JSON (#871).
+
+    The tracker's probability is a numpy float, which JSON takes, but
+    comparing it gives a numpy bool, which it refuses: the whole store then
+    failed to save, losing the backfill and every fit at the next restart.
+    """
+
+    async def test_a_numpy_decision_saves_as_a_plain_bool(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        _engage(coordinator, area_name, 0.2)
+        coordinator._occupied_latch[area_name] = np.bool_(True)
+        saved: list[object] = []
+
+        async def _save(data: object) -> None:
+            saved.append(data)
+
+        with patch.object(coordinator._room_tracker_store, "async_save", _save):
+            await coordinator.async_save_room_trackers()
+        assert type(saved[0][area_name]["occupied"]) is bool
+        json_bytes(saved[0])  # raises on a numpy bool
+
+    def test_the_live_decision_is_a_plain_bool(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.2)
+        for probability in (np.float64(0.99), np.float64(0.01)):
+            decided = coordinator._decide_occupied(area_name, area, probability)
+            assert type(decided) is bool
+            assert type(coordinator._occupied_latch[area_name]) is bool
+
+    async def test_a_restored_decision_is_a_plain_bool(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # An older save has no "occupied": the decision is inferred from the
+        # tracker's (numpy) probability.
+        tracker = _engage(coordinator, area_name, 0.9)
+        tracker.state.belief = [np.float64(x) for x in tracker.belief]
+        stored = {area_name: tracker.state.to_dict()}
+        coordinator._room_trackers.clear()
+        coordinator._occupied_latch.clear()
+        with (
+            patch.object(
+                coordinator._room_tracker_store, "async_load", return_value=stored
+            ),
+            patch.object(coordinator._door_hold_store, "async_load", return_value={}),
+        ):
+            await coordinator._restore_door_state()
+        assert type(coordinator._occupied_latch[area_name]) is bool
 
 
 class TestReviewFixes:
