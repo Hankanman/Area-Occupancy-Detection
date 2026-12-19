@@ -46,8 +46,26 @@ P(occupied) = P(active) + P(still).
 with a learned P(on<sub>t</sub> | state, night, on<sub>t−1</sub>). The
 dependence on the previous step models bursts: activity comes in runs, so
 how readily a quiet channel turns on is what separates the states. Kinds:
-PIR, presence (a motion sensor the ground-truth labeller finds holds "on"
-while someone is there, such as mmWave) and media.
+PIR, presence (a motion sensor that holds "on" while someone is there, such
+as mmWave, a pressure pad or a PC "in use") and media.
+
+**Telling PIR from presence (#896):** read from what the device is, not
+from how long the sensor stays on (an mmWave with short zones looks like a
+PIR, a PIR with a long timeout like an mmWave). `data/sensor_kind.py`
+checks, in order: the sensor's own identity where the integration encodes
+it (Tuya's `presence_state` category, Zigbee2MQTT's `presence` property);
+the device's other entities (radar settings and readings such as target
+distance, fading time, motionless detection or still energy mean mmWave; a
+PIR delay such as occupied-to-unoccupied delay or occupancy timeout means
+PIR; a pressure or FSR reading means a pad); a table of Zigbee models
+generated from Zigbee2MQTT's device database
+(`scripts/generate_sensor_models.py`); the sensor's own name from its
+integration; a `motion` device class; and, for a template or helper with no
+device, words in its entity id (presence, occupied, in use, bed, desk...).
+Anything else is a PIR. `device_class` alone can't decide: Zigbee2MQTT, ZHA
+and Tuya report both kinds as `occupancy`. Diagnostics list each motion
+sensor's kind and the rule that decided it under `sensor_kinds`. The same
+kind sets the motion timeout and the release speed in the probability.
 
 **Partial coverage (#767):** a presence channel may see only part of the
 room: a bed or chair sensor. Its "off" then says nothing about the room,

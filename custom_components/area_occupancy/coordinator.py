@@ -25,6 +25,7 @@ from homeassistant.core import (
     Event,
     HomeAssistant,
     State,
+    callback,
     valid_entity_id,
 )
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
@@ -122,7 +123,6 @@ from .data.room_tracker import (
     GROUP_SLEEPING,
     KIND_MEDIA,
     KIND_PIR,
-    KIND_PRESENCE,
     STEP_SECONDS,
     RoomTracker,
     TrackerState,
@@ -130,6 +130,7 @@ from .data.room_tracker import (
     run_adapt,
 )
 from .data.room_tracker_backfill import RoomInputs, Series, replay
+from .data.sensor_kind import sensor_kind
 from .data.sensor_statistics import (
     LearnableSensors,
     SensorStatistics,
@@ -430,6 +431,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # rule the database applies after the fact, so learners don't need
         # the database to know the truth.
         self._labelers: dict[str, LiveLabeler] = {}
+        # Each motion sensor's kind (PIR or presence) and why, read from the
+        # device (data.sensor_kind); cleared when the entity registry changes.
+        self._sensor_kinds: dict[str, tuple[str, str]] = {}
         self._ground_truth_store: Store[dict[str, dict[str, Any]]] = Store(
             hass,
             GROUND_TRUTH_STORE_VERSION,
@@ -1356,6 +1360,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             motion=motion,
             other_present=other_present,
             timeout_seconds=timeout,
+            pulse={
+                entity_id: self.sensor_kind(entity_id)[0] == KIND_PIR
+                for entity_id in motion
+            },
         )
         # The live probability bridges a PIR sensor's gaps the same way:
         # it counts in full for the motion timeout after it turns off, then
@@ -1782,17 +1790,29 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """The area's decision as of the last tick."""
         return self._occupied_latch.get(area_name, False)
 
+    def sensor_kind(self, entity_id: str) -> tuple[str, str]:
+        """A motion sensor's kind (PIR or presence) and the reason for it."""
+        found = self._sensor_kinds.get(entity_id)
+        if found is None:
+            found = sensor_kind(self.hass, entity_id)
+            self._sensor_kinds[entity_id] = found
+        return found
+
+    @callback
+    def _clear_sensor_kinds(self, _event: Event[Any]) -> None:
+        """A registry changed (a sibling entity, a model): read kinds again."""
+        self._sensor_kinds.clear()
+
     def _room_tracker_inputs(
         self, area_name: str, area: Area
     ) -> tuple[list[str], list[str], str]:
         """The area's tracker channels, their kinds, and its purpose group.
 
         Channels are its motion sensors and media players. A motion sensor
-        the ground-truth labeller has found holds "on" while someone is
-        there (mmWave and the like) is a presence channel, otherwise PIR.
+        whose device says it holds "on" while someone is there (mmWave, a
+        pressure pad, a PC "in use") is a presence channel, otherwise PIR
+        (data.sensor_kind).
         """
-        labeler = self._labelers.get(area_name)
-        pulse = labeler.state.pulse if labeler is not None else {}
         channels: list[str] = []
         kinds: list[str] = []
         # The tracker's own order first, so a renamed sensor keeps its
@@ -1810,9 +1830,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             if entity.type.input_type == InputType.MOTION:
                 channels.append(entity_id)
-                kinds.append(
-                    KIND_PRESENCE if pulse.get(entity_id) is False else KIND_PIR
-                )
+                kinds.append(self.sensor_kind(entity_id)[0])
             elif entity.type.input_type == InputType.MEDIA:
                 channels.append(entity_id)
                 kinds.append(KIND_MEDIA)
@@ -2947,6 +2965,17 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Follow the source sensors' entity ids: Home Assistant regenerates
         # them when an area or device is renamed, and a user can change one.
+        self._sensor_kinds.clear()
+        self._area_state_listeners[f"_kinds_{er.EVENT_ENTITY_REGISTRY_UPDATED}"] = (
+            self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED, self._clear_sensor_kinds
+            )
+        )
+        self._area_state_listeners[f"_kinds_{dr.EVENT_DEVICE_REGISTRY_UPDATED}"] = (
+            self.hass.bus.async_listen(
+                dr.EVENT_DEVICE_REGISTRY_UPDATED, self._clear_sensor_kinds
+            )
+        )
         sources = sorted(set(entity_ids) | self._config_entity_ids())
         if sources:
             self._area_state_listeners["_registry"] = (
