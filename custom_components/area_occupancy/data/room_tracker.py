@@ -420,8 +420,13 @@ def signal_series(steps: Steps) -> np.ndarray:
     """:func:`signal_at` at every step, from the steps before it."""
     on = steps.on.astype(bool)
     edge = steps.edge.astype(bool)
+    observed = steps.observed.astype(bool)
     out = np.zeros(steps.length, dtype=np.int8)
     for t in range(steps.length):
+        # A step nobody saw coasts on the quiet transitions, as live does
+        # (``_coast``), so the fit and the live belief agree across gaps (#882).
+        if not observed[t]:
+            continue
         lo = max(t + 1 - SIGNAL_WINDOW_STEPS, 0)
         out[t] = signal_at(on[:, lo : t + 1], edge[lo : t + 1])
     return out
@@ -942,6 +947,25 @@ def _record(on: list[bool], edge: bool, neighbour: bool) -> int:
     return mask | (int(edge) << channels) | (int(neighbour) << (channels + 1))
 
 
+def on_step_grid(at: datetime) -> datetime:
+    """``at`` moved to the nearest point of the shared 10 s clock.
+
+    The decay timer ticks on this clock (#879), so a history that starts on
+    it puts every tick in the middle of its step, whatever the handler's
+    latency, and no tick is ever rounded into the next step.
+    """
+    at = ensure_utc_datetime(at)
+    seconds = round(at.timestamp() / STEP_SECONDS) * STEP_SECONDS
+    return datetime.fromtimestamp(seconds, tz=at.tzinfo)
+
+
+def step_grid_from(at: datetime) -> datetime:
+    """The first point of the shared 10 s clock at or after ``at``."""
+    at = ensure_utc_datetime(at)
+    seconds = math.ceil(at.timestamp() / STEP_SECONDS) * STEP_SECONDS
+    return datetime.fromtimestamp(seconds, tz=at.tzinfo)
+
+
 @dataclass
 class History:
     """The room's recent steps, run-length encoded.
@@ -998,7 +1022,7 @@ class History:
         if count <= 0:
             return
         if self.start is None:
-            self.start = at
+            self.start = on_step_grid(at)
         length = self.length  # brings the count up to date first
         if self.runs and self.runs[-1][0] == record:
             self.runs[-1][1] += count
@@ -1069,8 +1093,10 @@ class History:
         runs = [[int(r), int(c)] for r, c in data.get("runs", [])]
         if any(c <= 0 for _, c in runs):
             raise ValueError("malformed room tracker history")
+        # A history saved before #879 starts anywhere: moving it onto the
+        # clock shifts it by at most half a step.
         return cls(
-            start=ensure_utc_datetime(datetime.fromisoformat(start)) if start else None,
+            start=on_step_grid(datetime.fromisoformat(start)) if start else None,
             runs=runs,
         )
 
@@ -1380,6 +1406,9 @@ def run_adapt(
     channels = len(job.channels)
     if channels == 0:
         return AdaptResult(None, None, False, "no motion or media sensors")
+    if job.history.observed_steps == 0:
+        # The forward pass needs at least one step (#882).
+        return AdaptResult(None, None, False, "no history yet")
     # Days actually seen: time Home Assistant was off doesn't count.
     days = job.history.observed_steps * STEP_SECONDS / 86400
     steps = job.history.steps(channels, sleep_start, sleep_end)

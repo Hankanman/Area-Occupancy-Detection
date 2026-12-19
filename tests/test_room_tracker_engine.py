@@ -561,6 +561,7 @@ class TestReviewFixes:
         self, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:
         tracker = _engage(coordinator, area_name, 0.9)
+        tracker.state.history.append(0, T0, count=6)  # something to fit
         tasks: list = []
 
         def _capture(coro, _name):
@@ -591,3 +592,47 @@ class TestReviewFixes:
         coordinator._room_trackers[area_name] = tracker
         ordered, _, _ = coordinator._room_tracker_inputs(area_name, area)
         assert ordered == list(reversed(channels))
+
+
+class TestNoFitOnAnEmptyHistory:
+    """A tracker with nothing recorded isn't fitted, or marked fitted (#882)."""
+
+    def test_run_adapt_on_an_empty_history_returns_no_fit(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure(["binary_sensor.pir"], [rt.KIND_PIR], rt.GROUP_OTHER)
+        result = rt.run_adapt(tracker.snapshot(), None, None)
+        assert result.params is None
+        assert not result.engaged
+
+    async def test_the_coordinator_leaves_fitted_at_unset(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure(["binary_sensor.pir"], [rt.KIND_PIR], rt.GROUP_OTHER)
+        coordinator._room_trackers[area_name] = tracker
+        with patch.object(
+            coordinator.hass, "async_create_background_task"
+        ) as start_fit:
+            coordinator._maybe_adapt_room_tracker(area_name, tracker, T0)
+        start_fit.assert_not_called()
+        assert tracker.state.fitted_at is None
+        assert coordinator._room_tracker_adapting is False
+
+
+async def test_the_decay_tick_is_scheduled_on_the_clock(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """The next tick is the next 10 s point, not now + 10 s (#879)."""
+    coordinator._global_decay_timer = None
+    late = datetime(2026, 11, 20, 12, 0, 3, 700000, tzinfo=UTC)
+    with (
+        patch(
+            "custom_components.area_occupancy.coordinator.dt_util.utcnow",
+            return_value=late,
+        ),
+        patch(
+            "custom_components.area_occupancy.coordinator.async_track_point_in_time"
+        ) as track,
+    ):
+        coordinator._start_decay_timer()
+    assert track.call_args.args[2] == datetime(2026, 11, 20, 12, 0, 10, tzinfo=UTC)
