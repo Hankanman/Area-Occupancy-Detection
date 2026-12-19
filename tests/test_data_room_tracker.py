@@ -379,10 +379,10 @@ class TestHistory:
         """The window's edge lands within a step, not up to a minute late."""
         local = dt_util.get_default_time_zone()
         history = rt.History()
-        start = datetime(2026, 11, 21, 6, 59, 35, tzinfo=local)
+        start = datetime(2026, 11, 21, 6, 59, 30, tzinfo=local)
         history.append(0, start, count=12)
         steps = history.steps(1, "23:00:00", "07:00:00")
-        # 06:59:35, :45, :55 are night; 07:00:05 onwards isn't.
+        # 06:59:30, :40, :50 are night; 07:00:00 onwards isn't.
         assert steps.night.tolist() == [1, 1, 1] + [0] * 9
 
     def test_runs_are_encoded_and_unpacked(self) -> None:
@@ -1288,3 +1288,50 @@ class TestShortPulses:
                 sleep_end=None,
             )
             assert self._bits(rebuilt) == self._bits(live), changes
+
+
+class TestTicksOnTheClock:
+    """Live ticks don't drift into one-step breaks (#879)."""
+
+    def test_ticks_with_handler_latency_record_no_breaks(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure(["binary_sensor.pir"], [rt.KIND_PIR], rt.GROUP_OTHER)
+        start = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
+        # 8 h of ticks on the clock, each run up to 0.9 s late.
+        for k in range(8 * 360):
+            late = timedelta(milliseconds=(k * 37) % 900)
+            tracker.observe(
+                start + timedelta(seconds=k * rt.STEP_SECONDS) + late,
+                channel_on={"binary_sensor.pir": False},
+                doors_open=False,
+                neighbour_present={},
+                night=False,
+            )
+        history = tracker.state.history
+        assert history.length == 8 * 360
+        assert history.observed_steps == history.length
+
+    def test_a_history_saved_off_the_clock_moves_onto_it(self) -> None:
+        history = rt.History.from_dict(
+            {"start": "2026-11-20T12:00:04.600000+00:00", "runs": [[0, 3]]}
+        )
+        assert history.start == datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
+
+    def test_a_new_history_starts_on_the_clock(self) -> None:
+        history = rt.History()
+        history.append(0, datetime(2026, 11, 20, 12, 0, 7, 200000, tzinfo=UTC))
+        assert history.start == datetime(2026, 11, 20, 12, 0, 10, tzinfo=UTC)
+
+
+class TestFitCoastsAcrossGaps:
+    """The fit uses the quiet transitions on unseen steps, as live does (#882)."""
+
+    def test_unseen_steps_after_activity_get_the_quiet_signal(self) -> None:
+        start = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
+        history = rt.History()
+        history.append(rt._record([True], True, False), start, count=2)  # noqa: SLF001
+        history.append(rt._BREAK, start + timedelta(seconds=20), count=3)  # noqa: SLF001
+        steps = history.steps(1, None, None)
+        signal = rt.signal_series(steps)
+        assert signal[0] == 1
+        assert signal[2:].tolist() == [0, 0, 0]

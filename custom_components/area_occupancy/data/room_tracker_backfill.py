@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from typing import Generic, TypeVar
 
 from ..time_utils import ensure_utc_datetime
-from .room_tracker import KIND_PIR, STEP_SECONDS, RoomTracker, is_night
+from .room_tracker import KIND_PIR, STEP_SECONDS, RoomTracker, is_night, step_grid_from
 
 T = TypeVar("T")
 
@@ -159,7 +159,10 @@ def replay(
         sleep_start: The sleep window's start, for night.
         sleep_end: The sleep window's end.
     """
-    start = ensure_utc_datetime(start)
+    # Step on the live tick's clock, so each replayed look sits in the middle
+    # of its step as a live tick does (#879). Rounded up: a look before the
+    # window would find the sensors unread.
+    start = step_grid_from(start)
     end = ensure_utc_datetime(end)
     tracker = RoomTracker()
     tracker.configure(

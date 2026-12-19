@@ -6,8 +6,9 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 import contextlib
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 import logging
+import math
 from typing import Any, cast
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -1938,6 +1939,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and (now - fitted).total_seconds() < ROOM_TRACKER_ADAPT_INTERVAL_SECONDS
         ):
             return
+        # Nothing recorded yet (every sensor unreadable): there's nothing to
+        # fit, and marking the fit done would hold the first real one back a
+        # day (#882).
+        if tracker.state.history.observed_steps == 0:
+            return
         area = self.areas.get(area_name)
         if area is None:
             return
@@ -3145,8 +3151,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._global_decay_timer is not None or not self.hass:
             return
 
-        next_update = dt_util.utcnow() + timedelta(
-            seconds=self.integration_config.decay_interval
+        # On the clock, not now + interval: re-arming after the handler ran
+        # drifted each tick later, and every ~2 h the drift skipped a room
+        # tracker step, recorded as a break (#879).
+        interval = self.integration_config.decay_interval
+        now = dt_util.utcnow().timestamp()
+        next_update = datetime.fromtimestamp(
+            (math.floor(now / interval) + 1) * interval, tz=UTC
         )
 
         self._global_decay_timer = async_track_point_in_time(

@@ -107,7 +107,7 @@ def _live(end: datetime) -> rt.RoomTracker:
     tracker = rt.RoomTracker()
     tracker.configure([PIR, MEDIA], [rt.KIND_PIR, rt.KIND_MEDIA], rt.GROUP_OTHER)
     looks = set()
-    tick = T0
+    tick = rt.step_grid_from(T0)  # the decay timer ticks on the clock (#879)
     while tick <= end:
         looks.add(tick)
         tick += STEP
@@ -152,7 +152,10 @@ def test_replay_keeps_wall_clock_steps() -> None:
     rebuilt = replay(
         _inputs(end), T0, end, doors_open=_doors_open, sleep_start=None, sleep_end=None
     )
-    assert rebuilt.state.history.length == int(2 * 3600 / rt.STEP_SECONDS) + 1
+    # From the first clock point at or after T0 (#879) to the end, inclusive.
+    first = rt.step_grid_from(T0)
+    expected = int((end - first).total_seconds() // rt.STEP_SECONDS) + 1
+    assert rebuilt.state.history.length == expected
 
 
 def test_replay_with_no_recorded_motion_records_nothing() -> None:
@@ -193,8 +196,8 @@ def test_unreadable_zero_weight_motion_still_breaks_the_history() -> None:
     )
     history = rebuilt.state.history
     assert history.observed_steps == 20 * 6
-    # The last 40 minutes, the window's end step included.
-    assert history.length - history.observed_steps == 40 * 6 + 1
+    # The last 40 minutes on the clock: 12:20:10 to 13:00:00 (T0 is :03).
+    assert history.length - history.observed_steps == 40 * 6
 
 
 def test_replayed_week_engages_on_fit() -> None:
