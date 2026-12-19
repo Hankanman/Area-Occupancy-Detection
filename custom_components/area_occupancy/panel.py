@@ -847,7 +847,15 @@ async def ws_accuracy(
     result = accuracy(coordinator)
     by_name = {a["area_name"]: a for a in result["areas"]}
     for area in coordinator.areas.values():
-        by_name[area.area_name]["checked_by_you"] = await checked_by_you(hass, area)
+        row = by_name.get(area.area_name)
+        if row is None:
+            continue
+        # One area's recorder read failing mustn't lose the others (#888).
+        try:
+            row["checked_by_you"] = await checked_by_you(hass, area)
+        except Exception as err:  # noqa: BLE001 - one area, not the page
+            _LOGGER.debug("Accuracy check failed for %s: %s", area.area_name, err)
+            row["checked_by_you"] = None
     connection.send_result(msg["id"], result)
 
 
@@ -1302,8 +1310,13 @@ async def ws_prompts_summary(
     areas = tagged_areas(hass)
     # Every eligible moment counts, not just the five the list shows.
     found = await asyncio.gather(
-        *(async_area_prompts(hass, a, limit=None) for a in areas)
+        *(async_area_prompts(hass, a, limit=None) for a in areas),
+        return_exceptions=True,
     )
+    # One area failing leaves that area out, not every area (#888).
+    for area, prompts in zip(areas, found, strict=True):
+        if isinstance(prompts, BaseException):
+            _LOGGER.debug("Prompts failed for %s: %s", area.area_name, prompts)
     connection.send_result(
         msg["id"],
         {
@@ -1314,7 +1327,7 @@ async def ws_prompts_summary(
                     "count": len(prompts),
                 }
                 for area, prompts in zip(areas, found, strict=True)
-                if prompts
+                if prompts and not isinstance(prompts, BaseException)
             ]
         },
     )

@@ -25,6 +25,7 @@ from custom_components.area_occupancy.data.training_export import (
 from custom_components.area_occupancy.service import (
     TRAINING_EXPORT_FILE,
     _export_training_data,
+    _state_points,
 )
 from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.util import dt as dt_util
@@ -217,3 +218,15 @@ async def test_service_file_has_no_names_or_dates(
     # No calendar date or year: only seconds from a Monday.
     assert not re.search(r"\b20\d\d\b", text)
     assert not re.search(r"\d{4}-\d{2}-\d{2}", text)
+
+
+def test_outages_are_no_observation_not_inactive() -> None:
+    """An unreadable state is None, not observed quiet time (#883)."""
+    base = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    rows = [
+        State("binary_sensor.pir", value, last_changed=base + timedelta(minutes=i))
+        for i, value in enumerate(["on", "off", "unavailable", "unknown", "on"])
+    ]
+    rows.append({"state": "", "last_changed": (base + timedelta(hours=1)).isoformat()})
+    points = _state_points(rows, lambda state: state == "on")
+    assert [value for _, value in points] == [True, False, None, None, True, None]

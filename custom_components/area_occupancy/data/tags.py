@@ -590,10 +590,22 @@ class TagStore:
                     "overlap",
                     f"Overlaps the tag from {clash.start.isoformat()}",
                 )
+            kept = sorted([*tags, *pieces], key=lambda t: t.start)
+            # At the cap the oldest go. If that's the tag being saved, say
+            # so rather than report it saved and drop it (#887).
+            dropped = {id(t) for t in kept[: max(len(kept) - MAX_TAGS_PER_AREA, 0)]}
+            # A combine inside an older tag saves a stretch of it (``saved``,
+            # in ``tags``) with no new pieces: check that too.
+            if any(id(t) in dropped for t in (*pieces, saved)):
+                undo_closing()
+                raise TagError(
+                    "full",
+                    f"This area keeps its newest {MAX_TAGS_PER_AREA} tags, and "
+                    "this one is older than all of them",
+                )
             for other, _ in closed:
                 other.updated = now
-            tags.extend(pieces)
-            tags.sort(key=lambda t: t.start)
+            tags = kept
             areas[area_id] = tags[-MAX_TAGS_PER_AREA:]
             await self._save(areas)
             return saved

@@ -614,7 +614,11 @@ class SensorHealthSensor(AreaOccupancySensorBase):
                     }
                     for issue in monitor.issues
                 ],
-                "healthy_count": monitor.checked_count - monitor.issue_count,
+                # Sensor issues only: a pipeline issue (no entity) isn't an
+                # unhealthy sensor, and could take this below zero (#884).
+                "healthy_count": max(
+                    monitor.checked_count - monitor.unhealthy_sensor_count, 0
+                ),
                 "checked_count": monitor.checked_count,
                 "total_count": len(area.entities.entities),
                 "last_check": (
