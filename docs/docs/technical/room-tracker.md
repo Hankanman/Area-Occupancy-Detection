@@ -83,11 +83,14 @@ fit read back. The shipped "other" group had learned the opposite at night
 (0.76 occupied against 0.93 empty), so a held presence sensor cleared a room
 in its sleep window. Media players keep their learned values.
 
-**Media while away (#831):** while the house reads away (the phones say
-away and nothing has moved anywhere for the grace period), the tracker reads
+**Media while away (#831):** while the household reads away (see
+[household away](../getting-started/configuration.md): the away-mode entity,
+or every tracked person away with no motion override), the tracker reads
 every media channel as off, as if it had stopped. A speaker left playing
-otherwise held an empty room at 99%. A backfill replays the recorder as it
-was, so it doesn't apply this.
+otherwise held an empty room at 99%. The room isn't counted as quiet while a
+player is held off, so the player reading on again when away ends isn't
+taken as an arrival. A backfill replays the recorder as it was, so it doesn't
+apply this.
 
 **The signal:** a door of the room opened, or an adjacent room's sensors
 came on, within the last 120 s; or the room went quiet within the last

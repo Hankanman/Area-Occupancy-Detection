@@ -1630,6 +1630,7 @@ class RoomTracker:
         night: bool,
         observed: bool = True,
         has_doors: bool = True,
+        masked: bool = False,
     ) -> None:
         """Take one look: record the step and update the belief.
 
@@ -1655,6 +1656,9 @@ class RoomTracker:
             has_doors: Whether the room has a door sensor. Without one, its
                 own sensors coming on after ``ONSET_QUIET_SECONDS`` of quiet
                 count as an edge (#777).
+            masked: A channel that is on reads off only because it is held
+                off (media while away, #831). The room isn't seen quiet, so
+                the channel reading on again later isn't an arrival.
         """
         now = ensure_utc_datetime(now)
         if doors_open is None:
@@ -1673,7 +1677,9 @@ class RoomTracker:
                 # An unreadable look doesn't revise the step: the last
                 # readable one stands (unseen, not quiet).
                 if observed and slot == last and self._before is not None:
-                    self._revise(on, doors_open, neighbour_present, night, has_doors)
+                    self._revise(
+                        on, doors_open, neighbour_present, night, has_doors, masked
+                    )
                 return
             missing = slot - last - 1
             if not observed:
@@ -1699,7 +1705,7 @@ class RoomTracker:
         )
         self._has_doors = has_doors
         self._quiet_before = self._quiet_run
-        self._quiet_run = 0 if any(on) else self._quiet_run + 1
+        self._quiet_run = 0 if any(on) or masked else self._quiet_run + 1
         self._before = (list(self._belief), self._doors_open, dict(self._neighbours))
         self._edge = edge
         self._doors_open = doors_open
@@ -1731,6 +1737,7 @@ class RoomTracker:
         neighbour_present: dict[str, bool],
         night: bool,
         has_doors: bool = True,
+        masked: bool = False,
     ) -> None:
         """Redo the step in progress with a later look."""
         if self._before is None:
@@ -1742,7 +1749,7 @@ class RoomTracker:
             or (not has_doors and self._onset(on, self._quiet_before))
         )
         self._has_doors = has_doors
-        self._quiet_run = 0 if any(on) else self._quiet_before + 1
+        self._quiet_run = 0 if any(on) or masked else self._quiet_before + 1
         self._doors_open = doors_open
         self._neighbours = dict(neighbour_present)
         self.state.history.replace_last(

@@ -192,6 +192,7 @@ class TestFeeding:
 
         def _observe(_self: rt.RoomTracker, _now: datetime, **kwargs: object) -> None:
             seen.update(kwargs["channel_on"])  # type: ignore[arg-type]
+            seen["masked"] = bool(kwargs["masked"])
 
         with (
             patch.object(
@@ -209,6 +210,7 @@ class TestFeeding:
             coordinator._observe_room_tracker(area_name, area, T0)
         assert seen[motion] is True  # motion is never gated
         assert seen[media] is (not away)
+        assert seen["masked"] is away  # held off: the room isn't seen quiet
 
     async def test_the_store_is_written_at_most_hourly(
         self, coordinator: AreaOccupancyCoordinator, area_name: str

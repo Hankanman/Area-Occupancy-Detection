@@ -883,6 +883,31 @@ class TestNoDoorOnset:
         room.step(pir=True, has_doors=False)
         assert room.tracker.state.history.steps(1, None, None).edge.tolist()[-1] == 0
 
+    @pytest.mark.parametrize("masked", [False, True])
+    def test_a_channel_held_off_then_released_is_not_an_entry(
+        self, masked: bool
+    ) -> None:
+        # #831: media held off while away reads on again when away ends.
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_MEDIA], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        for i in range(12):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: False},
+                has_doors=False,
+                masked=masked,
+                **look,
+            )
+        tracker.observe(
+            T0 + timedelta(seconds=12 * STEP),
+            channel_on={PIR: True},
+            has_doors=False,
+            **look,
+        )
+        edges = tracker.state.history.steps(1, None, None).edge.tolist()
+        assert edges[-1] == (0 if masked else 1)
+
 
 class TestTiePhantom:
     """#777: a presence channel is no evidence for a phantom."""
