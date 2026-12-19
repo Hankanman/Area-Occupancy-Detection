@@ -185,7 +185,7 @@ def replay(
 
     now = start
     while now <= end:
-        pir_seen = {}
+        pir_seen: dict[str, bool] = {}
         for entity_id in pir:
             # On at any moment of the step, as live (#841): live, a look on
             # the pulse's change revises the step and the PIR stays on in it.
