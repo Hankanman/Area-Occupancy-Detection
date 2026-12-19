@@ -1564,7 +1564,7 @@ class RoomTracker:
                     self.state.channels, self.state.kinds, kinds, strict=False
                 ):
                     if old != new:
-                        self.state.partial_learned.pop(channel, None)
+                        _ = self.state.partial_learned.pop(channel, None)
             self.state.kinds = list(kinds)
             self.state.group = group
             self._defaults = None
