@@ -7,12 +7,14 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock, patch
 
+import numpy as np
 import pytest
 
 from custom_components.area_occupancy.const import ROOM_TRACKER_CLEAR_DEFAULT
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import room_tracker as rt
 from custom_components.area_occupancy.utils import clamp_probability
+from homeassistant.helpers.json import json_bytes
 from homeassistant.util import dt as dt_util
 
 T0 = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
@@ -196,6 +198,59 @@ class TestFeeding:
             coordinator._stop_requested = True  # shutdown always writes
             await coordinator.async_save_room_trackers()
             assert save.call_count == 2
+
+
+class TestStoreIsJsonSafe:
+    """The tracker store must be writable by Home Assistant's JSON (#871).
+
+    The tracker's probability is a numpy float, which JSON takes, but
+    comparing it gives a numpy bool, which it refuses: the whole store then
+    failed to save, losing the backfill and every fit at the next restart.
+    """
+
+    async def test_a_numpy_decision_saves_as_a_plain_bool(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        _engage(coordinator, area_name, 0.2)
+        coordinator._occupied_latch[area_name] = np.bool_(True)
+        saved: list[object] = []
+
+        async def _save(data: object) -> None:
+            saved.append(data)
+
+        with patch.object(coordinator._room_tracker_store, "async_save", _save):
+            await coordinator.async_save_room_trackers()
+        assert type(saved[0][area_name]["occupied"]) is bool
+        json_bytes(saved[0])  # raises on a numpy bool
+
+    def test_the_live_decision_is_a_plain_bool(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.2)
+        for probability in (np.float64(0.99), np.float64(0.01)):
+            decided = coordinator._decide_occupied(area_name, area, probability)
+            assert type(decided) is bool
+            assert type(coordinator._occupied_latch[area_name]) is bool
+
+    async def test_a_restored_decision_is_a_plain_bool(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # An older save has no "occupied": the decision is inferred from the
+        # tracker's (numpy) probability.
+        tracker = _engage(coordinator, area_name, 0.9)
+        tracker.state.belief = [np.float64(x) for x in tracker.belief]
+        stored = {area_name: tracker.state.to_dict()}
+        coordinator._room_trackers.clear()
+        coordinator._occupied_latch.clear()
+        with (
+            patch.object(
+                coordinator._room_tracker_store, "async_load", return_value=stored
+            ),
+            patch.object(coordinator._door_hold_store, "async_load", return_value={}),
+        ):
+            await coordinator._restore_door_state()
+        assert type(coordinator._occupied_latch[area_name]) is bool
 
 
 class TestReviewFixes:
