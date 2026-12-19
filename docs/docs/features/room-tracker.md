@@ -66,9 +66,11 @@ show both levels under `room_tracker`, as `on_threshold` and
 Appliances, doors, windows, environmental sensors and sleep sensors still
 count as before, on top of what the tracker says, and an active sleep
 sensor still holds the room on its own. The **closed-door hold** (Wasp in
-Box) isn't needed for a room on the tracker: its doors are already part of
-what the tracker watches, and with them shut there's no opening to leave
-by. The setting stays and still works for rooms on decay.
+Box) works on a room on the tracker too, once something moves (or a
+presence sensor is on) after the door shut behind someone. Then the room
+stays occupied while the door stays shut, even if they sit still. Just
+shutting the door isn't enough, because people often shut it on their way
+out.
 
 ## How well does it work?
 

@@ -142,8 +142,9 @@ set_area_option:
     wasp_enabled:
       name: Enable Wasp in Box
       description: >-
-        Whether the area stays occupied while its doors stay closed after
-        someone arrives (Wasp in Box).
+        Whether the area stays occupied behind closed doors once motion shows
+        someone is inside, until a door opens or the maximum duration runs out
+        (Wasp in Box).
       selector:
         boolean:
     closed_door_hold:

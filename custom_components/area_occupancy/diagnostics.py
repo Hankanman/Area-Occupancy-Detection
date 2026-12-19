@@ -26,6 +26,7 @@ from .const import (
     CONF_VERSION_MINOR,
     DEVICE_SW_VERSION,
 )
+from .data.entity_type import InputType
 from .data.metrics import (
     ACCURACY_MIN_CLASS_SECONDS,
     accuracy_summary,
@@ -320,6 +321,14 @@ def area_snapshot(
                 # Engaged but decay turned off: the area keeps the old engine.
                 "in_use": area.room_tracker() is not None,
             }
+        # Each motion sensor's kind and the rule that decided it (#896).
+        current["sensor_kinds"] = {
+            entity_id: dict(
+                zip(("kind", "why"), coordinator.sensor_kind(entity_id), strict=True)
+            )
+            for entity_id, entity in area.entities.entities.items()
+            if entity.type.input_type == InputType.MOTION
+        }
         door_hold = coordinator.door_hold_for(area_name)
         current["door_hold"] = {
             "enabled": area.config.closed_door_hold,

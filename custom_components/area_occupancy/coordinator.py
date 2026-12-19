@@ -6,8 +6,9 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 import contextlib
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 import logging
+import math
 from typing import Any, cast
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -25,6 +26,7 @@ from homeassistant.core import (
     Event,
     HomeAssistant,
     State,
+    callback,
     valid_entity_id,
 )
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
@@ -130,6 +132,7 @@ from .data.room_tracker import (
     run_adapt,
 )
 from .data.room_tracker_backfill import RoomInputs, Series, replay
+from .data.sensor_kind import sensor_kind
 from .data.sensor_statistics import (
     LearnableSensors,
     SensorStatistics,
@@ -377,6 +380,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Read by data.analysis.run_full_analysis and the per-area /
         # per-entity loops in db.correlation.
         self._stop_requested: bool = False
+        # Cancels the startup deferral of the first analysis (#881).
+        self._at_started_remove: CALLBACK_TYPE | None = None
         self._stop_listener_remove: CALLBACK_TYPE | None = None
 
         # The trajectory tracker records departures across the household
@@ -430,6 +435,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # rule the database applies after the fact, so learners don't need
         # the database to know the truth.
         self._labelers: dict[str, LiveLabeler] = {}
+        # Each motion sensor's kind (PIR or presence) and why, read from the
+        # device (data.sensor_kind); cleared when the entity registry changes.
+        self._sensor_kinds: dict[str, tuple[str, str]] = {}
         self._ground_truth_store: Store[dict[str, dict[str, Any]]] = Store(
             hass,
             GROUND_TRUTH_STORE_VERSION,
@@ -966,8 +974,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._async_remove_retired_stores()
 
             # Restore the prior statistics' hours in progress (#500)
-            await self.prior_statistics.async_load(list(self.areas))
-            await self.sensor_statistics.async_load(list(self.areas))
+            # Keyed by each area's id, so a rename keeps them (#892).
+            await self.prior_statistics.async_load(self._area_statistics_keys())
+            await self.sensor_statistics.async_load(self._area_statistics_keys())
             # The house-wide context counts and hour in progress (#690)
             await self.house_context.async_load(self._area_statistics_keys())
 
@@ -1011,9 +1020,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             stored_away = await self._away_store.async_load() or {}
             for area_name in self.areas:
                 if area_name in stored_away:
-                    self._away_priors[area_name] = AwayPrior(
-                        AwayPriorState.from_dict(stored_away[area_name])
-                    )
+                    restored = AwayPriorState.from_dict(stored_away[area_name])
+                    # Downtime isn't away time: credit nothing for it (#891).
+                    restored.last_tick = None
+                    self._away_priors[area_name] = AwayPrior(restored)
 
             # Restore learned fusion (#501) for known areas, and hand the
             # sensors of any area whose gate is open their learned weights.
@@ -1076,7 +1086,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             # Build floor-based aggregators from area floor assignments
             self._build_floor_aggregators()
-            await self.zone_statistics.async_load(list(self.zone_members()))
+            await self.zone_statistics.async_load(
+                {key: self.zone_statistics_key(key) for key in self.zone_members()}
+            )
 
             # Mark setup as complete before initial refresh to prevent debouncer conflicts
             self._setup_complete = True
@@ -1091,11 +1103,17 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 total_entities,
             )
         except HomeAssistantError as err:
+            self._cancel_timers_and_listeners()
             _LOGGER.error("Failed to set up coordinator: %s", err)
             raise ConfigEntryNotReady(f"Failed to set up coordinator: {err}") from err
         except (OSError, RuntimeError) as err:
+            self._cancel_timers_and_listeners()
             _LOGGER.exception("Unexpected error during coordinator setup")
             raise ConfigEntryNotReady(f"Setup failed: {err}. Will retry.") from err
+        except Exception:
+            # Anything else still fails setup, but leaves nothing running.
+            self._cancel_timers_and_listeners()
+            raise
 
     async def update(self) -> dict[str, Any]:
         """Update and return the current coordinator data (in-memory only).
@@ -1356,6 +1374,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             motion=motion,
             other_present=other_present,
             timeout_seconds=timeout,
+            pulse={
+                entity_id: self.sensor_kind(entity_id)[0] == KIND_PIR
+                for entity_id in motion
+            },
         )
         # The live probability bridges a PIR sensor's gaps the same way:
         # it counts in full for the motion timeout after it turns off, then
@@ -1466,20 +1488,27 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and not _is_door_motion_channel(entity, door_devices)
         ]
         decay = area.config.decay
+        active_motion = [
+            entity.entity_id
+            for entity in sensors
+            if entity.evidence is True and entity.type.input_type == InputType.MOTION
+        ]
         self._door_holds.setdefault(area_name, DoorHold()).observe(
             now,
             doors_open=_doors_open(str(door.state) for door in doors),
-            motion_on=any(
-                entity.evidence is True and entity.type.input_type == InputType.MOTION
-                for entity in sensors
-            ),
+            motion_on=bool(active_motion),
+            # Per sensor, so a second PIR starting while the first is still
+            # on counts as fresh motion behind the shut door.
+            active_motion=active_motion,
             presence_on=any(
                 entity.evidence is True
                 and (
                     entity.type.input_type in DOOR_HOLD_CONFIRMING_TYPES
                     or (
+                        # By what the device is (#896), not its device class:
+                        # an mmWave reporting ``occupancy`` is presence too.
                         entity.type.input_type == InputType.MOTION
-                        and entity.ha_device_class == "presence"
+                        and self.sensor_kind(entity.entity_id)[0] == KIND_PRESENCE
                     )
                 )
                 for entity in sensors
@@ -1508,7 +1537,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if isinstance(saved, bool):
                     self._occupied_latch[area_name] = saved
                 elif restored.engaged:
-                    self._occupied_latch[area_name] = (
+                    self._occupied_latch[area_name] = bool(
                         restored.probability >= self.clear_threshold(area_name)
                     )
             except (ValueError, KeyError, TypeError, AttributeError) as err:
@@ -1669,6 +1698,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return tracker
 
         tracker = await self.hass.async_add_executor_job(_build)
+        # The entry may have unloaded while the build ran: installing and
+        # saving now could rewrite a Store its removal just deleted (#881).
+        if self._stop_requested:
+            return {
+                "backfilled": False,
+                "reason": "the integration stopped during the backfill",
+                "history_days_before": round(days_before, 2),
+            }
         # Read again: the room may have been reset, reconfigured or
         # backfilled by another call while this one waited.
         if (
@@ -1709,7 +1746,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
         self._room_trackers[area_name] = tracker
         if tracker.engaged:
-            self._occupied_latch[area_name] = (
+            self._occupied_latch[area_name] = bool(
                 tracker.probability >= self.clear_threshold(area_name)
             )
         self._room_tracker_saved = None
@@ -1760,14 +1797,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         and that must not clear someone sitting still. Decay areas keep the
         single threshold.
         """
-        occupied = probability >= self.on_threshold(area_name, area)
+        # bool(): the tracker's probability is a numpy float, and its
+        # comparison a numpy bool, which the store can't write (#871).
+        occupied = bool(probability >= self.on_threshold(area_name, area))
         if (
             not occupied
             and self._occupied_latch.get(area_name, False)
             # In use, not just engaged: decay off keeps an area off it.
             and area.room_tracker() is not None
         ):
-            occupied = probability >= self.clear_threshold(area_name)
+            occupied = bool(probability >= self.clear_threshold(area_name))
         self._occupied_latch[area_name] = occupied
         return occupied
 
@@ -1775,17 +1814,29 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """The area's decision as of the last tick."""
         return self._occupied_latch.get(area_name, False)
 
+    def sensor_kind(self, entity_id: str) -> tuple[str, str]:
+        """A motion sensor's kind (PIR or presence) and the reason for it."""
+        found = self._sensor_kinds.get(entity_id)
+        if found is None:
+            found = sensor_kind(self.hass, entity_id)
+            self._sensor_kinds[entity_id] = found
+        return found
+
+    @callback
+    def _clear_sensor_kinds(self, _event: Event[Any]) -> None:
+        """A registry changed (a sibling entity, a model): read kinds again."""
+        self._sensor_kinds.clear()
+
     def _room_tracker_inputs(
         self, area_name: str, area: Area
     ) -> tuple[list[str], list[str], str]:
         """The area's tracker channels, their kinds, and its purpose group.
 
         Channels are its motion sensors and media players. A motion sensor
-        the ground-truth labeller has found holds "on" while someone is
-        there (mmWave and the like) is a presence channel, otherwise PIR.
+        whose device says it holds "on" while someone is there (mmWave, a
+        pressure pad, a PC "in use") is a presence channel, otherwise PIR
+        (data.sensor_kind).
         """
-        labeler = self._labelers.get(area_name)
-        pulse = labeler.state.pulse if labeler is not None else {}
         channels: list[str] = []
         kinds: list[str] = []
         # The tracker's own order first, so a renamed sensor keeps its
@@ -1803,9 +1854,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             if entity.type.input_type == InputType.MOTION:
                 channels.append(entity_id)
-                kinds.append(
-                    KIND_PRESENCE if pulse.get(entity_id) is False else KIND_PIR
-                )
+                kinds.append(self.sensor_kind(entity_id)[0])
             elif entity.type.input_type == InputType.MEDIA:
                 channels.append(entity_id)
                 kinds.append(KIND_MEDIA)
@@ -1849,11 +1898,25 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         observed = not motion or any(
             e.state not in (None, "unknown", "unavailable") for e in motion
         )
+        # While the household reads away, a media player left playing is not
+        # someone in the room (#831): it reads off, as it does when it stops.
+        # The room isn't seen quiet, though, so the player reading on again
+        # when away ends isn't an arrival.
+        away = self.household_away(now)
+        raw = {
+            entity_id: _channel_on(area.entities.entities[entity_id])
+            for entity_id in channels
+        }
+        held_off = {
+            entity_id
+            for entity_id, kind in zip(channels, kinds, strict=False)
+            if away and kind == KIND_MEDIA and raw[entity_id]
+        }
         tracker.observe(
             now,
             channel_on={
-                entity_id: _channel_on(area.entities.entities[entity_id])
-                for entity_id in channels
+                entity_id: on and entity_id not in held_off
+                for entity_id, on in raw.items()
             },
             doors_open=doors_open,
             neighbour_present={
@@ -1868,6 +1931,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             observed=observed,
             has_doors=bool(doors),
+            masked=bool(held_off),
         )
 
     def _maybe_adapt_room_tracker(
@@ -1881,6 +1945,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             fitted is not None
             and (now - fitted).total_seconds() < ROOM_TRACKER_ADAPT_INTERVAL_SECONDS
         ):
+            return
+        # Nothing recorded yet (every sensor unreadable): there's nothing to
+        # fit, and marking the fit done would hold the first real one back a
+        # day (#882).
+        if tracker.state.history.observed_steps == 0:
             return
         area = self.areas.get(area_name)
         if area is None:
@@ -1924,7 +1993,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             {
                 name: {
                     **t.state.to_dict(),
-                    "occupied": self._occupied_latch.get(name, False),
+                    "occupied": bool(self._occupied_latch.get(name, False)),
                 }
                 for name, t in self._room_trackers.items()
             }
@@ -2583,11 +2652,36 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._capture_learned_state()
         await self.learned_state.async_save()
 
+    def _cancel_timers_and_listeners(self) -> None:
+        """Stop every timer and listener this coordinator started.
+
+        Used by ``async_shutdown`` and by a setup that fails part way, so a
+        failed setup doesn't leave an orphan refreshing, analysing and
+        saving stale data until Home Assistant restarts (#881).
+        """
+        self._stop_requested = True
+        # ``async_listen_once`` removes itself when fired, so this is the
+        # unload-without-shutdown case (options reload, integration remove).
+        if self._stop_listener_remove is not None:
+            self._stop_listener_remove()
+            self._stop_listener_remove = None
+        if self._at_started_remove is not None:
+            self._at_started_remove()
+            self._at_started_remove = None
+        for listener in self._area_state_listeners.values():
+            listener()
+        self._area_state_listeners.clear()
+        for attr in ("_save_timer", "_global_decay_timer", "_analysis_timer"):
+            cancel = cast("CALLBACK_TYPE | None", getattr(self, attr))
+            if cancel is not None:
+                cancel()
+                setattr(self, attr, None)
+
     async def async_shutdown(self) -> None:
         """Shutdown the coordinator.
 
         Cleanup order is important to prevent circular references and memory leaks:
-        1. Cancel timers and listeners first
+        1. Cancel timers and listeners first, so nothing runs after the save
         2. Save final state
         3. Clean up areas (which clears their internal caches and references)
         4. Reset aggregators
@@ -2605,41 +2699,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # path without ever firing the bus event.
         self._stop_requested = True
 
-        # Step 0: Drop the EVENT_HOMEASSISTANT_STOP listener if it's still
-        # registered. ``async_listen_once`` self-removes when fired, so this
-        # is the unload-without-shutdown case (options reload, integration
-        # remove). Dropping it prevents a leaked listener after reload.
-        if self._stop_listener_remove is not None:
-            self._stop_listener_remove()
-            self._stop_listener_remove = None
-
-        # Step 1: Cancel periodic save timer before cleanup and perform final save
-        if self._save_timer is not None:
-            self._save_timer()
-            self._save_timer = None
+        # Step 1: Cancel every timer and listener before the final save, so
+        # no state change or timer runs work the save would miss (#881).
+        self._cancel_timers_and_listeners()
 
         # Step 2: Persist the learned state kept in HA Stores.
         await self.async_save_stores()
-
-        # Step 3: Cancel all area state listeners
-        for listener in self._area_state_listeners.values():
-            listener()
-        self._area_state_listeners.clear()
-
-        # Step 4: Cancel prior update tracker
-        if self._global_decay_timer is not None:
-            self._global_decay_timer()
-            self._global_decay_timer = None
-
-        # Step 5: Clean up historical timer
-        if self._analysis_timer is not None:
-            self._analysis_timer()
-            self._analysis_timer = None
-
-        # Step 6: Clean up periodic save timer (defensive check)
-        if self._save_timer is not None:
-            self._save_timer()
-            self._save_timer = None
 
         # Step 7: Clean up all areas (clears caches, entities, and internal references)
         # Unloading is not area removal: retain shared repairs and their Ignore
@@ -2886,6 +2951,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if entity_ids:
 
             async def _refresh_on_state_change(event: Any) -> None:
+                # An event racing the final save would update after it (#881).
+                if self._stop_requested:
+                    return
                 entity_id = cast("str | None", event.data.get("entity_id"))
                 if not entity_id:
                     return
@@ -2940,6 +3008,17 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Follow the source sensors' entity ids: Home Assistant regenerates
         # them when an area or device is renamed, and a user can change one.
+        self._sensor_kinds.clear()
+        self._area_state_listeners[f"_kinds_{er.EVENT_ENTITY_REGISTRY_UPDATED}"] = (
+            self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED, self._clear_sensor_kinds
+            )
+        )
+        self._area_state_listeners[f"_kinds_{dr.EVENT_DEVICE_REGISTRY_UPDATED}"] = (
+            self.hass.bus.async_listen(
+                dr.EVENT_DEVICE_REGISTRY_UPDATED, self._clear_sensor_kinds
+            )
+        )
         sources = sorted(set(entity_ids) | self._config_entity_ids())
         if sources:
             self._area_state_listeners["_registry"] = (
@@ -3054,21 +3133,24 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # recreate files it just deleted, so skip this tick then.
         if self._stop_requested:
             return
-        # A power cut skips the stop event: this bounds what it can lose.
-        await self.async_save_stores()
-        # Room tracker fits are started from here, off the refresh path
-        # (refreshes never touch the executor): one area at a time, each
-        # once a day.
-        now = dt_util.utcnow()
-        for area_name, tracker in self._room_trackers.items():
-            self._maybe_adapt_room_tracker(area_name, tracker, now)
-
-        # Reschedule the timer — but not if shutdown was signalled while
-        # the Stores saved. Otherwise we leak a registered callback that
-        # ``async_shutdown`` will then have to clean up.
-        if self._stop_requested:
-            return
-        self._start_save_timer()
+        try:
+            # A power cut skips the stop event: this bounds what it can lose.
+            await self.async_save_stores()
+            # Room tracker fits are started from here, off the refresh path
+            # (refreshes never touch the executor): one area at a time, each
+            # once a day.
+            now = dt_util.utcnow()
+            for area_name, tracker in self._room_trackers.items():
+                self._maybe_adapt_room_tracker(area_name, tracker, now)
+        except Exception:
+            # One bad value mustn't stop every later save (#880).
+            _LOGGER.exception("Periodic save failed; trying again next time")
+        finally:
+            # Reschedule — but not if shutdown was signalled while the
+            # Stores saved, or we'd leak a callback ``async_shutdown`` has
+            # to clean up.
+            if not self._stop_requested:
+                self._start_save_timer()
 
     # --- Decay Timer Handling ---
     def _start_decay_timer(self) -> None:
@@ -3076,8 +3158,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._global_decay_timer is not None or not self.hass:
             return
 
-        next_update = dt_util.utcnow() + timedelta(
-            seconds=self.integration_config.decay_interval
+        # On the clock, not now + interval: re-arming after the handler ran
+        # drifted each tick later, and every ~2 h the drift skipped a room
+        # tracker step, recorded as a break (#879).
+        interval = self.integration_config.decay_interval
+        now = dt_util.utcnow().timestamp()
+        next_update = datetime.fromtimestamp(
+            (math.floor(now / interval) + 1) * interval, tz=UTC
         )
 
         self._global_decay_timer = async_track_point_in_time(
@@ -3095,74 +3182,82 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._stop_requested:
             return
 
-        # Tick decay for all areas to update state (e.g., stop decay when factor reaches zero)
-        # This must be done before refresh to ensure state transitions happen
-        for area in self.areas.values():
-            if area.config.decay.enabled:
-                area.tick_decay()
-
-        # Refresh the coordinator if decay is enabled for any area
-        decay_enabled = any(area.config.decay.enabled for area in self.areas.values())
-        # A Wasp in Box hold must expire and fade on time even where no
-        # area decays (#705): nothing else refreshes a quiet closed room.
-        hold_running = any(
-            hold.state.held_from is not None or hold.state.fade_from is not None
-            for hold in self._door_holds.values()
-        )
-        if decay_enabled or hold_running:
-            await self.async_refresh()
-        else:
-            # This path computes probabilities without update(), so a fusion
-            # gate that shut at midnight must be re-checked here too (#501).
-            gates_changed = self.refresh_fusion_gates(dt_util.utcnow())
-            button_expired = False
+        try:
+            # Tick decay for all areas to update state (e.g., stop decay when factor reaches zero)
+            # This must be done before refresh to ensure state transitions happen
             for area in self.areas.values():
-                area_occupied = area.probability() >= area.threshold()
-                for entity in area.entities.entities.values():
-                    if entity.type.input_type is not InputType.BUTTON:
-                        continue
-                    button_expired |= entity.has_new_evidence(
-                        count_button_press=not area_occupied
-                    )
-            if button_expired:
-                await self.async_refresh()
-            # Shadow-mode estimators (#499/#500) still need a steady tick
-            # cadence even when no area has decay enabled — without this,
-            # they'd only observe on evidence-triggered refreshes, whose
-            # gaps routinely exceed the online-prior's downtime threshold
-            # and starve its occupied-seconds numerator. Record ticks
-            # directly rather than going through ``async_refresh()`` so
-            # this doesn't change entity refresh cadence for users who
-            # disabled decay to reduce state churn.
-            now = dt_util.utcnow()
-            self._observe_household_motion(now)
-            for area_name, area in self.areas.items():
-                self._observe_room_tracker(area_name, area, now)
-            for area_name, area in self.areas.items():
-                probability = area.probability()
-                is_occupied = self._decide_occupied(area_name, area, probability)
-                self._record_shadow_tick(area_name, area, now, probability, is_occupied)
-            self._observe_zones(now)
-            self._observe_house_context(now)
-            # The house reading away (or no longer), or an area's context
-            # shift changing (a neighbour band ticking over), changes priors
-            # with no sensor event. Publish then, and only then, so a house
-            # without decay still gets just the refreshes it needs. While it
-            # stays away, context isn't applied, so its changes don't count.
-            away = self.household_away(now)
-            if (
-                gates_changed
-                or away != self._published_away
-                or (not away and self._context_shifts_changed())
-            ):
-                await self.async_refresh()
+                if area.config.decay.enabled:
+                    area.tick_decay()
 
-        # Reschedule the timer — but not if shutdown was signalled
-        # during ``async_refresh``. Same rearm-leak avoidance as the
-        # save and analysis timers.
-        if self._stop_requested:
-            return
-        self._start_decay_timer()
+            # Refresh the coordinator if decay is enabled for any area
+            decay_enabled = any(
+                area.config.decay.enabled for area in self.areas.values()
+            )
+            # A Wasp in Box hold must expire and fade on time even where no
+            # area decays (#705): nothing else refreshes a quiet closed room.
+            hold_running = any(
+                hold.state.held_from is not None or hold.state.fade_from is not None
+                for hold in self._door_holds.values()
+            )
+            if decay_enabled or hold_running:
+                await self.async_refresh()
+            else:
+                # This path computes probabilities without update(), so a fusion
+                # gate that shut at midnight must be re-checked here too (#501).
+                gates_changed = self.refresh_fusion_gates(dt_util.utcnow())
+                button_expired = False
+                for area in self.areas.values():
+                    area_occupied = area.probability() >= area.threshold()
+                    for entity in area.entities.entities.values():
+                        if entity.type.input_type is not InputType.BUTTON:
+                            continue
+                        button_expired |= entity.has_new_evidence(
+                            count_button_press=not area_occupied
+                        )
+                if button_expired:
+                    await self.async_refresh()
+                # Shadow-mode estimators (#499/#500) still need a steady tick
+                # cadence even when no area has decay enabled — without this,
+                # they'd only observe on evidence-triggered refreshes, whose
+                # gaps routinely exceed the online-prior's downtime threshold
+                # and starve its occupied-seconds numerator. Record ticks
+                # directly rather than going through ``async_refresh()`` so
+                # this doesn't change entity refresh cadence for users who
+                # disabled decay to reduce state churn.
+                now = dt_util.utcnow()
+                self._observe_household_motion(now)
+                for area_name, area in self.areas.items():
+                    self._observe_room_tracker(area_name, area, now)
+                for area_name, area in self.areas.items():
+                    probability = area.probability()
+                    is_occupied = self._decide_occupied(area_name, area, probability)
+                    self._record_shadow_tick(
+                        area_name, area, now, probability, is_occupied
+                    )
+                self._observe_zones(now)
+                self._observe_house_context(now)
+                # The house reading away (or no longer), or an area's context
+                # shift changing (a neighbour band ticking over), changes priors
+                # with no sensor event. Publish then, and only then, so a house
+                # without decay still gets just the refreshes it needs. While it
+                # stays away, context isn't applied, so its changes don't count.
+                away = self.household_away(now)
+                if (
+                    gates_changed
+                    or away != self._published_away
+                    or (not away and self._context_shifts_changed())
+                ):
+                    await self.async_refresh()
+        except Exception:
+            # One failing area mustn't stop the tick for good: no decay, no
+            # room tracker steps, no shadow ticks until a restart (#880).
+            _LOGGER.exception("Decay tick failed; trying again next tick")
+        finally:
+            # Reschedule — but not if shutdown was signalled during
+            # ``async_refresh``. Same rearm-leak avoidance as the save and
+            # analysis timers.
+            if not self._stop_requested:
+                self._start_decay_timer()
 
     # --- Analysis Timer Handling ---
     async def _start_analysis_timer(self) -> None:
@@ -3178,8 +3273,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         async def _schedule_first_analysis(_: HomeAssistant) -> None:
             """Schedule the first analysis after HA is fully started."""
-            if self._analysis_timer is not None:
-                return  # Already scheduled by another call
+            self._at_started_remove = None
+            # Unloaded before HA finished starting: arm nothing (#881).
+            if self._stop_requested or self._analysis_timer is not None:
+                return
 
             # First analysis: 5 minutes after HA is fully started
             # This ensures we don't block bootstrap
@@ -3196,7 +3293,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Use async_at_started to defer analysis until after bootstrap completes
         # This prevents the analysis from blocking HA startup
-        async_at_started(self.hass, _schedule_first_analysis)
+        self._at_started_remove = async_at_started(self.hass, _schedule_first_analysis)
 
     async def run_analysis(self, _now: datetime | None = None) -> None:
         """Handle the historical data import timer.

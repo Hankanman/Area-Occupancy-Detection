@@ -261,7 +261,20 @@ function isActive(sensor, state) {
     const [min, max] = sensor.active_range.map(Number);
     return Number.isFinite(v) && v >= min && v <= max;
   }
-  return (sensor.active_states || ["on"]).includes(state);
+  const active = sensor.active_states || ["on"];
+  return active.includes(semanticState(state, active));
+}
+
+/**
+ * A binary sensor's on/off as open/closed when its active states are
+ * open/closed (doors, windows), as utils.map_binary_state_to_semantic reads
+ * it. Other states (a cover's open, closing) pass through unchanged.
+ */
+function semanticState(state, active) {
+  if (!active.includes("open") && !active.includes("closed")) return state;
+  if (state === "on") return "open";
+  if (state === "off") return "closed";
+  return state;
 }
 
 /**
@@ -415,6 +428,34 @@ function stripsHtml(bandSeries, areaName) {
     .join("");
 }
 
+const localOffset = (t) => new Date(t).getTimezoneOffset() * 60e3;
+
+/** Tick times on local round times between ``start`` and ``end``.
+ *
+ *  Each tick is placed with its own zone offset, so a 24 h window over a
+ *  clock change keeps its 3-hourly labels on 00:00, 03:00, 06:00 rather
+ *  than an hour off after the change (#886). A candidate placed with an
+ *  offset counts only if that is the offset in force at it. */
+export function axisTicks(start, end, tick, offsetAt = localOffset) {
+  const ticks = [];
+  let from = start;
+  while (from < end) {
+    let next = Infinity;
+    for (const offset of new Set([offsetAt(from), offsetAt(from + tick)])) {
+      // A candidate past the change has the other offset; walk it along its
+      // own grid until it lands where its offset is in force (autumn's 3 h
+      // ticks would otherwise stop at midnight).
+      let t = Math.ceil((from - offset) / tick) * tick + offset;
+      while (t < from + 2 * tick && offsetAt(t) !== offset) t += tick;
+      if (t >= from && offsetAt(t) === offset) next = Math.min(next, t);
+    }
+    if (!Number.isFinite(next) || next >= end) break;
+    ticks.push(next);
+    from = next + 1;
+  }
+  return ticks;
+}
+
 function timeAxis(model, narrow) {
   // Half as many labels on a phone, so they don't run into each other.
   const tick = model.range.tick * (narrow ? 2 : 1);
@@ -422,11 +463,8 @@ function timeAxis(model, narrow) {
     hour: "2-digit",
     minute: "2-digit",
   });
-  // Ticks on local round times: shift by the zone offset before rounding.
-  const offset = new Date(model.start).getTimezoneOffset() * 60e3;
-  const first = Math.ceil((model.start - offset) / tick) * tick + offset;
   const labels = [];
-  for (let t = first; t < model.end; t += tick) {
+  for (const t of axisTicks(model.start, model.end, tick)) {
     const p = xPct(t, model);
     if (p < 3 || p > 97) continue; // keep clear of the edges
     labels.push(`<span style="inset-inline-start: ${p.toFixed(3)}%">${escape(format.format(t))}</span>`);
