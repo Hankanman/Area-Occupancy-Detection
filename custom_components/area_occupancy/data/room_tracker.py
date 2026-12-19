@@ -1662,6 +1662,8 @@ class RoomTracker:
             slot = history.slot_of(now)
             last = history.length - 1
             if slot <= last:
+                if not observed:
+                    self._last_look = []  # an unreadable look: nothing carries
                 # An unreadable look doesn't revise the step: the last
                 # readable one stands (unseen, not quiet).
                 if observed and slot == last and self._before is not None:
@@ -1683,8 +1685,12 @@ class RoomTracker:
             self._coast(missing, night)
         if not observed:
             return
-        carried, self._last_look = self._last_look, list(on)
-        if not whole_step:
+        if whole_step:
+            # A whole-step reading isn't a look: a live look after a replay
+            # mustn't carry it over.
+            self._last_look = []
+        else:
+            carried, self._last_look = self._last_look, list(on)
             on = held_pir(on, carried, self.state.kinds)
         self._started = True
         edge = (

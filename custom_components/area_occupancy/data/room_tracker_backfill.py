@@ -80,6 +80,14 @@ class _Cursor(Generic[T]):
             self._next += 1
         return self.value
 
+    def advance_before(self, when: datetime) -> T | None:
+        """Move to just before ``when``: a change at ``when`` isn't applied."""
+        times = self._series.times
+        while self._next < len(times) and times[self._next] < when:
+            self.value = self._series.values[self._next]
+            self._next += 1
+        return self.value
+
     def on_within(self, until: datetime) -> bool:
         """Whether the value is True now or turns True before ``until``.
 
@@ -189,13 +197,16 @@ def replay(
         for entity_id in pir:
             # On at any moment of the step, as live (#841): live, a look on
             # the pulse's change revises the step and the PIR stays on in it.
-            _ = channels[entity_id].advance(now - half)
+            # A change at the window's start belongs to this step, as live
+            # (``History.slot_of`` rounds half up), so the PIR's state just
+            # before it carries in, as ``held_pir`` carries the last look.
+            _ = channels[entity_id].advance_before(now - half)
             pir_seen[entity_id] = channels[entity_id].on_within(now + half)
         values = {
             entity_id: cursor.advance(now) for entity_id, cursor in channels.items()
         }
         for entity_id, seen in pir_seen.items():
-            if seen and values[entity_id] is not None:
+            if seen:
                 values[entity_id] = True
         door_states = [cursor.advance(now) for cursor in doors]
         open_now = (

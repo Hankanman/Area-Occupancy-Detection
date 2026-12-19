@@ -1088,11 +1088,34 @@ class TestShortPulses:
         )
         assert self._bits(tracker)[-1] == 0
 
+    def test_an_unreadable_look_in_the_step_clears_the_carry(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_BATHROOM)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        tracker.observe(T0, channel_on={PIR: True}, **look)
+        tracker.observe(
+            T0 + timedelta(seconds=2), channel_on={PIR: False}, observed=False, **look
+        )
+        tracker.observe(T0 + timedelta(seconds=STEP), channel_on={PIR: False}, **look)
+        assert self._bits(tracker)[-1] == 0
+
+    def test_a_whole_step_reading_does_not_carry_into_live(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_BATHROOM)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        # A replay step that saw a pulse, then a live look with the PIR off.
+        tracker.observe(T0, channel_on={PIR: True}, whole_step=True, **look)
+        tracker.observe(T0 + timedelta(seconds=STEP), channel_on={PIR: False}, **look)
+        assert self._bits(tracker)[-1] == 0
+
     def test_the_replay_matches_live(self) -> None:
         for changes in (
             [(1198.364, True), (1202.561, False)],
             [(1203.938, True), (1208.135, False)],
             [(1201.0, True), (1204.0, False)],
+            # Changes exactly on a window's edge (step 120 spans 1195-1205).
+            [(1200.0, True), (1205.0, False)],
+            [(1195.0, True), (1201.0, False)],
         ):
             live = self._live(changes)
             pir = Series.from_changes(
