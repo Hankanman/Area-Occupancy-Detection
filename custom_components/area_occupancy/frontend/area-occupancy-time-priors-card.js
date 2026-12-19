@@ -142,6 +142,8 @@ class AreaOccupancyTimePriorsCard extends HTMLElement {
    *  empty for a whole refresh interval over a race it loses by a second. */
   _scheduleRetry() {
     this._stopRetry();
+    // A fetch that failed because the card was removed retries nothing (#885).
+    if (!this.isConnected) return;
     const delays = [5000, 15000, 45000];
     if (this._retryCount >= delays.length) return;
     const wait = delays[this._retryCount];

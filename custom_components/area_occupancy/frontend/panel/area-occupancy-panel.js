@@ -413,10 +413,17 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!this._hass || this._unsubscribe || this._subscribing) return;
     this._subscribing = true;
     try {
-      this._unsubscribe = await this._hass.connection.subscribeMessage(
+      const unsubscribe = await this._hass.connection.subscribeMessage(
         (data) => this._onOverview(data),
         { type: OVERVIEW }
       );
+      if (!this.isConnected) {
+        // Left the page while subscribing: disconnectedCallback had nothing
+        // to cancel, so cancel now rather than render pushes off-screen (#885).
+        Promise.resolve(unsubscribe()).catch(() => {});
+        return;
+      }
+      this._unsubscribe = unsubscribe;
     } catch (err) {
       this._error = err?.message || err?.code || String(err);
       this._renderContent();
