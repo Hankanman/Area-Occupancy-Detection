@@ -85,7 +85,7 @@
                             "partial_coverage_sensors": "Facultatif. Capteurs ci-dessus qui ne voient qu'une partie de la pièce, comme un capteur de lit ou de fauteuil. Lorsque l'un d'eux est inactif, le suivi de la pièce n'en déduit pas qu'elle est vide. Laissez vide pour qu'il l'apprenne de lui-même.",
                             "whole_room_sensors": "Facultatif. Capteurs ci-dessus qui voient toute la pièce, comme un capteur mmWave au plafond, au cas où le suivi de la pièce aurait appris à tort qu'il n'en couvre qu'une partie.",
                             "weight_motion": "La pondération appliquée aux détecteurs de mouvement dans le calcul d'occupation.",
-                            "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'historique propre à chaque capteur.",
+                            "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'appareil de chaque capteur.",
                             "motion_prob_given_true": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce est réellement occupée. Plus la valeur est élevée (proche de 1,0), plus le détecteur est fiable lorsque la pièce est occupée. Par défaut : 0,95 (95 %).",
                             "motion_prob_given_false": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce n'est pas occupée (taux de faux positifs). Plus la valeur est basse (proche de 0,0), moins il y a de faux positifs. Par défaut : 0,005 (0,5 %)."
                         }
@@ -121,13 +121,13 @@
                     },
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte.",
+                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'un mouvement montre qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
                         "data": {
                             "closed_door_hold": "Activer Wasp in Box",
                             "wasp_max_duration": "Durée maximale"
                         },
                         "data_description": {
-                            "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Elle se libère dès qu'une porte s'ouvre. Nécessite un capteur de porte.",
+                            "closed_door_hold": "Dès qu'un mouvement montre qu'une personne se trouve à l'intérieur portes fermées, la pièce reste occupée, même si les détecteurs de mouvement perdent ensuite une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
                             "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
                         }
                     },
@@ -286,7 +286,7 @@
                     "partial_coverage_sensors": "Facultatif. Capteurs ci-dessus qui ne voient qu'une partie de la pièce, comme un capteur de lit ou de fauteuil. Lorsque l'un d'eux est inactif, le suivi de la pièce n'en déduit pas qu'elle est vide. Laissez vide pour qu'il l'apprenne de lui-même.",
                     "whole_room_sensors": "Facultatif. Capteurs ci-dessus qui voient toute la pièce, comme un capteur mmWave au plafond, au cas où le suivi de la pièce aurait appris à tort qu'il n'en couvre qu'une partie.",
                     "weight_motion": "La pondération appliquée aux détecteurs de mouvement dans le calcul d'occupation.",
-                    "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'historique propre à chaque capteur.",
+                    "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'appareil de chaque capteur.",
                     "motion_prob_given_true": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce est réellement occupée. Plus la valeur est élevée (proche de 1,0), plus le détecteur est fiable lorsque la pièce est occupée. Par défaut : 0,95 (95 %).",
                     "motion_prob_given_false": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce n'est pas occupée (taux de faux positifs). Plus la valeur est basse (proche de 0,0), moins il y a de faux positifs. Par défaut : 0,005 (0,5 %)."
                 }
@@ -476,13 +476,13 @@
                 "sections": {
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte.",
+                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'un mouvement montre qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
                         "data": {
                             "closed_door_hold": "Activer Wasp in Box",
                             "wasp_max_duration": "Durée maximale"
                         },
                         "data_description": {
-                            "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Elle se libère dès qu'une porte s'ouvre. Nécessite un capteur de porte.",
+                            "closed_door_hold": "Dès qu'un mouvement montre qu'une personne se trouve à l'intérieur portes fermées, la pièce reste occupée, même si les détecteurs de mouvement perdent ensuite une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
                             "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
                         }
                     }
@@ -611,7 +611,7 @@
                             "partial_coverage_sensors": "Facultatif. Capteurs ci-dessus qui ne voient qu'une partie de la pièce, comme un capteur de lit ou de fauteuil. Lorsque l'un d'eux est inactif, le suivi de la pièce n'en déduit pas qu'elle est vide. Laissez vide pour qu'il l'apprenne de lui-même.",
                             "whole_room_sensors": "Facultatif. Capteurs ci-dessus qui voient toute la pièce, comme un capteur mmWave au plafond, au cas où le suivi de la pièce aurait appris à tort qu'il n'en couvre qu'une partie.",
                             "weight_motion": "La pondération appliquée aux détecteurs de mouvement dans le calcul d'occupation.",
-                            "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'historique propre à chaque capteur.",
+                            "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'appareil de chaque capteur.",
                             "motion_prob_given_true": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce est réellement occupée. Plus la valeur est élevée (proche de 1,0), plus le détecteur est fiable lorsque la pièce est occupée. Par défaut : 0,95 (95 %).",
                             "motion_prob_given_false": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce n'est pas occupée (taux de faux positifs). Plus la valeur est basse (proche de 0,0), moins il y a de faux positifs. Par défaut : 0,005 (0,5 %)."
                         }
@@ -647,13 +647,13 @@
                     },
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte.",
+                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'un mouvement montre qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
                         "data": {
                             "closed_door_hold": "Activer Wasp in Box",
                             "wasp_max_duration": "Durée maximale"
                         },
                         "data_description": {
-                            "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Elle se libère dès qu'une porte s'ouvre. Nécessite un capteur de porte.",
+                            "closed_door_hold": "Dès qu'un mouvement montre qu'une personne se trouve à l'intérieur portes fermées, la pièce reste occupée, même si les détecteurs de mouvement perdent ensuite une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
                             "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
                         }
                     },
@@ -812,7 +812,7 @@
                     "partial_coverage_sensors": "Facultatif. Capteurs ci-dessus qui ne voient qu'une partie de la pièce, comme un capteur de lit ou de fauteuil. Lorsque l'un d'eux est inactif, le suivi de la pièce n'en déduit pas qu'elle est vide. Laissez vide pour qu'il l'apprenne de lui-même.",
                     "whole_room_sensors": "Facultatif. Capteurs ci-dessus qui voient toute la pièce, comme un capteur mmWave au plafond, au cas où le suivi de la pièce aurait appris à tort qu'il n'en couvre qu'une partie.",
                     "weight_motion": "La pondération appliquée aux détecteurs de mouvement dans le calcul d'occupation.",
-                    "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'historique propre à chaque capteur.",
+                    "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'appareil de chaque capteur.",
                     "motion_prob_given_true": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce est réellement occupée. Plus la valeur est élevée (proche de 1,0), plus le détecteur est fiable lorsque la pièce est occupée. Par défaut : 0,95 (95 %).",
                     "motion_prob_given_false": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce n'est pas occupée (taux de faux positifs). Plus la valeur est basse (proche de 0,0), moins il y a de faux positifs. Par défaut : 0,005 (0,5 %)."
                 }
@@ -1002,13 +1002,13 @@
                 "sections": {
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte.",
+                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'un mouvement montre qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
                         "data": {
                             "closed_door_hold": "Activer Wasp in Box",
                             "wasp_max_duration": "Durée maximale"
                         },
                         "data_description": {
-                            "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Elle se libère dès qu'une porte s'ouvre. Nécessite un capteur de porte.",
+                            "closed_door_hold": "Dès qu'un mouvement montre qu'une personne se trouve à l'intérieur portes fermées, la pièce reste occupée, même si les détecteurs de mouvement perdent ensuite une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
                             "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
                         }
                     }
@@ -1379,7 +1379,7 @@
         },
         "pipeline_health_slow_analysis": {
             "title": "Le cycle d'analyse est lent pour {area}",
-            "description": "Le dernier cycle d'analyse a duré plus de 3 minutes. Cela indique généralement une base de données surchargée, un très grand nombre de capteurs ou de pièces, ou un calcul de corrélation prolongé.\n\n{details}\n\n**Que faire :**\n- Consultez `Paramètres → Système → Réparations` pour d'éventuels avertissements associés\n- Si la base de données est volumineuse, envisagez de réduire la durée de conservation dans les options de l'intégration\n- Ouvrez une issue GitHub avec un diagnostic téléchargé si la lenteur persiste d'un cycle à l'autre\n\nCe problème se résoudra automatiquement lorsque le prochain cycle d'analyse se terminera dans le délai imparti."
+            "description": "Le dernier cycle d'analyse a duré plus de 3 minutes. Cela signifie généralement que l'enregistreur (recorder) de Home Assistant est très sollicité ou que sa base de données est très volumineuse, ou que l'intégration compte un très grand nombre de pièces ou de capteurs.\n\n{details}\n\n**Que faire :**\n- Consultez `Paramètres → Système → Réparations` pour d'éventuels avertissements associés\n- Si la base de données de l'enregistreur est très volumineuse, envisagez de réduire son paramètre `purge_keep_days`\n- Ouvrez une issue GitHub avec un diagnostic téléchargé si la lenteur persiste d'un cycle à l'autre\n\nCe problème se résoudra automatiquement lorsque le prochain cycle d'analyse se terminera dans le délai imparti."
         },
         "pipeline_health_correlation_failures": {
             "title": "L'analyse de corrélation des capteurs échoue dans {area}",
@@ -1449,7 +1449,7 @@
                         "partial_coverage_sensors": "Facultatif. Capteurs ci-dessus qui ne voient qu'une partie de la pièce, comme un capteur de lit ou de fauteuil. Lorsque l'un d'eux est inactif, le suivi de la pièce n'en déduit pas qu'elle est vide. Laissez vide pour qu'il l'apprenne de lui-même.",
                         "whole_room_sensors": "Facultatif. Capteurs ci-dessus qui voient toute la pièce, comme un capteur mmWave au plafond, au cas où le suivi de la pièce aurait appris à tort qu'il n'en couvre qu'une partie.",
                         "weight_motion": "La pondération appliquée aux détecteurs de mouvement dans le calcul d'occupation.",
-                        "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'historique propre à chaque capteur.",
+                        "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'appareil de chaque capteur.",
                         "motion_prob_given_true": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce est réellement occupée. Plus la valeur est élevée (proche de 1,0), plus le détecteur est fiable lorsque la pièce est occupée. Par défaut : 0,95 (95 %).",
                         "motion_prob_given_false": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce n'est pas occupée (taux de faux positifs). Plus la valeur est basse (proche de 0,0), moins il y a de faux positifs. Par défaut : 0,005 (0,5 %)."
                     }
@@ -1639,13 +1639,13 @@
                     "sections": {
                         "wasp_in_box": {
                             "name": "Wasp in Box",
-                            "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte.",
+                            "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'un mouvement montre qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte ou jusqu'à la fin de la durée maximale de maintien.",
                             "data": {
                                 "closed_door_hold": "Activer Wasp in Box",
                                 "wasp_max_duration": "Durée maximale"
                             },
                             "data_description": {
-                                "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Elle se libère dès qu'une porte s'ouvre. Nécessite un capteur de porte.",
+                                "closed_door_hold": "Dès qu'un mouvement montre qu'une personne se trouve à l'intérieur portes fermées, la pièce reste occupée, même si les détecteurs de mouvement perdent ensuite une personne immobile. Le maintien prend fin dès qu'une porte s'ouvre, ou après la durée maximale de maintien ; d'autres capteurs peuvent toutefois garder la pièce occupée. Nécessite un capteur de porte.",
                                 "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
                             }
                         }
