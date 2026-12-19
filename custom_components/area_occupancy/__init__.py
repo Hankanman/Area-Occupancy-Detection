@@ -82,7 +82,7 @@ from .data.sensor_statistics import (
     statistic_ids as sensor_statistic_ids,
 )
 from .data.statistics_store import clear as clear_area_statistics, clear_series
-from .migrations import async_migrate_entry
+from .migrations import async_migrate_entry, async_rescue_stranded_areas
 from .panel import async_register_panel, async_unregister_panel
 from .service import async_setup_services, async_unload_services
 
@@ -167,6 +167,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "Setting version %d for fresh entry %s", CONF_VERSION, entry.entry_id
         )
         hass.config_entries.async_update_entry(entry, version=CONF_VERSION)
+
+    # An entry an older release stamped current without moving its areas
+    # into subentries (#878) gets them back here.
+    _ = async_rescue_stranded_areas(hass, entry)
 
     # Get or create global coordinator (single-instance architecture)
     # Check if coordinator already exists (shouldn't happen in normal operation,

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Collection
 from difflib import SequenceMatcher
 import logging
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 from awesomeversion import AwesomeVersion
 
@@ -638,11 +639,22 @@ def _migrate_areas_to_subentries(
 
 
 def _migrate_motion_timeout_default(
-    hass: HomeAssistant, config_entry: ConfigEntry
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    skip: Collection[str] = (),
 ) -> None:
-    """Move area motion timeouts still at the old 300 s default to 90 s."""
+    """Move area motion timeouts still at the old 300 s default to 90 s.
+
+    Args:
+        hass: Home Assistant.
+        config_entry: The entry.
+        skip: Subentry ids to leave alone: areas set up since v20, where a
+            300 s timeout is the user's choice.
+    """
     for subentry in list(config_entry.subentries.values()):
         if subentry.subentry_type != SUBENTRY_TYPE_AREA:
+            continue
+        if subentry.subentry_id in skip:
             continue
         if subentry.data.get(CONF_MOTION_TIMEOUT) != LEGACY_DEFAULT_MOTION_TIMEOUT:
             continue
@@ -688,6 +700,165 @@ def _migrate_wasp_into_hold(hass: HomeAssistant, config_entry: ConfigEntry) -> N
             )
 
 
+def async_rescue_stranded_areas(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
+    """Move areas left in the legacy list of a current entry into subentries.
+
+    Before #878 a v15 entry, or one consolidated from before v13, was stamped
+    with the current version without moving its areas into subentries. Its
+    areas stayed in ``CONF_AREAS``, which nothing reads, so they vanished.
+    Run the skipped steps once for such an entry. A healthy entry has no
+    ``CONF_AREAS`` key, so this does nothing for it.
+
+    Returns:
+        True if areas were rescued.
+    """
+    merged = dict(config_entry.data)
+    merged.update(config_entry.options)
+    areas = merged.get(CONF_AREAS)
+    if not isinstance(areas, list) or not areas:
+        return False
+    count = len(cast("list[object]", areas))
+
+    _LOGGER.warning(
+        "Entry %s holds %d area(s) that an earlier upgrade left out (#878); "
+        "restoring them",
+        config_entry.entry_id,
+        count,
+    )
+    data = dict(config_entry.data)
+    options = dict(config_entry.options)
+    for store in (data, options):
+        _ = _migrate_energy_to_power(store)
+        _ = _migrate_sleep_sensor_to_list(store)
+    _update_entry(
+        hass, config_entry, version=config_entry.version, data=data, options=options
+    )
+    # Areas added since the upgrade are already current: only the restored
+    # ones still carry the old timeout default.
+    existing = set(config_entry.subentries)
+    _migrate_areas_to_subentries(hass, config_entry)
+    _migrate_motion_timeout_default(hass, config_entry, skip=existing)
+    _migrate_wasp_into_hold(hass, config_entry)
+    return True
+
+
+def _update_entry(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    *,
+    version: int,
+    data: dict[str, Any] | None = None,
+    options: dict[str, Any] | None = None,
+) -> None:
+    """Update an entry's version, and its data and options when given."""
+    entries = hass.config_entries
+    if data is None and options is None:
+        _ = entries.async_update_entry(config_entry, version=version)  # pyright: ignore[reportUnknownMemberType]
+    elif options is None:
+        _ = entries.async_update_entry(config_entry, data=data, version=version)  # pyright: ignore[reportUnknownMemberType]
+    else:
+        _ = entries.async_update_entry(  # pyright: ignore[reportUnknownMemberType]
+            config_entry,
+            data=data or dict(config_entry.data),
+            options=options,
+            version=version,
+        )
+
+
+def _step_up_to_current(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+    """Run each version step from the entry's version up to CONF_VERSION.
+
+    Works for any entry at v13 or later, including one the legacy
+    consolidation has just written, so no step is skipped (#878).
+    """
+    # Handle v15 migration: energy_sensors -> power_sensors.
+    # This runs for entries from v13 to v15 (2025.12.2 and 2025.12.3 stored
+    # v15, which no step matched before #878).
+    # Always bump version to 16 to prevent re-consolidation, even if no fields were removed.
+    if 13 <= config_entry.version <= 15:
+        entry_data = dict(config_entry.data)
+        _ = _migrate_energy_to_power(entry_data)  # Clean up misconfigured fields
+        _update_entry(
+            hass,
+            config_entry,
+            data=entry_data,
+            version=16,
+        )
+
+    # Handle v16→v17 migration: sleep_confidence_sensor (str) → sleep_sensors (list)
+    if config_entry.version == 16:
+        migrated = False
+        entry_data = dict(config_entry.data)
+        entry_options = dict(config_entry.options)
+
+        if _migrate_sleep_sensor_to_list(entry_data):
+            migrated = True
+        if _migrate_sleep_sensor_to_list(entry_options):
+            migrated = True
+
+        if migrated:
+            _LOGGER.info(
+                "Migrated entry %s from v16 to v17: sleep_confidence_sensor → sleep_sensors",
+                config_entry.entry_id,
+            )
+        _update_entry(
+            hass,
+            config_entry,
+            data=entry_data,
+            options=entry_options,
+            version=17,
+        )
+
+    # Handle v17→v18 migration: add exclude_from_all_areas (defaults to False).
+    # No data changes needed — missing key handled by AreaConfig._load_config().
+    if config_entry.version == 17:
+        _update_entry(
+            hass,
+            config_entry,
+            version=18,
+        )
+        _LOGGER.debug(
+            "Bumped entry %s from v17 to v18 (exclude_from_all_areas support)",
+            config_entry.entry_id,
+        )
+
+    # Note: adjacent_areas (introduced by feat/adjacent-areas) does NOT
+    # bump CONF_VERSION. Historically a bump also wiped the SQLite
+    # database, because _ensure_schema_up_to_date compared its stamp
+    # against CONF_VERSION. That is no longer true -- the stamp is
+    # DB_SCHEMA_VERSION now -- but adjacent_areas remains additive and
+    # needs no migration either way.
+
+    if config_entry.version == 18:
+        _migrate_areas_to_subentries(hass, config_entry)
+        _update_entry(hass, config_entry, version=19)
+        _LOGGER.debug(
+            "Migrated entry %s from v18 to v19 (areas as config subentries)",
+            config_entry.entry_id,
+        )
+
+    # v19 -> v20: the motion timeout finally reaches learning, for PIR
+    # sensors (#604), and the default drops from 300 s to 90 s. Until
+    # now the setting did nothing, so a stored 300 was the old default
+    # rather than a value anyone tuned: move exactly that to the new
+    # default and leave every other value alone.
+    if config_entry.version == 19:
+        _migrate_motion_timeout_default(hass, config_entry)
+        _update_entry(hass, config_entry, version=20)
+        _LOGGER.debug(
+            "Migrated entry %s from v19 to v20 (motion timeout default)",
+            config_entry.entry_id,
+        )
+
+    if config_entry.version == 20:
+        _migrate_wasp_into_hold(hass, config_entry)
+        _update_entry(hass, config_entry, version=21)
+        _LOGGER.debug(
+            "Migrated entry %s from v20 to v21 (Wasp in Box 2.0)",
+            config_entry.entry_id,
+        )
+
+
 async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:  # noqa: C901
     """Migrate old entry to the new version.
 
@@ -724,88 +895,7 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
         # Moved inside lock to serialize DB deletion across concurrent setup attempts
         await async_reset_database_if_needed(hass, config_entry.version)
 
-        # Handle v15 migration: energy_sensors -> power_sensors.
-        # This runs for entries that are v13+ but < v15.
-        # Always bump version to 16 to prevent re-consolidation, even if no fields were removed.
-        if config_entry.version < 15 and config_entry.version >= 13:
-            entry_data = dict(config_entry.data)
-            _migrate_energy_to_power(entry_data)  # Clean up any misconfigured fields
-            hass.config_entries.async_update_entry(
-                config_entry,
-                data=entry_data,
-                version=16,
-            )
-
-        # Handle v16→v17 migration: sleep_confidence_sensor (str) → sleep_sensors (list)
-        if config_entry.version == 16:
-            migrated = False
-            entry_data = dict(config_entry.data)
-            entry_options = dict(config_entry.options)
-
-            if _migrate_sleep_sensor_to_list(entry_data):
-                migrated = True
-            if _migrate_sleep_sensor_to_list(entry_options):
-                migrated = True
-
-            if migrated:
-                _LOGGER.info(
-                    "Migrated entry %s from v16 to v17: sleep_confidence_sensor → sleep_sensors",
-                    config_entry.entry_id,
-                )
-            hass.config_entries.async_update_entry(
-                config_entry,
-                data=entry_data,
-                options=entry_options,
-                version=17,
-            )
-
-        # Handle v17→v18 migration: add exclude_from_all_areas (defaults to False).
-        # No data changes needed — missing key handled by AreaConfig._load_config().
-        if config_entry.version == 17:
-            hass.config_entries.async_update_entry(
-                config_entry,
-                version=18,
-            )
-            _LOGGER.debug(
-                "Bumped entry %s from v17 to v18 (exclude_from_all_areas support)",
-                config_entry.entry_id,
-            )
-
-        # Note: adjacent_areas (introduced by feat/adjacent-areas) does NOT
-        # bump CONF_VERSION. Historically a bump also wiped the SQLite
-        # database, because _ensure_schema_up_to_date compared its stamp
-        # against CONF_VERSION. That is no longer true -- the stamp is
-        # DB_SCHEMA_VERSION now -- but adjacent_areas remains additive and
-        # needs no migration either way.
-
-        if config_entry.version == 18:
-            _migrate_areas_to_subentries(hass, config_entry)
-            hass.config_entries.async_update_entry(config_entry, version=19)
-            _LOGGER.debug(
-                "Migrated entry %s from v18 to v19 (areas as config subentries)",
-                config_entry.entry_id,
-            )
-
-        # v19 -> v20: the motion timeout finally reaches learning, for PIR
-        # sensors (#604), and the default drops from 300 s to 90 s. Until
-        # now the setting did nothing, so a stored 300 was the old default
-        # rather than a value anyone tuned: move exactly that to the new
-        # default and leave every other value alone.
-        if config_entry.version == 19:
-            _migrate_motion_timeout_default(hass, config_entry)
-            hass.config_entries.async_update_entry(config_entry, version=20)
-            _LOGGER.debug(
-                "Migrated entry %s from v19 to v20 (motion timeout default)",
-                config_entry.entry_id,
-            )
-
-        if config_entry.version == 20:
-            _migrate_wasp_into_hold(hass, config_entry)
-            _ = hass.config_entries.async_update_entry(config_entry, version=21)
-            _LOGGER.debug(
-                "Migrated entry %s from v20 to v21 (Wasp in Box 2.0)",
-                config_entry.entry_id,
-            )
+        _step_up_to_current(hass, config_entry)
 
         # If entry is already at current version or higher, no migration needed
         if config_entry.version >= CONF_VERSION:
@@ -932,12 +1022,16 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
                     return False
 
                 # Update TARGET entry with consolidated areas
+                # Written at v13, the first multi-area version, then stepped
+                # up like any other entry. Stamping CONF_VERSION here skipped
+                # the move into subentries, so every area vanished (#878).
                 new_data = {CONF_AREAS: valid_areas}
                 hass.config_entries.async_update_entry(
                     target_entry,
                     data=new_data,
-                    version=CONF_VERSION,
+                    version=13,
                 )
+                _step_up_to_current(hass, target_entry)
 
                 _LOGGER.info(
                     "Successfully updated target entry %s with %d areas",
