@@ -1289,7 +1289,7 @@
                 },
                 "wasp_enabled": {
                     "name": "Activer Wasp in Box",
-                    "description": "Indique si la pièce reste occupée tant que ses portes restent fermées après l'arrivée d'une personne (Wasp in Box)."
+                    "description": "Indique si la pièce reste occupée portes fermées dès qu'un mouvement montre qu'une personne s'y trouve, jusqu'à l'ouverture d'une porte ou la fin de la durée maximale (Wasp in Box)."
                 },
                 "closed_door_hold": {
                     "name": "Activer Wasp in Box (closed_door_hold)",

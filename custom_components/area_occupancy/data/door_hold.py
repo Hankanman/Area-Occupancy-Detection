@@ -289,7 +289,9 @@ class DoorHold:
             elif motion_on:
                 state.awaiting = "trailing"
         elif state.awaiting == "trailing":
-            if presence_on:
+            # Another sensor starting behind the shut door is someone inside;
+            # the one still on from before the door shut is not.
+            if presence_on or motion_rising:
                 arm = True
                 confirms = True
             elif not motion_on:

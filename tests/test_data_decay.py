@@ -936,3 +936,28 @@ class TestDecayAcrossSleepEdges:
             decay.release_half_life = 300.0
             after = decay.decay_factor
         assert after == pytest.approx(before, rel=0.01)
+
+    def test_the_half_life_it_ran_at_carries_to_a_new_decay(self) -> None:
+        """A settings refresh keeps an unticked sleep switch's re-base."""
+        start = datetime(2026, 12, 1, 22, 50, tzinfo=dt_util.UTC)
+        clock = [start]
+        asleep = [True]
+
+        def _make() -> Decay:
+            return Decay(
+                half_life=SLEEPING_HALF_LIFE,
+                purpose=AreaPurpose.SLEEPING.value,
+                sleep_override_provider=lambda: asleep[0],
+            )
+
+        old = _make()
+        with patch("homeassistant.util.dt.utcnow", side_effect=lambda: clock[0]):
+            old.start_decay()
+            clock[0] = start + timedelta(seconds=600)
+            asleep[0] = False  # woke, no tick yet
+            before = old.decay_factor
+            new = _make()
+            new.decay_start = old.decay_start
+            new.is_decaying = old.is_decaying
+            new.carry_half_life_from(old)
+            assert new.decay_factor == pytest.approx(before, rel=0.01)

@@ -1293,6 +1293,11 @@ class TestShortPulses:
 class TestTicksOnTheClock:
     """Live ticks don't drift into one-step breaks (#879)."""
 
+    def test_a_half_step_rounds_up_as_slot_of_does(self) -> None:
+        """At exactly xx:xx:05 the grid and ``slot_of`` agree."""
+        at = datetime(2026, 11, 20, 12, 0, 5, tzinfo=UTC)
+        assert rt.on_step_grid(at) == datetime(2026, 11, 20, 12, 0, 10, tzinfo=UTC)
+
     def test_ticks_with_handler_latency_record_no_breaks(self) -> None:
         tracker = rt.RoomTracker()
         tracker.configure(["binary_sensor.pir"], [rt.KIND_PIR], rt.GROUP_OTHER)

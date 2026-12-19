@@ -216,7 +216,10 @@ often shut it on the way out, after using the room with it open, and on one
 home 25 of 52 such holds ran to the hour's cap with the room empty. Without
 confirmation the tracker decides alone, as a shut door is already in it.
 Confirmed, the floor sits at the switch-on level the area uses (a learned
-level may sit above the slider). On the harness, someone still behind the
+level may sit above the slider). It doesn't last for ever: like any hold it
+ends when a door opens, and after the
+[maximum duration](../features/wasp-in-box.md) without motion (1 hour by
+default) it fades out, even with the door still shut. On the harness, someone still behind the
 door after a short blip lost the room for 30 minutes without the floor and
 0 with it; shutting the door on the way out cost 10.5 false minutes against
 12.0 before.

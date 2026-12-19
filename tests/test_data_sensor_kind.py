@@ -114,6 +114,22 @@ class TestClassify:
         """All of one home's 16 sensors, by type, read right (#850)."""
         assert classify(facts)[0] == kind
 
+    def test_a_pir_beside_a_bed_pad_stays_pir(self) -> None:
+        """A board with a PIR and a pad: the PIR is still the PIR."""
+        facts = SensorFacts(
+            has_device=True,
+            platform="esphome",
+            unique_id="binary_sensor/Bedroom PIR",
+            own_name=" Bedroom PIR",
+            device_class="motion",
+            manufacturer="Espressif",
+            models=("esp32dev",),
+            siblings=("bedroom_bed_pressure", "bedroom_fsr_left"),
+        )
+        kind, why = classify(facts)
+        assert kind == KIND_PIR
+        assert "beside" in why
+
     def test_the_mmwave_reads_as_presence_because_of_its_radar(self) -> None:
         """The reason names what decided it, for diagnostics."""
         kind, why = classify(ESPHOME_UNITY_MMWAVE)
@@ -324,6 +340,37 @@ class TestFromTheRegistries:
         assert facts.models == ("Unity",)
         assert any("still_distance" in s for s in facts.siblings)
         assert sensor_kind(hass, target.entity_id)[0] == KIND_PRESENCE
+
+    async def test_a_renamed_sibling_doesnt_make_a_pir_a_radar(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Entity ids are the user's: only the integration's names count."""
+        owner = MockConfigEntry(domain="zha")
+        owner.add_to_hass(hass)
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=owner.entry_id,
+            identifiers={("zha", "00:17:88:01:0b:0a:05:63")},
+            manufacturer="Philips",
+            model="SML001",
+        )
+        registry = er.async_get(hass)
+        target = registry.async_get_or_create(
+            "binary_sensor",
+            "zha",
+            "00:17:88:01:0b:0a:05:63-2-1030",
+            suggested_object_id="hall_occupancy",
+            device_id=device.id,
+            original_device_class="occupancy",
+        )
+        registry.async_get_or_create(
+            "sensor",
+            "zha",
+            "00:17:88:01:0b:0a:05:63-1-1",
+            suggested_object_id="hall_radar_battery",
+            device_id=device.id,
+            original_name="Battery",
+        )
+        assert sensor_kind(hass, target.entity_id)[0] == KIND_PIR
 
     async def test_an_unregistered_sensor(self, hass: HomeAssistant) -> None:
         """A YAML sensor with no unique id: device class from its state."""

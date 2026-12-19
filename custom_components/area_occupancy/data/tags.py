@@ -594,9 +594,12 @@ class TagStore:
             # At the cap the oldest go. If that's the tag being saved, say
             # so rather than report it saved and drop it (#887).
             dropped = {id(t) for t in kept[: max(len(kept) - MAX_TAGS_PER_AREA, 0)]}
-            # A combine inside an older tag saves a stretch of it (``saved``,
-            # in ``tags``) with no new pieces: check that too.
-            if any(id(t) in dropped for t in (*pieces, saved)):
+            # A combine also saves stretches it shares with older tags; they
+            # sit in ``tags``, inside the new tag's span, so check every
+            # dropped tag there too.
+            if any(id(t) in dropped for t in (*pieces, saved)) or any(
+                id(t) in dropped and _overlaps(t, tag, now) for t in kept
+            ):
                 undo_closing()
                 raise TagError(
                     "full",

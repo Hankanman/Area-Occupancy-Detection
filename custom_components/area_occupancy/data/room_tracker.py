@@ -955,7 +955,8 @@ def on_step_grid(at: datetime) -> datetime:
     latency, and no tick is ever rounded into the next step.
     """
     at = ensure_utc_datetime(at)
-    seconds = round(at.timestamp() / STEP_SECONDS) * STEP_SECONDS
+    # Half up, as ``History.slot_of`` rounds, not ``round``'s half-to-even.
+    seconds = math.floor(at.timestamp() / STEP_SECONDS + 0.5) * STEP_SECONDS
     return datetime.fromtimestamp(seconds, tz=at.tzinfo)
 
 

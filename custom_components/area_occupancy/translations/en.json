@@ -1289,7 +1289,7 @@
                 },
                 "wasp_enabled": {
                     "name": "Enable Wasp in Box",
-                    "description": "Whether the area stays occupied while its doors stay closed after someone arrives (Wasp in Box)."
+                    "description": "Whether the area stays occupied behind closed doors once motion shows someone is inside, until a door opens or the maximum duration runs out (Wasp in Box)."
                 },
                 "closed_door_hold": {
                     "name": "Enable Wasp in Box (closed_door_hold)",

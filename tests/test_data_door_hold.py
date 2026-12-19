@@ -342,6 +342,17 @@ class TestConfirmation:
         self._look(hold, 50, False, ["a", "b"])  # B starts behind the door
         assert hold.state.confirmed
 
+    def test_a_second_pir_while_awaiting_the_trailing_one_confirms(self) -> None:
+        """A on before the door opened and through the close, then B starts."""
+        hold = DoorHold()
+        self._look(hold, 0, False, ["a"])
+        self._look(hold, 2, True, ["a"])  # opened with A already on
+        self._look(hold, 30, False, ["a"])  # shut, A still on: awaiting it
+        assert not hold.held
+        self._look(hold, 40, False, ["a", "b"])  # B starts behind the door
+        assert hold.held
+        assert hold.state.confirmed
+
     def test_per_sensor_state_survives_a_restart(self) -> None:
         hold = DoorHold()
         self._look(hold, 0, False, ["a"])

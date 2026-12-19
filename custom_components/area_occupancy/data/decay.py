@@ -75,6 +75,19 @@ class Decay:
         self._last_half_life: float | None = None
 
     @property
+    def ran_at_half_life(self) -> float | None:
+        """The half-life the decay so far ran at, if a tick has recorded one."""
+        return self._last_half_life
+
+    def carry_half_life_from(self, other: Decay) -> None:
+        """Take the half-life another decay ran at: a settings refresh (#889).
+
+        The refresh copies the start and state; without this, a sleep switch
+        not yet ticked would lose its re-base.
+        """
+        self._last_half_life = other.ran_at_half_life
+
+    @property
     def purpose(self) -> Purpose | None:
         """Return the resolved Purpose instance, or None."""
         return self._purpose

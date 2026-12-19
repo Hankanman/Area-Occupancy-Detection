@@ -1333,6 +1333,32 @@ async def test_a_combine_inside_an_old_tag_at_the_cap_is_refused(
     assert not any(act in t.activities for t in tags)
 
 
+async def test_a_combine_spanning_an_old_tag_at_the_cap_is_refused(
+    hass: HomeAssistant,
+) -> None:
+    """The shared stretch would be dropped though a new piece survives."""
+    store = TagStore(hass)
+    base = _ago(days=5)
+    act = next(iter(ACTIVITIES))
+    with patch("custom_components.area_occupancy.data.tags.MAX_TAGS_PER_AREA", 3):
+        await store.async_save(
+            AREA, start=base, end=base + timedelta(hours=1), occupied=True
+        )
+        for i in range(2):
+            moment = base + timedelta(hours=3 + i)
+            await store.async_save(AREA, start=moment, end=moment, occupied=True)
+        with pytest.raises(TagError) as err:
+            await store.async_save(
+                AREA,
+                start=base + timedelta(minutes=20),
+                end=base + timedelta(hours=2),
+                occupied=True,
+                activities=[act],
+                overlap=OVERLAP_COMBINE,
+            )
+        assert err.value.code == "full"
+
+
 async def test_one_failing_area_leaves_the_prompt_summary_working(
     hass: HomeAssistant,
     coordinator: AreaOccupancyCoordinator,
