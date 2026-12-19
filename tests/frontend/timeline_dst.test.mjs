@@ -32,8 +32,7 @@ test("3-hourly ticks keep to round hours across the autumn change", () => {
   const hour = (t) => new Date(t - autumn(t)).getUTCHours();
   const start = Date.parse("2026-10-24T11:00:00Z"); // 12:00 BST
   const ticks = axisTicks(start, start + 24 * H, 3 * H, autumn);
-  assert.ok(ticks.every((t) => hour(t) % 3 === 0), ticks.map(hour).join(","));
-  assert.equal(new Set(ticks).size, ticks.length);
+  assert.deepEqual(ticks.map(hour), [12, 15, 18, 21, 0, 3, 6, 9]);
 });
 
 test("without a change the ticks are evenly spaced", () => {

@@ -55,6 +55,18 @@ test("a connected time-priors card still retries", () => {
   card._stopRetry();
 });
 
+test("a card that failed while detached retries once attached", () => {
+  const card = element("area-occupancy-time-priors-card", true);
+  card._retryCount = 0;
+  card._error = "no data yet";
+  card.connectedCallback();
+  try {
+    assert.ok(card._retryTimer);
+  } finally {
+    card.disconnectedCallback();
+  }
+});
+
 test("leaving the page while it subscribes cancels the subscription", async () => {
   const panel = [...defined.keys()].find((name) => name.endsWith("-panel"));
   // The page renders a frame on construction, which needs a real DOM: run

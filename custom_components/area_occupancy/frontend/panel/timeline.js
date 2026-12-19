@@ -442,7 +442,11 @@ export function axisTicks(start, end, tick, offsetAt = localOffset) {
   while (from < end) {
     let next = Infinity;
     for (const offset of new Set([offsetAt(from), offsetAt(from + tick)])) {
-      const t = Math.ceil((from - offset) / tick) * tick + offset;
+      // A candidate past the change has the other offset; walk it along its
+      // own grid until it lands where its offset is in force (autumn's 3 h
+      // ticks would otherwise stop at midnight).
+      let t = Math.ceil((from - offset) / tick) * tick + offset;
+      while (t < from + 2 * tick && offsetAt(t) !== offset) t += tick;
       if (t >= from && offsetAt(t) === offset) next = Math.min(next, t);
     }
     if (!Number.isFinite(next) || next >= end) break;

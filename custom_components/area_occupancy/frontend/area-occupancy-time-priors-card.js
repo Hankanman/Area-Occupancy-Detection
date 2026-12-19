@@ -117,6 +117,8 @@ class AreaOccupancyTimePriorsCard extends HTMLElement {
 
   connectedCallback() {
     this._startTimer();
+    // A fetch that failed before the card was attached gets its fast retry now.
+    if (this._error && !this._retryTimer) this._scheduleRetry();
   }
 
   disconnectedCallback() {
