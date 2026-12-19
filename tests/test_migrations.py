@@ -40,6 +40,7 @@ from custom_components.area_occupancy.migrations import (
     _migrate_wasp_into_hold,
     _normalize_area_name,
     async_migrate_entry,
+    async_rescue_stranded_areas,
     async_reset_database_if_needed,
 )
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -105,6 +106,20 @@ def create_mock_entry_v12(
     return entry
 
 
+@pytest.fixture
+def stub_step_up():
+    """Stand in for the version steps run after consolidation.
+
+    These tests use bare Mock entries, which can't hold subentries. The real
+    steps after a consolidation are covered by TestLegacyEntriesReachCurrent.
+    """
+    with patch(
+        "custom_components.area_occupancy.migrations._step_up_to_current"
+    ) as stub:
+        yield stub
+
+
+@pytest.mark.usefixtures("stub_step_up")
 class TestAsyncMigrateEntry:
     """Test async_migrate_entry function."""
 
@@ -173,7 +188,7 @@ class TestAsyncMigrateEntry:
             assert result is True
 
         # Consolidation sets version=CONF_VERSION with CONF_AREAS
-        assert update_calls[0][1]["version"] == CONF_VERSION
+        assert update_calls[0][1]["version"] == 13
         assert CONF_AREAS in update_calls[0][1]["data"]
         areas_list = update_calls[0][1]["data"][CONF_AREAS]
         assert len(areas_list) == 1
@@ -281,6 +296,7 @@ class TestAsyncResetDatabaseIfNeeded:
         assert not shm_path.exists()
 
 
+@pytest.mark.usefixtures("stub_step_up")
 class TestAsyncMigrateEntryAdditional:
     """Additional tests for async_migrate_entry function."""
 
@@ -327,6 +343,7 @@ class TestAsyncMigrateEntryAdditional:
         assert not db_path.exists()
 
 
+@pytest.mark.usefixtures("stub_step_up")
 class TestMultipleEntriesMigration:
     """Test migration of multiple config entries."""
 
@@ -422,7 +439,7 @@ class TestMultipleEntriesMigration:
 
         # Target call: consolidation with CONF_AREAS at CONF_VERSION
         _, consolidation_kwargs = target_calls[0]
-        assert consolidation_kwargs["version"] == CONF_VERSION
+        assert consolidation_kwargs["version"] == 13
         assert CONF_AREAS in consolidation_kwargs["data"]
         assert len(consolidation_kwargs["data"][CONF_AREAS]) == 2
 
@@ -476,7 +493,7 @@ class TestMultipleEntriesMigration:
         # Consolidation with CONF_AREAS
         updated_entry, consolidation_kwargs = update_calls[0]
         assert updated_entry == mock_entry_1
-        assert consolidation_kwargs["version"] == CONF_VERSION
+        assert consolidation_kwargs["version"] == 13
         assert CONF_AREAS in consolidation_kwargs["data"]
         assert len(consolidation_kwargs["data"][CONF_AREAS]) == 1
 
@@ -522,7 +539,7 @@ class TestMultipleEntriesMigration:
 
         # Consolidation with CONF_AREAS at CONF_VERSION
         assert len(update_calls) == 1
-        assert update_calls[0][1]["version"] == CONF_VERSION
+        assert update_calls[0][1]["version"] == 13
         area = update_calls[0][1]["data"][CONF_AREAS][0]
         area_id = area[CONF_AREA_ID]
         # Verify area exists in registry
@@ -566,7 +583,7 @@ class TestMultipleEntriesMigration:
 
         # Single consolidation call with CONF_AREAS at CONF_VERSION
         assert len(update_calls) == 1
-        assert update_calls[0][1]["version"] == CONF_VERSION
+        assert update_calls[0][1]["version"] == 13
         area = update_calls[0][1]["data"][CONF_AREAS][0]
         area_id = area[CONF_AREA_ID]
         # Verify area was created/found in registry
@@ -660,7 +677,7 @@ class TestMultipleEntriesMigration:
 
         # Target call: consolidation with CONF_AREAS at CONF_VERSION
         _, consolidation_kwargs = target_calls[0]
-        assert consolidation_kwargs["version"] == CONF_VERSION
+        assert consolidation_kwargs["version"] == 13
         assert CONF_AREAS in consolidation_kwargs["data"]
         assert len(consolidation_kwargs["data"][CONF_AREAS]) == 1
         assert (
@@ -681,6 +698,7 @@ class TestMultipleEntriesMigration:
         assert remove_calls[0] == "entry_unconvertible"
 
 
+@pytest.mark.usefixtures("stub_step_up")
 class TestRegistryCleanup:
     """Test registry cleanup during migration."""
 
@@ -977,6 +995,7 @@ class TestAreaMatchingHelpers:
         assert created_area.name == "Brand New Area"
 
 
+@pytest.mark.usefixtures("stub_step_up")
 class TestMigrationEdgeCases:
     """Test migration edge cases and error scenarios."""
 
@@ -1231,6 +1250,7 @@ class TestMigrationEdgeCases:
         assert len(update_calls) == 0
 
 
+@pytest.mark.usefixtures("stub_step_up")
 class TestConcurrentMigration:
     """Test concurrent migration behavior."""
 
@@ -1359,6 +1379,7 @@ class TestConcurrentMigration:
         assert len(update_calls) >= 1
 
 
+@pytest.mark.usefixtures("stub_step_up")
 class TestErrorHandling:
     """Test error handling in migration."""
 
@@ -1835,3 +1856,105 @@ class TestMigrateWaspIntoHold:
         once = self._area_data(entry)
         _migrate_wasp_into_hold(hass, entry)
         assert self._area_data(entry) == once
+
+
+class TestLegacyEntriesReachCurrent:
+    """Old entries step all the way up and keep their areas (#878)."""
+
+    @staticmethod
+    def _area_titles(entry: MockConfigEntry) -> set[str]:
+        return {
+            subentry.title
+            for subentry in entry.subentries.values()
+            if subentry.subentry_type == SUBENTRY_TYPE_AREA
+        }
+
+    async def test_a_v15_entry_moves_its_areas_into_subentries(
+        self, hass: HomeAssistant, setup_area_registry: dict[str, str]
+    ) -> None:
+        """2025.12.2 and 2025.12.3 stored v15, which no step used to match."""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="Area Occupancy Detection",
+            version=15,
+            data={
+                CONF_AREAS: [
+                    {
+                        CONF_AREA_ID: setup_area_registry["Living Room"],
+                        CONF_MOTION_SENSORS: ["binary_sensor.motion1"],
+                    },
+                    {
+                        CONF_AREA_ID: setup_area_registry["Kitchen"],
+                        CONF_MOTION_SENSORS: ["binary_sensor.motion2"],
+                    },
+                ]
+            },
+        )
+        entry.add_to_hass(hass)
+
+        assert await async_migrate_entry(hass, entry) is True
+
+        assert entry.version == CONF_VERSION
+        assert self._area_titles(entry) == {"Living Room", "Kitchen"}
+
+    async def test_a_single_area_entry_from_before_v13_keeps_its_area(
+        self, hass: HomeAssistant, setup_area_registry: dict[str, str]
+    ) -> None:
+        """The consolidation used to stamp v21 and skip the subentry move."""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="Living Room",
+            version=12,
+            unique_id="living_room",
+            data={
+                CONF_AREA_ID: setup_area_registry["Living Room"],
+                CONF_MOTION_SENSORS: ["binary_sensor.motion1"],
+                CONF_THRESHOLD: 50.0,
+            },
+        )
+        entry.add_to_hass(hass)
+
+        with patch(
+            "custom_components.area_occupancy.migrations._cleanup_registry_devices_and_entities",
+            return_value=(0, 0),
+        ):
+            assert await async_migrate_entry(hass, entry) is True
+
+        assert entry.version == CONF_VERSION
+        assert self._area_titles(entry) == {"Living Room"}
+
+    async def test_an_entry_already_stamped_current_gets_its_areas_back(
+        self, hass: HomeAssistant, setup_area_registry: dict[str, str]
+    ) -> None:
+        """Someone who upgraded before the fix has v21 with the legacy list."""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="Area Occupancy Detection",
+            version=CONF_VERSION,
+            data={
+                CONF_AREAS: [
+                    {
+                        CONF_AREA_ID: setup_area_registry["Living Room"],
+                        CONF_MOTION_SENSORS: ["binary_sensor.motion1"],
+                    }
+                ]
+            },
+        )
+        entry.add_to_hass(hass)
+
+        assert async_rescue_stranded_areas(hass, entry) is True
+
+        assert self._area_titles(entry) == {"Living Room"}
+        assert CONF_AREAS not in entry.data
+        # A second run finds nothing left to do.
+        assert async_rescue_stranded_areas(hass, entry) is False
+
+    async def test_a_healthy_entry_is_left_alone(
+        self, hass: HomeAssistant, setup_area_registry: dict[str, str]
+    ) -> None:
+        entry = MockConfigEntry(
+            domain=DOMAIN, title="Area Occupancy Detection", version=CONF_VERSION
+        )
+        entry.add_to_hass(hass)
+
+        assert async_rescue_stranded_areas(hass, entry) is False
