@@ -261,7 +261,20 @@ function isActive(sensor, state) {
     const [min, max] = sensor.active_range.map(Number);
     return Number.isFinite(v) && v >= min && v <= max;
   }
-  return (sensor.active_states || ["on"]).includes(state);
+  const active = sensor.active_states || ["on"];
+  return active.includes(semanticState(state, active));
+}
+
+/**
+ * A binary sensor's on/off as open/closed when its active states are
+ * open/closed (doors, windows), as utils.map_binary_state_to_semantic reads
+ * it. Other states (a cover's open, closing) pass through unchanged.
+ */
+function semanticState(state, active) {
+  if (!active.includes("open") && !active.includes("closed")) return state;
+  if (state === "on") return "open";
+  if (state === "off") return "closed";
+  return state;
 }
 
 /**
