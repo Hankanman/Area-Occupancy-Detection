@@ -917,3 +917,22 @@ class TestDecayAcrossSleepEdges:
         before, just_after, later = self._run(asleep_first=True)
         assert just_after == pytest.approx(before, rel=0.01)
         assert later <= just_after
+
+    def test_a_release_change_keeps_an_unticked_sleep_switch(self) -> None:
+        """A setter between the switch and the next tick keeps it."""
+        start = datetime(2026, 12, 1, 22, 50, tzinfo=dt_util.UTC)
+        clock = [start]
+        asleep = [True]
+        decay = Decay(
+            half_life=SLEEPING_HALF_LIFE,
+            purpose=AreaPurpose.SLEEPING.value,
+            sleep_override_provider=lambda: asleep[0],
+        )
+        with patch("homeassistant.util.dt.utcnow", side_effect=lambda: clock[0]):
+            decay.start_decay()
+            clock[0] = start + timedelta(seconds=600)
+            before = decay.decay_factor
+            asleep[0] = False  # woke, no tick yet
+            decay.release_half_life = 300.0
+            after = decay.decay_factor
+        assert after == pytest.approx(before, rel=0.01)

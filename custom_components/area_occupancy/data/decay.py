@@ -79,6 +79,16 @@ class Decay:
         """Return the resolved Purpose instance, or None."""
         return self._purpose
 
+    def _ran_at(self) -> float:
+        """The half-life the decay so far ran at.
+
+        Usually the one in force, but a sleep switch since the last tick has
+        already changed that; re-basing from it would lose the switch (#889).
+        """
+        return (
+            self._last_half_life if self._last_half_life is not None else self.half_life
+        )
+
     def _keep_progress(self, old_half_life: float) -> None:
         """Keep the decay made so far across a half-life change.
 
@@ -122,7 +132,7 @@ class Decay:
         """Set it from now on, keeping any decay made so far."""
         if value == self._release_half_life:
             return
-        old_half_life = self.half_life
+        old_half_life = self._ran_at()
         self._release_half_life = value
         self._keep_progress(old_half_life)
 
@@ -140,7 +150,7 @@ class Decay:
         new_factor = max(1.0, float(factor))
         if new_factor == self._modifier_factor:
             return
-        old_half_life = self.half_life
+        old_half_life = self._ran_at()
         self._modifier_factor = new_factor
         self._keep_progress(old_half_life)
 
