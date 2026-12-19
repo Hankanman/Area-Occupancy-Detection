@@ -29,7 +29,11 @@ A hidden Markov model per room, stepped every 10 s (the coordinator's
 tick). Steps sit on a clock counted from the start of the room's history,
 so it keeps wall-clock time. A refresh between ticks (a sensor changing)
 redoes the step in progress with the latest states, so an arrival counts on
-the refresh it triggers. Steps missed while Home Assistant was busy or off
+the refresh it triggers. A PIR on at any moment of a step counts as on for it,
+however short the pulse: a few seconds of motion between two ticks, or one
+that ends before the next look, is still someone moving (#841). A presence
+sensor or media player keeps its latest state. Each step spans 5 s either side
+of its tick, and a backfill from the recorder reads it the same way. Steps missed while Home Assistant was busy or off
 are recorded as gaps, with no evidence, and the belief carries on across
 them. The step after a gap of over a minute, or the first after a restart,
 counts as a door opening: someone may have come or gone unseen.
