@@ -60,7 +60,8 @@ PIR delay such as occupied-to-unoccupied delay or occupancy timeout means
 PIR; a pressure or FSR reading means a pad); a table of Zigbee models
 generated from Zigbee2MQTT's device database
 (`scripts/generate_sensor_models.py`); the sensor's own name from its
-integration; a `motion` device class; and, for a template or helper with no
+integration; a `motion` device class (PIR) or `presence` one (presence); and,
+for a template or helper with no
 device, words in its entity id (presence, occupied, in use, bed, desk...).
 Anything else is a PIR. `device_class` alone can't decide: Zigbee2MQTT, ZHA
 and Tuya report both kinds as `occupancy`. Diagnostics list each motion
