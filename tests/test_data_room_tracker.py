@@ -1035,7 +1035,9 @@ class TestShortPulses:
 
     PRESENCE = "binary_sensor.room_presence"
 
-    def _live(self, changes: list[tuple[float, bool]], *, kind: str = rt.KIND_PIR):
+    def _live(
+        self, changes: list[tuple[float, bool]], *, kind: str = rt.KIND_PIR
+    ) -> rt.RoomTracker:
         """Ticks every step to 1230 s, plus a look on every change."""
         tracker = rt.RoomTracker()
         tracker.configure([PIR], [kind], rt.GROUP_BATHROOM)
