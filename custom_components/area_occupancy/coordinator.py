@@ -2959,13 +2959,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Follow the source sensors' entity ids: Home Assistant regenerates
         # them when an area or device is renamed, and a user can change one.
         self._sensor_kinds.clear()
-        for event_type in (
-            er.EVENT_ENTITY_REGISTRY_UPDATED,
-            dr.EVENT_DEVICE_REGISTRY_UPDATED,
-        ):
-            self._area_state_listeners[f"_kinds_{event_type}"] = (
-                self.hass.bus.async_listen(event_type, self._clear_sensor_kinds)
+        self._area_state_listeners[f"_kinds_{er.EVENT_ENTITY_REGISTRY_UPDATED}"] = (
+            self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED, self._clear_sensor_kinds
             )
+        )
+        self._area_state_listeners[f"_kinds_{dr.EVENT_DEVICE_REGISTRY_UPDATED}"] = (
+            self.hass.bus.async_listen(
+                dr.EVENT_DEVICE_REGISTRY_UPDATED, self._clear_sensor_kinds
+            )
+        )
         sources = sorted(set(entity_ids) | self._config_entity_ids())
         if sources:
             self._area_state_listeners["_registry"] = (

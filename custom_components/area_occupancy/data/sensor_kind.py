@@ -199,7 +199,14 @@ def facts_for(hass: HomeAssistant, entity_id: str) -> SensorFacts:
             own_name=own_name,
             device_class=str(device_class) if device_class else None,
         )
-    device = dr.async_get(hass).async_get(entry.device_id)
+    devices = dr.async_get(hass)
+    found = devices.async_get(entry.device_id)
+    # A child device (HA 2026.12+) carries no manufacturer or model of its
+    # own: read them from its parent.
+    parent_id = getattr(found, "parent_device_id", None)
+    if parent_id:
+        found = devices.async_get(parent_id)
+    device = found if isinstance(found, dr.DeviceEntry) else None
     siblings = tuple(
         _norm(
             f"{other.unique_id} {other.translation_key or ''}"
