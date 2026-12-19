@@ -136,7 +136,6 @@ class DoorHoldState:
                 self.motion_rising_at.isoformat() if self.motion_rising_at else None
             ),
             "awaiting": self.awaiting,
-            "confirmed": self.confirmed,
         }
 
     @classmethod
@@ -169,7 +168,10 @@ class DoorHoldState:
                 ),
                 motion_rising_at=_ts("motion_rising_at"),
                 awaiting=awaiting if awaiting in ("trailing", "cleared") else None,
-                confirmed=bool(data.get("confirmed", False)),
+                # Not restored: a restart can't show the door stayed shut
+                # while Home Assistant was down, so the hold needs fresh
+                # confirmation (#645: a lost hold over a false one).
+                confirmed=False,
             )
         except AttributeError, TypeError, ValueError:
             return cls()

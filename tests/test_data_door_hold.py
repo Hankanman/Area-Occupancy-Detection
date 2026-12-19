@@ -1,5 +1,6 @@
 """Tests for the closed-door hold (#558)."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -393,11 +394,20 @@ class TestConfirmation:
         )
         assert not hold.state.confirmed
 
-    def test_confirmed_survives_a_restart(self) -> None:
+    def test_confirmation_does_not_survive_a_restart(self) -> None:
+        # The door may have opened and shut while Home Assistant was down.
         hold = DoorHold()
         self._arrived_and_shut(hold)
         _observe(hold, 600, doors_open=False, motion_on=True)
-        restored = DoorHold(DoorHoldState.from_dict(hold.state.to_dict()))
+        assert hold.state.confirmed
+        restored = DoorHold(
+            DoorHoldState.from_dict({**hold.state.to_dict(), "confirmed": True})
+        )
+        assert restored.held
+        assert not restored.state.confirmed
+        # Fresh motion behind the shut door confirms it again.
+        _observe(restored, 620, doors_open=False, motion_on=False)
+        _observe(restored, 630, doors_open=False, motion_on=True)
         assert restored.state.confirmed
 
 
@@ -495,7 +505,10 @@ class TestState:
     def test_round_trip(self) -> None:
         hold = DoorHold()
         _observe(hold, 0, doors_open=False, motion_on=True)
-        assert DoorHoldState.from_dict(hold.state.to_dict()) == hold.state
+        # Everything but confirmation, which a restart drops (see above).
+        assert DoorHoldState.from_dict(hold.state.to_dict()) == replace(
+            hold.state, confirmed=False
+        )
 
     def test_malformed_falls_back_to_empty(self) -> None:
         assert DoorHoldState.from_dict({"held_from": "nonsense"}) == DoorHoldState()
