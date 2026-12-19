@@ -170,6 +170,10 @@ def classify(facts: SensorFacts) -> tuple[str, str]:
     # 5. Device class.
     if facts.device_class == "motion":
         return KIND_PIR, "motion device class"
+    if facts.device_class == "presence":
+        # Home Assistant's presence class is a radar's or other holding
+        # sensor's; PIRs report motion or occupancy.
+        return KIND_PRESENCE, "presence device class"
     # 6. A template or helper has no device: its entity id is all there is
     # to go on (a PC "in use", a bed "occupied").
     if not facts.has_device:

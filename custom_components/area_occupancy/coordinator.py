@@ -124,6 +124,7 @@ from .data.room_tracker import (
     GROUP_SLEEPING,
     KIND_MEDIA,
     KIND_PIR,
+    KIND_PRESENCE,
     STEP_SECONDS,
     RoomTracker,
     TrackerState,
@@ -1504,8 +1505,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and (
                     entity.type.input_type in DOOR_HOLD_CONFIRMING_TYPES
                     or (
+                        # By what the device is (#896), not its device class:
+                        # an mmWave reporting ``occupancy`` is presence too.
                         entity.type.input_type == InputType.MOTION
-                        and entity.ha_device_class == "presence"
+                        and self.sensor_kind(entity.entity_id)[0] == KIND_PRESENCE
                     )
                 )
                 for entity in sensors

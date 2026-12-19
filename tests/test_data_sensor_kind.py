@@ -114,6 +114,20 @@ class TestClassify:
         """All of one home's 16 sensors, by type, read right (#850)."""
         assert classify(facts)[0] == kind
 
+    def test_the_presence_device_class_reads_as_presence(self) -> None:
+        """A device sensor reporting presence, with nothing else to go on."""
+        facts = SensorFacts(
+            has_device=True,
+            platform="esphome",
+            unique_id="binary_sensor/Living room",
+            own_name=" Living room",
+            device_class="presence",
+            manufacturer="Espressif",
+            models=("esp32dev",),
+            siblings=("living_room_uptime", "living_room_wifi_signal"),
+        )
+        assert classify(facts) == (KIND_PRESENCE, "presence device class")
+
     def test_a_pir_beside_a_bed_pad_stays_pir(self) -> None:
         """A board with a PIR and a pad: the PIR is still the PIR."""
         facts = SensorFacts(

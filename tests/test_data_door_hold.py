@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -17,6 +18,7 @@ from custom_components.area_occupancy.data.door_hold import (
     hold_logit,
 )
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
+from custom_components.area_occupancy.data.room_tracker import KIND_PRESENCE
 from custom_components.area_occupancy.utils import logit, sigmoid
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_OPEN
 from tests.test_data_entity import create_test_entity
@@ -849,6 +851,27 @@ class TestDoorDeviceMotion:
             presence_class=presence_class,
         )
         assert self._held(coordinator, area_name)
+
+    async def test_an_mmwave_on_through_the_close_confirms(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        """Classified presence by its device, though it reports no presence class."""
+        real = coordinator.sensor_kind
+
+        def _kind(entity_id: str) -> tuple[str, str]:
+            if entity_id == self.ROOM_MOTION:
+                return KIND_PRESENCE, "radar on the same device (test)"
+            return real(entity_id)
+
+        with patch.object(coordinator, "sensor_kind", side_effect=_kind):
+            self._tick(coordinator, area_name, -60, door=STATE_ON)
+            self._tick(coordinator, area_name, 0, door=STATE_ON, motion=STATE_ON)
+            self._tick(coordinator, area_name, 300, door=STATE_ON, motion=STATE_ON)
+            self._tick(coordinator, area_name, 305, door=STATE_OFF, motion=STATE_ON)
+        hold = coordinator.door_hold_for(area_name)
+        assert hold is not None
+        assert hold.held
+        assert hold.state.confirmed
 
     async def test_door_moving_still_counts_as_motion_evidence(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
