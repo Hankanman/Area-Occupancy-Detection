@@ -291,6 +291,33 @@ class TestCoordinatorBackfill:
         assert tracker.state.channels == channels
         coordinator.async_save_room_trackers.assert_awaited_once()
 
+    async def test_a_backfill_finishing_after_stop_installs_nothing(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """An unload during the build: no install, no save (#881)."""
+        area_name = coordinator.get_area_names()[0]
+        channels = _motion_of(coordinator, area_name)
+        start = dt_util.utcnow() - timedelta(days=3, minutes=1)
+        recorded = {eid: [(start, "off")] for eid in channels}
+        before = coordinator.room_tracker_for(area_name)
+
+        def _run_then_stop(fn: Any, *args: Any) -> Any:
+            result = fn(*args)
+            if getattr(fn, "__name__", "") == "_build":
+                coordinator._stop_requested = True  # noqa: SLF001
+            return result
+
+        coordinator.hass.async_add_executor_job = AsyncMock(side_effect=_run_then_stop)
+        coordinator.async_save_room_trackers = AsyncMock()
+        recorder_patch, instance_patch = _recorder(recorded)
+        with recorder_patch, instance_patch:
+            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+
+        assert result["backfilled"] is False
+        assert "stopped" in result["reason"]
+        assert coordinator.room_tracker_for(area_name) is before
+        coordinator.async_save_room_trackers.assert_not_awaited()
+
     async def test_an_engaging_backfill_saves_as_json(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
