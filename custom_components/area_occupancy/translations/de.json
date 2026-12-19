@@ -14,7 +14,7 @@
                     "finish_setup": "Einrichtung abschließen"
                 },
                 "menu_option_descriptions": {
-                    "add_area": "Einen neuen Raum oder eine Zone für die Anwesenheitserkennung konfigurieren",
+                    "add_area": "Einen neuen Raum oder eine Zone für die Belegungserkennung konfigurieren",
                     "manage_areas": "Bereits konfigurierte Bereiche bearbeiten oder entfernen",
                     "finish_setup": "Konfiguration speichern und die Integration erstellen"
                 },
@@ -47,7 +47,7 @@
                 "menu_option_descriptions": {
                     "edit_basics": "Zweck: {purpose} · Angrenzend: {adjacent}",
                     "edit_motion": "{motion_count} Sensor(en) · Gewichtung {weight_motion} · Zeitlimit {motion_timeout}",
-                    "edit_sensors": "Türen {door_count} · Fenster {window_count} · Schlösser {lock_count} · Abdeckungen {cover_count} · Medien {media_count} · Geräte {appliance_count} · Umwelt {environmental_count} · Leistung {power_count} · WLAN {wifi_count} · Benutzerdefiniert {custom_count}",
+                    "edit_sensors": "Türen {door_count} · Fenster {window_count} · Schlösser {lock_count} · Abdeckungen {cover_count} · Medien {media_count} · Elektrogeräte {appliance_count} · Umwelt {environmental_count} · Leistung {power_count} · WLAN {wifi_count} · Benutzerdefiniert {custom_count}",
                     "edit_behavior": "Schwellenwert {threshold} % · Abklingen {decay} · Wasp in Box {wasp}",
                     "edit_area": "Alle vier Seiten der Reihe nach durchgehen",
                     "remove_area_confirm": "Diesen Bereich und alle seine Entitäten löschen",
@@ -63,9 +63,9 @@
                     "name": "Name des Erkennungsbereichs"
                 },
                 "data_description": {
-                    "area_id": "Wähle den Home-Assistant-Bereich für diese Anwesenheitserkennung. Der Bereichsname wird automatisch für das Gerät und die Entitäten verwendet.",
-                    "purpose": "Der Hauptzweck dieses Bereichs bestimmt das Abklingverhalten. Verschiedene Zwecke haben unterschiedliche Halbwertszeiten, die beeinflussen, wie schnell die Anwesenheitswahrscheinlichkeit mit der Zeit sinkt.",
-                    "name": "Das ist der Name des Bereichs bzw. Erkennungsbereichs. Er wird für die Benennung der Sensoren und der Anwesenheits-Entität des Bereichs verwendet."
+                    "area_id": "Wähle den Home-Assistant-Bereich für diese Belegungserkennung. Der Bereichsname wird automatisch für das Gerät und die Entitäten verwendet.",
+                    "purpose": "Der Hauptzweck dieses Bereichs bestimmt das Abklingverhalten. Verschiedene Zwecke haben unterschiedliche Halbwertszeiten, die beeinflussen, wie schnell die Belegungswahrscheinlichkeit mit der Zeit sinkt.",
+                    "name": "Das ist der Name des Bereichs bzw. Erkennungsbereichs. Er wird für die Benennung der Sensoren und der Belegungs-Entität des Bereichs verwendet."
                 },
                 "sections": {
                     "motion": {
@@ -82,10 +82,10 @@
                         },
                         "data_description": {
                             "motion_sensors": "Diese werden zur Erkennung von Belegung und Anwesenheit verwendet. Das können Bewegungsmelder, Belegungssensoren oder Präsenzsensoren sein.",
-                            "partial_coverage_sensors": "Optional. Sensoren von oben, die nur einen Teil des Raums sehen, etwa ein Bett- oder Stuhlsensor. Ist einer davon aus, wertet der Raum-Tracker das nicht als leeren Raum. Leer lassen, dann lernt er das selbst.",
-                            "whole_room_sensors": "Optional. Sensoren von oben, die den ganzen Raum sehen, etwa ein mmWave-Sensor an der Decke – für den Fall, dass der Raum-Tracker fälschlich lernt, dass einer nur einen Teil abdeckt.",
+                            "partial_coverage_sensors": "Optional. Sensoren aus der Liste oben, die nur einen Teil des Raums sehen, etwa ein Bett- oder Stuhlsensor. Ist einer davon aus, wertet der Raum-Tracker das nicht als leeren Raum. Leer lassen, dann lernt er das selbst.",
+                            "whole_room_sensors": "Optional. Sensoren aus der Liste oben, die den ganzen Raum sehen, etwa ein mmWave-Sensor an der Decke – für den Fall, dass der Raum-Tracker fälschlich lernt, dass einer nur einen Teil abdeckt.",
                             "weight_motion": "Die Gewichtung von Bewegungsmeldern in der Belegungsberechnung.",
-                            "motion_timeout": "Bei PIR-Bewegungsmeldern, die pro Erkennung kurz auslösen und still sind, solange jemand ruhig sitzt, zählt jede Erkennung nach dem Ausschalten des Sensors noch so lange voll, bevor der Bereich frei wird, und wird als belegte Zeit gelernt. Das überbrückt die Lücken zwischen Erkennungen, statt sie als leer zu werten. Sensoren, die „an“ bleiben, solange jemand da ist (die meisten mmWave-Präsenzsensoren), werden nicht verlängert; die Integration unterscheidet beide anhand des jeweiligen Geräts.",
+                            "motion_timeout": "Bei PIR-Bewegungsmeldern, die pro Erkennung kurz auslösen und stumm bleiben, solange jemand ruhig sitzt, zählt jede Erkennung nach dem Ausschalten des Sensors noch so lange voll, bevor der Bereich allmählich frei wird, und wird als belegte Zeit gelernt. Das überbrückt die Lücken zwischen Erkennungen, statt sie als leer zu werten. Sensoren, die „an“ bleiben, solange jemand da ist (die meisten mmWave-Präsenzsensoren), werden nicht verlängert; die Integration unterscheidet beide anhand des jeweiligen Geräts.",
                             "motion_prob_given_true": "Die Wahrscheinlichkeit, dass ein Bewegungsmelder aktiv ist, wenn der Bereich tatsächlich belegt ist. Höhere Werte (näher an 1,0) bedeuten, dass der Bewegungsmelder bei Belegung zuverlässiger ist. Standard: 0,95 (95 %).",
                             "motion_prob_given_false": "Die Wahrscheinlichkeit, dass ein Bewegungsmelder aktiv ist, wenn der Bereich nicht belegt ist (Falsch-Positiv-Rate). Niedrigere Werte (näher an 0,0) bedeuten weniger Fehlauslösungen. Standard: 0,005 (0,5 %)."
                         }
@@ -145,19 +145,19 @@
                         }
                     },
                     "appliances": {
-                        "name": "Geräte",
-                        "description": "Geräte und ihre Zustände konfigurieren",
+                        "name": "Elektrogeräte",
+                        "description": "Elektrogeräte und ihre Zustände konfigurieren",
                         "data": {
-                            "appliances": "Geräte",
-                            "appliance_active_states": "Aktive Gerätezustände",
+                            "appliances": "Elektrogeräte",
+                            "appliance_active_states": "Aktive Zustände der Elektrogeräte",
                             "button_sensors": "Präsenztaster und Ereignis-Entitäten",
                             "button_pulse_duration": "Impulsdauer für Taster",
-                            "weight_appliance": "Gerätegewichtung",
+                            "weight_appliance": "Gewichtung der Elektrogeräte",
                             "weight_button": "Tastergewichtung"
                         },
                         "data_description": {
-                            "appliance_active_states": "Die Zustände der Geräte, die zur Erkennung der Belegung verwendet werden.",
-                            "weight_appliance": "Die Gewichtung von Geräten in der Belegungsberechnung.",
+                            "appliance_active_states": "Die Zustände der Elektrogeräte, die zur Erkennung der Belegung verwendet werden.",
+                            "weight_appliance": "Die Gewichtung von Elektrogeräten in der Belegungsberechnung.",
                             "weight_button": "Die Gewichtung von Tastendrücken in der Belegungsberechnung.",
                             "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten)."
                         }
@@ -239,7 +239,7 @@
                     },
                     "parameters": {
                         "name": "Erweiterte Parameter",
-                        "description": "Erweiterte Parameter für die Anwesenheitserkennung konfigurieren",
+                        "description": "Erweiterte Parameter für die Belegungserkennung konfigurieren",
                         "data": {
                             "threshold": "Belegungsschwellenwert (%)",
                             "decay_enabled": "Zeitliches Abklingen aktivieren",
@@ -264,8 +264,8 @@
                     "adjacent_areas": "Angrenzende Bereiche"
                 },
                 "data_description": {
-                    "area_id": "Wähle den Home-Assistant-Bereich für diese Anwesenheitserkennung. Der Bereichsname wird automatisch für das Gerät und die Entitäten verwendet.",
-                    "purpose": "Der Hauptzweck dieses Bereichs bestimmt das Abklingverhalten. Verschiedene Zwecke haben unterschiedliche Halbwertszeiten, die beeinflussen, wie schnell die Anwesenheitswahrscheinlichkeit mit der Zeit sinkt.",
+                    "area_id": "Wähle den Home-Assistant-Bereich für diese Belegungserkennung. Der Bereichsname wird automatisch für das Gerät und die Entitäten verwendet.",
+                    "purpose": "Der Hauptzweck dieses Bereichs bestimmt das Abklingverhalten. Verschiedene Zwecke haben unterschiedliche Halbwertszeiten, die beeinflussen, wie schnell die Belegungswahrscheinlichkeit mit der Zeit sinkt.",
                     "adjacent_areas": "Andere konfigurierte Bereiche, die räumlich an diesen grenzen (z. B. ein Flur, der an ein Schlafzimmer anschließt). Die Auswahl gilt in beide Richtungen – wird hier ein Bereich hinzugefügt, wird dieser auch in dessen Nachbarliste eingetragen. Die Integration lernt Übergangsmuster zwischen angrenzenden Bereichen und nutzt sie, um die Wahrscheinlichkeit eines Nachbarn zu erhöhen und das Abklingen zu verlangsamen, wenn seine üblichen Ausgänge ruhig bleiben."
                 }
             },
@@ -283,17 +283,17 @@
                 },
                 "data_description": {
                     "motion_sensors": "Diese werden zur Erkennung von Belegung und Anwesenheit verwendet. Das können Bewegungsmelder, Belegungssensoren oder Präsenzsensoren sein.",
-                    "partial_coverage_sensors": "Optional. Sensoren von oben, die nur einen Teil des Raums sehen, etwa ein Bett- oder Stuhlsensor. Ist einer davon aus, wertet der Raum-Tracker das nicht als leeren Raum. Leer lassen, dann lernt er das selbst.",
-                    "whole_room_sensors": "Optional. Sensoren von oben, die den ganzen Raum sehen, etwa ein mmWave-Sensor an der Decke – für den Fall, dass der Raum-Tracker fälschlich lernt, dass einer nur einen Teil abdeckt.",
+                    "partial_coverage_sensors": "Optional. Sensoren aus der Liste oben, die nur einen Teil des Raums sehen, etwa ein Bett- oder Stuhlsensor. Ist einer davon aus, wertet der Raum-Tracker das nicht als leeren Raum. Leer lassen, dann lernt er das selbst.",
+                    "whole_room_sensors": "Optional. Sensoren aus der Liste oben, die den ganzen Raum sehen, etwa ein mmWave-Sensor an der Decke – für den Fall, dass der Raum-Tracker fälschlich lernt, dass einer nur einen Teil abdeckt.",
                     "weight_motion": "Die Gewichtung von Bewegungsmeldern in der Belegungsberechnung.",
-                    "motion_timeout": "Bei PIR-Bewegungsmeldern, die pro Erkennung kurz auslösen und still sind, solange jemand ruhig sitzt, zählt jede Erkennung nach dem Ausschalten des Sensors noch so lange voll, bevor der Bereich frei wird, und wird als belegte Zeit gelernt. Das überbrückt die Lücken zwischen Erkennungen, statt sie als leer zu werten. Sensoren, die „an“ bleiben, solange jemand da ist (die meisten mmWave-Präsenzsensoren), werden nicht verlängert; die Integration unterscheidet beide anhand des jeweiligen Geräts.",
+                    "motion_timeout": "Bei PIR-Bewegungsmeldern, die pro Erkennung kurz auslösen und stumm bleiben, solange jemand ruhig sitzt, zählt jede Erkennung nach dem Ausschalten des Sensors noch so lange voll, bevor der Bereich allmählich frei wird, und wird als belegte Zeit gelernt. Das überbrückt die Lücken zwischen Erkennungen, statt sie als leer zu werten. Sensoren, die „an“ bleiben, solange jemand da ist (die meisten mmWave-Präsenzsensoren), werden nicht verlängert; die Integration unterscheidet beide anhand des jeweiligen Geräts.",
                     "motion_prob_given_true": "Die Wahrscheinlichkeit, dass ein Bewegungsmelder aktiv ist, wenn der Bereich tatsächlich belegt ist. Höhere Werte (näher an 1,0) bedeuten, dass der Bewegungsmelder bei Belegung zuverlässiger ist. Standard: 0,95 (95 %).",
                     "motion_prob_given_false": "Die Wahrscheinlichkeit, dass ein Bewegungsmelder aktiv ist, wenn der Bereich nicht belegt ist (Falsch-Positiv-Rate). Niedrigere Werte (näher an 0,0) bedeuten weniger Fehlauslösungen. Standard: 0,005 (0,5 %)."
                 }
             },
             "area_sensors": {
                 "title": "Weitere Sensoren – {area_name}",
-                "description": "Türen, Fenster, Mediaplayer, Geräte, Umwelt- und Leistungssensoren konfigurieren. Alle Abschnitte sind optional.",
+                "description": "Türen, Fenster, Mediaplayer, Elektrogeräte, Umwelt- und Leistungssensoren konfigurieren. Alle Abschnitte sind optional.",
                 "sections": {
                     "windows_and_doors": {
                         "name": "Fenster, Türen, Schlösser & Abdeckungen",
@@ -338,19 +338,19 @@
                         }
                     },
                     "appliances": {
-                        "name": "Geräte",
-                        "description": "Geräte und ihre Zustände konfigurieren",
+                        "name": "Elektrogeräte",
+                        "description": "Elektrogeräte und ihre Zustände konfigurieren",
                         "data": {
-                            "appliances": "Geräte",
-                            "appliance_active_states": "Aktive Gerätezustände",
+                            "appliances": "Elektrogeräte",
+                            "appliance_active_states": "Aktive Zustände der Elektrogeräte",
                             "button_sensors": "Präsenztaster und Ereignis-Entitäten",
                             "button_pulse_duration": "Impulsdauer für Taster",
-                            "weight_appliance": "Gerätegewichtung",
+                            "weight_appliance": "Gewichtung der Elektrogeräte",
                             "weight_button": "Tastergewichtung"
                         },
                         "data_description": {
-                            "appliance_active_states": "Die Zustände der Geräte, die zur Erkennung der Belegung verwendet werden.",
-                            "weight_appliance": "Die Gewichtung von Geräten in der Belegungsberechnung.",
+                            "appliance_active_states": "Die Zustände der Elektrogeräte, die zur Erkennung der Belegung verwendet werden.",
+                            "weight_appliance": "Die Gewichtung von Elektrogeräten in der Belegungsberechnung.",
                             "weight_button": "Die Gewichtung von Tastendrücken in der Belegungsberechnung.",
                             "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten)."
                         }
@@ -438,7 +438,7 @@
                 "menu_options": {
                     "edit_sensors_windows_and_doors": "Fenster, Türen, Schlösser & Abdeckungen",
                     "edit_sensors_media": "Mediaplayer",
-                    "edit_sensors_appliances": "Geräte",
+                    "edit_sensors_appliances": "Elektrogeräte",
                     "edit_sensors_environmental": "Umweltsensoren",
                     "edit_sensors_power": "Leistungssensoren",
                     "edit_sensors_wifi_clients": "WLAN-Client-Sensoren",
@@ -448,7 +448,7 @@
                 "menu_option_descriptions": {
                     "edit_sensors_windows_and_doors": "Türen {door_count} · Fenster {window_count} · Schlösser {lock_count} · Abdeckungen {cover_count}",
                     "edit_sensors_media": "{media_count} konfiguriert",
-                    "edit_sensors_appliances": "{appliance_count} Geräte · {button_count} Taster konfiguriert",
+                    "edit_sensors_appliances": "{appliance_count} Elektrogeräte · {button_count} Taster konfiguriert",
                     "edit_sensors_environmental": "{environmental_count} konfiguriert",
                     "edit_sensors_power": "{power_count} konfiguriert",
                     "edit_sensors_wifi_clients": "{wifi_count} konfiguriert",
@@ -510,8 +510,8 @@
             "invalid_weight": "Die Gewichtung muss zwischen 0 und 1 liegen.",
             "invalid_decay_half_life": "Die Halbwertszeit muss 0 (Standard des Zwecks) sein oder zwischen 10 Sekunden und 1 Stunde liegen.",
             "invalid_button_pulse_duration": "Die Impulsdauer für Taster muss zwischen 5 Sekunden und 10 Minuten liegen.",
-            "media_states_required": "Aktive Medienzustände sind erforderlich, wenn Mediengeräte konfiguriert sind.",
-            "appliance_states_required": "Aktive Gerätezustände sind erforderlich, wenn Geräte konfiguriert sind.",
+            "media_states_required": "Aktive Medienzustände sind erforderlich, wenn Mediaplayer konfiguriert sind.",
+            "appliance_states_required": "Aktive Zustände der Elektrogeräte sind erforderlich, wenn Elektrogeräte konfiguriert sind.",
             "door_state_required": "Ein aktiver Türzustand ist erforderlich, wenn Türsensoren konfiguriert sind.",
             "lock_state_required": "Ein aktiver Schlosszustand ist erforderlich, wenn Schlosssensoren konfiguriert sind.",
             "window_state_required": "Ein aktiver Fensterzustand ist erforderlich, wenn Fenstersensoren konfiguriert sind.",
@@ -535,7 +535,7 @@
         "step": {
             "init": {
                 "title": "Optionen für Area Occupancy Detection",
-                "description": "Bereiche und globale Einstellungen konfigurieren oder Personen für die Anwesenheitserkennung verwalten.",
+                "description": "Bereiche und globale Einstellungen konfigurieren oder Personen für die Belegungserkennung verwalten.",
                 "menu_options": {
                     "add_area": "Neuen Bereich hinzufügen",
                     "manage_areas": "Bereiche verwalten",
@@ -543,7 +543,7 @@
                     "manage_people": "Personen verwalten"
                 },
                 "menu_option_descriptions": {
-                    "add_area": "Einen neuen Raum oder eine Zone für die Anwesenheitserkennung konfigurieren",
+                    "add_area": "Einen neuen Raum oder eine Zone für die Belegungserkennung konfigurieren",
                     "manage_areas": "Bereits konfigurierte Bereiche bearbeiten oder entfernen",
                     "global_settings": "Schlafzeiten und andere integrationsweite Einstellungen konfigurieren",
                     "manage_people": "Personen für die Schlaf-Anwesenheitserkennung hinzufügen, bearbeiten oder entfernen"
@@ -565,14 +565,14 @@
                     "edit_sensors": "Weitere Sensoren",
                     "edit_behavior": "Erkennungsverhalten",
                     "edit_area": "Alles bearbeiten (Assistent)",
-                    "reset_learning_confirm": "Lernen zurücksetzen",
+                    "reset_learning_confirm": "Gelerntes zurücksetzen",
                     "remove_area_confirm": "Bereich entfernen",
                     "cancel_area_action": "Abbrechen"
                 },
                 "menu_option_descriptions": {
                     "edit_basics": "Zweck: {purpose} · Angrenzend: {adjacent}",
                     "edit_motion": "{motion_count} Sensor(en) · Gewichtung {weight_motion} · Zeitlimit {motion_timeout}",
-                    "edit_sensors": "Türen {door_count} · Fenster {window_count} · Schlösser {lock_count} · Abdeckungen {cover_count} · Medien {media_count} · Geräte {appliance_count} · Umwelt {environmental_count} · Leistung {power_count} · WLAN {wifi_count} · Benutzerdefiniert {custom_count}",
+                    "edit_sensors": "Türen {door_count} · Fenster {window_count} · Schlösser {lock_count} · Abdeckungen {cover_count} · Medien {media_count} · Elektrogeräte {appliance_count} · Umwelt {environmental_count} · Leistung {power_count} · WLAN {wifi_count} · Benutzerdefiniert {custom_count}",
                     "edit_behavior": "Schwellenwert {threshold} % · Abklingen {decay} · Wasp in Box {wasp}",
                     "edit_area": "Alle vier Seiten der Reihe nach durchgehen",
                     "reset_learning_confirm": "Gelernte Priors und Korrelationen dieses Bereichs löschen, Konfiguration behalten",
@@ -589,9 +589,9 @@
                     "name": "Name des Erkennungsbereichs"
                 },
                 "data_description": {
-                    "area_id": "Wähle den Home-Assistant-Bereich für diese Anwesenheitserkennung. Der Bereichsname wird automatisch für das Gerät und die Entitäten verwendet.",
-                    "purpose": "Der Hauptzweck dieses Bereichs bestimmt das Abklingverhalten. Verschiedene Zwecke haben unterschiedliche Halbwertszeiten, die beeinflussen, wie schnell die Anwesenheitswahrscheinlichkeit mit der Zeit sinkt.",
-                    "name": "Das ist der Name des Bereichs bzw. Erkennungsbereichs. Er wird für die Benennung der Sensoren und der Anwesenheits-Entität des Bereichs verwendet."
+                    "area_id": "Wähle den Home-Assistant-Bereich für diese Belegungserkennung. Der Bereichsname wird automatisch für das Gerät und die Entitäten verwendet.",
+                    "purpose": "Der Hauptzweck dieses Bereichs bestimmt das Abklingverhalten. Verschiedene Zwecke haben unterschiedliche Halbwertszeiten, die beeinflussen, wie schnell die Belegungswahrscheinlichkeit mit der Zeit sinkt.",
+                    "name": "Das ist der Name des Bereichs bzw. Erkennungsbereichs. Er wird für die Benennung der Sensoren und der Belegungs-Entität des Bereichs verwendet."
                 },
                 "sections": {
                     "motion": {
@@ -608,10 +608,10 @@
                         },
                         "data_description": {
                             "motion_sensors": "Diese werden zur Erkennung von Belegung und Anwesenheit verwendet. Das können Bewegungsmelder, Belegungssensoren oder Präsenzsensoren sein.",
-                            "partial_coverage_sensors": "Optional. Sensoren von oben, die nur einen Teil des Raums sehen, etwa ein Bett- oder Stuhlsensor. Ist einer davon aus, wertet der Raum-Tracker das nicht als leeren Raum. Leer lassen, dann lernt er das selbst.",
-                            "whole_room_sensors": "Optional. Sensoren von oben, die den ganzen Raum sehen, etwa ein mmWave-Sensor an der Decke – für den Fall, dass der Raum-Tracker fälschlich lernt, dass einer nur einen Teil abdeckt.",
+                            "partial_coverage_sensors": "Optional. Sensoren aus der Liste oben, die nur einen Teil des Raums sehen, etwa ein Bett- oder Stuhlsensor. Ist einer davon aus, wertet der Raum-Tracker das nicht als leeren Raum. Leer lassen, dann lernt er das selbst.",
+                            "whole_room_sensors": "Optional. Sensoren aus der Liste oben, die den ganzen Raum sehen, etwa ein mmWave-Sensor an der Decke – für den Fall, dass der Raum-Tracker fälschlich lernt, dass einer nur einen Teil abdeckt.",
                             "weight_motion": "Die Gewichtung von Bewegungsmeldern in der Belegungsberechnung.",
-                            "motion_timeout": "Bei PIR-Bewegungsmeldern, die pro Erkennung kurz auslösen und still sind, solange jemand ruhig sitzt, zählt jede Erkennung nach dem Ausschalten des Sensors noch so lange voll, bevor der Bereich frei wird, und wird als belegte Zeit gelernt. Das überbrückt die Lücken zwischen Erkennungen, statt sie als leer zu werten. Sensoren, die „an“ bleiben, solange jemand da ist (die meisten mmWave-Präsenzsensoren), werden nicht verlängert; die Integration unterscheidet beide anhand des jeweiligen Geräts.",
+                            "motion_timeout": "Bei PIR-Bewegungsmeldern, die pro Erkennung kurz auslösen und stumm bleiben, solange jemand ruhig sitzt, zählt jede Erkennung nach dem Ausschalten des Sensors noch so lange voll, bevor der Bereich allmählich frei wird, und wird als belegte Zeit gelernt. Das überbrückt die Lücken zwischen Erkennungen, statt sie als leer zu werten. Sensoren, die „an“ bleiben, solange jemand da ist (die meisten mmWave-Präsenzsensoren), werden nicht verlängert; die Integration unterscheidet beide anhand des jeweiligen Geräts.",
                             "motion_prob_given_true": "Die Wahrscheinlichkeit, dass ein Bewegungsmelder aktiv ist, wenn der Bereich tatsächlich belegt ist. Höhere Werte (näher an 1,0) bedeuten, dass der Bewegungsmelder bei Belegung zuverlässiger ist. Standard: 0,95 (95 %).",
                             "motion_prob_given_false": "Die Wahrscheinlichkeit, dass ein Bewegungsmelder aktiv ist, wenn der Bereich nicht belegt ist (Falsch-Positiv-Rate). Niedrigere Werte (näher an 0,0) bedeuten weniger Fehlauslösungen. Standard: 0,005 (0,5 %)."
                         }
@@ -671,19 +671,19 @@
                         }
                     },
                     "appliances": {
-                        "name": "Geräte",
-                        "description": "Geräte und ihre Zustände konfigurieren",
+                        "name": "Elektrogeräte",
+                        "description": "Elektrogeräte und ihre Zustände konfigurieren",
                         "data": {
-                            "appliances": "Geräte",
-                            "appliance_active_states": "Aktive Gerätezustände",
+                            "appliances": "Elektrogeräte",
+                            "appliance_active_states": "Aktive Zustände der Elektrogeräte",
                             "button_sensors": "Präsenztaster und Ereignis-Entitäten",
                             "button_pulse_duration": "Impulsdauer für Taster",
-                            "weight_appliance": "Gerätegewichtung",
+                            "weight_appliance": "Gewichtung der Elektrogeräte",
                             "weight_button": "Tastergewichtung"
                         },
                         "data_description": {
-                            "appliance_active_states": "Die Zustände der Geräte, die zur Erkennung der Belegung verwendet werden.",
-                            "weight_appliance": "Die Gewichtung von Geräten in der Belegungsberechnung.",
+                            "appliance_active_states": "Die Zustände der Elektrogeräte, die zur Erkennung der Belegung verwendet werden.",
+                            "weight_appliance": "Die Gewichtung von Elektrogeräten in der Belegungsberechnung.",
                             "weight_button": "Die Gewichtung von Tastendrücken in der Belegungsberechnung.",
                             "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten)."
                         }
@@ -765,7 +765,7 @@
                     },
                     "parameters": {
                         "name": "Erweiterte Parameter",
-                        "description": "Erweiterte Parameter für die Anwesenheitserkennung konfigurieren",
+                        "description": "Erweiterte Parameter für die Belegungserkennung konfigurieren",
                         "data": {
                             "threshold": "Belegungsschwellenwert (%)",
                             "decay_enabled": "Zeitliches Abklingen aktivieren",
@@ -790,8 +790,8 @@
                     "adjacent_areas": "Angrenzende Bereiche"
                 },
                 "data_description": {
-                    "area_id": "Wähle den Home-Assistant-Bereich für diese Anwesenheitserkennung. Der Bereichsname wird automatisch für das Gerät und die Entitäten verwendet.",
-                    "purpose": "Der Hauptzweck dieses Bereichs bestimmt das Abklingverhalten. Verschiedene Zwecke haben unterschiedliche Halbwertszeiten, die beeinflussen, wie schnell die Anwesenheitswahrscheinlichkeit mit der Zeit sinkt.",
+                    "area_id": "Wähle den Home-Assistant-Bereich für diese Belegungserkennung. Der Bereichsname wird automatisch für das Gerät und die Entitäten verwendet.",
+                    "purpose": "Der Hauptzweck dieses Bereichs bestimmt das Abklingverhalten. Verschiedene Zwecke haben unterschiedliche Halbwertszeiten, die beeinflussen, wie schnell die Belegungswahrscheinlichkeit mit der Zeit sinkt.",
                     "adjacent_areas": "Andere konfigurierte Bereiche, die räumlich an diesen grenzen (z. B. ein Flur, der an ein Schlafzimmer anschließt). Die Auswahl gilt in beide Richtungen – wird hier ein Bereich hinzugefügt, wird dieser auch in dessen Nachbarliste eingetragen. Die Integration lernt Übergangsmuster zwischen angrenzenden Bereichen und nutzt sie, um die Wahrscheinlichkeit eines Nachbarn zu erhöhen und das Abklingen zu verlangsamen, wenn seine üblichen Ausgänge ruhig bleiben."
                 }
             },
@@ -809,17 +809,17 @@
                 },
                 "data_description": {
                     "motion_sensors": "Diese werden zur Erkennung von Belegung und Anwesenheit verwendet. Das können Bewegungsmelder, Belegungssensoren oder Präsenzsensoren sein.",
-                    "partial_coverage_sensors": "Optional. Sensoren von oben, die nur einen Teil des Raums sehen, etwa ein Bett- oder Stuhlsensor. Ist einer davon aus, wertet der Raum-Tracker das nicht als leeren Raum. Leer lassen, dann lernt er das selbst.",
-                    "whole_room_sensors": "Optional. Sensoren von oben, die den ganzen Raum sehen, etwa ein mmWave-Sensor an der Decke – für den Fall, dass der Raum-Tracker fälschlich lernt, dass einer nur einen Teil abdeckt.",
+                    "partial_coverage_sensors": "Optional. Sensoren aus der Liste oben, die nur einen Teil des Raums sehen, etwa ein Bett- oder Stuhlsensor. Ist einer davon aus, wertet der Raum-Tracker das nicht als leeren Raum. Leer lassen, dann lernt er das selbst.",
+                    "whole_room_sensors": "Optional. Sensoren aus der Liste oben, die den ganzen Raum sehen, etwa ein mmWave-Sensor an der Decke – für den Fall, dass der Raum-Tracker fälschlich lernt, dass einer nur einen Teil abdeckt.",
                     "weight_motion": "Die Gewichtung von Bewegungsmeldern in der Belegungsberechnung.",
-                    "motion_timeout": "Bei PIR-Bewegungsmeldern, die pro Erkennung kurz auslösen und still sind, solange jemand ruhig sitzt, zählt jede Erkennung nach dem Ausschalten des Sensors noch so lange voll, bevor der Bereich frei wird, und wird als belegte Zeit gelernt. Das überbrückt die Lücken zwischen Erkennungen, statt sie als leer zu werten. Sensoren, die „an“ bleiben, solange jemand da ist (die meisten mmWave-Präsenzsensoren), werden nicht verlängert; die Integration unterscheidet beide anhand des jeweiligen Geräts.",
+                    "motion_timeout": "Bei PIR-Bewegungsmeldern, die pro Erkennung kurz auslösen und stumm bleiben, solange jemand ruhig sitzt, zählt jede Erkennung nach dem Ausschalten des Sensors noch so lange voll, bevor der Bereich allmählich frei wird, und wird als belegte Zeit gelernt. Das überbrückt die Lücken zwischen Erkennungen, statt sie als leer zu werten. Sensoren, die „an“ bleiben, solange jemand da ist (die meisten mmWave-Präsenzsensoren), werden nicht verlängert; die Integration unterscheidet beide anhand des jeweiligen Geräts.",
                     "motion_prob_given_true": "Die Wahrscheinlichkeit, dass ein Bewegungsmelder aktiv ist, wenn der Bereich tatsächlich belegt ist. Höhere Werte (näher an 1,0) bedeuten, dass der Bewegungsmelder bei Belegung zuverlässiger ist. Standard: 0,95 (95 %).",
                     "motion_prob_given_false": "Die Wahrscheinlichkeit, dass ein Bewegungsmelder aktiv ist, wenn der Bereich nicht belegt ist (Falsch-Positiv-Rate). Niedrigere Werte (näher an 0,0) bedeuten weniger Fehlauslösungen. Standard: 0,005 (0,5 %)."
                 }
             },
             "area_sensors": {
                 "title": "Weitere Sensoren – {area_name}",
-                "description": "Türen, Fenster, Mediaplayer, Geräte, Umwelt- und Leistungssensoren konfigurieren. Alle Abschnitte sind optional.",
+                "description": "Türen, Fenster, Mediaplayer, Elektrogeräte, Umwelt- und Leistungssensoren konfigurieren. Alle Abschnitte sind optional.",
                 "sections": {
                     "windows_and_doors": {
                         "name": "Fenster, Türen, Schlösser & Abdeckungen",
@@ -864,19 +864,19 @@
                         }
                     },
                     "appliances": {
-                        "name": "Geräte",
-                        "description": "Geräte und ihre Zustände konfigurieren",
+                        "name": "Elektrogeräte",
+                        "description": "Elektrogeräte und ihre Zustände konfigurieren",
                         "data": {
-                            "appliances": "Geräte",
-                            "appliance_active_states": "Aktive Gerätezustände",
+                            "appliances": "Elektrogeräte",
+                            "appliance_active_states": "Aktive Zustände der Elektrogeräte",
                             "button_sensors": "Präsenztaster und Ereignis-Entitäten",
                             "button_pulse_duration": "Impulsdauer für Taster",
-                            "weight_appliance": "Gerätegewichtung",
+                            "weight_appliance": "Gewichtung der Elektrogeräte",
                             "weight_button": "Tastergewichtung"
                         },
                         "data_description": {
-                            "appliance_active_states": "Die Zustände der Geräte, die zur Erkennung der Belegung verwendet werden.",
-                            "weight_appliance": "Die Gewichtung von Geräten in der Belegungsberechnung.",
+                            "appliance_active_states": "Die Zustände der Elektrogeräte, die zur Erkennung der Belegung verwendet werden.",
+                            "weight_appliance": "Die Gewichtung von Elektrogeräten in der Belegungsberechnung.",
                             "weight_button": "Die Gewichtung von Tastendrücken in der Belegungsberechnung.",
                             "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten)."
                         }
@@ -964,7 +964,7 @@
                 "menu_options": {
                     "edit_sensors_windows_and_doors": "Fenster, Türen, Schlösser & Abdeckungen",
                     "edit_sensors_media": "Mediaplayer",
-                    "edit_sensors_appliances": "Geräte",
+                    "edit_sensors_appliances": "Elektrogeräte",
                     "edit_sensors_environmental": "Umweltsensoren",
                     "edit_sensors_power": "Leistungssensoren",
                     "edit_sensors_wifi_clients": "WLAN-Client-Sensoren",
@@ -974,7 +974,7 @@
                 "menu_option_descriptions": {
                     "edit_sensors_windows_and_doors": "Türen {door_count} · Fenster {window_count} · Schlösser {lock_count} · Abdeckungen {cover_count}",
                     "edit_sensors_media": "{media_count} konfiguriert",
-                    "edit_sensors_appliances": "{appliance_count} Geräte · {button_count} Taster konfiguriert",
+                    "edit_sensors_appliances": "{appliance_count} Elektrogeräte · {button_count} Taster konfiguriert",
                     "edit_sensors_environmental": "{environmental_count} konfiguriert",
                     "edit_sensors_power": "{power_count} konfiguriert",
                     "edit_sensors_wifi_clients": "{wifi_count} konfiguriert",
@@ -1026,7 +1026,7 @@
                 "title": "Gelernten Verlauf zurücksetzen?",
                 "description": "Damit wird der gelernte Belegungsverlauf des Bereichs (Priors, Korrelationen, Intervalle und Caches) gelöscht, ohne den Bereich oder seine Sensorkonfiguration zu entfernen. Der nächste Analysezyklus baut ihn aus den aktuellen Daten des Home-Assistant-Recorders neu auf.\n\nNutze das, wenn das Verhalten des Bereichs veraltet ist (z. B. wenn sich die Nutzung des Raums geändert hat oder du Sensoren neu konfiguriert hast und das alte Gelernte stört).",
                 "menu_options": {
-                    "confirm_reset_learning": "Ja, Lernen zurücksetzen",
+                    "confirm_reset_learning": "Ja, Gelerntes zurücksetzen",
                     "cancel_reset_learning": "Abbrechen"
                 }
             },
@@ -1104,8 +1104,8 @@
             "invalid_weight": "Die Gewichtung muss zwischen 0 und 1 liegen.",
             "invalid_decay_half_life": "Die Halbwertszeit muss 0 (Standard des Zwecks) sein oder zwischen 10 Sekunden und 1 Stunde liegen.",
             "invalid_button_pulse_duration": "Die Impulsdauer für Taster muss zwischen 5 Sekunden und 10 Minuten liegen.",
-            "media_states_required": "Aktive Medienzustände sind erforderlich, wenn Mediengeräte konfiguriert sind.",
-            "appliance_states_required": "Aktive Gerätezustände sind erforderlich, wenn Geräte konfiguriert sind.",
+            "media_states_required": "Aktive Medienzustände sind erforderlich, wenn Mediaplayer konfiguriert sind.",
+            "appliance_states_required": "Aktive Zustände der Elektrogeräte sind erforderlich, wenn Elektrogeräte konfiguriert sind.",
             "door_state_required": "Ein aktiver Türzustand ist erforderlich, wenn Türsensoren konfiguriert sind.",
             "lock_state_required": "Ein aktiver Schlosszustand ist erforderlich, wenn Schlosssensoren konfiguriert sind.",
             "window_state_required": "Ein aktiver Fensterzustand ist erforderlich, wenn Fenstersensoren konfiguriert sind.",
@@ -1146,7 +1146,7 @@
             "detected_activity": {
                 "name": "Erkannte Aktivität",
                 "state": {
-                    "idle": "Leerlauf",
+                    "idle": "Keine bestimmte Aktivität",
                     "unoccupied": "Nicht belegt",
                     "sleeping": "Schläft",
                     "napping": "Nickerchen",
@@ -1154,7 +1154,7 @@
                     "reading": "Lesen",
                     "watching_tv": "Fernsehen",
                     "listening_to_music": "Musik hören",
-                    "gaming": "Spielen (Gaming)",
+                    "gaming": "Videospiele",
                     "working": "Arbeiten",
                     "studying": "Lernen",
                     "call": "Telefonat oder Videoanruf",
@@ -1164,8 +1164,8 @@
                     "washing_up": "Abwaschen",
                     "showering": "Duschen",
                     "bathing": "Baden",
-                    "using_the_toilet": "Toilette",
-                    "getting_ready": "Fertigmachen",
+                    "using_the_toilet": "Toilettengang",
+                    "getting_ready": "Sich fertig machen",
                     "guests": "Gäste",
                     "socialising": "Geselligkeit",
                     "playing": "Spielen",
@@ -1178,10 +1178,10 @@
                     "car": "Am oder mit dem Auto arbeiten",
                     "cleaning": "Putzen",
                     "tidying": "Aufräumen",
-                    "laundry": "Wäsche",
+                    "laundry": "Wäsche waschen",
                     "storage": "Dinge holen oder verstauen",
-                    "passing_through": "Durchgehen",
-                    "arriving_or_leaving": "Ankommen oder Gehen",
+                    "passing_through": "Durchqueren",
+                    "arriving_or_leaving": "Kommen oder Gehen",
                     "other": "Sonstiges"
                 }
             },
@@ -1230,12 +1230,12 @@
             }
         },
         "backfill_room_tracker": {
-            "name": "Raum-Tracker nachfüllen",
+            "name": "Raum-Tracker rückwirkend befüllen",
             "description": "Den Verlauf des Raum-Trackers aus dem Recorder neu aufbauen und sofort anpassen, damit ein Raum vom Abklingen auf seinen Tracker umsteigen kann, ohne eine Woche Live-Verlauf abzuwarten. Ist der Live-Verlauf eines Raums bereits länger, bleibt er erhalten.",
             "fields": {
                 "area_id": {
                     "name": "Bereich",
-                    "description": "Der nachzufüllende Bereich. Leer lassen für alle Bereiche."
+                    "description": "Der rückwirkend zu befüllende Bereich. Leer lassen für alle Bereiche."
                 },
                 "days": {
                     "name": "Tage",
@@ -1311,7 +1311,7 @@
                 },
                 "activities": {
                     "name": "Aktivitäten",
-                    "description": "Was gerade geschah, falls etwas."
+                    "description": "Was dabei geschah, falls zutreffend."
                 },
                 "note": {
                     "name": "Notiz",
@@ -1319,7 +1319,7 @@
                 },
                 "start": {
                     "name": "Beginn",
-                    "description": "Wann der Zeitraum begann. Leer lassen für jetzt."
+                    "description": "Wann der Zeitraum begann. Leer lassen für die aktuelle Uhrzeit."
                 },
                 "end": {
                     "name": "Ende",
@@ -1337,13 +1337,13 @@
                 },
                 "at": {
                     "name": "Zeitpunkt",
-                    "description": "Wann sie endete. Leer lassen für jetzt."
+                    "description": "Wann sie endete. Leer lassen für die aktuelle Uhrzeit."
                 }
             }
         },
         "get_prompts": {
             "name": "Zu prüfende Momente abrufen",
-            "description": "Die prüfenswertesten Momente des letzten Tages über alle deine Bereiche, die wichtigsten zuerst: das, wonach die Liste „War das richtig?“ auf der Occupancy-Seite fragt. Zu jedem gibt es eine einzeilige Nachricht für eine Benachrichtigung.",
+            "description": "Die prüfenswertesten Momente des letzten Tages über alle deine Bereiche, die wichtigsten zuerst: das, wonach die Liste „Was this right?“ auf der Seite „Occupancy“ fragt. Zu jedem gibt es eine einzeilige Nachricht für eine Benachrichtigung.",
             "fields": {
                 "area_id": {
                     "name": "Bereich",
@@ -1367,11 +1367,11 @@
         },
         "sensor_health_unavailable": {
             "title": "{entity_id} ist in {area} offline",
-            "description": "Der {sensor_type}-Sensor **{entity_id}** in **{area}** ist seit {duration} h nicht verfügbar.\n\nDie Integration greift für diesen Bereich derzeit auf gelernte Priors zurück, was die Genauigkeit der Anwesenheitserkennung verringert.\n\n**Was du tun kannst:**\n- Prüfe den Batteriestand des Geräts\n- Prüfe die Verbindung zum Zigbee-/Z-Wave-Netzwerk\n- Kopple das Gerät bei Bedarf neu\n- Prüfe, ob die Integration des Geräts (z. B. Zigbee2MQTT) läuft\n\nDiese Meldung verschwindet automatisch, sobald der Sensor wieder online ist."
+            "description": "Der {sensor_type}-Sensor **{entity_id}** in **{area}** ist seit {duration} h nicht verfügbar.\n\nDie Integration greift für diesen Bereich derzeit auf gelernte Priors zurück, was die Genauigkeit der Belegungserkennung verringert.\n\n**Was du tun kannst:**\n- Prüfe den Batteriestand des Geräts\n- Prüfe die Verbindung zum Zigbee-/Z-Wave-Netzwerk\n- Kopple das Gerät bei Bedarf neu\n- Prüfe, ob die Integration des Geräts (z. B. Zigbee2MQTT) läuft\n\nDiese Meldung verschwindet automatisch, sobald der Sensor wieder online ist."
         },
         "sensor_health_never_triggered": {
             "title": "{entity_id} ist in {area} möglicherweise falsch konfiguriert",
-            "description": "Der {sensor_type}-Sensor **{entity_id}** in **{area}** war in {duration} h Überwachung nie aktiv.\n\nDieser Sensor liefert keine nützlichen Daten für die Anwesenheitserkennung. Er ist möglicherweise falsch konfiguriert (falscher aktiver Zustand), defekt oder für diesen Bereich ungeeignet.\n\n**Was du tun kannst:**\n- Prüfe, ob die Zuordnung des aktiven Zustands zum tatsächlichen Verhalten des Geräts passt\n- Prüfe, ob das Gerät funktioniert, indem du es manuell auslöst\n- Entferne es aus der Bereichskonfiguration, falls es nicht gebraucht wird\n\nDiese Meldung verschwindet automatisch, sobald der Sensor auslöst."
+            "description": "Der {sensor_type}-Sensor **{entity_id}** in **{area}** war in {duration} h Überwachung nie aktiv.\n\nDieser Sensor liefert keine nützlichen Daten für die Belegungserkennung. Er ist möglicherweise falsch konfiguriert (falscher aktiver Zustand), defekt oder für diesen Bereich ungeeignet.\n\n**Was du tun kannst:**\n- Prüfe, ob die Zuordnung des aktiven Zustands zum tatsächlichen Verhalten des Geräts passt\n- Prüfe, ob das Gerät funktioniert, indem du es manuell auslöst\n- Entferne es aus der Bereichskonfiguration, falls es nicht gebraucht wird\n\nDiese Meldung verschwindet automatisch, sobald der Sensor auslöst."
         },
         "pipeline_health_insufficient_priors": {
             "title": "Für {area} wurden noch keine Priors gelernt",
@@ -1379,15 +1379,15 @@
         },
         "pipeline_health_slow_analysis": {
             "title": "Der Analysezyklus ist für {area} langsam",
-            "description": "Der letzte Analysezyklus hat länger als 3 Minuten gedauert. Das bedeutet meist, dass der Recorder von Home Assistant ausgelastet oder seine Datenbank sehr groß ist, oder dass der Bereich sehr viele Sensoren hat.\n\n{details}\n\n**Was du tun kannst:**\n- Prüfe `Einstellungen → System → Reparaturen` auf zugehörige Warnungen\n- Ist die Recorder-Datenbank sehr groß, verringere den Recorder-Wert `purge_keep_days`\n- Öffne ein GitHub-Issue mit einer heruntergeladenen Diagnose, wenn die Langsamkeit über mehrere Zyklen anhält\n\nDiese Meldung verschwindet automatisch, sobald der nächste Analysezyklus innerhalb des Schwellenwerts abgeschlossen ist."
+            "description": "Der letzte Analysezyklus hat länger als 3 Minuten gedauert. Das bedeutet meist, dass der Recorder von Home Assistant ausgelastet oder seine Datenbank sehr groß ist, oder dass es insgesamt sehr viele Bereiche oder Sensoren gibt.\n\n{details}\n\n**Was du tun kannst:**\n- Prüfe `Einstellungen → System → Reparaturen` auf zugehörige Warnungen\n- Ist die Recorder-Datenbank sehr groß, verringere den Recorder-Wert `purge_keep_days`\n- Öffne ein GitHub-Issue mit einer heruntergeladenen Diagnose, wenn die Langsamkeit über mehrere Zyklen anhält\n\nDiese Meldung verschwindet automatisch, sobald der nächste Analysezyklus innerhalb des Schwellenwerts abgeschlossen ist."
         },
         "pipeline_health_correlation_failures": {
             "title": "Die Korrelationsanalyse der Sensoren schlägt in {area} fehl",
             "description": "Bei der Hälfte oder mehr der korrelierbaren Sensoren in **{area}** ist die Korrelationsanalyse im letzten Zyklus fehlgeschlagen. Ohne Korrelationen greifen die Sensoren auf Standard-Likelihoods zurück, und die Integration kann nicht lernen, wie zuverlässig jeder einzelne in *deiner* Installation ist.\n\n{details}\n\n**Was du tun kannst:**\n- Öffne die heruntergeladene Diagnose der Integration und prüfe das Feld `analysis_error` jeder Entität\n- Häufige Ursachen: zu wenig Verlaufsdaten (`too_few_samples`), keine belegten Zeiträume zum Vergleich (`no_occupied_intervals`) oder Sensoren, die ihren Zustand nie ändern\n- Prüfe, ob Bewegungsmelder konfiguriert sind und auslösen – sie sind die Referenz, an der jeder andere Sensor gemessen wird\n\nDiese Meldung verschwindet automatisch, sobald genug Sensoren die Korrelationsanalyse erfolgreich abschließen."
         },
         "pipeline_health_prior_above_threshold": {
-            "title": "{area} hat gelernt, dass es meistens belegt ist",
-            "description": "**{area}** hat gelernt, dass es zu bestimmten Zeiten so oft belegt ist, dass seine Grundwahrscheinlichkeit jetzt den Belegungsschwellenwert erreicht.\n\n{details}\n\nDie Grundwahrscheinlichkeit wird knapp unter dem Schwellenwert gehalten, sodass der Bereich weiterhin einen Sensor braucht, um als belegt zu gelten – den Sensoren bleibt aber wenig zu entscheiden. Meist ist der Schwellenwert für diesen Raum zu niedrig, oder etwas anderes als Menschen, etwa Haustiere, löst seine Bewegungsmelder aus. Liegt es am Schwellenwert, ändere ihn unter **Neu konfigurieren → Erkennungsverhalten** des Bereichs. Diese Reparaturmeldung verschwindet von selbst, sobald der Schwellenwert hoch genug ist."
+            "title": "{area}: Bereich ist laut Gelerntem meistens belegt",
+            "description": "Für **{area}** wurde gelernt, dass der Bereich zu bestimmten Zeiten so oft belegt ist, dass seine Grundwahrscheinlichkeit jetzt den Belegungsschwellenwert erreicht.\n\n{details}\n\nDie Grundwahrscheinlichkeit wird knapp unter dem Schwellenwert gehalten, sodass der Bereich weiterhin einen Sensor braucht, um als belegt zu gelten – den Sensoren bleibt aber wenig zu entscheiden. Meist ist der Schwellenwert für diesen Raum zu niedrig, oder etwas anderes als Menschen, etwa Haustiere, löst seine Bewegungsmelder aus. Liegt es am Schwellenwert, ändere ihn unter **Neu konfigurieren → Erkennungsverhalten** des Bereichs. Diese Reparaturmeldung verschwindet von selbst, sobald der Schwellenwert hoch genug ist."
         }
     },
     "config_subentries": {
@@ -1412,7 +1412,7 @@
                     "menu_option_descriptions": {
                         "edit_basics": "Zweck: {purpose} · Angrenzend: {adjacent}",
                         "edit_motion": "{motion_count} Sensor(en) · Gewichtung {weight_motion} · Zeitlimit {motion_timeout}",
-                        "edit_sensors": "Türen {door_count} · Fenster {window_count} · Schlösser {lock_count} · Abdeckungen {cover_count} · Medien {media_count} · Geräte {appliance_count} · Umwelt {environmental_count} · Leistung {power_count} · WLAN {wifi_count} · Benutzerdefiniert {custom_count}",
+                        "edit_sensors": "Türen {door_count} · Fenster {window_count} · Schlösser {lock_count} · Abdeckungen {cover_count} · Medien {media_count} · Elektrogeräte {appliance_count} · Umwelt {environmental_count} · Leistung {power_count} · WLAN {wifi_count} · Benutzerdefiniert {custom_count}",
                         "edit_behavior": "Schwellenwert {threshold} % · Abklingen {decay} · Wasp in Box {wasp}",
                         "edit_area": "Alle vier Seiten der Reihe nach durchgehen",
                         "finish_reconfigure": "Schließen. Jede Seite wird beim Absenden gespeichert"
@@ -1427,8 +1427,8 @@
                         "adjacent_areas": "Angrenzende Bereiche"
                     },
                     "data_description": {
-                        "area_id": "Wähle den Home-Assistant-Bereich für diese Anwesenheitserkennung. Der Bereichsname wird automatisch für das Gerät und die Entitäten verwendet.",
-                        "purpose": "Der Hauptzweck dieses Bereichs bestimmt das Abklingverhalten. Verschiedene Zwecke haben unterschiedliche Halbwertszeiten, die beeinflussen, wie schnell die Anwesenheitswahrscheinlichkeit mit der Zeit sinkt.",
+                        "area_id": "Wähle den Home-Assistant-Bereich für diese Belegungserkennung. Der Bereichsname wird automatisch für das Gerät und die Entitäten verwendet.",
+                        "purpose": "Der Hauptzweck dieses Bereichs bestimmt das Abklingverhalten. Verschiedene Zwecke haben unterschiedliche Halbwertszeiten, die beeinflussen, wie schnell die Belegungswahrscheinlichkeit mit der Zeit sinkt.",
                         "adjacent_areas": "Andere konfigurierte Bereiche, die räumlich an diesen grenzen (z. B. ein Flur, der an ein Schlafzimmer anschließt). Die Auswahl gilt in beide Richtungen – wird hier ein Bereich hinzugefügt, wird dieser auch in dessen Nachbarliste eingetragen. Die Integration lernt Übergangsmuster zwischen angrenzenden Bereichen und nutzt sie, um die Wahrscheinlichkeit eines Nachbarn zu erhöhen und das Abklingen zu verlangsamen, wenn seine üblichen Ausgänge ruhig bleiben."
                     }
                 },
@@ -1446,17 +1446,17 @@
                     },
                     "data_description": {
                         "motion_sensors": "Diese werden zur Erkennung von Belegung und Anwesenheit verwendet. Das können Bewegungsmelder, Belegungssensoren oder Präsenzsensoren sein.",
-                        "partial_coverage_sensors": "Optional. Sensoren von oben, die nur einen Teil des Raums sehen, etwa ein Bett- oder Stuhlsensor. Ist einer davon aus, wertet der Raum-Tracker das nicht als leeren Raum. Leer lassen, dann lernt er das selbst.",
-                        "whole_room_sensors": "Optional. Sensoren von oben, die den ganzen Raum sehen, etwa ein mmWave-Sensor an der Decke – für den Fall, dass der Raum-Tracker fälschlich lernt, dass einer nur einen Teil abdeckt.",
+                        "partial_coverage_sensors": "Optional. Sensoren aus der Liste oben, die nur einen Teil des Raums sehen, etwa ein Bett- oder Stuhlsensor. Ist einer davon aus, wertet der Raum-Tracker das nicht als leeren Raum. Leer lassen, dann lernt er das selbst.",
+                        "whole_room_sensors": "Optional. Sensoren aus der Liste oben, die den ganzen Raum sehen, etwa ein mmWave-Sensor an der Decke – für den Fall, dass der Raum-Tracker fälschlich lernt, dass einer nur einen Teil abdeckt.",
                         "weight_motion": "Die Gewichtung von Bewegungsmeldern in der Belegungsberechnung.",
-                        "motion_timeout": "Bei PIR-Bewegungsmeldern, die pro Erkennung kurz auslösen und still sind, solange jemand ruhig sitzt, zählt jede Erkennung nach dem Ausschalten des Sensors noch so lange voll, bevor der Bereich frei wird, und wird als belegte Zeit gelernt. Das überbrückt die Lücken zwischen Erkennungen, statt sie als leer zu werten. Sensoren, die „an“ bleiben, solange jemand da ist (die meisten mmWave-Präsenzsensoren), werden nicht verlängert; die Integration unterscheidet beide anhand des jeweiligen Geräts.",
+                        "motion_timeout": "Bei PIR-Bewegungsmeldern, die pro Erkennung kurz auslösen und stumm bleiben, solange jemand ruhig sitzt, zählt jede Erkennung nach dem Ausschalten des Sensors noch so lange voll, bevor der Bereich allmählich frei wird, und wird als belegte Zeit gelernt. Das überbrückt die Lücken zwischen Erkennungen, statt sie als leer zu werten. Sensoren, die „an“ bleiben, solange jemand da ist (die meisten mmWave-Präsenzsensoren), werden nicht verlängert; die Integration unterscheidet beide anhand des jeweiligen Geräts.",
                         "motion_prob_given_true": "Die Wahrscheinlichkeit, dass ein Bewegungsmelder aktiv ist, wenn der Bereich tatsächlich belegt ist. Höhere Werte (näher an 1,0) bedeuten, dass der Bewegungsmelder bei Belegung zuverlässiger ist. Standard: 0,95 (95 %).",
                         "motion_prob_given_false": "Die Wahrscheinlichkeit, dass ein Bewegungsmelder aktiv ist, wenn der Bereich nicht belegt ist (Falsch-Positiv-Rate). Niedrigere Werte (näher an 0,0) bedeuten weniger Fehlauslösungen. Standard: 0,005 (0,5 %)."
                     }
                 },
                 "area_sensors": {
                     "title": "Weitere Sensoren – {area_name}",
-                    "description": "Türen, Fenster, Mediaplayer, Geräte, Umwelt- und Leistungssensoren konfigurieren. Alle Abschnitte sind optional.",
+                    "description": "Türen, Fenster, Mediaplayer, Elektrogeräte, Umwelt- und Leistungssensoren konfigurieren. Alle Abschnitte sind optional.",
                     "sections": {
                         "windows_and_doors": {
                             "name": "Fenster, Türen, Schlösser & Abdeckungen",
@@ -1501,19 +1501,19 @@
                             }
                         },
                         "appliances": {
-                            "name": "Geräte",
-                            "description": "Geräte und ihre Zustände konfigurieren",
+                            "name": "Elektrogeräte",
+                            "description": "Elektrogeräte und ihre Zustände konfigurieren",
                             "data": {
-                                "appliances": "Geräte",
-                                "appliance_active_states": "Aktive Gerätezustände",
+                                "appliances": "Elektrogeräte",
+                                "appliance_active_states": "Aktive Zustände der Elektrogeräte",
                                 "button_sensors": "Präsenztaster und Ereignis-Entitäten",
                                 "button_pulse_duration": "Impulsdauer für Taster",
-                                "weight_appliance": "Gerätegewichtung",
+                                "weight_appliance": "Gewichtung der Elektrogeräte",
                                 "weight_button": "Tastergewichtung"
                             },
                             "data_description": {
-                                "appliance_active_states": "Die Zustände der Geräte, die zur Erkennung der Belegung verwendet werden.",
-                                "weight_appliance": "Die Gewichtung von Geräten in der Belegungsberechnung.",
+                                "appliance_active_states": "Die Zustände der Elektrogeräte, die zur Erkennung der Belegung verwendet werden.",
+                                "weight_appliance": "Die Gewichtung von Elektrogeräten in der Belegungsberechnung.",
                                 "weight_button": "Die Gewichtung von Tastendrücken in der Belegungsberechnung.",
                                 "button_pulse_duration": "Wie lange ein Tastendruck als Hinweis auf Anwesenheit zählt (5 Sekunden bis 10 Minuten)."
                             }
@@ -1601,7 +1601,7 @@
                     "menu_options": {
                         "edit_sensors_windows_and_doors": "Fenster, Türen, Schlösser & Abdeckungen",
                         "edit_sensors_media": "Mediaplayer",
-                        "edit_sensors_appliances": "Geräte",
+                        "edit_sensors_appliances": "Elektrogeräte",
                         "edit_sensors_environmental": "Umweltsensoren",
                         "edit_sensors_power": "Leistungssensoren",
                         "edit_sensors_wifi_clients": "WLAN-Client-Sensoren",
@@ -1611,7 +1611,7 @@
                     "menu_option_descriptions": {
                         "edit_sensors_windows_and_doors": "Türen {door_count} · Fenster {window_count} · Schlösser {lock_count} · Abdeckungen {cover_count}",
                         "edit_sensors_media": "{media_count} konfiguriert",
-                        "edit_sensors_appliances": "{appliance_count} Geräte · {button_count} Taster konfiguriert",
+                        "edit_sensors_appliances": "{appliance_count} Elektrogeräte · {button_count} Taster konfiguriert",
                         "edit_sensors_environmental": "{environmental_count} konfiguriert",
                         "edit_sensors_power": "{power_count} konfiguriert",
                         "edit_sensors_wifi_clients": "{wifi_count} konfiguriert",
@@ -1665,8 +1665,8 @@
                 "invalid_weight": "Die Gewichtung muss zwischen 0 und 1 liegen.",
                 "invalid_decay_half_life": "Die Halbwertszeit muss 0 (Standard des Zwecks) sein oder zwischen 10 Sekunden und 1 Stunde liegen.",
                 "invalid_button_pulse_duration": "Die Impulsdauer für Taster muss zwischen 5 Sekunden und 10 Minuten liegen.",
-                "media_states_required": "Aktive Medienzustände sind erforderlich, wenn Mediengeräte konfiguriert sind.",
-                "appliance_states_required": "Aktive Gerätezustände sind erforderlich, wenn Geräte konfiguriert sind.",
+                "media_states_required": "Aktive Medienzustände sind erforderlich, wenn Mediaplayer konfiguriert sind.",
+                "appliance_states_required": "Aktive Zustände der Elektrogeräte sind erforderlich, wenn Elektrogeräte konfiguriert sind.",
                 "door_state_required": "Ein aktiver Türzustand ist erforderlich, wenn Türsensoren konfiguriert sind.",
                 "lock_state_required": "Ein aktiver Schlosszustand ist erforderlich, wenn Schlosssensoren konfiguriert sind.",
                 "window_state_required": "Ein aktiver Fensterzustand ist erforderlich, wenn Fenstersensoren konfiguriert sind.",
@@ -1685,13 +1685,13 @@
     "selector": {
         "activity": {
             "options": {
-                "sleeping": "Schläft",
+                "sleeping": "Schlafen",
                 "napping": "Nickerchen",
                 "relaxing": "Entspannen",
                 "reading": "Lesen",
                 "watching_tv": "Fernsehen",
                 "listening_to_music": "Musik hören",
-                "gaming": "Spielen (Gaming)",
+                "gaming": "Videospiele",
                 "working": "Arbeiten",
                 "studying": "Lernen",
                 "call": "Telefonat oder Videoanruf",
@@ -1701,8 +1701,8 @@
                 "washing_up": "Abwaschen",
                 "showering": "Duschen",
                 "bathing": "Baden",
-                "using_the_toilet": "Toilette",
-                "getting_ready": "Fertigmachen",
+                "using_the_toilet": "Toilettengang",
+                "getting_ready": "Sich fertig machen",
                 "guests": "Gäste",
                 "socialising": "Geselligkeit",
                 "playing": "Spielen",
@@ -1715,10 +1715,10 @@
                 "car": "Am oder mit dem Auto arbeiten",
                 "cleaning": "Putzen",
                 "tidying": "Aufräumen",
-                "laundry": "Wäsche",
+                "laundry": "Wäsche waschen",
                 "storage": "Dinge holen oder verstauen",
-                "passing_through": "Durchgehen",
-                "arriving_or_leaving": "Ankommen oder Gehen",
+                "passing_through": "Durchqueren",
+                "arriving_or_leaving": "Kommen oder Gehen",
                 "other": "Sonstiges (siehe Notiz)"
             }
         }
