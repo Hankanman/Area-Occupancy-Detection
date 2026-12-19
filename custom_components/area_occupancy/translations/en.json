@@ -121,13 +121,13 @@
                     },
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens.",
+                        "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens or the maximum hold time runs out.",
                         "data": {
                             "closed_door_hold": "Enable Wasp in Box",
                             "wasp_max_duration": "Maximum duration"
                         },
                         "data_description": {
-                            "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. It clears the moment a door opens. Needs a door sensor.",
+                            "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. The hold ends the moment a door opens, or after the maximum hold time; other sensors can still keep the area occupied. Needs a door sensor.",
                             "wasp_max_duration": "How long the area stays held after the last motion, if no door opens, before it fades out. Ends a hold that was wrong. 0 means no limit."
                         }
                     },
@@ -476,13 +476,13 @@
                 "sections": {
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens.",
+                        "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens or the maximum hold time runs out.",
                         "data": {
                             "closed_door_hold": "Enable Wasp in Box",
                             "wasp_max_duration": "Maximum duration"
                         },
                         "data_description": {
-                            "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. It clears the moment a door opens. Needs a door sensor.",
+                            "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. The hold ends the moment a door opens, or after the maximum hold time; other sensors can still keep the area occupied. Needs a door sensor.",
                             "wasp_max_duration": "How long the area stays held after the last motion, if no door opens, before it fades out. Ends a hold that was wrong. 0 means no limit."
                         }
                     }
@@ -647,13 +647,13 @@
                     },
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens.",
+                        "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens or the maximum hold time runs out.",
                         "data": {
                             "closed_door_hold": "Enable Wasp in Box",
                             "wasp_max_duration": "Maximum duration"
                         },
                         "data_description": {
-                            "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. It clears the moment a door opens. Needs a door sensor.",
+                            "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. The hold ends the moment a door opens, or after the maximum hold time; other sensors can still keep the area occupied. Needs a door sensor.",
                             "wasp_max_duration": "How long the area stays held after the last motion, if no door opens, before it fades out. Ends a hold that was wrong. 0 means no limit."
                         }
                     },
@@ -1002,13 +1002,13 @@
                 "sections": {
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens.",
+                        "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens or the maximum hold time runs out.",
                         "data": {
                             "closed_door_hold": "Enable Wasp in Box",
                             "wasp_max_duration": "Maximum duration"
                         },
                         "data_description": {
-                            "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. It clears the moment a door opens. Needs a door sensor.",
+                            "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. The hold ends the moment a door opens, or after the maximum hold time; other sensors can still keep the area occupied. Needs a door sensor.",
                             "wasp_max_duration": "How long the area stays held after the last motion, if no door opens, before it fades out. Ends a hold that was wrong. 0 means no limit."
                         }
                     }
@@ -1379,7 +1379,7 @@
         },
         "pipeline_health_slow_analysis": {
             "title": "Analysis cycle is slow for {area}",
-            "description": "The most recent analysis cycle took longer than 3 minutes. This usually indicates a database under pressure, a very large sensor / area count, or a long-running correlation run.\n\n{details}\n\n**What to do:**\n- Check `Settings → System → Repairs` for related warnings\n- If the database is large, consider lowering retention via integration options\n- Open a GitHub issue with a downloaded diagnostic if the slowness persists across cycles\n\nThis issue will resolve automatically when the next analysis cycle completes within the threshold."
+            "description": "The most recent analysis cycle took longer than 3 minutes. This usually means Home Assistant's recorder is busy or its database is very large, or the area has a very large number of sensors.\n\n{details}\n\n**What to do:**\n- Check `Settings → System → Repairs` for related warnings\n- If the recorder database is very large, consider lowering the recorder's `purge_keep_days`\n- Open a GitHub issue with a downloaded diagnostic if the slowness persists across cycles\n\nThis issue will resolve automatically when the next analysis cycle completes within the threshold."
         },
         "pipeline_health_correlation_failures": {
             "title": "Sensor correlation analysis is failing in {area}",
@@ -1639,13 +1639,13 @@
                     "sections": {
                         "wasp_in_box": {
                             "name": "Wasp in Box",
-                            "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens.",
+                            "description": "For a room with one way in, such as a bathroom: once someone is inside with the doors closed, the area stays occupied until a door opens or the maximum hold time runs out.",
                             "data": {
                                 "closed_door_hold": "Enable Wasp in Box",
                                 "wasp_max_duration": "Maximum duration"
                             },
                             "data_description": {
-                                "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. It clears the moment a door opens. Needs a door sensor.",
+                                "closed_door_hold": "While the doors stay closed after someone arrives, the area stays occupied, even if motion loses someone keeping still. The hold ends the moment a door opens, or after the maximum hold time; other sensors can still keep the area occupied. Needs a door sensor.",
                                 "wasp_max_duration": "How long the area stays held after the last motion, if no door opens, before it fades out. Ends a hold that was wrong. 0 means no limit."
                             }
                         }
