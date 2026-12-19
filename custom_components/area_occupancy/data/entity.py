@@ -1484,6 +1484,9 @@ class EntityManager:
                 new.learned_active_range = old.learned_active_range
                 new.learned_fusion = old.learned_fusion
             new.update_decay(old.decay.decay_start, old.decay.is_decaying)
+            # Keep the half-life it ran at, so an unticked sleep switch keeps
+            # its re-base (#889).
+            new.decay.carry_half_life_from(old.decay)
             new.previous_evidence = old.previous_evidence
             new.last_updated = old.last_updated
             new.stuck_since = old.stuck_since

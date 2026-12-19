@@ -1289,7 +1289,7 @@
                 },
                 "wasp_enabled": {
                     "name": "Wasp in Box aktivieren",
-                    "description": "Ob der Bereich belegt bleibt, solange seine Türen nach dem Eintreten geschlossen bleiben (Wasp in Box)."
+                    "description": "Ob der Bereich bei geschlossenen Türen belegt bleibt, sobald eine Bewegung zeigt, dass jemand drinnen ist, bis sich eine Tür öffnet oder die maximale Dauer abläuft (Wasp in Box)."
                 },
                 "closed_door_hold": {
                     "name": "Wasp in Box aktivieren (closed_door_hold)",

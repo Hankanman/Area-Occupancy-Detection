@@ -145,6 +145,9 @@ def classify(facts: SensorFacts) -> tuple[str, str]:
         return KIND_PRESENCE, f"radar on the same device ({radar})"
     pad = next((s for s in facts.siblings if _PAD.search(s)), None)
     if pad is not None:
+        if (_name_kind(own) or _name_kind(uid)) == KIND_PIR:
+            # A board with a PIR beside a bed or chair pad: this one is the PIR.
+            return KIND_PIR, f"the device's PIR entity (beside {pad})"
         return KIND_PRESENCE, f"pressure pad on the same device ({pad})"
     if pir is not None:
         return KIND_PIR, f"PIR setting on the same device ({pir})"
@@ -207,10 +210,12 @@ def facts_for(hass: HomeAssistant, entity_id: str) -> SensorFacts:
     if parent_id:
         found = devices.async_get(parent_id)
     device = found if isinstance(found, dr.DeviceEntry) else None
+    # What the integration calls them, never the entity ids, which users
+    # rename (a "hall_radar_battery" beside a PIR isn't a radar).
     siblings = tuple(
         _norm(
             f"{other.unique_id} {other.translation_key or ''}"
-            f" {other.original_name or ''} {other.entity_id.split('.', 1)[-1]}"
+            f" {other.original_name or ''}"
         )
         for other in er.async_entries_for_device(
             entities, entry.device_id, include_disabled_entities=True
