@@ -1,0 +1,1726 @@
+{
+    "config": {
+        "abort": {
+            "already_configured": "Area Occupancy Detection est déjà configurée et regroupe toutes vos pièces dans une seule entrée. Pour ajouter une pièce, ouvrez **Paramètres → Appareils et services → Area Occupancy Detection** et choisissez **Ajouter une pièce**. Pour modifier une pièce, utilisez **Reconfigurer** sur celle-ci ; les paramètres globaux se trouvent sous **Configurer**.",
+            "cannot_remove_last_area": "Impossible de supprimer la dernière pièce. Au moins une pièce doit rester configurée."
+        },
+        "step": {
+            "user": {
+                "title": "Area Occupancy Detection",
+                "description": "Sélectionnez une pièce à gérer ou choisissez une action. Au moins une pièce doit être configurée avant de terminer l'installation.",
+                "menu_options": {
+                    "add_area": "Ajouter une pièce",
+                    "manage_areas": "Gérer les pièces",
+                    "finish_setup": "Terminer l'installation"
+                },
+                "menu_option_descriptions": {
+                    "add_area": "Configurer une nouvelle pièce ou un nouvel espace pour la détection d'occupation",
+                    "manage_areas": "Modifier ou supprimer des pièces déjà configurées",
+                    "finish_setup": "Enregistrer la configuration et créer l'intégration"
+                },
+                "data": {
+                    "selected_option": "Sélectionnez une pièce ou une action"
+                },
+                "data_description": {
+                    "selected_option": "Choisissez une pièce à modifier ou à supprimer, ajoutez une pièce ou terminez l'installation"
+                }
+            },
+            "manage_areas": {
+                "title": "Gérer les pièces",
+                "description": "Sélectionnez une pièce à modifier ou à supprimer.",
+                "data": {
+                    "selected_option": "Sélectionnez une pièce"
+                }
+            },
+            "area_action": {
+                "title": "Gérer la pièce",
+                "description": "{area_name} · Usage : {purpose} · Seuil : {threshold} % · Décroissance : {decay}",
+                "menu_options": {
+                    "edit_basics": "Paramètres de base",
+                    "edit_motion": "Détecteurs de mouvement",
+                    "edit_sensors": "Capteurs complémentaires",
+                    "edit_behavior": "Comportement de détection",
+                    "edit_area": "Tout modifier (assistant)",
+                    "remove_area_confirm": "Supprimer la pièce",
+                    "cancel_area_action": "Annuler"
+                },
+                "menu_option_descriptions": {
+                    "edit_basics": "Usage : {purpose} · Pièces adjacentes : {adjacent}",
+                    "edit_motion": "{motion_count} capteur(s) · pondération {weight_motion} · délai {motion_timeout}",
+                    "edit_sensors": "Portes {door_count} · Fenêtres {window_count} · Serrures {lock_count} · Volets {cover_count} · Multimédia {media_count} · Appareils {appliance_count} · Environnement {environmental_count} · Puissance {power_count} · Wi-Fi {wifi_count} · Personnalisés {custom_count}",
+                    "edit_behavior": "Seuil {threshold} % · Décroissance {decay} · Wasp in Box {wasp}",
+                    "edit_area": "Parcourir les quatre pages dans l'ordre",
+                    "remove_area_confirm": "Supprimer cette pièce et toutes ses entités",
+                    "cancel_area_action": "Retour au menu principal"
+                }
+            },
+            "area_config": {
+                "title": "Pièce ({mode}) : {area_name}",
+                "description": "Configurez les capteurs et les paramètres de cette pièce.",
+                "data": {
+                    "area_id": "Pièce Home Assistant",
+                    "purpose": "Usage de la pièce",
+                    "name": "Nom de la pièce de détection"
+                },
+                "data_description": {
+                    "area_id": "Sélectionnez la pièce Home Assistant concernée par cette détection d'occupation. Son nom sera automatiquement utilisé pour l'appareil et les entités.",
+                    "purpose": "L'usage principal de la pièce détermine le comportement de décroissance. Chaque usage a sa propre demi-vie, qui influe sur la vitesse à laquelle la probabilité d'occupation diminue avec le temps.",
+                    "name": "Nom de la pièce ou de la pièce de détection. Il sera utilisé pour nommer les capteurs et l'entité d'occupation de la pièce."
+                },
+                "sections": {
+                    "motion": {
+                        "name": "Détecteurs de mouvement et de présence",
+                        "description": "Configurer les détecteurs de mouvement et de présence",
+                        "data": {
+                            "motion_sensors": "Détecteurs de mouvement/présence",
+                            "partial_coverage_sensors": "Capteurs couvrant une partie de la pièce",
+                            "whole_room_sensors": "Capteurs couvrant toute la pièce",
+                            "weight_motion": "Pondération des mouvements",
+                            "motion_timeout": "Délai de mouvement",
+                            "motion_prob_given_true": "P(Actif | Occupée)",
+                            "motion_prob_given_false": "P(Actif | Inoccupée)"
+                        },
+                        "data_description": {
+                            "motion_sensors": "Ils serviront à détecter l'occupation et la présence. Il peut s'agir de détecteurs de mouvement, d'occupation ou de présence.",
+                            "partial_coverage_sensors": "Facultatif. Capteurs ci-dessus qui ne voient qu'une partie de la pièce, comme un capteur de lit ou de fauteuil. Lorsque l'un d'eux est inactif, le suivi de la pièce n'en déduit pas qu'elle est vide. Laissez vide pour qu'il l'apprenne de lui-même.",
+                            "whole_room_sensors": "Facultatif. Capteurs ci-dessus qui voient toute la pièce, comme un capteur mmWave au plafond, au cas où le suivi de la pièce aurait appris à tort qu'il n'en couvre qu'une partie.",
+                            "weight_motion": "La pondération appliquée aux détecteurs de mouvement dans le calcul d'occupation.",
+                            "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'historique propre à chaque capteur.",
+                            "motion_prob_given_true": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce est réellement occupée. Plus la valeur est élevée (proche de 1,0), plus le détecteur est fiable lorsque la pièce est occupée. Par défaut : 0,95 (95 %).",
+                            "motion_prob_given_false": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce n'est pas occupée (taux de faux positifs). Plus la valeur est basse (proche de 0,0), moins il y a de faux positifs. Par défaut : 0,005 (0,5 %)."
+                        }
+                    },
+                    "windows_and_doors": {
+                        "name": "Fenêtres, portes, serrures et volets",
+                        "description": "Configurer les capteurs de portes, fenêtres, serrures et volets, ainsi que leurs états",
+                        "data": {
+                            "door_sensors": "Capteurs de porte",
+                            "door_active_state": "État actif des portes",
+                            "weight_door": "Pondération des portes",
+                            "lock_sensors": "Serrures",
+                            "lock_active_state": "État actif des serrures",
+                            "weight_lock": "Pondération des serrures",
+                            "window_sensors": "Capteurs de fenêtre",
+                            "window_active_state": "État actif des fenêtres",
+                            "weight_window": "Pondération des fenêtres",
+                            "cover_sensors": "Volets",
+                            "cover_active_states": "États actifs des volets",
+                            "weight_cover": "Pondération des volets"
+                        },
+                        "data_description": {
+                            "door_active_state": "État de la porte utilisé pour détecter l'occupation.",
+                            "weight_door": "La pondération appliquée aux capteurs de porte dans le calcul d'occupation.",
+                            "lock_active_state": "État de la serrure utilisé pour détecter l'occupation.",
+                            "weight_lock": "La pondération appliquée aux serrures dans le calcul d'occupation.",
+                            "window_active_state": "État de la fenêtre utilisé pour détecter l'occupation.",
+                            "weight_window": "La pondération appliquée aux capteurs de fenêtre dans le calcul d'occupation.",
+                            "cover_sensors": "Entités de type volet (stores, rideaux, portes de garage, volets roulants) qui signalent une occupation lorsque leur état change.",
+                            "cover_active_states": "États des volets qui signalent une occupation (par exemple : ouvert, en ouverture, en fermeture).",
+                            "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation."
+                        }
+                    },
+                    "wasp_in_box": {
+                        "name": "Wasp in Box",
+                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte.",
+                        "data": {
+                            "closed_door_hold": "Activer Wasp in Box",
+                            "wasp_max_duration": "Durée maximale"
+                        },
+                        "data_description": {
+                            "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Elle se libère dès qu'une porte s'ouvre. Nécessite un capteur de porte.",
+                            "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
+                        }
+                    },
+                    "media": {
+                        "name": "Lecteurs multimédias",
+                        "description": "Configurer les lecteurs multimédias et leurs états",
+                        "data": {
+                            "media_devices": "Lecteurs multimédias",
+                            "media_active_states": "États actifs des lecteurs multimédias",
+                            "weight_media": "Pondération des lecteurs multimédias"
+                        },
+                        "data_description": {
+                            "media_active_states": "États des lecteurs multimédias utilisés pour détecter l'occupation.",
+                            "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation."
+                        }
+                    },
+                    "appliances": {
+                        "name": "Appareils",
+                        "description": "Configurer les appareils et leurs états",
+                        "data": {
+                            "appliances": "Appareils",
+                            "appliance_active_states": "États actifs des appareils",
+                            "button_sensors": "Boutons de présence et entités d'événement",
+                            "button_pulse_duration": "Durée d'impulsion des boutons",
+                            "weight_appliance": "Pondération des appareils",
+                            "weight_button": "Pondération des boutons"
+                        },
+                        "data_description": {
+                            "appliance_active_states": "États des appareils utilisés pour détecter l'occupation.",
+                            "weight_appliance": "La pondération appliquée aux appareils dans le calcul d'occupation.",
+                            "weight_button": "La pondération appliquée aux appuis sur les boutons dans le calcul d'occupation.",
+                            "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes)."
+                        }
+                    },
+                    "environmental": {
+                        "name": "Capteurs environnementaux",
+                        "description": "Configurer les capteurs environnementaux",
+                        "data": {
+                            "illuminance_sensors": "Capteurs de luminosité",
+                            "humidity_sensors": "Capteurs d'humidité",
+                            "temperature_sensors": "Capteurs de température",
+                            "co2_sensors": "Capteurs de CO2",
+                            "co_sensors": "Capteurs de CO (monoxyde de carbone)",
+                            "sound_pressure_sensors": "Capteurs de pression acoustique (décibels)",
+                            "pressure_sensors": "Capteurs de pression atmosphérique",
+                            "air_quality_sensors": "Capteurs d'indice de qualité de l'air",
+                            "voc_sensors": "Capteurs de COV (composés organiques volatils)",
+                            "pm25_sensors": "Capteurs de PM2,5 (particules fines)",
+                            "pm10_sensors": "Capteurs de PM10 (particules)",
+                            "weight_environmental": "Pondération environnementale"
+                        },
+                        "data_description": {
+                            "co2_sensors": "Capteurs de dioxyde de carbone détectant la hausse du taux de CO2 due à la respiration humaine, signe d'occupation.",
+                            "co_sensors": "Capteurs de monoxyde de carbone détectant la hausse du taux de CO due aux sources de combustion et à l'activité humaine (cuisine, chauffage), signe d'occupation.",
+                            "sound_pressure_sensors": "Capteurs de pression acoustique (décibels) détectant le bruit lié à l'activité humaine, signe d'occupation.",
+                            "pressure_sensors": "Capteurs de pression atmosphérique détectant les variations subtiles dues au chauffage, à la ventilation et à la présence humaine, signe d'occupation.",
+                            "air_quality_sensors": "Capteurs d'indice de qualité de l'air détectant les variations générales de la qualité de l'air, signe d'occupation.",
+                            "voc_sensors": "Capteurs de composés organiques volatils détectant les signatures chimiques de la présence humaine, signe d'occupation.",
+                            "pm25_sensors": "Capteurs de particules PM2,5 détectant les particules fines issues de l'activité humaine, signe d'occupation.",
+                            "pm10_sensors": "Capteurs de particules PM10 détectant les particules grossières issues de l'activité humaine, signe d'occupation.",
+                            "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation."
+                        }
+                    },
+                    "power": {
+                        "name": "Capteurs de puissance",
+                        "description": "Configurer les capteurs de consommation électrique",
+                        "data": {
+                            "power_sensors": "Capteurs de puissance",
+                            "weight_power": "Pondération de la puissance"
+                        },
+                        "data_description": {
+                            "power_sensors": "Capteurs mesurant la puissance consommée (W/kW). Une consommation supérieure au niveau de référence indique l'utilisation d'un appareil et donc une occupation probable.",
+                            "weight_power": "La pondération appliquée aux capteurs de puissance dans le calcul d'occupation."
+                        }
+                    },
+                    "wifi_clients": {
+                        "name": "Capteurs de clients Wi-Fi",
+                        "description": "Configurer les capteurs de nombre de clients Wi-Fi (par exemple les capteurs de clients connectés UniFi)",
+                        "data": {
+                            "wifi_clients_sensors": "Capteurs de nombre de clients Wi-Fi",
+                            "weight_wifi_clients": "Pondération des clients Wi-Fi"
+                        },
+                        "data_description": {
+                            "wifi_clients_sensors": "Capteurs numériques indiquant le nombre de clients Wi-Fi connectés à un SSID ou à un point d'accès (par exemple les capteurs de clients connectés de UniFi Network). La plage active par défaut considère toute valeur supérieure ou égale à 1 comme un indice de présence, sans limite haute. Le seuil pertinent varie beaucoup d'un réseau à l'autre (un SSID invité peut osciller entre 0 et 1, un SSID de bureau entre 5 et 45) : ajustez le comportement attendu de chaque pièce en choisissant les capteurs inclus.",
+                            "weight_wifi_clients": "La pondération appliquée aux capteurs de nombre de clients Wi-Fi dans le calcul d'occupation."
+                        }
+                    },
+                    "custom": {
+                        "name": "Capteurs personnalisés",
+                        "description": "Configurer des entités personnalisées qui ne correspondent à aucun autre type de capteur (par exemple un capteur MQTT ou HASS.Agent). Aucun filtre de domaine ni de device_class n'est appliqué.",
+                        "data": {
+                            "custom_binary_sensors": "Capteurs binaires personnalisés",
+                            "custom_binary_active_states": "États actifs des capteurs binaires personnalisés",
+                            "weight_custom_binary": "Pondération des capteurs binaires personnalisés",
+                            "custom_numeric_sensors": "Capteurs numériques personnalisés",
+                            "custom_numeric_active_min": "Minimum actif des capteurs numériques personnalisés",
+                            "custom_numeric_active_max": "Maximum actif des capteurs numériques personnalisés",
+                            "weight_custom_numeric": "Pondération des capteurs numériques personnalisés"
+                        },
+                        "data_description": {
+                            "custom_binary_sensors": "N'importe quelle entité, sans filtre de domaine ni de device_class, pour les capteurs refusés par les sections typées actuelles (par exemple un capteur MQTT ou HASS.Agent signalant un état personnalisé de type on/off).",
+                            "custom_binary_active_states": "État(s) considéré(s) comme un indice « actif » d'occupation pour ces entités. Saisissez une valeur personnalisée si votre capteur ne signale pas on/off.",
+                            "weight_custom_binary": "La pondération appliquée aux capteurs binaires personnalisés dans le calcul d'occupation.",
+                            "custom_numeric_sensors": "N'importe quelle entité numérique, sans filtre de domaine ni de device_class, pour les capteurs refusés par les sections typées actuelles.",
+                            "custom_numeric_active_min": "Valeur minimale (incluse) considérée comme un indice de présence.",
+                            "custom_numeric_active_max": "Valeur maximale (incluse) considérée comme un indice de présence.",
+                            "weight_custom_numeric": "La pondération appliquée aux capteurs numériques personnalisés dans le calcul d'occupation."
+                        }
+                    },
+                    "parameters": {
+                        "name": "Paramètres avancés",
+                        "description": "Configurer les paramètres avancés de la détection d'occupation",
+                        "data": {
+                            "threshold": "Seuil d'occupation (%)",
+                            "decay_enabled": "Activer la décroissance temporelle",
+                            "decay_half_life": "Demi-vie de décroissance",
+                            "min_prior_override": "Probabilité a priori minimale imposée"
+                        },
+                        "data_description": {
+                            "threshold": "Seuil de probabilité au-delà duquel la pièce est considérée comme occupée.",
+                            "decay_enabled": "Active ou non la décroissance de la probabilité d'occupation au fil du temps.",
+                            "decay_half_life": "Durée au bout de laquelle la probabilité d'occupation est divisée par deux. Indiquez 0 pour utiliser la valeur par défaut liée à l'usage, ou une valeur comprise entre 10 secondes et 1 heure pour la remplacer. Avec 0, le système utilise automatiquement la demi-vie adaptée à l'usage choisi pour la pièce.",
+                            "min_prior_override": "Probabilité a priori minimale utilisée quels que soient les comportements appris. La probabilité a priori (probabilité d'occupation de référence) ne descendra jamais sous cette valeur, ce qui est utile pour les pièces qui doivent toujours conserver une probabilité d'occupation de base. Indiquez 0,0 pour désactiver (par défaut)."
+                        }
+                    }
+                }
+            },
+            "area_basics": {
+                "title": "Pièce ({mode}) : {area_name}",
+                "description": "Sélectionnez la pièce Home Assistant et son usage principal.",
+                "data": {
+                    "area_id": "Pièce Home Assistant",
+                    "purpose": "Usage de la pièce",
+                    "adjacent_areas": "Pièces adjacentes"
+                },
+                "data_description": {
+                    "area_id": "Sélectionnez la pièce Home Assistant concernée par cette détection d'occupation. Son nom sera automatiquement utilisé pour l'appareil et les entités.",
+                    "purpose": "L'usage principal de la pièce détermine le comportement de décroissance. Chaque usage a sa propre demi-vie, qui influe sur la vitesse à laquelle la probabilité d'occupation diminue avec le temps.",
+                    "adjacent_areas": "Autres pièces configurées physiquement reliées à celle-ci (par exemple un couloir donnant sur une chambre). La sélection est réciproque : ajouter une pièce ici ajoute aussi celle-ci à la liste de ses voisines. L'intégration apprend les schémas de passage entre pièces adjacentes et s'en sert pour renforcer la probabilité d'une voisine et ralentir sa décroissance lorsque ses sorties habituelles restent calmes."
+                }
+            },
+            "area_motion": {
+                "title": "Détecteurs de mouvement — {area_name}",
+                "description": "Configurez les détecteurs de mouvement et de présence de cette pièce. Au moins un détecteur de mouvement est requis.",
+                "data": {
+                    "motion_sensors": "Détecteurs de mouvement/présence",
+                    "partial_coverage_sensors": "Capteurs couvrant une partie de la pièce",
+                    "whole_room_sensors": "Capteurs couvrant toute la pièce",
+                    "weight_motion": "Pondération des mouvements",
+                    "motion_timeout": "Délai de mouvement",
+                    "motion_prob_given_true": "P(Actif | Occupée)",
+                    "motion_prob_given_false": "P(Actif | Inoccupée)"
+                },
+                "data_description": {
+                    "motion_sensors": "Ils serviront à détecter l'occupation et la présence. Il peut s'agir de détecteurs de mouvement, d'occupation ou de présence.",
+                    "partial_coverage_sensors": "Facultatif. Capteurs ci-dessus qui ne voient qu'une partie de la pièce, comme un capteur de lit ou de fauteuil. Lorsque l'un d'eux est inactif, le suivi de la pièce n'en déduit pas qu'elle est vide. Laissez vide pour qu'il l'apprenne de lui-même.",
+                    "whole_room_sensors": "Facultatif. Capteurs ci-dessus qui voient toute la pièce, comme un capteur mmWave au plafond, au cas où le suivi de la pièce aurait appris à tort qu'il n'en couvre qu'une partie.",
+                    "weight_motion": "La pondération appliquée aux détecteurs de mouvement dans le calcul d'occupation.",
+                    "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'historique propre à chaque capteur.",
+                    "motion_prob_given_true": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce est réellement occupée. Plus la valeur est élevée (proche de 1,0), plus le détecteur est fiable lorsque la pièce est occupée. Par défaut : 0,95 (95 %).",
+                    "motion_prob_given_false": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce n'est pas occupée (taux de faux positifs). Plus la valeur est basse (proche de 0,0), moins il y a de faux positifs. Par défaut : 0,005 (0,5 %)."
+                }
+            },
+            "area_sensors": {
+                "title": "Capteurs complémentaires — {area_name}",
+                "description": "Configurez les portes, fenêtres, lecteurs multimédias, appareils, capteurs environnementaux et capteurs de puissance. Toutes les sections sont facultatives.",
+                "sections": {
+                    "windows_and_doors": {
+                        "name": "Fenêtres, portes, serrures et volets",
+                        "description": "Configurer les capteurs de portes, fenêtres, serrures et volets, ainsi que leurs états",
+                        "data": {
+                            "door_sensors": "Capteurs de porte",
+                            "door_active_state": "État actif des portes",
+                            "weight_door": "Pondération des portes",
+                            "lock_sensors": "Serrures",
+                            "lock_active_state": "État actif des serrures",
+                            "weight_lock": "Pondération des serrures",
+                            "window_sensors": "Capteurs de fenêtre",
+                            "window_active_state": "État actif des fenêtres",
+                            "weight_window": "Pondération des fenêtres",
+                            "cover_sensors": "Volets",
+                            "cover_active_states": "États actifs des volets",
+                            "weight_cover": "Pondération des volets"
+                        },
+                        "data_description": {
+                            "door_active_state": "État de la porte utilisé pour détecter l'occupation.",
+                            "weight_door": "La pondération appliquée aux capteurs de porte dans le calcul d'occupation.",
+                            "lock_active_state": "État de la serrure utilisé pour détecter l'occupation.",
+                            "weight_lock": "La pondération appliquée aux serrures dans le calcul d'occupation.",
+                            "window_active_state": "État de la fenêtre utilisé pour détecter l'occupation.",
+                            "weight_window": "La pondération appliquée aux capteurs de fenêtre dans le calcul d'occupation.",
+                            "cover_sensors": "Entités de type volet (stores, rideaux, portes de garage, volets roulants) qui signalent une occupation lorsque leur état change.",
+                            "cover_active_states": "États des volets qui signalent une occupation (par exemple : ouvert, en ouverture, en fermeture).",
+                            "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation."
+                        }
+                    },
+                    "media": {
+                        "name": "Lecteurs multimédias",
+                        "description": "Configurer les lecteurs multimédias et leurs états",
+                        "data": {
+                            "media_devices": "Lecteurs multimédias",
+                            "media_active_states": "États actifs des lecteurs multimédias",
+                            "weight_media": "Pondération des lecteurs multimédias"
+                        },
+                        "data_description": {
+                            "media_active_states": "États des lecteurs multimédias utilisés pour détecter l'occupation.",
+                            "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation."
+                        }
+                    },
+                    "appliances": {
+                        "name": "Appareils",
+                        "description": "Configurer les appareils et leurs états",
+                        "data": {
+                            "appliances": "Appareils",
+                            "appliance_active_states": "États actifs des appareils",
+                            "button_sensors": "Boutons de présence et entités d'événement",
+                            "button_pulse_duration": "Durée d'impulsion des boutons",
+                            "weight_appliance": "Pondération des appareils",
+                            "weight_button": "Pondération des boutons"
+                        },
+                        "data_description": {
+                            "appliance_active_states": "États des appareils utilisés pour détecter l'occupation.",
+                            "weight_appliance": "La pondération appliquée aux appareils dans le calcul d'occupation.",
+                            "weight_button": "La pondération appliquée aux appuis sur les boutons dans le calcul d'occupation.",
+                            "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes)."
+                        }
+                    },
+                    "environmental": {
+                        "name": "Capteurs environnementaux",
+                        "description": "Configurer les capteurs environnementaux",
+                        "data": {
+                            "illuminance_sensors": "Capteurs de luminosité",
+                            "humidity_sensors": "Capteurs d'humidité",
+                            "temperature_sensors": "Capteurs de température",
+                            "co2_sensors": "Capteurs de CO2",
+                            "co_sensors": "Capteurs de CO (monoxyde de carbone)",
+                            "sound_pressure_sensors": "Capteurs de pression acoustique (décibels)",
+                            "pressure_sensors": "Capteurs de pression atmosphérique",
+                            "air_quality_sensors": "Capteurs d'indice de qualité de l'air",
+                            "voc_sensors": "Capteurs de COV (composés organiques volatils)",
+                            "pm25_sensors": "Capteurs de PM2,5 (particules fines)",
+                            "pm10_sensors": "Capteurs de PM10 (particules)",
+                            "weight_environmental": "Pondération environnementale"
+                        },
+                        "data_description": {
+                            "co2_sensors": "Capteurs de dioxyde de carbone détectant la hausse du taux de CO2 due à la respiration humaine, signe d'occupation.",
+                            "co_sensors": "Capteurs de monoxyde de carbone détectant la hausse du taux de CO due aux sources de combustion et à l'activité humaine (cuisine, chauffage), signe d'occupation.",
+                            "sound_pressure_sensors": "Capteurs de pression acoustique (décibels) détectant le bruit lié à l'activité humaine, signe d'occupation.",
+                            "pressure_sensors": "Capteurs de pression atmosphérique détectant les variations subtiles dues au chauffage, à la ventilation et à la présence humaine, signe d'occupation.",
+                            "air_quality_sensors": "Capteurs d'indice de qualité de l'air détectant les variations générales de la qualité de l'air, signe d'occupation.",
+                            "voc_sensors": "Capteurs de composés organiques volatils détectant les signatures chimiques de la présence humaine, signe d'occupation.",
+                            "pm25_sensors": "Capteurs de particules PM2,5 détectant les particules fines issues de l'activité humaine, signe d'occupation.",
+                            "pm10_sensors": "Capteurs de particules PM10 détectant les particules grossières issues de l'activité humaine, signe d'occupation.",
+                            "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation."
+                        }
+                    },
+                    "power": {
+                        "name": "Capteurs de puissance",
+                        "description": "Configurer les capteurs de consommation électrique",
+                        "data": {
+                            "power_sensors": "Capteurs de puissance",
+                            "weight_power": "Pondération de la puissance"
+                        },
+                        "data_description": {
+                            "power_sensors": "Capteurs mesurant la puissance consommée (W/kW). Une consommation supérieure au niveau de référence indique l'utilisation d'un appareil et donc une occupation probable.",
+                            "weight_power": "La pondération appliquée aux capteurs de puissance dans le calcul d'occupation."
+                        }
+                    },
+                    "wifi_clients": {
+                        "name": "Capteurs de clients Wi-Fi",
+                        "description": "Configurer les capteurs de nombre de clients Wi-Fi (par exemple les capteurs de clients connectés UniFi)",
+                        "data": {
+                            "wifi_clients_sensors": "Capteurs de nombre de clients Wi-Fi",
+                            "weight_wifi_clients": "Pondération des clients Wi-Fi"
+                        },
+                        "data_description": {
+                            "wifi_clients_sensors": "Capteurs numériques indiquant le nombre de clients Wi-Fi connectés à un SSID ou à un point d'accès (par exemple les capteurs de clients connectés de UniFi Network). La plage active par défaut considère toute valeur supérieure ou égale à 1 comme un indice de présence, sans limite haute. Le seuil pertinent varie beaucoup d'un réseau à l'autre (un SSID invité peut osciller entre 0 et 1, un SSID de bureau entre 5 et 45) : ajustez le comportement attendu de chaque pièce en choisissant les capteurs inclus.",
+                            "weight_wifi_clients": "La pondération appliquée aux capteurs de nombre de clients Wi-Fi dans le calcul d'occupation."
+                        }
+                    },
+                    "custom": {
+                        "name": "Capteurs personnalisés",
+                        "description": "Configurer des entités personnalisées qui ne correspondent à aucun autre type de capteur (par exemple un capteur MQTT ou HASS.Agent). Aucun filtre de domaine ni de device_class n'est appliqué.",
+                        "data": {
+                            "custom_binary_sensors": "Capteurs binaires personnalisés",
+                            "custom_binary_active_states": "États actifs des capteurs binaires personnalisés",
+                            "weight_custom_binary": "Pondération des capteurs binaires personnalisés",
+                            "custom_numeric_sensors": "Capteurs numériques personnalisés",
+                            "custom_numeric_active_min": "Minimum actif des capteurs numériques personnalisés",
+                            "custom_numeric_active_max": "Maximum actif des capteurs numériques personnalisés",
+                            "weight_custom_numeric": "Pondération des capteurs numériques personnalisés"
+                        },
+                        "data_description": {
+                            "custom_binary_sensors": "N'importe quelle entité, sans filtre de domaine ni de device_class, pour les capteurs refusés par les sections typées actuelles (par exemple un capteur MQTT ou HASS.Agent signalant un état personnalisé de type on/off).",
+                            "custom_binary_active_states": "État(s) considéré(s) comme un indice « actif » d'occupation pour ces entités. Saisissez une valeur personnalisée si votre capteur ne signale pas on/off.",
+                            "weight_custom_binary": "La pondération appliquée aux capteurs binaires personnalisés dans le calcul d'occupation.",
+                            "custom_numeric_sensors": "N'importe quelle entité numérique, sans filtre de domaine ni de device_class, pour les capteurs refusés par les sections typées actuelles.",
+                            "custom_numeric_active_min": "Valeur minimale (incluse) considérée comme un indice de présence.",
+                            "custom_numeric_active_max": "Valeur maximale (incluse) considérée comme un indice de présence.",
+                            "weight_custom_numeric": "La pondération appliquée aux capteurs numériques personnalisés dans le calcul d'occupation."
+                        }
+                    }
+                }
+            },
+            "area_sensors_menu": {
+                "title": "Capteurs complémentaires",
+                "description": "{area_name} : choisissez un groupe de capteurs à modifier. Chaque groupe est enregistré séparément.",
+                "menu_options": {
+                    "edit_sensors_windows_and_doors": "Fenêtres, portes, serrures et volets",
+                    "edit_sensors_media": "Lecteurs multimédias",
+                    "edit_sensors_appliances": "Appareils",
+                    "edit_sensors_environmental": "Capteurs environnementaux",
+                    "edit_sensors_power": "Capteurs de puissance",
+                    "edit_sensors_wifi_clients": "Capteurs de clients Wi-Fi",
+                    "edit_sensors_custom": "Capteurs personnalisés",
+                    "cancel_sensors_menu": "Retour"
+                },
+                "menu_option_descriptions": {
+                    "edit_sensors_windows_and_doors": "Portes {door_count} · Fenêtres {window_count} · Serrures {lock_count} · Volets {cover_count}",
+                    "edit_sensors_media": "{media_count} configuré(s)",
+                    "edit_sensors_appliances": "{appliance_count} appareil(s) · {button_count} bouton(s) configuré(s)",
+                    "edit_sensors_environmental": "{environmental_count} configuré(s)",
+                    "edit_sensors_power": "{power_count} configuré(s)",
+                    "edit_sensors_wifi_clients": "{wifi_count} configuré(s)",
+                    "edit_sensors_custom": "{custom_count} configuré(s)",
+                    "cancel_sensors_menu": "Retour au menu de la pièce"
+                }
+            },
+            "area_behavior": {
+                "title": "Comportement de détection — {area_name}",
+                "description": "Configurez le seuil d'occupation, la décroissance temporelle et Wasp in Box.",
+                "data": {
+                    "threshold": "Seuil d'occupation (%)",
+                    "decay_enabled": "Activer la décroissance temporelle",
+                    "decay_half_life": "Demi-vie de décroissance",
+                    "min_prior_override": "Probabilité a priori minimale imposée",
+                    "exclude_from_all_areas": "Exclure de « Toutes les pièces »"
+                },
+                "data_description": {
+                    "threshold": "Seuil de probabilité au-delà duquel la pièce est considérée comme occupée.",
+                    "decay_enabled": "Active ou non la décroissance de la probabilité d'occupation au fil du temps.",
+                    "decay_half_life": "Durée au bout de laquelle la probabilité d'occupation est divisée par deux. Indiquez 0 pour utiliser la valeur par défaut liée à l'usage, ou une valeur comprise entre 10 secondes et 1 heure pour la remplacer.",
+                    "min_prior_override": "Probabilité a priori minimale utilisée quels que soient les comportements appris. Indiquez 0,0 pour désactiver (par défaut).",
+                    "exclude_from_all_areas": "Une fois activé, cette pièce ne contribue plus aux capteurs agrégés « Toutes les pièces ». Utile pour les garages, allées et espaces extérieurs."
+                },
+                "sections": {
+                    "wasp_in_box": {
+                        "name": "Wasp in Box",
+                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte.",
+                        "data": {
+                            "closed_door_hold": "Activer Wasp in Box",
+                            "wasp_max_duration": "Durée maximale"
+                        },
+                        "data_description": {
+                            "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Elle se libère dès qu'une porte s'ouvre. Nécessite un capteur de porte.",
+                            "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
+                        }
+                    }
+                }
+            },
+            "remove_area": {
+                "title": "Supprimer la pièce ?",
+                "description": "Voulez-vous vraiment supprimer cette pièce et toutes ses entités ?",
+                "menu_options": {
+                    "confirm_remove_area": "Oui, supprimer la pièce",
+                    "cancel_remove_area": "Annuler"
+                }
+            }
+        },
+        "error": {
+            "area_required": "La sélection d'une pièce est requise.",
+            "area_not_found": "La pièce sélectionnée n'existe plus dans Home Assistant.",
+            "area_already_configured": "Cette pièce est déjà configurée.",
+            "purpose_required": "L'usage est requis.",
+            "motion_required": "Au moins un détecteur de mouvement est requis.",
+            "prob_true_must_exceed_false": "P(Actif | Occupée) doit être supérieure à P(Actif | Inoccupée).",
+            "coverage_in_both": "Un capteur ne peut pas couvrir à la fois une partie de la pièce et toute la pièce.",
+            "coverage_not_motion": "Les paramètres de couverture ne peuvent désigner que les détecteurs de mouvement/présence de cette pièce.",
+            "invalid_threshold": "Le seuil doit être compris entre 1 et 100.",
+            "invalid_weight": "La pondération doit être comprise entre 0 et 1.",
+            "invalid_decay_half_life": "La demi-vie de décroissance doit valoir 0 (valeur par défaut de l'usage) ou être comprise entre 10 secondes et 1 heure.",
+            "invalid_button_pulse_duration": "La durée d'impulsion des boutons doit être comprise entre 5 secondes et 10 minutes.",
+            "media_states_required": "Les états actifs des lecteurs multimédias sont requis lorsque des lecteurs sont configurés.",
+            "appliance_states_required": "Les états actifs des appareils sont requis lorsque des appareils sont configurés.",
+            "door_state_required": "L'état actif des portes est requis lorsque des capteurs de porte sont configurés.",
+            "lock_state_required": "L'état actif des serrures est requis lorsque des serrures sont configurées.",
+            "window_state_required": "L'état actif des fenêtres est requis lorsque des capteurs de fenêtre sont configurés.",
+            "cover_states_required": "Les états actifs des volets sont requis lorsque des volets sont configurés.",
+            "custom_binary_states_required": "Les états actifs des capteurs binaires personnalisés sont requis lorsque de tels capteurs sont configurés.",
+            "custom_numeric_range_invalid": "Le minimum actif des capteurs numériques personnalisés doit être inférieur au maximum actif.",
+            "person_entity_required": "Une entité personne est requise.",
+            "person_already_configured": "Cette personne est déjà configurée.",
+            "sleep_sensor_required": "Au moins un capteur de sommeil est requis.",
+            "sleep_area_required": "Une pièce de sommeil est requise.",
+            "confidence_not_number": "Le seuil de confiance doit être un nombre.",
+            "invalid_selection": "Sélection invalide. Veuillez réessayer.",
+            "unknown": "Une erreur inattendue s'est produite."
+        }
+    },
+    "options": {
+        "abort": {
+            "cannot_remove_last_area": "Impossible de supprimer la dernière pièce. Au moins une pièce doit rester configurée.",
+            "reset_learning_failed": "Échec de la réinitialisation de l'historique appris de la pièce. Consultez le journal de Home Assistant pour plus de détails."
+        },
+        "step": {
+            "init": {
+                "title": "Options d'Area Occupancy Detection",
+                "description": "Configurez les pièces et les paramètres globaux, ou gérez les personnes pour la détection d'occupation.",
+                "menu_options": {
+                    "add_area": "Ajouter une pièce",
+                    "manage_areas": "Gérer les pièces",
+                    "global_settings": "Paramètres globaux",
+                    "manage_people": "Gérer les personnes"
+                },
+                "menu_option_descriptions": {
+                    "add_area": "Configurer une nouvelle pièce ou un nouvel espace pour la détection d'occupation",
+                    "manage_areas": "Modifier ou supprimer des pièces déjà configurées",
+                    "global_settings": "Configurer les horaires de sommeil et les autres paramètres communs à toute l'intégration",
+                    "manage_people": "Ajouter, modifier ou supprimer des personnes pour la détection de présence pendant le sommeil"
+                }
+            },
+            "manage_areas": {
+                "title": "Gérer les pièces",
+                "description": "Sélectionnez une pièce à modifier ou à supprimer.",
+                "data": {
+                    "selected_option": "Sélectionnez une pièce"
+                }
+            },
+            "area_action": {
+                "title": "Gérer la pièce",
+                "description": "{area_name} · Usage : {purpose} · Seuil : {threshold} % · Décroissance : {decay}",
+                "menu_options": {
+                    "edit_basics": "Paramètres de base",
+                    "edit_motion": "Détecteurs de mouvement",
+                    "edit_sensors": "Capteurs complémentaires",
+                    "edit_behavior": "Comportement de détection",
+                    "edit_area": "Tout modifier (assistant)",
+                    "reset_learning_confirm": "Réinitialiser l'apprentissage",
+                    "remove_area_confirm": "Supprimer la pièce",
+                    "cancel_area_action": "Annuler"
+                },
+                "menu_option_descriptions": {
+                    "edit_basics": "Usage : {purpose} · Pièces adjacentes : {adjacent}",
+                    "edit_motion": "{motion_count} capteur(s) · pondération {weight_motion} · délai {motion_timeout}",
+                    "edit_sensors": "Portes {door_count} · Fenêtres {window_count} · Serrures {lock_count} · Volets {cover_count} · Multimédia {media_count} · Appareils {appliance_count} · Environnement {environmental_count} · Puissance {power_count} · Wi-Fi {wifi_count} · Personnalisés {custom_count}",
+                    "edit_behavior": "Seuil {threshold} % · Décroissance {decay} · Wasp in Box {wasp}",
+                    "edit_area": "Parcourir les quatre pages dans l'ordre",
+                    "reset_learning_confirm": "Effacer les probabilités a priori et les corrélations apprises pour cette pièce, en conservant sa configuration",
+                    "remove_area_confirm": "Supprimer cette pièce et toutes ses entités",
+                    "cancel_area_action": "Retour au menu principal"
+                }
+            },
+            "area_config": {
+                "title": "Pièce ({mode}) : {area_name}",
+                "description": "Configurez les capteurs et les paramètres de cette pièce.",
+                "data": {
+                    "area_id": "Pièce Home Assistant",
+                    "purpose": "Usage de la pièce",
+                    "name": "Nom de la pièce de détection"
+                },
+                "data_description": {
+                    "area_id": "Sélectionnez la pièce Home Assistant concernée par cette détection d'occupation. Son nom sera automatiquement utilisé pour l'appareil et les entités.",
+                    "purpose": "L'usage principal de la pièce détermine le comportement de décroissance. Chaque usage a sa propre demi-vie, qui influe sur la vitesse à laquelle la probabilité d'occupation diminue avec le temps.",
+                    "name": "Nom de la pièce ou de la pièce de détection. Il sera utilisé pour nommer les capteurs et l'entité d'occupation de la pièce."
+                },
+                "sections": {
+                    "motion": {
+                        "name": "Détecteurs de mouvement et de présence",
+                        "description": "Configurer les détecteurs de mouvement et de présence",
+                        "data": {
+                            "motion_sensors": "Détecteurs de mouvement/présence",
+                            "partial_coverage_sensors": "Capteurs couvrant une partie de la pièce",
+                            "whole_room_sensors": "Capteurs couvrant toute la pièce",
+                            "weight_motion": "Pondération des mouvements",
+                            "motion_timeout": "Délai de mouvement",
+                            "motion_prob_given_true": "P(Actif | Occupée)",
+                            "motion_prob_given_false": "P(Actif | Inoccupée)"
+                        },
+                        "data_description": {
+                            "motion_sensors": "Ils serviront à détecter l'occupation et la présence. Il peut s'agir de détecteurs de mouvement, d'occupation ou de présence.",
+                            "partial_coverage_sensors": "Facultatif. Capteurs ci-dessus qui ne voient qu'une partie de la pièce, comme un capteur de lit ou de fauteuil. Lorsque l'un d'eux est inactif, le suivi de la pièce n'en déduit pas qu'elle est vide. Laissez vide pour qu'il l'apprenne de lui-même.",
+                            "whole_room_sensors": "Facultatif. Capteurs ci-dessus qui voient toute la pièce, comme un capteur mmWave au plafond, au cas où le suivi de la pièce aurait appris à tort qu'il n'en couvre qu'une partie.",
+                            "weight_motion": "La pondération appliquée aux détecteurs de mouvement dans le calcul d'occupation.",
+                            "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'historique propre à chaque capteur.",
+                            "motion_prob_given_true": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce est réellement occupée. Plus la valeur est élevée (proche de 1,0), plus le détecteur est fiable lorsque la pièce est occupée. Par défaut : 0,95 (95 %).",
+                            "motion_prob_given_false": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce n'est pas occupée (taux de faux positifs). Plus la valeur est basse (proche de 0,0), moins il y a de faux positifs. Par défaut : 0,005 (0,5 %)."
+                        }
+                    },
+                    "windows_and_doors": {
+                        "name": "Fenêtres, portes, serrures et volets",
+                        "description": "Configurer les capteurs de portes, fenêtres, serrures et volets, ainsi que leurs états",
+                        "data": {
+                            "door_sensors": "Capteurs de porte",
+                            "door_active_state": "État actif des portes",
+                            "weight_door": "Pondération des portes",
+                            "lock_sensors": "Serrures",
+                            "lock_active_state": "État actif des serrures",
+                            "weight_lock": "Pondération des serrures",
+                            "window_sensors": "Capteurs de fenêtre",
+                            "window_active_state": "État actif des fenêtres",
+                            "weight_window": "Pondération des fenêtres",
+                            "cover_sensors": "Volets",
+                            "cover_active_states": "États actifs des volets",
+                            "weight_cover": "Pondération des volets"
+                        },
+                        "data_description": {
+                            "door_active_state": "État de la porte utilisé pour détecter l'occupation.",
+                            "weight_door": "La pondération appliquée aux capteurs de porte dans le calcul d'occupation.",
+                            "lock_active_state": "État de la serrure utilisé pour détecter l'occupation.",
+                            "weight_lock": "La pondération appliquée aux serrures dans le calcul d'occupation.",
+                            "window_active_state": "État de la fenêtre utilisé pour détecter l'occupation.",
+                            "weight_window": "La pondération appliquée aux capteurs de fenêtre dans le calcul d'occupation.",
+                            "cover_sensors": "Entités de type volet (stores, rideaux, portes de garage, volets roulants) qui signalent une occupation lorsque leur état change.",
+                            "cover_active_states": "États des volets qui signalent une occupation (par exemple : ouvert, en ouverture, en fermeture).",
+                            "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation."
+                        }
+                    },
+                    "wasp_in_box": {
+                        "name": "Wasp in Box",
+                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte.",
+                        "data": {
+                            "closed_door_hold": "Activer Wasp in Box",
+                            "wasp_max_duration": "Durée maximale"
+                        },
+                        "data_description": {
+                            "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Elle se libère dès qu'une porte s'ouvre. Nécessite un capteur de porte.",
+                            "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
+                        }
+                    },
+                    "media": {
+                        "name": "Lecteurs multimédias",
+                        "description": "Configurer les lecteurs multimédias et leurs états",
+                        "data": {
+                            "media_devices": "Lecteurs multimédias",
+                            "media_active_states": "États actifs des lecteurs multimédias",
+                            "weight_media": "Pondération des lecteurs multimédias"
+                        },
+                        "data_description": {
+                            "media_active_states": "États des lecteurs multimédias utilisés pour détecter l'occupation.",
+                            "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation."
+                        }
+                    },
+                    "appliances": {
+                        "name": "Appareils",
+                        "description": "Configurer les appareils et leurs états",
+                        "data": {
+                            "appliances": "Appareils",
+                            "appliance_active_states": "États actifs des appareils",
+                            "button_sensors": "Boutons de présence et entités d'événement",
+                            "button_pulse_duration": "Durée d'impulsion des boutons",
+                            "weight_appliance": "Pondération des appareils",
+                            "weight_button": "Pondération des boutons"
+                        },
+                        "data_description": {
+                            "appliance_active_states": "États des appareils utilisés pour détecter l'occupation.",
+                            "weight_appliance": "La pondération appliquée aux appareils dans le calcul d'occupation.",
+                            "weight_button": "La pondération appliquée aux appuis sur les boutons dans le calcul d'occupation.",
+                            "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes)."
+                        }
+                    },
+                    "environmental": {
+                        "name": "Capteurs environnementaux",
+                        "description": "Configurer les capteurs environnementaux",
+                        "data": {
+                            "illuminance_sensors": "Capteurs de luminosité",
+                            "humidity_sensors": "Capteurs d'humidité",
+                            "temperature_sensors": "Capteurs de température",
+                            "co2_sensors": "Capteurs de CO2",
+                            "co_sensors": "Capteurs de CO (monoxyde de carbone)",
+                            "sound_pressure_sensors": "Capteurs de pression acoustique (décibels)",
+                            "pressure_sensors": "Capteurs de pression atmosphérique",
+                            "air_quality_sensors": "Capteurs d'indice de qualité de l'air",
+                            "voc_sensors": "Capteurs de COV (composés organiques volatils)",
+                            "pm25_sensors": "Capteurs de PM2,5 (particules fines)",
+                            "pm10_sensors": "Capteurs de PM10 (particules)",
+                            "weight_environmental": "Pondération environnementale"
+                        },
+                        "data_description": {
+                            "co2_sensors": "Capteurs de dioxyde de carbone détectant la hausse du taux de CO2 due à la respiration humaine, signe d'occupation.",
+                            "co_sensors": "Capteurs de monoxyde de carbone détectant la hausse du taux de CO due aux sources de combustion et à l'activité humaine (cuisine, chauffage), signe d'occupation.",
+                            "sound_pressure_sensors": "Capteurs de pression acoustique (décibels) détectant le bruit lié à l'activité humaine, signe d'occupation.",
+                            "pressure_sensors": "Capteurs de pression atmosphérique détectant les variations subtiles dues au chauffage, à la ventilation et à la présence humaine, signe d'occupation.",
+                            "air_quality_sensors": "Capteurs d'indice de qualité de l'air détectant les variations générales de la qualité de l'air, signe d'occupation.",
+                            "voc_sensors": "Capteurs de composés organiques volatils détectant les signatures chimiques de la présence humaine, signe d'occupation.",
+                            "pm25_sensors": "Capteurs de particules PM2,5 détectant les particules fines issues de l'activité humaine, signe d'occupation.",
+                            "pm10_sensors": "Capteurs de particules PM10 détectant les particules grossières issues de l'activité humaine, signe d'occupation.",
+                            "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation."
+                        }
+                    },
+                    "power": {
+                        "name": "Capteurs de puissance",
+                        "description": "Configurer les capteurs de consommation électrique",
+                        "data": {
+                            "power_sensors": "Capteurs de puissance",
+                            "weight_power": "Pondération de la puissance"
+                        },
+                        "data_description": {
+                            "power_sensors": "Capteurs mesurant la puissance consommée (W/kW). Une consommation supérieure au niveau de référence indique l'utilisation d'un appareil et donc une occupation probable.",
+                            "weight_power": "La pondération appliquée aux capteurs de puissance dans le calcul d'occupation."
+                        }
+                    },
+                    "wifi_clients": {
+                        "name": "Capteurs de clients Wi-Fi",
+                        "description": "Configurer les capteurs de nombre de clients Wi-Fi (par exemple les capteurs de clients connectés UniFi)",
+                        "data": {
+                            "wifi_clients_sensors": "Capteurs de nombre de clients Wi-Fi",
+                            "weight_wifi_clients": "Pondération des clients Wi-Fi"
+                        },
+                        "data_description": {
+                            "wifi_clients_sensors": "Capteurs numériques indiquant le nombre de clients Wi-Fi connectés à un SSID ou à un point d'accès (par exemple les capteurs de clients connectés de UniFi Network). La plage active par défaut considère toute valeur supérieure ou égale à 1 comme un indice de présence, sans limite haute. Le seuil pertinent varie beaucoup d'un réseau à l'autre (un SSID invité peut osciller entre 0 et 1, un SSID de bureau entre 5 et 45) : ajustez le comportement attendu de chaque pièce en choisissant les capteurs inclus.",
+                            "weight_wifi_clients": "La pondération appliquée aux capteurs de nombre de clients Wi-Fi dans le calcul d'occupation."
+                        }
+                    },
+                    "custom": {
+                        "name": "Capteurs personnalisés",
+                        "description": "Configurer des entités personnalisées qui ne correspondent à aucun autre type de capteur (par exemple un capteur MQTT ou HASS.Agent). Aucun filtre de domaine ni de device_class n'est appliqué.",
+                        "data": {
+                            "custom_binary_sensors": "Capteurs binaires personnalisés",
+                            "custom_binary_active_states": "États actifs des capteurs binaires personnalisés",
+                            "weight_custom_binary": "Pondération des capteurs binaires personnalisés",
+                            "custom_numeric_sensors": "Capteurs numériques personnalisés",
+                            "custom_numeric_active_min": "Minimum actif des capteurs numériques personnalisés",
+                            "custom_numeric_active_max": "Maximum actif des capteurs numériques personnalisés",
+                            "weight_custom_numeric": "Pondération des capteurs numériques personnalisés"
+                        },
+                        "data_description": {
+                            "custom_binary_sensors": "N'importe quelle entité, sans filtre de domaine ni de device_class, pour les capteurs refusés par les sections typées actuelles (par exemple un capteur MQTT ou HASS.Agent signalant un état personnalisé de type on/off).",
+                            "custom_binary_active_states": "État(s) considéré(s) comme un indice « actif » d'occupation pour ces entités. Saisissez une valeur personnalisée si votre capteur ne signale pas on/off.",
+                            "weight_custom_binary": "La pondération appliquée aux capteurs binaires personnalisés dans le calcul d'occupation.",
+                            "custom_numeric_sensors": "N'importe quelle entité numérique, sans filtre de domaine ni de device_class, pour les capteurs refusés par les sections typées actuelles.",
+                            "custom_numeric_active_min": "Valeur minimale (incluse) considérée comme un indice de présence.",
+                            "custom_numeric_active_max": "Valeur maximale (incluse) considérée comme un indice de présence.",
+                            "weight_custom_numeric": "La pondération appliquée aux capteurs numériques personnalisés dans le calcul d'occupation."
+                        }
+                    },
+                    "parameters": {
+                        "name": "Paramètres avancés",
+                        "description": "Configurer les paramètres avancés de la détection d'occupation",
+                        "data": {
+                            "threshold": "Seuil d'occupation (%)",
+                            "decay_enabled": "Activer la décroissance temporelle",
+                            "decay_half_life": "Demi-vie de décroissance",
+                            "min_prior_override": "Probabilité a priori minimale imposée"
+                        },
+                        "data_description": {
+                            "threshold": "Seuil de probabilité au-delà duquel la pièce est considérée comme occupée.",
+                            "decay_enabled": "Active ou non la décroissance de la probabilité d'occupation au fil du temps.",
+                            "decay_half_life": "Durée au bout de laquelle la probabilité d'occupation est divisée par deux. Indiquez 0 pour utiliser la valeur par défaut liée à l'usage, ou une valeur comprise entre 10 secondes et 1 heure pour la remplacer. Avec 0, le système utilise automatiquement la demi-vie adaptée à l'usage choisi pour la pièce.",
+                            "min_prior_override": "Probabilité a priori minimale utilisée quels que soient les comportements appris. La probabilité a priori (probabilité d'occupation de référence) ne descendra jamais sous cette valeur, ce qui est utile pour les pièces qui doivent toujours conserver une probabilité d'occupation de base. Indiquez 0,0 pour désactiver (par défaut)."
+                        }
+                    }
+                }
+            },
+            "area_basics": {
+                "title": "Pièce ({mode}) : {area_name}",
+                "description": "Sélectionnez la pièce Home Assistant et son usage principal.",
+                "data": {
+                    "area_id": "Pièce Home Assistant",
+                    "purpose": "Usage de la pièce",
+                    "adjacent_areas": "Pièces adjacentes"
+                },
+                "data_description": {
+                    "area_id": "Sélectionnez la pièce Home Assistant concernée par cette détection d'occupation. Son nom sera automatiquement utilisé pour l'appareil et les entités.",
+                    "purpose": "L'usage principal de la pièce détermine le comportement de décroissance. Chaque usage a sa propre demi-vie, qui influe sur la vitesse à laquelle la probabilité d'occupation diminue avec le temps.",
+                    "adjacent_areas": "Autres pièces configurées physiquement reliées à celle-ci (par exemple un couloir donnant sur une chambre). La sélection est réciproque : ajouter une pièce ici ajoute aussi celle-ci à la liste de ses voisines. L'intégration apprend les schémas de passage entre pièces adjacentes et s'en sert pour renforcer la probabilité d'une voisine et ralentir sa décroissance lorsque ses sorties habituelles restent calmes."
+                }
+            },
+            "area_motion": {
+                "title": "Détecteurs de mouvement — {area_name}",
+                "description": "Configurez les détecteurs de mouvement et de présence de cette pièce. Au moins un détecteur de mouvement est requis.",
+                "data": {
+                    "motion_sensors": "Détecteurs de mouvement/présence",
+                    "partial_coverage_sensors": "Capteurs couvrant une partie de la pièce",
+                    "whole_room_sensors": "Capteurs couvrant toute la pièce",
+                    "weight_motion": "Pondération des mouvements",
+                    "motion_timeout": "Délai de mouvement",
+                    "motion_prob_given_true": "P(Actif | Occupée)",
+                    "motion_prob_given_false": "P(Actif | Inoccupée)"
+                },
+                "data_description": {
+                    "motion_sensors": "Ils serviront à détecter l'occupation et la présence. Il peut s'agir de détecteurs de mouvement, d'occupation ou de présence.",
+                    "partial_coverage_sensors": "Facultatif. Capteurs ci-dessus qui ne voient qu'une partie de la pièce, comme un capteur de lit ou de fauteuil. Lorsque l'un d'eux est inactif, le suivi de la pièce n'en déduit pas qu'elle est vide. Laissez vide pour qu'il l'apprenne de lui-même.",
+                    "whole_room_sensors": "Facultatif. Capteurs ci-dessus qui voient toute la pièce, comme un capteur mmWave au plafond, au cas où le suivi de la pièce aurait appris à tort qu'il n'en couvre qu'une partie.",
+                    "weight_motion": "La pondération appliquée aux détecteurs de mouvement dans le calcul d'occupation.",
+                    "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'historique propre à chaque capteur.",
+                    "motion_prob_given_true": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce est réellement occupée. Plus la valeur est élevée (proche de 1,0), plus le détecteur est fiable lorsque la pièce est occupée. Par défaut : 0,95 (95 %).",
+                    "motion_prob_given_false": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce n'est pas occupée (taux de faux positifs). Plus la valeur est basse (proche de 0,0), moins il y a de faux positifs. Par défaut : 0,005 (0,5 %)."
+                }
+            },
+            "area_sensors": {
+                "title": "Capteurs complémentaires — {area_name}",
+                "description": "Configurez les portes, fenêtres, lecteurs multimédias, appareils, capteurs environnementaux et capteurs de puissance. Toutes les sections sont facultatives.",
+                "sections": {
+                    "windows_and_doors": {
+                        "name": "Fenêtres, portes, serrures et volets",
+                        "description": "Configurer les capteurs de portes, fenêtres, serrures et volets, ainsi que leurs états",
+                        "data": {
+                            "door_sensors": "Capteurs de porte",
+                            "door_active_state": "État actif des portes",
+                            "weight_door": "Pondération des portes",
+                            "lock_sensors": "Serrures",
+                            "lock_active_state": "État actif des serrures",
+                            "weight_lock": "Pondération des serrures",
+                            "window_sensors": "Capteurs de fenêtre",
+                            "window_active_state": "État actif des fenêtres",
+                            "weight_window": "Pondération des fenêtres",
+                            "cover_sensors": "Volets",
+                            "cover_active_states": "États actifs des volets",
+                            "weight_cover": "Pondération des volets"
+                        },
+                        "data_description": {
+                            "door_active_state": "État de la porte utilisé pour détecter l'occupation.",
+                            "weight_door": "La pondération appliquée aux capteurs de porte dans le calcul d'occupation.",
+                            "lock_active_state": "État de la serrure utilisé pour détecter l'occupation.",
+                            "weight_lock": "La pondération appliquée aux serrures dans le calcul d'occupation.",
+                            "window_active_state": "État de la fenêtre utilisé pour détecter l'occupation.",
+                            "weight_window": "La pondération appliquée aux capteurs de fenêtre dans le calcul d'occupation.",
+                            "cover_sensors": "Entités de type volet (stores, rideaux, portes de garage, volets roulants) qui signalent une occupation lorsque leur état change.",
+                            "cover_active_states": "États des volets qui signalent une occupation (par exemple : ouvert, en ouverture, en fermeture).",
+                            "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation."
+                        }
+                    },
+                    "media": {
+                        "name": "Lecteurs multimédias",
+                        "description": "Configurer les lecteurs multimédias et leurs états",
+                        "data": {
+                            "media_devices": "Lecteurs multimédias",
+                            "media_active_states": "États actifs des lecteurs multimédias",
+                            "weight_media": "Pondération des lecteurs multimédias"
+                        },
+                        "data_description": {
+                            "media_active_states": "États des lecteurs multimédias utilisés pour détecter l'occupation.",
+                            "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation."
+                        }
+                    },
+                    "appliances": {
+                        "name": "Appareils",
+                        "description": "Configurer les appareils et leurs états",
+                        "data": {
+                            "appliances": "Appareils",
+                            "appliance_active_states": "États actifs des appareils",
+                            "button_sensors": "Boutons de présence et entités d'événement",
+                            "button_pulse_duration": "Durée d'impulsion des boutons",
+                            "weight_appliance": "Pondération des appareils",
+                            "weight_button": "Pondération des boutons"
+                        },
+                        "data_description": {
+                            "appliance_active_states": "États des appareils utilisés pour détecter l'occupation.",
+                            "weight_appliance": "La pondération appliquée aux appareils dans le calcul d'occupation.",
+                            "weight_button": "La pondération appliquée aux appuis sur les boutons dans le calcul d'occupation.",
+                            "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes)."
+                        }
+                    },
+                    "environmental": {
+                        "name": "Capteurs environnementaux",
+                        "description": "Configurer les capteurs environnementaux",
+                        "data": {
+                            "illuminance_sensors": "Capteurs de luminosité",
+                            "humidity_sensors": "Capteurs d'humidité",
+                            "temperature_sensors": "Capteurs de température",
+                            "co2_sensors": "Capteurs de CO2",
+                            "co_sensors": "Capteurs de CO (monoxyde de carbone)",
+                            "sound_pressure_sensors": "Capteurs de pression acoustique (décibels)",
+                            "pressure_sensors": "Capteurs de pression atmosphérique",
+                            "air_quality_sensors": "Capteurs d'indice de qualité de l'air",
+                            "voc_sensors": "Capteurs de COV (composés organiques volatils)",
+                            "pm25_sensors": "Capteurs de PM2,5 (particules fines)",
+                            "pm10_sensors": "Capteurs de PM10 (particules)",
+                            "weight_environmental": "Pondération environnementale"
+                        },
+                        "data_description": {
+                            "co2_sensors": "Capteurs de dioxyde de carbone détectant la hausse du taux de CO2 due à la respiration humaine, signe d'occupation.",
+                            "co_sensors": "Capteurs de monoxyde de carbone détectant la hausse du taux de CO due aux sources de combustion et à l'activité humaine (cuisine, chauffage), signe d'occupation.",
+                            "sound_pressure_sensors": "Capteurs de pression acoustique (décibels) détectant le bruit lié à l'activité humaine, signe d'occupation.",
+                            "pressure_sensors": "Capteurs de pression atmosphérique détectant les variations subtiles dues au chauffage, à la ventilation et à la présence humaine, signe d'occupation.",
+                            "air_quality_sensors": "Capteurs d'indice de qualité de l'air détectant les variations générales de la qualité de l'air, signe d'occupation.",
+                            "voc_sensors": "Capteurs de composés organiques volatils détectant les signatures chimiques de la présence humaine, signe d'occupation.",
+                            "pm25_sensors": "Capteurs de particules PM2,5 détectant les particules fines issues de l'activité humaine, signe d'occupation.",
+                            "pm10_sensors": "Capteurs de particules PM10 détectant les particules grossières issues de l'activité humaine, signe d'occupation.",
+                            "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation."
+                        }
+                    },
+                    "power": {
+                        "name": "Capteurs de puissance",
+                        "description": "Configurer les capteurs de consommation électrique",
+                        "data": {
+                            "power_sensors": "Capteurs de puissance",
+                            "weight_power": "Pondération de la puissance"
+                        },
+                        "data_description": {
+                            "power_sensors": "Capteurs mesurant la puissance consommée (W/kW). Une consommation supérieure au niveau de référence indique l'utilisation d'un appareil et donc une occupation probable.",
+                            "weight_power": "La pondération appliquée aux capteurs de puissance dans le calcul d'occupation."
+                        }
+                    },
+                    "wifi_clients": {
+                        "name": "Capteurs de clients Wi-Fi",
+                        "description": "Configurer les capteurs de nombre de clients Wi-Fi (par exemple les capteurs de clients connectés UniFi)",
+                        "data": {
+                            "wifi_clients_sensors": "Capteurs de nombre de clients Wi-Fi",
+                            "weight_wifi_clients": "Pondération des clients Wi-Fi"
+                        },
+                        "data_description": {
+                            "wifi_clients_sensors": "Capteurs numériques indiquant le nombre de clients Wi-Fi connectés à un SSID ou à un point d'accès (par exemple les capteurs de clients connectés de UniFi Network). La plage active par défaut considère toute valeur supérieure ou égale à 1 comme un indice de présence, sans limite haute. Le seuil pertinent varie beaucoup d'un réseau à l'autre (un SSID invité peut osciller entre 0 et 1, un SSID de bureau entre 5 et 45) : ajustez le comportement attendu de chaque pièce en choisissant les capteurs inclus.",
+                            "weight_wifi_clients": "La pondération appliquée aux capteurs de nombre de clients Wi-Fi dans le calcul d'occupation."
+                        }
+                    },
+                    "custom": {
+                        "name": "Capteurs personnalisés",
+                        "description": "Configurer des entités personnalisées qui ne correspondent à aucun autre type de capteur (par exemple un capteur MQTT ou HASS.Agent). Aucun filtre de domaine ni de device_class n'est appliqué.",
+                        "data": {
+                            "custom_binary_sensors": "Capteurs binaires personnalisés",
+                            "custom_binary_active_states": "États actifs des capteurs binaires personnalisés",
+                            "weight_custom_binary": "Pondération des capteurs binaires personnalisés",
+                            "custom_numeric_sensors": "Capteurs numériques personnalisés",
+                            "custom_numeric_active_min": "Minimum actif des capteurs numériques personnalisés",
+                            "custom_numeric_active_max": "Maximum actif des capteurs numériques personnalisés",
+                            "weight_custom_numeric": "Pondération des capteurs numériques personnalisés"
+                        },
+                        "data_description": {
+                            "custom_binary_sensors": "N'importe quelle entité, sans filtre de domaine ni de device_class, pour les capteurs refusés par les sections typées actuelles (par exemple un capteur MQTT ou HASS.Agent signalant un état personnalisé de type on/off).",
+                            "custom_binary_active_states": "État(s) considéré(s) comme un indice « actif » d'occupation pour ces entités. Saisissez une valeur personnalisée si votre capteur ne signale pas on/off.",
+                            "weight_custom_binary": "La pondération appliquée aux capteurs binaires personnalisés dans le calcul d'occupation.",
+                            "custom_numeric_sensors": "N'importe quelle entité numérique, sans filtre de domaine ni de device_class, pour les capteurs refusés par les sections typées actuelles.",
+                            "custom_numeric_active_min": "Valeur minimale (incluse) considérée comme un indice de présence.",
+                            "custom_numeric_active_max": "Valeur maximale (incluse) considérée comme un indice de présence.",
+                            "weight_custom_numeric": "La pondération appliquée aux capteurs numériques personnalisés dans le calcul d'occupation."
+                        }
+                    }
+                }
+            },
+            "area_sensors_menu": {
+                "title": "Capteurs complémentaires",
+                "description": "{area_name} : choisissez un groupe de capteurs à modifier. Chaque groupe est enregistré séparément.",
+                "menu_options": {
+                    "edit_sensors_windows_and_doors": "Fenêtres, portes, serrures et volets",
+                    "edit_sensors_media": "Lecteurs multimédias",
+                    "edit_sensors_appliances": "Appareils",
+                    "edit_sensors_environmental": "Capteurs environnementaux",
+                    "edit_sensors_power": "Capteurs de puissance",
+                    "edit_sensors_wifi_clients": "Capteurs de clients Wi-Fi",
+                    "edit_sensors_custom": "Capteurs personnalisés",
+                    "cancel_sensors_menu": "Retour"
+                },
+                "menu_option_descriptions": {
+                    "edit_sensors_windows_and_doors": "Portes {door_count} · Fenêtres {window_count} · Serrures {lock_count} · Volets {cover_count}",
+                    "edit_sensors_media": "{media_count} configuré(s)",
+                    "edit_sensors_appliances": "{appliance_count} appareil(s) · {button_count} bouton(s) configuré(s)",
+                    "edit_sensors_environmental": "{environmental_count} configuré(s)",
+                    "edit_sensors_power": "{power_count} configuré(s)",
+                    "edit_sensors_wifi_clients": "{wifi_count} configuré(s)",
+                    "edit_sensors_custom": "{custom_count} configuré(s)",
+                    "cancel_sensors_menu": "Retour au menu de la pièce"
+                }
+            },
+            "area_behavior": {
+                "title": "Comportement de détection — {area_name}",
+                "description": "Configurez le seuil d'occupation, la décroissance temporelle et Wasp in Box.",
+                "data": {
+                    "threshold": "Seuil d'occupation (%)",
+                    "decay_enabled": "Activer la décroissance temporelle",
+                    "decay_half_life": "Demi-vie de décroissance",
+                    "min_prior_override": "Probabilité a priori minimale imposée",
+                    "exclude_from_all_areas": "Exclure de « Toutes les pièces »"
+                },
+                "data_description": {
+                    "threshold": "Seuil de probabilité au-delà duquel la pièce est considérée comme occupée.",
+                    "decay_enabled": "Active ou non la décroissance de la probabilité d'occupation au fil du temps.",
+                    "decay_half_life": "Durée au bout de laquelle la probabilité d'occupation est divisée par deux. Indiquez 0 pour utiliser la valeur par défaut liée à l'usage, ou une valeur comprise entre 10 secondes et 1 heure pour la remplacer.",
+                    "min_prior_override": "Probabilité a priori minimale utilisée quels que soient les comportements appris. Indiquez 0,0 pour désactiver (par défaut).",
+                    "exclude_from_all_areas": "Une fois activé, cette pièce ne contribue plus aux capteurs agrégés « Toutes les pièces ». Utile pour les garages, allées et espaces extérieurs."
+                },
+                "sections": {
+                    "wasp_in_box": {
+                        "name": "Wasp in Box",
+                        "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte.",
+                        "data": {
+                            "closed_door_hold": "Activer Wasp in Box",
+                            "wasp_max_duration": "Durée maximale"
+                        },
+                        "data_description": {
+                            "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Elle se libère dès qu'une porte s'ouvre. Nécessite un capteur de porte.",
+                            "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
+                        }
+                    }
+                }
+            },
+            "remove_area": {
+                "title": "Supprimer la pièce ?",
+                "description": "Voulez-vous vraiment supprimer cette pièce et toutes ses entités ?",
+                "menu_options": {
+                    "confirm_remove_area": "Oui, supprimer la pièce",
+                    "cancel_remove_area": "Annuler"
+                }
+            },
+            "reset_learning": {
+                "title": "Réinitialiser l'historique appris ?",
+                "description": "Cette action efface l'historique d'occupation appris de la pièce (probabilités a priori, corrélations, intervalles et caches) sans supprimer la pièce ni la configuration de ses capteurs. Le prochain cycle d'analyse reconstruira l'apprentissage à partir des données actuelles de l'enregistreur de Home Assistant.\n\nUtilisez-la si le comportement de la pièce n'est plus à jour (par exemple si son usage a changé, ou si vous avez reconfiguré des capteurs et que l'ancien apprentissage interfère).",
+                "menu_options": {
+                    "confirm_reset_learning": "Oui, réinitialiser l'apprentissage",
+                    "cancel_reset_learning": "Annuler"
+                }
+            },
+            "global_settings": {
+                "title": "Paramètres globaux",
+                "description": "Configurez les paramètres globaux qui s'appliquent à toutes les pièces",
+                "data": {
+                    "sleep_start": "Heure de début du sommeil",
+                    "sleep_end": "Heure de fin du sommeil",
+                    "health_enabled": "Surveillance de l'état des capteurs",
+                    "sensor_precision": "Précision de l'état des capteurs (décimales)",
+                    "away_mode_entity": "Entité du mode absence"
+                },
+                "data_description": {
+                    "sleep_start": "Heure de début de votre période de sommeil. Les pièces ayant l'usage « Sommeil » utilisent leur demi-vie de décroissance configurée pendant cette période.",
+                    "sleep_end": "Heure de fin de votre période de sommeil. En dehors de ces heures, les pièces ayant l'usage « Sommeil » se comportent comme des pièces « Détente ».",
+                    "health_enabled": "Une fois activée, l'intégration signale dans les réparations de Home Assistant les capteurs bloqués, indisponibles ou jamais déclenchés, ainsi que les cycles d'analyse lents ou en échec. Désactivez-la pour faire taire toutes les réparations de cette intégration ; celles déjà signalées seront effacées au prochain cycle d'analyse.",
+                    "sensor_precision": "Des valeurs plus faibles réduisent nettement les écritures des capteurs de diagnostic dans la base de l'enregistreur. 0 est recommandé, sauf besoin d'une résolution inférieure au pour cent.",
+                    "away_mode_entity": "Facultatif. Entité booléenne (input_boolean, binary_sensor ou switch) active lorsque le foyer est absent, comme un interrupteur de mode vacances. Tant qu'elle est active, les périodes d'absence sont exclues de l'apprentissage et les alertes de capteurs inactifs ou jamais déclenchés sont suspendues. Si elle est renseignée, elle remplace le suivi des personnes et des appareils pour les alertes. Laissez vide pour n'utiliser le suivi des personnes que pour les alertes."
+                }
+            },
+            "manage_people": {
+                "title": "Gérer les personnes",
+                "description": "Configurez les personnes pour la détection de présence pendant le sommeil. Chaque personne nécessite une entité personne Home Assistant et un capteur de confiance de sommeil issu de l'application Companion.",
+                "data": {
+                    "selected_option": "Sélectionnez une personne"
+                }
+            },
+            "person_action": {
+                "title": "Gérer la personne",
+                "description": "Choisissez une action pour cette personne.",
+                "menu_options": {
+                    "edit_person": "Modifier la personne",
+                    "remove_person_confirm": "Supprimer la personne",
+                    "cancel_person_action": "Annuler"
+                }
+            },
+            "remove_person": {
+                "title": "Supprimer la personne ?",
+                "description": "Voulez-vous vraiment retirer cette personne du suivi du sommeil ?",
+                "menu_options": {
+                    "confirm_remove_person": "Oui, supprimer la personne",
+                    "cancel_remove_person": "Annuler"
+                }
+            },
+            "person_config": {
+                "title": "Configurer la personne",
+                "description": "Configurez le suivi du sommeil d'une personne. L'entité personne fournit l'état présent/absent. Les capteurs de sommeil peuvent être numériques (par exemple une confiance de sommeil de 0 à 100 %) ou binaires (par exemple un capteur de présence au lit).",
+                "data": {
+                    "person_entity": "Personne",
+                    "sleep_sensors": "Capteurs de sommeil",
+                    "sleep_area_id": "Pièce de sommeil",
+                    "confidence_threshold": "Seuil de confiance du sommeil (%)",
+                    "device_tracker": "Suivi d'appareil"
+                },
+                "data_description": {
+                    "person_entity": "Sélectionnez l'entité personne Home Assistant. Elle fournit l'état home/not_home.",
+                    "sleep_sensors": "Sélectionnez un ou plusieurs capteurs de détection du sommeil. Les capteurs numériques (par exemple une confiance de sommeil de 0 à 100 %) et binaires (par exemple un capteur de présence au lit, le mode de concentration Sommeil) sont pris en charge. Un seul capteur actif suffit à considérer la personne endormie.",
+                    "sleep_area_id": "Sélectionnez la pièce où dort cette personne (par exemple une chambre).",
+                    "confidence_threshold": "Pourcentage minimal pour considérer la personne endormie. S'applique uniquement aux capteurs numériques. Par défaut : 75 %.",
+                    "device_tracker": "Détection présent/absent à l'aide d'une entité de suivi d'appareil spécifique. Si elle est renseignée, elle remplace l'état de l'entité personne. Laissez vide pour utiliser l'entité personne."
+                }
+            }
+        },
+        "error": {
+            "area_required": "La sélection d'une pièce est requise.",
+            "area_not_found": "La pièce sélectionnée n'existe plus dans Home Assistant.",
+            "area_already_configured": "Cette pièce est déjà configurée.",
+            "purpose_required": "L'usage est requis.",
+            "motion_required": "Au moins un détecteur de mouvement est requis.",
+            "prob_true_must_exceed_false": "P(Actif | Occupée) doit être supérieure à P(Actif | Inoccupée).",
+            "coverage_in_both": "Un capteur ne peut pas couvrir à la fois une partie de la pièce et toute la pièce.",
+            "coverage_not_motion": "Les paramètres de couverture ne peuvent désigner que les détecteurs de mouvement/présence de cette pièce.",
+            "invalid_threshold": "Le seuil doit être compris entre 1 et 100.",
+            "invalid_weight": "La pondération doit être comprise entre 0 et 1.",
+            "invalid_decay_half_life": "La demi-vie de décroissance doit valoir 0 (valeur par défaut de l'usage) ou être comprise entre 10 secondes et 1 heure.",
+            "invalid_button_pulse_duration": "La durée d'impulsion des boutons doit être comprise entre 5 secondes et 10 minutes.",
+            "media_states_required": "Les états actifs des lecteurs multimédias sont requis lorsque des lecteurs sont configurés.",
+            "appliance_states_required": "Les états actifs des appareils sont requis lorsque des appareils sont configurés.",
+            "door_state_required": "L'état actif des portes est requis lorsque des capteurs de porte sont configurés.",
+            "lock_state_required": "L'état actif des serrures est requis lorsque des serrures sont configurées.",
+            "window_state_required": "L'état actif des fenêtres est requis lorsque des capteurs de fenêtre sont configurés.",
+            "cover_states_required": "Les états actifs des volets sont requis lorsque des volets sont configurés.",
+            "custom_binary_states_required": "Les états actifs des capteurs binaires personnalisés sont requis lorsque de tels capteurs sont configurés.",
+            "custom_numeric_range_invalid": "Le minimum actif des capteurs numériques personnalisés doit être inférieur au maximum actif.",
+            "person_entity_required": "Une entité personne est requise.",
+            "person_already_configured": "Cette personne est déjà configurée.",
+            "sleep_sensor_required": "Au moins un capteur de sommeil est requis.",
+            "sleep_area_required": "Une pièce de sommeil est requise.",
+            "confidence_not_number": "Le seuil de confiance doit être un nombre.",
+            "invalid_selection": "Sélection invalide. Veuillez réessayer.",
+            "unknown": "Une erreur inattendue s'est produite."
+        }
+    },
+    "entity": {
+        "binary_sensor": {
+            "occupancy_status": {
+                "name": "État d'occupation"
+            },
+            "wasp_in_box": {
+                "name": "Wasp in Box"
+            },
+            "sleeping": {
+                "name": "Sommeil"
+            }
+        },
+        "sensor": {
+            "occupancy_probability": {
+                "name": "Probabilité d'occupation"
+            },
+            "prior_probability": {
+                "name": "Probabilité a priori"
+            },
+            "decay_status": {
+                "name": "État de la décroissance"
+            },
+            "detected_activity": {
+                "name": "Activité détectée",
+                "state": {
+                    "idle": "Inactif",
+                    "unoccupied": "Inoccupée",
+                    "sleeping": "Sommeil",
+                    "napping": "Sieste",
+                    "relaxing": "Détente",
+                    "reading": "Lecture",
+                    "watching_tv": "Télévision",
+                    "listening_to_music": "Écoute de musique",
+                    "gaming": "Jeu vidéo",
+                    "working": "Travail",
+                    "studying": "Études",
+                    "call": "Appel téléphonique ou visio",
+                    "cooking": "Cuisine",
+                    "barbecue": "Barbecue",
+                    "eating": "Repas",
+                    "washing_up": "Vaisselle",
+                    "showering": "Douche",
+                    "bathing": "Bain",
+                    "using_the_toilet": "Toilettes",
+                    "getting_ready": "Préparation",
+                    "guests": "Invités",
+                    "socialising": "Moment convivial",
+                    "playing": "Jeux",
+                    "childcare": "Garde d'enfants",
+                    "pets": "Animaux",
+                    "exercising": "Sport",
+                    "hobby": "Loisir",
+                    "diy": "Bricolage",
+                    "gardening": "Jardinage",
+                    "car": "Voiture (entretien ou utilisation)",
+                    "cleaning": "Ménage",
+                    "tidying": "Rangement",
+                    "laundry": "Lessive",
+                    "storage": "Prise ou dépôt d'affaires",
+                    "passing_through": "Passage",
+                    "arriving_or_leaving": "Arrivée ou départ",
+                    "other": "Autre"
+                }
+            },
+            "activity_confidence": {
+                "name": "Confiance de l'activité"
+            },
+            "evidence": {
+                "name": "Indices"
+            },
+            "presence_confidence": {
+                "name": "Confiance de présence"
+            },
+            "environmental_confidence": {
+                "name": "Confiance environnementale"
+            },
+            "sensor_health": {
+                "name": "État des capteurs"
+            },
+            "accuracy": {
+                "name": "Précision"
+            }
+        },
+        "number": {
+            "threshold": {
+                "name": "Seuil d'occupation"
+            }
+        }
+    },
+    "services": {
+        "run_analysis": {
+            "name": "Lancer l'analyse",
+            "description": "Lance l'analyse de toutes les pièces de l'instance Area Occupancy Detection."
+        },
+        "export_config": {
+            "name": "Exporter la configuration",
+            "description": "Exporte la configuration complète de l'intégration au format YAML."
+        },
+        "purge_area_history": {
+            "name": "Purger l'historique de la pièce",
+            "description": "Supprime tout l'historique appris d'une pièce configurée (probabilités a priori, corrélations, intervalles, agrégats, intervalles d'occupation en cache) sans retirer la pièce de l'intégration. À utiliser lorsque le comportement appris d'une pièce n'est plus pertinent et que l'intégration doit tout réapprendre.",
+            "fields": {
+                "area_id": {
+                    "name": "Pièce",
+                    "description": "La pièce Home Assistant dont l'historique appris doit être purgé."
+                }
+            }
+        },
+        "backfill_room_tracker": {
+            "name": "Rétro-alimenter le suivi de pièce",
+            "description": "Reconstruit dès maintenant l'historique du suivi de pièce à partir de l'enregistreur et l'ajuste, afin qu'une pièce puisse passer de la décroissance à son suivi sans attendre une semaine d'historique en direct. L'historique en direct d'une pièce est conservé s'il est déjà plus long.",
+            "fields": {
+                "area_id": {
+                    "name": "Pièce",
+                    "description": "La pièce à rétro-alimenter. Laissez vide pour toutes les pièces."
+                },
+                "days": {
+                    "name": "Jours",
+                    "description": "Nombre de jours d'historique de l'enregistreur à rejouer (de 1 à 14). L'enregistreur conserve 10 jours, sauf configuration contraire."
+                }
+            }
+        },
+        "export_training_data": {
+            "name": "Exporter les données d'entraînement",
+            "description": "Écrit une copie anonymisée de l'historique récent de l'enregistreur dans un fichier du dossier de configuration de Home Assistant, à vérifier puis à joindre à une issue afin d'entraîner un modèle sur davantage de logements. Les entités et les pièces deviennent des numéros, les dates sont supprimées et rien n'est envoyé nulle part.",
+            "fields": {
+                "days": {
+                    "name": "Jours",
+                    "description": "Nombre de jours d'historique de l'enregistreur à exporter (de 1 à 14). L'enregistreur conserve 10 jours, sauf configuration contraire."
+                }
+            }
+        },
+        "get_time_priors": {
+            "name": "Obtenir les probabilités a priori horaires",
+            "description": "Renvoie, pour chaque pièce, la prévision hebdomadaire apprise des probabilités d'occupation a priori : pour chaque créneau de la semaine (jour × heure), la probabilité que la pièce soit habituellement occupée. Contrairement au capteur de probabilité d'occupation (estimation de l'état actuel), ce service expose les probabilités a priori des créneaux à venir afin que d'autres intégrations puissent établir un profil d'occupation prévisionnel, par exemple pour préchauffer une pièce avant son occupation habituelle. Renvoie uniquement des données de réponse.",
+            "fields": {
+                "area_id": {
+                    "name": "Pièce",
+                    "description": "Pièce Home Assistant facultative. Si elle est omise, la prévision de toutes les pièces configurées est renvoyée. Les identifiants agrégés (all_areas et floor_[floor_id]) sont également acceptés, mais le sélecteur ne propose que les vraies pièces Home Assistant : passez un identifiant agrégé en mode YAML."
+                }
+            }
+        },
+        "set_area_option": {
+            "name": "Définir une option de pièce",
+            "description": "Modifie les réglages de détection d'une pièce configurée depuis une automatisation ou un script. Les valeurs passent par la même validation et la même gestion des valeurs par défaut liées à l'usage que l'interface de configuration, si bien qu'une automatisation ne peut pas placer une pièce dans un état que l'interface refuserait. La configuration structurelle (entités rattachées à une pièce, pièces adjacentes) n'est volontairement pas modifiable ici.",
+            "fields": {
+                "area_id": {
+                    "name": "Pièce",
+                    "description": "L'area_id Home Assistant de la pièce configurée à modifier."
+                },
+                "threshold": {
+                    "name": "Seuil d'occupation",
+                    "description": "Pourcentage au-delà duquel la pièce est considérée comme occupée."
+                },
+                "decay_enabled": {
+                    "name": "Activer la décroissance temporelle",
+                    "description": "Indique si la probabilité d'occupation décroît une fois les indices disparus."
+                },
+                "decay_half_life": {
+                    "name": "Demi-vie de décroissance",
+                    "description": "Durée au bout de laquelle la probabilité d'occupation est divisée par deux. Indiquez 0 pour suivre la valeur par défaut de l'usage de la pièce ; toute autre valeur doit être comprise entre 10 secondes et 1 heure."
+                },
+                "min_prior_override": {
+                    "name": "Probabilité a priori minimale imposée",
+                    "description": "Plancher de la probabilité a priori apprise, de 0 à 1. Indiquez 0 pour désactiver."
+                },
+                "wasp_enabled": {
+                    "name": "Activer Wasp in Box",
+                    "description": "Indique si la pièce reste occupée tant que ses portes restent fermées après l'arrivée d'une personne (Wasp in Box)."
+                },
+                "closed_door_hold": {
+                    "name": "Activer Wasp in Box (closed_door_hold)",
+                    "description": "Même interrupteur que wasp_enabled, sous sa clé de configuration."
+                }
+            }
+        },
+        "tag_area": {
+            "name": "Marquer la pièce",
+            "description": "Enregistre qu'une pièce était occupée ou libre sur une période, ainsi que ce qui s'y passait. Les marqueurs sont des données de référence pour vérifier la précision ; ils ne modifient jamais l'occupation de la pièce.",
+            "fields": {
+                "area_id": {
+                    "name": "Pièce",
+                    "description": "La pièce à marquer."
+                },
+                "occupied": {
+                    "name": "Occupée",
+                    "description": "Indique si quelqu'un se trouvait dans la pièce."
+                },
+                "activities": {
+                    "name": "Activités",
+                    "description": "Ce qui se passait, le cas échéant."
+                },
+                "note": {
+                    "name": "Note",
+                    "description": "Toute autre information utile sur cette période."
+                },
+                "start": {
+                    "name": "Début",
+                    "description": "Début de la période. Laissez vide pour maintenant."
+                },
+                "end": {
+                    "name": "Fin",
+                    "description": "Fin de la période. Laissez vide pour garder le marqueur ouvert jusqu'à l'appel de « Clore le marqueur de la pièce » ou jusqu'au marqueur suivant de la pièce."
+                }
+            }
+        },
+        "end_area_tag": {
+            "name": "Clore le marqueur de la pièce",
+            "description": "Clôt le marqueur ouvert de la pièce.",
+            "fields": {
+                "area_id": {
+                    "name": "Pièce",
+                    "description": "La pièce dont le marqueur ouvert doit être clos."
+                },
+                "at": {
+                    "name": "À",
+                    "description": "Moment de la fin. Laissez vide pour maintenant."
+                }
+            }
+        },
+        "get_prompts": {
+            "name": "Obtenir les moments à vérifier",
+            "description": "Les moments des dernières 24 heures qui méritent le plus d'être vérifiés, toutes pièces confondues, du plus pertinent au moins pertinent : ceux de la liste « Was this right? » de la page Occupancy. Chacun est accompagné d'un message d'une ligne, prêt pour une notification.",
+            "fields": {
+                "area_id": {
+                    "name": "Pièce",
+                    "description": "Uniquement les moments de cette pièce. Laissez vide pour toutes les pièces."
+                },
+                "limit": {
+                    "name": "Limite",
+                    "description": "Nombre de moments à renvoyer."
+                }
+            }
+        }
+    },
+    "issues": {
+        "sensor_health_stuck_active": {
+            "title": "{entity_id} semble bloqué dans {area}",
+            "description": "Le capteur {sensor_type} **{entity_id}** de **{area}** est actif en continu depuis {duration} h, ce qui dépasse le seuil attendu pour ce type de capteur.\n\nCela peut indiquer une défaillance matérielle (par exemple un détecteur PIR bloqué), un problème de connectivité ou une automatisation qui maintient l'appareil dans un état inattendu.\n\n**Que faire :**\n- Vérifiez que le capteur n'est ni obstrué ni endommagé\n- Vérifiez la connectivité Zigbee/Z-Wave\n- Redémarrez l'appareil ou remplacez sa pile\n\nCe problème se résoudra automatiquement lorsque le capteur changera d'état."
+        },
+        "sensor_health_stuck_inactive": {
+            "title": "{entity_id} ne s'est pas déclenché dans {area}",
+            "description": "Le capteur {sensor_type} **{entity_id}** de **{area}** n'a pas changé d'état depuis {duration} h, ce qui est inhabituellement long pour ce type de capteur.\n\nIl est peut-être hors ligne, à court de pile ou mal configuré.\n\n**Que faire :**\n- Vérifiez le capteur et le niveau de sa pile\n- Vérifiez qu'il est toujours appairé et joignable\n- Vérifiez que la correspondance de l'état actif de l'entité est correcte dans la configuration de l'intégration\n\nCe problème se résoudra automatiquement lorsque le capteur changera d'état."
+        },
+        "sensor_health_unavailable": {
+            "title": "{entity_id} est hors ligne dans {area}",
+            "description": "Le capteur {sensor_type} **{entity_id}** de **{area}** est indisponible depuis {duration} h.\n\nL'intégration se rabat actuellement sur les probabilités a priori apprises pour cette pièce, ce qui réduit la précision de la détection d'occupation.\n\n**Que faire :**\n- Vérifiez le niveau de pile de l'appareil\n- Vérifiez la connectivité du réseau Zigbee/Z-Wave\n- Appairez de nouveau l'appareil si nécessaire\n- Vérifiez que l'intégration de l'appareil (par exemple Zigbee2MQTT) fonctionne\n\nCe problème se résoudra automatiquement lorsque le capteur sera de nouveau en ligne."
+        },
+        "sensor_health_never_triggered": {
+            "title": "{entity_id} est peut-être mal configuré dans {area}",
+            "description": "Le capteur {sensor_type} **{entity_id}** de **{area}** n'a jamais été actif en {duration} h de surveillance.\n\nCe capteur n'apporte aucune donnée utile à la détection d'occupation. Il est peut-être mal configuré (état actif erroné), en panne ou inadapté à cette pièce.\n\n**Que faire :**\n- Vérifiez que la correspondance de l'état actif du capteur reflète le comportement réel de l'appareil\n- Vérifiez que l'appareil fonctionne en le déclenchant manuellement\n- Envisagez de le retirer de la configuration de la pièce s'il n'est pas utile\n\nCe problème se résoudra automatiquement si le capteur se déclenche."
+        },
+        "pipeline_health_insufficient_priors": {
+            "title": "Aucune probabilité a priori apprise pour {area}",
+            "description": "L'intégration fonctionne depuis {duration} dans **{area}**, mais aucune probabilité d'occupation a priori globale n'a encore été apprise. Sans elle, chaque calcul de probabilité se rabat sur une valeur de référence minimale, ce qui réduit la précision.\n\n{details}\n\n**Que faire :**\n- Vérifiez que les détecteurs de mouvement sont configurés et se déclenchent : ils constituent la référence utilisée pour l'apprentissage des probabilités a priori\n- Vérifiez que l'enregistreur de Home Assistant conserve au moins 7 jours d'historique pour les capteurs configurés\n- Recherchez une réparation `correlation_failures` ci-dessous : de nombreux échecs de corrélation privent aussi l'apprentissage de données\n\nCe problème se résoudra automatiquement dès qu'un historique d'occupation suffisant aura été enregistré pour la pièce."
+        },
+        "pipeline_health_slow_analysis": {
+            "title": "Le cycle d'analyse est lent pour {area}",
+            "description": "Le dernier cycle d'analyse a duré plus de 3 minutes. Cela indique généralement une base de données surchargée, un très grand nombre de capteurs ou de pièces, ou un calcul de corrélation prolongé.\n\n{details}\n\n**Que faire :**\n- Consultez `Paramètres → Système → Réparations` pour d'éventuels avertissements associés\n- Si la base de données est volumineuse, envisagez de réduire la durée de conservation dans les options de l'intégration\n- Ouvrez une issue GitHub avec un diagnostic téléchargé si la lenteur persiste d'un cycle à l'autre\n\nCe problème se résoudra automatiquement lorsque le prochain cycle d'analyse se terminera dans le délai imparti."
+        },
+        "pipeline_health_correlation_failures": {
+            "title": "L'analyse de corrélation des capteurs échoue dans {area}",
+            "description": "Au moins la moitié des capteurs corrélables de **{area}** ont échoué à l'analyse de corrélation lors du dernier cycle. Sans corrélations, les capteurs se rabattent sur des vraisemblances par défaut et l'intégration ne peut pas apprendre la fiabilité de chacun dans *votre* installation.\n\n{details}\n\n**Que faire :**\n- Ouvrez les diagnostics téléchargés de l'intégration et vérifiez le champ `analysis_error` de chaque entité\n- Causes fréquentes : historique insuffisant (`too_few_samples`), aucune période d'occupation de référence (`no_occupied_intervals`) ou capteurs qui ne changent jamais d'état\n- Vérifiez que les détecteurs de mouvement sont configurés et se déclenchent : ils constituent la référence utilisée pour évaluer tous les autres capteurs\n\nCe problème se résoudra automatiquement dès que suffisamment de capteurs auront réussi l'analyse de corrélation."
+        },
+        "pipeline_health_prior_above_threshold": {
+            "title": "{area} a appris qu'elle est occupée la plupart du temps",
+            "description": "**{area}** a appris qu'elle est si souvent occupée à certains moments que sa valeur de référence atteint désormais le seuil d'occupation.\n\n{details}\n\nCette valeur de référence est maintenue juste sous le seuil : la pièce a donc toujours besoin d'un capteur pour apparaître occupée, mais il reste peu de marge de décision aux capteurs. Cela signifie généralement que le seuil est trop bas pour cette pièce, ou que quelque chose d'autre que des personnes, comme des animaux, déclenche ses détecteurs de mouvement. Si le seuil est en cause, modifiez-le dans **Reconfigurer → Comportement de détection** de la pièce. Cette réparation disparaîtra d'elle-même lorsque le seuil sera suffisamment élevé."
+        }
+    },
+    "config_subentries": {
+        "area": {
+            "entry_type": "Pièce",
+            "initiate_flow": {
+                "user": "Ajouter une pièce",
+                "reconfigure": "Reconfigurer cette pièce"
+            },
+            "step": {
+                "area_action": {
+                    "title": "Gérer la pièce",
+                    "description": "{area_name} · Usage : {purpose} · Seuil : {threshold} % · Décroissance : {decay}",
+                    "menu_options": {
+                        "edit_basics": "Paramètres de base",
+                        "edit_motion": "Détecteurs de mouvement",
+                        "edit_sensors": "Capteurs complémentaires",
+                        "edit_behavior": "Comportement de détection",
+                        "edit_area": "Tout modifier (assistant)",
+                        "finish_reconfigure": "Terminé"
+                    },
+                    "menu_option_descriptions": {
+                        "edit_basics": "Usage : {purpose} · Pièces adjacentes : {adjacent}",
+                        "edit_motion": "{motion_count} capteur(s) · pondération {weight_motion} · délai {motion_timeout}",
+                        "edit_sensors": "Portes {door_count} · Fenêtres {window_count} · Serrures {lock_count} · Volets {cover_count} · Multimédia {media_count} · Appareils {appliance_count} · Environnement {environmental_count} · Puissance {power_count} · Wi-Fi {wifi_count} · Personnalisés {custom_count}",
+                        "edit_behavior": "Seuil {threshold} % · Décroissance {decay} · Wasp in Box {wasp}",
+                        "edit_area": "Parcourir les quatre pages dans l'ordre",
+                        "finish_reconfigure": "Fermer. Chaque page est enregistrée lors de sa validation"
+                    }
+                },
+                "area_basics": {
+                    "title": "Pièce ({mode}) : {area_name}",
+                    "description": "Sélectionnez la pièce Home Assistant et son usage principal.",
+                    "data": {
+                        "area_id": "Pièce Home Assistant",
+                        "purpose": "Usage de la pièce",
+                        "adjacent_areas": "Pièces adjacentes"
+                    },
+                    "data_description": {
+                        "area_id": "Sélectionnez la pièce Home Assistant concernée par cette détection d'occupation. Son nom sera automatiquement utilisé pour l'appareil et les entités.",
+                        "purpose": "L'usage principal de la pièce détermine le comportement de décroissance. Chaque usage a sa propre demi-vie, qui influe sur la vitesse à laquelle la probabilité d'occupation diminue avec le temps.",
+                        "adjacent_areas": "Autres pièces configurées physiquement reliées à celle-ci (par exemple un couloir donnant sur une chambre). La sélection est réciproque : ajouter une pièce ici ajoute aussi celle-ci à la liste de ses voisines. L'intégration apprend les schémas de passage entre pièces adjacentes et s'en sert pour renforcer la probabilité d'une voisine et ralentir sa décroissance lorsque ses sorties habituelles restent calmes."
+                    }
+                },
+                "area_motion": {
+                    "title": "Détecteurs de mouvement — {area_name}",
+                    "description": "Configurez les détecteurs de mouvement et de présence de cette pièce. Au moins un détecteur de mouvement est requis.",
+                    "data": {
+                        "motion_sensors": "Détecteurs de mouvement/présence",
+                        "partial_coverage_sensors": "Capteurs couvrant une partie de la pièce",
+                        "whole_room_sensors": "Capteurs couvrant toute la pièce",
+                        "weight_motion": "Pondération des mouvements",
+                        "motion_timeout": "Délai de mouvement",
+                        "motion_prob_given_true": "P(Actif | Occupée)",
+                        "motion_prob_given_false": "P(Actif | Inoccupée)"
+                    },
+                    "data_description": {
+                        "motion_sensors": "Ils serviront à détecter l'occupation et la présence. Il peut s'agir de détecteurs de mouvement, d'occupation ou de présence.",
+                        "partial_coverage_sensors": "Facultatif. Capteurs ci-dessus qui ne voient qu'une partie de la pièce, comme un capteur de lit ou de fauteuil. Lorsque l'un d'eux est inactif, le suivi de la pièce n'en déduit pas qu'elle est vide. Laissez vide pour qu'il l'apprenne de lui-même.",
+                        "whole_room_sensors": "Facultatif. Capteurs ci-dessus qui voient toute la pièce, comme un capteur mmWave au plafond, au cas où le suivi de la pièce aurait appris à tort qu'il n'en couvre qu'une partie.",
+                        "weight_motion": "La pondération appliquée aux détecteurs de mouvement dans le calcul d'occupation.",
+                        "motion_timeout": "Pour les détecteurs de mouvement de type PIR, qui émettent une brève impulsion à chaque détection et restent muets lorsqu'une personne est immobile, chaque détection continue de compter pleinement pendant cette durée après le retour à l'arrêt du capteur, avant que la pièce ne commence à se libérer, et est apprise comme du temps d'occupation. Cela comble les intervalles entre détections au lieu de les considérer comme des absences. Les capteurs qui restent sur « on » tant qu'une personne est présente (la plupart des capteurs de présence mmWave) ne sont pas prolongés ; l'intégration distingue les deux types d'après l'historique propre à chaque capteur.",
+                        "motion_prob_given_true": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce est réellement occupée. Plus la valeur est élevée (proche de 1,0), plus le détecteur est fiable lorsque la pièce est occupée. Par défaut : 0,95 (95 %).",
+                        "motion_prob_given_false": "Probabilité qu'un détecteur de mouvement soit actif lorsque la pièce n'est pas occupée (taux de faux positifs). Plus la valeur est basse (proche de 0,0), moins il y a de faux positifs. Par défaut : 0,005 (0,5 %)."
+                    }
+                },
+                "area_sensors": {
+                    "title": "Capteurs complémentaires — {area_name}",
+                    "description": "Configurez les portes, fenêtres, lecteurs multimédias, appareils, capteurs environnementaux et capteurs de puissance. Toutes les sections sont facultatives.",
+                    "sections": {
+                        "windows_and_doors": {
+                            "name": "Fenêtres, portes, serrures et volets",
+                            "description": "Configurer les capteurs de portes, fenêtres, serrures et volets, ainsi que leurs états",
+                            "data": {
+                                "door_sensors": "Capteurs de porte",
+                                "door_active_state": "État actif des portes",
+                                "weight_door": "Pondération des portes",
+                                "lock_sensors": "Serrures",
+                                "lock_active_state": "État actif des serrures",
+                                "weight_lock": "Pondération des serrures",
+                                "window_sensors": "Capteurs de fenêtre",
+                                "window_active_state": "État actif des fenêtres",
+                                "weight_window": "Pondération des fenêtres",
+                                "cover_sensors": "Volets",
+                                "cover_active_states": "États actifs des volets",
+                                "weight_cover": "Pondération des volets"
+                            },
+                            "data_description": {
+                                "door_active_state": "État de la porte utilisé pour détecter l'occupation.",
+                                "weight_door": "La pondération appliquée aux capteurs de porte dans le calcul d'occupation.",
+                                "lock_active_state": "État de la serrure utilisé pour détecter l'occupation.",
+                                "weight_lock": "La pondération appliquée aux serrures dans le calcul d'occupation.",
+                                "window_active_state": "État de la fenêtre utilisé pour détecter l'occupation.",
+                                "weight_window": "La pondération appliquée aux capteurs de fenêtre dans le calcul d'occupation.",
+                                "cover_sensors": "Entités de type volet (stores, rideaux, portes de garage, volets roulants) qui signalent une occupation lorsque leur état change.",
+                                "cover_active_states": "États des volets qui signalent une occupation (par exemple : ouvert, en ouverture, en fermeture).",
+                                "weight_cover": "La pondération appliquée aux volets dans le calcul d'occupation."
+                            }
+                        },
+                        "media": {
+                            "name": "Lecteurs multimédias",
+                            "description": "Configurer les lecteurs multimédias et leurs états",
+                            "data": {
+                                "media_devices": "Lecteurs multimédias",
+                                "media_active_states": "États actifs des lecteurs multimédias",
+                                "weight_media": "Pondération des lecteurs multimédias"
+                            },
+                            "data_description": {
+                                "media_active_states": "États des lecteurs multimédias utilisés pour détecter l'occupation.",
+                                "weight_media": "La pondération appliquée aux lecteurs multimédias dans le calcul d'occupation."
+                            }
+                        },
+                        "appliances": {
+                            "name": "Appareils",
+                            "description": "Configurer les appareils et leurs états",
+                            "data": {
+                                "appliances": "Appareils",
+                                "appliance_active_states": "États actifs des appareils",
+                                "button_sensors": "Boutons de présence et entités d'événement",
+                                "button_pulse_duration": "Durée d'impulsion des boutons",
+                                "weight_appliance": "Pondération des appareils",
+                                "weight_button": "Pondération des boutons"
+                            },
+                            "data_description": {
+                                "appliance_active_states": "États des appareils utilisés pour détecter l'occupation.",
+                                "weight_appliance": "La pondération appliquée aux appareils dans le calcul d'occupation.",
+                                "weight_button": "La pondération appliquée aux appuis sur les boutons dans le calcul d'occupation.",
+                                "button_pulse_duration": "Durée pendant laquelle un appui sur un bouton constitue un indice de présence (de 5 secondes à 10 minutes)."
+                            }
+                        },
+                        "environmental": {
+                            "name": "Capteurs environnementaux",
+                            "description": "Configurer les capteurs environnementaux",
+                            "data": {
+                                "illuminance_sensors": "Capteurs de luminosité",
+                                "humidity_sensors": "Capteurs d'humidité",
+                                "temperature_sensors": "Capteurs de température",
+                                "co2_sensors": "Capteurs de CO2",
+                                "co_sensors": "Capteurs de CO (monoxyde de carbone)",
+                                "sound_pressure_sensors": "Capteurs de pression acoustique (décibels)",
+                                "pressure_sensors": "Capteurs de pression atmosphérique",
+                                "air_quality_sensors": "Capteurs d'indice de qualité de l'air",
+                                "voc_sensors": "Capteurs de COV (composés organiques volatils)",
+                                "pm25_sensors": "Capteurs de PM2,5 (particules fines)",
+                                "pm10_sensors": "Capteurs de PM10 (particules)",
+                                "weight_environmental": "Pondération environnementale"
+                            },
+                            "data_description": {
+                                "co2_sensors": "Capteurs de dioxyde de carbone détectant la hausse du taux de CO2 due à la respiration humaine, signe d'occupation.",
+                                "co_sensors": "Capteurs de monoxyde de carbone détectant la hausse du taux de CO due aux sources de combustion et à l'activité humaine (cuisine, chauffage), signe d'occupation.",
+                                "sound_pressure_sensors": "Capteurs de pression acoustique (décibels) détectant le bruit lié à l'activité humaine, signe d'occupation.",
+                                "pressure_sensors": "Capteurs de pression atmosphérique détectant les variations subtiles dues au chauffage, à la ventilation et à la présence humaine, signe d'occupation.",
+                                "air_quality_sensors": "Capteurs d'indice de qualité de l'air détectant les variations générales de la qualité de l'air, signe d'occupation.",
+                                "voc_sensors": "Capteurs de composés organiques volatils détectant les signatures chimiques de la présence humaine, signe d'occupation.",
+                                "pm25_sensors": "Capteurs de particules PM2,5 détectant les particules fines issues de l'activité humaine, signe d'occupation.",
+                                "pm10_sensors": "Capteurs de particules PM10 détectant les particules grossières issues de l'activité humaine, signe d'occupation.",
+                                "weight_environmental": "La pondération appliquée aux capteurs environnementaux dans le calcul d'occupation."
+                            }
+                        },
+                        "power": {
+                            "name": "Capteurs de puissance",
+                            "description": "Configurer les capteurs de consommation électrique",
+                            "data": {
+                                "power_sensors": "Capteurs de puissance",
+                                "weight_power": "Pondération de la puissance"
+                            },
+                            "data_description": {
+                                "power_sensors": "Capteurs mesurant la puissance consommée (W/kW). Une consommation supérieure au niveau de référence indique l'utilisation d'un appareil et donc une occupation probable.",
+                                "weight_power": "La pondération appliquée aux capteurs de puissance dans le calcul d'occupation."
+                            }
+                        },
+                        "wifi_clients": {
+                            "name": "Capteurs de clients Wi-Fi",
+                            "description": "Configurer les capteurs de nombre de clients Wi-Fi (par exemple les capteurs de clients connectés UniFi)",
+                            "data": {
+                                "wifi_clients_sensors": "Capteurs de nombre de clients Wi-Fi",
+                                "weight_wifi_clients": "Pondération des clients Wi-Fi"
+                            },
+                            "data_description": {
+                                "wifi_clients_sensors": "Capteurs numériques indiquant le nombre de clients Wi-Fi connectés à un SSID ou à un point d'accès (par exemple les capteurs de clients connectés de UniFi Network). La plage active par défaut considère toute valeur supérieure ou égale à 1 comme un indice de présence, sans limite haute. Le seuil pertinent varie beaucoup d'un réseau à l'autre (un SSID invité peut osciller entre 0 et 1, un SSID de bureau entre 5 et 45) : ajustez le comportement attendu de chaque pièce en choisissant les capteurs inclus.",
+                                "weight_wifi_clients": "La pondération appliquée aux capteurs de nombre de clients Wi-Fi dans le calcul d'occupation."
+                            }
+                        },
+                        "custom": {
+                            "name": "Capteurs personnalisés",
+                            "description": "Configurer des entités personnalisées qui ne correspondent à aucun autre type de capteur (par exemple un capteur MQTT ou HASS.Agent). Aucun filtre de domaine ni de device_class n'est appliqué.",
+                            "data": {
+                                "custom_binary_sensors": "Capteurs binaires personnalisés",
+                                "custom_binary_active_states": "États actifs des capteurs binaires personnalisés",
+                                "weight_custom_binary": "Pondération des capteurs binaires personnalisés",
+                                "custom_numeric_sensors": "Capteurs numériques personnalisés",
+                                "custom_numeric_active_min": "Minimum actif des capteurs numériques personnalisés",
+                                "custom_numeric_active_max": "Maximum actif des capteurs numériques personnalisés",
+                                "weight_custom_numeric": "Pondération des capteurs numériques personnalisés"
+                            },
+                            "data_description": {
+                                "custom_binary_sensors": "N'importe quelle entité, sans filtre de domaine ni de device_class, pour les capteurs refusés par les sections typées actuelles (par exemple un capteur MQTT ou HASS.Agent signalant un état personnalisé de type on/off).",
+                                "custom_binary_active_states": "État(s) considéré(s) comme un indice « actif » d'occupation pour ces entités. Saisissez une valeur personnalisée si votre capteur ne signale pas on/off.",
+                                "weight_custom_binary": "La pondération appliquée aux capteurs binaires personnalisés dans le calcul d'occupation.",
+                                "custom_numeric_sensors": "N'importe quelle entité numérique, sans filtre de domaine ni de device_class, pour les capteurs refusés par les sections typées actuelles.",
+                                "custom_numeric_active_min": "Valeur minimale (incluse) considérée comme un indice de présence.",
+                                "custom_numeric_active_max": "Valeur maximale (incluse) considérée comme un indice de présence.",
+                                "weight_custom_numeric": "La pondération appliquée aux capteurs numériques personnalisés dans le calcul d'occupation."
+                            }
+                        }
+                    }
+                },
+                "area_sensors_menu": {
+                    "title": "Capteurs complémentaires",
+                    "description": "{area_name} : choisissez un groupe de capteurs à modifier. Chaque groupe est enregistré séparément.",
+                    "menu_options": {
+                        "edit_sensors_windows_and_doors": "Fenêtres, portes, serrures et volets",
+                        "edit_sensors_media": "Lecteurs multimédias",
+                        "edit_sensors_appliances": "Appareils",
+                        "edit_sensors_environmental": "Capteurs environnementaux",
+                        "edit_sensors_power": "Capteurs de puissance",
+                        "edit_sensors_wifi_clients": "Capteurs de clients Wi-Fi",
+                        "edit_sensors_custom": "Capteurs personnalisés",
+                        "cancel_sensors_menu": "Retour"
+                    },
+                    "menu_option_descriptions": {
+                        "edit_sensors_windows_and_doors": "Portes {door_count} · Fenêtres {window_count} · Serrures {lock_count} · Volets {cover_count}",
+                        "edit_sensors_media": "{media_count} configuré(s)",
+                        "edit_sensors_appliances": "{appliance_count} appareil(s) · {button_count} bouton(s) configuré(s)",
+                        "edit_sensors_environmental": "{environmental_count} configuré(s)",
+                        "edit_sensors_power": "{power_count} configuré(s)",
+                        "edit_sensors_wifi_clients": "{wifi_count} configuré(s)",
+                        "edit_sensors_custom": "{custom_count} configuré(s)",
+                        "cancel_sensors_menu": "Retour au menu de la pièce"
+                    }
+                },
+                "area_behavior": {
+                    "title": "Comportement de détection — {area_name}",
+                    "description": "Configurez le seuil d'occupation, la décroissance temporelle et Wasp in Box.",
+                    "data": {
+                        "threshold": "Seuil d'occupation (%)",
+                        "decay_enabled": "Activer la décroissance temporelle",
+                        "decay_half_life": "Demi-vie de décroissance",
+                        "min_prior_override": "Probabilité a priori minimale imposée",
+                        "exclude_from_all_areas": "Exclure de « Toutes les pièces »"
+                    },
+                    "data_description": {
+                        "threshold": "Seuil de probabilité au-delà duquel la pièce est considérée comme occupée.",
+                        "decay_enabled": "Active ou non la décroissance de la probabilité d'occupation au fil du temps.",
+                        "decay_half_life": "Durée au bout de laquelle la probabilité d'occupation est divisée par deux. Indiquez 0 pour utiliser la valeur par défaut liée à l'usage, ou une valeur comprise entre 10 secondes et 1 heure pour la remplacer.",
+                        "min_prior_override": "Probabilité a priori minimale utilisée quels que soient les comportements appris. Indiquez 0,0 pour désactiver (par défaut).",
+                        "exclude_from_all_areas": "Une fois activé, cette pièce ne contribue plus aux capteurs agrégés « Toutes les pièces ». Utile pour les garages, allées et espaces extérieurs."
+                    },
+                    "sections": {
+                        "wasp_in_box": {
+                            "name": "Wasp in Box",
+                            "description": "Pour une pièce à accès unique, comme une salle de bains : dès qu'une personne s'y trouve portes fermées, la pièce reste occupée jusqu'à l'ouverture d'une porte.",
+                            "data": {
+                                "closed_door_hold": "Activer Wasp in Box",
+                                "wasp_max_duration": "Durée maximale"
+                            },
+                            "data_description": {
+                                "closed_door_hold": "Tant que les portes restent fermées après l'arrivée d'une personne, la pièce reste occupée, même si les détecteurs de mouvement perdent une personne immobile. Elle se libère dès qu'une porte s'ouvre. Nécessite un capteur de porte.",
+                                "wasp_max_duration": "Durée pendant laquelle la pièce reste maintenue occupée après le dernier mouvement, si aucune porte ne s'ouvre, avant de s'estomper. Met fin à un maintien erroné. 0 signifie aucune limite."
+                            }
+                        }
+                    }
+                }
+            },
+            "error": {
+                "area_required": "La sélection d'une pièce est requise.",
+                "area_not_found": "La pièce sélectionnée n'existe plus dans Home Assistant.",
+                "area_already_configured": "Cette pièce est déjà configurée.",
+                "purpose_required": "L'usage est requis.",
+                "motion_required": "Au moins un détecteur de mouvement est requis.",
+                "prob_true_must_exceed_false": "P(Actif | Occupée) doit être supérieure à P(Actif | Inoccupée).",
+                "coverage_in_both": "Un capteur ne peut pas couvrir à la fois une partie de la pièce et toute la pièce.",
+                "coverage_not_motion": "Les paramètres de couverture ne peuvent désigner que les détecteurs de mouvement/présence de cette pièce.",
+                "invalid_threshold": "Le seuil doit être compris entre 1 et 100.",
+                "invalid_weight": "La pondération doit être comprise entre 0 et 1.",
+                "invalid_decay_half_life": "La demi-vie de décroissance doit valoir 0 (valeur par défaut de l'usage) ou être comprise entre 10 secondes et 1 heure.",
+                "invalid_button_pulse_duration": "La durée d'impulsion des boutons doit être comprise entre 5 secondes et 10 minutes.",
+                "media_states_required": "Les états actifs des lecteurs multimédias sont requis lorsque des lecteurs sont configurés.",
+                "appliance_states_required": "Les états actifs des appareils sont requis lorsque des appareils sont configurés.",
+                "door_state_required": "L'état actif des portes est requis lorsque des capteurs de porte sont configurés.",
+                "lock_state_required": "L'état actif des serrures est requis lorsque des serrures sont configurées.",
+                "window_state_required": "L'état actif des fenêtres est requis lorsque des capteurs de fenêtre sont configurés.",
+                "cover_states_required": "Les états actifs des volets sont requis lorsque des volets sont configurés.",
+                "custom_binary_states_required": "Les états actifs des capteurs binaires personnalisés sont requis lorsque de tels capteurs sont configurés.",
+                "custom_numeric_range_invalid": "Le minimum actif des capteurs numériques personnalisés doit être inférieur au maximum actif.",
+                "unknown": "Une erreur inattendue s'est produite."
+            },
+            "abort": {
+                "area_required": "Sélectionnez d'abord une pièce Home Assistant.",
+                "area_already_configured": "Cette pièce est déjà configurée.",
+                "reconfigure_successful": "Les paramètres de la pièce ont été enregistrés."
+            }
+        }
+    },
+    "selector": {
+        "activity": {
+            "options": {
+                "sleeping": "Sommeil",
+                "napping": "Sieste",
+                "relaxing": "Détente",
+                "reading": "Lecture",
+                "watching_tv": "Télévision",
+                "listening_to_music": "Écoute de musique",
+                "gaming": "Jeu vidéo",
+                "working": "Travail",
+                "studying": "Études",
+                "call": "Appel téléphonique ou visio",
+                "cooking": "Cuisine",
+                "barbecue": "Barbecue",
+                "eating": "Repas",
+                "washing_up": "Vaisselle",
+                "showering": "Douche",
+                "bathing": "Bain",
+                "using_the_toilet": "Toilettes",
+                "getting_ready": "Préparation",
+                "guests": "Invités",
+                "socialising": "Moment convivial",
+                "playing": "Jeux",
+                "childcare": "Garde d'enfants",
+                "pets": "Animaux",
+                "exercising": "Sport",
+                "hobby": "Loisir",
+                "diy": "Bricolage",
+                "gardening": "Jardinage",
+                "car": "Voiture (entretien ou utilisation)",
+                "cleaning": "Ménage",
+                "tidying": "Rangement",
+                "laundry": "Lessive",
+                "storage": "Prise ou dépôt d'affaires",
+                "passing_through": "Passage",
+                "arriving_or_leaving": "Arrivée ou départ",
+                "other": "Autre (voir la note)"
+            }
+        }
+    }
+}
