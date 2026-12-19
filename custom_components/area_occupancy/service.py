@@ -535,8 +535,11 @@ async def _backfill_room_tracker(
         except Exception as err:
             _LOGGER.warning("Room tracker backfill failed for %s", name, exc_info=True)
             results[name] = {"backfilled": False, "reason": f"failed: {err}"}
-    with contextlib.suppress(Exception):
-        await coordinator.async_request_refresh()
+    # Once the integration has stopped, a refresh would update after the
+    # final save (#881).
+    if not coordinator.stop_requested:
+        with contextlib.suppress(Exception):
+            await coordinator.async_request_refresh()
     return {"days": days, "areas": results}
 
 
