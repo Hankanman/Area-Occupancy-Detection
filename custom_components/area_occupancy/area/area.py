@@ -354,7 +354,9 @@ class Area:
             return result
         floor = hold.floor_logit(
             dt_util.utcnow(),
-            bias=logit(self.prior.value),
+            # The prior in force (away, house context), where the sensors
+            # settle, not the learned one (#890).
+            bias=logit(self.area_prior()),
             threshold=max(
                 self.config.threshold,
                 self.coordinator.on_threshold(self.area_name, self),
