@@ -42,7 +42,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import math
-from typing import Any
+from typing import Any, cast
 
 from ..const import DEFAULT_WASP_MAX_DURATION, GROUND_TRUTH_ACTIVE_FLOOR
 from ..time_utils import ensure_utc_datetime
@@ -155,7 +155,9 @@ class DoorHoldState:
             active = data.get("motion_active")
             return cls(
                 motion_active=(
-                    [str(e) for e in active] if isinstance(active, list) else None
+                    [str(e) for e in cast("list[object]", active)]
+                    if isinstance(active, list)
+                    else None
                 ),
                 held_from=_ts("held_from"),
                 held_since=_ts("held_since"),
