@@ -1379,7 +1379,7 @@
         },
         "pipeline_health_slow_analysis": {
             "title": "Le cycle d'analyse est lent pour {area}",
-            "description": "Le dernier cycle d'analyse a duré plus de 3 minutes. Cela signifie généralement que l'enregistreur (recorder) de Home Assistant est très sollicité ou que sa base de données est très volumineuse, ou que la pièce compte un très grand nombre de capteurs.\n\n{details}\n\n**Que faire :**\n- Consultez `Paramètres → Système → Réparations` pour d'éventuels avertissements associés\n- Si la base de données de l'enregistreur est très volumineuse, envisagez de réduire son paramètre `purge_keep_days`\n- Ouvrez une issue GitHub avec un diagnostic téléchargé si la lenteur persiste d'un cycle à l'autre\n\nCe problème se résoudra automatiquement lorsque le prochain cycle d'analyse se terminera dans le délai imparti."
+            "description": "Le dernier cycle d'analyse a duré plus de 3 minutes. Cela signifie généralement que l'enregistreur (recorder) de Home Assistant est très sollicité ou que sa base de données est très volumineuse, ou que l'intégration compte un très grand nombre de pièces ou de capteurs.\n\n{details}\n\n**Que faire :**\n- Consultez `Paramètres → Système → Réparations` pour d'éventuels avertissements associés\n- Si la base de données de l'enregistreur est très volumineuse, envisagez de réduire son paramètre `purge_keep_days`\n- Ouvrez une issue GitHub avec un diagnostic téléchargé si la lenteur persiste d'un cycle à l'autre\n\nCe problème se résoudra automatiquement lorsque le prochain cycle d'analyse se terminera dans le délai imparti."
         },
         "pipeline_health_correlation_failures": {
             "title": "L'analyse de corrélation des capteurs échoue dans {area}",
