@@ -14,6 +14,7 @@ from custom_components.area_occupancy.data.purpose import AreaPurpose
 from custom_components.area_occupancy.data.tags import (
     ACTIVITIES,
     MAX_TAGS_PER_AREA,
+    OVERLAP_COMBINE,
     SOURCE_ACCEPTED,
     SOURCE_CORRECTED,
     SOURCE_MANUAL,
@@ -1299,6 +1300,37 @@ async def test_a_tag_older_than_a_full_area_is_refused(hass: HomeAssistant) -> N
         tags = await store.async_list(AREA)
     assert len(tags) == 3
     assert all(t.start > start for t in tags)
+
+
+async def test_a_combine_inside_an_old_tag_at_the_cap_is_refused(
+    hass: HomeAssistant,
+) -> None:
+    """The shared stretch of a split old tag would be dropped: refuse it (#887)."""
+    store = TagStore(hass)
+    base = _ago(days=5)
+    act = next(iter(ACTIVITIES))
+    with patch("custom_components.area_occupancy.data.tags.MAX_TAGS_PER_AREA", 3):
+        await store.async_save(
+            AREA, start=base, end=base + timedelta(hours=1), occupied=True
+        )
+        for i in range(2):
+            moment = base + timedelta(hours=3 + i)
+            await store.async_save(
+                AREA, start=moment, end=moment + timedelta(minutes=30), occupied=True
+            )
+        with pytest.raises(TagError) as err:
+            await store.async_save(
+                AREA,
+                start=base + timedelta(minutes=20),
+                end=base + timedelta(minutes=40),
+                occupied=True,
+                activities=[act],
+                overlap=OVERLAP_COMBINE,
+            )
+        assert err.value.code == "full"
+        tags = await store.async_list(AREA)
+    assert len(tags) == 3
+    assert not any(act in t.activities for t in tags)
 
 
 async def test_one_failing_area_leaves_the_prompt_summary_working(
