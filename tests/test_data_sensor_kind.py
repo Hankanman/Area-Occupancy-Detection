@@ -372,6 +372,18 @@ class TestKindChangeRefits:
         assert tracker.state.fitted_at is None
         assert tracker.state.history is history
 
+    def test_a_changed_kind_drops_its_learned_coverage(self) -> None:
+        a, b = "binary_sensor.a", "binary_sensor.b"
+        tracker = rt.RoomTracker()
+        override = {b: False}
+        tracker.configure(
+            [a, b], [KIND_PRESENCE, KIND_PRESENCE], rt.GROUP_OTHER, override
+        )
+        tracker.state.partial_learned = {a: True, b: True}
+        tracker.configure([a, b], [KIND_PIR, KIND_PRESENCE], rt.GROUP_OTHER, override)
+        assert tracker.state.partial_learned == {b: True}  # only a changed
+        assert tracker.state.partial_override == {b: False}
+
     def test_a_restored_tracker_keeps_its_fit(self) -> None:
         """The first configure after a restart, kinds unchanged, isn't a change."""
         state = rt.TrackerState(

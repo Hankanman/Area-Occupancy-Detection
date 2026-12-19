@@ -1557,6 +1557,14 @@ class RoomTracker:
                 # next tick refits from the history, which stays.
                 self.state.params = None
                 self.state.fitted_at = None
+                # Learned coverage was learned under the old kind too: a PIR
+                # mustn't keep a presence channel's "partial" flag. Explicit
+                # overrides stay.
+                for channel, old, new in zip(
+                    self.state.channels, self.state.kinds, kinds, strict=False
+                ):
+                    if old != new:
+                        self.state.partial_learned.pop(channel, None)
             self.state.kinds = list(kinds)
             self.state.group = group
             self._defaults = None
