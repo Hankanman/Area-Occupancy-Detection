@@ -1958,3 +1958,44 @@ class TestLegacyEntriesReachCurrent:
         entry.add_to_hass(hass)
 
         assert async_rescue_stranded_areas(hass, entry) is False
+
+    async def test_the_rescue_keeps_a_chosen_timeout_on_existing_areas(
+        self, hass: HomeAssistant, setup_area_registry: dict[str, str]
+    ) -> None:
+        """Only restored areas move from the old 300 s default."""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="Area Occupancy Detection",
+            version=CONF_VERSION,
+            data={
+                CONF_AREAS: [
+                    {
+                        CONF_AREA_ID: setup_area_registry["Living Room"],
+                        CONF_MOTION_SENSORS: ["binary_sensor.motion1"],
+                        CONF_MOTION_TIMEOUT: 300,
+                    }
+                ]
+            },
+            subentries_data=[
+                {
+                    "data": {
+                        CONF_AREA_ID: setup_area_registry["Kitchen"],
+                        CONF_MOTION_TIMEOUT: 300,
+                    },
+                    "subentry_type": SUBENTRY_TYPE_AREA,
+                    "title": "Kitchen",
+                    "unique_id": setup_area_registry["Kitchen"],
+                }
+            ],
+        )
+        entry.add_to_hass(hass)
+
+        assert async_rescue_stranded_areas(hass, entry) is True
+
+        timeouts = {
+            s.title: s.data.get(CONF_MOTION_TIMEOUT)
+            for s in entry.subentries.values()
+            if s.subentry_type == SUBENTRY_TYPE_AREA
+        }
+        assert timeouts["Kitchen"] == 300
+        assert timeouts["Living Room"] != 300

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Collection
 from difflib import SequenceMatcher
 import logging
 from pathlib import Path
@@ -638,11 +639,22 @@ def _migrate_areas_to_subentries(
 
 
 def _migrate_motion_timeout_default(
-    hass: HomeAssistant, config_entry: ConfigEntry
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    skip: Collection[str] = (),
 ) -> None:
-    """Move area motion timeouts still at the old 300 s default to 90 s."""
+    """Move area motion timeouts still at the old 300 s default to 90 s.
+
+    Args:
+        hass: Home Assistant.
+        config_entry: The entry.
+        skip: Subentry ids to leave alone: areas set up since v20, where a
+            300 s timeout is the user's choice.
+    """
     for subentry in list(config_entry.subentries.values()):
         if subentry.subentry_type != SUBENTRY_TYPE_AREA:
+            continue
+        if subentry.subentry_id in skip:
             continue
         if subentry.data.get(CONF_MOTION_TIMEOUT) != LEGACY_DEFAULT_MOTION_TIMEOUT:
             continue
@@ -721,8 +733,11 @@ def async_rescue_stranded_areas(hass: HomeAssistant, config_entry: ConfigEntry) 
     _update_entry(
         hass, config_entry, version=config_entry.version, data=data, options=options
     )
+    # Areas added since the upgrade are already current: only the restored
+    # ones still carry the old timeout default.
+    existing = set(config_entry.subentries)
     _migrate_areas_to_subentries(hass, config_entry)
-    _migrate_motion_timeout_default(hass, config_entry)
+    _migrate_motion_timeout_default(hass, config_entry, skip=existing)
     _migrate_wasp_into_hold(hass, config_entry)
     return True
 
