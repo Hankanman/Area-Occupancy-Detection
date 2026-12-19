@@ -1283,3 +1283,71 @@ class TestTagSource:
         assert score["agreement"] is None
         assert score["accepted"]["agreement"] == 1.0
         assert score_tags_by_source([], [], _ago(hours=1)) is None
+
+
+async def test_a_tag_older_than_a_full_area_is_refused(hass: HomeAssistant) -> None:
+    """At the cap, a backfilled tag that would be dropped is refused (#887)."""
+    store = TagStore(hass)
+    start = _ago(days=6)
+    with patch("custom_components.area_occupancy.data.tags.MAX_TAGS_PER_AREA", 3):
+        for i in range(3):
+            moment = start + timedelta(minutes=10 + i)
+            await store.async_save(AREA, start=moment, end=moment, occupied=True)
+        with pytest.raises(TagError) as err:
+            await store.async_save(AREA, start=start, end=start, occupied=False)
+        assert err.value.code == "full"
+        tags = await store.async_list(AREA)
+    assert len(tags) == 3
+    assert all(t.start > start for t in tags)
+
+
+async def test_one_failing_area_leaves_the_prompt_summary_working(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    """One area's recorder read failing leaves that area out (#888)."""
+    client = await _client(hass, coordinator, hass_ws_client)
+    areas = [a for a in coordinator.areas.values() if a.config.area_id]
+    first = areas[0]
+
+    async def fake(
+        _hass: HomeAssistant, area: Any, limit: int | None = 5
+    ) -> list[dict[str, Any]]:
+        if area is not first:
+            raise RuntimeError("recorder down")
+        return [_prompt(h, 10, 0.6) for h in range(1, 4)]
+
+    broken = Mock(area_name="Broken", config=Mock(area_id="broken"))
+    with (
+        patch("custom_components.area_occupancy.panel.async_area_prompts", fake),
+        patch(
+            "custom_components.area_occupancy.panel.tagged_areas",
+            return_value=[broken, first],
+        ),
+    ):
+        await client.send_json({"id": 1, "type": f"{DOMAIN}/prompts/summary"})
+        reply = await client.receive_json()
+    assert reply["success"] is True, reply
+    assert reply["result"]["areas"] == [
+        {"area_id": first.config.area_id, "area_name": first.area_name, "count": 3}
+    ]
+
+
+async def test_one_failing_area_leaves_accuracy_working(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+) -> None:
+    """checked_by_you failing for an area gives None there, not an error (#888)."""
+    client = await _client(hass, coordinator, hass_ws_client)
+
+    async def fake(_hass: HomeAssistant, _area: Any) -> dict[str, Any] | None:
+        raise RuntimeError("recorder down")
+
+    with patch("custom_components.area_occupancy.panel.checked_by_you", fake):
+        await client.send_json({"id": 1, "type": f"{DOMAIN}/accuracy"})
+        reply = await client.receive_json()
+    assert reply["success"] is True, reply
+    assert reply["result"]["areas"]
+    assert all(a["checked_by_you"] is None for a in reply["result"]["areas"])
