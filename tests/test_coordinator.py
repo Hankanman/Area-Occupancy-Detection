@@ -2126,3 +2126,142 @@ class TestDoorReading:
         from custom_components.area_occupancy.coordinator import _door_reading  # noqa: PLC0415
 
         assert _door_reading(Mock(state=state) if state else None) is expected
+
+
+class TestTimersSurviveErrors:
+    """A raising tick or save re-arms its timer (#880)."""
+
+    async def test_a_failing_save_still_rearms(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        with (
+            patch.object(
+                coordinator,
+                "async_save_stores",
+                new=AsyncMock(side_effect=TypeError("not JSON safe")),
+            ),
+            patch.object(coordinator, "_start_save_timer") as rearm,
+        ):
+            await coordinator._handle_save_timer(dt_util.utcnow())
+        rearm.assert_called_once()
+
+    async def test_a_failing_decay_tick_still_rearms(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        area = next(iter(coordinator.areas.values()))
+        area.config.decay.enabled = True
+        with (
+            patch.object(area, "tick_decay", side_effect=RuntimeError("bad area")),
+            patch.object(coordinator, "async_refresh", new=AsyncMock()),
+            patch.object(coordinator, "_start_decay_timer") as rearm,
+        ):
+            await coordinator._handle_decay_timer(dt_util.utcnow())
+        rearm.assert_called_once()
+
+    async def test_a_failing_tick_without_decay_still_rearms(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        for area in coordinator.areas.values():
+            area.config.decay.enabled = False
+        with (
+            patch.object(
+                coordinator, "_observe_zones", side_effect=KeyError("missing zone")
+            ),
+            patch.object(coordinator, "async_refresh", new=AsyncMock()),
+            patch.object(coordinator, "_start_decay_timer") as rearm,
+        ):
+            await coordinator._handle_decay_timer(dt_util.utcnow())
+        rearm.assert_called_once()
+
+
+class TestLifecycleLeaks:
+    """Nothing keeps running after a failed setup or an unload (#881)."""
+
+    async def test_a_setup_failing_late_cancels_its_timers_and_listeners(
+        self, hass: HomeAssistant, mock_realistic_config_entry: Mock
+    ) -> None:
+        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+        decay, save, analysis, listener = Mock(), Mock(), Mock(), Mock()
+
+        async def _track(_entity_ids: list[str]) -> None:
+            coordinator._area_state_listeners["all"] = listener
+
+        async def _analysis() -> None:
+            coordinator._analysis_timer = analysis
+
+        with (
+            patch.object(coordinator, "track_entity_state_changes", new=_track),
+            patch.object(
+                coordinator,
+                "_start_decay_timer",
+                side_effect=lambda: setattr(coordinator, "_global_decay_timer", decay),
+            ),
+            patch.object(
+                coordinator,
+                "_start_save_timer",
+                side_effect=lambda: setattr(coordinator, "_save_timer", save),
+            ),
+            patch.object(coordinator, "_start_analysis_timer", new=_analysis),
+            patch.object(
+                coordinator,
+                "_build_floor_aggregators",
+                side_effect=RuntimeError("floor registry"),
+            ),
+            pytest.raises(ConfigEntryNotReady),
+        ):
+            await coordinator.setup()
+
+        for cancel in (decay, save, analysis, listener):
+            cancel.assert_called_once()
+        assert coordinator._global_decay_timer is None
+        assert coordinator._save_timer is None
+        assert coordinator._analysis_timer is None
+        assert not coordinator._area_state_listeners
+        assert coordinator._stop_requested
+
+    async def test_an_unload_before_start_arms_no_analysis(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        deferred: list[Any] = []
+        remove = Mock()
+
+        def _at_started(_hass: HomeAssistant, callback: Any) -> Mock:
+            deferred.append(callback)
+            return remove
+
+        with patch(
+            "custom_components.area_occupancy.coordinator.async_at_started",
+            side_effect=_at_started,
+        ):
+            await coordinator._start_analysis_timer()
+        coordinator._cancel_timers_and_listeners()
+        remove.assert_called_once()
+
+        # Even if the callback was already queued, it arms nothing now.
+        with patch(
+            "custom_components.area_occupancy.coordinator.async_track_point_in_time"
+        ) as track:
+            await deferred[0](hass)
+        track.assert_not_called()
+        assert coordinator._analysis_timer is None
+
+    async def test_shutdown_cancels_listeners_before_the_final_save(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        order: list[str] = []
+        coordinator._area_state_listeners["all"] = Mock(
+            side_effect=lambda: order.append("listener")
+        )
+
+        async def _save() -> None:
+            order.append("save")
+
+        with (
+            patch.object(coordinator, "async_save_stores", new=_save),
+            patch(
+                "homeassistant.helpers.update_coordinator.DataUpdateCoordinator.async_shutdown",
+                new=AsyncMock(),
+            ),
+        ):
+            await coordinator.async_shutdown()
+        assert order.index("listener") < order.index("save")

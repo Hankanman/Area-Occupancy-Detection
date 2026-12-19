@@ -378,6 +378,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Read by data.analysis.run_full_analysis and the per-area /
         # per-entity loops in db.correlation.
         self._stop_requested: bool = False
+        # Cancels the startup deferral of the first analysis (#881).
+        self._at_started_remove: CALLBACK_TYPE | None = None
         self._stop_listener_remove: CALLBACK_TYPE | None = None
 
         # The trajectory tracker records departures across the household
@@ -1095,11 +1097,17 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 total_entities,
             )
         except HomeAssistantError as err:
+            self._cancel_timers_and_listeners()
             _LOGGER.error("Failed to set up coordinator: %s", err)
             raise ConfigEntryNotReady(f"Failed to set up coordinator: {err}") from err
         except (OSError, RuntimeError) as err:
+            self._cancel_timers_and_listeners()
             _LOGGER.exception("Unexpected error during coordinator setup")
             raise ConfigEntryNotReady(f"Setup failed: {err}. Will retry.") from err
+        except Exception:
+            # Anything else still fails setup, but leaves nothing running.
+            self._cancel_timers_and_listeners()
+            raise
 
     async def update(self) -> dict[str, Any]:
         """Update and return the current coordinator data (in-memory only).
@@ -1682,6 +1690,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return tracker
 
         tracker = await self.hass.async_add_executor_job(_build)
+        # The entry may have unloaded while the build ran: installing and
+        # saving now could rewrite a Store its removal just deleted (#881).
+        if self._stop_requested:
+            return {
+                "backfilled": False,
+                "reason": "the integration stopped during the backfill",
+                "history_days_before": round(days_before, 2),
+            }
         # Read again: the room may have been reset, reconfigured or
         # backfilled by another call while this one waited.
         if (
@@ -2623,11 +2639,36 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._capture_learned_state()
         await self.learned_state.async_save()
 
+    def _cancel_timers_and_listeners(self) -> None:
+        """Stop every timer and listener this coordinator started.
+
+        Used by ``async_shutdown`` and by a setup that fails part way, so a
+        failed setup doesn't leave an orphan refreshing, analysing and
+        saving stale data until Home Assistant restarts (#881).
+        """
+        self._stop_requested = True
+        # ``async_listen_once`` removes itself when fired, so this is the
+        # unload-without-shutdown case (options reload, integration remove).
+        if self._stop_listener_remove is not None:
+            self._stop_listener_remove()
+            self._stop_listener_remove = None
+        if self._at_started_remove is not None:
+            self._at_started_remove()
+            self._at_started_remove = None
+        for listener in self._area_state_listeners.values():
+            listener()
+        self._area_state_listeners.clear()
+        for attr in ("_save_timer", "_global_decay_timer", "_analysis_timer"):
+            cancel = cast("CALLBACK_TYPE | None", getattr(self, attr))
+            if cancel is not None:
+                cancel()
+                setattr(self, attr, None)
+
     async def async_shutdown(self) -> None:
         """Shutdown the coordinator.
 
         Cleanup order is important to prevent circular references and memory leaks:
-        1. Cancel timers and listeners first
+        1. Cancel timers and listeners first, so nothing runs after the save
         2. Save final state
         3. Clean up areas (which clears their internal caches and references)
         4. Reset aggregators
@@ -2645,41 +2686,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # path without ever firing the bus event.
         self._stop_requested = True
 
-        # Step 0: Drop the EVENT_HOMEASSISTANT_STOP listener if it's still
-        # registered. ``async_listen_once`` self-removes when fired, so this
-        # is the unload-without-shutdown case (options reload, integration
-        # remove). Dropping it prevents a leaked listener after reload.
-        if self._stop_listener_remove is not None:
-            self._stop_listener_remove()
-            self._stop_listener_remove = None
-
-        # Step 1: Cancel periodic save timer before cleanup and perform final save
-        if self._save_timer is not None:
-            self._save_timer()
-            self._save_timer = None
+        # Step 1: Cancel every timer and listener before the final save, so
+        # no state change or timer runs work the save would miss (#881).
+        self._cancel_timers_and_listeners()
 
         # Step 2: Persist the learned state kept in HA Stores.
         await self.async_save_stores()
-
-        # Step 3: Cancel all area state listeners
-        for listener in self._area_state_listeners.values():
-            listener()
-        self._area_state_listeners.clear()
-
-        # Step 4: Cancel prior update tracker
-        if self._global_decay_timer is not None:
-            self._global_decay_timer()
-            self._global_decay_timer = None
-
-        # Step 5: Clean up historical timer
-        if self._analysis_timer is not None:
-            self._analysis_timer()
-            self._analysis_timer = None
-
-        # Step 6: Clean up periodic save timer (defensive check)
-        if self._save_timer is not None:
-            self._save_timer()
-            self._save_timer = None
 
         # Step 7: Clean up all areas (clears caches, entities, and internal references)
         # Unloading is not area removal: retain shared repairs and their Ignore
@@ -2926,6 +2938,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if entity_ids:
 
             async def _refresh_on_state_change(event: Any) -> None:
+                # An event racing the final save would update after it (#881).
+                if self._stop_requested:
+                    return
                 entity_id = cast("str | None", event.data.get("entity_id"))
                 if not entity_id:
                     return
@@ -3105,21 +3120,24 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # recreate files it just deleted, so skip this tick then.
         if self._stop_requested:
             return
-        # A power cut skips the stop event: this bounds what it can lose.
-        await self.async_save_stores()
-        # Room tracker fits are started from here, off the refresh path
-        # (refreshes never touch the executor): one area at a time, each
-        # once a day.
-        now = dt_util.utcnow()
-        for area_name, tracker in self._room_trackers.items():
-            self._maybe_adapt_room_tracker(area_name, tracker, now)
-
-        # Reschedule the timer — but not if shutdown was signalled while
-        # the Stores saved. Otherwise we leak a registered callback that
-        # ``async_shutdown`` will then have to clean up.
-        if self._stop_requested:
-            return
-        self._start_save_timer()
+        try:
+            # A power cut skips the stop event: this bounds what it can lose.
+            await self.async_save_stores()
+            # Room tracker fits are started from here, off the refresh path
+            # (refreshes never touch the executor): one area at a time, each
+            # once a day.
+            now = dt_util.utcnow()
+            for area_name, tracker in self._room_trackers.items():
+                self._maybe_adapt_room_tracker(area_name, tracker, now)
+        except Exception:
+            # One bad value mustn't stop every later save (#880).
+            _LOGGER.exception("Periodic save failed; trying again next time")
+        finally:
+            # Reschedule — but not if shutdown was signalled while the
+            # Stores saved, or we'd leak a callback ``async_shutdown`` has
+            # to clean up.
+            if not self._stop_requested:
+                self._start_save_timer()
 
     # --- Decay Timer Handling ---
     def _start_decay_timer(self) -> None:
@@ -3146,74 +3164,82 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._stop_requested:
             return
 
-        # Tick decay for all areas to update state (e.g., stop decay when factor reaches zero)
-        # This must be done before refresh to ensure state transitions happen
-        for area in self.areas.values():
-            if area.config.decay.enabled:
-                area.tick_decay()
-
-        # Refresh the coordinator if decay is enabled for any area
-        decay_enabled = any(area.config.decay.enabled for area in self.areas.values())
-        # A Wasp in Box hold must expire and fade on time even where no
-        # area decays (#705): nothing else refreshes a quiet closed room.
-        hold_running = any(
-            hold.state.held_from is not None or hold.state.fade_from is not None
-            for hold in self._door_holds.values()
-        )
-        if decay_enabled or hold_running:
-            await self.async_refresh()
-        else:
-            # This path computes probabilities without update(), so a fusion
-            # gate that shut at midnight must be re-checked here too (#501).
-            gates_changed = self.refresh_fusion_gates(dt_util.utcnow())
-            button_expired = False
+        try:
+            # Tick decay for all areas to update state (e.g., stop decay when factor reaches zero)
+            # This must be done before refresh to ensure state transitions happen
             for area in self.areas.values():
-                area_occupied = area.probability() >= area.threshold()
-                for entity in area.entities.entities.values():
-                    if entity.type.input_type is not InputType.BUTTON:
-                        continue
-                    button_expired |= entity.has_new_evidence(
-                        count_button_press=not area_occupied
-                    )
-            if button_expired:
-                await self.async_refresh()
-            # Shadow-mode estimators (#499/#500) still need a steady tick
-            # cadence even when no area has decay enabled — without this,
-            # they'd only observe on evidence-triggered refreshes, whose
-            # gaps routinely exceed the online-prior's downtime threshold
-            # and starve its occupied-seconds numerator. Record ticks
-            # directly rather than going through ``async_refresh()`` so
-            # this doesn't change entity refresh cadence for users who
-            # disabled decay to reduce state churn.
-            now = dt_util.utcnow()
-            self._observe_household_motion(now)
-            for area_name, area in self.areas.items():
-                self._observe_room_tracker(area_name, area, now)
-            for area_name, area in self.areas.items():
-                probability = area.probability()
-                is_occupied = self._decide_occupied(area_name, area, probability)
-                self._record_shadow_tick(area_name, area, now, probability, is_occupied)
-            self._observe_zones(now)
-            self._observe_house_context(now)
-            # The house reading away (or no longer), or an area's context
-            # shift changing (a neighbour band ticking over), changes priors
-            # with no sensor event. Publish then, and only then, so a house
-            # without decay still gets just the refreshes it needs. While it
-            # stays away, context isn't applied, so its changes don't count.
-            away = self.household_away(now)
-            if (
-                gates_changed
-                or away != self._published_away
-                or (not away and self._context_shifts_changed())
-            ):
-                await self.async_refresh()
+                if area.config.decay.enabled:
+                    area.tick_decay()
 
-        # Reschedule the timer — but not if shutdown was signalled
-        # during ``async_refresh``. Same rearm-leak avoidance as the
-        # save and analysis timers.
-        if self._stop_requested:
-            return
-        self._start_decay_timer()
+            # Refresh the coordinator if decay is enabled for any area
+            decay_enabled = any(
+                area.config.decay.enabled for area in self.areas.values()
+            )
+            # A Wasp in Box hold must expire and fade on time even where no
+            # area decays (#705): nothing else refreshes a quiet closed room.
+            hold_running = any(
+                hold.state.held_from is not None or hold.state.fade_from is not None
+                for hold in self._door_holds.values()
+            )
+            if decay_enabled or hold_running:
+                await self.async_refresh()
+            else:
+                # This path computes probabilities without update(), so a fusion
+                # gate that shut at midnight must be re-checked here too (#501).
+                gates_changed = self.refresh_fusion_gates(dt_util.utcnow())
+                button_expired = False
+                for area in self.areas.values():
+                    area_occupied = area.probability() >= area.threshold()
+                    for entity in area.entities.entities.values():
+                        if entity.type.input_type is not InputType.BUTTON:
+                            continue
+                        button_expired |= entity.has_new_evidence(
+                            count_button_press=not area_occupied
+                        )
+                if button_expired:
+                    await self.async_refresh()
+                # Shadow-mode estimators (#499/#500) still need a steady tick
+                # cadence even when no area has decay enabled — without this,
+                # they'd only observe on evidence-triggered refreshes, whose
+                # gaps routinely exceed the online-prior's downtime threshold
+                # and starve its occupied-seconds numerator. Record ticks
+                # directly rather than going through ``async_refresh()`` so
+                # this doesn't change entity refresh cadence for users who
+                # disabled decay to reduce state churn.
+                now = dt_util.utcnow()
+                self._observe_household_motion(now)
+                for area_name, area in self.areas.items():
+                    self._observe_room_tracker(area_name, area, now)
+                for area_name, area in self.areas.items():
+                    probability = area.probability()
+                    is_occupied = self._decide_occupied(area_name, area, probability)
+                    self._record_shadow_tick(
+                        area_name, area, now, probability, is_occupied
+                    )
+                self._observe_zones(now)
+                self._observe_house_context(now)
+                # The house reading away (or no longer), or an area's context
+                # shift changing (a neighbour band ticking over), changes priors
+                # with no sensor event. Publish then, and only then, so a house
+                # without decay still gets just the refreshes it needs. While it
+                # stays away, context isn't applied, so its changes don't count.
+                away = self.household_away(now)
+                if (
+                    gates_changed
+                    or away != self._published_away
+                    or (not away and self._context_shifts_changed())
+                ):
+                    await self.async_refresh()
+        except Exception:
+            # One failing area mustn't stop the tick for good: no decay, no
+            # room tracker steps, no shadow ticks until a restart (#880).
+            _LOGGER.exception("Decay tick failed; trying again next tick")
+        finally:
+            # Reschedule — but not if shutdown was signalled during
+            # ``async_refresh``. Same rearm-leak avoidance as the save and
+            # analysis timers.
+            if not self._stop_requested:
+                self._start_decay_timer()
 
     # --- Analysis Timer Handling ---
     async def _start_analysis_timer(self) -> None:
@@ -3229,8 +3255,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         async def _schedule_first_analysis(_: HomeAssistant) -> None:
             """Schedule the first analysis after HA is fully started."""
-            if self._analysis_timer is not None:
-                return  # Already scheduled by another call
+            self._at_started_remove = None
+            # Unloaded before HA finished starting: arm nothing (#881).
+            if self._stop_requested or self._analysis_timer is not None:
+                return
 
             # First analysis: 5 minutes after HA is fully started
             # This ensures we don't block bootstrap
@@ -3247,7 +3275,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Use async_at_started to defer analysis until after bootstrap completes
         # This prevents the analysis from blocking HA startup
-        async_at_started(self.hass, _schedule_first_analysis)
+        self._at_started_remove = async_at_started(self.hass, _schedule_first_analysis)
 
     async def run_analysis(self, _now: datetime | None = None) -> None:
         """Handle the historical data import timer.
