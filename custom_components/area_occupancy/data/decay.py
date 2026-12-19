@@ -69,6 +69,10 @@ class Decay:
         # evidence fades over this half-life instead of the room's, when
         # the coordinator sets it (#697). None leaves the room's.
         self._release_half_life: float | None = None
+        # The half-life the decay so far ran at. The sleep window's edges and
+        # a sleep sensor change the half-life with no setter to catch it, so
+        # reads re-base against this and ``tick`` keeps the progress (#889).
+        self._last_half_life: float | None = None
 
     @property
     def purpose(self) -> Purpose | None:
@@ -85,14 +89,28 @@ class Decay:
         decay retroactively and the factor would jump.
         """
         new_half_life = self.half_life
-        if not self.is_decaying or old_half_life <= 0 or new_half_life == old_half_life:
-            return
+        self.decay_start = self._start_for(new_half_life, old_half_life)
+        self._last_half_life = new_half_life
+
+    def _start_for(self, half_life: float, old_half_life: float | None) -> datetime:
+        """``decay_start`` re-based so the decay made at ``old_half_life`` stays.
+
+        Unchanged when not decaying, before the decay has started, or when
+        there's no change to re-base across.
+        """
+        if (
+            not self.is_decaying
+            or old_half_life is None
+            or old_half_life <= 0
+            or half_life <= 0
+            or half_life == old_half_life
+        ):
+            return self.decay_start
         now = dt_util.utcnow()
         elapsed = (now - self.decay_start).total_seconds()
-        if elapsed > 0:
-            self.decay_start = now - timedelta(
-                seconds=elapsed * new_half_life / old_half_life
-            )
+        if elapsed <= 0:
+            return self.decay_start
+        return now - timedelta(seconds=elapsed * half_life / old_half_life)
 
     @property
     def release_half_life(self) -> float | None:
@@ -210,7 +228,11 @@ class Decay:
         if not self.is_decaying:
             return 1.0
 
-        age = (dt_util.utcnow() - self.decay_start).total_seconds()
+        # Across a sleep-window edge or a sleep sensor change, keep the decay
+        # made so far rather than re-scale it all (#889). Read-only: ``tick``
+        # makes it stick.
+        start = self._start_for(self.half_life, self._last_half_life)
+        age = (dt_util.utcnow() - start).total_seconds()
 
         # Handle negative age (decay_start in future) - no decay has occurred yet
         if age < 0:
@@ -240,6 +262,10 @@ class Decay:
         Returns:
             The current decay factor (0.0 to 1.0)
         """
+        half_life = self.half_life
+        if self._last_half_life is not None and half_life != self._last_half_life:
+            self._keep_progress(self._last_half_life)
+        self._last_half_life = half_life
         factor = self.decay_factor
 
         # Stop decay if factor has reached practical zero or half_life is invalid
@@ -259,6 +285,7 @@ class Decay:
         if not self.is_decaying:
             self.is_decaying = True
             self.decay_start = dt_util.utcnow() + timedelta(seconds=max(delay, 0.0))
+            self._last_half_life = self.half_life
 
     def stop_decay(self) -> None:
         """Stop decay **only if already running**."""

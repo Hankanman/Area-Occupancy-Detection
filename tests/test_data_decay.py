@@ -880,3 +880,40 @@ class TestDecaySleepOverride:
                 patch("homeassistant.util.dt.as_local", return_value=when),
             ):
                 assert decay.half_life == expected
+
+
+class TestDecayAcrossSleepEdges:
+    """The decay made so far carries across a half-life switch (#889)."""
+
+    @staticmethod
+    def _run(asleep_first: bool) -> tuple[float, float, float]:
+        start = datetime(2026, 12, 1, 22, 50, tzinfo=dt_util.UTC)
+        clock = [start]
+        asleep = [asleep_first]
+        decay = Decay(
+            half_life=SLEEPING_HALF_LIFE,
+            purpose=AreaPurpose.SLEEPING.value,
+            sleep_override_provider=lambda: asleep[0],
+        )
+        with patch("homeassistant.util.dt.utcnow", side_effect=lambda: clock[0]):
+            decay.start_decay()
+            clock[0] = start + timedelta(seconds=599)
+            before = decay.decay_factor
+            asleep[0] = not asleep_first  # the window's edge, or the sensor
+            clock[0] = start + timedelta(seconds=601)
+            just_after = decay.decay_factor
+            decay.tick()
+            clock[0] = start + timedelta(seconds=602)
+            later = decay.decay_factor
+        return before, just_after, later
+
+    def test_no_jump_up_when_the_sleep_window_starts(self) -> None:
+        before, just_after, later = self._run(asleep_first=False)
+        assert SLEEPING_HALF_LIFE > RELAXING_HALF_LIFE
+        assert just_after == pytest.approx(before, rel=0.01)
+        assert later <= just_after
+
+    def test_no_drop_when_the_sleep_window_ends(self) -> None:
+        before, just_after, later = self._run(asleep_first=True)
+        assert just_after == pytest.approx(before, rel=0.01)
+        assert later <= just_after

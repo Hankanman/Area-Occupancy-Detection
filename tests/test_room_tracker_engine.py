@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import numpy as np
@@ -14,7 +15,7 @@ from custom_components.area_occupancy.const import ROOM_TRACKER_CLEAR_DEFAULT
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import room_tracker as rt
 from custom_components.area_occupancy.data.door_hold import DoorHold, DoorHoldState
-from custom_components.area_occupancy.utils import clamp_probability
+from custom_components.area_occupancy.utils import clamp_probability, logit
 from homeassistant.helpers.json import json_bytes
 from homeassistant.util import dt as dt_util
 
@@ -182,6 +183,28 @@ class TestDoorHold:
             floored = area._apply_door_hold(0.01)
         assert floored > coordinator.on_threshold(area_name, area) == 0.85
         assert coordinator._decide_occupied(area_name, area, floored)
+
+    def test_the_hold_fades_towards_the_prior_in_force(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        """With the house away, the hold heads for the away prior (#890)."""
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.01)
+        self._held(coordinator, area_name)
+        hold = coordinator._door_holds[area_name]
+        biases: list[float] = []
+
+        def _floor(_now: Any, *, bias: float, **_kw: Any) -> float | None:
+            biases.append(bias)
+            return None
+
+        with (
+            patch.object(area.config, "closed_door_hold", True),
+            patch.object(type(area), "area_prior", return_value=0.02),
+            patch.object(hold, "floor_logit", side_effect=_floor),
+        ):
+            _ = area._apply_door_hold(0.01)
+        assert biases == [pytest.approx(logit(0.02))]
 
     def test_no_hold_leaves_the_tracker_alone(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
