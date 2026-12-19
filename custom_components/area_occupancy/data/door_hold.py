@@ -38,10 +38,11 @@ per-area setting (``closed_door_hold``), not something learned.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import math
-from typing import Any
+from typing import Any, cast
 
 from ..const import DEFAULT_WASP_MAX_DURATION, GROUND_TRUTH_ACTIVE_FLOOR
 from ..time_utils import ensure_utc_datetime
@@ -101,6 +102,10 @@ class DoorHoldState:
     doors_open: bool | None = None
     # Whether motion was on at the previous observation (for rising edges).
     motion_on_previous: bool | None = None
+    # Which motion sensors were on at the previous observation, when the
+    # caller says (None: not known), so one starting while another is
+    # already on still counts as motion starting.
+    motion_active: list[str] | None = None
     # Whether a stronger signal was on at the previous observation.
     presence_on_previous: bool | None = None
     # When motion last started while a door was open (cleared on opening and
@@ -110,6 +115,12 @@ class DoorHoldState:
     # ``"trailing"`` while it is still on, ``"cleared"`` once it has gone off
     # (fresh motion then arms). None otherwise.
     awaiting: str | None = None
+    # Whether the hold has been confirmed since the door shut: motion
+    # started behind the shut door, or a stronger signal said someone is
+    # there. A hold armed only by "motion started while it was open, then
+    # it shut" is not: that is also someone shutting the door on their way
+    # out, with the PIR trailing off (#866).
+    confirmed: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for the HA storage helper (JSON-safe)."""
@@ -119,6 +130,7 @@ class DoorHoldState:
             "fade_from": self.fade_from.isoformat() if self.fade_from else None,
             "doors_open": self.doors_open,
             "motion_on_previous": self.motion_on_previous,
+            "motion_active": self.motion_active,
             "presence_on_previous": self.presence_on_previous,
             "motion_rising_at": (
                 self.motion_rising_at.isoformat() if self.motion_rising_at else None
@@ -139,7 +151,13 @@ class DoorHoldState:
             motion_on = data.get("motion_on_previous")
             presence_on = data.get("presence_on_previous")
             awaiting = data.get("awaiting")
+            active = data.get("motion_active")
             return cls(
+                motion_active=(
+                    [str(e) for e in cast("list[object]", active)]
+                    if isinstance(active, list)
+                    else None
+                ),
                 held_from=_ts("held_from"),
                 held_since=_ts("held_since"),
                 fade_from=_ts("fade_from"),
@@ -150,6 +168,10 @@ class DoorHoldState:
                 ),
                 motion_rising_at=_ts("motion_rising_at"),
                 awaiting=awaiting if awaiting in ("trailing", "cleared") else None,
+                # Not restored: a restart can't show the door stayed shut
+                # while Home Assistant was down, so the hold needs fresh
+                # confirmation (#645: a lost hold over a false one).
+                confirmed=False,
             )
         except AttributeError, TypeError, ValueError:
             return cls()
@@ -177,6 +199,7 @@ class DoorHold:
         max_hold: float,
         fade_half_life: float,
         presence_on: bool = False,
+        active_motion: Collection[str] | None = None,
     ) -> None:
         """Update the hold from the area's doors and motion at ``now``.
 
@@ -198,6 +221,10 @@ class DoorHold:
             presence_on: Whether a stronger current signal than the PIR (an
                 mmWave presence sensor, media, an appliance, power...)
                 confirms someone is in the area.
+            active_motion: The motion sensors on now, if known. Motion then
+                "starts" when any one of them comes on, even while another
+                is already on; otherwise when ``motion_on`` goes from off to
+                on.
         """
         now = ensure_utc_datetime(now)
         state = self.state
@@ -212,6 +239,12 @@ class DoorHold:
             stamp = getattr(state, name)
             if stamp is not None and stamp > now:
                 setattr(state, name, now)
+        motion_rising = motion_on and state.motion_on_previous is not True
+        if active_motion is not None:
+            active = sorted(set(active_motion))
+            if state.motion_active is not None:
+                motion_rising = bool(set(active) - set(state.motion_active))
+            state.motion_active = active
         if doors_open is None:
             # Nothing known about the doors: keep what we have. The pending
             # arrival is dropped (we can't tell it from a departure now) but
@@ -224,7 +257,6 @@ class DoorHold:
             return
         just_closed = state.doors_open is True and not doors_open
         just_opened = state.doors_open is not True and doors_open
-        motion_rising = motion_on and state.motion_on_previous is not True
         presence_rising = presence_on and state.presence_on_previous is not True
         state.doors_open = doors_open
         state.motion_on_previous = motion_on
@@ -238,8 +270,12 @@ class DoorHold:
             state.held_from = None
             state.held_since = None
             state.fade_from = None
+            state.confirmed = False
             return
         arm = False
+        # Whether this arming is evidence that someone is behind the shut
+        # door, rather than only someone having come through it.
+        confirms = False
         if just_closed:
             arrived = (
                 state.motion_rising_at is not None
@@ -248,21 +284,25 @@ class DoorHold:
             state.motion_rising_at = None
             if arrived or presence_on:
                 arm = True
+                confirms = presence_on
                 state.awaiting = None
             elif motion_on:
                 state.awaiting = "trailing"
         elif state.awaiting == "trailing":
             if presence_on:
                 arm = True
+                confirms = True
             elif not motion_on:
                 state.awaiting = "cleared"
         elif state.awaiting == "cleared":
             arm = presence_on or motion_rising
+            confirms = arm
         elif motion_on or presence_rising:
             # Motion renews the hold (max_hold counts from the last motion);
             # a stronger signal arms it once, when it comes on, so a TV left
             # on behind a closed door does not hold the room for ever.
             arm = True
+            confirms = motion_rising or presence_rising or presence_on
         if arm:
             expired = (
                 state.held_from is not None
@@ -273,6 +313,8 @@ class DoorHold:
                 # A new hold, including one arming after the last ran out
                 # unobserved (a restart past its deadline).
                 state.held_since = now
+                state.confirmed = False
+            state.confirmed = state.confirmed or confirms
             state.held_from = now
             state.fade_from = None
             state.awaiting = None
@@ -296,6 +338,9 @@ class DoorHold:
             >= FADE_HALF_LIVES * fade_half_life
         ):
             state.fade_from = None
+        if state.held_from is None and state.fade_from is None:
+            # Nothing held or fading: the next hold starts unconfirmed.
+            state.confirmed = False
 
     def floor_logit(
         self,

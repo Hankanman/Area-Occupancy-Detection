@@ -28,6 +28,7 @@ from custom_components.area_occupancy.service import (
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.json import json_bytes
 from homeassistant.util import dt as dt_util
 
 T0 = datetime(2026, 11, 20, 12, 0, 3, tzinfo=UTC)
@@ -289,6 +290,37 @@ class TestCoordinatorBackfill:
         assert tracker.state.fitted_at is not None  # fitted straight away
         assert tracker.state.channels == channels
         coordinator.async_save_room_trackers.assert_awaited_once()
+
+    async def test_an_engaging_backfill_saves_as_json(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """#871: the decision set by an engaging backfill must be writable."""
+        area_name = coordinator.get_area_names()[0]
+        channels = _motion_of(coordinator, area_name)
+        start = dt_util.utcnow() - timedelta(days=9, minutes=1)
+        coordinator.hass.async_add_executor_job = AsyncMock(
+            side_effect=lambda fn, *args: fn(*args)
+        )
+        saved: list[object] = []
+
+        async def _save(data: object) -> None:
+            saved.append(data)
+
+        recorder_patch, instance_patch = _recorder(
+            {eid: [(start, "off")] for eid in channels}
+        )
+        with (
+            recorder_patch,
+            instance_patch,
+            patch.object(coordinator._room_tracker_store, "async_save", _save),  # noqa: SLF001
+        ):
+            result = await coordinator.async_backfill_room_tracker(area_name, 8)
+
+        assert result["backfilled"] is True
+        assert result["engaged"] is True
+        assert saved, "the backfill writes the store straight away"
+        assert type(saved[-1][area_name]["occupied"]) is bool
+        json_bytes(saved[-1])
 
     async def test_backfill_keeps_a_longer_live_history(
         self, coordinator: AreaOccupancyCoordinator
