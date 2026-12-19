@@ -180,8 +180,17 @@ against the prior in force. An active sleep sensor keeps its floor: the
 area reads at least what the active sleep sensors alone would give it. Media
 players count in any state configured active (playing and paused by
 default). Environmental evidence and the activity boost apply on top as
-before. The closed-door floor is skipped: a shut door is already in the
-tracker.
+before. The closed-door floor (#866) applies only once the hold is
+*confirmed*: by motion starting, or a presence sensor on, after the door
+shut behind someone. Arriving and shutting the door isn't enough: people
+often shut it on the way out, after using the room with it open, and on one
+home 25 of 52 such holds ran to the hour's cap with the room empty. Without
+confirmation the tracker decides alone, as a shut door is already in it.
+Confirmed, the floor sits at the switch-on level the area uses (a learned
+level may sit above the slider). On the harness, someone still behind the
+door after a short blip lost the room for 30 minutes without the floor and
+0 with it; shutting the door on the way out cost 10.5 false minutes against
+12.0 before.
 
 **The decision** has hysteresis: occupied at the switch-on level, then held
 until the probability falls below the clear level. On the harness this

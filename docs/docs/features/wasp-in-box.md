@@ -37,6 +37,8 @@ While Wasp in Box is on:
 
 **Environmental sensors.** Humidity, temperature and other environmental readings don't confirm a hold. They lag, so they can't tell someone leaving a steamy room from someone staying in it.
 
+**Room tracker.** The hold applies to an area on the [room tracker](room-tracker.md) as well. The tracker only hears a door when it opens, so once it has decided the room emptied, someone keeping still behind the shut door can't bring it back on its own. The hold only floors a tracker area once it is **confirmed**: motion started behind the shut door (by any of the area's motion sensors, even while another is already on), or a stronger signal such as an mmWave presence sensor or media said someone is there. A hold armed only by an arrival (motion that began while the door was open, then the door shut) isn't confirmed, because someone shutting the door on their way out looks the same. Once confirmed, the area's probability stays above the level it switches on at for as long as the hold lasts. Confirmation isn't kept across a restart, since the door may have opened and shut while Home Assistant was down: after a restart the hold needs fresh motion or presence to floor a tracker area again. The Wasp in Box sensor reports the hold from the moment it arms, before it is confirmed.
+
 **Learning.** Held time is never learned as real occupancy. The hold floors the probability; it isn't an input to it.
 
 ## The Wasp in Box sensor
