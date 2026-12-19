@@ -13,6 +13,7 @@ import pytest
 from custom_components.area_occupancy.const import ROOM_TRACKER_CLEAR_DEFAULT
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import room_tracker as rt
+from custom_components.area_occupancy.data.door_hold import DoorHold, DoorHoldState
 from custom_components.area_occupancy.utils import clamp_probability
 from homeassistant.helpers.json import json_bytes
 from homeassistant.util import dt as dt_util
@@ -120,18 +121,76 @@ class TestDecision:
 
 
 class TestDoorHold:
-    def test_the_door_hold_floor_steps_aside(
+    """A confirmed hold floors a tracker area too (#866).
+
+    The tracker only hears a door when it opens. Once it has wrongly decided
+    the room emptied, someone keeping still behind the shut door can't
+    bring it back, so a hold confirmed by motion behind the shut door must
+    not step aside for it. A hold armed only by someone coming through the
+    door does: that is also someone shutting it on their way out.
+    """
+
+    @staticmethod
+    def _held(
+        coordinator: AreaOccupancyCoordinator,
+        area_name: str,
+        *,
+        confirmed: bool = True,
+    ) -> None:
+        coordinator._door_holds[area_name] = DoorHold(
+            DoorHoldState(
+                held_from=dt_util.utcnow(), doors_open=False, confirmed=confirmed
+            )
+        )
+
+    def test_an_unconfirmed_hold_leaves_the_tracker_alone(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.01)
+        self._held(coordinator, area_name, confirmed=False)
+        with patch.object(area.config, "closed_door_hold", True):
+            assert area._apply_door_hold(0.01) == 0.01
+
+    def test_a_held_tracker_area_is_floored_and_occupied(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        area = coordinator.get_area(area_name)
+        _engage(coordinator, area_name, 0.01)
+        assert area.room_tracker() is not None
+        self._held(coordinator, area_name)
+        with patch.object(area.config, "closed_door_hold", True):
+            floored = area._apply_door_hold(0.01)
+            assert floored >= 0.75
+            with patch.object(type(area), "probability", return_value=floored):
+                assert area.occupied()
+        coordinator._occupied_latch[area_name] = False
+        assert coordinator._decide_occupied(area_name, area, floored)
+
+    def test_the_floor_clears_a_learned_switch_on_level(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        # A learned level above both the slider and the 75% floor.
+        area = coordinator.get_area(area_name)
+        tracker = _engage(coordinator, area_name, 0.01)
+        tracker.state.learned_on = 0.85
+        self._held(coordinator, area_name)
+        with (
+            patch.object(area.config, "closed_door_hold", True),
+            patch.object(area.config, "threshold", 0.8),
+        ):
+            floored = area._apply_door_hold(0.01)
+        assert floored > coordinator.on_threshold(area_name, area) == 0.85
+        assert coordinator._decide_occupied(area_name, area, floored)
+
+    def test_no_hold_leaves_the_tracker_alone(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:
         area = coordinator.get_area(area_name)
         _engage(coordinator, area_name, 0.2)
-        door_hold_for = Mock()
-        with (
-            patch.object(area.config, "closed_door_hold", True),
-            patch.object(coordinator, "door_hold_for", door_hold_for),
-        ):
+        coordinator._door_holds.pop(area_name, None)
+        with patch.object(area.config, "closed_door_hold", True):
             assert area._apply_door_hold(0.2) == 0.2
-        door_hold_for.assert_not_called()
 
 
 class TestFeeding:

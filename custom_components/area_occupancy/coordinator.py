@@ -1466,13 +1466,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and not _is_door_motion_channel(entity, door_devices)
         ]
         decay = area.config.decay
+        active_motion = [
+            entity.entity_id
+            for entity in sensors
+            if entity.evidence is True and entity.type.input_type == InputType.MOTION
+        ]
         self._door_holds.setdefault(area_name, DoorHold()).observe(
             now,
             doors_open=_doors_open(str(door.state) for door in doors),
-            motion_on=any(
-                entity.evidence is True and entity.type.input_type == InputType.MOTION
-                for entity in sensors
-            ),
+            motion_on=bool(active_motion),
+            # Per sensor, so a second PIR starting while the first is still
+            # on counts as fresh motion behind the shut door.
+            active_motion=active_motion,
             presence_on=any(
                 entity.evidence is True
                 and (
