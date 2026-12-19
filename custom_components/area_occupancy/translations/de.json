@@ -121,13 +121,13 @@
                     },
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Für einen Raum mit nur einem Zugang, etwa ein Bad: Sobald jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, bis sich eine Tür öffnet oder die maximale Haltedauer abläuft.",
+                        "description": "Für einen Raum mit nur einem Zugang, etwa ein Bad: Sobald eine Bewegung zeigt, dass jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, bis sich eine Tür öffnet oder die maximale Haltedauer abläuft.",
                         "data": {
                             "closed_door_hold": "Wasp in Box aktivieren",
                             "wasp_max_duration": "Maximale Dauer"
                         },
                         "data_description": {
-                            "closed_door_hold": "Solange die Türen nach dem Eintreten geschlossen bleiben, bleibt der Bereich belegt, auch wenn die Bewegungsmelder eine ruhig sitzende Person verlieren. Das Halten endet, sobald sich eine Tür öffnet, oder nach der maximalen Haltedauer; andere Sensoren können den Bereich trotzdem belegt halten. Erfordert einen Türsensor.",
+                            "closed_door_hold": "Sobald eine Bewegung zeigt, dass jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, auch wenn die Bewegungsmelder danach eine ruhig sitzende Person verlieren. Das Halten endet, sobald sich eine Tür öffnet, oder nach der maximalen Haltedauer; andere Sensoren können den Bereich trotzdem belegt halten. Erfordert einen Türsensor.",
                             "wasp_max_duration": "Wie lange der Bereich nach der letzten Bewegung gehalten wird, wenn sich keine Tür öffnet, bevor er abklingt. Beendet ein fälschliches Halten. 0 bedeutet kein Limit."
                         }
                     },
@@ -476,13 +476,13 @@
                 "sections": {
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Für einen Raum mit nur einem Zugang, etwa ein Bad: Sobald jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, bis sich eine Tür öffnet oder die maximale Haltedauer abläuft.",
+                        "description": "Für einen Raum mit nur einem Zugang, etwa ein Bad: Sobald eine Bewegung zeigt, dass jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, bis sich eine Tür öffnet oder die maximale Haltedauer abläuft.",
                         "data": {
                             "closed_door_hold": "Wasp in Box aktivieren",
                             "wasp_max_duration": "Maximale Dauer"
                         },
                         "data_description": {
-                            "closed_door_hold": "Solange die Türen nach dem Eintreten geschlossen bleiben, bleibt der Bereich belegt, auch wenn die Bewegungsmelder eine ruhig sitzende Person verlieren. Das Halten endet, sobald sich eine Tür öffnet, oder nach der maximalen Haltedauer; andere Sensoren können den Bereich trotzdem belegt halten. Erfordert einen Türsensor.",
+                            "closed_door_hold": "Sobald eine Bewegung zeigt, dass jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, auch wenn die Bewegungsmelder danach eine ruhig sitzende Person verlieren. Das Halten endet, sobald sich eine Tür öffnet, oder nach der maximalen Haltedauer; andere Sensoren können den Bereich trotzdem belegt halten. Erfordert einen Türsensor.",
                             "wasp_max_duration": "Wie lange der Bereich nach der letzten Bewegung gehalten wird, wenn sich keine Tür öffnet, bevor er abklingt. Beendet ein fälschliches Halten. 0 bedeutet kein Limit."
                         }
                     }
@@ -647,13 +647,13 @@
                     },
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Für einen Raum mit nur einem Zugang, etwa ein Bad: Sobald jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, bis sich eine Tür öffnet oder die maximale Haltedauer abläuft.",
+                        "description": "Für einen Raum mit nur einem Zugang, etwa ein Bad: Sobald eine Bewegung zeigt, dass jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, bis sich eine Tür öffnet oder die maximale Haltedauer abläuft.",
                         "data": {
                             "closed_door_hold": "Wasp in Box aktivieren",
                             "wasp_max_duration": "Maximale Dauer"
                         },
                         "data_description": {
-                            "closed_door_hold": "Solange die Türen nach dem Eintreten geschlossen bleiben, bleibt der Bereich belegt, auch wenn die Bewegungsmelder eine ruhig sitzende Person verlieren. Das Halten endet, sobald sich eine Tür öffnet, oder nach der maximalen Haltedauer; andere Sensoren können den Bereich trotzdem belegt halten. Erfordert einen Türsensor.",
+                            "closed_door_hold": "Sobald eine Bewegung zeigt, dass jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, auch wenn die Bewegungsmelder danach eine ruhig sitzende Person verlieren. Das Halten endet, sobald sich eine Tür öffnet, oder nach der maximalen Haltedauer; andere Sensoren können den Bereich trotzdem belegt halten. Erfordert einen Türsensor.",
                             "wasp_max_duration": "Wie lange der Bereich nach der letzten Bewegung gehalten wird, wenn sich keine Tür öffnet, bevor er abklingt. Beendet ein fälschliches Halten. 0 bedeutet kein Limit."
                         }
                     },
@@ -1002,13 +1002,13 @@
                 "sections": {
                     "wasp_in_box": {
                         "name": "Wasp in Box",
-                        "description": "Für einen Raum mit nur einem Zugang, etwa ein Bad: Sobald jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, bis sich eine Tür öffnet oder die maximale Haltedauer abläuft.",
+                        "description": "Für einen Raum mit nur einem Zugang, etwa ein Bad: Sobald eine Bewegung zeigt, dass jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, bis sich eine Tür öffnet oder die maximale Haltedauer abläuft.",
                         "data": {
                             "closed_door_hold": "Wasp in Box aktivieren",
                             "wasp_max_duration": "Maximale Dauer"
                         },
                         "data_description": {
-                            "closed_door_hold": "Solange die Türen nach dem Eintreten geschlossen bleiben, bleibt der Bereich belegt, auch wenn die Bewegungsmelder eine ruhig sitzende Person verlieren. Das Halten endet, sobald sich eine Tür öffnet, oder nach der maximalen Haltedauer; andere Sensoren können den Bereich trotzdem belegt halten. Erfordert einen Türsensor.",
+                            "closed_door_hold": "Sobald eine Bewegung zeigt, dass jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, auch wenn die Bewegungsmelder danach eine ruhig sitzende Person verlieren. Das Halten endet, sobald sich eine Tür öffnet, oder nach der maximalen Haltedauer; andere Sensoren können den Bereich trotzdem belegt halten. Erfordert einen Türsensor.",
                             "wasp_max_duration": "Wie lange der Bereich nach der letzten Bewegung gehalten wird, wenn sich keine Tür öffnet, bevor er abklingt. Beendet ein fälschliches Halten. 0 bedeutet kein Limit."
                         }
                     }
@@ -1639,13 +1639,13 @@
                     "sections": {
                         "wasp_in_box": {
                             "name": "Wasp in Box",
-                            "description": "Für einen Raum mit nur einem Zugang, etwa ein Bad: Sobald jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, bis sich eine Tür öffnet oder die maximale Haltedauer abläuft.",
+                            "description": "Für einen Raum mit nur einem Zugang, etwa ein Bad: Sobald eine Bewegung zeigt, dass jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, bis sich eine Tür öffnet oder die maximale Haltedauer abläuft.",
                             "data": {
                                 "closed_door_hold": "Wasp in Box aktivieren",
                                 "wasp_max_duration": "Maximale Dauer"
                             },
                             "data_description": {
-                                "closed_door_hold": "Solange die Türen nach dem Eintreten geschlossen bleiben, bleibt der Bereich belegt, auch wenn die Bewegungsmelder eine ruhig sitzende Person verlieren. Das Halten endet, sobald sich eine Tür öffnet, oder nach der maximalen Haltedauer; andere Sensoren können den Bereich trotzdem belegt halten. Erfordert einen Türsensor.",
+                                "closed_door_hold": "Sobald eine Bewegung zeigt, dass jemand bei geschlossenen Türen drinnen ist, bleibt der Bereich belegt, auch wenn die Bewegungsmelder danach eine ruhig sitzende Person verlieren. Das Halten endet, sobald sich eine Tür öffnet, oder nach der maximalen Haltedauer; andere Sensoren können den Bereich trotzdem belegt halten. Erfordert einen Türsensor.",
                                 "wasp_max_duration": "Wie lange der Bereich nach der letzten Bewegung gehalten wird, wenn sich keine Tür öffnet, bevor er abklingt. Beendet ein fälschliches Halten. 0 bedeutet kein Limit."
                             }
                         }
