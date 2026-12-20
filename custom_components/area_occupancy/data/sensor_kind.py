@@ -20,7 +20,9 @@ instead, in order:
    energy...) mean mmWave; a PIR delay (occupied-to-unoccupied delay,
    occupancy timeout) means PIR; a pressure reading means a pad. For a
    sub-device (a child device, or one linked to a main device of the same
-   make and model), the main device's entities count too.
+   make and model), the main device's entities count too. On a radar, a
+   ``motion`` class entity beside an ``occupancy`` or ``presence`` one is
+   the radar's movement output, which pulses like a PIR.
 3. A table of Zigbee models known to be radar or PIR (``sensor_models``,
    generated from Zigbee2MQTT's device database).
 4. The sensor's own name as its integration gives it (not the user's).
@@ -74,6 +76,8 @@ _OWN_PRESENCE = re.compile(
     r"(^|_)(presence|present|mmwave|radar|human|target|still|occupied|in_use"
     r"|inuse|bed|pad|seat|chair|desk|couch|sofa)(_|$)"
 )
+#: Binary sensor classes that hold on while someone is there.
+_HELD_CLASSES = frozenset({"occupancy", "presence"})
 #: Words in a sensor's name that mean it sees movement.
 _OWN_PIR = re.compile(r"(^|_)(pir|motion)(_|$)")
 
@@ -113,6 +117,9 @@ class SensorFacts:
         siblings: Per other entity of the device (and of the device it's a
             part of, for a sub-device), its unique id, translation key and
             integration-given name, normalised.
+        held_sibling: Whether another binary sensor on the device (as for
+            siblings) has a class that holds while someone is there
+            (occupancy or presence), the user's class first.
     """
 
     has_device: bool
@@ -124,6 +131,7 @@ class SensorFacts:
     manufacturer: str = ""
     models: tuple[str, ...] = ()
     siblings: tuple[str, ...] = ()
+    held_sibling: bool = False
 
 
 def _matched(pattern: re.Pattern[str], siblings: tuple[str, ...]) -> str | None:
@@ -159,6 +167,12 @@ def classify(facts: SensorFacts) -> tuple[str, str]:
         if (_name_kind(own) or _name_kind(uid)) == KIND_PIR:
             # A device with both (a PIR beside an mmWave): this one is the PIR.
             return KIND_PIR, f"the device's PIR entity (beside {radar})"
+        if facts.device_class == "motion" and facts.held_sibling:
+            # A radar that reports movement and presence as separate
+            # entities (#926): the movement one pulses like a PIR. A lone
+            # motion entity on a radar stays presence, as it may be the
+            # radar's held output under the motion class.
+            return KIND_PIR, "movement entity beside the device's occupancy entity"
         return KIND_PRESENCE, f"radar on the same device ({radar})"
     pad = _matched(_PAD, facts.siblings)
     if pad is not None:
@@ -262,6 +276,14 @@ def facts_for(hass: HomeAssistant, entity_id: str) -> SensorFacts:
     device = found if isinstance(found, dr.DeviceEntry) else None
     if device is not None and (part_of := _same_device(devices, device)):
         device_ids.append(part_of)
+    others = [
+        other
+        for device_id in device_ids
+        for other in er.async_entries_for_device(
+            entities, device_id, include_disabled_entities=True
+        )
+        if other.entity_id != entity_id
+    ]
     # What the integration calls them, never the entity ids, which users
     # rename (a "hall_radar_battery" beside a PIR isn't a radar).
     siblings = tuple(
@@ -269,11 +291,12 @@ def facts_for(hass: HomeAssistant, entity_id: str) -> SensorFacts:
             f"{other.unique_id} {other.translation_key or ''}"
             f" {other.original_name or ''}"
         )
-        for device_id in device_ids
-        for other in er.async_entries_for_device(
-            entities, device_id, include_disabled_entities=True
-        )
-        if other.entity_id != entity_id
+        for other in others
+    )
+    held_sibling = any(
+        other.domain == "binary_sensor"
+        and (other.device_class or other.original_device_class) in _HELD_CLASSES
+        for other in others
     )
     models = tuple(
         m for m in ((device.model, device.model_id) if device is not None else ()) if m
@@ -287,6 +310,7 @@ def facts_for(hass: HomeAssistant, entity_id: str) -> SensorFacts:
         manufacturer=(device.manufacturer or "") if device is not None else "",
         models=models,
         siblings=siblings,
+        held_sibling=held_sibling,
     )
 
 
