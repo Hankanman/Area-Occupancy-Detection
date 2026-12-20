@@ -17,7 +17,10 @@ from custom_components.area_occupancy.data.occupancy_statistics import (
     HourTotals,
     utc,
 )
-from custom_components.area_occupancy.data.prior_statistics import PriorStatistics
+from custom_components.area_occupancy.data.prior_statistics import (
+    KEYED_MARKER,
+    PriorStatistics,
+)
 from custom_components.area_occupancy.data.statistics_store import async_read_hours
 from custom_components.area_occupancy.database_seed import prior_hours
 from homeassistant.components.recorder import Recorder, get_instance
@@ -274,7 +277,72 @@ async def test_a_store_keyed_by_name_is_read_once_then_saved_by_key(
     await stats.async_load({"Lounge": "lounge"})
     assert stats.series("Lounge").seeded  # type: ignore[union-attr]
     await stats.async_save()
-    assert set(hass_storage[key]["data"]) == {"lounge"}
+    assert set(hass_storage[key]["data"]) == {"lounge", KEYED_MARKER}
+
+
+async def test_a_removed_areas_leftover_doesnt_stop_the_others_restoring(
+    recorder_mock: Recorder, hass: HomeAssistant, hass_storage: dict
+) -> None:
+    """A Store by name with an entry for an area since removed (#917)."""
+    key = "area_occupancy.prior_statistics.entry"
+    hass_storage[key] = {
+        "version": 1,
+        "key": key,
+        "data": {
+            "Lounge": {"accumulator": {}, "seeded": True},
+            "Old Room": {"accumulator": {}, "seeded": True},
+        },
+    }
+    stats = PriorStatistics(hass, "entry")
+    await stats.async_load({"Lounge": "lounge"})
+    assert stats.series("Lounge").seeded  # type: ignore[union-attr]
+
+
+async def test_a_keyed_store_with_a_removed_area_stays_keyed(
+    recorder_mock: Recorder, hass: HomeAssistant, hass_storage: dict
+) -> None:
+    """Saved by key before the marker, one area since removed."""
+    key = "area_occupancy.prior_statistics.entry"
+    hass_storage[key] = {
+        "version": 1,
+        "key": key,
+        "data": {
+            "lounge": {"accumulator": {}, "seeded": True},
+            "old_room": {"accumulator": {}, "seeded": True},
+        },
+    }
+    stats = PriorStatistics(hass, "entry")
+    await stats.async_load({"Lounge": "lounge"})
+    assert stats.series("Lounge").seeded  # type: ignore[union-attr]
+
+
+async def test_one_areas_name_as_anothers_key_takes_nothing_of_it(
+    recorder_mock: Recorder, hass: HomeAssistant, hass_storage: dict
+) -> None:
+    """A Store by name, where "Study"'s key is "den", another area's name (#917)."""
+    key = "area_occupancy.prior_statistics.entry"
+    hass_storage[key] = {
+        "version": 1,
+        "key": key,
+        "data": {
+            "den": {"accumulator": {}, "seeded": True},
+            "Study": {"accumulator": {}, "seeded": False},
+        },
+    }
+    stats = PriorStatistics(hass, "entry")
+    await stats.async_load({"den": "office", "Study": "den"})
+    assert stats.series("den").seeded  # type: ignore[union-attr]
+    assert not stats.series("Study").seeded  # type: ignore[union-attr]
+    await stats.async_save()
+    saved = hass_storage[key]["data"]
+    assert saved["office"]["seeded"] is True
+    assert saved["den"]["seeded"] is False
+
+    # Saved by key now, and read back the same way.
+    again = PriorStatistics(hass, "entry")
+    await again.async_load({"den": "office", "Study": "den"})
+    assert again.series("den").seeded  # type: ignore[union-attr]
+    assert not again.series("Study").seeded  # type: ignore[union-attr]
 
 
 async def test_a_restart_credits_no_downtime(

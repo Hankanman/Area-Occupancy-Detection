@@ -48,7 +48,12 @@ from .likelihood_statistics import (
     window_totals,
 )
 from .occupancy_statistics import hour_start
-from .prior_statistics import MAX_PENDING_HOURS, recorder_ready
+from .prior_statistics import (
+    MAX_PENDING_HOURS,
+    keyed_store_data,
+    recorder_ready,
+    stored_by_area,
+)
 from .statistics_store import (
     Series,
     async_last_series,
@@ -294,16 +299,8 @@ class SensorStatistics:
                 name, before that, is read once and saved under the key.
         """
         stored = await self._store.async_load() or {}
-        keys = set(area_keys.values())
-        for name, key in area_keys.items():
-            self._keys[name] = key
-            data = stored.get(key)
-            if not isinstance(data, dict) and name not in keys:
-                # An entry under the name, from before #892; never one that
-                # is another area's key.
-                data = stored.get(name)
-            if not isinstance(data, dict):
-                continue
+        self._keys.update(area_keys)
+        for name, data in stored_by_area(stored, area_keys).items():
             accumulator = data.get("accumulator")
             sensors = data.get("sensors")
             restored = (
@@ -324,14 +321,20 @@ class SensorStatistics:
     async def async_save(self) -> None:
         """Save the hours in progress, seeded flags and seeded sensors."""
         await self._store.async_save(
-            {
-                self._keys.get(name, name): {
-                    "accumulator": a.accumulator.to_dict(),
-                    "seeded": a.seeded,
-                    **({"sensors": sorted(a.sensors)} if a.sensors is not None else {}),
+            keyed_store_data(
+                {
+                    self._keys.get(name, name): {
+                        "accumulator": a.accumulator.to_dict(),
+                        "seeded": a.seeded,
+                        **(
+                            {"sensors": sorted(a.sensors)}
+                            if a.sensors is not None
+                            else {}
+                        ),
+                    }
+                    for name, a in self._areas.items()
                 }
-                for name, a in self._areas.items()
-            }
+            )
         )
 
     def observe(
