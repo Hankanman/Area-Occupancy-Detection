@@ -29,6 +29,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+import hashlib
 import logging
 from typing import Any, Final, cast
 
@@ -75,21 +76,24 @@ def zone_statistics_key(zone_key: str, area_keys: Collection[str]) -> str:
     Statistic ids allow only ``[a-z0-9_]``, so no prefix keeps a zone apart
     from every possible area id: a room named "Zone All Areas" has the id
     ``zone_all_areas``. A zone whose key an area already uses steps aside to
-    ``…__zone``.
+    ``…_z<hash>``, a fixed hash of its own zone key.
 
-    Home Assistant's area and floor ids are slugs, which never hold ``__``,
-    so a stepped-aside key is never an area's nor another zone's (#917:
-    floors ``upper`` and ``upper_zone`` beside an area ``zone_floor_upper``
-    once shared ``zone_floor_upper_zone``). It depends on no other zone, so
-    a floor gaining or losing members never moves another's series.
+    No suffix of plain words can do it (#917, #961): floors ``upper`` and
+    ``upper_zone`` beside an area ``zone_floor_upper`` once shared
+    ``zone_floor_upper_zone``, and the recorder's ids collapse ``__``, so
+    ``…__zone`` was the same series. The hash depends on no other zone, so a
+    floor gaining or losing members never moves another's series.
 
     Args:
         zone_key: The zone (``all_areas``, ``floor_<id>``).
         area_keys: Every configured area's statistics key.
     """
     key = f"zone_{zone_key}"
+    salt = 0
     while key in area_keys:
-        key = f"{key}__zone"
+        digest = hashlib.sha256(f"{zone_key}:{salt}".encode()).hexdigest()[:8]
+        key = f"zone_{zone_key}_z{digest}"
+        salt += 1
     return key
 
 
