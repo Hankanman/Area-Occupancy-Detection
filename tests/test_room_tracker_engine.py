@@ -624,12 +624,17 @@ class TestReviewFixes:
         ):
             coordinator._maybe_adapt_room_tracker(area_name, tracker, T0)
             # A channel's kind changes while the fit runs, as when a related
-            # device's entities change: configure clears the fit.
-            flipped = [
-                rt.KIND_PRESENCE if kind == rt.KIND_PIR else rt.KIND_PIR
-                for kind in tracker.state.kinds
-            ]
-            tracker.configure(tracker.state.channels, flipped, tracker.state.group)
+            # device's entities change: the next tick reconfigures the
+            # tracker, which clears the fit.
+            old = tracker.state.kinds[0]
+            new = rt.KIND_PRESENCE if old == rt.KIND_PIR else rt.KIND_PIR
+            coordinator.sensor_kind = Mock(return_value=(new, "test"))
+            coordinator._observe_room_tracker(
+                area_name,
+                coordinator.get_area(area_name),
+                T0 + timedelta(seconds=rt.STEP_SECONDS),
+            )
+            assert tracker.state.kinds[0] == new
             assert tracker.state.fitted_at is None
             await tasks[0]
         assert tracker.state.fitted_at is None
