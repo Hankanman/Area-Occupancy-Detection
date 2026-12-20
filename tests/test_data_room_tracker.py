@@ -1289,6 +1289,36 @@ class TestShortPulses:
             )
             assert self._bits(rebuilt) == self._bits(live), changes
 
+    def test_a_pulse_before_the_pir_goes_unreadable_is_kept(self) -> None:
+        """Unreadable at the step's centre, but on earlier in it (#917)."""
+        pir = Series.from_changes(
+            [
+                (T0 + timedelta(seconds=1196.0), True),
+                (T0 + timedelta(seconds=1198.0), None),  # unavailable at 1200
+                (T0 + timedelta(seconds=1215.0), False),
+            ],
+            before=False,
+        )
+        rebuilt = replay(
+            RoomInputs(
+                channels=[PIR],
+                kinds=[rt.KIND_PIR],
+                group=rt.GROUP_BATHROOM,
+                channel_on={PIR: pir},
+                motion=[pir],
+            ),
+            T0,
+            T0 + timedelta(seconds=123 * STEP),
+            doors_open=lambda _states: False,
+            sleep_start=None,
+            sleep_end=None,
+        )
+        steps = rebuilt.state.history.steps(1, None, None)
+        assert steps.observed[120]
+        assert steps.on[0][120] == 1
+        # The next step saw no pulse and is unreadable throughout: unseen.
+        assert not steps.observed[121]
+
 
 class TestTicksOnTheClock:
     """Live ticks don't drift into one-step breaks (#879)."""

@@ -224,7 +224,9 @@ def replay(
             for name, cursors in neighbours.items()
         }
         readable = [cursor.advance(now) is not None for cursor in motion]
-        observed = not motion or any(readable)
+        # A PIR pulse seen in the step means it was readable then, even if
+        # it isn't at the centre (#917): live, the look on the pulse sees it.
+        observed = not motion or any(readable) or any(pir_seen.values())
         tracker.observe(
             now,
             channel_on={
