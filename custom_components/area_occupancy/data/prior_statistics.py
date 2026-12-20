@@ -62,14 +62,26 @@ MAX_PENDING_HOURS: Final = 48
 PriorSeed = Callable[[datetime], Awaitable[tuple[HourlyTotals, HourTotals]]]
 
 
+def zone_statistics_keys(
+    zone_keys: Collection[str], area_keys: Collection[str]
+) -> dict[str, str]:
+    """Each zone's statistics key (see :func:`zone_statistics_key`)."""
+    return {zone: zone_statistics_key(zone, area_keys) for zone in zone_keys}
+
+
 def zone_statistics_key(zone_key: str, area_keys: Collection[str]) -> str:
     """The statistics key of a zone's series (All Areas, a floor).
 
     Statistic ids allow only ``[a-z0-9_]``, so no prefix keeps a zone apart
     from every possible area id: a room named "Zone All Areas" has the id
-    ``zone_all_areas``. A zone whose key an area already uses steps aside
-    (``_zone`` is added until it is free), so the two never write one
-    series.
+    ``zone_all_areas``. A zone whose key an area already uses steps aside to
+    ``…__zone``.
+
+    Home Assistant's area and floor ids are slugs, which never hold ``__``,
+    so a stepped-aside key is never an area's nor another zone's (#917:
+    floors ``upper`` and ``upper_zone`` beside an area ``zone_floor_upper``
+    once shared ``zone_floor_upper_zone``). It depends on no other zone, so
+    a floor gaining or losing members never moves another's series.
 
     Args:
         zone_key: The zone (``all_areas``, ``floor_<id>``).
@@ -77,8 +89,50 @@ def zone_statistics_key(zone_key: str, area_keys: Collection[str]) -> str:
     """
     key = f"zone_{zone_key}"
     while key in area_keys:
-        key = f"{key}_zone"
+        key = f"{key}__zone"
     return key
+
+
+#: Saved with a statistics Store keyed by each area's statistics key. Area ids
+#: never start with "_", so it can't be an area's.
+KEYED_MARKER: Final = "_keyed_by"
+KEYED_BY_STATISTICS_KEY: Final = "statistics_key"
+
+
+def keyed_store_data(entries: Mapping[str, Any]) -> dict[str, Any]:
+    """A statistics Store's data, marked as keyed by statistics key (#917)."""
+    return {**entries, KEYED_MARKER: KEYED_BY_STATISTICS_KEY}
+
+
+def stored_by_area(
+    stored: Mapping[str, Any], area_keys: Mapping[str, str]
+) -> dict[str, dict[str, Any]]:
+    """Each known area's saved entry from a statistics Store, by area name.
+
+    Since #892 the Stores are keyed by each area's statistics key (its area
+    id); before, by its name. Each Store holds one or the other, never both,
+    so reading it one way throughout keeps an area from taking another's
+    entry where one's name is the other's key (#917): ``{"den": "office",
+    "Study": "den"}`` with a Store saved by name. Marked Stores (saved since
+    then) are keyed. An unmarked one is by name when some entry is an area's
+    name and no area's key (so a removed area's leftover entry doesn't stop
+    the others restoring); otherwise it is keyed.
+
+    Args:
+        stored: The Store's data.
+        area_keys: Each area's name to its statistics key.
+    """
+    entries: dict[str, dict[str, Any]] = {
+        k: cast(dict[str, Any], v) for k, v in stored.items() if isinstance(v, dict)
+    }
+    by_name = stored.get(KEYED_MARKER) != KEYED_BY_STATISTICS_KEY and bool(
+        (set(entries) & set(area_keys)) - set(area_keys.values())
+    )
+    return {
+        name: entries[lookup]
+        for name, key in area_keys.items()
+        if (lookup := name if by_name else key) in entries
+    }
 
 
 def recorder_ready(hass: HomeAssistant) -> bool:
@@ -144,16 +198,8 @@ class PriorStatistics:
                 name, before that, is read once and saved under the key.
         """
         stored = await self._store.async_load() or {}
-        keys = set(area_keys.values())
-        for name, key in area_keys.items():
-            self._keys[name] = key
-            data = stored.get(key)
-            if not isinstance(data, dict) and name not in keys:
-                # An entry under the name, from before #892; never one that
-                # is another area's key.
-                data = stored.get(name)
-            if not isinstance(data, dict):
-                continue
+        self._keys.update(area_keys)
+        for name, data in stored_by_area(stored, area_keys).items():
             accumulator = data.get("accumulator")
             restored = (
                 HourAccumulator.from_dict(cast(dict[str, Any], accumulator))
@@ -170,13 +216,15 @@ class PriorStatistics:
     async def async_save(self) -> None:
         """Save the hours in progress and seeded flags."""
         await self._store.async_save(
-            {
-                self._keys.get(name, name): {
-                    "accumulator": series.accumulator.to_dict(),
-                    "seeded": series.seeded,
+            keyed_store_data(
+                {
+                    self._keys.get(name, name): {
+                        "accumulator": series.accumulator.to_dict(),
+                        "seeded": series.seeded,
+                    }
+                    for name, series in self._series.items()
                 }
-                for name, series in self._series.items()
-            }
+            )
         )
 
     def observe(
