@@ -25,6 +25,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from harness import storage
 from harness.history import AreaHistory
 from harness.instance import Instance
 from harness.plugins import BuildContext, Configured, PluginError
@@ -32,7 +33,6 @@ from harness.plugins.aod import DOMAIN, TITLE, AodPlugin, area_config, entry_opt
 from harness.sources import LOCAL, REF, Source
 
 from custom_components.area_occupancy.const import CONF_VERSION
-from harness import storage
 
 #: Entry version whose areas still live in the legacy ``areas`` list.
 LEGACY_ENTRY_VERSION = 18

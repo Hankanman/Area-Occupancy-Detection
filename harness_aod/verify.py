@@ -20,6 +20,7 @@ from pathlib import Path
 import time
 from typing import Any
 
+from harness import mock_config
 from harness.client import ApiError, Client
 from harness.instance import Instance
 from harness.plugins.aod import SECTIONS
@@ -36,7 +37,6 @@ from custom_components.area_occupancy.const import (
 from custom_components.area_occupancy.data.learned_state import (
     STORE_KEY_PREFIX as LEARNED_STATE_STORE_KEY_PREFIX,
 )
-from harness import mock_config
 
 from . import entry_id, read_entry
 

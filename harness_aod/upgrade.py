@@ -40,13 +40,13 @@ import time
 from typing import Any
 
 import aiohttp
+from harness import history, mock_config, sources, storage
 from harness.client import ApiError, Client
 from harness.instance import MARKER, Instance, InstanceError, free_port
 from harness.plugins.aod import AodPlugin, area_config
 from harness.profiles import CHANNELS, Profile, get_profile
 
 from custom_components.area_occupancy.const import DOMAIN
-from harness import history, mock_config, sources, storage
 from homeassistant.helpers import floor_registry as ha_floor_registry
 
 from . import entry_id as entry_id_of, read_entry, wait_for_entry
