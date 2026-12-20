@@ -623,9 +623,14 @@ class TestReviewFixes:
             ),
         ):
             coordinator._maybe_adapt_room_tracker(area_name, tracker, T0)
-            # Reconfigured while the fit runs: the job is now stale.
-            tracker._generation += 1
-            tracker.state.fitted_at = None
+            # A channel's kind changes while the fit runs, as when a related
+            # device's entities change: configure clears the fit.
+            flipped = [
+                rt.KIND_PRESENCE if kind == rt.KIND_PIR else rt.KIND_PIR
+                for kind in tracker.state.kinds
+            ]
+            tracker.configure(tracker.state.channels, flipped, tracker.state.group)
+            assert tracker.state.fitted_at is None
             await tasks[0]
         assert tracker.state.fitted_at is None
         assert coordinator._room_tracker_adapting is False
