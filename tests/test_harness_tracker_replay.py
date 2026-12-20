@@ -70,10 +70,14 @@ def test_replay_aligns_channels_edges_and_truth(tmp_path: Path) -> None:
         (2, "paused", 30),
         (2, "playing", 0),
         (2, "off", 9),
-        (3, "off", 29),
+        # An initial off gives the door and neighbour a readable baseline:
+        # a first sighting of "on" is not a verified crossing.
+        (3, "off", 0),
         (3, "on", 20),
-        (4, "off", 49),
+        (3, "off", 29),
+        (4, "off", 0),
         (4, "on", 40),
+        (4, "off", 49),
     ]
     with closing(sqlite3.connect(config_dir / "home-assistant_v2.db")) as connection:
         connection.executescript(

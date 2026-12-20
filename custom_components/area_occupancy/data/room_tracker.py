@@ -1579,9 +1579,17 @@ class RoomTracker:
             self._before_window.clear()
             self._quiet_run = self._quiet_before = 0
         elif kinds != state.kinds or group != state.group:
+            if state.kinds and kinds != state.kinds:
+                # A sensor changed kind (#896): learned coverage was learned
+                # under the old kind's rules, so only the changed channels
+                # lose it; explicit overrides stay.
+                for channel, old, new in zip(
+                    state.channels, state.kinds, kinds, strict=False
+                ):
+                    if old != new:
+                        state.partial_learned.pop(channel, None)
             state.kinds, state.group = list(kinds), group
             state.partial_override = override
-            state.partial_learned.clear()
             state.params = state.fitted_at = state.empty_agreement = None
             state.engaged, state.stuck_days = False, 0
             state.reason = "refit required after configuration change"
