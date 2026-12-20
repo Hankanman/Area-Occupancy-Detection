@@ -2250,7 +2250,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const state = this._backfillState;
     if (state.area !== areaId) return "";
     if (state.lost) {
-      return `<ha-alert alert-type="info" title="Connection dropped">The connection to Home Assistant dropped while the backfill ran. It carries on in Home Assistant, and this card updates when the connection is back.</ha-alert>`;
+      return `<ha-alert alert-type="info" title="Connection dropped">The connection to Home Assistant dropped while the backfill ran. It may still be running in Home Assistant, and this card updates when the connection is back.</ha-alert>`;
     }
     if (state.error) {
       return `<ha-alert alert-type="error" title="Backfill failed">${escape(state.error)}</ha-alert>`;
@@ -3042,6 +3042,15 @@ class AreaOccupancyPanel extends HTMLElement {
    */
   async _backfill(areaId) {
     if (this._backfillState.running) return;
+    if (this._hass.connection && this._hass.connection.connected === false) {
+      // Not sent at all: say so, rather than "it carries on" (#928).
+      this._backfillState = {
+        running: null, area: areaId, result: null,
+        error: "Not connected to Home Assistant. Try again once the connection is back.",
+      };
+      this._renderContent();
+      return;
+    }
     this._backfillState = { running: areaId, result: null, error: null };
     this._renderContent();
     try {
@@ -3064,6 +3073,10 @@ class AreaOccupancyPanel extends HTMLElement {
         const connection = this._hass.connection;
         const onReady = () => {
           connection.removeEventListener("ready", onReady);
+          // Back: the card's fresh data replaces the notice.
+          if (this._backfillState.area === areaId && this._backfillState.lost) {
+            this._backfillState = { ...this._backfillState, lost: false };
+          }
           this._fetchArea(true);
         };
         connection?.addEventListener("ready", onReady);
