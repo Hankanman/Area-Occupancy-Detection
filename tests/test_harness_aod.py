@@ -14,7 +14,6 @@ from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
 
-from harness import cli, history, instance as instance_module, plugins, sources
 from harness.plugins import aod, household
 from harness.profiles import (
     CHANNELS,
@@ -44,6 +43,7 @@ from custom_components.area_occupancy.const import (
 )
 from custom_components.area_occupancy.data.ground_truth import is_pulse_like
 from custom_components.area_occupancy.db.schema import Entities
+from harness import cli, history, instance as instance_module, plugins, sources
 import harness_aod
 from harness_aod import seed_db, upgrade
 

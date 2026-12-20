@@ -34,6 +34,9 @@ Span = tuple[datetime, datetime]
 #: States that count as "on" for each kind of channel.
 _ON_STATES = {"binary_sensor": {"on"}, "media_player": {"playing"}}
 
+#: Recorded states that mean the entity couldn't be read, not that it was off.
+_UNKNOWN_STATES = {"unavailable", "unknown"}
+
 
 @dataclass(slots=True)
 class RoomReplay:
@@ -86,8 +89,10 @@ def _areas(config_dir: Path) -> list[dict[str, Any]]:
     ]
 
 
-def _spans(recorder: Path, entity_ids: Iterable[str]) -> dict[str, list[Span]]:
-    """Each entity's "on" stretches (``playing`` for a media player)."""
+def _series(
+    recorder: Path, entity_ids: Iterable[str]
+) -> dict[str, list[tuple[datetime, str]]]:
+    """Each entity's recorded ``(when, state)`` changes, oldest first."""
     wanted = list(entity_ids)
     if not wanted:
         return {}
@@ -109,18 +114,31 @@ def _spans(recorder: Path, entity_ids: Iterable[str]) -> dict[str, list[Span]]:
         changes.setdefault(entity_id, []).append(
             (datetime.fromtimestamp(stamp, UTC), state)
         )
-    now = datetime.now(UTC)
-    result: dict[str, list[Span]] = {}
-    for entity_id, series in changes.items():
-        on_states = _ON_STATES.get(entity_id.split(".", 1)[0], {"on"})
-        result[entity_id] = [
-            (at, following[0])
-            for (at, state), following in zip(
-                series, [*series[1:], (now, "")], strict=True
-            )
-            if state in on_states
-        ]
-    return result
+    return changes
+
+
+def _on_spans(
+    series: list[tuple[datetime, str]], entity_id: str, now: datetime
+) -> list[Span]:
+    """The entity's "on" stretches (``playing`` for a media player)."""
+    on_states = _ON_STATES.get(entity_id.split(".", 1)[0], {"on"})
+    return [
+        (at, following[0])
+        for (at, state), following in zip(series, [*series[1:], (now, "")], strict=True)
+        if state in on_states
+    ]
+
+
+def _off_spans(
+    series: list[tuple[datetime, str]], entity_id: str, now: datetime
+) -> list[Span]:
+    """Stretches where the entity read a real off, not unavailable/unknown."""
+    on_states = _ON_STATES.get(entity_id.split(".", 1)[0], {"on"})
+    return [
+        (at, following[0])
+        for (at, state), following in zip(series, [*series[1:], (now, "")], strict=True)
+        if state not in on_states and state not in _UNKNOWN_STATES
+    ]
 
 
 def _mark(spans: Iterable[Span], start: datetime, total: int) -> np.ndarray:
@@ -147,22 +165,43 @@ def replay(config_dir: Path) -> list[RoomReplay]:
         for a in areas
     }
     doors_of = {a["name"]: list(a.get("door_sensors", [])) for a in areas}
-    spans = _spans(
+    now = datetime.now(UTC)
+    series_of = _series(
         recorder,
         {e for ids in channels_of.values() for e in ids}
         | {e for ids in doors_of.values() for e in ids},
     )
+
+    def on_mark(entity_id: str) -> np.ndarray:
+        return _mark(
+            _on_spans(series_of.get(entity_id, []), entity_id, now), start, total
+        )
+
+    def off_mark(entity_id: str) -> np.ndarray:
+        return _mark(
+            _off_spans(series_of.get(entity_id, []), entity_id, now), start, total
+        )
+
+    def verified_rises(on: np.ndarray, off: np.ndarray) -> np.ndarray:
+        """0->1 only across a step the entity read as really off, not unknown."""
+        prev_off = np.concatenate(([0], (on[:-1] == 0) & (off[:-1] == 1)))
+        return (on.astype(bool) & prev_off.astype(bool)).astype(np.int8)
+
     activity = {
-        name: np.max([_mark(spans.get(e, []), start, total) for e in ids], axis=0)
+        name: np.max([on_mark(e) for e in ids], axis=0)
         if ids
         else np.zeros(total, dtype=np.int8)
         for name, ids in channels_of.items()
     }
-
-    def rises(series: np.ndarray) -> np.ndarray:
-        return np.concatenate(([0], (series[1:] == 1) & (series[:-1] == 0))).astype(
-            np.int8
+    # A neighbour reads as really off only when every channel does.
+    quiet = {
+        name: (
+            np.min([off_mark(e) for e in ids], axis=0)
+            if ids
+            else np.zeros(total, dtype=np.int8)
         )
+        for name, ids in channels_of.items()
+    }
 
     night = np.zeros(total, dtype=np.int8)
     for t in range(0, total, 6):
@@ -187,15 +226,13 @@ def replay(config_dir: Path) -> list[RoomReplay]:
         adjacent_edge = np.zeros(total, dtype=np.int8)
         neighbour = np.zeros(total, dtype=np.int8)
         for door in doors_of[name]:
-            access |= rises(_mark(spans.get(door, []), start, total))
+            access |= verified_rises(on_mark(door), off_mark(door))
         for other in neighbours:
-            adjacent_edge |= rises(activity[other])
+            adjacent_edge |= verified_rises(activity[other], quiet[other])
             neighbour |= activity[other]
         edge = access | adjacent_edge
         on = (
-            np.array(
-                [_mark(spans.get(e, []), start, total) for e in ids], dtype=np.int8
-            )
+            np.array([on_mark(e) for e in ids], dtype=np.int8)
             if ids
             else np.zeros((0, total), dtype=np.int8)
         )

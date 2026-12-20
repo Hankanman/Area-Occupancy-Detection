@@ -6,11 +6,11 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from harness import cli
 from harness.instance import DEFAULT_PASSWORD, DEFAULT_USERNAME, Instance
 from harness.profiles import DEFAULT_PROFILE, PROFILES
 
 from custom_components.area_occupancy.const import CONF_VERSION
+from harness import cli
 
 from . import screenshots, upgrade, verify
 

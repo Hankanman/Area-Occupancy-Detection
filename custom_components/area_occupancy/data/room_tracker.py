@@ -1492,6 +1492,7 @@ class RoomTracker:
             maxlen=SIGNAL_WINDOW_STEPS
         )
         self._doors_open: bool | None = None
+        self._door_fresh = False
         self._neighbours: dict[str, bool] = {}
         self._quiet_run = 0
         self._quiet_before = 0
@@ -1573,6 +1574,7 @@ class RoomTracker:
             self._last_look = []
             self._started = False
             self._doors_open = None
+            self._door_fresh = False
             self._neighbours.clear()
             self._before_window.clear()
             self._quiet_run = self._quiet_before = 0
@@ -1652,15 +1654,17 @@ class RoomTracker:
 
         Missing keys or None values are unknown, not off. A same-slot retry
         restores the pre-slot belief and signal window before filtering again.
-        An unreadable door keeps its last state; an outage invalidates that
-        baseline, so a first open reading is not a verified opening.
+        An unreadable door keeps its last state, but can't verify an
+        opening: only a readable closed baseline before a readable open
+        counts as access.
 
         Args:
             now: When.
             channel_on: Each channel's state: on, off, or None when it
                 can't be read (unknown, not off).
             doors_open: Whether a door of the room reads open; None when no
-                door can be read, which keeps the last known state.
+                door can be read, which keeps the last known state without
+                verifying a later opening.
             neighbour_present: Each adjacent room's raw activity.
             night: Whether it's in the sleep window.
             observed: False when the room's motion sensors can't be read:
@@ -1713,7 +1717,11 @@ class RoomTracker:
         else:
             carried, self._last_look = self._last_look, list(on)
             on = held_pir(on, carried, self.state.kinds)
-        self._before = (self._belief.copy(), self._doors_open, self._neighbours.copy())
+        self._before = (
+            self._belief.copy(),
+            self._doors_open if self._door_fresh else None,
+            self._neighbours.copy(),
+        )
         # A held-off channel means the room wasn't quiet: this step's onset
         # can't count the quiet before it.
         self._quiet_before = 0 if masked else self._quiet_run
@@ -1742,7 +1750,11 @@ class RoomTracker:
         prior_breaks = self.state.history.trailing_breaks + count - 1
         self._append_breaks(count, now)
         self._coast(count - 1, night)
-        self._before = (self._belief.copy(), self._doors_open, self._neighbours.copy())
+        self._before = (
+            self._belief.copy(),
+            self._doors_open if self._door_fresh else None,
+            self._neighbours.copy(),
+        )
         self._quiet_before = self._quiet_run
         self._before_window = list(self._window)
         self._edge = self._access = self._adjacent_edge = False
@@ -1774,6 +1786,7 @@ class RoomTracker:
         self._step_on = list(on)
         if self.state.history.trailing_breaks:
             _, self._doors_open, self._neighbours = self._before
+            self._door_fresh = self._before[1] is not None
         self._window.clear()
         self._window.extend(self._before_window)
         self._apply_observation(
@@ -1803,6 +1816,9 @@ class RoomTracker:
         belief, door_before, neighbours_before = self._before
         if doors_open is None:
             doors_open = self._doors_open
+            self._door_fresh = False
+        else:
+            self._door_fresh = True
         any_on = any(on)
         self._access |= has_doors and door_before is False and doors_open is True
         # The first neighbour reading after a restart is not a verified rise.
@@ -1854,6 +1870,7 @@ class RoomTracker:
         self._quiet_run = 0
         self._window.clear()
         self._doors_open = None
+        self._door_fresh = False
         self._neighbours.clear()
         m = np.linalg.matrix_power(self.params.transitions[int(night)], missing)
         self._belief = _normalise_rows(np.asarray(self._belief) @ m).tolist()
