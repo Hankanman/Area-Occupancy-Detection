@@ -126,6 +126,18 @@ class SensorFacts:
     siblings: tuple[str, ...] = ()
 
 
+def _matched(pattern: re.Pattern[str], siblings: tuple[str, ...]) -> str | None:
+    """The words in the first sibling that match, for the diagnostics' why.
+
+    Only the match, never the whole sibling: a unique id can carry a MAC or
+    other hardware id, and users paste the why into public issues.
+    """
+    for sibling in siblings:
+        if (found := pattern.search(sibling)) is not None:
+            return found.group(0).strip("_")
+    return None
+
+
 def classify(facts: SensorFacts) -> tuple[str, str]:
     """The sensor's kind (PIR or presence) and why, from ``facts``."""
     uid = _norm(facts.unique_id)
@@ -139,8 +151,8 @@ def classify(facts: SensorFacts) -> tuple[str, str]:
     if re.match(r"0x[0-9a-f]{16}_presence(_|$)", uid):
         return KIND_PRESENCE, "Zigbee2MQTT presence property"
     # 2. The device's other entities.
-    radar = next((s for s in facts.siblings if _RADAR.search(s)), None)
-    pir = next((s for s in facts.siblings if _PIR.search(s)), None)
+    radar = _matched(_RADAR, facts.siblings)
+    pir = _matched(_PIR, facts.siblings)
     if radar is not None:
         # The integration's name first; the unique id only when the name
         # settles nothing (a device id can carry "presence" in it).
@@ -148,7 +160,7 @@ def classify(facts: SensorFacts) -> tuple[str, str]:
             # A device with both (a PIR beside an mmWave): this one is the PIR.
             return KIND_PIR, f"the device's PIR entity (beside {radar})"
         return KIND_PRESENCE, f"radar on the same device ({radar})"
-    pad = next((s for s in facts.siblings if _PAD.search(s)), None)
+    pad = _matched(_PAD, facts.siblings)
     if pad is not None:
         if (_name_kind(own) or _name_kind(uid)) == KIND_PIR:
             # A board with a PIR beside a bed or chair pad: this one is the PIR.

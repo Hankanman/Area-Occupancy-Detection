@@ -150,7 +150,21 @@ class TestClassify:
         kind, why = classify(ESPHOME_UNITY_MMWAVE)
         assert kind == KIND_PRESENCE
         assert why.startswith("radar on the same device (")
-        assert "study_presence_unity" in why
+        # The words that matched, not the whole sibling.
+        assert "study_presence_unity" not in why
+
+    def test_the_why_never_carries_a_hardware_id(self) -> None:
+        """Users paste the why into public issues: no MAC from a unique id."""
+        facts = SensorFacts(
+            has_device=True,
+            platform="esphome",
+            unique_id="e0e2e6aabbcc-binary_sensor-zone_1",
+            device_class="occupancy",
+            siblings=("e0e2e6aabbcc_sensor_target_1_distance_target_1_distance",),
+        )
+        kind, why = classify(facts)
+        assert kind == KIND_PRESENCE
+        assert why == "radar on the same device (target_1_distance)"
 
     def test_zigbee2mqtt_presence_property(self) -> None:
         """Z2M's ``presence`` property is a radar's, even with no siblings."""
