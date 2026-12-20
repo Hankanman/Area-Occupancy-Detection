@@ -1497,21 +1497,26 @@ class RoomTracker:
 
     def __init__(self, state: TrackerState | None = None) -> None:
         """Initialise from saved state, or empty."""
-        self.state = state if state is not None else TrackerState()
-        self._belief = list(self.state.belief or INITIAL_BELIEF)
+        self.state: TrackerState = state if state is not None else TrackerState()
+        self._belief: list[float] = list(self.state.belief or INITIAL_BELIEF)
         self._window: deque[tuple[list[bool], bool, bool]] = deque(
             maxlen=SIGNAL_WINDOW_STEPS
         )
         self._doors_open: bool | None = None
-        self._door_fresh = False
+        self._door_fresh: bool = False
         self._neighbours: dict[str, bool] = {}
-        self._quiet_run = 0
-        self._quiet_before = 0
+        self._quiet_run: int = 0
+        self._quiet_before: int = 0
         self._defaults: TrackerParams | None = None
-        self._generation = self._sequence = self._applied_sequence = 0
+        self._generation: int = 0
+        self._sequence: int = 0
+        self._applied_sequence: int = 0
         self._before: tuple[list[float], bool | None, dict[str, bool]] | None = None
         self._before_window: list[tuple[list[bool], bool, bool]] = []
-        self._edge = self._access = self._adjacent_edge = self._resumed_slot = False
+        self._edge: bool = False
+        self._access: bool = False
+        self._adjacent_edge: bool = False
+        self._resumed_slot: bool = False
         #: The step in progress's channel bits, so a later look in the same
         #: step keeps a PIR that was on earlier in it (#841).
         self._step_on: list[bool] = []
@@ -1519,7 +1524,7 @@ class RoomTracker:
         #: coordinator, so a PIR on at the last look of the step before was
         #: still on when this step began (#841). Empty after a gap.
         self._last_look: list[bool] = []
-        self._started = False
+        self._started: bool = False
         self._params_identity: TrackerParams | None = None
         self._live_params: TrackerParams | None = None
         self._restore_window()
@@ -1598,7 +1603,7 @@ class RoomTracker:
                     state.channels, state.kinds, kinds, strict=False
                 ):
                     if old != new:
-                        state.partial_learned.pop(channel, None)
+                        _ = state.partial_learned.pop(channel, None)
             state.kinds, state.group = list(kinds), group
             state.partial_override = override
             state.params = state.fitted_at = state.empty_agreement = None
