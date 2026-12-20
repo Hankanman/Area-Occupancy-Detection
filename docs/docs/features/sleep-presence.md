@@ -13,6 +13,8 @@ The system pairs two pieces of information per person:
 
 When both conditions are met — the person is **home** (per the person entity or the overriding device tracker) and **any** of their sleep sensors is active — the sleep presence sensor for the assigned area turns **on**.
 
+**Outside the sleep window** (the sleep start and end times in the global settings), there's one more condition: the area must already read as occupied from its other presence sensors, such as motion, media, doors, appliances or a bed sensor. The sleep sensor itself and environmental sensors (temperature, humidity and so on) don't count towards this. So a nap or a lie-in in an occupied room still counts as sleeping, but a phone left untouched at midday in an empty room doesn't. The sensor turns off again once the room's other sensors stop reading occupied. Inside the window, nothing changes.
+
 !!! tip "When to use the device tracker override"
     HA's Person entity aggregates all associated device trackers and reports `home` when *any* tracker is home. If you have multiple trackers (e.g., phone GPS, router presence) and one is more reliable for sleep detection, set it as the override so the sleep check uses that specific tracker instead of the aggregated result.
 
