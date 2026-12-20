@@ -39,7 +39,11 @@ from custom_components.area_occupancy.data.occupancy_statistics import (
     priors_from_hours,
     utc,
 )
-from custom_components.area_occupancy.data.prior_statistics import zone_statistics_key
+from custom_components.area_occupancy.data.prior_statistics import (
+    zone_statistics_key,
+    zone_statistics_keys,
+)
+from custom_components.area_occupancy.data.statistics_store import object_id
 from custom_components.area_occupancy.database_seed import (
     SeedSource,
     copy_database,
@@ -487,11 +491,33 @@ def test_zone_statistics_equal_the_old_zone_prior(seed: int) -> None:
 def test_a_room_with_a_zone_like_id_never_shares_its_series() -> None:
     """A room named "Zone All Areas" has the id ``zone_all_areas``."""
     assert zone_statistics_key("all_areas", {"kitchen"}) == "zone_all_areas"
-    assert zone_statistics_key("all_areas", {"zone_all_areas"}) == "zone_all_areas_zone"
-    assert (
-        zone_statistics_key("all_areas", {"zone_all_areas", "zone_all_areas_zone"})
-        == "zone_all_areas_zone_zone"
+    stepped = zone_statistics_key("all_areas", {"zone_all_areas"})
+    assert stepped.startswith("zone_all_areas_z")
+    assert object_id(stepped, "occupied_time") != object_id(
+        "zone_all_areas", "occupied_time"
     )
+
+
+def test_two_zones_never_share_a_series() -> None:
+    """Floor ``upper`` stepping aside can't land on floor ``upper_zone`` (#917, #961).
+
+    Compared as the recorder's statistic ids, which collapse ``__``.
+    """
+    areas = {"zone_floor_upper"}
+    zones = ["all_areas", "floor_upper", "floor_upper_zone"]
+    keys = zone_statistics_keys(zones, areas)
+    ids = {object_id(key, "occupied_time") for key in keys.values()}
+    ids |= {object_id(area, "occupied_time") for area in areas}
+    assert len(ids) == len(keys) + len(areas)
+    assert keys["floor_upper_zone"] == "zone_floor_upper_zone"
+
+
+def test_a_zones_key_doesnt_move_when_another_zone_comes_or_goes() -> None:
+    """A floor gaining or losing members never takes another's series (#917)."""
+    areas = {"zone_floor_upper"}
+    alone = zone_statistics_keys(["floor_upper"], areas)
+    together = zone_statistics_keys(["floor_upper", "floor_upper_zone"], areas)
+    assert alone["floor_upper"] == together["floor_upper"]
 
 
 # --- The seed's hand-over ---

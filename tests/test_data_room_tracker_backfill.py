@@ -450,6 +450,36 @@ class TestCoordinatorBackfill:
         assert coordinator.room_tracker_for(area_name) is None
         coordinator.async_save_room_trackers.assert_not_awaited()
 
+    async def test_a_kind_change_during_the_backfill_wins(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A sensor's kind changes while the replay runs: nothing is installed."""
+        area_name = coordinator.get_area_names()[0]
+        channels = _motion_of(coordinator, area_name)
+        before = coordinator.room_tracker_for(area_name)
+
+        def replay_then_change(fn, *args):
+            result = fn(*args)
+            # A related device's entities changed: every channel now reads
+            # as presence, with no change of channel.
+            coordinator.sensor_kind = Mock(return_value=("presence", "test"))
+            return result
+
+        coordinator.hass.async_add_executor_job = AsyncMock(
+            side_effect=replay_then_change
+        )
+        coordinator.async_save_room_trackers = AsyncMock()
+        start = dt_util.utcnow() - timedelta(days=3)
+        recorder_patch, instance_patch = _recorder(
+            {eid: [(start, "off")] for eid in channels}
+        )
+        with recorder_patch, instance_patch:
+            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+
+        assert result["backfilled"] is False
+        assert coordinator.room_tracker_for(area_name) is before
+        coordinator.async_save_room_trackers.assert_not_awaited()
+
     async def test_nan_states_are_unseen(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:

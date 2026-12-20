@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import suppress
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any, override
 
@@ -22,12 +22,16 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .area import AllAreas, AreaDeviceHandle, FloorAreas
+from .config_helpers import areas_to_set_up
 from .const import (
     ALL_AREAS_IDENTIFIER,
     ATTR_DOOR_STATE,
@@ -45,6 +49,7 @@ from .const import (
     NAME_SLEEP_PRESENCE,
     NAME_WASP_IN_BOX,
 )
+from .data.room_tracker import is_night, parse_time
 from .utils import assign_device_to_ha_area, generate_entity_unique_id
 
 if TYPE_CHECKING:
@@ -381,7 +386,31 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
 
         # Set up state tracking for all person + sleep confidence entities
         self._setup_entity_tracking()
+        # Outside the sleep window the room's other evidence decides too
+        # (#895), and the window itself opens and closes, so look again on
+        # every refresh; write only when the state changes.
+        self.async_on_remove(
+            self._coordinator.async_add_listener(self._handle_coordinator_update)
+        )
+        # With decay off and no door hold, nothing may refresh at the window's
+        # edge (#961): look once a minute too.
+        self.async_on_remove(
+            async_track_time_interval(
+                self.hass, self._handle_window_tick, timedelta(minutes=1)
+            )
+        )
         _LOGGER.debug("SleepPresenceSensor setup completed for %s", self.entity_id)
+
+    @callback
+    def _handle_window_tick(self, _now: datetime) -> None:
+        """The once-a-minute look, for the sleep window's edges."""
+        self._handle_coordinator_update()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Re-evaluate on a refresh, writing only on a change."""
+        if (STATE_ON if self._evaluate_sleep_state() else STATE_OFF) != self._state:
+            self._evaluate_and_update()
 
     def _setup_entity_tracking(self) -> None:
         """Set up state tracking for person and sleep confidence entities."""
@@ -429,12 +458,40 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
             return None
         return state.state == STATE_HOME
 
+    def _in_sleep_window(self) -> bool:
+        """Whether now is in the configured sleep window (always, if none is set)."""
+        config = self._coordinator.integration_config
+        start, end = config.sleep_start, config.sleep_end
+        if parse_time(start) is None or parse_time(end) is None or start == end:
+            return True
+        return is_night(dt_util.utcnow(), start, end)
+
     def _evaluate_sleep_state(self) -> bool:
         """Evaluate whether any person is home and sleeping.
 
         Supports both binary_sensor (on/off) and numeric sensor (threshold comparison).
         Any active sleep sensor means the person is sleeping (OR logic).
+
+        Outside the sleep window, it also needs the room occupied by its
+        other presence evidence (#895): a phone left untouched at midday
+        isn't someone asleep in an empty room. The room's reading leaves the
+        sleep sensor out, which would otherwise hold the room on and itself.
         """
+        if not self._sleep_sensors_say_asleep():
+            return False
+        if self._in_sleep_window():
+            return True
+        if not self._coordinator.data:
+            # Before the first refresh the room tracker hasn't stepped, so
+            # its reading isn't the room's yet: keep the restored state.
+            return bool(self._attr_is_on)
+        area = self._get_area()
+        return area is not None and area.occupied_without_sleep(
+            held=bool(self._attr_is_on)
+        )
+
+    def _sleep_sensors_say_asleep(self) -> bool:
+        """Whether any person at home (or of unknown presence) reads asleep."""
         for person in self._people:
             # Skip a person only when they are definitively away. When
             # presence can't be determined (e.g. a person entity with no
@@ -599,27 +656,15 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
         return self._handle.resolve()
 
 
-def _area_subentry_id(
-    coordinator: AreaOccupancyCoordinator, area_name: str
-) -> str | None:
-    """Config subentry an area's entities belong to, if it has one.
-
-    Registering entities under the area's subentry is what makes the
-    integration page group each area's device and entities beneath it.
-    Aggregate entities ("All Areas", floors) span areas and stay on the entry.
-    """
-    area = coordinator.get_area(area_name)
-    return area.config.subentry_id if area else None
-
-
 async def async_setup_entry(
     hass: HomeAssistant, config_entry: ConfigEntry, async_add_entities: Any
 ) -> None:
     """Set up the Area Occupancy Detection binary sensors."""
     coordinator: AreaOccupancyCoordinator = config_entry.runtime_data
 
-    # Create per-area entities.
-    for area_name in coordinator.get_area_names():
+    # Create per-area entities, each under its area's subentry. Aggregate
+    # entities ("All Areas", floors) span areas and stay on the entry.
+    for area_name, subentry_id in areas_to_set_up(coordinator):
         handle = coordinator.get_area_handle(area_name)
         area = coordinator.get_area(area_name)
         area_entities: list[BinarySensorEntity] = []
@@ -659,7 +704,7 @@ async def async_setup_entry(
         async_add_entities(
             area_entities,
             update_before_add=False,
-            config_subentry_id=_area_subentry_id(coordinator, area_name),
+            config_subentry_id=subentry_id,
         )
 
     # Create "All Areas" aggregation occupancy sensor.
