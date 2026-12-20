@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -114,6 +115,50 @@ class TestClassify:
         """All of one home's 16 sensors, by type, read right (#850)."""
         assert classify(facts)[0] == kind
 
+    def test_a_radars_movement_entity_beside_its_occupancy_is_a_pir(self) -> None:
+        """The Aqara FP1E on ZHA: an unnamed IAS-zone motion entity (#926)."""
+        facts = SensorFacts(
+            has_device=True,
+            platform="zha",
+            unique_id="54:ef:44:10:00:aa:bb:cc-1-1280",
+            device_class="motion",
+            manufacturer="Aqara",
+            models=("lumi.sensor_occupy.agl1",),
+            siblings=(
+                "54_ef_44_10_00_aa_bb_cc_1_1030_occupancy",
+                "54_ef_44_10_00_aa_bb_cc_1_approach_distance_approach_distance",
+            ),
+            held_sibling=True,
+        )
+        assert classify(facts) == (
+            KIND_PIR,
+            "movement entity beside the device's occupancy entity",
+        )
+
+    def test_a_moving_target_named_as_presence_is_still_the_pir(self) -> None:
+        """ESPHome LD2410's "Moving Target": "target" reads as presence (#926)."""
+        facts = SensorFacts(
+            has_device=True,
+            platform="esphome",
+            unique_id="aabbcc-binary_sensor-has_moving_target",
+            own_name=" Has Moving Target",
+            device_class="motion",
+            siblings=("aabbcc_sensor_moving_distance_moving_distance",),
+            held_sibling=True,
+        )
+        assert classify(facts)[0] == KIND_PIR
+
+    def test_a_lone_motion_entity_on_a_radar_stays_presence(self) -> None:
+        """No held sibling: the motion class may be the radar's held output."""
+        facts = SensorFacts(
+            has_device=True,
+            platform="zha",
+            unique_id="54:ef:44:10:00:aa:bb:cc-1-1280",
+            device_class="motion",
+            siblings=("54_ef_44_10_00_aa_bb_cc_1_approach_distance",),
+        )
+        assert classify(facts)[0] == KIND_PRESENCE
+
     def test_the_presence_device_class_reads_as_presence(self) -> None:
         """A device sensor reporting presence, with nothing else to go on."""
         facts = SensorFacts(
@@ -149,7 +194,21 @@ class TestClassify:
         kind, why = classify(ESPHOME_UNITY_MMWAVE)
         assert kind == KIND_PRESENCE
         assert why.startswith("radar on the same device (")
-        assert "study_presence_unity" in why
+        # The words that matched, not the whole sibling.
+        assert "study_presence_unity" not in why
+
+    def test_the_why_never_carries_a_hardware_id(self) -> None:
+        """Users paste the why into public issues: no MAC from a unique id."""
+        facts = SensorFacts(
+            has_device=True,
+            platform="esphome",
+            unique_id="e0e2e6aabbcc-binary_sensor-zone_1",
+            device_class="occupancy",
+            siblings=("e0e2e6aabbcc_sensor_target_1_distance_target_1_distance",),
+        )
+        kind, why = classify(facts)
+        assert kind == KIND_PRESENCE
+        assert why == "radar on the same device (target_1_distance)"
 
     def test_zigbee2mqtt_presence_property(self) -> None:
         """Z2M's ``presence`` property is a radar's, even with no siblings."""
@@ -384,6 +443,274 @@ class TestFromTheRegistries:
             device_id=device.id,
             original_name="Battery",
         )
+        assert sensor_kind(hass, target.entity_id)[0] == KIND_PIR
+
+    async def test_a_child_device_reads_its_parents_model(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A child device has no model of its own: its parent's counts (#921)."""
+        owner = MockConfigEntry(domain="zha")
+        owner.add_to_hass(hass)
+        devices = dr.async_get(hass)
+        parent = devices.async_get_or_create(
+            config_entry_id=owner.entry_id,
+            identifiers={("zha", "radar")},
+            manufacturer="_TZE204",
+            model="AY205Z",
+        )
+        child = devices.async_get_or_create_child(
+            config_entry_id=owner.entry_id,
+            identifiers={("zha", "radar_zone")},
+            parent_device_id=parent.id,
+        )
+        target = er.async_get(hass).async_get_or_create(
+            "binary_sensor",
+            "zha",
+            "radar-zone-occupancy",
+            device_id=child.id,
+            original_device_class="occupancy",
+        )
+        facts = facts_for(hass, target.entity_id)
+        assert facts.models == ("AY205Z",)
+        assert sensor_kind(hass, target.entity_id) == (
+            KIND_PRESENCE,
+            "known radar model (AY205Z)",
+        )
+
+    async def test_a_child_device_with_its_parent_gone(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A parent that can't be found leaves the other rules to decide (#921)."""
+        owner = MockConfigEntry(domain="zha")
+        owner.add_to_hass(hass)
+        devices = dr.async_get(hass)
+        parent = devices.async_get_or_create(
+            config_entry_id=owner.entry_id,
+            identifiers={("zha", "radar")},
+            manufacturer="_TZE204",
+            model="AY205Z",
+        )
+        child = devices.async_get_or_create_child(
+            config_entry_id=owner.entry_id,
+            identifiers={("zha", "radar_zone")},
+            parent_device_id=parent.id,
+        )
+        target = er.async_get(hass).async_get_or_create(
+            "binary_sensor",
+            "zha",
+            "radar-zone-occupancy",
+            device_id=child.id,
+            original_device_class="occupancy",
+        )
+        lookup = devices.async_get
+
+        def without_parent(device_id: str) -> dr.AnyDeviceEntry | None:
+            return None if device_id == parent.id else lookup(device_id)
+
+        with patch.object(devices, "async_get", side_effect=without_parent):
+            facts = facts_for(hass, target.entity_id)
+        assert facts.models == ()
+        assert classify(facts) == (KIND_PIR, "nothing on the device says otherwise")
+
+    async def test_a_zone_on_a_child_device_sees_the_radar_on_its_parent(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A zone's own device has no radar readings; its parent does (#945)."""
+        owner = MockConfigEntry(domain="esphome")
+        owner.add_to_hass(hass)
+        devices = dr.async_get(hass)
+        main = devices.async_get_or_create(
+            config_entry_id=owner.entry_id,
+            connections={(dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:dd:ee:ff")},
+            manufacturer="Everything Smart Technology",
+            model="Everything Presence Lite",
+        )
+        zone = devices.async_get_or_create_child(
+            config_entry_id=owner.entry_id,
+            identifiers={("esphome", "aa:bb:cc:dd:ee:ff_1")},
+            parent_device_id=main.id,
+        )
+        registry = er.async_get(hass)
+        target = registry.async_get_or_create(
+            "binary_sensor",
+            "esphome",
+            "aabbccddeeff-binary_sensor-zone_1_occupancy",
+            device_id=zone.id,
+            original_name="Zone 1 Occupancy",
+            original_device_class="occupancy",
+        )
+        registry.async_get_or_create(
+            "sensor",
+            "esphome",
+            "aabbccddeeff-sensor-target_1_distance",
+            device_id=main.id,
+            original_name="Target 1 Distance",
+        )
+        registry.async_get_or_create(
+            "switch",
+            "esphome",
+            "aabbccddeeff-switch-mmwave_bluetooth",
+            device_id=main.id,
+            original_name="mmWave Bluetooth",
+        )
+        kind, why = sensor_kind(hass, target.entity_id)
+        assert kind == KIND_PRESENCE
+        assert why.startswith("radar on the same device")
+
+    async def test_a_zone_on_a_linked_sub_device_sees_the_radar_on_the_main_one(
+        self, hass: HomeAssistant
+    ) -> None:
+        """ESPHome links a sub-device to the main one, same make and model (#945)."""
+        owner = MockConfigEntry(domain="esphome")
+        owner.add_to_hass(hass)
+        devices = dr.async_get(hass)
+        main = devices.async_get_or_create(
+            config_entry_id=owner.entry_id,
+            connections={(dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:dd:ee:ff")},
+            manufacturer="Everything Smart Technology",
+            model="Everything Presence Lite",
+        )
+        zone = devices.async_get_or_create(
+            config_entry_id=owner.entry_id,
+            identifiers={("esphome", "aa:bb:cc:dd:ee:ff_2")},
+            manufacturer="Everything Smart Technology",
+            model="Everything Presence Lite",
+            via_device_id=main.id,
+        )
+        registry = er.async_get(hass)
+        target = registry.async_get_or_create(
+            "binary_sensor",
+            "esphome",
+            "aabbccddeeff-binary_sensor-zone_2_occupancy",
+            device_id=zone.id,
+            original_name="Zone 2 Occupancy",
+            original_device_class="occupancy",
+        )
+        registry.async_get_or_create(
+            "sensor",
+            "esphome",
+            "aabbccddeeff-sensor-target_1_distance",
+            device_id=main.id,
+            original_name="Target 1 Distance",
+        )
+        assert sensor_kind(hass, target.entity_id)[0] == KIND_PRESENCE
+
+    async def test_an_ld2410_reads_movement_as_pir_and_presence_as_presence(
+        self, hass: HomeAssistant
+    ) -> None:
+        """ESPHome's LD2410 defaults: moving target motion, the rest occupancy (#926)."""
+        owner = MockConfigEntry(domain="esphome")
+        owner.add_to_hass(hass)
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=owner.entry_id,
+            connections={(dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:00:11:22")},
+            manufacturer="Espressif",
+            model="esp32dev",
+        )
+        registry = er.async_get(hass)
+
+        def binary(key: str, name: str, device_class: str) -> er.RegistryEntry:
+            return registry.async_get_or_create(
+                "binary_sensor",
+                "esphome",
+                f"aabbcc001122-binary_sensor-{key}",
+                device_id=device.id,
+                original_name=name,
+                original_device_class=device_class,
+            )
+
+        moving = binary("has_moving_target", "Has Moving Target", "motion")
+        target = binary("has_target", "Has Target", "occupancy")
+        still = binary("has_still_target", "Has Still Target", "occupancy")
+        registry.async_get_or_create(
+            "sensor",
+            "esphome",
+            "aabbcc001122-sensor-moving_distance",
+            device_id=device.id,
+            original_name="Moving Distance",
+        )
+        assert facts_for(hass, moving.entity_id).held_sibling
+        assert sensor_kind(hass, moving.entity_id)[0] == KIND_PIR
+        assert sensor_kind(hass, target.entity_id)[0] == KIND_PRESENCE
+        assert sensor_kind(hass, still.entity_id)[0] == KIND_PRESENCE
+
+    async def test_the_users_class_counts_for_a_held_sibling(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A sibling the user set to occupancy counts, as for the sensor itself."""
+        owner = MockConfigEntry(domain="zha")
+        owner.add_to_hass(hass)
+        device = dr.async_get(hass).async_get_or_create(
+            config_entry_id=owner.entry_id,
+            identifiers={("zha", "54:ef:44:10:00:aa:bb:cc")},
+            manufacturer="Aqara",
+            model="lumi.sensor_occupy.agl1",
+        )
+        registry = er.async_get(hass)
+        motion = registry.async_get_or_create(
+            "binary_sensor",
+            "zha",
+            "54:ef:44:10:00:aa:bb:cc-1-1280",
+            device_id=device.id,
+            original_device_class="motion",
+        )
+        other = registry.async_get_or_create(
+            "binary_sensor",
+            "zha",
+            "54:ef:44:10:00:aa:bb:cc-1-1030",
+            device_id=device.id,
+            original_device_class="opening",
+        )
+        registry.async_get_or_create(
+            "sensor",
+            "zha",
+            "54:ef:44:10:00:aa:bb:cc-1-approach_distance",
+            device_id=device.id,
+            original_name="Approach distance",
+        )
+        assert sensor_kind(hass, motion.entity_id)[0] == KIND_PRESENCE
+        _ = registry.async_update_entity(other.entity_id, device_class="occupancy")
+        assert facts_for(hass, motion.entity_id).held_sibling
+        assert sensor_kind(hass, motion.entity_id)[0] == KIND_PIR
+
+    async def test_a_zigbee_sensor_doesnt_read_its_coordinator(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Linked to a different model (a coordinator) is not the same device."""
+        owner = MockConfigEntry(domain="zha")
+        owner.add_to_hass(hass)
+        devices = dr.async_get(hass)
+        coordinator = devices.async_get_or_create(
+            config_entry_id=owner.entry_id,
+            identifiers={("zha", "coordinator")},
+            manufacturer="Nabu Casa",
+            model="SkyConnect",
+        )
+        pir = devices.async_get_or_create(
+            config_entry_id=owner.entry_id,
+            identifiers={("zha", "00:12:4b:00:23:b3:74:03")},
+            manufacturer="eWeLink",
+            model="MS01",
+            via_device_id=coordinator.id,
+        )
+        registry = er.async_get(hass)
+        target = registry.async_get_or_create(
+            "binary_sensor",
+            "zha",
+            "00:12:4b:00:23:b3:74:03-1-1280",
+            device_id=pir.id,
+            original_device_class="motion",
+        )
+        # Contrived, to prove the coordinator's entities aren't read.
+        registry.async_get_or_create(
+            "sensor",
+            "zha",
+            "coordinator-radar",
+            device_id=coordinator.id,
+            original_name="Radar",
+        )
+        facts = facts_for(hass, target.entity_id)
+        assert not any("radar" in s for s in facts.siblings)
         assert sensor_kind(hass, target.entity_id)[0] == KIND_PIR
 
     async def test_an_unregistered_sensor(self, hass: HomeAssistant) -> None:

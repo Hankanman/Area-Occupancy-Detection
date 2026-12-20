@@ -57,7 +57,13 @@ it (Tuya's `presence_state` category, Zigbee2MQTT's `presence` property);
 the device's other entities (radar settings and readings such as target
 distance, fading time, motionless detection or still energy mean mmWave; a
 PIR delay such as occupied-to-unoccupied delay or occupancy timeout means
-PIR; a pressure or FSR reading means a pad); a table of Zigbee models
+PIR; a pressure or FSR reading means a pad). For a sensor on a sub-device
+(a child device, or one linked to a main device of the same make and model,
+as ESPHome does for each zone of a multi-zone mmWave), the main device's
+entities count too (#945). On a radar, a `motion` class entity beside an
+`occupancy` or `presence` binary sensor is the radar's movement output and
+reads as a PIR (#926); a lone one stays presence. Next comes a table of
+Zigbee models
 generated from Zigbee2MQTT's device database
 (`scripts/generate_sensor_models.py`); the sensor's own name from its
 integration; a `motion` device class (PIR) or `presence` one (presence); and,
@@ -98,6 +104,15 @@ front of the TV, doesn't set the PIR off. With the shipped values a minute of
 that silence read as the room emptying, and the room cleared 6–13 minutes
 after they sat down. The cost: a sensor stuck on holds the room until it
 goes off or the health check flags it stuck.
+
+**Nor does a quiet presence sensor beside a held one (#945):** the same
+rule covers a presence channel. A mmWave that loses someone sitting at a
+desk drops out many times a day while the PC they're using stays in use.
+Once fitted, a presence sensor held on is nearly as likely in an empty room
+as an occupied one, so it added little back, while each dropout was strong
+evidence of empty: one study's fit took the room to 0.05 % within minutes
+of each dropout, about 25 flips in 6 hours. Media channels are not covered:
+a TV going off is still evidence.
 
 **A sensor staying on never favours empty (#850):** for every motion and
 presence channel, P(on | active or still, previous on) is raised to at least

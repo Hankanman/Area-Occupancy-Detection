@@ -556,14 +556,21 @@ def presence_off_ignored(on: np.ndarray, kinds: list[str] | None) -> np.ndarray:
     return np.asarray(on[pir].astype(bool).any(axis=0), dtype=bool)
 
 
-def pir_off_ignored(on: np.ndarray, kinds: list[str] | None) -> np.ndarray:
-    """``(channels, T)`` where a PIR channel's "off" counts for nothing (#850).
+def off_beside_held_ignored(on: np.ndarray, kinds: list[str] | None) -> np.ndarray:
+    """``(channels, T)`` where a PIR or presence channel's "off" counts for nothing.
 
     Where another channel has stayed on (on at this step and the one
     before). Someone sitting still under a mmWave, or with the TV on, doesn't
     set the PIR off: its silence then says nobody is moving, not that nobody
-    is there. Without this, a minute of a quiet PIR beside a held sensor read
-    as the room emptying, and the room cleared under them.
+    is there (#850). Without this, a minute of a quiet PIR beside a held
+    sensor read as the room emptying, and the room cleared under them.
+
+    The same goes for a presence channel beside another held one (#945): a
+    mmWave that loses someone sitting at a desk drops out many times a day,
+    while the PC they're using stays in use. Each dropout counted as strong
+    evidence of an empty room, and a held presence sensor adds little back
+    (its "on" is nearly as likely held on in an empty room, once learned), so
+    the room cleared under them.
     """
     channels, total = on.shape if on.ndim == 2 else (0, 0)
     out = np.zeros((channels, total), dtype=bool)
@@ -574,7 +581,7 @@ def pir_off_ignored(on: np.ndarray, kinds: list[str] | None) -> np.ndarray:
     held = current & previous
     held_count = held.sum(axis=0)
     for c, kind in enumerate(kinds[:channels]):
-        if kind == KIND_PIR:
+        if kind in (KIND_PIR, KIND_PRESENCE):
             # Another channel held: the count less this channel's own hold.
             out[c] = (held_count - held[c]) > 0
     return out
@@ -591,15 +598,16 @@ def _emission_matrix(
     Unobserved steps (breaks) carry no evidence, and nor does a partial
     channel (#767) reading off: a bed sensor off doesn't mean the room is
     empty, only that nobody is in the bed. A presence channel's "off" is
-    also weak evidence, and none at all while a PIR is on (#798). A PIR's
-    "off" counts for nothing while another channel stays on (#850).
+    also weak evidence, and none at all while a PIR is on (#798). A PIR's or
+    presence channel's "off" counts for nothing while another channel stays
+    on (#850, #945).
     """
     log_l = np.zeros((steps.length, STATES))
     night = steps.night.astype(int)
     flags = partial or [False] * len(params.emissions)
     kind_of = kinds or [""] * len(params.emissions)
     quiet_off = presence_off_ignored(steps.on, kinds)
-    still_off = pir_off_ignored(steps.on, kinds)
+    still_off = off_beside_held_ignored(steps.on, kinds)
     for c, (table, on, part, kind) in enumerate(
         zip(params.emissions, steps.on, flags, kind_of, strict=True)
     ):
@@ -609,7 +617,7 @@ def _emission_matrix(
             p = table[state][night, prev]
             off = np.full_like(p, 1.0) if part else 1.0 - p
             if kind == KIND_PRESENCE:
-                off = np.where(quiet_off, 1.0, off)
+                off = np.where(quiet_off | still_off[c], 1.0, off)
             elif kind == KIND_PIR:
                 off = np.where(still_off[c], 1.0, off)
             log_l[:, state] += np.log(np.where(on == 1, p, off))
@@ -1912,10 +1920,12 @@ class RoomTracker:
             if (
                 not value
                 and c < len(kinds)
-                and kinds[c] == KIND_PIR
+                and kinds[c] in (KIND_PIR, KIND_PRESENCE)
                 and any(h for i, h in enumerate(held) if i != c)
             ):
-                continue  # a quiet PIR beside a held sensor: someone still (#850)
+                # A quiet PIR (#850) or presence sensor (#945) beside a held
+                # one: someone still, or out of that sensor's view.
+                continue
             table = params.emissions[c]
             for state in range(STATES):
                 p = table[state, int(night), int(prev[c])]
@@ -1972,9 +1982,15 @@ class RoomTracker:
             partial_override=dict(self._partial_override),
         )
 
+    def job_is_current(self, job: AdaptJob) -> bool:
+        """Whether a fit job was taken under the room's current configuration."""
+        return (
+            job.generation == self._generation and job.channels == self.state.channels
+        )
+
     def apply_adapt(self, job: AdaptJob, result: AdaptResult, now: datetime) -> None:
         """Take a finished fit, unless the room was reconfigured meanwhile."""
-        if job.generation != self._generation or job.channels != self.state.channels:
+        if not self.job_is_current(job):
             return
         state = self.state
         if result.params is not None:
