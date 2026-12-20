@@ -2,7 +2,7 @@
 
 Area Occupancy Detection aims to improve occupancy accuracy beyond single motion detectors by considering various environmental factors, device states, and historical data. It starts from what is usual for each area at that hour, learned from your history, and adds weighted evidence from each active sensor to calculate the probability that the area is occupied.
 
-![Probability Cards](images/probability-cards.png)
+![The Occupancy page: a card for each area and a timeline of the whole home](images/occupancy-panel.png)
 
 ## Features
 
