@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .area import AllAreas, AreaDeviceHandle, FloorAreas
+from .config_helpers import areas_to_set_up
 from .const import ALL_AREAS_IDENTIFIER, DEFAULT_SENSOR_PRECISION
 from .data.activity import ActivityId
 from .data.entity_type import InputType
@@ -723,27 +724,15 @@ class AccuracySensor(AreaOccupancySensorBase):
             return {}
 
 
-def _area_subentry_id(
-    coordinator: AreaOccupancyCoordinator, area_name: str
-) -> str | None:
-    """Config subentry an area's entities belong to, if it has one.
-
-    Registering entities under the area's subentry is what makes the
-    integration page group each area's device and entities beneath it.
-    Aggregate entities ("All Areas", floors) span areas and stay on the entry.
-    """
-    area = coordinator.get_area(area_name)
-    return area.config.subentry_id if area else None
-
-
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: Any
 ) -> None:
     """Set up the Area Occupancy sensors based on a config entry."""
     coordinator: AreaOccupancyCoordinator = entry.runtime_data
 
-    # Create per-area sensors.
-    for area_name in coordinator.get_area_names():
+    # Create per-area sensors, each under its area's subentry. Aggregate
+    # sensors ("All Areas", floors) span areas and stay on the entry.
+    for area_name, subentry_id in areas_to_set_up(coordinator):
         area_handle = coordinator.get_area_handle(area_name)
         _LOGGER.debug("Creating sensors for area: %s", area_name)
 
@@ -763,7 +752,7 @@ async def async_setup_entry(
         async_add_entities(
             area_entities,
             update_before_add=False,
-            config_subentry_id=_area_subentry_id(coordinator, area_name),
+            config_subentry_id=subentry_id,
         )
 
     # Create "All Areas" aggregation sensors.

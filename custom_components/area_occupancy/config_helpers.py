@@ -490,6 +490,28 @@ def iter_area_subentries(entry: Any) -> list[tuple[str, dict[str, Any]]]:
     ]
 
 
+def areas_to_set_up(coordinator: Any) -> list[tuple[str, str | None]]:
+    """``(area_name, subentry_id)`` for each loaded area the platforms set up.
+
+    Registering an area's entities under its subentry is what groups them
+    beneath the area on the integration page. Removing subentries back to
+    back can leave the coordinator holding an area whose subentry has
+    already gone: it read the areas before the removal, and the platforms
+    add entities after it. Home Assistant refuses entities for an unknown
+    subentry, failing the whole platform's setup (#862), so such an area is
+    skipped here; the reload scheduled at the end of setup drops it.
+    """
+    subentries = coordinator.config_entry.subentries
+    found: list[tuple[str, str | None]] = []
+    for area_name in coordinator.get_area_names():
+        area = coordinator.get_area(area_name)
+        subentry_id = area.config.subentry_id if area else None
+        if subentry_id and subentry_id not in subentries:
+            continue
+        found.append((area_name, subentry_id))
+    return found
+
+
 def find_area_subentry_id(entry: Any, area_id: str) -> str | None:
     """Return the subentry id configured for ``area_id``, if any."""
     for subentry_id, subentry in entry.subentries.items():
