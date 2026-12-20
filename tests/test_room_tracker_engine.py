@@ -603,6 +603,33 @@ class TestReviewFixes:
         assert tracker.state.fitted_at is not None
         assert coordinator._room_tracker_adapting is False
 
+    async def test_a_failed_fit_from_before_a_kind_change_doesnt_wait(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        """A kind changed while the fit ran: the room wants a new fit now."""
+        tracker = _engage(coordinator, area_name, 0.9)
+        tracker.state.history.append(0, T0, count=6)
+        tasks: list = []
+
+        def _capture(coro, _name):
+            tasks.append(coro)
+            return Mock()
+
+        with (
+            patch.object(coordinator.hass, "async_create_background_task", _capture),
+            patch(
+                "custom_components.area_occupancy.coordinator.run_adapt",
+                side_effect=RuntimeError("boom"),
+            ),
+        ):
+            coordinator._maybe_adapt_room_tracker(area_name, tracker, T0)
+            # Reconfigured while the fit runs: the job is now stale.
+            tracker._generation += 1
+            tracker.state.fitted_at = None
+            await tasks[0]
+        assert tracker.state.fitted_at is None
+        assert coordinator._room_tracker_adapting is False
+
     def test_channels_keep_the_trackers_order(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:
