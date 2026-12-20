@@ -910,6 +910,43 @@ class TestSensorIntegration:
         assert priors_sensor.native_value == 40.0
         assert decay_sensor.native_value == 70.0
 
+    def test_priors_sensor_attributes_dont_move_on_tiny_changes(
+        self, coordinator_with_sensors: AreaOccupancyCoordinator
+    ) -> None:
+        """Attributes change only when the state does (#894).
+
+        The issue's own pair, 0.362249 and 0.362263, straddles 36.225 %, so
+        the state moves there too; these two refreshes leave it at 36.22 %.
+        """
+        coordinator_with_sensors.data = {"ready": True}
+        area_name = coordinator_with_sensors.get_area_names()[0]
+        area = coordinator_with_sensors.get_area(area_name)
+        original_prior = area._prior
+        area._prior = SimpleNamespace(
+            global_prior=0.47722227908773257,
+            time_prior=0.26484287315205485,
+            day_of_week=3,
+            time_slot=4,
+        )
+        sensor = PriorsSensor(
+            area_handle=coordinator_with_sensors.get_area_handle(area_name)
+        )
+        precision = sensor._get_sensor_precision()
+        try:
+            area.area_prior = Mock(return_value=0.362248686347429)
+            first = sensor.extra_state_attributes
+            first_state = sensor.native_value
+            area.area_prior = Mock(return_value=0.3622128475089859)
+            second = sensor.extra_state_attributes
+            second_state = sensor.native_value
+        finally:
+            area._prior = original_prior
+        assert first_state == second_state
+        assert first == second
+        # As fine as the state's percentage, and no finer.
+        assert first["combined_prior"] == round(0.362248686347429, precision + 2)
+        assert first["global_prior"] == round(0.47722227908773257, precision + 2)
+
     def test_priors_sensor_extra_attributes_include_combined_prior(
         self, coordinator_with_sensors: AreaOccupancyCoordinator
     ) -> None:
