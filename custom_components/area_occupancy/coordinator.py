@@ -1711,8 +1711,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if (
             self._room_tracker_resets.get(area_name, 0) != resets
             or area_name not in self.areas
-            or self._room_tracker_inputs(area_name, self.areas[area_name])[0]
-            != channels
+            # The channels, and their kinds: a kind can change with no change
+            # of channel (a related device's entities changed), and a fit made
+            # under the old kind doesn't belong to the room as it is now.
+            or self._room_tracker_inputs(area_name, self.areas[area_name])[:2]
+            != (channels, kinds)
             or self._partial_override(self.areas[area_name]) != inputs.partial_override
         ):
             return {
@@ -1970,8 +1973,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # fitted_at alone would repeat the fit every tick and starve
                 # the rooms after this one.
                 _LOGGER.warning("Room tracker fit failed for %s: %s", area_name, err)
-                # Try again tomorrow, not every tick.
-                tracker.state.fitted_at = dt_util.utcnow()
+                # Try again tomorrow, not every tick; but not if the room was
+                # reconfigured meanwhile (a sensor's kind changed), which
+                # cleared the fit and wants a new one now.
+                if tracker.job_is_current(job):
+                    tracker.state.fitted_at = dt_util.utcnow()
             finally:
                 self._room_tracker_adapting = False
 

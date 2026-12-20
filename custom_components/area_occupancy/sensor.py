@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .area import AllAreas, AreaDeviceHandle, FloorAreas
+from .config_helpers import areas_to_set_up
 from .const import ALL_AREAS_IDENTIFIER, DEFAULT_SENSOR_PRECISION
 from .data.activity import ActivityId
 from .data.entity_type import InputType
@@ -145,26 +146,33 @@ class PriorsSensor(AreaOccupancySensorBase):
         """Return entity specific state attributes."""
         if not self.coordinator.data:
             return {}
+        # Fractions, rounded as finely as the state's percentage and no finer
+        # (#894): the prior in force moves a little on every refresh, and at
+        # full precision each refresh recorded a new attribute row.
+        digits = self._get_sensor_precision() + 2
+
+        def rounded(value: float | None) -> float | None:
+            return None if value is None else round(float(value), digits)
+
         try:
             # For aggregate entities (All Areas / Floor), return aggregated priors.
             if self._all_areas is not None:
                 area_attrs = {}
                 for area in self._all_areas.areas():
                     area_attrs[area.area_name] = {
-                        "global_prior": area.prior.global_prior,
-                        "combined_prior": area.area_prior(),
-                        "time_prior": area.prior.time_prior,
+                        "global_prior": rounded(area.prior.global_prior),
+                        "combined_prior": rounded(area.area_prior()),
+                        "time_prior": rounded(area.prior.time_prior),
                         "day_of_week": area.prior.day_of_week,
                         "time_slot": area.prior.time_slot,
                     }
                 attrs = {"areas": area_attrs}
             else:
                 area = self._get_area()
-                combined_prior = area.area_prior() if area else None
                 attrs = {
-                    "global_prior": area.prior.global_prior if area else None,
-                    "combined_prior": combined_prior,
-                    "time_prior": area.prior.time_prior if area else None,
+                    "global_prior": rounded(area.prior.global_prior) if area else None,
+                    "combined_prior": rounded(area.area_prior()) if area else None,
+                    "time_prior": rounded(area.prior.time_prior) if area else None,
                     "day_of_week": area.prior.day_of_week if area else None,
                     "time_slot": area.prior.time_slot if area else None,
                 }
@@ -723,27 +731,15 @@ class AccuracySensor(AreaOccupancySensorBase):
             return {}
 
 
-def _area_subentry_id(
-    coordinator: AreaOccupancyCoordinator, area_name: str
-) -> str | None:
-    """Config subentry an area's entities belong to, if it has one.
-
-    Registering entities under the area's subentry is what makes the
-    integration page group each area's device and entities beneath it.
-    Aggregate entities ("All Areas", floors) span areas and stay on the entry.
-    """
-    area = coordinator.get_area(area_name)
-    return area.config.subentry_id if area else None
-
-
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: Any
 ) -> None:
     """Set up the Area Occupancy sensors based on a config entry."""
     coordinator: AreaOccupancyCoordinator = entry.runtime_data
 
-    # Create per-area sensors.
-    for area_name in coordinator.get_area_names():
+    # Create per-area sensors, each under its area's subentry. Aggregate
+    # sensors ("All Areas", floors) span areas and stay on the entry.
+    for area_name, subentry_id in areas_to_set_up(coordinator):
         area_handle = coordinator.get_area_handle(area_name)
         _LOGGER.debug("Creating sensors for area: %s", area_name)
 
@@ -763,7 +759,7 @@ async def async_setup_entry(
         async_add_entities(
             area_entities,
             update_before_add=False,
-            config_subentry_id=_area_subentry_id(coordinator, area_name),
+            config_subentry_id=subentry_id,
         )
 
     # Create "All Areas" aggregation sensors.
