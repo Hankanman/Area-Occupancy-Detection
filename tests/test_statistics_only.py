@@ -43,6 +43,7 @@ from custom_components.area_occupancy.data.prior_statistics import (
     zone_statistics_key,
     zone_statistics_keys,
 )
+from custom_components.area_occupancy.data.statistics_store import object_id
 from custom_components.area_occupancy.database_seed import (
     SeedSource,
     copy_database,
@@ -490,18 +491,24 @@ def test_zone_statistics_equal_the_old_zone_prior(seed: int) -> None:
 def test_a_room_with_a_zone_like_id_never_shares_its_series() -> None:
     """A room named "Zone All Areas" has the id ``zone_all_areas``."""
     assert zone_statistics_key("all_areas", {"kitchen"}) == "zone_all_areas"
-    assert (
-        zone_statistics_key("all_areas", {"zone_all_areas"}) == "zone_all_areas__zone"
+    stepped = zone_statistics_key("all_areas", {"zone_all_areas"})
+    assert stepped.startswith("zone_all_areas_z")
+    assert object_id(stepped, "occupied_time") != object_id(
+        "zone_all_areas", "occupied_time"
     )
 
 
 def test_two_zones_never_share_a_series() -> None:
-    """Floor ``upper`` stepping aside can't land on floor ``upper_zone`` (#917)."""
+    """Floor ``upper`` stepping aside can't land on floor ``upper_zone`` (#917, #961).
+
+    Compared as the recorder's statistic ids, which collapse ``__``.
+    """
     areas = {"zone_floor_upper"}
-    keys = zone_statistics_keys(["all_areas", "floor_upper", "floor_upper_zone"], areas)
-    assert len(set(keys.values())) == 3
-    assert not set(keys.values()) & areas
-    assert keys["floor_upper"] == "zone_floor_upper__zone"
+    zones = ["all_areas", "floor_upper", "floor_upper_zone"]
+    keys = zone_statistics_keys(zones, areas)
+    ids = {object_id(key, "occupied_time") for key in keys.values()}
+    ids |= {object_id(area, "occupied_time") for area in areas}
+    assert len(ids) == len(keys) + len(areas)
     assert keys["floor_upper_zone"] == "zone_floor_upper_zone"
 
 

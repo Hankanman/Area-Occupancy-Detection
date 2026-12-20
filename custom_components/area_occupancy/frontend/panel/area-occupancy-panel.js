@@ -406,6 +406,10 @@ class AreaOccupancyPanel extends HTMLElement {
     if (unsubscribe) {
       Promise.resolve(unsubscribe()).catch(() => {});
     }
+    // A backfill's wait for the connection to come back (#961).
+    const stopWaiting = this._stopWaitingForReconnect;
+    this._stopWaitingForReconnect = null;
+    if (stopWaiting) stopWaiting();
   }
 
   // --- Data ---
@@ -3071,15 +3075,23 @@ class AreaOccupancyPanel extends HTMLElement {
         this._renderContent();
         // Its Connection takes no listener options, so remove it by hand.
         const connection = this._hass.connection;
-        const onReady = () => {
+        // Left the page meanwhile: nothing to update when it's back (#961).
+        if (!connection || !this.isConnected) return;
+        this._stopWaitingForReconnect?.();
+        const stop = () => {
           connection.removeEventListener("ready", onReady);
+          if (this._stopWaitingForReconnect === stop) this._stopWaitingForReconnect = null;
+        };
+        const onReady = () => {
+          stop();
           // Back: the card's fresh data replaces the notice.
           if (this._backfillState.area === areaId && this._backfillState.lost) {
             this._backfillState = { ...this._backfillState, lost: false };
           }
           this._fetchArea(true);
         };
-        connection?.addEventListener("ready", onReady);
+        this._stopWaitingForReconnect = stop;
+        connection.addEventListener("ready", onReady);
         return;
       }
       this._backfillState = { running: null, area: areaId, result: null, error: errorText(err) };

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import suppress
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any, override
 
@@ -22,7 +22,10 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
@@ -389,7 +392,19 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
         self.async_on_remove(
             self._coordinator.async_add_listener(self._handle_coordinator_update)
         )
+        # With decay off and no door hold, nothing may refresh at the window's
+        # edge (#961): look once a minute too.
+        self.async_on_remove(
+            async_track_time_interval(
+                self.hass, self._handle_window_tick, timedelta(minutes=1)
+            )
+        )
         _LOGGER.debug("SleepPresenceSensor setup completed for %s", self.entity_id)
+
+    @callback
+    def _handle_window_tick(self, _now: datetime) -> None:
+        """The once-a-minute look, for the sleep window's edges."""
+        self._handle_coordinator_update()
 
     @callback
     def _handle_coordinator_update(self) -> None:
