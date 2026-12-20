@@ -125,4 +125,7 @@ async def test_platform_skips_an_area_whose_subentry_was_removed(
     # its own subentry; aggregates (All Areas, floors) stay on the entry.
     assert all(e._area_name == "Living Room" for e, _ in per_area)  # noqa: SLF001
     assert all(sub == living for _, sub in per_area)
-    assert all(sub is None for e, sub in added if (e, sub) not in per_area)
+    aggregates = [sub for e, sub in added if (e, sub) not in per_area]
+    if platform is not number:  # number adds per-area entities only
+        assert aggregates, "the All Areas entities should still be added"
+    assert all(sub is None for sub in aggregates)
