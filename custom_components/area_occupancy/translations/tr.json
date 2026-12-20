@@ -1,0 +1,1726 @@
+{
+    "config": {
+        "abort": {
+            "already_configured": "Area Occupancy Detection zaten kurulu ve tüm alanlarınızı tek bir girişte tutar. Yeni bir alan eklemek için **Ayarlar → Cihazlar ve hizmetler → Area Occupancy Detection** yolunu açın ve **Alan ekle** seçeneğini seçin. Bir alanı değiştirmek için ilgili alanda **Yeniden yapılandır** seçeneğini kullanın; genel ayarlar **Yapılandır** altındadır.",
+            "cannot_remove_last_area": "Son alan kaldırılamaz. En az bir alan yapılandırılmış olarak kalmalıdır."
+        },
+        "step": {
+            "user": {
+                "title": "Area Occupancy Detection",
+                "description": "Yönetmek için bir alan veya bir işlem seçin. Kurulumu tamamlamadan önce en az bir alan yapılandırılmalıdır.",
+                "menu_options": {
+                    "add_area": "Yeni Alan Ekle",
+                    "manage_areas": "Alanları Yönet",
+                    "finish_setup": "Kurulumu Tamamla"
+                },
+                "menu_option_descriptions": {
+                    "add_area": "Doluluk algılama için yeni bir oda veya bölge yapılandırın",
+                    "manage_areas": "Daha önce yapılandırılmış alanları düzenleyin veya kaldırın",
+                    "finish_setup": "Yapılandırmayı kaydedin ve entegrasyonu oluşturun"
+                },
+                "data": {
+                    "selected_option": "Bir alan veya işlem seçin"
+                },
+                "data_description": {
+                    "selected_option": "Düzenlemek veya kaldırmak için bir alan seçin, yeni bir alan ekleyin ya da kurulumu tamamlayın"
+                }
+            },
+            "manage_areas": {
+                "title": "Alanları Yönet",
+                "description": "Düzenlemek veya kaldırmak için bir alan seçin.",
+                "data": {
+                    "selected_option": "Bir alan seçin"
+                }
+            },
+            "area_action": {
+                "title": "Alanı Yönet",
+                "description": "{area_name} · Amaç: {purpose} · Eşik: %{threshold} · Azalma: {decay}",
+                "menu_options": {
+                    "edit_basics": "Temel ayarlar",
+                    "edit_motion": "Hareket sensörleri",
+                    "edit_sensors": "Ek sensörler",
+                    "edit_behavior": "Algılama davranışı",
+                    "edit_area": "Tümünü düzenle (sihirbaz)",
+                    "remove_area_confirm": "Alanı Kaldır",
+                    "cancel_area_action": "İptal"
+                },
+                "menu_option_descriptions": {
+                    "edit_basics": "Amaç: {purpose} · Bitişik: {adjacent}",
+                    "edit_motion": "{motion_count} sensör · ağırlık {weight_motion} · zaman aşımı {motion_timeout}",
+                    "edit_sensors": "Kapılar {door_count} · Pencereler {window_count} · Kilitler {lock_count} · Kapaklar {cover_count} · Medya {media_count} · Ev Aletleri {appliance_count} · Çevresel {environmental_count} · Güç {power_count} · Wi-Fi {wifi_count} · Özel {custom_count}",
+                    "edit_behavior": "Eşik %{threshold} · Azalma {decay} · Wasp in Box {wasp}",
+                    "edit_area": "Dört sayfanın tamamında sırayla ilerleyin",
+                    "remove_area_confirm": "Bu alanı ve tüm varlıklarını silin",
+                    "cancel_area_action": "Ana menüye dön"
+                }
+            },
+            "area_config": {
+                "title": "{mode} Alan: {area_name}",
+                "description": "Bu alan için sensörleri ve parametreleri yapılandırın.",
+                "data": {
+                    "area_id": "Home Assistant Alanı",
+                    "purpose": "Alan Amacı",
+                    "name": "Algılama Alanı Adı"
+                },
+                "data_description": {
+                    "area_id": "Bu doluluk algılama için Home Assistant alanını seçin. Alan adı cihaz ve varlıklar için otomatik olarak kullanılacaktır.",
+                    "purpose": "Bu alanın birincil amacı azalma davranışını belirler. Farklı amaçlar, doluluk olasılığının zamanla ne kadar hızlı düşeceğini etkileyen farklı yarı ömür değerlerine sahiptir.",
+                    "name": "Bu, alanın veya algılama alanının adıdır. Sensörleri ve alan doluluk varlığını adlandırmak için kullanılacaktır."
+                },
+                "sections": {
+                    "motion": {
+                        "name": "Hareket ve Bulunma Sensörleri",
+                        "description": "Hareket ve bulunma sensörlerini yapılandırın",
+                        "data": {
+                            "motion_sensors": "Hareket/Bulunma Sensörleri",
+                            "partial_coverage_sensors": "Odanın bir bölümünü kapsayan sensörler",
+                            "whole_room_sensors": "Odanın tamamını kapsayan sensörler",
+                            "weight_motion": "Hareket Ağırlığı",
+                            "motion_timeout": "Hareket Zaman Aşımı",
+                            "motion_prob_given_true": "P(Etkin | Dolu)",
+                            "motion_prob_given_false": "P(Etkin | Boş)"
+                        },
+                        "data_description": {
+                            "motion_sensors": "Bunlar doluluk ve bulunma algılamak için kullanılacaktır. Hareket sensörleri, doluluk sensörleri veya bulunma sensörleri olabilir.",
+                            "partial_coverage_sensors": "İsteğe bağlı. Yukarıdaki sensörlerden yalnızca odanın bir bölümünü görenler (örneğin yatak veya koltuk sensörü). Bunlardan biri kapalı olduğunda oda takipçisi bunu odanın boş olduğu şeklinde yorumlamaz. Boş bırakırsanız sistem bunu kendisi öğrenir.",
+                            "whole_room_sensors": "İsteğe bağlı. Yukarıdaki sensörlerden odanın tamamını görenler (örneğin tavana monteli mmWave sensörü); oda takipçisi bir sensörün yalnızca bir bölümü kapsadığını yanlış öğrendiğinde kullanılır.",
+                            "weight_motion": "Doluluk hesaplamasında hareket sensörü girdilerine verilen ağırlık.",
+                            "motion_timeout": "Her algılamada kısa süreli tetiklenen ve biri hareketsiz oturduğunda sessizleşen PIR tipi hareket sensörleri için her algılama, sensör kapandıktan sonra alan boşalmaya başlamadan önce bu süre boyunca tam olarak sayılmaya devam eder ve dolu süre olarak öğrenilir. Bu, algılamalar arasındaki boşlukları boş kabul etmek yerine köprüler. Biri içerideyken \"açık\" konumda kalan sensörler (çoğu mmWave bulunma sensörü) uzatılmaz; entegrasyon iki türü her sensörün cihazından ayırt eder.",
+                            "motion_prob_given_true": "Alan gerçekten doluyken hareket sensörünün etkin olma olasılığı. Daha yüksek değerler (1,0'a yakın), alan doluyken hareket sensörünün daha güvenilir olduğu anlamına gelir. Varsayılan: 0,95 (%95).",
+                            "motion_prob_given_false": "Alan dolu değilken hareket sensörünün etkin olma olasılığı (yanlış pozitif oranı). Daha düşük değerler (0,0'a yakın) daha az yanlış pozitif anlamına gelir. Varsayılan: 0,005 (%0,5)."
+                        }
+                    },
+                    "windows_and_doors": {
+                        "name": "Pencereler, Kapılar, Kilitler ve Kapaklar",
+                        "description": "Kapı, pencere, kilit ve kapak sensörlerini ve durumlarını yapılandırın",
+                        "data": {
+                            "door_sensors": "Kapı Sensörleri",
+                            "door_active_state": "Kapı Etkin Durumu",
+                            "weight_door": "Kapı Ağırlığı",
+                            "lock_sensors": "Kilit Sensörleri",
+                            "lock_active_state": "Kilit Etkin Durumu",
+                            "weight_lock": "Kilit Ağırlığı",
+                            "window_sensors": "Pencere Sensörleri",
+                            "window_active_state": "Pencere Etkin Durumu",
+                            "weight_window": "Pencere Ağırlığı",
+                            "cover_sensors": "Kapak Sensörleri",
+                            "cover_active_states": "Kapak Etkin Durumları",
+                            "weight_cover": "Kapak Ağırlığı"
+                        },
+                        "data_description": {
+                            "door_active_state": "Doluluk algılamak için kullanılacak kapı durumudur.",
+                            "weight_door": "Doluluk hesaplamasında kapı sensörü girdilerine verilen ağırlık.",
+                            "lock_active_state": "Doluluk algılamak için kullanılacak kilit durumudur.",
+                            "weight_lock": "Doluluk hesaplamasında kilit sensörü girdilerine verilen ağırlık.",
+                            "window_active_state": "Doluluk algılamak için kullanılacak pencere durumudur.",
+                            "weight_window": "Doluluk hesaplamasında pencere sensörü girdilerine verilen ağırlık.",
+                            "cover_sensors": "Durumu değiştiğinde doluluğu gösteren kapak varlıkları (jaluzi, stor, garaj kapısı, panjur).",
+                            "cover_active_states": "Doluluğu gösteren kapak durumları (ör. açık, açılıyor, kapanıyor).",
+                            "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık."
+                        }
+                    },
+                    "wasp_in_box": {
+                        "name": "Wasp in Box",
+                        "description": "Banyo gibi tek girişli odalar için: kapılar kapalıyken hareket içeride birinin olduğunu gösterdiğinde, bir kapı açılana veya maksimum tutma süresi dolana kadar alan dolu kalır.",
+                        "data": {
+                            "closed_door_hold": "Wasp in Box'ı Etkinleştir",
+                            "wasp_max_duration": "Maksimum süre"
+                        },
+                        "data_description": {
+                            "closed_door_hold": "Kapılar kapalıyken hareket içeride birinin olduğunu gösterdiğinde, hareket sensörü hareketsiz kalan kişiyi artık görmese bile alan dolu kalır. Tutma, bir kapı açıldığı anda veya maksimum tutma süresi dolduğunda sona erer; diğer sensörler alanı dolu tutmaya devam edebilir. Kapı sensörü gerektirir.",
+                            "wasp_max_duration": "Hiçbir kapı açılmazsa son hareketten sonra alanın sönümlenmeden önce ne kadar süre dolu tutulacağı. Hatalı bir tutmayı sonlandırır. 0, sınır olmadığı anlamına gelir."
+                        }
+                    },
+                    "media": {
+                        "name": "Medya Oynatıcılar",
+                        "description": "Medya oynatıcıları ve durumlarını yapılandırın",
+                        "data": {
+                            "media_devices": "Medya Oynatıcılar",
+                            "media_active_states": "Medya Etkin Durumları",
+                            "weight_media": "Medya Ağırlığı"
+                        },
+                        "data_description": {
+                            "media_active_states": "Doluluk algılamak için kullanılacak medya oynatıcı durumlarıdır.",
+                            "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık."
+                        }
+                    },
+                    "appliances": {
+                        "name": "Ev Aletleri",
+                        "description": "Ev aletlerini ve durumlarını yapılandırın",
+                        "data": {
+                            "appliances": "Ev Aletleri",
+                            "appliance_active_states": "Ev Aleti Etkin Durumları",
+                            "button_sensors": "Bulunma Düğmeleri ve Olay Varlıkları",
+                            "button_pulse_duration": "Düğme Sinyal Süresi",
+                            "weight_appliance": "Ev Aleti Ağırlığı",
+                            "weight_button": "Düğme Ağırlığı"
+                        },
+                        "data_description": {
+                            "appliance_active_states": "Doluluk algılamak için kullanılacak ev aleti durumlarıdır.",
+                            "weight_appliance": "Doluluk hesaplamasında ev aleti girdilerine verilen ağırlık.",
+                            "weight_button": "Doluluk hesaplamasında düğme basışlarına verilen ağırlık.",
+                            "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası)."
+                        }
+                    },
+                    "environmental": {
+                        "name": "Çevresel Sensörler",
+                        "description": "Çevresel sensörleri yapılandırın",
+                        "data": {
+                            "illuminance_sensors": "Aydınlık Sensörleri",
+                            "humidity_sensors": "Nem Sensörleri",
+                            "temperature_sensors": "Sıcaklık Sensörleri",
+                            "co2_sensors": "CO2 Sensörleri",
+                            "co_sensors": "CO Sensörleri (Karbonmonoksit)",
+                            "sound_pressure_sensors": "Ses Basıncı Sensörleri (Desibel)",
+                            "pressure_sensors": "Atmosferik Basınç Sensörleri",
+                            "air_quality_sensors": "Hava Kalitesi İndeksi Sensörleri",
+                            "voc_sensors": "VOC Sensörleri (Uçucu Organik Bileşikler)",
+                            "pm25_sensors": "PM2.5 Sensörleri (Partikül Madde)",
+                            "pm10_sensors": "PM10 Sensörleri (Partikül Madde)",
+                            "weight_environmental": "Çevresel Ağırlık"
+                        },
+                        "data_description": {
+                            "co2_sensors": "İnsan solunumundan kaynaklanan artan CO2 düzeylerini algılayarak doluluğu gösteren karbondioksit sensörleri.",
+                            "co_sensors": "Yanma kaynaklarından ve insan faaliyetlerinden (yemek pişirme, ısıtma) kaynaklanan artan CO düzeylerini algılayarak doluluğu gösteren karbonmonoksit sensörleri.",
+                            "sound_pressure_sensors": "İnsan faaliyetlerinden kaynaklanan gürültüyü algılayarak doluluğu gösteren ses basıncı (desibel) sensörleri.",
+                            "pressure_sensors": "HVAC ve insan varlığından kaynaklanan ince değişiklikleri algılayarak doluluğu gösteren atmosferik basınç sensörleri.",
+                            "air_quality_sensors": "Genel hava kalitesi değişikliklerini algılayarak doluluğu gösteren hava kalitesi indeksi sensörleri.",
+                            "voc_sensors": "İnsan varlığının kimyasal izlerini algılayarak doluluğu gösteren uçucu organik bileşik sensörleri.",
+                            "pm25_sensors": "İnsan faaliyetlerinden kaynaklanan ince partikülleri algılayarak doluluğu gösteren PM2.5 partikül madde sensörleri.",
+                            "pm10_sensors": "İnsan faaliyetlerinden kaynaklanan kaba partikülleri algılayarak doluluğu gösteren PM10 partikül madde sensörleri.",
+                            "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık."
+                        }
+                    },
+                    "power": {
+                        "name": "Güç Sensörleri",
+                        "description": "Güç tüketimi sensörlerini yapılandırın",
+                        "data": {
+                            "power_sensors": "Güç Sensörleri",
+                            "weight_power": "Güç Ağırlığı"
+                        },
+                        "data_description": {
+                            "power_sensors": "Güç tüketimini (W/kW) ölçen sensörler. Tüketim temel düzeyin üzerine çıktığında etkin cihaz kullanımını ve olası doluluğu gösterir.",
+                            "weight_power": "Doluluk hesaplamasında güç sensörü girdilerine verilen ağırlık."
+                        }
+                    },
+                    "wifi_clients": {
+                        "name": "Wi-Fi İstemci Sensörleri",
+                        "description": "Wi-Fi istemci sayısı sensörlerini yapılandırın (ör. UniFi bağlı istemci sensörleri)",
+                        "data": {
+                            "wifi_clients_sensors": "Wi-Fi İstemci Sayısı Sensörleri",
+                            "weight_wifi_clients": "Wi-Fi İstemcileri Ağırlığı"
+                        },
+                        "data_description": {
+                            "wifi_clients_sensors": "Bir SSID/AP için bağlı Wi-Fi istemci sayısını bildiren sayısal sensörler (ör. UniFi Network bağlı istemci sensörleri). Varsayılan etkin aralık, üst sınır olmaksızın 1 ve üzerindeki her sayıyı bulunma kanıtı olarak kabul eder. Yararlı eşik ağa göre büyük ölçüde değişir (misafir SSID'si 0-1, ofis SSID'si 5-45 arasında değişebilir); hangi sensörleri dahil edeceğinizi ayarlayarak alan bazlı beklentileri uyarlayın.",
+                            "weight_wifi_clients": "Doluluk hesaplamasında Wi-Fi istemci sayısı sensörü girdilerine verilen ağırlık."
+                        }
+                    },
+                    "custom": {
+                        "name": "Özel Sensörler",
+                        "description": "Diğer sensör türlerine uymayan özel varlıkları yapılandırın (ör. bir MQTT veya HASS.Agent sensörü). Hiçbir domain veya device_class filtresi uygulanmaz.",
+                        "data": {
+                            "custom_binary_sensors": "Özel İkili Sensörler",
+                            "custom_binary_active_states": "Özel İkili Etkin Durumlar",
+                            "weight_custom_binary": "Özel İkili Ağırlık",
+                            "custom_numeric_sensors": "Özel Sayısal Sensörler",
+                            "custom_numeric_active_min": "Özel Sayısal Etkin Minimum",
+                            "custom_numeric_active_max": "Özel Sayısal Etkin Maksimum",
+                            "weight_custom_numeric": "Özel Sayısal Ağırlık"
+                        },
+                        "data_description": {
+                            "custom_binary_sensors": "Mevcut tür bazlı bölümlerin kabul etmediği sensörler için domain veya device_class filtresi olmayan herhangi bir varlık (ör. özel açık/kapalı benzeri durum bildiren bir MQTT veya HASS.Agent sensörü).",
+                            "custom_binary_active_states": "Bu varlıklar için hangi durumların doluluğa dair 'etkin' kanıt sayılacağı. Sensörünüz on/off bildirmiyorsa özel bir değer yazın.",
+                            "weight_custom_binary": "Doluluk hesaplamasında özel ikili sensör girdilerine verilen ağırlık.",
+                            "custom_numeric_sensors": "Mevcut tür bazlı bölümlerin kabul etmediği sensörler için domain veya device_class filtresi olmayan herhangi bir sayısal varlık.",
+                            "custom_numeric_active_min": "Bulunma kanıtı sayılan en düşük değer (dahil).",
+                            "custom_numeric_active_max": "Bulunma kanıtı sayılan en yüksek değer (dahil).",
+                            "weight_custom_numeric": "Doluluk hesaplamasında özel sayısal sensör girdilerine verilen ağırlık."
+                        }
+                    },
+                    "parameters": {
+                        "name": "Gelişmiş Parametreler",
+                        "description": "Doluluk algılama için gelişmiş parametreleri yapılandırın",
+                        "data": {
+                            "threshold": "Doluluk Eşiği (%)",
+                            "decay_enabled": "Zamanla Azalmayı Etkinleştir",
+                            "decay_half_life": "Azalma Yarı Ömrü",
+                            "min_prior_override": "Minimum Önsel Geçersiz Kılma"
+                        },
+                        "data_description": {
+                            "threshold": "Alanın dolu kabul edilmesi için aşılması gereken olasılık eşiği.",
+                            "decay_enabled": "Doluluk olasılığının zamana bağlı olarak azalmasının etkinleştirilip etkinleştirilmeyeceği.",
+                            "decay_half_life": "Doluluk olasılığının yarıya düştüğü zaman aralığı. Amaca dayalı varsayılan değeri kullanmak için 0 olarak ayarlayın veya geçersiz kılmak için 10 saniye ile 1 saat arasında bir değer girin. 0 olarak ayarlandığında sistem, seçilen alan amacına uygun yarı ömür değerini otomatik olarak kullanır.",
+                            "min_prior_override": "Öğrenilen örüntülerden bağımsız olarak kullanılacak minimum önsel olasılık. Önsel (temel doluluk olasılığı) hiçbir zaman bu değerin altına düşmez; her zaman belirli bir temel doluluk olasılığına sahip olması gereken alanlar için kullanışlıdır. Devre dışı bırakmak için 0,0 olarak ayarlayın (varsayılan)."
+                        }
+                    }
+                }
+            },
+            "area_basics": {
+                "title": "{mode} Alan: {area_name}",
+                "description": "Home Assistant alanını ve birincil amacını seçin.",
+                "data": {
+                    "area_id": "Home Assistant Alanı",
+                    "purpose": "Alan Amacı",
+                    "adjacent_areas": "Bitişik Alanlar"
+                },
+                "data_description": {
+                    "area_id": "Bu doluluk algılama için Home Assistant alanını seçin. Alan adı cihaz ve varlıklar için otomatik olarak kullanılacaktır.",
+                    "purpose": "Bu alanın birincil amacı azalma davranışını belirler. Farklı amaçlar, doluluk olasılığının zamanla ne kadar hızlı düşeceğini etkileyen farklı yarı ömür değerlerine sahiptir.",
+                    "adjacent_areas": "Bu alana fiziksel olarak bağlı diğer yapılandırılmış alanlar (ör. yatak odasına bağlanan bir koridor). Seçimler karşılıklıdır — buraya bir alan eklemek, bu alanı da onun komşu listesine ekler. Entegrasyon, bitişik alanlar arasındaki geçiş örüntülerini öğrenir ve olağan çıkışlar sessiz kaldığında komşunun olasılığını artırmak ve azalmayı yavaşlatmak için kullanır."
+                }
+            },
+            "area_motion": {
+                "title": "Hareket Sensörleri — {area_name}",
+                "description": "Bu alan için hareket ve bulunma sensörlerini yapılandırın. En az bir hareket sensörü gereklidir.",
+                "data": {
+                    "motion_sensors": "Hareket/Bulunma Sensörleri",
+                    "partial_coverage_sensors": "Odanın bir bölümünü kapsayan sensörler",
+                    "whole_room_sensors": "Odanın tamamını kapsayan sensörler",
+                    "weight_motion": "Hareket Ağırlığı",
+                    "motion_timeout": "Hareket Zaman Aşımı",
+                    "motion_prob_given_true": "P(Etkin | Dolu)",
+                    "motion_prob_given_false": "P(Etkin | Boş)"
+                },
+                "data_description": {
+                    "motion_sensors": "Bunlar doluluk ve bulunma algılamak için kullanılacaktır. Hareket sensörleri, doluluk sensörleri veya bulunma sensörleri olabilir.",
+                    "partial_coverage_sensors": "İsteğe bağlı. Yukarıdaki sensörlerden yalnızca odanın bir bölümünü görenler (örneğin yatak veya koltuk sensörü). Bunlardan biri kapalı olduğunda oda takipçisi bunu odanın boş olduğu şeklinde yorumlamaz. Boş bırakırsanız sistem bunu kendisi öğrenir.",
+                    "whole_room_sensors": "İsteğe bağlı. Yukarıdaki sensörlerden odanın tamamını görenler (örneğin tavana monteli mmWave sensörü); oda takipçisi bir sensörün yalnızca bir bölümü kapsadığını yanlış öğrendiğinde kullanılır.",
+                    "weight_motion": "Doluluk hesaplamasında hareket sensörü girdilerine verilen ağırlık.",
+                    "motion_timeout": "Her algılamada kısa süreli tetiklenen ve biri hareketsiz oturduğunda sessizleşen PIR tipi hareket sensörleri için her algılama, sensör kapandıktan sonra alan boşalmaya başlamadan önce bu süre boyunca tam olarak sayılmaya devam eder ve dolu süre olarak öğrenilir. Bu, algılamalar arasındaki boşlukları boş kabul etmek yerine köprüler. Biri içerideyken \"açık\" konumda kalan sensörler (çoğu mmWave bulunma sensörü) uzatılmaz; entegrasyon iki türü her sensörün cihazından ayırt eder.",
+                    "motion_prob_given_true": "Alan gerçekten doluyken hareket sensörünün etkin olma olasılığı. Daha yüksek değerler (1,0'a yakın), alan doluyken hareket sensörünün daha güvenilir olduğu anlamına gelir. Varsayılan: 0,95 (%95).",
+                    "motion_prob_given_false": "Alan dolu değilken hareket sensörünün etkin olma olasılığı (yanlış pozitif oranı). Daha düşük değerler (0,0'a yakın) daha az yanlış pozitif anlamına gelir. Varsayılan: 0,005 (%0,5)."
+                }
+            },
+            "area_sensors": {
+                "title": "Ek Sensörler — {area_name}",
+                "description": "Kapı, pencere, medya oynatıcı, ev aleti, çevresel ve güç sensörlerini yapılandırın. Tüm bölümler isteğe bağlıdır.",
+                "sections": {
+                    "windows_and_doors": {
+                        "name": "Pencereler, Kapılar, Kilitler ve Kapaklar",
+                        "description": "Kapı, pencere, kilit ve kapak sensörlerini ve durumlarını yapılandırın",
+                        "data": {
+                            "door_sensors": "Kapı Sensörleri",
+                            "door_active_state": "Kapı Etkin Durumu",
+                            "weight_door": "Kapı Ağırlığı",
+                            "lock_sensors": "Kilit Sensörleri",
+                            "lock_active_state": "Kilit Etkin Durumu",
+                            "weight_lock": "Kilit Ağırlığı",
+                            "window_sensors": "Pencere Sensörleri",
+                            "window_active_state": "Pencere Etkin Durumu",
+                            "weight_window": "Pencere Ağırlığı",
+                            "cover_sensors": "Kapak Sensörleri",
+                            "cover_active_states": "Kapak Etkin Durumları",
+                            "weight_cover": "Kapak Ağırlığı"
+                        },
+                        "data_description": {
+                            "door_active_state": "Doluluk algılamak için kullanılacak kapı durumudur.",
+                            "weight_door": "Doluluk hesaplamasında kapı sensörü girdilerine verilen ağırlık.",
+                            "lock_active_state": "Doluluk algılamak için kullanılacak kilit durumudur.",
+                            "weight_lock": "Doluluk hesaplamasında kilit sensörü girdilerine verilen ağırlık.",
+                            "window_active_state": "Doluluk algılamak için kullanılacak pencere durumudur.",
+                            "weight_window": "Doluluk hesaplamasında pencere sensörü girdilerine verilen ağırlık.",
+                            "cover_sensors": "Durumu değiştiğinde doluluğu gösteren kapak varlıkları (jaluzi, stor, garaj kapısı, panjur).",
+                            "cover_active_states": "Doluluğu gösteren kapak durumları (ör. açık, açılıyor, kapanıyor).",
+                            "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık."
+                        }
+                    },
+                    "media": {
+                        "name": "Medya Oynatıcılar",
+                        "description": "Medya oynatıcıları ve durumlarını yapılandırın",
+                        "data": {
+                            "media_devices": "Medya Oynatıcılar",
+                            "media_active_states": "Medya Etkin Durumları",
+                            "weight_media": "Medya Ağırlığı"
+                        },
+                        "data_description": {
+                            "media_active_states": "Doluluk algılamak için kullanılacak medya oynatıcı durumlarıdır.",
+                            "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık."
+                        }
+                    },
+                    "appliances": {
+                        "name": "Ev Aletleri",
+                        "description": "Ev aletlerini ve durumlarını yapılandırın",
+                        "data": {
+                            "appliances": "Ev Aletleri",
+                            "appliance_active_states": "Ev Aleti Etkin Durumları",
+                            "button_sensors": "Bulunma Düğmeleri ve Olay Varlıkları",
+                            "button_pulse_duration": "Düğme Sinyal Süresi",
+                            "weight_appliance": "Ev Aleti Ağırlığı",
+                            "weight_button": "Düğme Ağırlığı"
+                        },
+                        "data_description": {
+                            "appliance_active_states": "Doluluk algılamak için kullanılacak ev aleti durumlarıdır.",
+                            "weight_appliance": "Doluluk hesaplamasında ev aleti girdilerine verilen ağırlık.",
+                            "weight_button": "Doluluk hesaplamasında düğme basışlarına verilen ağırlık.",
+                            "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası)."
+                        }
+                    },
+                    "environmental": {
+                        "name": "Çevresel Sensörler",
+                        "description": "Çevresel sensörleri yapılandırın",
+                        "data": {
+                            "illuminance_sensors": "Aydınlık Sensörleri",
+                            "humidity_sensors": "Nem Sensörleri",
+                            "temperature_sensors": "Sıcaklık Sensörleri",
+                            "co2_sensors": "CO2 Sensörleri",
+                            "co_sensors": "CO Sensörleri (Karbonmonoksit)",
+                            "sound_pressure_sensors": "Ses Basıncı Sensörleri (Desibel)",
+                            "pressure_sensors": "Atmosferik Basınç Sensörleri",
+                            "air_quality_sensors": "Hava Kalitesi İndeksi Sensörleri",
+                            "voc_sensors": "VOC Sensörleri (Uçucu Organik Bileşikler)",
+                            "pm25_sensors": "PM2.5 Sensörleri (Partikül Madde)",
+                            "pm10_sensors": "PM10 Sensörleri (Partikül Madde)",
+                            "weight_environmental": "Çevresel Ağırlık"
+                        },
+                        "data_description": {
+                            "co2_sensors": "İnsan solunumundan kaynaklanan artan CO2 düzeylerini algılayarak doluluğu gösteren karbondioksit sensörleri.",
+                            "co_sensors": "Yanma kaynaklarından ve insan faaliyetlerinden (yemek pişirme, ısıtma) kaynaklanan artan CO düzeylerini algılayarak doluluğu gösteren karbonmonoksit sensörleri.",
+                            "sound_pressure_sensors": "İnsan faaliyetlerinden kaynaklanan gürültüyü algılayarak doluluğu gösteren ses basıncı (desibel) sensörleri.",
+                            "pressure_sensors": "HVAC ve insan varlığından kaynaklanan ince değişiklikleri algılayarak doluluğu gösteren atmosferik basınç sensörleri.",
+                            "air_quality_sensors": "Genel hava kalitesi değişikliklerini algılayarak doluluğu gösteren hava kalitesi indeksi sensörleri.",
+                            "voc_sensors": "İnsan varlığının kimyasal izlerini algılayarak doluluğu gösteren uçucu organik bileşik sensörleri.",
+                            "pm25_sensors": "İnsan faaliyetlerinden kaynaklanan ince partikülleri algılayarak doluluğu gösteren PM2.5 partikül madde sensörleri.",
+                            "pm10_sensors": "İnsan faaliyetlerinden kaynaklanan kaba partikülleri algılayarak doluluğu gösteren PM10 partikül madde sensörleri.",
+                            "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık."
+                        }
+                    },
+                    "power": {
+                        "name": "Güç Sensörleri",
+                        "description": "Güç tüketimi sensörlerini yapılandırın",
+                        "data": {
+                            "power_sensors": "Güç Sensörleri",
+                            "weight_power": "Güç Ağırlığı"
+                        },
+                        "data_description": {
+                            "power_sensors": "Güç tüketimini (W/kW) ölçen sensörler. Tüketim temel düzeyin üzerine çıktığında etkin cihaz kullanımını ve olası doluluğu gösterir.",
+                            "weight_power": "Doluluk hesaplamasında güç sensörü girdilerine verilen ağırlık."
+                        }
+                    },
+                    "wifi_clients": {
+                        "name": "Wi-Fi İstemci Sensörleri",
+                        "description": "Wi-Fi istemci sayısı sensörlerini yapılandırın (ör. UniFi bağlı istemci sensörleri)",
+                        "data": {
+                            "wifi_clients_sensors": "Wi-Fi İstemci Sayısı Sensörleri",
+                            "weight_wifi_clients": "Wi-Fi İstemcileri Ağırlığı"
+                        },
+                        "data_description": {
+                            "wifi_clients_sensors": "Bir SSID/AP için bağlı Wi-Fi istemci sayısını bildiren sayısal sensörler (ör. UniFi Network bağlı istemci sensörleri). Varsayılan etkin aralık, üst sınır olmaksızın 1 ve üzerindeki her sayıyı bulunma kanıtı olarak kabul eder. Yararlı eşik ağa göre büyük ölçüde değişir (misafir SSID'si 0-1, ofis SSID'si 5-45 arasında değişebilir); hangi sensörleri dahil edeceğinizi ayarlayarak alan bazlı beklentileri uyarlayın.",
+                            "weight_wifi_clients": "Doluluk hesaplamasında Wi-Fi istemci sayısı sensörü girdilerine verilen ağırlık."
+                        }
+                    },
+                    "custom": {
+                        "name": "Özel Sensörler",
+                        "description": "Diğer sensör türlerine uymayan özel varlıkları yapılandırın (ör. bir MQTT veya HASS.Agent sensörü). Hiçbir domain veya device_class filtresi uygulanmaz.",
+                        "data": {
+                            "custom_binary_sensors": "Özel İkili Sensörler",
+                            "custom_binary_active_states": "Özel İkili Etkin Durumlar",
+                            "weight_custom_binary": "Özel İkili Ağırlık",
+                            "custom_numeric_sensors": "Özel Sayısal Sensörler",
+                            "custom_numeric_active_min": "Özel Sayısal Etkin Minimum",
+                            "custom_numeric_active_max": "Özel Sayısal Etkin Maksimum",
+                            "weight_custom_numeric": "Özel Sayısal Ağırlık"
+                        },
+                        "data_description": {
+                            "custom_binary_sensors": "Mevcut tür bazlı bölümlerin kabul etmediği sensörler için domain veya device_class filtresi olmayan herhangi bir varlık (ör. özel açık/kapalı benzeri durum bildiren bir MQTT veya HASS.Agent sensörü).",
+                            "custom_binary_active_states": "Bu varlıklar için hangi durumların doluluğa dair 'etkin' kanıt sayılacağı. Sensörünüz on/off bildirmiyorsa özel bir değer yazın.",
+                            "weight_custom_binary": "Doluluk hesaplamasında özel ikili sensör girdilerine verilen ağırlık.",
+                            "custom_numeric_sensors": "Mevcut tür bazlı bölümlerin kabul etmediği sensörler için domain veya device_class filtresi olmayan herhangi bir sayısal varlık.",
+                            "custom_numeric_active_min": "Bulunma kanıtı sayılan en düşük değer (dahil).",
+                            "custom_numeric_active_max": "Bulunma kanıtı sayılan en yüksek değer (dahil).",
+                            "weight_custom_numeric": "Doluluk hesaplamasında özel sayısal sensör girdilerine verilen ağırlık."
+                        }
+                    }
+                }
+            },
+            "area_sensors_menu": {
+                "title": "Ek Sensörler",
+                "description": "{area_name}: düzenlemek için bir sensör grubu seçin. Her grup kendi başına kaydedilir.",
+                "menu_options": {
+                    "edit_sensors_windows_and_doors": "Pencereler, Kapılar, Kilitler ve Kapaklar",
+                    "edit_sensors_media": "Medya Oynatıcılar",
+                    "edit_sensors_appliances": "Ev Aletleri",
+                    "edit_sensors_environmental": "Çevresel Sensörler",
+                    "edit_sensors_power": "Güç Sensörleri",
+                    "edit_sensors_wifi_clients": "Wi-Fi İstemci Sensörleri",
+                    "edit_sensors_custom": "Özel Sensörler",
+                    "cancel_sensors_menu": "Geri"
+                },
+                "menu_option_descriptions": {
+                    "edit_sensors_windows_and_doors": "Kapılar {door_count} · Pencereler {window_count} · Kilitler {lock_count} · Kapaklar {cover_count}",
+                    "edit_sensors_media": "{media_count} yapılandırıldı",
+                    "edit_sensors_appliances": "{appliance_count} ev aleti · {button_count} düğme yapılandırıldı",
+                    "edit_sensors_environmental": "{environmental_count} yapılandırıldı",
+                    "edit_sensors_power": "{power_count} yapılandırıldı",
+                    "edit_sensors_wifi_clients": "{wifi_count} yapılandırıldı",
+                    "edit_sensors_custom": "{custom_count} yapılandırıldı",
+                    "cancel_sensors_menu": "Alan menüsüne dön"
+                }
+            },
+            "area_behavior": {
+                "title": "Algılama Davranışı — {area_name}",
+                "description": "Doluluk eşiğini, zamanla azalmayı ve Wasp in Box'ı yapılandırın.",
+                "data": {
+                    "threshold": "Doluluk Eşiği (%)",
+                    "decay_enabled": "Zamanla Azalmayı Etkinleştir",
+                    "decay_half_life": "Azalma Yarı Ömrü",
+                    "min_prior_override": "Minimum Önsel Geçersiz Kılma",
+                    "exclude_from_all_areas": "Tüm Alanlar'dan Hariç Tut"
+                },
+                "data_description": {
+                    "threshold": "Alanın dolu kabul edilmesi için aşılması gereken olasılık eşiği.",
+                    "decay_enabled": "Doluluk olasılığının zamana bağlı olarak azalmasının etkinleştirilip etkinleştirilmeyeceği.",
+                    "decay_half_life": "Doluluk olasılığının yarıya düştüğü zaman aralığı. Amaca dayalı varsayılan değeri kullanmak için 0 olarak ayarlayın veya geçersiz kılmak için 10 saniye ile 1 saat arasında bir değer girin.",
+                    "min_prior_override": "Öğrenilen örüntülerden bağımsız olarak kullanılacak minimum önsel olasılık. Devre dışı bırakmak için 0,0 olarak ayarlayın (varsayılan).",
+                    "exclude_from_all_areas": "Etkinleştirildiğinde bu alan, Tüm Alanlar toplu sensörlerine katkı sağlamaz. Garajlar, araç yolları ve dış mekanlar için kullanışlıdır."
+                },
+                "sections": {
+                    "wasp_in_box": {
+                        "name": "Wasp in Box",
+                        "description": "Banyo gibi tek girişli odalar için: kapılar kapalıyken hareket içeride birinin olduğunu gösterdiğinde, bir kapı açılana veya maksimum tutma süresi dolana kadar alan dolu kalır.",
+                        "data": {
+                            "closed_door_hold": "Wasp in Box'ı Etkinleştir",
+                            "wasp_max_duration": "Maksimum süre"
+                        },
+                        "data_description": {
+                            "closed_door_hold": "Kapılar kapalıyken hareket içeride birinin olduğunu gösterdiğinde, hareket sensörü hareketsiz kalan kişiyi artık görmese bile alan dolu kalır. Tutma, bir kapı açıldığı anda veya maksimum tutma süresi dolduğunda sona erer; diğer sensörler alanı dolu tutmaya devam edebilir. Kapı sensörü gerektirir.",
+                            "wasp_max_duration": "Hiçbir kapı açılmazsa son hareketten sonra alanın sönümlenmeden önce ne kadar süre dolu tutulacağı. Hatalı bir tutmayı sonlandırır. 0, sınır olmadığı anlamına gelir."
+                        }
+                    }
+                }
+            },
+            "remove_area": {
+                "title": "Alan Kaldırılsın mı?",
+                "description": "Bu alanı ve tüm varlıklarını kaldırmak istediğinizden emin misiniz?",
+                "menu_options": {
+                    "confirm_remove_area": "Evet, alanı kaldır",
+                    "cancel_remove_area": "İptal"
+                }
+            }
+        },
+        "error": {
+            "area_required": "Alan seçimi gereklidir.",
+            "area_not_found": "Seçilen alan artık Home Assistant'ta mevcut değil.",
+            "area_already_configured": "Bu alan zaten yapılandırılmış.",
+            "purpose_required": "Amaç gereklidir.",
+            "motion_required": "En az bir hareket sensörü gereklidir.",
+            "prob_true_must_exceed_false": "P(Etkin | Dolu), P(Etkin | Boş) değerinden büyük olmalıdır.",
+            "coverage_in_both": "Bir sensör hem odanın bir bölümünü hem de tamamını kapsayamaz.",
+            "coverage_not_motion": "Kapsama ayarları yalnızca bu alanın kendi hareket/bulunma sensörlerini belirtebilir.",
+            "invalid_threshold": "Eşik 1 ile 100 arasında olmalıdır.",
+            "invalid_weight": "Ağırlık 0 ile 1 arasında olmalıdır.",
+            "invalid_decay_half_life": "Azalma yarı ömrü 0 (amaç varsayılanını kullan) veya 10 saniye ile 1 saat arasında olmalıdır.",
+            "invalid_button_pulse_duration": "Düğme sinyal süresi 5 saniye ile 10 dakika arasında olmalıdır.",
+            "media_states_required": "Medya cihazları yapılandırıldığında medya etkin durumları gereklidir.",
+            "appliance_states_required": "Ev aletleri yapılandırıldığında ev aleti etkin durumları gereklidir.",
+            "door_state_required": "Kapı sensörleri yapılandırıldığında kapı etkin durumu gereklidir.",
+            "lock_state_required": "Kilit sensörleri yapılandırıldığında kilit etkin durumu gereklidir.",
+            "window_state_required": "Pencere sensörleri yapılandırıldığında pencere etkin durumu gereklidir.",
+            "cover_states_required": "Kapak sensörleri yapılandırıldığında kapak etkin durumları gereklidir.",
+            "custom_binary_states_required": "Özel ikili sensörler yapılandırıldığında özel ikili etkin durumlar gereklidir.",
+            "custom_numeric_range_invalid": "Özel sayısal etkin minimum, etkin maksimumdan küçük olmalıdır.",
+            "person_entity_required": "Bir kişi varlığı gereklidir.",
+            "person_already_configured": "Bu kişi zaten yapılandırılmış.",
+            "sleep_sensor_required": "En az bir uyku sensörü gereklidir.",
+            "sleep_area_required": "Bir uyku alanı gereklidir.",
+            "confidence_not_number": "Güven eşiği bir sayı olmalıdır.",
+            "invalid_selection": "Geçersiz seçim. Lütfen tekrar deneyin.",
+            "unknown": "Beklenmeyen bir hata oluştu."
+        }
+    },
+    "options": {
+        "abort": {
+            "cannot_remove_last_area": "Son alan kaldırılamaz. En az bir alan yapılandırılmış olarak kalmalıdır.",
+            "reset_learning_failed": "Alanın öğrenilen geçmişi sıfırlanamadı. Ayrıntılar için Home Assistant günlüğünü kontrol edin."
+        },
+        "step": {
+            "init": {
+                "title": "Area Occupancy Detection Seçenekleri",
+                "description": "Doluluk algılama için alanları, genel ayarları yapılandırın veya kişileri yönetin.",
+                "menu_options": {
+                    "add_area": "Yeni Alan Ekle",
+                    "manage_areas": "Alanları Yönet",
+                    "global_settings": "Genel Ayarlar",
+                    "manage_people": "Kişileri Yönet"
+                },
+                "menu_option_descriptions": {
+                    "add_area": "Doluluk algılama için yeni bir oda veya bölge yapılandırın",
+                    "manage_areas": "Daha önce yapılandırılmış alanları düzenleyin veya kaldırın",
+                    "global_settings": "Uyku programını ve entegrasyon genelindeki diğer ayarları yapılandırın",
+                    "manage_people": "Uyku bulunma algılaması için kişi ekleyin, düzenleyin veya kaldırın"
+                }
+            },
+            "manage_areas": {
+                "title": "Alanları Yönet",
+                "description": "Düzenlemek veya kaldırmak için bir alan seçin.",
+                "data": {
+                    "selected_option": "Bir alan seçin"
+                }
+            },
+            "area_action": {
+                "title": "Alanı Yönet",
+                "description": "{area_name} · Amaç: {purpose} · Eşik: %{threshold} · Azalma: {decay}",
+                "menu_options": {
+                    "edit_basics": "Temel ayarlar",
+                    "edit_motion": "Hareket sensörleri",
+                    "edit_sensors": "Ek sensörler",
+                    "edit_behavior": "Algılama davranışı",
+                    "edit_area": "Tümünü düzenle (sihirbaz)",
+                    "reset_learning_confirm": "Öğrenmeyi Sıfırla",
+                    "remove_area_confirm": "Alanı Kaldır",
+                    "cancel_area_action": "İptal"
+                },
+                "menu_option_descriptions": {
+                    "edit_basics": "Amaç: {purpose} · Bitişik: {adjacent}",
+                    "edit_motion": "{motion_count} sensör · ağırlık {weight_motion} · zaman aşımı {motion_timeout}",
+                    "edit_sensors": "Kapılar {door_count} · Pencereler {window_count} · Kilitler {lock_count} · Kapaklar {cover_count} · Medya {media_count} · Ev Aletleri {appliance_count} · Çevresel {environmental_count} · Güç {power_count} · Wi-Fi {wifi_count} · Özel {custom_count}",
+                    "edit_behavior": "Eşik %{threshold} · Azalma {decay} · Wasp in Box {wasp}",
+                    "edit_area": "Dört sayfanın tamamında sırayla ilerleyin",
+                    "reset_learning_confirm": "Bu alan için öğrenilen önsel değerleri ve korelasyonları silin, yapılandırmayı koruyun",
+                    "remove_area_confirm": "Bu alanı ve tüm varlıklarını silin",
+                    "cancel_area_action": "Ana menüye dön"
+                }
+            },
+            "area_config": {
+                "title": "{mode} Alan: {area_name}",
+                "description": "Bu alan için sensörleri ve parametreleri yapılandırın.",
+                "data": {
+                    "area_id": "Home Assistant Alanı",
+                    "purpose": "Alan Amacı",
+                    "name": "Algılama Alanı Adı"
+                },
+                "data_description": {
+                    "area_id": "Bu doluluk algılama için Home Assistant alanını seçin. Alan adı cihaz ve varlıklar için otomatik olarak kullanılacaktır.",
+                    "purpose": "Bu alanın birincil amacı azalma davranışını belirler. Farklı amaçlar, doluluk olasılığının zamanla ne kadar hızlı düşeceğini etkileyen farklı yarı ömür değerlerine sahiptir.",
+                    "name": "Bu, alanın veya algılama alanının adıdır. Sensörleri ve alan doluluk varlığını adlandırmak için kullanılacaktır."
+                },
+                "sections": {
+                    "motion": {
+                        "name": "Hareket ve Bulunma Sensörleri",
+                        "description": "Hareket ve bulunma sensörlerini yapılandırın",
+                        "data": {
+                            "motion_sensors": "Hareket/Bulunma Sensörleri",
+                            "partial_coverage_sensors": "Odanın bir bölümünü kapsayan sensörler",
+                            "whole_room_sensors": "Odanın tamamını kapsayan sensörler",
+                            "weight_motion": "Hareket Ağırlığı",
+                            "motion_timeout": "Hareket Zaman Aşımı",
+                            "motion_prob_given_true": "P(Etkin | Dolu)",
+                            "motion_prob_given_false": "P(Etkin | Boş)"
+                        },
+                        "data_description": {
+                            "motion_sensors": "Bunlar doluluk ve bulunma algılamak için kullanılacaktır. Hareket sensörleri, doluluk sensörleri veya bulunma sensörleri olabilir.",
+                            "partial_coverage_sensors": "İsteğe bağlı. Yukarıdaki sensörlerden yalnızca odanın bir bölümünü görenler (örneğin yatak veya koltuk sensörü). Bunlardan biri kapalı olduğunda oda takipçisi bunu odanın boş olduğu şeklinde yorumlamaz. Boş bırakırsanız sistem bunu kendisi öğrenir.",
+                            "whole_room_sensors": "İsteğe bağlı. Yukarıdaki sensörlerden odanın tamamını görenler (örneğin tavana monteli mmWave sensörü); oda takipçisi bir sensörün yalnızca bir bölümü kapsadığını yanlış öğrendiğinde kullanılır.",
+                            "weight_motion": "Doluluk hesaplamasında hareket sensörü girdilerine verilen ağırlık.",
+                            "motion_timeout": "Her algılamada kısa süreli tetiklenen ve biri hareketsiz oturduğunda sessizleşen PIR tipi hareket sensörleri için her algılama, sensör kapandıktan sonra alan boşalmaya başlamadan önce bu süre boyunca tam olarak sayılmaya devam eder ve dolu süre olarak öğrenilir. Bu, algılamalar arasındaki boşlukları boş kabul etmek yerine köprüler. Biri içerideyken \"açık\" konumda kalan sensörler (çoğu mmWave bulunma sensörü) uzatılmaz; entegrasyon iki türü her sensörün cihazından ayırt eder.",
+                            "motion_prob_given_true": "Alan gerçekten doluyken hareket sensörünün etkin olma olasılığı. Daha yüksek değerler (1,0'a yakın), alan doluyken hareket sensörünün daha güvenilir olduğu anlamına gelir. Varsayılan: 0,95 (%95).",
+                            "motion_prob_given_false": "Alan dolu değilken hareket sensörünün etkin olma olasılığı (yanlış pozitif oranı). Daha düşük değerler (0,0'a yakın) daha az yanlış pozitif anlamına gelir. Varsayılan: 0,005 (%0,5)."
+                        }
+                    },
+                    "windows_and_doors": {
+                        "name": "Pencereler, Kapılar, Kilitler ve Kapaklar",
+                        "description": "Kapı, pencere, kilit ve kapak sensörlerini ve durumlarını yapılandırın",
+                        "data": {
+                            "door_sensors": "Kapı Sensörleri",
+                            "door_active_state": "Kapı Etkin Durumu",
+                            "weight_door": "Kapı Ağırlığı",
+                            "lock_sensors": "Kilit Sensörleri",
+                            "lock_active_state": "Kilit Etkin Durumu",
+                            "weight_lock": "Kilit Ağırlığı",
+                            "window_sensors": "Pencere Sensörleri",
+                            "window_active_state": "Pencere Etkin Durumu",
+                            "weight_window": "Pencere Ağırlığı",
+                            "cover_sensors": "Kapak Sensörleri",
+                            "cover_active_states": "Kapak Etkin Durumları",
+                            "weight_cover": "Kapak Ağırlığı"
+                        },
+                        "data_description": {
+                            "door_active_state": "Doluluk algılamak için kullanılacak kapı durumudur.",
+                            "weight_door": "Doluluk hesaplamasında kapı sensörü girdilerine verilen ağırlık.",
+                            "lock_active_state": "Doluluk algılamak için kullanılacak kilit durumudur.",
+                            "weight_lock": "Doluluk hesaplamasında kilit sensörü girdilerine verilen ağırlık.",
+                            "window_active_state": "Doluluk algılamak için kullanılacak pencere durumudur.",
+                            "weight_window": "Doluluk hesaplamasında pencere sensörü girdilerine verilen ağırlık.",
+                            "cover_sensors": "Durumu değiştiğinde doluluğu gösteren kapak varlıkları (jaluzi, stor, garaj kapısı, panjur).",
+                            "cover_active_states": "Doluluğu gösteren kapak durumları (ör. açık, açılıyor, kapanıyor).",
+                            "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık."
+                        }
+                    },
+                    "wasp_in_box": {
+                        "name": "Wasp in Box",
+                        "description": "Banyo gibi tek girişli odalar için: kapılar kapalıyken hareket içeride birinin olduğunu gösterdiğinde, bir kapı açılana veya maksimum tutma süresi dolana kadar alan dolu kalır.",
+                        "data": {
+                            "closed_door_hold": "Wasp in Box'ı Etkinleştir",
+                            "wasp_max_duration": "Maksimum süre"
+                        },
+                        "data_description": {
+                            "closed_door_hold": "Kapılar kapalıyken hareket içeride birinin olduğunu gösterdiğinde, hareket sensörü hareketsiz kalan kişiyi artık görmese bile alan dolu kalır. Tutma, bir kapı açıldığı anda veya maksimum tutma süresi dolduğunda sona erer; diğer sensörler alanı dolu tutmaya devam edebilir. Kapı sensörü gerektirir.",
+                            "wasp_max_duration": "Hiçbir kapı açılmazsa son hareketten sonra alanın sönümlenmeden önce ne kadar süre dolu tutulacağı. Hatalı bir tutmayı sonlandırır. 0, sınır olmadığı anlamına gelir."
+                        }
+                    },
+                    "media": {
+                        "name": "Medya Oynatıcılar",
+                        "description": "Medya oynatıcıları ve durumlarını yapılandırın",
+                        "data": {
+                            "media_devices": "Medya Oynatıcılar",
+                            "media_active_states": "Medya Etkin Durumları",
+                            "weight_media": "Medya Ağırlığı"
+                        },
+                        "data_description": {
+                            "media_active_states": "Doluluk algılamak için kullanılacak medya oynatıcı durumlarıdır.",
+                            "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık."
+                        }
+                    },
+                    "appliances": {
+                        "name": "Ev Aletleri",
+                        "description": "Ev aletlerini ve durumlarını yapılandırın",
+                        "data": {
+                            "appliances": "Ev Aletleri",
+                            "appliance_active_states": "Ev Aleti Etkin Durumları",
+                            "button_sensors": "Bulunma Düğmeleri ve Olay Varlıkları",
+                            "button_pulse_duration": "Düğme Sinyal Süresi",
+                            "weight_appliance": "Ev Aleti Ağırlığı",
+                            "weight_button": "Düğme Ağırlığı"
+                        },
+                        "data_description": {
+                            "appliance_active_states": "Doluluk algılamak için kullanılacak ev aleti durumlarıdır.",
+                            "weight_appliance": "Doluluk hesaplamasında ev aleti girdilerine verilen ağırlık.",
+                            "weight_button": "Doluluk hesaplamasında düğme basışlarına verilen ağırlık.",
+                            "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası)."
+                        }
+                    },
+                    "environmental": {
+                        "name": "Çevresel Sensörler",
+                        "description": "Çevresel sensörleri yapılandırın",
+                        "data": {
+                            "illuminance_sensors": "Aydınlık Sensörleri",
+                            "humidity_sensors": "Nem Sensörleri",
+                            "temperature_sensors": "Sıcaklık Sensörleri",
+                            "co2_sensors": "CO2 Sensörleri",
+                            "co_sensors": "CO Sensörleri (Karbonmonoksit)",
+                            "sound_pressure_sensors": "Ses Basıncı Sensörleri (Desibel)",
+                            "pressure_sensors": "Atmosferik Basınç Sensörleri",
+                            "air_quality_sensors": "Hava Kalitesi İndeksi Sensörleri",
+                            "voc_sensors": "VOC Sensörleri (Uçucu Organik Bileşikler)",
+                            "pm25_sensors": "PM2.5 Sensörleri (Partikül Madde)",
+                            "pm10_sensors": "PM10 Sensörleri (Partikül Madde)",
+                            "weight_environmental": "Çevresel Ağırlık"
+                        },
+                        "data_description": {
+                            "co2_sensors": "İnsan solunumundan kaynaklanan artan CO2 düzeylerini algılayarak doluluğu gösteren karbondioksit sensörleri.",
+                            "co_sensors": "Yanma kaynaklarından ve insan faaliyetlerinden (yemek pişirme, ısıtma) kaynaklanan artan CO düzeylerini algılayarak doluluğu gösteren karbonmonoksit sensörleri.",
+                            "sound_pressure_sensors": "İnsan faaliyetlerinden kaynaklanan gürültüyü algılayarak doluluğu gösteren ses basıncı (desibel) sensörleri.",
+                            "pressure_sensors": "HVAC ve insan varlığından kaynaklanan ince değişiklikleri algılayarak doluluğu gösteren atmosferik basınç sensörleri.",
+                            "air_quality_sensors": "Genel hava kalitesi değişikliklerini algılayarak doluluğu gösteren hava kalitesi indeksi sensörleri.",
+                            "voc_sensors": "İnsan varlığının kimyasal izlerini algılayarak doluluğu gösteren uçucu organik bileşik sensörleri.",
+                            "pm25_sensors": "İnsan faaliyetlerinden kaynaklanan ince partikülleri algılayarak doluluğu gösteren PM2.5 partikül madde sensörleri.",
+                            "pm10_sensors": "İnsan faaliyetlerinden kaynaklanan kaba partikülleri algılayarak doluluğu gösteren PM10 partikül madde sensörleri.",
+                            "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık."
+                        }
+                    },
+                    "power": {
+                        "name": "Güç Sensörleri",
+                        "description": "Güç tüketimi sensörlerini yapılandırın",
+                        "data": {
+                            "power_sensors": "Güç Sensörleri",
+                            "weight_power": "Güç Ağırlığı"
+                        },
+                        "data_description": {
+                            "power_sensors": "Güç tüketimini (W/kW) ölçen sensörler. Tüketim temel düzeyin üzerine çıktığında etkin cihaz kullanımını ve olası doluluğu gösterir.",
+                            "weight_power": "Doluluk hesaplamasında güç sensörü girdilerine verilen ağırlık."
+                        }
+                    },
+                    "wifi_clients": {
+                        "name": "Wi-Fi İstemci Sensörleri",
+                        "description": "Wi-Fi istemci sayısı sensörlerini yapılandırın (ör. UniFi bağlı istemci sensörleri)",
+                        "data": {
+                            "wifi_clients_sensors": "Wi-Fi İstemci Sayısı Sensörleri",
+                            "weight_wifi_clients": "Wi-Fi İstemcileri Ağırlığı"
+                        },
+                        "data_description": {
+                            "wifi_clients_sensors": "Bir SSID/AP için bağlı Wi-Fi istemci sayısını bildiren sayısal sensörler (ör. UniFi Network bağlı istemci sensörleri). Varsayılan etkin aralık, üst sınır olmaksızın 1 ve üzerindeki her sayıyı bulunma kanıtı olarak kabul eder. Yararlı eşik ağa göre büyük ölçüde değişir (misafir SSID'si 0-1, ofis SSID'si 5-45 arasında değişebilir); hangi sensörleri dahil edeceğinizi ayarlayarak alan bazlı beklentileri uyarlayın.",
+                            "weight_wifi_clients": "Doluluk hesaplamasında Wi-Fi istemci sayısı sensörü girdilerine verilen ağırlık."
+                        }
+                    },
+                    "custom": {
+                        "name": "Özel Sensörler",
+                        "description": "Diğer sensör türlerine uymayan özel varlıkları yapılandırın (ör. bir MQTT veya HASS.Agent sensörü). Hiçbir domain veya device_class filtresi uygulanmaz.",
+                        "data": {
+                            "custom_binary_sensors": "Özel İkili Sensörler",
+                            "custom_binary_active_states": "Özel İkili Etkin Durumlar",
+                            "weight_custom_binary": "Özel İkili Ağırlık",
+                            "custom_numeric_sensors": "Özel Sayısal Sensörler",
+                            "custom_numeric_active_min": "Özel Sayısal Etkin Minimum",
+                            "custom_numeric_active_max": "Özel Sayısal Etkin Maksimum",
+                            "weight_custom_numeric": "Özel Sayısal Ağırlık"
+                        },
+                        "data_description": {
+                            "custom_binary_sensors": "Mevcut tür bazlı bölümlerin kabul etmediği sensörler için domain veya device_class filtresi olmayan herhangi bir varlık (ör. özel açık/kapalı benzeri durum bildiren bir MQTT veya HASS.Agent sensörü).",
+                            "custom_binary_active_states": "Bu varlıklar için hangi durumların doluluğa dair 'etkin' kanıt sayılacağı. Sensörünüz on/off bildirmiyorsa özel bir değer yazın.",
+                            "weight_custom_binary": "Doluluk hesaplamasında özel ikili sensör girdilerine verilen ağırlık.",
+                            "custom_numeric_sensors": "Mevcut tür bazlı bölümlerin kabul etmediği sensörler için domain veya device_class filtresi olmayan herhangi bir sayısal varlık.",
+                            "custom_numeric_active_min": "Bulunma kanıtı sayılan en düşük değer (dahil).",
+                            "custom_numeric_active_max": "Bulunma kanıtı sayılan en yüksek değer (dahil).",
+                            "weight_custom_numeric": "Doluluk hesaplamasında özel sayısal sensör girdilerine verilen ağırlık."
+                        }
+                    },
+                    "parameters": {
+                        "name": "Gelişmiş Parametreler",
+                        "description": "Doluluk algılama için gelişmiş parametreleri yapılandırın",
+                        "data": {
+                            "threshold": "Doluluk Eşiği (%)",
+                            "decay_enabled": "Zamanla Azalmayı Etkinleştir",
+                            "decay_half_life": "Azalma Yarı Ömrü",
+                            "min_prior_override": "Minimum Önsel Geçersiz Kılma"
+                        },
+                        "data_description": {
+                            "threshold": "Alanın dolu kabul edilmesi için aşılması gereken olasılık eşiği.",
+                            "decay_enabled": "Doluluk olasılığının zamana bağlı olarak azalmasının etkinleştirilip etkinleştirilmeyeceği.",
+                            "decay_half_life": "Doluluk olasılığının yarıya düştüğü zaman aralığı. Amaca dayalı varsayılan değeri kullanmak için 0 olarak ayarlayın veya geçersiz kılmak için 10 saniye ile 1 saat arasında bir değer girin. 0 olarak ayarlandığında sistem, seçilen alan amacına uygun yarı ömür değerini otomatik olarak kullanır.",
+                            "min_prior_override": "Öğrenilen örüntülerden bağımsız olarak kullanılacak minimum önsel olasılık. Önsel (temel doluluk olasılığı) hiçbir zaman bu değerin altına düşmez; her zaman belirli bir temel doluluk olasılığına sahip olması gereken alanlar için kullanışlıdır. Devre dışı bırakmak için 0,0 olarak ayarlayın (varsayılan)."
+                        }
+                    }
+                }
+            },
+            "area_basics": {
+                "title": "{mode} Alan: {area_name}",
+                "description": "Home Assistant alanını ve birincil amacını seçin.",
+                "data": {
+                    "area_id": "Home Assistant Alanı",
+                    "purpose": "Alan Amacı",
+                    "adjacent_areas": "Bitişik Alanlar"
+                },
+                "data_description": {
+                    "area_id": "Bu doluluk algılama için Home Assistant alanını seçin. Alan adı cihaz ve varlıklar için otomatik olarak kullanılacaktır.",
+                    "purpose": "Bu alanın birincil amacı azalma davranışını belirler. Farklı amaçlar, doluluk olasılığının zamanla ne kadar hızlı düşeceğini etkileyen farklı yarı ömür değerlerine sahiptir.",
+                    "adjacent_areas": "Bu alana fiziksel olarak bağlı diğer yapılandırılmış alanlar (ör. yatak odasına bağlanan bir koridor). Seçimler karşılıklıdır — buraya bir alan eklemek, bu alanı da onun komşu listesine ekler. Entegrasyon, bitişik alanlar arasındaki geçiş örüntülerini öğrenir ve olağan çıkışlar sessiz kaldığında komşunun olasılığını artırmak ve azalmayı yavaşlatmak için kullanır."
+                }
+            },
+            "area_motion": {
+                "title": "Hareket Sensörleri — {area_name}",
+                "description": "Bu alan için hareket ve bulunma sensörlerini yapılandırın. En az bir hareket sensörü gereklidir.",
+                "data": {
+                    "motion_sensors": "Hareket/Bulunma Sensörleri",
+                    "partial_coverage_sensors": "Odanın bir bölümünü kapsayan sensörler",
+                    "whole_room_sensors": "Odanın tamamını kapsayan sensörler",
+                    "weight_motion": "Hareket Ağırlığı",
+                    "motion_timeout": "Hareket Zaman Aşımı",
+                    "motion_prob_given_true": "P(Etkin | Dolu)",
+                    "motion_prob_given_false": "P(Etkin | Boş)"
+                },
+                "data_description": {
+                    "motion_sensors": "Bunlar doluluk ve bulunma algılamak için kullanılacaktır. Hareket sensörleri, doluluk sensörleri veya bulunma sensörleri olabilir.",
+                    "partial_coverage_sensors": "İsteğe bağlı. Yukarıdaki sensörlerden yalnızca odanın bir bölümünü görenler (örneğin yatak veya koltuk sensörü). Bunlardan biri kapalı olduğunda oda takipçisi bunu odanın boş olduğu şeklinde yorumlamaz. Boş bırakırsanız sistem bunu kendisi öğrenir.",
+                    "whole_room_sensors": "İsteğe bağlı. Yukarıdaki sensörlerden odanın tamamını görenler (örneğin tavana monteli mmWave sensörü); oda takipçisi bir sensörün yalnızca bir bölümü kapsadığını yanlış öğrendiğinde kullanılır.",
+                    "weight_motion": "Doluluk hesaplamasında hareket sensörü girdilerine verilen ağırlık.",
+                    "motion_timeout": "Her algılamada kısa süreli tetiklenen ve biri hareketsiz oturduğunda sessizleşen PIR tipi hareket sensörleri için her algılama, sensör kapandıktan sonra alan boşalmaya başlamadan önce bu süre boyunca tam olarak sayılmaya devam eder ve dolu süre olarak öğrenilir. Bu, algılamalar arasındaki boşlukları boş kabul etmek yerine köprüler. Biri içerideyken \"açık\" konumda kalan sensörler (çoğu mmWave bulunma sensörü) uzatılmaz; entegrasyon iki türü her sensörün cihazından ayırt eder.",
+                    "motion_prob_given_true": "Alan gerçekten doluyken hareket sensörünün etkin olma olasılığı. Daha yüksek değerler (1,0'a yakın), alan doluyken hareket sensörünün daha güvenilir olduğu anlamına gelir. Varsayılan: 0,95 (%95).",
+                    "motion_prob_given_false": "Alan dolu değilken hareket sensörünün etkin olma olasılığı (yanlış pozitif oranı). Daha düşük değerler (0,0'a yakın) daha az yanlış pozitif anlamına gelir. Varsayılan: 0,005 (%0,5)."
+                }
+            },
+            "area_sensors": {
+                "title": "Ek Sensörler — {area_name}",
+                "description": "Kapı, pencere, medya oynatıcı, ev aleti, çevresel ve güç sensörlerini yapılandırın. Tüm bölümler isteğe bağlıdır.",
+                "sections": {
+                    "windows_and_doors": {
+                        "name": "Pencereler, Kapılar, Kilitler ve Kapaklar",
+                        "description": "Kapı, pencere, kilit ve kapak sensörlerini ve durumlarını yapılandırın",
+                        "data": {
+                            "door_sensors": "Kapı Sensörleri",
+                            "door_active_state": "Kapı Etkin Durumu",
+                            "weight_door": "Kapı Ağırlığı",
+                            "lock_sensors": "Kilit Sensörleri",
+                            "lock_active_state": "Kilit Etkin Durumu",
+                            "weight_lock": "Kilit Ağırlığı",
+                            "window_sensors": "Pencere Sensörleri",
+                            "window_active_state": "Pencere Etkin Durumu",
+                            "weight_window": "Pencere Ağırlığı",
+                            "cover_sensors": "Kapak Sensörleri",
+                            "cover_active_states": "Kapak Etkin Durumları",
+                            "weight_cover": "Kapak Ağırlığı"
+                        },
+                        "data_description": {
+                            "door_active_state": "Doluluk algılamak için kullanılacak kapı durumudur.",
+                            "weight_door": "Doluluk hesaplamasında kapı sensörü girdilerine verilen ağırlık.",
+                            "lock_active_state": "Doluluk algılamak için kullanılacak kilit durumudur.",
+                            "weight_lock": "Doluluk hesaplamasında kilit sensörü girdilerine verilen ağırlık.",
+                            "window_active_state": "Doluluk algılamak için kullanılacak pencere durumudur.",
+                            "weight_window": "Doluluk hesaplamasında pencere sensörü girdilerine verilen ağırlık.",
+                            "cover_sensors": "Durumu değiştiğinde doluluğu gösteren kapak varlıkları (jaluzi, stor, garaj kapısı, panjur).",
+                            "cover_active_states": "Doluluğu gösteren kapak durumları (ör. açık, açılıyor, kapanıyor).",
+                            "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık."
+                        }
+                    },
+                    "media": {
+                        "name": "Medya Oynatıcılar",
+                        "description": "Medya oynatıcıları ve durumlarını yapılandırın",
+                        "data": {
+                            "media_devices": "Medya Oynatıcılar",
+                            "media_active_states": "Medya Etkin Durumları",
+                            "weight_media": "Medya Ağırlığı"
+                        },
+                        "data_description": {
+                            "media_active_states": "Doluluk algılamak için kullanılacak medya oynatıcı durumlarıdır.",
+                            "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık."
+                        }
+                    },
+                    "appliances": {
+                        "name": "Ev Aletleri",
+                        "description": "Ev aletlerini ve durumlarını yapılandırın",
+                        "data": {
+                            "appliances": "Ev Aletleri",
+                            "appliance_active_states": "Ev Aleti Etkin Durumları",
+                            "button_sensors": "Bulunma Düğmeleri ve Olay Varlıkları",
+                            "button_pulse_duration": "Düğme Sinyal Süresi",
+                            "weight_appliance": "Ev Aleti Ağırlığı",
+                            "weight_button": "Düğme Ağırlığı"
+                        },
+                        "data_description": {
+                            "appliance_active_states": "Doluluk algılamak için kullanılacak ev aleti durumlarıdır.",
+                            "weight_appliance": "Doluluk hesaplamasında ev aleti girdilerine verilen ağırlık.",
+                            "weight_button": "Doluluk hesaplamasında düğme basışlarına verilen ağırlık.",
+                            "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası)."
+                        }
+                    },
+                    "environmental": {
+                        "name": "Çevresel Sensörler",
+                        "description": "Çevresel sensörleri yapılandırın",
+                        "data": {
+                            "illuminance_sensors": "Aydınlık Sensörleri",
+                            "humidity_sensors": "Nem Sensörleri",
+                            "temperature_sensors": "Sıcaklık Sensörleri",
+                            "co2_sensors": "CO2 Sensörleri",
+                            "co_sensors": "CO Sensörleri (Karbonmonoksit)",
+                            "sound_pressure_sensors": "Ses Basıncı Sensörleri (Desibel)",
+                            "pressure_sensors": "Atmosferik Basınç Sensörleri",
+                            "air_quality_sensors": "Hava Kalitesi İndeksi Sensörleri",
+                            "voc_sensors": "VOC Sensörleri (Uçucu Organik Bileşikler)",
+                            "pm25_sensors": "PM2.5 Sensörleri (Partikül Madde)",
+                            "pm10_sensors": "PM10 Sensörleri (Partikül Madde)",
+                            "weight_environmental": "Çevresel Ağırlık"
+                        },
+                        "data_description": {
+                            "co2_sensors": "İnsan solunumundan kaynaklanan artan CO2 düzeylerini algılayarak doluluğu gösteren karbondioksit sensörleri.",
+                            "co_sensors": "Yanma kaynaklarından ve insan faaliyetlerinden (yemek pişirme, ısıtma) kaynaklanan artan CO düzeylerini algılayarak doluluğu gösteren karbonmonoksit sensörleri.",
+                            "sound_pressure_sensors": "İnsan faaliyetlerinden kaynaklanan gürültüyü algılayarak doluluğu gösteren ses basıncı (desibel) sensörleri.",
+                            "pressure_sensors": "HVAC ve insan varlığından kaynaklanan ince değişiklikleri algılayarak doluluğu gösteren atmosferik basınç sensörleri.",
+                            "air_quality_sensors": "Genel hava kalitesi değişikliklerini algılayarak doluluğu gösteren hava kalitesi indeksi sensörleri.",
+                            "voc_sensors": "İnsan varlığının kimyasal izlerini algılayarak doluluğu gösteren uçucu organik bileşik sensörleri.",
+                            "pm25_sensors": "İnsan faaliyetlerinden kaynaklanan ince partikülleri algılayarak doluluğu gösteren PM2.5 partikül madde sensörleri.",
+                            "pm10_sensors": "İnsan faaliyetlerinden kaynaklanan kaba partikülleri algılayarak doluluğu gösteren PM10 partikül madde sensörleri.",
+                            "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık."
+                        }
+                    },
+                    "power": {
+                        "name": "Güç Sensörleri",
+                        "description": "Güç tüketimi sensörlerini yapılandırın",
+                        "data": {
+                            "power_sensors": "Güç Sensörleri",
+                            "weight_power": "Güç Ağırlığı"
+                        },
+                        "data_description": {
+                            "power_sensors": "Güç tüketimini (W/kW) ölçen sensörler. Tüketim temel düzeyin üzerine çıktığında etkin cihaz kullanımını ve olası doluluğu gösterir.",
+                            "weight_power": "Doluluk hesaplamasında güç sensörü girdilerine verilen ağırlık."
+                        }
+                    },
+                    "wifi_clients": {
+                        "name": "Wi-Fi İstemci Sensörleri",
+                        "description": "Wi-Fi istemci sayısı sensörlerini yapılandırın (ör. UniFi bağlı istemci sensörleri)",
+                        "data": {
+                            "wifi_clients_sensors": "Wi-Fi İstemci Sayısı Sensörleri",
+                            "weight_wifi_clients": "Wi-Fi İstemcileri Ağırlığı"
+                        },
+                        "data_description": {
+                            "wifi_clients_sensors": "Bir SSID/AP için bağlı Wi-Fi istemci sayısını bildiren sayısal sensörler (ör. UniFi Network bağlı istemci sensörleri). Varsayılan etkin aralık, üst sınır olmaksızın 1 ve üzerindeki her sayıyı bulunma kanıtı olarak kabul eder. Yararlı eşik ağa göre büyük ölçüde değişir (misafir SSID'si 0-1, ofis SSID'si 5-45 arasında değişebilir); hangi sensörleri dahil edeceğinizi ayarlayarak alan bazlı beklentileri uyarlayın.",
+                            "weight_wifi_clients": "Doluluk hesaplamasında Wi-Fi istemci sayısı sensörü girdilerine verilen ağırlık."
+                        }
+                    },
+                    "custom": {
+                        "name": "Özel Sensörler",
+                        "description": "Diğer sensör türlerine uymayan özel varlıkları yapılandırın (ör. bir MQTT veya HASS.Agent sensörü). Hiçbir domain veya device_class filtresi uygulanmaz.",
+                        "data": {
+                            "custom_binary_sensors": "Özel İkili Sensörler",
+                            "custom_binary_active_states": "Özel İkili Etkin Durumlar",
+                            "weight_custom_binary": "Özel İkili Ağırlık",
+                            "custom_numeric_sensors": "Özel Sayısal Sensörler",
+                            "custom_numeric_active_min": "Özel Sayısal Etkin Minimum",
+                            "custom_numeric_active_max": "Özel Sayısal Etkin Maksimum",
+                            "weight_custom_numeric": "Özel Sayısal Ağırlık"
+                        },
+                        "data_description": {
+                            "custom_binary_sensors": "Mevcut tür bazlı bölümlerin kabul etmediği sensörler için domain veya device_class filtresi olmayan herhangi bir varlık (ör. özel açık/kapalı benzeri durum bildiren bir MQTT veya HASS.Agent sensörü).",
+                            "custom_binary_active_states": "Bu varlıklar için hangi durumların doluluğa dair 'etkin' kanıt sayılacağı. Sensörünüz on/off bildirmiyorsa özel bir değer yazın.",
+                            "weight_custom_binary": "Doluluk hesaplamasında özel ikili sensör girdilerine verilen ağırlık.",
+                            "custom_numeric_sensors": "Mevcut tür bazlı bölümlerin kabul etmediği sensörler için domain veya device_class filtresi olmayan herhangi bir sayısal varlık.",
+                            "custom_numeric_active_min": "Bulunma kanıtı sayılan en düşük değer (dahil).",
+                            "custom_numeric_active_max": "Bulunma kanıtı sayılan en yüksek değer (dahil).",
+                            "weight_custom_numeric": "Doluluk hesaplamasında özel sayısal sensör girdilerine verilen ağırlık."
+                        }
+                    }
+                }
+            },
+            "area_sensors_menu": {
+                "title": "Ek Sensörler",
+                "description": "{area_name}: düzenlemek için bir sensör grubu seçin. Her grup kendi başına kaydedilir.",
+                "menu_options": {
+                    "edit_sensors_windows_and_doors": "Pencereler, Kapılar, Kilitler ve Kapaklar",
+                    "edit_sensors_media": "Medya Oynatıcılar",
+                    "edit_sensors_appliances": "Ev Aletleri",
+                    "edit_sensors_environmental": "Çevresel Sensörler",
+                    "edit_sensors_power": "Güç Sensörleri",
+                    "edit_sensors_wifi_clients": "Wi-Fi İstemci Sensörleri",
+                    "edit_sensors_custom": "Özel Sensörler",
+                    "cancel_sensors_menu": "Geri"
+                },
+                "menu_option_descriptions": {
+                    "edit_sensors_windows_and_doors": "Kapılar {door_count} · Pencereler {window_count} · Kilitler {lock_count} · Kapaklar {cover_count}",
+                    "edit_sensors_media": "{media_count} yapılandırıldı",
+                    "edit_sensors_appliances": "{appliance_count} ev aleti · {button_count} düğme yapılandırıldı",
+                    "edit_sensors_environmental": "{environmental_count} yapılandırıldı",
+                    "edit_sensors_power": "{power_count} yapılandırıldı",
+                    "edit_sensors_wifi_clients": "{wifi_count} yapılandırıldı",
+                    "edit_sensors_custom": "{custom_count} yapılandırıldı",
+                    "cancel_sensors_menu": "Alan menüsüne dön"
+                }
+            },
+            "area_behavior": {
+                "title": "Algılama Davranışı — {area_name}",
+                "description": "Doluluk eşiğini, zamanla azalmayı ve Wasp in Box'ı yapılandırın.",
+                "data": {
+                    "threshold": "Doluluk Eşiği (%)",
+                    "decay_enabled": "Zamanla Azalmayı Etkinleştir",
+                    "decay_half_life": "Azalma Yarı Ömrü",
+                    "min_prior_override": "Minimum Önsel Geçersiz Kılma",
+                    "exclude_from_all_areas": "Tüm Alanlar'dan Hariç Tut"
+                },
+                "data_description": {
+                    "threshold": "Alanın dolu kabul edilmesi için aşılması gereken olasılık eşiği.",
+                    "decay_enabled": "Doluluk olasılığının zamana bağlı olarak azalmasının etkinleştirilip etkinleştirilmeyeceği.",
+                    "decay_half_life": "Doluluk olasılığının yarıya düştüğü zaman aralığı. Amaca dayalı varsayılan değeri kullanmak için 0 olarak ayarlayın veya geçersiz kılmak için 10 saniye ile 1 saat arasında bir değer girin.",
+                    "min_prior_override": "Öğrenilen örüntülerden bağımsız olarak kullanılacak minimum önsel olasılık. Devre dışı bırakmak için 0,0 olarak ayarlayın (varsayılan).",
+                    "exclude_from_all_areas": "Etkinleştirildiğinde bu alan, Tüm Alanlar toplu sensörlerine katkı sağlamaz. Garajlar, araç yolları ve dış mekanlar için kullanışlıdır."
+                },
+                "sections": {
+                    "wasp_in_box": {
+                        "name": "Wasp in Box",
+                        "description": "Banyo gibi tek girişli odalar için: kapılar kapalıyken hareket içeride birinin olduğunu gösterdiğinde, bir kapı açılana veya maksimum tutma süresi dolana kadar alan dolu kalır.",
+                        "data": {
+                            "closed_door_hold": "Wasp in Box'ı Etkinleştir",
+                            "wasp_max_duration": "Maksimum süre"
+                        },
+                        "data_description": {
+                            "closed_door_hold": "Kapılar kapalıyken hareket içeride birinin olduğunu gösterdiğinde, hareket sensörü hareketsiz kalan kişiyi artık görmese bile alan dolu kalır. Tutma, bir kapı açıldığı anda veya maksimum tutma süresi dolduğunda sona erer; diğer sensörler alanı dolu tutmaya devam edebilir. Kapı sensörü gerektirir.",
+                            "wasp_max_duration": "Hiçbir kapı açılmazsa son hareketten sonra alanın sönümlenmeden önce ne kadar süre dolu tutulacağı. Hatalı bir tutmayı sonlandırır. 0, sınır olmadığı anlamına gelir."
+                        }
+                    }
+                }
+            },
+            "remove_area": {
+                "title": "Alan Kaldırılsın mı?",
+                "description": "Bu alanı ve tüm varlıklarını kaldırmak istediğinizden emin misiniz?",
+                "menu_options": {
+                    "confirm_remove_area": "Evet, alanı kaldır",
+                    "cancel_remove_area": "İptal"
+                }
+            },
+            "reset_learning": {
+                "title": "Öğrenilen geçmiş sıfırlansın mı?",
+                "description": "Bu işlem, alanı veya sensör yapılandırmasını kaldırmadan alanın öğrenilen doluluk geçmişini (önsel değerler, korelasyonlar, aralıklar ve önbellekler) siler. Bir sonraki analiz döngüsü, güncel Home Assistant kaydedici verilerinden yeniden oluşturmaya başlar.\n\nAlanın davranışı güncelliğini yitirdiyse (ör. odanın kullanım düzeni değiştiyse veya sensörleri yeniden yapılandırdıysanız ve eski öğrenme verileri etki ediyorsa) bunu kullanın.",
+                "menu_options": {
+                    "confirm_reset_learning": "Evet, öğrenmeyi sıfırla",
+                    "cancel_reset_learning": "İptal"
+                }
+            },
+            "global_settings": {
+                "title": "Genel Ayarlar",
+                "description": "Tüm alanlar için geçerli olan genel ayarları yapılandırın",
+                "data": {
+                    "sleep_start": "Uyku Başlangıç Saati",
+                    "sleep_end": "Uyku Bitiş Saati",
+                    "health_enabled": "Sensör sağlığı izleme",
+                    "sensor_precision": "Sensör durum duyarlılığı (ondalık basamak)",
+                    "away_mode_entity": "Dışarıda modu varlığı"
+                },
+                "data_description": {
+                    "sleep_start": "Uyku programınızın başladığı saat. 'Uyku' amacına sahip alanlar bu süre boyunca yapılandırılan azalma yarı ömrünü kullanır.",
+                    "sleep_end": "Uyku programınızın bittiği saat. 'Uyku' amacına sahip alanlar, uyku saatleri dışında 'Dinlenme' alanları gibi davranır.",
+                    "health_enabled": "Etkinleştirildiğinde entegrasyon; takılı kalan, kullanılamayan veya hiç tetiklenmeyen sensörler ile yavaş ya da başarısız analiz döngüleri için Home Assistant onarım sorunları oluşturur. Bu entegrasyondan gelen tüm onarımları susturmak için kapatın; daha önce oluşturulan sorunlar bir sonraki analiz döngüsünde temizlenir.",
+                    "sensor_precision": "Daha düşük değerler, tanılama sensörlerinden kaydedici veritabanına yapılan yazmaları önemli ölçüde azaltır. Yüzde birin altında çözünürlüğe ihtiyacınız yoksa 0 önerilir.",
+                    "away_mode_entity": "İsteğe bağlı. Ev halkı dışarıdayken açık olan bir mantıksal varlık (input_boolean, binary_sensor veya switch), örneğin tatil modu anahtarı. Açık olduğu sürece dışarıda geçirilen zaman öğrenmenin dışında bırakılır ve tepkisiz/hiç tetiklenmemiş sensör uyarıları duraklatılır. Ayarlandığında uyarılar için kişi ve cihaz takibi yerine bu varlık kullanılır. Uyarılar için yalnızca kişi takibini kullanmak üzere boş bırakın."
+                }
+            },
+            "manage_people": {
+                "title": "Kişileri Yönet",
+                "description": "Uyku bulunma algılaması için kişileri yapılandırın. Her kişi için bir Home Assistant kişi varlığı ve Companion App'ten bir uyku güven sensörü gerekir.",
+                "data": {
+                    "selected_option": "Bir kişi seçin"
+                }
+            },
+            "person_action": {
+                "title": "Kişiyi Yönet",
+                "description": "Bu kişi için bir işlem seçin.",
+                "menu_options": {
+                    "edit_person": "Kişiyi Düzenle",
+                    "remove_person_confirm": "Kişiyi Kaldır",
+                    "cancel_person_action": "İptal"
+                }
+            },
+            "remove_person": {
+                "title": "Kişi Kaldırılsın mı?",
+                "description": "Bu kişiyi uyku takibinden kaldırmak istediğinizden emin misiniz?",
+                "menu_options": {
+                    "confirm_remove_person": "Evet, kişiyi kaldır",
+                    "cancel_remove_person": "İptal"
+                }
+            },
+            "person_config": {
+                "title": "Kişiyi Yapılandır",
+                "description": "Bir kişinin uyku takibini yapılandırın. Kişi varlığı evde/dışarıda durumunu sağlar. Uyku sensörleri sayısal (ör. %0-100 uyku güveni) veya ikili (ör. yatak sensörü) olabilir.",
+                "data": {
+                    "person_entity": "Kişi",
+                    "sleep_sensors": "Uyku Sensörleri",
+                    "sleep_area_id": "Uyku Alanı",
+                    "confidence_threshold": "Uyku Güven Eşiği (%)",
+                    "device_tracker": "Cihaz Takipçisi"
+                },
+                "data_description": {
+                    "person_entity": "Home Assistant kişi varlığını seçin. Bu varlık home/not_home durumunu sağlar.",
+                    "sleep_sensors": "Bir veya daha fazla uyku algılama sensörü seçin. Sayısal sensörleri (ör. %0-100 uyku güveni) ve ikili sensörleri (ör. yatak sensörü, Uyku Odağı) destekler. Herhangi bir etkin sensör kişinin uyuduğu anlamına gelir.",
+                    "sleep_area_id": "Bu kişinin uyuduğu alanı seçin (ör. yatak odası).",
+                    "confidence_threshold": "Kişinin uyuyor sayılması için gereken minimum yüzde. Yalnızca sayısal sensörler için geçerlidir. Varsayılan: %75.",
+                    "device_tracker": "Belirli bir cihaz takipçisi varlığıyla evde/dışarıda algılaması. Ayarlandığında kişi varlığının durumu yerine bu kullanılır. Kişi varlığını kullanmak için boş bırakın."
+                }
+            }
+        },
+        "error": {
+            "area_required": "Alan seçimi gereklidir.",
+            "area_not_found": "Seçilen alan artık Home Assistant'ta mevcut değil.",
+            "area_already_configured": "Bu alan zaten yapılandırılmış.",
+            "purpose_required": "Amaç gereklidir.",
+            "motion_required": "En az bir hareket sensörü gereklidir.",
+            "prob_true_must_exceed_false": "P(Etkin | Dolu), P(Etkin | Boş) değerinden büyük olmalıdır.",
+            "coverage_in_both": "Bir sensör hem odanın bir bölümünü hem de tamamını kapsayamaz.",
+            "coverage_not_motion": "Kapsama ayarları yalnızca bu alanın kendi hareket/bulunma sensörlerini belirtebilir.",
+            "invalid_threshold": "Eşik 1 ile 100 arasında olmalıdır.",
+            "invalid_weight": "Ağırlık 0 ile 1 arasında olmalıdır.",
+            "invalid_decay_half_life": "Azalma yarı ömrü 0 (amaç varsayılanını kullan) veya 10 saniye ile 1 saat arasında olmalıdır.",
+            "invalid_button_pulse_duration": "Düğme sinyal süresi 5 saniye ile 10 dakika arasında olmalıdır.",
+            "media_states_required": "Medya cihazları yapılandırıldığında medya etkin durumları gereklidir.",
+            "appliance_states_required": "Ev aletleri yapılandırıldığında ev aleti etkin durumları gereklidir.",
+            "door_state_required": "Kapı sensörleri yapılandırıldığında kapı etkin durumu gereklidir.",
+            "lock_state_required": "Kilit sensörleri yapılandırıldığında kilit etkin durumu gereklidir.",
+            "window_state_required": "Pencere sensörleri yapılandırıldığında pencere etkin durumu gereklidir.",
+            "cover_states_required": "Kapak sensörleri yapılandırıldığında kapak etkin durumları gereklidir.",
+            "custom_binary_states_required": "Özel ikili sensörler yapılandırıldığında özel ikili etkin durumlar gereklidir.",
+            "custom_numeric_range_invalid": "Özel sayısal etkin minimum, etkin maksimumdan küçük olmalıdır.",
+            "person_entity_required": "Bir kişi varlığı gereklidir.",
+            "person_already_configured": "Bu kişi zaten yapılandırılmış.",
+            "sleep_sensor_required": "En az bir uyku sensörü gereklidir.",
+            "sleep_area_required": "Bir uyku alanı gereklidir.",
+            "confidence_not_number": "Güven eşiği bir sayı olmalıdır.",
+            "invalid_selection": "Geçersiz seçim. Lütfen tekrar deneyin.",
+            "unknown": "Beklenmeyen bir hata oluştu."
+        }
+    },
+    "entity": {
+        "binary_sensor": {
+            "occupancy_status": {
+                "name": "Doluluk Durumu"
+            },
+            "wasp_in_box": {
+                "name": "Wasp in Box"
+            },
+            "sleeping": {
+                "name": "Uyku"
+            }
+        },
+        "sensor": {
+            "occupancy_probability": {
+                "name": "Doluluk Olasılığı"
+            },
+            "prior_probability": {
+                "name": "Önsel Olasılık"
+            },
+            "decay_status": {
+                "name": "Azalma Durumu"
+            },
+            "detected_activity": {
+                "name": "Algılanan Aktivite",
+                "state": {
+                    "idle": "Boşta",
+                    "unoccupied": "Boş",
+                    "sleeping": "Uyku",
+                    "napping": "Şekerleme",
+                    "relaxing": "Dinlenme",
+                    "reading": "Okuma",
+                    "watching_tv": "TV izleme",
+                    "listening_to_music": "Müzik dinleme",
+                    "gaming": "Oyun oynama",
+                    "working": "Çalışma",
+                    "studying": "Ders çalışma",
+                    "call": "Telefon veya görüntülü görüşme",
+                    "cooking": "Yemek pişirme",
+                    "barbecue": "Mangal",
+                    "eating": "Yemek yeme",
+                    "washing_up": "Bulaşık yıkama",
+                    "showering": "Duş alma",
+                    "bathing": "Banyo yapma",
+                    "using_the_toilet": "Tuvalet kullanımı",
+                    "getting_ready": "Hazırlanma",
+                    "guests": "Misafirler",
+                    "socialising": "Sosyalleşme",
+                    "playing": "Oyun",
+                    "childcare": "Çocuk bakımı",
+                    "pets": "Evcil hayvanlar",
+                    "exercising": "Egzersiz",
+                    "hobby": "Hobi",
+                    "diy": "Kendin yap",
+                    "gardening": "Bahçe işleri",
+                    "car": "Araçla ilgilenme",
+                    "cleaning": "Temizlik",
+                    "tidying": "Toparlama",
+                    "laundry": "Çamaşır",
+                    "storage": "Eşya alma veya yerleştirme",
+                    "passing_through": "Geçiş",
+                    "arriving_or_leaving": "Gelme veya gitme",
+                    "other": "Diğer"
+                }
+            },
+            "activity_confidence": {
+                "name": "Aktivite Güveni"
+            },
+            "evidence": {
+                "name": "Kanıt"
+            },
+            "presence_confidence": {
+                "name": "Bulunma Güveni"
+            },
+            "environmental_confidence": {
+                "name": "Çevresel Güven"
+            },
+            "sensor_health": {
+                "name": "Sensör Sağlığı"
+            },
+            "accuracy": {
+                "name": "Doğruluk"
+            }
+        },
+        "number": {
+            "threshold": {
+                "name": "Doluluk Eşiği"
+            }
+        }
+    },
+    "services": {
+        "run_analysis": {
+            "name": "Analizi Çalıştır",
+            "description": "Alan doluluk örneğindeki tüm alanlar için analizi çalıştırın."
+        },
+        "export_config": {
+            "name": "Yapılandırmayı Dışa Aktar",
+            "description": "Tüm entegrasyon yapılandırmasını YAML olarak dışa aktarın."
+        },
+        "purge_area_history": {
+            "name": "Alan Geçmişini Temizle",
+            "description": "Alanı entegrasyondan kaldırmadan tek bir yapılandırılmış alanın öğrenilen tüm geçmişini (önsel değerler, korelasyonlar, aralıklar, toplamlar, önbelleğe alınmış dolu aralıklar) silin. Bir odanın öğrenilen davranışı artık doğru olmadığında ve entegrasyonun sıfırdan yeniden öğrenmesini istediğinizde bunu kullanın.",
+            "fields": {
+                "area_id": {
+                    "name": "Alan",
+                    "description": "Öğrenilen geçmişi temizlenecek Home Assistant alanı."
+                }
+            }
+        },
+        "backfill_room_tracker": {
+            "name": "Oda Takipçisini Geçmişten Doldur",
+            "description": "Oda takipçisinin geçmişini kaydediciden yeniden oluşturun ve hemen eğitin; böylece bir oda bir haftalık canlı geçmiş beklemeden azalma modundan takipçisine geçebilir. Odanın canlı geçmişi zaten daha uzunsa korunur.",
+            "fields": {
+                "area_id": {
+                    "name": "Alan",
+                    "description": "Geçmişten doldurulacak alan. Tüm alanlar için boş bırakın."
+                },
+                "days": {
+                    "name": "Gün",
+                    "description": "Yeniden oynatılacak kaydedici geçmişi gün sayısı (1 ile 14 arası). Kaydedici, aksi yapılandırılmadıkça 10 gün saklar."
+                }
+            }
+        },
+        "export_training_data": {
+            "name": "Eğitim Verilerini Dışa Aktar",
+            "description": "Modelin daha fazla ev verisiyle eğitilebilmesi için inceleyip bir soruna ekleyebileceğiniz, kaydedicinin son geçmişinin anonimleştirilmiş bir kopyasını Home Assistant yapılandırma klasöründe bir dosyaya yazar. Varlıklar ve alanlar sayılara dönüştürülür, tarihler kaldırılır ve hiçbir yere veri gönderilmez.",
+            "fields": {
+                "days": {
+                    "name": "Gün",
+                    "description": "Dışa aktarılacak kaydedici geçmişi gün sayısı (1 ile 14 arası). Kaydedici, aksi yapılandırılmadıkça 10 gün saklar."
+                }
+            }
+        },
+        "get_time_priors": {
+            "name": "Zaman Önsellerini Al",
+            "description": "Her alan için öğrenilen haftalık doluluk önsel tahminini döndürür: her haftalık zaman dilimi (haftanın günü x günün saati) için alanın dolu olma eğilim olasılığı. Doluluk olasılığı sensöründen (anlık durum tahmini) farklı olarak gelecekteki zaman dilimleri için önsel değerleri sunar; böylece diğer entegrasyonlar örneğin bir odayı alışılmış kullanımından önce ısıtmak gibi ileriye dönük bir doluluk profili oluşturabilir. Yalnızca yanıt verisi döndürür.",
+            "fields": {
+                "area_id": {
+                    "name": "Alan",
+                    "description": "İsteğe bağlı Home Assistant alanı. Belirtilmezse yapılandırılmış tüm alanların tahmini döndürülür. Toplu bölge kimlikleri (all_areas ve floor_[floor_id]) de kabul edilir, ancak alan seçici yalnızca gerçek Home Assistant alanlarını listeler — toplu bir kimliği YAML modunda girin."
+                }
+            }
+        },
+        "set_area_option": {
+            "name": "Alan Seçeneğini Ayarla",
+            "description": "Yapılandırılmış bir alanın algılama ayarlarını bir otomasyon veya betikten değiştirin. Değerler, yapılandırma arayüzünün uyguladığı doğrulama ve amaç varsayılanı kurallarından geçer; böylece bir otomasyon, alanı arayüzün reddedeceği bir duruma sokamaz. Yapısal yapılandırma (bir alana hangi varlıkların ait olduğu, bitişik alanlar) burada bilinçli olarak ayarlanamaz.",
+            "fields": {
+                "area_id": {
+                    "name": "Alan",
+                    "description": "Değiştirilecek yapılandırılmış alanın Home Assistant area_id değeri."
+                },
+                "threshold": {
+                    "name": "Doluluk eşiği",
+                    "description": "Alanın dolu sayılması için aşılması gereken yüzde."
+                },
+                "decay_enabled": {
+                    "name": "Zamanla azalmayı etkinleştir",
+                    "description": "Kanıt sona erdiğinde doluluk olasılığının azalıp azalmayacağı."
+                },
+                "decay_half_life": {
+                    "name": "Azalma yarı ömrü",
+                    "description": "Doluluk olasılığının yarıya düştüğü süre. Alanın amaç varsayılanını izlemek için 0 olarak ayarlayın; diğer değerler 10 saniye ile 1 saat arasında olmalıdır."
+                },
+                "min_prior_override": {
+                    "name": "Minimum önsel geçersiz kılma",
+                    "description": "Öğrenilen önsel değer için 0 ile 1 arasında alt sınır. Devre dışı bırakmak için 0 olarak ayarlayın."
+                },
+                "wasp_enabled": {
+                    "name": "Wasp in Box'ı Etkinleştir",
+                    "description": "Hareket içeride birinin olduğunu gösterdikten sonra, bir kapı açılana veya maksimum süre dolana kadar alanın kapalı kapılar ardında dolu kalıp kalmayacağı (Wasp in Box)."
+                },
+                "closed_door_hold": {
+                    "name": "Wasp in Box'ı Etkinleştir (closed_door_hold)",
+                    "description": "wasp_enabled ile aynı anahtar, yapılandırma anahtarı adıyla."
+                }
+            }
+        },
+        "tag_area": {
+            "name": "Alanı etiketle",
+            "description": "Bir alanın belirli bir süre boyunca dolu veya boş olduğunu ve o sırada ne yaşandığını kaydedin. Etiketler doğruluğu kontrol etmek için referans verisidir; alanın doluluğunu hiçbir zaman değiştirmez.",
+            "fields": {
+                "area_id": {
+                    "name": "Alan",
+                    "description": "Etiketlenecek alan."
+                },
+                "occupied": {
+                    "name": "Dolu",
+                    "description": "Alanda birinin bulunup bulunmadığı."
+                },
+                "activities": {
+                    "name": "Aktiviteler",
+                    "description": "Varsa o sırada ne yaşandığı."
+                },
+                "note": {
+                    "name": "Not",
+                    "description": "Bu dönemle ilgili hatırlanmaya değer başka bir bilgi."
+                },
+                "start": {
+                    "name": "Başlangıç",
+                    "description": "Dönemin ne zaman başladığı. Şimdiki zaman için boş bırakın."
+                },
+                "end": {
+                    "name": "Bitiş",
+                    "description": "Dönemin ne zaman bittiği. Alan etiketini sonlandır çağrılana veya alanın bir sonraki etiketi başlayana kadar etiketi açık tutmak için boş bırakın."
+                }
+            }
+        },
+        "end_area_tag": {
+            "name": "Alan etiketini sonlandır",
+            "description": "Alanın açık etiketini sonlandırın.",
+            "fields": {
+                "area_id": {
+                    "name": "Alan",
+                    "description": "Açık etiketi sonlandırılacak alan."
+                },
+                "at": {
+                    "name": "Zaman",
+                    "description": "Ne zaman sona erdiği. Şimdiki zaman için boş bırakın."
+                }
+            }
+        },
+        "get_prompts": {
+            "name": "Kontrol edilecek anları al",
+            "description": "Son günden alanlarınız genelinde kontrol etmeye en değer anlar, en önemlisi başta olacak şekilde: Doluluk sayfasındaki \"Bu doğru muydu?\" listesinin sorduğu anlar. Her biri bildirim için tek satırlık bir mesajla gelir.",
+            "fields": {
+                "area_id": {
+                    "name": "Alan",
+                    "description": "Yalnızca bu alanın anları. Tüm alanlar için boş bırakın."
+                },
+                "limit": {
+                    "name": "Sınır",
+                    "description": "Kaç sonuç döndürüleceği."
+                }
+            }
+        }
+    },
+    "issues": {
+        "sensor_health_stuck_active": {
+            "title": "{entity_id}, {area} alanında takılı kalmış görünüyor",
+            "description": "**{area}** alanındaki **{entity_id}** ({sensor_type}) sensörü {duration} saattir kesintisiz olarak etkin durumda; bu süre bu sensör türü için beklenen eşiği aşıyor.\n\nBu durum bir donanım arızasına (ör. takılı kalmış bir PIR sensörü), bağlantı sorununa veya cihazı beklenmeyen bir durumda tutan bir otomasyona işaret edebilir.\n\n**Ne yapmalı:**\n- Fiziksel sensörde engel veya hasar olup olmadığını kontrol edin\n- Zigbee/Z-Wave bağlantısını doğrulayın\n- Cihazı yeniden başlatın veya pilini değiştirin\n\nSensör durum değiştirdiğinde bu sorun otomatik olarak çözülecektir."
+        },
+        "sensor_health_stuck_inactive": {
+            "title": "{entity_id}, {area} alanında tetiklenmedi",
+            "description": "**{area}** alanındaki **{entity_id}** ({sensor_type}) sensörü {duration} saattir durum değiştirmedi; bu süre bu sensör türü için alışılmadık derecede uzun.\n\nBu durum sensörün çevrimdışı olduğunu, pilinin bittiğini veya yanlış yapılandırıldığını gösterebilir.\n\n**Ne yapmalı:**\n- Fiziksel sensörü ve pil düzeyini kontrol edin\n- Sensörün hâlâ eşleşmiş ve erişilebilir olduğunu doğrulayın\n- Entegrasyon yapılandırmasında varlığın etkin durum eşlemesinin doğru olup olmadığını kontrol edin\n\nSensör durum değiştirdiğinde bu sorun otomatik olarak çözülecektir."
+        },
+        "sensor_health_unavailable": {
+            "title": "{entity_id}, {area} alanında çevrimdışı",
+            "description": "**{area}** alanındaki **{entity_id}** ({sensor_type}) sensörü {duration} saattir kullanılamıyor.\n\nEntegrasyon şu anda bu alan için öğrenilen önsel değerlere geri dönüyor; bu da doluluk algılama doğruluğunu azaltır.\n\n**Ne yapmalı:**\n- Cihazın pil düzeyini kontrol edin\n- Zigbee/Z-Wave ağ bağlantısını doğrulayın\n- Gerekirse cihazı yeniden eşleştirin\n- Cihazın entegrasyonunun (ör. Zigbee2MQTT) çalışıp çalışmadığını kontrol edin\n\nSensör tekrar çevrimiçi olduğunda bu sorun otomatik olarak çözülecektir."
+        },
+        "sensor_health_never_triggered": {
+            "title": "{entity_id}, {area} alanında yanlış yapılandırılmış olabilir",
+            "description": "**{area}** alanındaki **{entity_id}** ({sensor_type}) sensörü {duration} saatlik izleme boyunca hiç etkin olmadı.\n\nBu sensör doluluk algılamaya yararlı bir veri sağlamıyor. Yanlış yapılandırılmış (hatalı etkin durum), arızalı veya bu alan için uygun olmayabilir.\n\n**Ne yapmalı:**\n- Sensörün etkin durum eşlemesinin gerçek cihaz davranışıyla eşleştiğini doğrulayın\n- Cihazı elle tetikleyerek çalışıp çalışmadığını kontrol edin\n- Gerekli değilse alan yapılandırmasından kaldırmayı düşünün\n\nSensör tetiklenirse bu sorun otomatik olarak çözülecektir."
+        },
+        "pipeline_health_insufficient_priors": {
+            "title": "{area} için önsel değerler henüz eğitilmedi",
+            "description": "Entegrasyon **{area}** alanında {duration} süredir çalışıyor ancak henüz genel bir doluluk önseli öğrenilmedi. Öğrenilmiş bir önsel olmadan her olasılık hesaplaması minimum temel değere geri döner ve bu da doğruluğu azaltır.\n\n{details}\n\n**Ne yapmalı:**\n- Hareket sensörlerinin yapılandırıldığını ve tetiklendiğini doğrulayın — önsel öğrenme için temel referans olarak kullanılırlar\n- Home Assistant kaydedicisinin yapılandırılmış sensörler için en az 7 günlük geçmişi sakladığını kontrol edin\n- Aşağıda bir `correlation_failures` onarımı olup olmadığına bakın — çok sayıda başarısız korelasyon önsel öğrenmeyi de besleyemez\n\nAlan için yeterli geçmiş doluluk verisi kaydedildiğinde bu sorun otomatik olarak çözülecektir."
+        },
+        "pipeline_health_slow_analysis": {
+            "title": "{area} için analiz döngüsü yavaş",
+            "description": "En son analiz döngüsü 3 dakikadan uzun sürdü. Bu genellikle Home Assistant kaydedicisinin meşgul veya veritabanının çok büyük olduğu ya da genel olarak çok fazla alan veya sensör bulunduğu anlamına gelir.\n\n{details}\n\n**Ne yapmalı:**\n- İlgili uyarılar için `Ayarlar → Sistem → Onarımlar` bölümünü kontrol edin\n- Kaydedici veritabanı çok büyükse kaydedicinin `purge_keep_days` değerini düşürmeyi düşünün\n- Yavaşlık sonraki döngülerde de sürerse indirilen tanılama dosyasıyla birlikte bir GitHub sorunu açın\n\nBir sonraki analiz döngüsü eşik süresi içinde tamamlandığında bu sorun otomatik olarak çözülecektir."
+        },
+        "pipeline_health_correlation_failures": {
+            "title": "{area} alanında sensör korelasyon analizi başarısız oluyor",
+            "description": "**{area}** alanındaki korelasyon kurulabilir sensörlerin yarısı veya daha fazlası son döngüde korelasyon analizinde başarısız oldu. Korelasyonlar olmadan sensörler varsayılan olabilirlik değerlerine geri döner ve entegrasyon her birinin *sizin* kurulumunuzda ne kadar güvenilir olduğunu öğrenemez.\n\n{details}\n\n**Ne yapmalı:**\n- Entegrasyonun indirilen tanılama dosyasını açın ve her varlığın `analysis_error` alanını kontrol edin\n- Yaygın nedenler: yetersiz geçmiş veri (`too_few_samples`), karşılaştırılacak dolu dönem olmaması (`no_occupied_intervals`) veya hiç durum değiştirmeyen sensörler\n- Hareket sensörlerinin yapılandırıldığını ve tetiklendiğini doğrulayın — diğer tüm sensörleri puanlamak için kullanılan temel referanstırlar\n\nYeterli sayıda sensör korelasyon analizini başarıyla tamamladığında bu sorun otomatik olarak çözülecektir."
+        },
+        "pipeline_health_prior_above_threshold": {
+            "title": "{area}, çoğu zaman dolu olduğunu öğrendi",
+            "description": "**{area}**, belirli saatlerde o kadar sık dolu olduğunu öğrendi ki temel değeri artık doluluk eşiğine ulaşıyor.\n\n{details}\n\nTemel değer eşiğin hemen altında tutulur; bu nedenle alanın dolu görünmesi için hâlâ bir sensör gerekir, ancak sensörlere karar verecek çok az pay kalır. Bu genellikle bu oda için eşiğin çok düşük olduğu veya evcil hayvanlar gibi insan dışındaki bir şeyin hareket sensörlerini tetiklediği anlamına gelir. Nedeni eşik ise alanın **Yeniden yapılandır → Algılama davranışı** altından değiştirin. Eşik yeterince yükseldiğinde bu onarım kendiliğinden temizlenir."
+        }
+    },
+    "config_subentries": {
+        "area": {
+            "entry_type": "Alan",
+            "initiate_flow": {
+                "user": "Alan ekle",
+                "reconfigure": "Bu alanı yeniden yapılandır"
+            },
+            "step": {
+                "area_action": {
+                    "title": "Alanı Yönet",
+                    "description": "{area_name} · Amaç: {purpose} · Eşik: %{threshold} · Azalma: {decay}",
+                    "menu_options": {
+                        "edit_basics": "Temel ayarlar",
+                        "edit_motion": "Hareket sensörleri",
+                        "edit_sensors": "Ek sensörler",
+                        "edit_behavior": "Algılama davranışı",
+                        "edit_area": "Tümünü düzenle (sihirbaz)",
+                        "finish_reconfigure": "Bitti"
+                    },
+                    "menu_option_descriptions": {
+                        "edit_basics": "Amaç: {purpose} · Bitişik: {adjacent}",
+                        "edit_motion": "{motion_count} sensör · ağırlık {weight_motion} · zaman aşımı {motion_timeout}",
+                        "edit_sensors": "Kapılar {door_count} · Pencereler {window_count} · Kilitler {lock_count} · Kapaklar {cover_count} · Medya {media_count} · Ev Aletleri {appliance_count} · Çevresel {environmental_count} · Güç {power_count} · Wi-Fi {wifi_count} · Özel {custom_count}",
+                        "edit_behavior": "Eşik %{threshold} · Azalma {decay} · Wasp in Box {wasp}",
+                        "edit_area": "Dört sayfanın tamamında sırayla ilerleyin",
+                        "finish_reconfigure": "Kapatın. Her sayfa gönderildiğinde kaydedilir"
+                    }
+                },
+                "area_basics": {
+                    "title": "{mode} Alan: {area_name}",
+                    "description": "Home Assistant alanını ve birincil amacını seçin.",
+                    "data": {
+                        "area_id": "Home Assistant Alanı",
+                        "purpose": "Alan Amacı",
+                        "adjacent_areas": "Bitişik Alanlar"
+                    },
+                    "data_description": {
+                        "area_id": "Bu doluluk algılama için Home Assistant alanını seçin. Alan adı cihaz ve varlıklar için otomatik olarak kullanılacaktır.",
+                        "purpose": "Bu alanın birincil amacı azalma davranışını belirler. Farklı amaçlar, doluluk olasılığının zamanla ne kadar hızlı düşeceğini etkileyen farklı yarı ömür değerlerine sahiptir.",
+                        "adjacent_areas": "Bu alana fiziksel olarak bağlı diğer yapılandırılmış alanlar (ör. yatak odasına bağlanan bir koridor). Seçimler karşılıklıdır — buraya bir alan eklemek, bu alanı da onun komşu listesine ekler. Entegrasyon, bitişik alanlar arasındaki geçiş örüntülerini öğrenir ve olağan çıkışlar sessiz kaldığında komşunun olasılığını artırmak ve azalmayı yavaşlatmak için kullanır."
+                    }
+                },
+                "area_motion": {
+                    "title": "Hareket Sensörleri — {area_name}",
+                    "description": "Bu alan için hareket ve bulunma sensörlerini yapılandırın. En az bir hareket sensörü gereklidir.",
+                    "data": {
+                        "motion_sensors": "Hareket/Bulunma Sensörleri",
+                        "partial_coverage_sensors": "Odanın bir bölümünü kapsayan sensörler",
+                        "whole_room_sensors": "Odanın tamamını kapsayan sensörler",
+                        "weight_motion": "Hareket Ağırlığı",
+                        "motion_timeout": "Hareket Zaman Aşımı",
+                        "motion_prob_given_true": "P(Etkin | Dolu)",
+                        "motion_prob_given_false": "P(Etkin | Boş)"
+                    },
+                    "data_description": {
+                        "motion_sensors": "Bunlar doluluk ve bulunma algılamak için kullanılacaktır. Hareket sensörleri, doluluk sensörleri veya bulunma sensörleri olabilir.",
+                        "partial_coverage_sensors": "İsteğe bağlı. Yukarıdaki sensörlerden yalnızca odanın bir bölümünü görenler (örneğin yatak veya koltuk sensörü). Bunlardan biri kapalı olduğunda oda takipçisi bunu odanın boş olduğu şeklinde yorumlamaz. Boş bırakırsanız sistem bunu kendisi öğrenir.",
+                        "whole_room_sensors": "İsteğe bağlı. Yukarıdaki sensörlerden odanın tamamını görenler (örneğin tavana monteli mmWave sensörü); oda takipçisi bir sensörün yalnızca bir bölümü kapsadığını yanlış öğrendiğinde kullanılır.",
+                        "weight_motion": "Doluluk hesaplamasında hareket sensörü girdilerine verilen ağırlık.",
+                        "motion_timeout": "Her algılamada kısa süreli tetiklenen ve biri hareketsiz oturduğunda sessizleşen PIR tipi hareket sensörleri için her algılama, sensör kapandıktan sonra alan boşalmaya başlamadan önce bu süre boyunca tam olarak sayılmaya devam eder ve dolu süre olarak öğrenilir. Bu, algılamalar arasındaki boşlukları boş kabul etmek yerine köprüler. Biri içerideyken \"açık\" konumda kalan sensörler (çoğu mmWave bulunma sensörü) uzatılmaz; entegrasyon iki türü her sensörün cihazından ayırt eder.",
+                        "motion_prob_given_true": "Alan gerçekten doluyken hareket sensörünün etkin olma olasılığı. Daha yüksek değerler (1,0'a yakın), alan doluyken hareket sensörünün daha güvenilir olduğu anlamına gelir. Varsayılan: 0,95 (%95).",
+                        "motion_prob_given_false": "Alan dolu değilken hareket sensörünün etkin olma olasılığı (yanlış pozitif oranı). Daha düşük değerler (0,0'a yakın) daha az yanlış pozitif anlamına gelir. Varsayılan: 0,005 (%0,5)."
+                    }
+                },
+                "area_sensors": {
+                    "title": "Ek Sensörler — {area_name}",
+                    "description": "Kapı, pencere, medya oynatıcı, ev aleti, çevresel ve güç sensörlerini yapılandırın. Tüm bölümler isteğe bağlıdır.",
+                    "sections": {
+                        "windows_and_doors": {
+                            "name": "Pencereler, Kapılar, Kilitler ve Kapaklar",
+                            "description": "Kapı, pencere, kilit ve kapak sensörlerini ve durumlarını yapılandırın",
+                            "data": {
+                                "door_sensors": "Kapı Sensörleri",
+                                "door_active_state": "Kapı Etkin Durumu",
+                                "weight_door": "Kapı Ağırlığı",
+                                "lock_sensors": "Kilit Sensörleri",
+                                "lock_active_state": "Kilit Etkin Durumu",
+                                "weight_lock": "Kilit Ağırlığı",
+                                "window_sensors": "Pencere Sensörleri",
+                                "window_active_state": "Pencere Etkin Durumu",
+                                "weight_window": "Pencere Ağırlığı",
+                                "cover_sensors": "Kapak Sensörleri",
+                                "cover_active_states": "Kapak Etkin Durumları",
+                                "weight_cover": "Kapak Ağırlığı"
+                            },
+                            "data_description": {
+                                "door_active_state": "Doluluk algılamak için kullanılacak kapı durumudur.",
+                                "weight_door": "Doluluk hesaplamasında kapı sensörü girdilerine verilen ağırlık.",
+                                "lock_active_state": "Doluluk algılamak için kullanılacak kilit durumudur.",
+                                "weight_lock": "Doluluk hesaplamasında kilit sensörü girdilerine verilen ağırlık.",
+                                "window_active_state": "Doluluk algılamak için kullanılacak pencere durumudur.",
+                                "weight_window": "Doluluk hesaplamasında pencere sensörü girdilerine verilen ağırlık.",
+                                "cover_sensors": "Durumu değiştiğinde doluluğu gösteren kapak varlıkları (jaluzi, stor, garaj kapısı, panjur).",
+                                "cover_active_states": "Doluluğu gösteren kapak durumları (ör. açık, açılıyor, kapanıyor).",
+                                "weight_cover": "Doluluk hesaplamasında kapak sensörü girdilerine verilen ağırlık."
+                            }
+                        },
+                        "media": {
+                            "name": "Medya Oynatıcılar",
+                            "description": "Medya oynatıcıları ve durumlarını yapılandırın",
+                            "data": {
+                                "media_devices": "Medya Oynatıcılar",
+                                "media_active_states": "Medya Etkin Durumları",
+                                "weight_media": "Medya Ağırlığı"
+                            },
+                            "data_description": {
+                                "media_active_states": "Doluluk algılamak için kullanılacak medya oynatıcı durumlarıdır.",
+                                "weight_media": "Doluluk hesaplamasında medya oynatıcı girdilerine verilen ağırlık."
+                            }
+                        },
+                        "appliances": {
+                            "name": "Ev Aletleri",
+                            "description": "Ev aletlerini ve durumlarını yapılandırın",
+                            "data": {
+                                "appliances": "Ev Aletleri",
+                                "appliance_active_states": "Ev Aleti Etkin Durumları",
+                                "button_sensors": "Bulunma Düğmeleri ve Olay Varlıkları",
+                                "button_pulse_duration": "Düğme Sinyal Süresi",
+                                "weight_appliance": "Ev Aleti Ağırlığı",
+                                "weight_button": "Düğme Ağırlığı"
+                            },
+                            "data_description": {
+                                "appliance_active_states": "Doluluk algılamak için kullanılacak ev aleti durumlarıdır.",
+                                "weight_appliance": "Doluluk hesaplamasında ev aleti girdilerine verilen ağırlık.",
+                                "weight_button": "Doluluk hesaplamasında düğme basışlarına verilen ağırlık.",
+                                "button_pulse_duration": "Bir düğme basışının bulunma kanıtı olarak ne kadar süre katkı sağlayacağı (5 saniye ile 10 dakika arası)."
+                            }
+                        },
+                        "environmental": {
+                            "name": "Çevresel Sensörler",
+                            "description": "Çevresel sensörleri yapılandırın",
+                            "data": {
+                                "illuminance_sensors": "Aydınlık Sensörleri",
+                                "humidity_sensors": "Nem Sensörleri",
+                                "temperature_sensors": "Sıcaklık Sensörleri",
+                                "co2_sensors": "CO2 Sensörleri",
+                                "co_sensors": "CO Sensörleri (Karbonmonoksit)",
+                                "sound_pressure_sensors": "Ses Basıncı Sensörleri (Desibel)",
+                                "pressure_sensors": "Atmosferik Basınç Sensörleri",
+                                "air_quality_sensors": "Hava Kalitesi İndeksi Sensörleri",
+                                "voc_sensors": "VOC Sensörleri (Uçucu Organik Bileşikler)",
+                                "pm25_sensors": "PM2.5 Sensörleri (Partikül Madde)",
+                                "pm10_sensors": "PM10 Sensörleri (Partikül Madde)",
+                                "weight_environmental": "Çevresel Ağırlık"
+                            },
+                            "data_description": {
+                                "co2_sensors": "İnsan solunumundan kaynaklanan artan CO2 düzeylerini algılayarak doluluğu gösteren karbondioksit sensörleri.",
+                                "co_sensors": "Yanma kaynaklarından ve insan faaliyetlerinden (yemek pişirme, ısıtma) kaynaklanan artan CO düzeylerini algılayarak doluluğu gösteren karbonmonoksit sensörleri.",
+                                "sound_pressure_sensors": "İnsan faaliyetlerinden kaynaklanan gürültüyü algılayarak doluluğu gösteren ses basıncı (desibel) sensörleri.",
+                                "pressure_sensors": "HVAC ve insan varlığından kaynaklanan ince değişiklikleri algılayarak doluluğu gösteren atmosferik basınç sensörleri.",
+                                "air_quality_sensors": "Genel hava kalitesi değişikliklerini algılayarak doluluğu gösteren hava kalitesi indeksi sensörleri.",
+                                "voc_sensors": "İnsan varlığının kimyasal izlerini algılayarak doluluğu gösteren uçucu organik bileşik sensörleri.",
+                                "pm25_sensors": "İnsan faaliyetlerinden kaynaklanan ince partikülleri algılayarak doluluğu gösteren PM2.5 partikül madde sensörleri.",
+                                "pm10_sensors": "İnsan faaliyetlerinden kaynaklanan kaba partikülleri algılayarak doluluğu gösteren PM10 partikül madde sensörleri.",
+                                "weight_environmental": "Doluluk hesaplamasında çevresel sensör girdilerine verilen ağırlık."
+                            }
+                        },
+                        "power": {
+                            "name": "Güç Sensörleri",
+                            "description": "Güç tüketimi sensörlerini yapılandırın",
+                            "data": {
+                                "power_sensors": "Güç Sensörleri",
+                                "weight_power": "Güç Ağırlığı"
+                            },
+                            "data_description": {
+                                "power_sensors": "Güç tüketimini (W/kW) ölçen sensörler. Tüketim temel düzeyin üzerine çıktığında etkin cihaz kullanımını ve olası doluluğu gösterir.",
+                                "weight_power": "Doluluk hesaplamasında güç sensörü girdilerine verilen ağırlık."
+                            }
+                        },
+                        "wifi_clients": {
+                            "name": "Wi-Fi İstemci Sensörleri",
+                            "description": "Wi-Fi istemci sayısı sensörlerini yapılandırın (ör. UniFi bağlı istemci sensörleri)",
+                            "data": {
+                                "wifi_clients_sensors": "Wi-Fi İstemci Sayısı Sensörleri",
+                                "weight_wifi_clients": "Wi-Fi İstemcileri Ağırlığı"
+                            },
+                            "data_description": {
+                                "wifi_clients_sensors": "Bir SSID/AP için bağlı Wi-Fi istemci sayısını bildiren sayısal sensörler (ör. UniFi Network bağlı istemci sensörleri). Varsayılan etkin aralık, üst sınır olmaksızın 1 ve üzerindeki her sayıyı bulunma kanıtı olarak kabul eder. Yararlı eşik ağa göre büyük ölçüde değişir (misafir SSID'si 0-1, ofis SSID'si 5-45 arasında değişebilir); hangi sensörleri dahil edeceğinizi ayarlayarak alan bazlı beklentileri uyarlayın.",
+                                "weight_wifi_clients": "Doluluk hesaplamasında Wi-Fi istemci sayısı sensörü girdilerine verilen ağırlık."
+                            }
+                        },
+                        "custom": {
+                            "name": "Özel Sensörler",
+                            "description": "Diğer sensör türlerine uymayan özel varlıkları yapılandırın (ör. bir MQTT veya HASS.Agent sensörü). Hiçbir domain veya device_class filtresi uygulanmaz.",
+                            "data": {
+                                "custom_binary_sensors": "Özel İkili Sensörler",
+                                "custom_binary_active_states": "Özel İkili Etkin Durumlar",
+                                "weight_custom_binary": "Özel İkili Ağırlık",
+                                "custom_numeric_sensors": "Özel Sayısal Sensörler",
+                                "custom_numeric_active_min": "Özel Sayısal Etkin Minimum",
+                                "custom_numeric_active_max": "Özel Sayısal Etkin Maksimum",
+                                "weight_custom_numeric": "Özel Sayısal Ağırlık"
+                            },
+                            "data_description": {
+                                "custom_binary_sensors": "Mevcut tür bazlı bölümlerin kabul etmediği sensörler için domain veya device_class filtresi olmayan herhangi bir varlık (ör. özel açık/kapalı benzeri durum bildiren bir MQTT veya HASS.Agent sensörü).",
+                                "custom_binary_active_states": "Bu varlıklar için hangi durumların doluluğa dair 'etkin' kanıt sayılacağı. Sensörünüz on/off bildirmiyorsa özel bir değer yazın.",
+                                "weight_custom_binary": "Doluluk hesaplamasında özel ikili sensör girdilerine verilen ağırlık.",
+                                "custom_numeric_sensors": "Mevcut tür bazlı bölümlerin kabul etmediği sensörler için domain veya device_class filtresi olmayan herhangi bir sayısal varlık.",
+                                "custom_numeric_active_min": "Bulunma kanıtı sayılan en düşük değer (dahil).",
+                                "custom_numeric_active_max": "Bulunma kanıtı sayılan en yüksek değer (dahil).",
+                                "weight_custom_numeric": "Doluluk hesaplamasında özel sayısal sensör girdilerine verilen ağırlık."
+                            }
+                        }
+                    }
+                },
+                "area_sensors_menu": {
+                    "title": "Ek Sensörler",
+                    "description": "{area_name}: düzenlemek için bir sensör grubu seçin. Her grup kendi başına kaydedilir.",
+                    "menu_options": {
+                        "edit_sensors_windows_and_doors": "Pencereler, Kapılar, Kilitler ve Kapaklar",
+                        "edit_sensors_media": "Medya Oynatıcılar",
+                        "edit_sensors_appliances": "Ev Aletleri",
+                        "edit_sensors_environmental": "Çevresel Sensörler",
+                        "edit_sensors_power": "Güç Sensörleri",
+                        "edit_sensors_wifi_clients": "Wi-Fi İstemci Sensörleri",
+                        "edit_sensors_custom": "Özel Sensörler",
+                        "cancel_sensors_menu": "Geri"
+                    },
+                    "menu_option_descriptions": {
+                        "edit_sensors_windows_and_doors": "Kapılar {door_count} · Pencereler {window_count} · Kilitler {lock_count} · Kapaklar {cover_count}",
+                        "edit_sensors_media": "{media_count} yapılandırıldı",
+                        "edit_sensors_appliances": "{appliance_count} ev aleti · {button_count} düğme yapılandırıldı",
+                        "edit_sensors_environmental": "{environmental_count} yapılandırıldı",
+                        "edit_sensors_power": "{power_count} yapılandırıldı",
+                        "edit_sensors_wifi_clients": "{wifi_count} yapılandırıldı",
+                        "edit_sensors_custom": "{custom_count} yapılandırıldı",
+                        "cancel_sensors_menu": "Alan menüsüne dön"
+                    }
+                },
+                "area_behavior": {
+                    "title": "Algılama Davranışı — {area_name}",
+                    "description": "Doluluk eşiğini, zamanla azalmayı ve Wasp in Box'ı yapılandırın.",
+                    "data": {
+                        "threshold": "Doluluk Eşiği (%)",
+                        "decay_enabled": "Zamanla Azalmayı Etkinleştir",
+                        "decay_half_life": "Azalma Yarı Ömrü",
+                        "min_prior_override": "Minimum Önsel Geçersiz Kılma",
+                        "exclude_from_all_areas": "Tüm Alanlar'dan Hariç Tut"
+                    },
+                    "data_description": {
+                        "threshold": "Alanın dolu kabul edilmesi için aşılması gereken olasılık eşiği.",
+                        "decay_enabled": "Doluluk olasılığının zamana bağlı olarak azalmasının etkinleştirilip etkinleştirilmeyeceği.",
+                        "decay_half_life": "Doluluk olasılığının yarıya düştüğü zaman aralığı. Amaca dayalı varsayılan değeri kullanmak için 0 olarak ayarlayın veya geçersiz kılmak için 10 saniye ile 1 saat arasında bir değer girin.",
+                        "min_prior_override": "Öğrenilen örüntülerden bağımsız olarak kullanılacak minimum önsel olasılık. Devre dışı bırakmak için 0,0 olarak ayarlayın (varsayılan).",
+                        "exclude_from_all_areas": "Etkinleştirildiğinde bu alan, Tüm Alanlar toplu sensörlerine katkı sağlamaz. Garajlar, araç yolları ve dış mekanlar için kullanışlıdır."
+                    },
+                    "sections": {
+                        "wasp_in_box": {
+                            "name": "Wasp in Box",
+                            "description": "Banyo gibi tek girişli odalar için: kapılar kapalıyken hareket içeride birinin olduğunu gösterdiğinde, bir kapı açılana veya maksimum tutma süresi dolana kadar alan dolu kalır.",
+                            "data": {
+                                "closed_door_hold": "Wasp in Box'ı Etkinleştir",
+                                "wasp_max_duration": "Maksimum süre"
+                            },
+                            "data_description": {
+                                "closed_door_hold": "Kapılar kapalıyken hareket içeride birinin olduğunu gösterdiğinde, hareket sensörü hareketsiz kalan kişiyi artık görmese bile alan dolu kalır. Tutma, bir kapı açıldığı anda veya maksimum tutma süresi dolduğunda sona erer; diğer sensörler alanı dolu tutmaya devam edebilir. Kapı sensörü gerektirir.",
+                                "wasp_max_duration": "Hiçbir kapı açılmazsa son hareketten sonra alanın sönümlenmeden önce ne kadar süre dolu tutulacağı. Hatalı bir tutmayı sonlandırır. 0, sınır olmadığı anlamına gelir."
+                            }
+                        }
+                    }
+                }
+            },
+            "error": {
+                "area_required": "Alan seçimi gereklidir.",
+                "area_not_found": "Seçilen alan artık Home Assistant'ta mevcut değil.",
+                "area_already_configured": "Bu alan zaten yapılandırılmış.",
+                "purpose_required": "Amaç gereklidir.",
+                "motion_required": "En az bir hareket sensörü gereklidir.",
+                "prob_true_must_exceed_false": "P(Etkin | Dolu), P(Etkin | Boş) değerinden büyük olmalıdır.",
+                "coverage_in_both": "Bir sensör hem odanın bir bölümünü hem de tamamını kapsayamaz.",
+                "coverage_not_motion": "Kapsama ayarları yalnızca bu alanın kendi hareket/bulunma sensörlerini belirtebilir.",
+                "invalid_threshold": "Eşik 1 ile 100 arasında olmalıdır.",
+                "invalid_weight": "Ağırlık 0 ile 1 arasında olmalıdır.",
+                "invalid_decay_half_life": "Azalma yarı ömrü 0 (amaç varsayılanını kullan) veya 10 saniye ile 1 saat arasında olmalıdır.",
+                "invalid_button_pulse_duration": "Düğme sinyal süresi 5 saniye ile 10 dakika arasında olmalıdır.",
+                "media_states_required": "Medya cihazları yapılandırıldığında medya etkin durumları gereklidir.",
+                "appliance_states_required": "Ev aletleri yapılandırıldığında ev aleti etkin durumları gereklidir.",
+                "door_state_required": "Kapı sensörleri yapılandırıldığında kapı etkin durumu gereklidir.",
+                "lock_state_required": "Kilit sensörleri yapılandırıldığında kilit etkin durumu gereklidir.",
+                "window_state_required": "Pencere sensörleri yapılandırıldığında pencere etkin durumu gereklidir.",
+                "cover_states_required": "Kapak sensörleri yapılandırıldığında kapak etkin durumları gereklidir.",
+                "custom_binary_states_required": "Özel ikili sensörler yapılandırıldığında özel ikili etkin durumlar gereklidir.",
+                "custom_numeric_range_invalid": "Özel sayısal etkin minimum, etkin maksimumdan küçük olmalıdır.",
+                "unknown": "Beklenmeyen bir hata oluştu."
+            },
+            "abort": {
+                "area_required": "Önce bir Home Assistant alanı seçin.",
+                "area_already_configured": "Bu alan zaten yapılandırılmış.",
+                "reconfigure_successful": "Alanın ayarları kaydedildi."
+            }
+        }
+    },
+    "selector": {
+        "activity": {
+            "options": {
+                "sleeping": "Uyku",
+                "napping": "Şekerleme",
+                "relaxing": "Dinlenme",
+                "reading": "Okuma",
+                "watching_tv": "TV izleme",
+                "listening_to_music": "Müzik dinleme",
+                "gaming": "Oyun oynama",
+                "working": "Çalışma",
+                "studying": "Ders çalışma",
+                "call": "Telefon veya görüntülü görüşme",
+                "cooking": "Yemek pişirme",
+                "barbecue": "Mangal",
+                "eating": "Yemek yeme",
+                "washing_up": "Bulaşık yıkama",
+                "showering": "Duş alma",
+                "bathing": "Banyo yapma",
+                "using_the_toilet": "Tuvalet kullanımı",
+                "getting_ready": "Hazırlanma",
+                "guests": "Misafirler",
+                "socialising": "Sosyalleşme",
+                "playing": "Oyun",
+                "childcare": "Çocuk bakımı",
+                "pets": "Evcil hayvanlar",
+                "exercising": "Egzersiz",
+                "hobby": "Hobi",
+                "diy": "Kendin yap",
+                "gardening": "Bahçe işleri",
+                "car": "Araçla ilgilenme",
+                "cleaning": "Temizlik",
+                "tidying": "Toparlama",
+                "laundry": "Çamaşır",
+                "storage": "Eşya alma veya yerleştirme",
+                "passing_through": "Geçiş",
+                "arriving_or_leaving": "Gelme veya gitme",
+                "other": "Diğer (nota bakın)"
+            }
+        }
+    }
+}
