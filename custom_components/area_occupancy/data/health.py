@@ -649,6 +649,11 @@ class HealthMonitor:
         return len(self._issues)
 
     @property
+    def unhealthy_sensor_count(self) -> int:
+        """Sensors with at least one issue; pipeline issues aren't sensors."""
+        return len({i.entity_id for i in self._issues if i.entity_id is not None})
+
+    @property
     def checked_count(self) -> int:
         """Number of entities that were actually checked (excludes virtual sensors)."""
         return self._checked_count

@@ -535,8 +535,11 @@ async def _backfill_room_tracker(
         except Exception as err:
             _LOGGER.warning("Room tracker backfill failed for %s", name, exc_info=True)
             results[name] = {"backfilled": False, "reason": f"failed: {err}"}
-    with contextlib.suppress(Exception):
-        await coordinator.async_request_refresh()
+    # Once the integration has stopped, a refresh would update after the
+    # final save (#881).
+    if not coordinator.stop_requested:
+        with contextlib.suppress(Exception):
+            await coordinator.async_request_refresh()
     return {"days": days, "areas": results}
 
 
@@ -545,8 +548,17 @@ def _on_off(state: str) -> bool | None:
     return True if state == "on" else False if state == "off" else None
 
 
+# States that say nothing about the sensor: an outage, not quiet time (#883).
+_UNREADABLE = frozenset({"unknown", "unavailable", "", "none", "nan"})
+
+
 def _state_points(rows: list[Any], parse: Callable[[str], bool | None]) -> list[Point]:
-    """A recorder history list (State objects or minimal dicts) as points."""
+    """A recorder history list (State objects or minimal dicts) as points.
+
+    An unreadable state is ``None`` (no observation), as on the live path,
+    in the room tracker backfill and in activity learning. ``parse`` would
+    call it inactive whenever the sensor has active states.
+    """
     points: list[Point] = []
     for row in rows:
         if isinstance(row, State):
@@ -557,8 +569,11 @@ def _state_points(rows: list[Any], parse: Callable[[str], bool | None]) -> list[
             value = minimal.get("state")
         else:
             continue
-        if when is not None:
-            points.append((dt_util.as_local(when), parse(str(value))))
+        if when is None:
+            continue
+        text = str(value)
+        reading = None if text.strip().lower() in _UNREADABLE else parse(text)
+        points.append((dt_util.as_local(when), reading))
     return points
 
 

@@ -1,6 +1,8 @@
 """Tests for the closed-door hold (#558)."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -16,6 +18,7 @@ from custom_components.area_occupancy.data.door_hold import (
     hold_logit,
 )
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
+from custom_components.area_occupancy.data.room_tracker import KIND_PRESENCE
 from custom_components.area_occupancy.utils import logit, sigmoid
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_OPEN
 from tests.test_data_entity import create_test_entity
@@ -283,6 +286,144 @@ class TestArming:
         assert _floor(hold, 300) is None
 
 
+class TestConfirmation:
+    """Whether the hold has evidence of someone behind the shut door (#866).
+
+    Opening the door, coming in and shutting it looks the same as opening
+    it, going in briefly and shutting it on the way out: the PIR's run
+    started while the door was open either way. Only something seen after
+    the door shut tells them apart.
+    """
+
+    def _arrived_and_shut(self, hold: DoorHold) -> None:
+        # Door opens, the PIR fires as they come through, the door shuts
+        # 70 s later with the PIR still on, and the PIR clears a minute on.
+        _observe(hold, 0, doors_open=False, motion_on=False)
+        _observe(hold, 2, doors_open=True, motion_on=False)
+        _observe(hold, 4, doors_open=True, motion_on=True)
+        _observe(hold, 74, doors_open=False, motion_on=True)
+        _observe(hold, 134, doors_open=False, motion_on=False)
+
+    def test_arrival_alone_holds_but_is_not_confirmed(self) -> None:
+        hold = DoorHold()
+        self._arrived_and_shut(hold)
+        assert hold.held
+        assert not hold.state.confirmed
+
+    def test_fresh_motion_behind_the_shut_door_confirms(self) -> None:
+        hold = DoorHold()
+        self._arrived_and_shut(hold)
+        _observe(hold, 600, doors_open=False, motion_on=True)
+        assert hold.state.confirmed
+        _observe(hold, 610, doors_open=False, motion_on=False)
+        assert hold.state.confirmed
+
+    @staticmethod
+    def _look(hold: DoorHold, seconds: float, doors_open: bool, active: list[str]):
+        hold.observe(
+            T0 + timedelta(seconds=seconds),
+            doors_open=doors_open,
+            motion_on=bool(active),
+            active_motion=active,
+            motion_window=WINDOW,
+            max_hold=MAX_HOLD,
+            fade_half_life=HALF_LIFE,
+        )
+
+    def test_a_second_pir_starting_while_the_first_is_on_confirms(self) -> None:
+        """PIR A on through the close, then PIR B starts: fresh motion."""
+        hold = DoorHold()
+        self._look(hold, 0, False, [])
+        self._look(hold, 2, True, [])
+        self._look(hold, 4, True, ["a"])
+        self._look(hold, 30, False, ["a"])  # shut with A on: an arrival
+        assert hold.held
+        assert not hold.state.confirmed
+        self._look(hold, 40, False, ["a"])  # A carrying on alone: no
+        assert not hold.state.confirmed
+        self._look(hold, 50, False, ["a", "b"])  # B starts behind the door
+        assert hold.state.confirmed
+
+    def test_a_second_pir_while_awaiting_the_trailing_one_confirms(self) -> None:
+        """A on before the door opened and through the close, then B starts."""
+        hold = DoorHold()
+        self._look(hold, 0, False, ["a"])
+        self._look(hold, 2, True, ["a"])  # opened with A already on
+        self._look(hold, 30, False, ["a"])  # shut, A still on: awaiting it
+        assert not hold.held
+        self._look(hold, 40, False, ["a", "b"])  # B starts behind the door
+        assert hold.held
+        assert hold.state.confirmed
+
+    def test_per_sensor_state_survives_a_restart(self) -> None:
+        hold = DoorHold()
+        self._look(hold, 0, False, ["a"])
+        restored = DoorHold(DoorHoldState.from_dict(hold.state.to_dict()))
+        assert restored.state.motion_active == ["a"]
+
+    def test_pir_trailing_on_after_the_close_does_not_confirm(self) -> None:
+        hold = DoorHold()
+        _observe(hold, 0, doors_open=False, motion_on=False)
+        _observe(hold, 2, doors_open=True, motion_on=False)
+        _observe(hold, 4, doors_open=True, motion_on=True)
+        for seconds in range(74, 200, 10):
+            _observe(hold, seconds, doors_open=False, motion_on=True)
+        assert hold.held
+        assert not hold.state.confirmed
+
+    def test_presence_at_the_close_confirms(self) -> None:
+        hold = DoorHold()
+        _observe(hold, 0, doors_open=True, motion_on=True)
+        _observe(hold, 30, doors_open=False, motion_on=True, presence_on=True)
+        assert hold.state.confirmed
+
+    def test_presence_coming_on_behind_the_shut_door_confirms(self) -> None:
+        hold = DoorHold()
+        self._arrived_and_shut(hold)
+        _observe(hold, 300, doors_open=False, motion_on=False, presence_on=True)
+        assert hold.state.confirmed
+
+    def test_opening_clears_confirmation(self) -> None:
+        hold = DoorHold()
+        self._arrived_and_shut(hold)
+        _observe(hold, 600, doors_open=False, motion_on=True)
+        _observe(hold, 700, doors_open=True, motion_on=False)
+        assert not hold.state.confirmed
+        _observe(hold, 704, doors_open=True, motion_on=True)
+        _observe(hold, 740, doors_open=False, motion_on=True)
+        assert hold.held
+        assert not hold.state.confirmed
+
+    def test_confirmation_lasts_through_the_fade_then_clears(self) -> None:
+        hold = DoorHold()
+        self._arrived_and_shut(hold)
+        _observe(hold, 600, doors_open=False, motion_on=True)
+        _observe(hold, 610, doors_open=False, motion_on=False)
+        _observe(hold, 610 + MAX_HOLD + 1, doors_open=False, motion_on=False)
+        assert not hold.held
+        assert hold.state.confirmed
+        _observe(
+            hold, 610 + MAX_HOLD + 7 * HALF_LIFE, doors_open=False, motion_on=False
+        )
+        assert not hold.state.confirmed
+
+    def test_confirmation_does_not_survive_a_restart(self) -> None:
+        # The door may have opened and shut while Home Assistant was down.
+        hold = DoorHold()
+        self._arrived_and_shut(hold)
+        _observe(hold, 600, doors_open=False, motion_on=True)
+        assert hold.state.confirmed
+        restored = DoorHold(
+            DoorHoldState.from_dict({**hold.state.to_dict(), "confirmed": True})
+        )
+        assert restored.held
+        assert not restored.state.confirmed
+        # Fresh motion behind the shut door confirms it again.
+        _observe(restored, 620, doors_open=False, motion_on=False)
+        _observe(restored, 630, doors_open=False, motion_on=True)
+        assert restored.state.confirmed
+
+
 class TestExpiry:
     def test_held_since_stays_through_renewals(self) -> None:
         hold = DoorHold()
@@ -377,7 +518,10 @@ class TestState:
     def test_round_trip(self) -> None:
         hold = DoorHold()
         _observe(hold, 0, doors_open=False, motion_on=True)
-        assert DoorHoldState.from_dict(hold.state.to_dict()) == hold.state
+        # Everything but confirmation, which a restart drops (see above).
+        assert DoorHoldState.from_dict(hold.state.to_dict()) == replace(
+            hold.state, confirmed=False
+        )
 
     def test_malformed_falls_back_to_empty(self) -> None:
         assert DoorHoldState.from_dict({"held_from": "nonsense"}) == DoorHoldState()
@@ -707,6 +851,27 @@ class TestDoorDeviceMotion:
             presence_class=presence_class,
         )
         assert self._held(coordinator, area_name)
+
+    async def test_an_mmwave_on_through_the_close_confirms(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        """Classified presence by its device, though it reports no presence class."""
+        real = coordinator.sensor_kind
+
+        def _kind(entity_id: str) -> tuple[str, str]:
+            if entity_id == self.ROOM_MOTION:
+                return KIND_PRESENCE, "radar on the same device (test)"
+            return real(entity_id)
+
+        with patch.object(coordinator, "sensor_kind", side_effect=_kind):
+            self._tick(coordinator, area_name, -60, door=STATE_ON)
+            self._tick(coordinator, area_name, 0, door=STATE_ON, motion=STATE_ON)
+            self._tick(coordinator, area_name, 300, door=STATE_ON, motion=STATE_ON)
+            self._tick(coordinator, area_name, 305, door=STATE_OFF, motion=STATE_ON)
+        hold = coordinator.door_hold_for(area_name)
+        assert hold is not None
+        assert hold.held
+        assert hold.state.confirmed
 
     async def test_door_moving_still_counts_as_motion_evidence(
         self, coordinator: AreaOccupancyCoordinator, area_name: str

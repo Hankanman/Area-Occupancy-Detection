@@ -8,6 +8,11 @@ import numpy as np
 import pytest
 
 from custom_components.area_occupancy.data import room_tracker as rt
+from custom_components.area_occupancy.data.room_tracker_backfill import (
+    RoomInputs,
+    Series,
+    replay,
+)
 from homeassistant.util import dt as dt_util
 
 T0 = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
@@ -429,10 +434,10 @@ class TestHistory:
         """The window's edge lands within a step, not up to a minute late."""
         local = dt_util.get_default_time_zone()
         history = rt.History()
-        start = datetime(2026, 11, 21, 6, 59, 35, tzinfo=local)
+        start = datetime(2026, 11, 21, 6, 59, 30, tzinfo=local)
         history.append(0, start, count=12)
         steps = history.steps(1, "23:00:00", "07:00:00")
-        # 06:59:35, :45, :55 are night; 07:00:05 onwards isn't.
+        # 06:59:30, :40, :50 are night; 07:00:00 onwards isn't.
         assert steps.night.tolist() == [1, 1, 1] + [0] * 9
 
     def test_runs_are_encoded_and_unpacked(self) -> None:
@@ -960,6 +965,89 @@ class TestNoDoorOnset:
         room.step(pir=True, has_doors=False)
         assert room.tracker.state.history.steps(1, None, None).edge.tolist()[-1] == 0
 
+    @pytest.mark.parametrize("masked", [False, True])
+    def test_a_channel_held_off_then_released_is_not_an_entry(
+        self, masked: bool
+    ) -> None:
+        # #831: media held off while away reads on again when away ends.
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_MEDIA], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        for i in range(12):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: False},
+                has_doors=False,
+                masked=masked,
+                **look,
+            )
+        tracker.observe(
+            T0 + timedelta(seconds=12 * STEP),
+            channel_on={PIR: True},
+            has_doors=False,
+            **look,
+        )
+        edges = tracker.state.history.steps(1, None, None).edge.tolist()
+        assert edges[-1] == (0 if masked else 1)
+
+    def test_a_player_held_off_then_released_in_the_same_step_is_not_an_entry(
+        self,
+    ) -> None:
+        # Quiet, then the player starts while away (held off), and away ends
+        # within the same 10 s step: the later look revises that step.
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_MEDIA], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        for i in range(12):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: False},
+                has_doors=False,
+                **look,
+            )
+        start = T0 + timedelta(seconds=12 * STEP)
+        tracker.observe(
+            start, channel_on={PIR: False}, has_doors=False, masked=True, **look
+        )
+        tracker.observe(
+            start + timedelta(seconds=3),
+            channel_on={PIR: True},
+            has_doors=False,
+            **look,
+        )
+        edges = tracker.state.history.steps(1, None, None).edge.tolist()
+        assert edges[-1] == 0
+
+    def test_motion_in_a_revised_step_with_a_held_off_player_is_an_entry(
+        self,
+    ) -> None:
+        # A PIR comes on later in the step, as a player starts while away:
+        # the motion is a real onset even though the player is held off.
+        media = "media_player.room_tv"
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, media], [rt.KIND_PIR, rt.KIND_MEDIA], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        for i in range(30):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: False, media: False},
+                has_doors=False,
+                **look,
+            )
+        start = T0 + timedelta(seconds=30 * STEP)
+        tracker.observe(
+            start, channel_on={PIR: False, media: False}, has_doors=False, **look
+        )
+        tracker.observe(
+            start + timedelta(seconds=3),
+            channel_on={PIR: True, media: False},
+            has_doors=False,
+            masked=True,
+            **look,
+        )
+        edges = tracker.state.history.steps(2, None, None).edge.tolist()
+        assert edges[-1] == 1
+
 
 class TestTiePhantom:
     """#777: a presence channel is no evidence for a phantom."""
@@ -1095,3 +1183,239 @@ class TestPhantomBounds:
             quiet, cued = params.transitions[night], params.transitions[2 + night]
             for source in (rt.EMPTY, rt.PHANTOM):
                 assert cued[source, rt.ACTIVE] >= quiet[source, rt.ACTIVE]
+
+
+class TestStillUnderAHeldSensor:
+    """Someone sitting still under a sensor that stays on keeps the room (#850).
+
+    With the shipped values, a quiet PIR beside a held sensor read as the
+    room emptying, and in the "other" group at night a held presence sensor
+    was itself evidence of empty: the room cleared within minutes.
+    """
+
+    MMWAVE = "binary_sensor.room_mmwave"
+
+    def _sit(self, kind: str, group: str, *, night: bool) -> list[float]:
+        """Walk in (a minute of PIR), then sit still under the held sensor."""
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, self.MMWAVE], [rt.KIND_PIR, kind], group)
+        out = []
+        for i in range(int(3600 / STEP)):
+            t = i * STEP
+            tracker.observe(
+                T0 + timedelta(seconds=t),
+                channel_on={PIR: 300 <= t < 360, self.MMWAVE: t >= 300},
+                doors_open=False,
+                neighbour_present={"hall": 290 <= t < 310},
+                night=night,
+                has_doors=False,
+            )
+            out.append(tracker.probability)
+        return out
+
+    @pytest.mark.parametrize("kind", [rt.KIND_PRESENCE, rt.KIND_PIR])
+    @pytest.mark.parametrize(
+        "group", [rt.GROUP_OTHER, rt.GROUP_SLEEPING, rt.GROUP_BATHROOM]
+    )
+    @pytest.mark.parametrize("night", [False, True])
+    def test_the_room_stays_occupied(self, kind: str, group: str, night: bool) -> None:
+        probability = self._sit(kind, group, night=night)
+        # From 15 minutes in to the end of the hour.
+        assert min(probability[int(900 / STEP) :]) > 0.5
+
+    def test_a_quiet_pir_beside_a_held_channel_says_nothing(self) -> None:
+        on = np.array([[1, 0, 0, 0], [0, 1, 1, 0]])
+        ignored = rt.pir_off_ignored(on, [rt.KIND_PIR, rt.KIND_PRESENCE])
+        # Held from the third step (on then and before), until it goes off.
+        assert ignored[0].tolist() == [False, False, True, False]
+        assert not ignored[1].any()  # only a PIR's silence is ignored
+
+    def test_a_pir_holding_itself_on_silences_nothing(self) -> None:
+        on = np.array([[1, 1, 1], [0, 0, 0]])
+        ignored = rt.pir_off_ignored(on, [rt.KIND_PIR, rt.KIND_PIR])
+        assert not ignored[0].any()  # it's on, nothing to silence
+        assert ignored[1].tolist() == [False, True, True]
+
+    @pytest.mark.parametrize("kind", [rt.KIND_PRESENCE, rt.KIND_PIR])
+    def test_a_held_sensor_never_favours_empty(self, kind: str) -> None:
+        for group in (rt.GROUP_OTHER, rt.GROUP_PASSAGEWAY, rt.GROUP_SLEEPING):
+            table = rt.tie_phantom(rt.default_params(group, [kind]), [kind])
+            table = table.emissions[0]
+            for state in (rt.ACTIVE, rt.STILL):
+                assert (table[state, :, 1] >= table[rt.EMPTY, :, 1]).all()
+
+    def test_media_keeps_its_learned_values(self) -> None:
+        before = rt.default_params(rt.GROUP_OTHER, [rt.KIND_MEDIA]).emissions[0]
+        after = rt.tie_phantom(
+            rt.default_params(rt.GROUP_OTHER, [rt.KIND_MEDIA]), [rt.KIND_MEDIA]
+        ).emissions[0]
+        assert np.array_equal(before[rt.STILL], after[rt.STILL])
+
+
+class TestShortPulses:
+    """A PIR pulse shorter than a step still counts for it (#841).
+
+    Steps are 10 s, centred on the tick (``History.slot_of`` rounds). Live,
+    the coordinator looks every tick and on every sensor change. A pulse of a
+    few seconds used to be on at one look and off at the next in the same
+    step, and the later look replaced it: the step read quiet. The cases are
+    the ones reported on #841, around the tick at 1200 s.
+    """
+
+    PRESENCE = "binary_sensor.room_presence"
+
+    def _live(
+        self, changes: list[tuple[float, bool]], *, kind: str = rt.KIND_PIR
+    ) -> rt.RoomTracker:
+        """Ticks every step to 1230 s, plus a look on every change."""
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [kind], rt.GROUP_BATHROOM)
+        looks = sorted({i * STEP for i in range(124)} | {t for t, _ in changes})
+        for t in looks:
+            state = False
+            for at, value in changes:
+                if at <= t:
+                    state = value
+            tracker.observe(
+                T0 + timedelta(seconds=t),
+                channel_on={PIR: state},
+                doors_open=False,
+                neighbour_present={},
+                night=False,
+            )
+        return tracker
+
+    @staticmethod
+    def _bits(tracker: rt.RoomTracker) -> list[int]:
+        return tracker.state.history.steps(1, None, None).on[0].tolist()
+
+    def test_a_pulse_across_a_tick_is_kept(self) -> None:
+        # On 1198.4 s, off 1202.6 s: both inside the step at 1200 s.
+        tracker = self._live([(1198.364, True), (1202.561, False)])
+        assert self._bits(tracker)[120] == 1
+
+    def test_a_pulse_between_ticks_is_kept_in_each_step_it_touched(self) -> None:
+        # On 1203.9 s (step 120), off 1208.1 s (step 121).
+        tracker = self._live([(1203.938, True), (1208.135, False)])
+        bits = self._bits(tracker)
+        assert bits[120] == 1
+        assert bits[121] == 1
+        assert bits[122] == 0
+
+    def test_a_presence_channel_keeps_its_latest_look(self) -> None:
+        # A presence sensor dropping out briefly inside a step isn't held on.
+        tracker = self._live([(1198.4, True), (1202.6, False)], kind=rt.KIND_PRESENCE)
+        assert self._bits(tracker)[120] == 0
+
+    def test_nothing_carries_across_an_unseen_gap(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_BATHROOM)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        tracker.observe(T0, channel_on={PIR: True}, **look)
+        tracker.observe(T0 + timedelta(seconds=STEP), channel_on={PIR: True}, **look)
+        # 60 s unseen, then the PIR reads off.
+        tracker.observe(
+            T0 + timedelta(seconds=8 * STEP), channel_on={PIR: False}, **look
+        )
+        assert self._bits(tracker)[-1] == 0
+
+    def test_an_unreadable_look_in_the_step_clears_the_carry(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_BATHROOM)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        tracker.observe(T0, channel_on={PIR: True}, **look)
+        tracker.observe(
+            T0 + timedelta(seconds=2), channel_on={PIR: False}, observed=False, **look
+        )
+        tracker.observe(T0 + timedelta(seconds=STEP), channel_on={PIR: False}, **look)
+        assert self._bits(tracker)[-1] == 0
+
+    def test_a_whole_step_reading_does_not_carry_into_live(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_BATHROOM)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        # A replay step that saw a pulse, then a live look with the PIR off.
+        tracker.observe(T0, channel_on={PIR: True}, whole_step=True, **look)
+        tracker.observe(T0 + timedelta(seconds=STEP), channel_on={PIR: False}, **look)
+        assert self._bits(tracker)[-1] == 0
+
+    def test_the_replay_matches_live(self) -> None:
+        for changes in (
+            [(1198.364, True), (1202.561, False)],
+            [(1203.938, True), (1208.135, False)],
+            [(1201.0, True), (1204.0, False)],
+            # Changes exactly on a window's edge (step 120 spans 1195-1205).
+            [(1200.0, True), (1205.0, False)],
+            [(1195.0, True), (1201.0, False)],
+        ):
+            live = self._live(changes)
+            pir = Series.from_changes(
+                [(T0 + timedelta(seconds=t), v) for t, v in changes], before=False
+            )
+            rebuilt = replay(
+                RoomInputs(
+                    channels=[PIR],
+                    kinds=[rt.KIND_PIR],
+                    group=rt.GROUP_BATHROOM,
+                    channel_on={PIR: pir},
+                    motion=[pir],
+                ),
+                T0,
+                T0 + timedelta(seconds=123 * STEP),
+                doors_open=lambda _states: False,
+                sleep_start=None,
+                sleep_end=None,
+            )
+            assert self._bits(rebuilt) == self._bits(live), changes
+
+
+class TestTicksOnTheClock:
+    """Live ticks don't drift into one-step breaks (#879)."""
+
+    def test_a_half_step_rounds_up_as_slot_of_does(self) -> None:
+        """At exactly xx:xx:05 the grid and ``slot_of`` agree."""
+        at = datetime(2026, 11, 20, 12, 0, 5, tzinfo=UTC)
+        assert rt.on_step_grid(at) == datetime(2026, 11, 20, 12, 0, 10, tzinfo=UTC)
+
+    def test_ticks_with_handler_latency_record_no_breaks(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure(["binary_sensor.pir"], [rt.KIND_PIR], rt.GROUP_OTHER)
+        start = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
+        # 8 h of ticks on the clock, each run up to 0.9 s late.
+        for k in range(8 * 360):
+            late = timedelta(milliseconds=(k * 37) % 900)
+            tracker.observe(
+                start + timedelta(seconds=k * rt.STEP_SECONDS) + late,
+                channel_on={"binary_sensor.pir": False},
+                doors_open=False,
+                neighbour_present={},
+                night=False,
+            )
+        history = tracker.state.history
+        assert history.length == 8 * 360
+        assert history.observed_steps == history.length
+
+    def test_a_history_saved_off_the_clock_moves_onto_it(self) -> None:
+        history = rt.History.from_dict(
+            {"start": "2026-11-20T12:00:04.600000+00:00", "runs": [[0, 3]]}
+        )
+        assert history.start == datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
+
+    def test_a_new_history_starts_on_the_clock(self) -> None:
+        history = rt.History()
+        history.append(0, datetime(2026, 11, 20, 12, 0, 7, 200000, tzinfo=UTC))
+        assert history.start == datetime(2026, 11, 20, 12, 0, 10, tzinfo=UTC)
+
+
+class TestFitCoastsAcrossGaps:
+    """The fit uses the quiet transitions on unseen steps, as live does (#882)."""
+
+    def test_unseen_steps_after_activity_get_the_quiet_signal(self) -> None:
+        start = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
+        history = rt.History()
+        history.append(rt._record([True], True, False), start, count=2)  # noqa: SLF001
+        history.append(rt._BREAK, start + timedelta(seconds=20), count=3)  # noqa: SLF001
+        steps = history.steps(1, None, None)
+        signal = rt.signal_series(steps)
+        assert signal[0] == 1
+        assert signal[2:].tolist() == [0, 0, 0]

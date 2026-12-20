@@ -29,7 +29,11 @@ A hidden Markov model per room, stepped every 10 s (the coordinator's
 tick). Steps sit on a clock counted from the start of the room's history,
 so it keeps wall-clock time. A refresh between ticks (a sensor changing)
 redoes the step in progress with the latest states, so an arrival counts on
-the refresh it triggers. Steps missed while Home Assistant was busy or off
+the refresh it triggers. A PIR on at any moment of a step counts as on for it,
+however short the pulse: a few seconds of motion between two ticks, or one
+that ends before the next look, is still someone moving (#841). A presence
+sensor or media player keeps its latest state. Each step spans 5 s either side
+of its tick, and a backfill from the recorder reads it the same way. Steps missed while Home Assistant was busy or off
 are recorded as gaps, with no evidence, and the belief carries on across
 them. The step after a gap of over a minute, or the first after a restart,
 counts as a door opening: someone may have come or gone unseen.
@@ -42,8 +46,27 @@ P(occupied) = P(active) + P(still).
 with a learned P(on<sub>t</sub> | state, night, on<sub>t−1</sub>). The
 dependence on the previous step models bursts: activity comes in runs, so
 how readily a quiet channel turns on is what separates the states. Kinds:
-PIR, presence (a motion sensor the ground-truth labeller finds holds "on"
-while someone is there, such as mmWave) and media.
+PIR, presence (a motion sensor that holds "on" while someone is there, such
+as mmWave, a pressure pad or a PC "in use") and media.
+
+**Telling PIR from presence (#896):** read from what the device is, not
+from how long the sensor stays on (an mmWave with short zones looks like a
+PIR, a PIR with a long timeout like an mmWave). `data/sensor_kind.py`
+checks, in order: the sensor's own identity where the integration encodes
+it (Tuya's `presence_state` category, Zigbee2MQTT's `presence` property);
+the device's other entities (radar settings and readings such as target
+distance, fading time, motionless detection or still energy mean mmWave; a
+PIR delay such as occupied-to-unoccupied delay or occupancy timeout means
+PIR; a pressure or FSR reading means a pad); a table of Zigbee models
+generated from Zigbee2MQTT's device database
+(`scripts/generate_sensor_models.py`); the sensor's own name from its
+integration; a `motion` device class (PIR) or `presence` one (presence); and,
+for a template or helper with no
+device, words in its entity id (presence, occupied, in use, bed, desk...).
+Anything else is a PIR. `device_class` alone can't decide: Zigbee2MQTT, ZHA
+and Tuya report both kinds as `occupancy`. Diagnostics list each motion
+sensor's kind and the rule that decided it under `sensor_kinds`. The same
+kind sets the motion timeout and the release speed in the probability.
 
 **Partial coverage (#767):** a presence channel may see only part of the
 room: a bed or chair sensor. Its "off" then says nothing about the room,
@@ -66,6 +89,31 @@ otherwise explain a lone motion onset away as a fault: that home's study
 switched on for 6 of 13 lone onsets. The learned share line stays at 50%: a
 wider one made such a channel partial but left the room occupied for about
 9 h a week with every sensor quiet.
+
+**A quiet PIR never clears someone sitting still (#850):** a PIR channel
+reading "off" contributes a factor of 1 in every state at any step where
+another channel of the room has stayed on (on at that step and the one
+before), live and in the fit alike. Someone still under a mmWave, or in
+front of the TV, doesn't set the PIR off. With the shipped values a minute of
+that silence read as the room emptying, and the room cleared 6–13 minutes
+after they sat down. The cost: a sensor stuck on holds the room until it
+goes off or the health check flags it stuck.
+
+**A sensor staying on never favours empty (#850):** for every motion and
+presence channel, P(on | active or still, previous on) is raised to at least
+P(on | empty, previous on), by day and by night, in the fit and in a stored
+fit read back. The shipped "other" group had learned the opposite at night
+(0.76 occupied against 0.93 empty), so a held presence sensor cleared a room
+in its sleep window. Media players keep their learned values.
+
+**Media while away (#831):** while the household reads away (see
+[household away](../getting-started/configuration.md): the away-mode entity,
+or every tracked person away with no motion override), the tracker reads
+every media channel as off, as if it had stopped. A speaker left playing
+otherwise held an empty room at 99%. The room isn't counted as quiet while a
+player is held off, so the player reading on again when away ends isn't
+taken as an arrival. A backfill replays the recorder as it was, so it doesn't
+apply this.
 
 **The signal:** a door of the room opened, or an adjacent room's sensors
 came on, within the last 120 s; or the room went quiet within the last
@@ -161,8 +209,20 @@ against the prior in force. An active sleep sensor keeps its floor: the
 area reads at least what the active sleep sensors alone would give it. Media
 players count in any state configured active (playing and paused by
 default). Environmental evidence and the activity boost apply on top as
-before. The closed-door floor is skipped: a shut door is already in the
-tracker.
+before. The closed-door floor (#866) applies only once the hold is
+*confirmed*: by motion starting, or a presence sensor on, after the door
+shut behind someone. Arriving and shutting the door isn't enough: people
+often shut it on the way out, after using the room with it open, and on one
+home 25 of 52 such holds ran to the hour's cap with the room empty. Without
+confirmation the tracker decides alone, as a shut door is already in it.
+Confirmed, the floor sits at the switch-on level the area uses (a learned
+level may sit above the slider). It doesn't last for ever: like any hold it
+ends when a door opens, and after the
+[maximum duration](../features/wasp-in-box.md) without motion (1 hour by
+default) it fades out, even with the door still shut. On the harness, someone still behind the
+door after a short blip lost the room for 30 minutes without the floor and
+0 with it; shutting the door on the way out cost 10.5 false minutes against
+12.0 before.
 
 **The decision** has hysteresis: occupied at the switch-on level, then held
 until the probability falls below the clear level. On the harness this

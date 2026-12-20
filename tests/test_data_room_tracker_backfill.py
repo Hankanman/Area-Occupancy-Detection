@@ -28,6 +28,7 @@ from custom_components.area_occupancy.service import (
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.json import json_bytes
 from homeassistant.util import dt as dt_util
 
 T0 = datetime(2026, 11, 20, 12, 0, 3, tzinfo=UTC)
@@ -98,11 +99,20 @@ def _inputs(end: datetime) -> RoomInputs:
 
 
 def _live(end: datetime) -> rt.RoomTracker:
-    """The same room, ticked live as the coordinator does."""
+    """The same room, ticked live as the coordinator does.
+
+    A look every step, and one on every PIR change, as a sensor changing
+    refreshes the coordinator.
+    """
     tracker = rt.RoomTracker()
     tracker.configure([PIR, MEDIA], [rt.KIND_PIR, rt.KIND_MEDIA], rt.GROUP_OTHER)
-    now = T0
-    while now <= end:
+    looks = set()
+    tick = rt.step_grid_from(T0)  # the decay timer ticks on the clock (#879)
+    while tick <= end:
+        looks.add(tick)
+        tick += STEP
+    looks.update(at for at, _ in _changes(PIR_ON, end) if T0 <= at <= end)
+    for now in sorted(looks):
         readable = PIR_READABLE(now)
         tracker.observe(
             now,
@@ -112,7 +122,6 @@ def _live(end: datetime) -> rt.RoomTracker:
             night=False,
             observed=readable,
         )
-        now += STEP
     return tracker
 
 
@@ -143,7 +152,10 @@ def test_replay_keeps_wall_clock_steps() -> None:
     rebuilt = replay(
         _inputs(end), T0, end, doors_open=_doors_open, sleep_start=None, sleep_end=None
     )
-    assert rebuilt.state.history.length == int(2 * 3600 / rt.STEP_SECONDS) + 1
+    # From the first clock point at or after T0 (#879) to the end, inclusive.
+    first = rt.step_grid_from(T0)
+    expected = int((end - first).total_seconds() // rt.STEP_SECONDS) + 1
+    assert rebuilt.state.history.length == expected
 
 
 def test_replay_with_no_recorded_motion_records_nothing() -> None:
@@ -184,8 +196,8 @@ def test_unreadable_zero_weight_motion_still_breaks_the_history() -> None:
     )
     history = rebuilt.state.history
     assert history.observed_steps == 20 * 6
-    # The last 40 minutes, the window's end step included.
-    assert history.length - history.observed_steps == 40 * 6 + 1
+    # The last 40 minutes on the clock: 12:20:10 to 13:00:00 (T0 is :03).
+    assert history.length - history.observed_steps == 40 * 6
 
 
 def test_replayed_week_engages_on_fit() -> None:
@@ -281,6 +293,64 @@ class TestCoordinatorBackfill:
         assert tracker.state.fitted_at is not None  # fitted straight away
         assert tracker.state.channels == channels
         coordinator.async_save_room_trackers.assert_awaited_once()
+
+    async def test_a_backfill_finishing_after_stop_installs_nothing(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """An unload during the build: no install, no save (#881)."""
+        area_name = coordinator.get_area_names()[0]
+        channels = _motion_of(coordinator, area_name)
+        start = dt_util.utcnow() - timedelta(days=3, minutes=1)
+        recorded = {eid: [(start, "off")] for eid in channels}
+        before = coordinator.room_tracker_for(area_name)
+
+        def _run_then_stop(fn: Any, *args: Any) -> Any:
+            result = fn(*args)
+            if getattr(fn, "__name__", "") == "_build":
+                coordinator._stop_requested = True  # noqa: SLF001
+            return result
+
+        coordinator.hass.async_add_executor_job = AsyncMock(side_effect=_run_then_stop)
+        coordinator.async_save_room_trackers = AsyncMock()
+        recorder_patch, instance_patch = _recorder(recorded)
+        with recorder_patch, instance_patch:
+            result = await coordinator.async_backfill_room_tracker(area_name, 2)
+
+        assert result["backfilled"] is False
+        assert "stopped" in result["reason"]
+        assert coordinator.room_tracker_for(area_name) is before
+        coordinator.async_save_room_trackers.assert_not_awaited()
+
+    async def test_an_engaging_backfill_saves_as_json(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """#871: the decision set by an engaging backfill must be writable."""
+        area_name = coordinator.get_area_names()[0]
+        channels = _motion_of(coordinator, area_name)
+        start = dt_util.utcnow() - timedelta(days=9, minutes=1)
+        coordinator.hass.async_add_executor_job = AsyncMock(
+            side_effect=lambda fn, *args: fn(*args)
+        )
+        saved: list[object] = []
+
+        async def _save(data: object) -> None:
+            saved.append(data)
+
+        recorder_patch, instance_patch = _recorder(
+            {eid: [(start, "off")] for eid in channels}
+        )
+        with (
+            recorder_patch,
+            instance_patch,
+            patch.object(coordinator._room_tracker_store, "async_save", _save),  # noqa: SLF001
+        ):
+            result = await coordinator.async_backfill_room_tracker(area_name, 8)
+
+        assert result["backfilled"] is True
+        assert result["engaged"] is True
+        assert saved, "the backfill writes the store straight away"
+        assert type(saved[-1][area_name]["occupied"]) is bool
+        json_bytes(saved[-1])
 
     async def test_backfill_keeps_a_longer_live_history(
         self, coordinator: AreaOccupancyCoordinator

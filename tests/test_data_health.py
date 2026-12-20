@@ -24,6 +24,7 @@ from custom_components.area_occupancy.data.entity import Entity
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.health import (
     STUCK_ACTIVE_THRESHOLDS,
+    HealthIssue,
     HealthIssueType,
     HealthMonitor,
     SensorHealthRepairs,
@@ -3200,3 +3201,22 @@ class TestSharedSensorRepairs:
         assert len(self._repairs(hass)) == 1
         assert other.issue_count == 1
         assert not any("New sensor health issues" in r.message for r in caplog.records)
+
+
+def test_unhealthy_sensor_count_leaves_out_pipeline_issues(
+    monitor: HealthMonitor,
+) -> None:
+    """healthy_count subtracts sensors with issues, not pipeline issues (#884)."""
+    now = dt_util.utcnow()
+
+    def issue(entity_id: str | None, kind: HealthIssueType) -> HealthIssue:
+        return HealthIssue(entity_id, kind, None, now, 1.0, "")
+
+    monitor._issues = [
+        issue("binary_sensor.a", HealthIssueType.STUCK_ACTIVE),
+        issue("binary_sensor.a", HealthIssueType.NEVER_TRIGGERED),
+        issue(None, HealthIssueType.SLOW_ANALYSIS),
+        issue(None, HealthIssueType.INSUFFICIENT_PRIORS),
+    ]
+    assert monitor.issue_count == 4
+    assert monitor.unhealthy_sensor_count == 1
