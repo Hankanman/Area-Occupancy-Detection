@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import numpy as np
 import pytest
 
+from custom_components.area_occupancy.const import ROOM_TRACKER_CLEAR_DEFAULT
 from custom_components.area_occupancy.data import room_tracker as rt
 from custom_components.area_occupancy.data.room_tracker_backfill import (
     RoomInputs,
@@ -1225,14 +1226,29 @@ class TestStillUnderAHeldSensor:
 
     def test_a_quiet_pir_beside_a_held_channel_says_nothing(self) -> None:
         on = np.array([[1, 0, 0, 0], [0, 1, 1, 0]])
-        ignored = rt.pir_off_ignored(on, [rt.KIND_PIR, rt.KIND_PRESENCE])
+        ignored = rt.off_beside_held_ignored(on, [rt.KIND_PIR, rt.KIND_PRESENCE])
         # Held from the third step (on then and before), until it goes off.
         assert ignored[0].tolist() == [False, False, True, False]
-        assert not ignored[1].any()  # only a PIR's silence is ignored
+        assert not ignored[1].any()  # the PIR never held, so nothing to ignore
+
+    def test_a_quiet_presence_beside_a_held_one_says_nothing(self) -> None:
+        """A mmWave dropping out beside a PC held in use (#945)."""
+        on = np.array([[1, 1, 1, 1, 0], [1, 0, 1, 0, 0]])
+        kinds = [rt.KIND_PRESENCE, rt.KIND_PRESENCE]
+        ignored = rt.off_beside_held_ignored(on, kinds)
+        # Wherever the PC is held (on then and before); its "on" steps never
+        # read the mask.
+        assert ignored[1].tolist() == [False, True, True, True, False]
+        assert not ignored[0].any()
+
+    def test_media_off_beside_a_held_sensor_still_counts(self) -> None:
+        on = np.array([[1, 1, 1], [0, 0, 0]])
+        ignored = rt.off_beside_held_ignored(on, [rt.KIND_PRESENCE, rt.KIND_MEDIA])
+        assert not ignored[1].any()
 
     def test_a_pir_holding_itself_on_silences_nothing(self) -> None:
         on = np.array([[1, 1, 1], [0, 0, 0]])
-        ignored = rt.pir_off_ignored(on, [rt.KIND_PIR, rt.KIND_PIR])
+        ignored = rt.off_beside_held_ignored(on, [rt.KIND_PIR, rt.KIND_PIR])
         assert not ignored[0].any()  # it's on, nothing to silence
         assert ignored[1].tolist() == [False, True, True]
 
@@ -1250,6 +1266,127 @@ class TestStillUnderAHeldSensor:
             rt.default_params(rt.GROUP_OTHER, [rt.KIND_MEDIA]), [rt.KIND_MEDIA]
         ).emissions[0]
         assert np.array_equal(before[rt.STILL], after[rt.STILL])
+
+
+class TestFlappingPresenceBesideAHeldOne:
+    """A study with a PC-in-use sensor and a mmWave that drops out (#945).
+
+    The values are a real study's fit, from its stored tracker: on 2026.12.2
+    the room flipped about 25 times in 6 hours while someone sat at the desk.
+    Each mmWave dropout was strong evidence of empty (p(off | active, held)
+    about 0.003 against 0.15 empty), and the PC held in use added almost
+    nothing back (0.99999 against 0.977).
+    """
+
+    PC = "binary_sensor.pc_in_use"
+    MMWAVE = "binary_sensor.study_mmwave"
+    TRANSITIONS = [
+        [
+            [0.9852218340122247, 0.009183109974168926, 0.005594956013606374, 1e-07],
+            [0.011970725604715288, 0.9867817831620095, 0.0012473912332753854, 1e-07],
+            [0.001, 1e-07, 0.9973485193707876, 0.0016513806292124972],
+            [0.001, 1e-07, 0.042205831524188726, 0.9567940684758112],
+        ],
+        [
+            [0.9898794180960557, 0.00965593414312838, 0.0004645477608159031, 1e-07],
+            [0.0027523272045825546, 0.9967300019774943, 0.0005175708179231942, 1e-07],
+            [0.001, 1e-07, 0.997577683247764, 0.0014222167522360035],
+            [0.001, 1e-07, 0.06904620426877166, 0.9299536957312284],
+        ],
+        [
+            [0.8937902924413165, 0.017416876054393095, 0.0887927315042905, 1e-07],
+            [0.013486187629926781, 0.9671062784369756, 0.01940743393309768, 1e-07],
+            [0.19487812672560084, 1e-07, 0.689619597384727, 0.11550217588967217],
+            [0.001, 1e-07, 0.030904150860409544, 0.9680957491395906],
+        ],
+        [
+            [0.8011622903646152, 0.012586491924115853, 0.18625111771126895, 1e-07],
+            [0.0026616068036483917, 0.9505021374840444, 0.04683615571230729, 1e-07],
+            [0.2901030319130904, 1e-07, 0.7013131564550086, 0.008583711631900972],
+            [0.001, 1e-07, 0.07521181137436381, 0.9237880886256362],
+        ],
+    ]
+    PC_EMISSIONS = [
+        [
+            [0.987858421280631, 0.9999972497252894],
+            [0.740857247217581, 0.9266146656360446],
+        ],
+        [
+            [0.5491273720695775, 0.9999943962135904],
+            [0.4999924789865486, 0.9266146656360446],
+        ],
+        [
+            [0.0004601749772293269, 0.9767937783711486],
+            [1.3146849953861627e-05, 0.9266146656360446],
+        ],
+        [
+            [0.0004601749772293269, 0.9767937783711486],
+            [1.3146849953861627e-05, 0.9266146656360446],
+        ],
+    ]
+    MMWAVE_EMISSIONS = [
+        [
+            [0.9978461801439834, 0.9970787240035512],
+            [0.7421911701308468, 0.9265239716337328],
+        ],
+        [
+            [0.5489220347235179, 0.9995821859195622],
+            [0.500000249408712, 0.9263371923416033],
+        ],
+        [
+            [0.0019216295531849581, 0.8474300954585113],
+            [1.3168728049439763e-05, 0.9260258852140242],
+        ],
+        [
+            [0.0019216295531849581, 0.8474300954585113],
+            [1.3168728049439763e-05, 0.9260258852140242],
+        ],
+    ]
+
+    def _tracker(self) -> rt.RoomTracker:
+        tracker = rt.RoomTracker()
+        tracker.configure(
+            [self.PC, self.MMWAVE], [rt.KIND_PRESENCE, rt.KIND_PRESENCE], rt.GROUP_OTHER
+        )
+        tracker.state.params = rt.TrackerParams(
+            np.asarray(self.TRANSITIONS),
+            [np.asarray(self.PC_EMISSIONS), np.asarray(self.MMWAVE_EMISSIONS)],
+        )
+        return tracker
+
+    def _run(self, pc, mmwave, seconds: int) -> list[float]:
+        tracker = self._tracker()
+        out = []
+        for i in range(int(seconds / STEP)):
+            t = i * STEP
+            tracker.observe(
+                T0 + timedelta(seconds=t),
+                channel_on={self.PC: pc(t), self.MMWAVE: mmwave(t)},
+                doors_open=False,
+                neighbour_present={"hall": 50 <= t < 70},
+                night=False,
+                has_doors=False,
+            )
+            out.append(tracker.probability)
+        return out
+
+    def test_the_room_stays_occupied_at_the_desk(self) -> None:
+        """At the PC for an hour; the mmWave drops out for 30 s every 2 minutes."""
+        probability = self._run(
+            pc=lambda t: t >= 60,
+            mmwave=lambda t: t >= 60 and (t % 120) >= 30,
+            seconds=3600,
+        )
+        assert min(probability[int(300 / STEP) :]) > ROOM_TRACKER_CLEAR_DEFAULT
+
+    def test_the_room_still_clears_once_both_go_quiet(self) -> None:
+        """Leave after 30 minutes: PC idle, mmWave quiet."""
+        probability = self._run(
+            pc=lambda t: 60 <= t < 1800,
+            mmwave=lambda t: 60 <= t < 1800 and (t % 120) >= 30,
+            seconds=3600,
+        )
+        assert probability[-1] < ROOM_TRACKER_CLEAR_DEFAULT
 
 
 class TestShortPulses:

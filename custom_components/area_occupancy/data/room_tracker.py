@@ -511,14 +511,21 @@ def presence_off_ignored(on: np.ndarray, kinds: list[str] | None) -> np.ndarray:
     return np.asarray(on[pir].any(axis=0)) if pir else np.zeros(on.shape[1], dtype=bool)
 
 
-def pir_off_ignored(on: np.ndarray, kinds: list[str] | None) -> np.ndarray:
-    """``(channels, T)`` where a PIR channel's "off" counts for nothing (#850).
+def off_beside_held_ignored(on: np.ndarray, kinds: list[str] | None) -> np.ndarray:
+    """``(channels, T)`` where a PIR or presence channel's "off" counts for nothing.
 
     Where another channel has stayed on (on at this step and the one
     before). Someone sitting still under a mmWave, or with the TV on, doesn't
     set the PIR off: its silence then says nobody is moving, not that nobody
-    is there. Without this, a minute of a quiet PIR beside a held sensor read
-    as the room emptying, and the room cleared under them.
+    is there (#850). Without this, a minute of a quiet PIR beside a held
+    sensor read as the room emptying, and the room cleared under them.
+
+    The same goes for a presence channel beside another held one (#945): a
+    mmWave that loses someone sitting at a desk drops out many times a day,
+    while the PC they're using stays in use. Each dropout counted as strong
+    evidence of an empty room, and a held presence sensor adds little back
+    (its "on" is nearly as likely held on in an empty room, once learned), so
+    the room cleared under them.
     """
     channels, total = on.shape if on.ndim == 2 else (0, 0)
     out = np.zeros((channels, total), dtype=bool)
@@ -529,7 +536,7 @@ def pir_off_ignored(on: np.ndarray, kinds: list[str] | None) -> np.ndarray:
     held = current & previous
     held_count = held.sum(axis=0)
     for c, kind in enumerate(kinds[:channels]):
-        if kind == KIND_PIR:
+        if kind in (KIND_PIR, KIND_PRESENCE):
             # Another channel held: the count less this channel's own hold.
             out[c] = (held_count - held[c]) > 0
     return out
@@ -556,7 +563,11 @@ def _emission_matrix(
     """Build relative observation likelihoods of shape (T, STATES).
 
     Scale in log space before exponentiating. Missing and censored readings
-    contribute a factor of one rather than evidence for vacancy.
+    contribute a factor of one rather than evidence for vacancy. Unobserved
+    steps (breaks), partial channels reading off, and a presence channel's
+    "off" beside a moving PIR carry no evidence either (#767, #798); a
+    PIR's or presence channel's "off" counts for nothing while another
+    channel stays on (#850, #945).
     """
     log_l = np.zeros((steps.length, STATES))
     night = steps.night.astype(np.intp)
@@ -564,7 +575,7 @@ def _emission_matrix(
     flags = [False] * len(params.emissions) if partial is None else partial
     kind_of = [""] * len(params.emissions) if kinds is None else kinds
     pir_on = presence_off_ignored(steps.on, kinds)
-    still_off = pir_off_ignored(steps.on, kinds)
+    still_off = off_beside_held_ignored(steps.on, kinds)
     for c, (table, on, part, kind) in enumerate(
         zip(params.emissions, steps.on, flags, kind_of, strict=True)
     ):
@@ -743,7 +754,7 @@ def fit(
     flags = [False] * len(result.emissions) if partial is None else partial
     kind_of = [""] * len(result.emissions) if kinds is None else kinds
     pir_on = presence_off_ignored(steps.on, kinds)
-    still_off = pir_off_ignored(steps.on, kinds)
+    still_off = off_beside_held_ignored(steps.on, kinds)
     # Freeze cells with censored off samples rather than fitting on-only data.
     selections = []
     for c, (on, part, kind) in enumerate(zip(steps.on, flags, kind_of, strict=True)):
@@ -1915,10 +1926,12 @@ class RoomTracker:
                 continue
             if (
                 not value
-                and kind == KIND_PIR
+                and kind in (KIND_PIR, KIND_PRESENCE)
                 and any(h for i, h in enumerate(held) if i != c)
             ):
-                continue  # a quiet PIR beside a held sensor: someone still (#850)
+                # A quiet PIR (#850) or presence sensor (#945) beside a held
+                # one: someone still, or out of that sensor's view.
+                continue
             p = params.emissions[c][:, int(night), int(prev[c])]
             log_l += np.log(np.clip(p if value else 1 - p, _EPS, 1.0))
         v *= np.exp(log_l - log_l.max())
@@ -1965,6 +1978,12 @@ class RoomTracker:
             partial_learned=state.partial_learned.copy(),
             partial_override=self._partial_override.copy(),
             sequence=self._sequence,
+        )
+
+    def job_is_current(self, job: AdaptJob) -> bool:
+        """Whether a fit job was taken under the room's current configuration."""
+        return (
+            job.generation == self._generation and job.channels == self.state.channels
         )
 
     def apply_adapt(self, job: AdaptJob, result: AdaptResult, now: datetime) -> None:
