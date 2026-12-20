@@ -15,7 +15,12 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .area import AreaDeviceHandle
-from .config_helpers import THRESHOLD_MAX, THRESHOLD_MIN, validate_threshold
+from .config_helpers import (
+    THRESHOLD_MAX,
+    THRESHOLD_MIN,
+    areas_to_set_up,
+    validate_threshold,
+)
 from .const import CONF_THRESHOLD
 from .coordinator import AreaOccupancyCoordinator
 from .utils import assign_device_to_ha_area, generate_entity_unique_id
@@ -106,19 +111,6 @@ class Threshold(CoordinatorEntity["AreaOccupancyCoordinator"], NumberEntity):
         return self._area_handle.resolve()
 
 
-def _area_subentry_id(
-    coordinator: AreaOccupancyCoordinator, area_name: str
-) -> str | None:
-    """Config subentry an area's entities belong to, if it has one.
-
-    Registering entities under the area's subentry is what makes the
-    integration page group each area's device and entities beneath it.
-    Aggregate entities ("All Areas", floors) span areas and stay on the entry.
-    """
-    area = coordinator.get_area(area_name)
-    return area.config.subentry_id if area else None
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -127,13 +119,13 @@ async def async_setup_entry(
     """Set up Area Occupancy threshold number based on a config entry."""
     coordinator: AreaOccupancyCoordinator = entry.runtime_data
 
-    # Create threshold number entities for each area
-    for area_name in coordinator.get_area_names():
+    # A threshold number entity for each area, under its area's subentry.
+    for area_name, subentry_id in areas_to_set_up(coordinator):
         _LOGGER.debug("Creating threshold number entity for area: %s", area_name)
         handle = coordinator.get_area_handle(area_name)
 
         async_add_entities(
             [Threshold(area_handle=handle)],
             update_before_add=False,
-            config_subentry_id=_area_subentry_id(coordinator, area_name),
+            config_subentry_id=subentry_id,
         )
