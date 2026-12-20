@@ -58,7 +58,7 @@ from itertools import pairwise
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -284,20 +284,20 @@ def _load_defaults() -> dict[str, Any]:
         raw = json.loads(_DEFAULTS_FILE.read_text(encoding="utf-8"))
     except OSError, ValueError:
         return {}
-    return raw if isinstance(raw, dict) else {}
+    return cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
 
 
 def preload_defaults() -> None:
     """Read the shipped defaults once; call from the setup executor."""
-    _load_defaults()
+    _ = _load_defaults()
 
 
 def default_params(group: str, kinds: list[str]) -> TrackerParams:
     """Load group defaults, falling back to other and then built-in values."""
-    groups = _load_defaults().get("groups")
-    groups = groups if isinstance(groups, dict) else {}
+    raw_groups = _load_defaults().get("groups")
+    groups = cast(dict[str, Any], raw_groups) if isinstance(raw_groups, dict) else {}
     candidates = [
-        g
+        cast(dict[str, Any], g)
         for key in dict.fromkeys((group, GROUP_OTHER))
         if isinstance(g := groups.get(key), dict)
     ]
@@ -310,14 +310,15 @@ def default_params(group: str, kinds: list[str]) -> TrackerParams:
         if _valid_transitions(table):
             transitions = table
             break
-    emissions = []
+    emissions: list[np.ndarray] = []
     for kind in kinds:
         for candidate in candidates:
             tables = candidate.get("emissions")
             if not isinstance(tables, dict):
                 continue
+            emission_tables = cast(dict[str, Any], tables)
             try:
-                table = np.asarray(tables.get(kind), dtype=float)
+                table = np.asarray(emission_tables.get(kind), dtype=float)
             except TypeError, ValueError, OverflowError:
                 continue
             if _valid_table(table, (STATES, 2, 2)):
@@ -505,10 +506,18 @@ def empty_labels(steps: Steps, pir: list[int], *, sleeping: bool) -> np.ndarray:
 
 def presence_off_ignored(on: np.ndarray, kinds: list[str] | None) -> np.ndarray:
     """Return the steps where an active PIR makes presence-off uninformative."""
-    pir = [
-        c for c, kind in enumerate(kinds or []) if kind == KIND_PIR and c < on.shape[0]
-    ]
-    return np.asarray(on[pir].any(axis=0)) if pir else np.zeros(on.shape[1], dtype=bool)
+    pir = np.asarray(
+        [
+            c
+            for c, kind in enumerate(kinds or [])
+            if kind == KIND_PIR and c < on.shape[0]
+        ],
+        dtype=int,
+    )
+    if not pir.size:
+        return cast(np.ndarray, np.zeros(on.shape[1], dtype=bool))
+    pir_on: np.ndarray = np.take(on, pir, axis=0)
+    return np.asarray(pir_on.any(axis=0), dtype=bool)
 
 
 def off_beside_held_ignored(on: np.ndarray, kinds: list[str] | None) -> np.ndarray:
@@ -581,7 +590,7 @@ def _emission_matrix(
     ):
         known = seen if steps.known is None else seen & steps.known[c]
         prev = _previous(on, known)
-        ignored = _ignored_off(on, part, kind, pir_on) | still_off[c]
+        ignored = _ignored_off(on, part, kind, pir_on) | (still_off[c] & (on == 0))
         p = table[:, night, prev].T
         likelihood = np.where(on[:, None], p, 1 - p)
         log_l += np.log(
@@ -611,8 +620,8 @@ def forward(
 ) -> np.ndarray:
     """Return causal beliefs after each slot, including the transition at slot zero."""
     mats, em = params.transitions.tolist(), emissions.tolist()
-    out = []
-    v = list(belief)
+    out: list[list[float]] = []
+    v = [float(x) for x in belief]
     for key, e in zip(keys, em, strict=True):
         m = mats[key]
         v = [
@@ -744,10 +753,10 @@ def fit(
         label_clamp, iterations, transition_prior, emission_prior, labels, steps
     )
     result, anchor = params.copy(), (prior or params).copy()
-    floor_arrival(result)
+    _ = floor_arrival(result)
     if kinds is not None:
-        tie_phantom(result, kinds)
-        tie_phantom(anchor, kinds)
+        _ = tie_phantom(result, kinds)
+        _ = tie_phantom(anchor, kinds)
     keys = _keys(signal_series(steps, kinds), steps)
     seen = steps.observed.astype(bool)
     adjacent_seen = seen[:-1] & seen[1:]
@@ -756,11 +765,13 @@ def fit(
     pir_on = presence_off_ignored(steps.on, kinds)
     still_off = off_beside_held_ignored(steps.on, kinds)
     # Freeze cells with censored off samples rather than fitting on-only data.
-    selections = []
+    selections: list[
+        tuple[np.ndarray, str, list[list[np.ndarray]], list[list[bool]]]
+    ] = []
     for c, (on, part, kind) in enumerate(zip(steps.on, flags, kind_of, strict=True)):
         known = seen if steps.known is None else seen & steps.known[c]
         prev = _previous(on, known)
-        ignored = _ignored_off(on, part, kind, pir_on) | still_off[c]
+        ignored = _ignored_off(on, part, kind, pir_on) | (still_off[c] & (on == 0))
         masks = [
             [known & (steps.night == n) & (prev == pv) for pv in (0, 1)] for n in (0, 1)
         ]
@@ -819,7 +830,7 @@ def fit(
                 ):
                     _raise_rate(m, i, j, float(new_t[key - 2, i, j]))
         result.transitions = new_t
-        floor_arrival(result)
+        _ = floor_arrival(result)
         for c, (on, kind, masks, frozen) in enumerate(selections):
             table, base = result.emissions[c], anchor.emissions[c]
             for n in (0, 1):
@@ -835,14 +846,14 @@ def fit(
                         # One shared Bernoulli parameter: pool both state counts.
                         hits[EMPTY] += hits[PHANTOM]
                         weight[EMPTY] += weight[PHANTOM]
-                    np.divide(
+                    _ = np.divide(
                         hits + strength * p0,
                         weight + strength,
                         out=table[:, n, pv],
                         where=weight + strength > 0,
                     )
         if kinds is not None:
-            tie_phantom(result, kinds)
+            _ = tie_phantom(result, kinds)
     return result, _smooth(result, likelihood(), keys)[2]
 
 
@@ -875,7 +886,7 @@ def learn_partial(
                 else np.r_[False, known[:-1]][: known.size]
             )
             onsets |= on & ~_previous(on, known).astype(bool) & known & previous_known
-    out = []
+    out: list[bool | None] = []
     for c, kind in enumerate(kinds):
         last = previous[c] if c < len(previous) else None
         comparable = onsets if steps.known is None else onsets & steps.known[c]
@@ -994,7 +1005,7 @@ class History:
             return
         self.runs[-1][1] -= 1
         if not self.runs[-1][1]:
-            self.runs.pop()
+            _ = self.runs.pop()
         if self.runs and self.runs[-1][0] == record:
             self.runs[-1][1] += 1
         else:
@@ -1088,10 +1099,13 @@ class History:
 
 
 def _valid_belief(value: Any) -> list[float] | None:
-    if not isinstance(value, list) or len(value) != STATES:
+    if type(value) is not list:
+        return None
+    items = cast(list[Any], value)
+    if len(items) != STATES:
         return None
     try:
-        belief = [float(x) for x in value]
+        belief = [float(x) for x in items]
     except TypeError, ValueError, OverflowError:
         return None
     if not all(math.isfinite(x) and x >= 0 for x in belief):
@@ -1153,6 +1167,7 @@ class TrackerState:
         """Restore; raises ValueError (or KeyError/TypeError) on malformed data."""
         if not isinstance(raw, dict):
             raise TypeError("room tracker record is not a mapping")
+        raw = cast(dict[str, Any], raw)
         version = raw.get("version", 1)
         if version not in (1, 2, _STATE_VERSION):
             raise ValueError(f"unsupported room tracker version: {version!r}")
@@ -1165,10 +1180,11 @@ class TrackerState:
             raise ValueError("history record exceeds channel layout")
 
         def coverage(key: str) -> dict[str, bool]:
-            values = raw.get(key) or {}
+            values: Any = raw.get(key) or {}
             if not isinstance(values, dict):
                 raise TypeError(f"malformed {key}")
-            return {c: values[c] for c in channels if isinstance(values.get(c), bool)}
+            typed: dict[str, Any] = cast(dict[str, Any], values)
+            return {c: typed[c] for c in channels if isinstance(typed.get(c), bool)}
 
         state = cls(
             channels=channels,
@@ -1504,6 +1520,10 @@ class RoomTracker:
         )
         self._doors_open: bool | None = None
         self._door_fresh: bool = False
+        #: The door's last readable state in the current unbroken chain of
+        #: looks: an unreadable look breaks it, so an opening is only access
+        #: when a readable closed read is followed by a readable open one.
+        self._door_run: bool | None = None
         self._neighbours: dict[str, bool] = {}
         self._quiet_run: int = 0
         self._quiet_before: int = 0
@@ -1591,6 +1611,7 @@ class RoomTracker:
             self._started = False
             self._doors_open = None
             self._door_fresh = False
+            self._door_run = None
             self._neighbours.clear()
             self._before_window.clear()
             self._quiet_run = self._quiet_before = 0
@@ -1746,6 +1767,7 @@ class RoomTracker:
             self._doors_open if self._door_fresh else None,
             self._neighbours.copy(),
         )
+        self._door_run = self._before[1]
         # A held-off channel means the room wasn't quiet: this step's onset
         # can't count the quiet before it.
         self._quiet_before = 0 if masked else self._quiet_run
@@ -1779,6 +1801,7 @@ class RoomTracker:
             self._doors_open if self._door_fresh else None,
             self._neighbours.copy(),
         )
+        self._door_run = self._before[1]
         self._quiet_before = self._quiet_run
         self._before_window = list(self._window)
         self._edge = self._access = self._adjacent_edge = False
@@ -1838,13 +1861,19 @@ class RoomTracker:
     ) -> None:
         assert self._before is not None
         belief, door_before, neighbours_before = self._before
+        door_readable = doors_open is not None
         if doors_open is None:
             doors_open = self._doors_open
             self._door_fresh = False
         else:
             self._door_fresh = True
         any_on = any(on)
-        self._access |= has_doors and door_before is False and doors_open is True
+        self._access |= (
+            has_doors
+            and door_before is False
+            and self._door_run is False
+            and doors_open is True
+        )
         # The first neighbour reading after a restart is not a verified rise.
         self._adjacent_edge |= any(
             value and name in neighbours_before and not neighbours_before[name]
@@ -1870,6 +1899,7 @@ class RoomTracker:
             # again as one.
             self._quiet_before = 0
         self._doors_open = doors_open
+        self._door_run = doors_open if door_readable else None
         self._neighbours = dict(neighbour_present)
         self._step_on = list(on)
         self._started = True

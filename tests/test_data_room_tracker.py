@@ -651,6 +651,32 @@ class TestTracker:
         room.step(door=True)
         assert room.tracker.state.history.steps(1, None, None).edge[-1] == 0
 
+    def _door_looks_in_one_step(self, first: bool | None, second: bool) -> int:
+        """Two looks in one slot after a readable closed step; the access bit."""
+        room = Room()
+        room.step(door=True)
+        room.step(door=False)  # the slot before ends closed and readable
+        for offset, door in ((0, first), (3, second)):
+            room.tracker.observe(
+                T0 + timedelta(seconds=room.t * STEP + offset),
+                channel_on={PIR: False},
+                doors_open=door,
+                neighbour_present={"Hall": False},
+                night=False,
+            )
+        steps = room.tracker.state.history.steps(1, None, None)
+        return int(steps.access[-1])
+
+    def test_an_unreadable_look_inside_a_step_does_not_verify_an_opening(
+        self,
+    ) -> None:
+        # Closed baseline, then unreadable, then open: the opening was never
+        # observed, so it can't corroborate a vacancy gap.
+        assert self._door_looks_in_one_step(None, True) == 0
+
+    def test_a_closed_then_open_look_inside_a_step_is_an_opening(self) -> None:
+        assert self._door_looks_in_one_step(False, True) == 1
+
     def test_unreadable_motion_is_unseen_not_quiet(self) -> None:
         room = Room()
         room.walk_in()

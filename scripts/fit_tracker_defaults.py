@@ -181,16 +181,21 @@ def evaluate(instance: Path, defaults: Path, on: float, clear: float) -> None:
             room.steps, pir, sleeping=room.group == rt.GROUP_SLEEPING
         )
         start = rt.default_params(room.group, room.kinds)
-        fitted, _ = rt.fit(
-            start,
-            room.steps,
-            labels,
-            iterations=rt.FIT_ITERATIONS,
-            prior=start,
-            transition_prior=rt.ADAPT_TRANSITION_PRIOR,
-            emission_prior=rt.ADAPT_EMISSION_PRIOR,
-            kinds=room.kinds,
-        )
+        if (labels == 1).any():
+            fitted, _ = rt.fit(
+                start,
+                room.steps,
+                labels,
+                iterations=rt.FIT_ITERATIONS,
+                prior=start,
+                transition_prior=rt.ADAPT_TRANSITION_PRIOR,
+                emission_prior=rt.ADAPT_EMISSION_PRIOR,
+                kinds=room.kinds,
+            )
+        else:
+            # run_adapt keeps the shipped params when no gap is corroborated
+            # (e.g. a sleeping room); grade that decision, not a discarded fit.
+            fitted = start
         keys = rt.signal_series(room.steps, room.kinds).astype(
             int
         ) * 2 + room.steps.night.astype(int)
