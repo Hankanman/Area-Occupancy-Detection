@@ -1456,6 +1456,33 @@ class TestShortPulses:
         # The next step saw no pulse and is unreadable throughout: unseen.
         assert not steps.observed[121]
 
+    def test_a_pir_on_from_before_the_step_isnt_a_look_in_it(self) -> None:
+        """On in step 119, unreadable before step 120's centre: unseen, as live."""
+        pir = Series.from_changes(
+            [
+                (T0 + timedelta(seconds=1190.0), True),
+                (T0 + timedelta(seconds=1197.0), None),
+            ],
+            before=False,
+        )
+        rebuilt = replay(
+            RoomInputs(
+                channels=[PIR],
+                kinds=[rt.KIND_PIR],
+                group=rt.GROUP_BATHROOM,
+                channel_on={PIR: pir},
+                motion=[pir],
+            ),
+            T0,
+            T0 + timedelta(seconds=123 * STEP),
+            doors_open=lambda _states: False,
+            sleep_start=None,
+            sleep_end=None,
+        )
+        steps = rebuilt.state.history.steps(1, None, None)
+        assert steps.observed[119]
+        assert not steps.observed[120]
+
 
 class TestTicksOnTheClock:
     """Live ticks don't drift into one-step breaks (#879)."""
