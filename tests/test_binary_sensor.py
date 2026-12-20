@@ -11,10 +11,11 @@ from custom_components.area_occupancy.binary_sensor import (
     WaspInBoxSensor,
     async_setup_entry,
 )
-from custom_components.area_occupancy.const import NAME_WASP_IN_BOX
+from custom_components.area_occupancy.const import MIN_PROBABILITY, NAME_WASP_IN_BOX
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.config import PersonConfig
 from custom_components.area_occupancy.data.door_hold import DoorHold
+from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.utils import (
     device_info_identifiers,
     generate_entity_unique_id,
@@ -490,7 +491,87 @@ class TestSleepPresenceSensor:
             area_handle=handle, config_entry=Mock(), people=[person]
         )
         sensor.hass = hass
+        # In the sleep window unless a test says otherwise, so these don't
+        # depend on the time of day they run at (#895).
+        sensor._in_sleep_window = lambda: True  # type: ignore[method-assign]
         return sensor
+
+    @staticmethod
+    def _asleep_outside_window(
+        hass: HomeAssistant, sensor: SleepPresenceSensor
+    ) -> None:
+        hass.states.async_set("person.test", "home")
+        hass.states.async_set("binary_sensor.in_bed", STATE_ON)
+        sensor._in_sleep_window = lambda: False  # type: ignore[method-assign]
+
+    def test_outside_the_window_an_empty_room_isnt_asleep(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A phone left untouched at midday, nobody in the room (#895)."""
+        person = PersonConfig(
+            person_entity="person.test",
+            sleep_sensors=["binary_sensor.in_bed"],
+            sleep_area_id="bedroom",
+        )
+        sensor = self._make_sensor(hass, coordinator, person)
+        self._asleep_outside_window(hass, sensor)
+        area = sensor._get_area()
+        assert area is not None
+        with patch.object(type(area), "occupied_without_sleep", return_value=False):
+            assert sensor._evaluate_sleep_state() is False
+        with patch.object(type(area), "occupied_without_sleep", return_value=True):
+            assert sensor._evaluate_sleep_state() is True
+
+    def test_the_rooms_reading_leaves_sleep_and_environment_out(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Only the sleep sensor on: not occupied without it (#895)."""
+        area = coordinator.get_area(coordinator.get_area_names()[0])
+        assert area is not None
+        sleep = Mock()
+        sleep.type.input_type = InputType.SLEEP
+        sleep.evidence = True
+        with patch.object(
+            type(area.entities), "entities", new={"binary_sensor.sleep": sleep}
+        ):
+            assert area.presence_probability(without_sleep=True) == MIN_PROBABILITY
+            assert area.occupied_without_sleep() is False
+
+    @pytest.mark.parametrize(
+        ("hour", "expected"), [(23, True), (3, True), (7, False), (12, False)]
+    )
+    def test_the_sleep_window_wraps_midnight(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        hour: int,
+        expected: bool,
+    ) -> None:
+        person = PersonConfig(
+            person_entity="person.test",
+            sleep_sensors=["binary_sensor.in_bed"],
+            sleep_area_id="bedroom",
+        )
+        area_name = coordinator.get_area_names()[0]
+        sensor = SleepPresenceSensor(
+            area_handle=coordinator.get_area_handle(area_name),
+            config_entry=Mock(),
+            people=[person],
+        )
+        config = Mock(sleep_start="23:00:00", sleep_end="07:00:00")
+        at = dt_util.as_utc(
+            dt_util.now().replace(hour=hour, minute=0, second=0, microsecond=0)
+        )
+        with (
+            patch.object(
+                type(coordinator), "integration_config", new=config, create=True
+            ),
+            patch(
+                "custom_components.area_occupancy.binary_sensor.dt_util.utcnow",
+                return_value=at,
+            ),
+        ):
+            assert sensor._in_sleep_window() is expected
 
     @pytest.mark.parametrize(
         ("person_state", "sleep_state", "expected"),

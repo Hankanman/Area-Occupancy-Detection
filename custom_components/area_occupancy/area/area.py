@@ -367,7 +367,9 @@ class Area:
             return result
         return max(result, clamp_probability(sigmoid(floor)))
 
-    def presence_probability(self, prior: float | None = None) -> float:
+    def presence_probability(
+        self, prior: float | None = None, *, without_sleep: bool = False
+    ) -> float:
         """Calculate presence probability from strong binary indicators.
 
         Uses motion, media, appliances, doors, windows, covers, power, and
@@ -376,11 +378,19 @@ class Area:
         Args:
             prior: Prior to use instead of the one in force. ``None`` uses
                 :meth:`area_prior`.
+            without_sleep: Leave the sleep presence sensor out, for asking
+                whether the room is occupied by anything else (#895).
 
         Returns:
             Probability value (0.0-1.0)
         """
         entities = self.entities.entities
+        if without_sleep:
+            entities = {
+                eid: e
+                for eid, e in entities.items()
+                if e.type.input_type != InputType.SLEEP
+            }
         if not entities:
             return MIN_PROBABILITY
 
@@ -614,6 +624,16 @@ class Area:
             # Not applied anywhere: occupancy reads the rules' boost.
             occupancy_boost=0.0,
         )
+
+    def occupied_without_sleep(self) -> bool:
+        """Whether the room's presence evidence, leaving sleep out, reads occupied.
+
+        For sleep presence outside the sleep window (#895): motion, media,
+        doors, appliances and the room tracker, never the sleep sensor itself
+        (it would hold the room on and so itself) nor the environmental
+        sensors (a temperature reading alone can't say someone is there).
+        """
+        return self.presence_probability(without_sleep=True) >= self.threshold()
 
     def threshold(self) -> float:
         """Return the current occupancy threshold (0.0-1.0) for this area.
