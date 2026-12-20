@@ -45,6 +45,7 @@ import {
   zoomInRange,
 } from "./timeline.js";
 import { activityLabel, nearestPoint, snapPoints, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
+import { connectionLost, errorText } from "./errors.js";
 import "./floor-plan.js";
 import "./config.js";
 import "./setup.js";
@@ -425,7 +426,7 @@ class AreaOccupancyPanel extends HTMLElement {
       }
       this._unsubscribe = unsubscribe;
     } catch (err) {
-      this._error = err?.message || err?.code || String(err);
+      this._error = errorText(err);
       this._renderContent();
     } finally {
       this._subscribing = false;
@@ -463,7 +464,7 @@ class AreaOccupancyPanel extends HTMLElement {
       state.error = null;
       state.at = Date.now();
     } catch (err) {
-      state.error = err?.message || err?.code || String(err);
+      state.error = errorText(err);
     } finally {
       state.loading = false;
     }
@@ -490,7 +491,7 @@ class AreaOccupancyPanel extends HTMLElement {
       state.data = await this._hass.callWS({ type: PROMPTS_SUMMARY });
       state.error = null;
     } catch (err) {
-      state.error = err?.message || err?.code || String(err);
+      state.error = errorText(err);
     } finally {
       state.loading = false;
     }
@@ -527,7 +528,7 @@ class AreaOccupancyPanel extends HTMLElement {
       this._detailFetchedAt = Date.now();
     } catch (err) {
       if (requested !== this._areaName) return;
-      this._detailError = err?.message || err?.code || String(err);
+      this._detailError = errorText(err);
     } finally {
       this._detailLoading = false;
     }
@@ -551,7 +552,7 @@ class AreaOccupancyPanel extends HTMLElement {
       state.data = await this._hass.callWS({ type: HOME });
       state.error = null;
     } catch (err) {
-      state.error = err?.message || err?.code || String(err);
+      state.error = errorText(err);
     } finally {
       state.loading = false;
     }
@@ -646,7 +647,7 @@ class AreaOccupancyPanel extends HTMLElement {
       const request = historyRequest(detail, this._range, requestedEnd);
       result = { history: await this._hass.callWS(request), error: null, at: requestedEnd };
     } catch (err) {
-      result = { error: err?.message || err?.code || String(err) };
+      result = { error: errorText(err) };
     } finally {
       state.loading = false;
     }
@@ -722,7 +723,7 @@ class AreaOccupancyPanel extends HTMLElement {
       }
     } catch (err) {
       if (key !== this._tags.key) return;
-      this._tags.error = err?.message || String(err);
+      this._tags.error = errorText(err);
       this._tags.suggestions = [];
       // Its detected changes are gone: the list no longer stands for a
       // fetched period, so an editor fetches what it needs.
@@ -765,7 +766,7 @@ class AreaOccupancyPanel extends HTMLElement {
         ...changes,
       });
     } catch (err) {
-      if (current()) this._settingsSheet.fail(err?.message || String(err));
+      if (current()) this._settingsSheet.fail(errorText(err));
       return;
     }
     if (current()) this._closeSettings();
@@ -800,7 +801,7 @@ class AreaOccupancyPanel extends HTMLElement {
     try {
       await this._hass.callService("area_occupancy", "set_area_option", { area_id: areaId, threshold: Number(value) });
     } catch (err) {
-      this._thresholdError = err?.message || String(err);
+      this._thresholdError = errorText(err);
     }
     this._thresholdBusy = null;
     for (const name of Object.keys(INSIGHTS)) this._fetchInsight(name, true);
@@ -899,7 +900,7 @@ class AreaOccupancyPanel extends HTMLElement {
         if (typeof save === "function") await save(e.detail);
         else await this._hass.callWS({ ...save, ...e.detail });
       } catch (err) {
-        if (sheet.isConnected) sheet.fail(err?.message || String(err));
+        if (sheet.isConnected) sheet.fail(errorText(err));
         return;
       }
       if (sheet.isConnected) close();
@@ -913,7 +914,7 @@ class AreaOccupancyPanel extends HTMLElement {
       const data = await this._hass.callWS(load);
       if (sheet.isConnected) await show(sheet, data);
     } catch (err) {
-      if (sheet.isConnected) sheet.fail(err?.message || String(err));
+      if (sheet.isConnected) sheet.fail(errorText(err));
     }
   }
 
@@ -999,7 +1000,7 @@ class AreaOccupancyPanel extends HTMLElement {
     try {
       await this._hass.callWS({ type: TAGS_SAVE, area_id: areaId, ...payload });
     } catch (err) {
-      this._tagEditor?.fail(err?.message || String(err));
+      this._tagEditor?.fail(errorText(err));
       return;
     }
     this._closeTagEditor();
@@ -1043,7 +1044,7 @@ class AreaOccupancyPanel extends HTMLElement {
     try {
       await this._hass.callWS({ type: TAGS_DELETE, area_id: areaId, tag_id: tagId });
     } catch (err) {
-      this._tagEditor?.fail(err?.message || String(err));
+      this._tagEditor?.fail(errorText(err));
       return;
     }
     this._closeTagEditor();
@@ -1899,7 +1900,7 @@ class AreaOccupancyPanel extends HTMLElement {
       Object.assign(p, { list: reply.prompts || [], error: null });
     } catch (err) {
       if (gen !== this._promptsGen) return;
-      p.error = err?.message || String(err);
+      p.error = errorText(err);
     }
     this._renderContent();
   }
@@ -1941,7 +1942,7 @@ class AreaOccupancyPanel extends HTMLElement {
       this._prompts.answerError = null;
     } catch (err) {
       // Kept apart from the list's own error: a good refresh mustn't clear it.
-      this._prompts.answerError = `Could not save that answer: ${err?.message || err}`;
+      this._prompts.answerError = `Could not save that answer: ${errorText(err)}`;
     }
     this._prompts.busy = false;
     // Refetching the tags refetches the prompts too.
@@ -2248,6 +2249,9 @@ class AreaOccupancyPanel extends HTMLElement {
   _backfillOutcome(areaId) {
     const state = this._backfillState;
     if (state.area !== areaId) return "";
+    if (state.lost) {
+      return `<ha-alert alert-type="info" title="Connection dropped">The connection to Home Assistant dropped while the backfill ran. It carries on in Home Assistant, and this card updates when the connection is back.</ha-alert>`;
+    }
     if (state.error) {
       return `<ha-alert alert-type="error" title="Backfill failed">${escape(state.error)}</ha-alert>`;
     }
@@ -2611,7 +2615,7 @@ class AreaOccupancyPanel extends HTMLElement {
       if ((state.revision ?? 0) === revision || !state.data) state.data = data;
       state.error = null;
     } catch (err) {
-      state.error = err?.message || err?.code || String(err);
+      state.error = errorText(err);
     } finally {
       state.loading = false;
     }
@@ -2634,7 +2638,7 @@ class AreaOccupancyPanel extends HTMLElement {
       await this._hass.callWS({ type: FLOOR_PLAN_SAVE, rooms, measured });
       state.saveError = null;
     } catch (err) {
-      state.saveError = err?.message || err?.code || String(err);
+      state.saveError = errorText(err);
     }
     if (this._tab === "plan" && state.saveError !== before) this._renderPlanFrame();
   }
@@ -3051,7 +3055,21 @@ class AreaOccupancyPanel extends HTMLElement {
       const areas = reply?.response?.areas || {};
       this._backfillState = { running: null, area: areaId, result: Object.values(areas)[0] || null, error: null };
     } catch (err) {
-      this._backfillState = { running: null, area: areaId, result: null, error: err?.message || String(err) };
+      if (connectionLost(err)) {
+        // The service carries on on the server (#928): fetch the area once
+        // the connection is back rather than now, when it would fail too.
+        this._backfillState = { running: null, area: areaId, result: null, error: null, lost: true };
+        this._renderContent();
+        // Its Connection takes no listener options, so remove it by hand.
+        const connection = this._hass.connection;
+        const onReady = () => {
+          connection.removeEventListener("ready", onReady);
+          this._fetchArea(true);
+        };
+        connection?.addEventListener("ready", onReady);
+        return;
+      }
+      this._backfillState = { running: null, area: areaId, result: null, error: errorText(err) };
     }
     this._fetchArea(true); // show the new tracker straight away
     this._renderContent();
