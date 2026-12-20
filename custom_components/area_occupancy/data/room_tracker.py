@@ -1972,9 +1972,15 @@ class RoomTracker:
             partial_override=dict(self._partial_override),
         )
 
+    def job_is_current(self, job: AdaptJob) -> bool:
+        """Whether a fit job was taken under the room's current configuration."""
+        return (
+            job.generation == self._generation and job.channels == self.state.channels
+        )
+
     def apply_adapt(self, job: AdaptJob, result: AdaptResult, now: datetime) -> None:
         """Take a finished fit, unless the room was reconfigured meanwhile."""
-        if job.generation != self._generation or job.channels != self.state.channels:
+        if not self.job_is_current(job):
             return
         state = self.state
         if result.params is not None:

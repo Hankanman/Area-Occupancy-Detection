@@ -18,7 +18,9 @@ instead, in order:
 2. The other entities on the same device: radar settings and readings
    (target distance, fading time, motionless detection, still and moving
    energy...) mean mmWave; a PIR delay (occupied-to-unoccupied delay,
-   occupancy timeout) means PIR; a pressure reading means a pad.
+   occupancy timeout) means PIR; a pressure reading means a pad. For a
+   sub-device (a child device, or one linked to a main device of the same
+   make and model), the main device's entities count too.
 3. A table of Zigbee models known to be radar or PIR (``sensor_models``,
    generated from Zigbee2MQTT's device database).
 4. The sensor's own name as its integration gives it (not the user's).
@@ -53,6 +55,8 @@ _RADAR = re.compile(
     r"|large_motion|small_motion|move_sensitivity|radar|mmwave|ld24\d\d"
     r"|(still|moving|move|static)_(human_)?(target|distance|energy)"
     r"|human_(target|distance|energy|detection)|target_count|approach_distance"
+    # A multi-target radar's per-target readings (LD2450: "Target 1 Distance").
+    r"|target_\d+_(distance|speed|angle|resolution|x|y)(_|$)"
 )
 #: A PIR's own delay or name.
 _PIR = re.compile(
@@ -106,8 +110,9 @@ class SensorFacts:
         device_class: Its device class, if any.
         manufacturer: The device's manufacturer.
         models: The device's model and model id.
-        siblings: Per other entity of the device, its unique id, translation
-            key, integration-given name and object id, normalised.
+        siblings: Per other entity of the device (and of the device it's a
+            part of, for a sub-device), its unique id, translation key and
+            integration-given name, normalised.
     """
 
     has_device: bool
@@ -119,6 +124,18 @@ class SensorFacts:
     manufacturer: str = ""
     models: tuple[str, ...] = ()
     siblings: tuple[str, ...] = ()
+
+
+def _matched(pattern: re.Pattern[str], siblings: tuple[str, ...]) -> str | None:
+    """The words in the first sibling that match, for the diagnostics' why.
+
+    Only the match, never the whole sibling: a unique id can carry a MAC or
+    other hardware id, and users paste the why into public issues.
+    """
+    for sibling in siblings:
+        if (found := pattern.search(sibling)) is not None:
+            return found.group(0).strip("_")
+    return None
 
 
 def classify(facts: SensorFacts) -> tuple[str, str]:
@@ -134,8 +151,8 @@ def classify(facts: SensorFacts) -> tuple[str, str]:
     if re.match(r"0x[0-9a-f]{16}_presence(_|$)", uid):
         return KIND_PRESENCE, "Zigbee2MQTT presence property"
     # 2. The device's other entities.
-    radar = next((s for s in facts.siblings if _RADAR.search(s)), None)
-    pir = next((s for s in facts.siblings if _PIR.search(s)), None)
+    radar = _matched(_RADAR, facts.siblings)
+    pir = _matched(_PIR, facts.siblings)
     if radar is not None:
         # The integration's name first; the unique id only when the name
         # settles nothing (a device id can carry "presence" in it).
@@ -143,7 +160,7 @@ def classify(facts: SensorFacts) -> tuple[str, str]:
             # A device with both (a PIR beside an mmWave): this one is the PIR.
             return KIND_PIR, f"the device's PIR entity (beside {radar})"
         return KIND_PRESENCE, f"radar on the same device ({radar})"
-    pad = next((s for s in facts.siblings if _PAD.search(s)), None)
+    pad = _matched(_PAD, facts.siblings)
     if pad is not None:
         if (_name_kind(own) or _name_kind(uid)) == KIND_PIR:
             # A board with a PIR beside a bed or chair pad: this one is the PIR.
@@ -183,6 +200,33 @@ def classify(facts: SensorFacts) -> tuple[str, str]:
     return KIND_PIR, "nothing on the device says otherwise"
 
 
+def _same_device(devices: dr.DeviceRegistry, device: dr.DeviceEntry) -> str | None:
+    """The device ``device`` is a part of, if it's one part of a bigger device.
+
+    An integration can split one physical device into sub-devices linked to
+    the main one (ESPHome puts each zone of a multi-zone mmWave in its own
+    area this way, #945). The radar's readings then sit on the main device,
+    so the zone's own device says nothing about what it is.
+
+    A link means the same physical device only when both belong to the same
+    config entry and are the same make and model: a sub-device copies the
+    main device's, while a Zigbee sensor is linked to its coordinator, a
+    different model whose entities say nothing about the sensor.
+    """
+    if device.via_device_id is None:
+        return None
+    via = devices.async_get(device.via_device_id)
+    if not isinstance(via, dr.DeviceEntry) or not device.model:
+        return None
+    if (via.config_entry_id, via.manufacturer, via.model) != (
+        device.config_entry_id,
+        device.manufacturer,
+        device.model,
+    ):
+        return None
+    return via.id
+
+
 def facts_for(hass: HomeAssistant, entity_id: str) -> SensorFacts:
     """Read a sensor's facts from Home Assistant's registries."""
     entities = er.async_get(hass)
@@ -208,12 +252,16 @@ def facts_for(hass: HomeAssistant, entity_id: str) -> SensorFacts:
         )
     devices = dr.async_get(hass)
     found = devices.async_get(entry.device_id)
+    device_ids = [entry.device_id]
     # A child device (HA 2026.12+) carries no manufacturer or model of its
     # own: read them from its parent.
     parent_id = getattr(found, "parent_device_id", None)
     if parent_id:
         found = devices.async_get(parent_id)
+        device_ids.append(parent_id)
     device = found if isinstance(found, dr.DeviceEntry) else None
+    if device is not None and (part_of := _same_device(devices, device)):
+        device_ids.append(part_of)
     # What the integration calls them, never the entity ids, which users
     # rename (a "hall_radar_battery" beside a PIR isn't a radar).
     siblings = tuple(
@@ -221,8 +269,9 @@ def facts_for(hass: HomeAssistant, entity_id: str) -> SensorFacts:
             f"{other.unique_id} {other.translation_key or ''}"
             f" {other.original_name or ''}"
         )
+        for device_id in device_ids
         for other in er.async_entries_for_device(
-            entities, entry.device_id, include_disabled_entities=True
+            entities, device_id, include_disabled_entities=True
         )
         if other.entity_id != entity_id
     )

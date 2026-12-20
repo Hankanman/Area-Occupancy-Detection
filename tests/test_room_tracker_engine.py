@@ -603,6 +603,43 @@ class TestReviewFixes:
         assert tracker.state.fitted_at is not None
         assert coordinator._room_tracker_adapting is False
 
+    async def test_a_failed_fit_from_before_a_kind_change_doesnt_wait(
+        self, coordinator: AreaOccupancyCoordinator, area_name: str
+    ) -> None:
+        """A kind changed while the fit ran: the room wants a new fit now."""
+        tracker = _engage(coordinator, area_name, 0.9)
+        tracker.state.history.append(0, T0, count=6)
+        tasks: list = []
+
+        def _capture(coro, _name):
+            tasks.append(coro)
+            return Mock()
+
+        with (
+            patch.object(coordinator.hass, "async_create_background_task", _capture),
+            patch(
+                "custom_components.area_occupancy.coordinator.run_adapt",
+                side_effect=RuntimeError("boom"),
+            ),
+        ):
+            coordinator._maybe_adapt_room_tracker(area_name, tracker, T0)
+            # A channel's kind changes while the fit runs, as when a related
+            # device's entities change: the next tick reconfigures the
+            # tracker, which clears the fit.
+            old = tracker.state.kinds[0]
+            new = rt.KIND_PRESENCE if old == rt.KIND_PIR else rt.KIND_PIR
+            coordinator.sensor_kind = Mock(return_value=(new, "test"))
+            coordinator._observe_room_tracker(
+                area_name,
+                coordinator.get_area(area_name),
+                T0 + timedelta(seconds=rt.STEP_SECONDS),
+            )
+            assert tracker.state.kinds[0] == new
+            assert tracker.state.fitted_at is None
+            await tasks[0]
+        assert tracker.state.fitted_at is None
+        assert coordinator._room_tracker_adapting is False
+
     def test_channels_keep_the_trackers_order(
         self, coordinator: AreaOccupancyCoordinator, area_name: str
     ) -> None:
