@@ -111,12 +111,7 @@ def _live(end: datetime) -> rt.RoomTracker:
     while tick <= end:
         looks.add(tick)
         tick += STEP
-    # Every change of the PIR's state, unavailable to off included (#917).
-    looks.update(
-        at
-        for at, _ in _changes(lambda at: PIR_ON(at) if PIR_READABLE(at) else None, end)
-        if T0 < at <= end
-    )
+    looks.update(at for at, _ in _changes(PIR_ON, end) if T0 <= at <= end)
     for now in sorted(looks):
         readable = PIR_READABLE(now)
         tracker.observe(

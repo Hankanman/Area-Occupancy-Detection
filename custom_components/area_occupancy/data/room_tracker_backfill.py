@@ -105,19 +105,6 @@ class _Cursor(Generic[T]):
             i += 1
         return False
 
-    def first_change_within(self, since: datetime, until: datetime) -> datetime | None:
-        """When it first changes in ``[since, until)``, if it does.
-
-        Doesn't move the cursor.
-        """
-        times = self._series.times
-        i = self._next
-        while i < len(times) and times[i] < until:
-            if times[i] >= since:
-                return times[i]
-            i += 1
-        return None
-
 
 @dataclass
 class RoomInputs:
@@ -236,22 +223,7 @@ def replay(
             name: any(cursor.advance(now) is True for cursor in cursors)
             for name, cursors in neighbours.items()
         }
-        # Live, the step's first look decides whether it's seen: a later
-        # readable look doesn't revise an unseen step, nor an unreadable one
-        # a seen step. A motion sensor's change before the centre is a look
-        # (it refreshes the coordinator), so a pulse just before the sensor
-        # goes unreadable keeps its step (#917).
-        first = min(
-            (
-                at
-                for cursor in motion
-                if (at := cursor.first_change_within(now - half, now)) is not None
-            ),
-            default=None,
-        )
         readable = [cursor.advance(now) is not None for cursor in motion]
-        if first is not None:
-            readable = [series.at(first) is not None for series in inputs.motion]
         observed = not motion or any(readable)
         tracker.observe(
             now,

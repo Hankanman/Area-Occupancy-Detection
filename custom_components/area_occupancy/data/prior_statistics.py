@@ -65,40 +65,32 @@ PriorSeed = Callable[[datetime], Awaitable[tuple[HourlyTotals, HourTotals]]]
 def zone_statistics_keys(
     zone_keys: Collection[str], area_keys: Collection[str]
 ) -> dict[str, str]:
-    """The statistics key of each zone's series (All Areas, the floors).
+    """Each zone's statistics key (see :func:`zone_statistics_key`)."""
+    return {zone: zone_statistics_key(zone, area_keys) for zone in zone_keys}
+
+
+def zone_statistics_key(zone_key: str, area_keys: Collection[str]) -> str:
+    """The statistics key of a zone's series (All Areas, a floor).
 
     Statistic ids allow only ``[a-z0-9_]``, so no prefix keeps a zone apart
     from every possible area id: a room named "Zone All Areas" has the id
-    ``zone_all_areas``. A zone whose key an area already uses steps aside
-    (``_zone`` is added until it is free), so the two never write one
-    series.
+    ``zone_all_areas``. A zone whose key an area already uses steps aside to
+    ``…__zone``.
 
-    The zones are keyed together, so a zone stepping aside can't land on
-    another zone's key either (#917): floors ``upper`` and ``upper_zone``
-    beside an area ``zone_floor_upper``. A zone whose own key is free keeps
-    it; the ones stepping aside go after, in order.
+    Home Assistant's area and floor ids are slugs, which never hold ``__``,
+    so a stepped-aside key is never an area's nor another zone's (#917:
+    floors ``upper`` and ``upper_zone`` beside an area ``zone_floor_upper``
+    once shared ``zone_floor_upper_zone``). It depends on no other zone, so
+    a floor gaining or losing members never moves another's series.
 
     Args:
-        zone_keys: The zones (``all_areas``, ``floor_<id>``).
+        zone_key: The zone (``all_areas``, ``floor_<id>``).
         area_keys: Every configured area's statistics key.
     """
-    natural = {zone: f"zone_{zone}" for zone in zone_keys}
-    keys = {zone: key for zone, key in natural.items() if key not in area_keys}
-    taken = set(area_keys) | set(keys.values())
-    for zone in sorted(set(natural) - set(keys)):
-        key = natural[zone]
-        while key in taken:
-            key = f"{key}_zone"
-        keys[zone] = key
-        taken.add(key)
-    return keys
-
-
-def zone_statistics_key(
-    zone_key: str, area_keys: Collection[str], zone_keys: Collection[str] = ()
-) -> str:
-    """One zone's statistics key, among ``zone_keys`` (see :func:`zone_statistics_keys`)."""
-    return zone_statistics_keys({*zone_keys, zone_key}, area_keys)[zone_key]
+    key = f"zone_{zone_key}"
+    while key in area_keys:
+        key = f"{key}__zone"
+    return key
 
 
 #: Saved with a statistics Store keyed by each area's statistics key. Area ids
@@ -122,8 +114,9 @@ def stored_by_area(
     so reading it one way throughout keeps an area from taking another's
     entry where one's name is the other's key (#917): ``{"den": "office",
     "Study": "den"}`` with a Store saved by name. Marked Stores (saved since
-    then) are keyed. An unmarked one is by name when every entry is an area's
-    name and some isn't any area's key; otherwise it is keyed.
+    then) are keyed. An unmarked one is by name when some entry is an area's
+    name and no area's key (so a removed area's leftover entry doesn't stop
+    the others restoring); otherwise it is keyed.
 
     Args:
         stored: The Store's data.
@@ -132,11 +125,8 @@ def stored_by_area(
     entries: dict[str, dict[str, Any]] = {
         k: cast(dict[str, Any], v) for k, v in stored.items() if isinstance(v, dict)
     }
-    by_name = (
-        stored.get(KEYED_MARKER) != KEYED_BY_STATISTICS_KEY
-        and bool(entries)
-        and set(entries) <= set(area_keys)
-        and not set(entries) <= set(area_keys.values())
+    by_name = stored.get(KEYED_MARKER) != KEYED_BY_STATISTICS_KEY and bool(
+        (set(entries) & set(area_keys)) - set(area_keys.values())
     )
     return {
         name: entries[lookup]

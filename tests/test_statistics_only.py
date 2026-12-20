@@ -490,26 +490,27 @@ def test_zone_statistics_equal_the_old_zone_prior(seed: int) -> None:
 def test_a_room_with_a_zone_like_id_never_shares_its_series() -> None:
     """A room named "Zone All Areas" has the id ``zone_all_areas``."""
     assert zone_statistics_key("all_areas", {"kitchen"}) == "zone_all_areas"
-    assert zone_statistics_key("all_areas", {"zone_all_areas"}) == "zone_all_areas_zone"
     assert (
-        zone_statistics_key("all_areas", {"zone_all_areas", "zone_all_areas_zone"})
-        == "zone_all_areas_zone_zone"
+        zone_statistics_key("all_areas", {"zone_all_areas"}) == "zone_all_areas__zone"
     )
 
 
 def test_two_zones_never_share_a_series() -> None:
-    """Floor ``upper`` steps aside onto floor ``upper_zone``'s key (#917)."""
-    keys = zone_statistics_keys(
-        ["all_areas", "floor_upper", "floor_upper_zone"], {"zone_floor_upper"}
-    )
+    """Floor ``upper`` stepping aside can't land on floor ``upper_zone`` (#917)."""
+    areas = {"zone_floor_upper"}
+    keys = zone_statistics_keys(["all_areas", "floor_upper", "floor_upper_zone"], areas)
     assert len(set(keys.values())) == 3
-    assert not set(keys.values()) & {"zone_floor_upper"}
-    # The zone whose own key is free keeps it.
+    assert not set(keys.values()) & areas
+    assert keys["floor_upper"] == "zone_floor_upper__zone"
     assert keys["floor_upper_zone"] == "zone_floor_upper_zone"
-    assert keys["floor_upper"] == "zone_floor_upper_zone_zone"
-    # One zone at a time gives the same as all together.
-    for zone, key in keys.items():
-        assert zone_statistics_key(zone, {"zone_floor_upper"}, keys) == key
+
+
+def test_a_zones_key_doesnt_move_when_another_zone_comes_or_goes() -> None:
+    """A floor gaining or losing members never takes another's series (#917)."""
+    areas = {"zone_floor_upper"}
+    alone = zone_statistics_keys(["floor_upper"], areas)
+    together = zone_statistics_keys(["floor_upper", "floor_upper_zone"], areas)
+    assert alone["floor_upper"] == together["floor_upper"]
 
 
 # --- The seed's hand-over ---

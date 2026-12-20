@@ -280,6 +280,42 @@ async def test_a_store_keyed_by_name_is_read_once_then_saved_by_key(
     assert set(hass_storage[key]["data"]) == {"lounge", KEYED_MARKER}
 
 
+async def test_a_removed_areas_leftover_doesnt_stop_the_others_restoring(
+    recorder_mock: Recorder, hass: HomeAssistant, hass_storage: dict
+) -> None:
+    """A Store by name with an entry for an area since removed (#917)."""
+    key = "area_occupancy.prior_statistics.entry"
+    hass_storage[key] = {
+        "version": 1,
+        "key": key,
+        "data": {
+            "Lounge": {"accumulator": {}, "seeded": True},
+            "Old Room": {"accumulator": {}, "seeded": True},
+        },
+    }
+    stats = PriorStatistics(hass, "entry")
+    await stats.async_load({"Lounge": "lounge"})
+    assert stats.series("Lounge").seeded  # type: ignore[union-attr]
+
+
+async def test_a_keyed_store_with_a_removed_area_stays_keyed(
+    recorder_mock: Recorder, hass: HomeAssistant, hass_storage: dict
+) -> None:
+    """Saved by key before the marker, one area since removed."""
+    key = "area_occupancy.prior_statistics.entry"
+    hass_storage[key] = {
+        "version": 1,
+        "key": key,
+        "data": {
+            "lounge": {"accumulator": {}, "seeded": True},
+            "old_room": {"accumulator": {}, "seeded": True},
+        },
+    }
+    stats = PriorStatistics(hass, "entry")
+    await stats.async_load({"Lounge": "lounge"})
+    assert stats.series("Lounge").seeded  # type: ignore[union-attr]
+
+
 async def test_one_areas_name_as_anothers_key_takes_nothing_of_it(
     recorder_mock: Recorder, hass: HomeAssistant, hass_storage: dict
 ) -> None:
