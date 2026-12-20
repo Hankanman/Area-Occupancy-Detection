@@ -515,12 +515,61 @@ class TestSleepPresenceSensor:
         )
         sensor = self._make_sensor(hass, coordinator, person)
         self._asleep_outside_window(hass, sensor)
+        coordinator.data = {coordinator.get_area_names()[0]: {}}
         area = sensor._get_area()
         assert area is not None
         with patch.object(type(area), "occupied_without_sleep", return_value=False):
             assert sensor._evaluate_sleep_state() is False
         with patch.object(type(area), "occupied_without_sleep", return_value=True):
             assert sensor._evaluate_sleep_state() is True
+
+    def test_before_the_first_refresh_the_restored_state_stays(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A restart during a lie-in doesn't blip off before the tracker steps."""
+        person = PersonConfig(
+            person_entity="person.test",
+            sleep_sensors=["binary_sensor.in_bed"],
+            sleep_area_id="bedroom",
+        )
+        sensor = self._make_sensor(hass, coordinator, person)
+        self._asleep_outside_window(hass, sensor)
+        coordinator.data = None  # type: ignore[assignment]
+        area = sensor._get_area()
+        assert area is not None
+        with patch.object(type(area), "occupied_without_sleep", return_value=False):
+            sensor._attr_is_on = True
+            assert sensor._evaluate_sleep_state() is True
+            sensor._attr_is_on = False
+            assert sensor._evaluate_sleep_state() is False
+
+    def test_on_its_tracker_the_room_holds_until_the_clear_level(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """The area's own levels, with the sensor's state as the latch (#895)."""
+        area = coordinator.get_area(coordinator.get_area_names()[0])
+        assert area is not None
+        name = area.area_name
+        with (
+            patch.object(type(area), "room_tracker", return_value=Mock()),
+            patch.object(type(coordinator), "on_threshold", return_value=0.65),
+            patch.object(type(coordinator), "clear_threshold", return_value=0.03),
+            patch.object(type(coordinator), "occupied_latch", return_value=True),
+        ):
+            for reading, held, expected in (
+                (0.70, False, True),  # past the learned on level
+                (0.55, False, False),  # past the slider, short of the on level
+                (0.20, True, True),  # dipping while on: held
+                (0.02, True, False),  # below the clear level: off
+            ):
+                with patch.object(
+                    type(area), "presence_probability", return_value=reading
+                ):
+                    assert area.occupied_without_sleep(held=held) is expected, (
+                        name,
+                        reading,
+                        held,
+                    )
 
     def test_the_rooms_reading_leaves_sleep_and_environment_out(
         self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator

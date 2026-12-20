@@ -625,15 +625,30 @@ class Area:
             occupancy_boost=0.0,
         )
 
-    def occupied_without_sleep(self) -> bool:
+    def occupied_without_sleep(self, *, held: bool = False) -> bool:
         """Whether the room's presence evidence, leaving sleep out, reads occupied.
 
         For sleep presence outside the sleep window (#895): motion, media,
         doors, appliances and the room tracker, never the sleep sensor itself
         (it would hold the room on and so itself) nor the environmental
         sensors (a temperature reading alone can't say someone is there).
+
+        On its room tracker the levels are the area's own, as
+        :meth:`occupied`: on at the learned on level, and with ``held`` (the
+        caller already on) until the clear level, so a quiet room's dipping
+        belief doesn't flip it on every tick. Not the area's latch, which
+        the sleep sensor's own contribution holds.
+
+        Args:
+            held: Whether the caller is already on.
         """
-        return self.presence_probability(without_sleep=True) >= self.threshold()
+        probability = self.presence_probability(without_sleep=True)
+        if self.room_tracker() is None:
+            return probability >= self.config.threshold
+        coordinator = self.coordinator
+        if probability >= coordinator.on_threshold(self.area_name, self):
+            return True
+        return held and probability >= coordinator.clear_threshold(self.area_name)
 
     def threshold(self) -> float:
         """Return the current occupancy threshold (0.0-1.0) for this area.

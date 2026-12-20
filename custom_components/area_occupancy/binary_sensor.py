@@ -466,8 +466,14 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
             return False
         if self._in_sleep_window():
             return True
+        if not self._coordinator.data:
+            # Before the first refresh the room tracker hasn't stepped, so
+            # its reading isn't the room's yet: keep the restored state.
+            return bool(self._attr_is_on)
         area = self._get_area()
-        return area is not None and area.occupied_without_sleep()
+        return area is not None and area.occupied_without_sleep(
+            held=bool(self._attr_is_on)
+        )
 
     def _sleep_sensors_say_asleep(self) -> bool:
         """Whether any person at home (or of unknown presence) reads asleep."""
