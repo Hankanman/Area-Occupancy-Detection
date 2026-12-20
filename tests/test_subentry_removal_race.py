@@ -114,5 +114,15 @@ async def test_platform_skips_an_area_whose_subentry_was_removed(
         hass, two_area_entry, _strict_add(two_area_entry, added)
     )
 
-    assert added, "the remaining area's entities should still be added"
-    assert all(sub != kitchen for _, sub in added)
+    living = next(iter(two_area_entry.subentries))
+    per_area = [
+        (e, sub)
+        for e, sub in added
+        if e._area_name in ("Living Room", "Kitchen")  # noqa: SLF001
+    ]
+    assert per_area, "the remaining area's entities should still be added"
+    # Nothing for the removed area, and the remaining area's entities under
+    # its own subentry; aggregates (All Areas, floors) stay on the entry.
+    assert all(e._area_name == "Living Room" for e, _ in per_area)  # noqa: SLF001
+    assert all(sub == living for _, sub in per_area)
+    assert all(sub is None for e, sub in added if (e, sub) not in per_area)
