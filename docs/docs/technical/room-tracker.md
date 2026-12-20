@@ -60,7 +60,10 @@ PIR delay such as occupied-to-unoccupied delay or occupancy timeout means
 PIR; a pressure or FSR reading means a pad). For a sensor on a sub-device
 (a child device, or one linked to a main device of the same make and model,
 as ESPHome does for each zone of a multi-zone mmWave), the main device's
-entities count too (#945). Next comes a table of Zigbee models
+entities count too (#945). On a radar, a `motion` class entity beside an
+`occupancy` or `presence` binary sensor is the radar's movement output and
+reads as a PIR (#926); a lone one stays presence. Next comes a table of
+Zigbee models
 generated from Zigbee2MQTT's device database
 (`scripts/generate_sensor_models.py`); the sensor's own name from its
 integration; a `motion` device class (PIR) or `presence` one (presence); and,
