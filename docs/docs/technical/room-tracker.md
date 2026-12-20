@@ -105,6 +105,15 @@ that silence read as the room emptying, and the room cleared 6–13 minutes
 after they sat down. The cost: a sensor stuck on holds the room until it
 goes off or the health check flags it stuck.
 
+**Nor does a quiet presence sensor beside a held one (#945):** the same
+rule covers a presence channel. A mmWave that loses someone sitting at a
+desk drops out many times a day while the PC they're using stays in use.
+Once fitted, a presence sensor held on is nearly as likely in an empty room
+as an occupied one, so it added little back, while each dropout was strong
+evidence of empty: one study's fit took the room to 0.05 % within minutes
+of each dropout, about 25 flips in 6 hours. Media channels are not covered:
+a TV going off is still evidence.
+
 **A sensor staying on never favours empty (#850):** for every motion and
 presence channel, P(on | active or still, previous on) is raised to at least
 P(on | empty, previous on), by day and by night, in the fit and in a stored
