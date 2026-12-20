@@ -845,9 +845,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {key: zone for key, zone in zones.items() if zone[1]}
 
     def zone_statistics_key(self, zone_key: str) -> str:
-        """The statistics key of a zone's series, clear of every area's."""
+        """The statistics key of a zone's series, clear of every area's and zone's."""
         return zone_statistics_key(
-            zone_key, {area.statistics_key for area in self.areas.values()}
+            zone_key,
+            {area.statistics_key for area in self.areas.values()},
+            self.zone_members(),
         )
 
     def _prune_learned_state(self) -> None:

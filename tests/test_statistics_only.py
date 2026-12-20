@@ -39,7 +39,10 @@ from custom_components.area_occupancy.data.occupancy_statistics import (
     priors_from_hours,
     utc,
 )
-from custom_components.area_occupancy.data.prior_statistics import zone_statistics_key
+from custom_components.area_occupancy.data.prior_statistics import (
+    zone_statistics_key,
+    zone_statistics_keys,
+)
 from custom_components.area_occupancy.database_seed import (
     SeedSource,
     copy_database,
@@ -492,6 +495,21 @@ def test_a_room_with_a_zone_like_id_never_shares_its_series() -> None:
         zone_statistics_key("all_areas", {"zone_all_areas", "zone_all_areas_zone"})
         == "zone_all_areas_zone_zone"
     )
+
+
+def test_two_zones_never_share_a_series() -> None:
+    """Floor ``upper`` steps aside onto floor ``upper_zone``'s key (#917)."""
+    keys = zone_statistics_keys(
+        ["all_areas", "floor_upper", "floor_upper_zone"], {"zone_floor_upper"}
+    )
+    assert len(set(keys.values())) == 3
+    assert not set(keys.values()) & {"zone_floor_upper"}
+    # The zone whose own key is free keeps it.
+    assert keys["floor_upper_zone"] == "zone_floor_upper_zone"
+    assert keys["floor_upper"] == "zone_floor_upper_zone_zone"
+    # One zone at a time gives the same as all together.
+    for zone, key in keys.items():
+        assert zone_statistics_key(zone, {"zone_floor_upper"}, keys) == key
 
 
 # --- The seed's hand-over ---

@@ -73,7 +73,7 @@ from .data.prior_statistics import (
     STORE_VERSION as PRIOR_STATISTICS_STORE_VERSION,
     ZONE_STORE_KEY_PREFIX,
     recorder_ready,
-    zone_statistics_key,
+    zone_statistics_keys,
 )
 from .data.room_tracker import preload_defaults
 from .data.sensor_statistics import (
@@ -415,8 +415,8 @@ async def _async_remove_prior_statistics(
                 for area_data in area_configs
                 if (area_id := area_data.get(CONF_AREA_ID))
             }
-            for zone in floors:
-                clear_area_statistics(hass, zone_statistics_key(zone, area_keys))
+            for key in zone_statistics_keys(floors, area_keys).values():
+                clear_area_statistics(hass, key)
     except Exception:
         _LOGGER.exception(
             "Failed to remove prior statistics during entry removal %s",
