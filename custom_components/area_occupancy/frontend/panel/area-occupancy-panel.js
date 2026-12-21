@@ -1301,7 +1301,8 @@ class AreaOccupancyPanel extends HTMLElement {
     const current = this._tab === "plan" && !notice ? this._planElement() : null;
     // Editing shapes, a refetched plan goes to the element in place, so a
     // drag under way, the selection and the focus all carry on.
-    if (current && (current.plan === this._plan.data || (this._plan.outlines && this._plan.data))) {
+    const sameFrame = this._plan.frameKey === this._planFrameKey();
+    if (current && (current.plan === this._plan.data || (this._plan.outlines && this._plan.data && sameFrame))) {
       current.areas = this._data?.areas ?? [];
       if (current.plan !== this._plan.data) current.plan = this._plan.data;
       if (this._plan.outlines) this._plan.selection = current.selection;
@@ -2625,14 +2626,23 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   /** Rooms, floors, neighbours and the saved layout (when the tab opens). */
-  async _fetchPlan() {
+  /** The plan fetched (again, after one in flight): settles once it's in. */
+  _fetchPlan() {
     const state = this._plan;
-    if (!this._hass) return;
+    if (!this._hass) return Promise.resolve();
     if (state.loading) {
       // One in flight may be answered too late to count: fetch again after.
       state.again = true;
-      return;
+      return state.pending ?? Promise.resolve();
     }
+    state.pending = this._fetchPlanOnce().finally(() => {
+      if (!state.loading) state.pending = null;
+    });
+    return state.pending;
+  }
+
+  async _fetchPlanOnce() {
+    const state = this._plan;
     state.loading = true;
     // An edit made while this is in flight is newer than its reply.
     const revision = state.revision ?? 0;
@@ -2659,7 +2669,8 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     if (state.again && !state.saving) {
       state.again = false;
-      this._fetchPlan();
+      // Chained, so whoever waits on this fetch waits for that one too.
+      await this._fetchPlanOnce();
       return;
     }
     if (this._tab === "plan") this._renderContent();
@@ -2751,8 +2762,20 @@ class AreaOccupancyPanel extends HTMLElement {
     this._renderContent();
   }
 
+  /**
+   * What the plan's card shows round the floor plan: while it's unchanged,
+   * a refetched plan can go to the element in place (editing shapes).
+   */
+  _planFrameKey() {
+    const state = this._plan;
+    const data = state.data;
+    if (!data) return "";
+    return JSON.stringify([data.source, data.drawn, state.saveError, state.suggestError, data.neighbour_suggestions ?? []]);
+  }
+
   _renderPlan() {
     const state = this._plan;
+    state.frameKey = this._planFrameKey();
     if (!state.data) {
       if (state.error) {
         return `<ha-alert alert-type="error" title="Could not load the floor plan">${escape(state.error)}</ha-alert>`;

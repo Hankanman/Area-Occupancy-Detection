@@ -109,6 +109,12 @@ const escape = (text) =>
 // counts as someone moving between them.
 export const MOVE_WINDOW_MS = 120000;
 const PULSE_MS = 1600;
+/**
+ * Outline saves, numbered across the page: a refusal names its save, and
+ * only the latest one's counts, however many elements have come and gone.
+ */
+let outlineSaves = 0;
+
 /** Two presses on one outline handle within this long: a double-click. */
 const DOUBLE_MS = 450;
 // Drawing scale: pixels to a metre. A WC (about 1 x 1.8 m) still has room
@@ -514,7 +520,8 @@ class AodFloorPlan extends HTMLElement {
    */
   outlineRefused(message, seq) {
     if (seq !== undefined && seq !== this._saveSeq) return;
-    this._outlinePoints = null;
+    // Mid-drag, the shape being drawn is newer: only say why.
+    if (!this._dragging) this._outlinePoints = null;
     this._note = message;
     if (this._plan) this._render();
   }
@@ -1104,7 +1111,8 @@ class AodFloorPlan extends HTMLElement {
     else this._selectAfter = area;
     this._note = "";
     this._focusAfter = focus ?? null;
-    this._saveSeq = (this._saveSeq ?? 0) + 1;
+    outlineSaves += 1;
+    this._saveSeq = outlineSaves;
     this._renderDrawn();
     this.dispatchEvent(
       new CustomEvent("outline-save", {
@@ -1254,7 +1262,9 @@ class AodFloorPlan extends HTMLElement {
       const areaId = add.dataset.addRoom;
       const area = this._plan.areas.find((a) => a.area_id === areaId);
       // On the area's floor in the plan, if it has one, right of its rooms.
-      const floor = (this._plan.building?.floors || []).find((f) => f.ha_floor && f.ha_floor === area?.floor_id);
+      // Its HA floor's, as the server places it; an area on none goes on
+      // the plan's floor that isn't tied to one.
+      const floor = (this._plan.building?.floors || []).find((f) => (area?.floor_id ? f.ha_floor === area.floor_id : !f.ha_floor));
       this._saveOutline(newRoom((floor?.rooms || []).map((r) => r.points)), { areaId });
       return true;
     }
