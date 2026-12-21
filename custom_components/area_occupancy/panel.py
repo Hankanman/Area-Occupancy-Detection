@@ -83,12 +83,15 @@ from .const import (
 from .data.activity import ActivityId
 from .data.entity_type import AnalysisStatus
 from .data.floor_plan import (
+    MAX_ROOM_POINTS,
     PlanContext,
     apply_rects,
     clean_building,
+    clean_outline,
     for_page,
     migrate_v1,
     rects_of,
+    set_outline,
 )
 from .data.forecast import build_area_time_priors
 from .data.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
@@ -165,6 +168,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             ws_health,
             ws_floor_plan,
             ws_floor_plan_save,
+            ws_floor_plan_save_outline,
             ws_floor_plan_dismiss,
             ws_tags,
             ws_prompts,
@@ -1269,6 +1273,67 @@ async def ws_floor_plan_save(
         )
         await _floor_plan_store(hass).async_save(building)
     connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})
+
+
+_FLOOR_PLAN_OUTLINE_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/floor_plan/save_outline",
+    vol.Required("area_id"): str,
+    # Corners in metres (x right, z down), in order round the room.
+    vol.Required("points"): vol.All(
+        [vol.All([vol.Coerce(float)], vol.Length(min=2, max=2))],
+        vol.Length(min=3, max=MAX_ROOM_POINTS),
+    ),
+    # Whether its walls' lengths were measured, not estimated.
+    vol.Optional("measured", default=False): bool,
+}
+
+
+@websocket_command(_FLOOR_PLAN_OUTLINE_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_floor_plan_save_outline(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Give one area's room any outline (#931), checked first.
+
+    The outline must be a simple polygon, overlapping no other room on its
+    floor; otherwise nothing is saved and the reply says what's wrong.
+    """
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
+    if (await _neonplan(hass)).building is not None:
+        connection.send_error(
+            msg["id"], "read_only", "The floor plan comes from NeonPlan 3D"
+        )
+        return
+    shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+    if msg["area_id"] not in shown:
+        connection.send_error(msg["id"], "not_found", "No such area")
+        return
+    points = clean_outline(msg["points"])
+    if points is None:
+        connection.send_error(
+            msg["id"], "invalid_format", "The corners must lie within 1 km"
+        )
+        return
+    async with _floor_plan_lock(hass):
+        building, problem = set_outline(
+            await _load_building(hass),
+            msg["area_id"],
+            points,
+            msg["measured"],
+            _plan_context(hass),
+        )
+        if problem is None:
+            await _floor_plan_store(hass).async_save(building)
+    if problem is not None:
+        connection.send_error(msg["id"], "invalid_format", problem)
+        return
+    connection.send_result(msg["id"], {"area_id": msg["area_id"], "points": points})
 
 
 _FLOOR_PLAN_DISMISS_SCHEMA: VolDictType = {
