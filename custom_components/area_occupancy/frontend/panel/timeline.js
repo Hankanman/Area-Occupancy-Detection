@@ -241,6 +241,32 @@ export function stateAt(pts, t) {
   return found ? found.s : null;
 }
 
+/**
+ * A button's presses as pulse-length bands. ``button`` states are the
+ * press time itself, so every row is a press; ``event`` states are the
+ * action, where only a change from the carried-in state is a new press
+ * (a repeated action leaves no row in the recorder). Each press shades
+ * for the area's button pulse duration, clipped to the window.
+ */
+function pressSegments(pts, start, end, pulseMs) {
+  const out = [];
+  pts.forEach((p, i) => {
+    if (UNAVAILABLE.has(p.s)) return;
+    const parsed = Date.parse(p.s);
+    let at = null;
+    if (Number.isFinite(parsed)) {
+      at = parsed;
+    } else if (i > 0 && p.s !== pts[i - 1].s) {
+      at = p.t;
+    }
+    if (at === null) return;
+    const from = Math.max(at, start);
+    const to = Math.min(at + pulseMs, end);
+    if (to > from) out.push({ from, to });
+  });
+  return out;
+}
+
 /** Runs of one classification: [{from, to, kind}], adjacent runs merged. */
 function runs(pts, end, classify) {
   const out = [];
@@ -313,10 +339,16 @@ export function buildModel(history, detail, rangeKey, now = Date.now()) {
       // active range, so it is a line; an unlearned one is still a line,
       // since its value says more than the range test.
       const numeric = Boolean(sensor.active_range);
+      const pulseMs =
+        sensor.input_type === "button"
+          ? (Number(sensor.button_pulse_duration) || 5) * 1000
+          : 0;
       const segments = numeric
         ? []
-        : runs(pts, end, (s) => (UNAVAILABLE.has(s) ? "off" : isActive(sensor, s) ? "on" : "off"))
-            .filter((r) => r.kind === "on");
+        : pulseMs
+          ? pressSegments(pts, start, end, pulseMs)
+          : runs(pts, end, (s) => (UNAVAILABLE.has(s) ? "off" : isActive(sensor, s) ? "on" : "off"))
+              .filter((r) => r.kind === "on");
       const values = numeric ? pts.map((p) => Number(p.s)).filter(Number.isFinite) : [];
       // A caller's explicit slot (a room) takes the categorical palette;
       // a sensor takes its family's hue, shaded by how many came before.
@@ -484,6 +516,10 @@ export function readout(series, state, hass) {
     const text = Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1);
     return unit ? `${text} ${unit}` : text;
   }
+  if (series.sensor.input_type === "button") {
+    // button.* states are the press timestamp; event.* states the action.
+    return Number.isFinite(Date.parse(state)) ? "pressed" : state.replace(/_/g, " ");
+  }
   if (isActive(series.sensor, state)) return series.sensor.active_label ?? "active";
   return series.sensor.idle_label ?? state.replace(/_/g, " ");
 }
@@ -523,7 +559,11 @@ export function tooltipHtml(model, t, { hidden, hass, areaName, probabilityLabel
     .filter((s) => !hidden.has(s.sensor.entity_id))
     .map((s) => {
       const state = stateAt(s.pts, t);
-      const active = !s.numeric && state !== null && isActive(s.sensor, state);
+      const pressed =
+        s.sensor.input_type === "button" &&
+        (s.segments || []).some((r) => t >= r.from && t < r.to);
+      const active =
+        !s.numeric && state !== null && (pressed || isActive(s.sensor, state));
       return `<div class="tip-row${active || s.numeric ? "" : " idle"}">${swatch(s)}<span class="tip-name">${escape(shortName(s.sensor.name, areaName))}</span><span class="tip-value">${escape(readout(s, state, hass))}</span></div>`;
     })
     .join("");

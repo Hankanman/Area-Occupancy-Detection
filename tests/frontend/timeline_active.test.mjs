@@ -81,3 +81,57 @@ test("sensors without open/closed active states are not remapped", () => {
     [[sec("11:15") * 1000, sec("11:25") * 1000]],
   );
 });
+
+// Buttons have no on/off: their press shades a pulse instead. button.*
+// states are the press timestamp itself, event.* states the action.
+const button = {
+  entity_id: "button.hall_button",
+  name: "Hall button",
+  input_type: "button",
+  active_states: ["on"],
+  button_pulse_duration: 30,
+};
+
+test("a button press is shaded for its pulse", () => {
+  const s = series(button, [
+    { s: "2026-12-16T11:00:00+00:00", lu: sec("11:00") },
+    { s: "2026-12-16T11:20:00+00:00", lu: sec("11:20") },
+  ]);
+  assert.deepEqual(
+    s.segments.map((r) => [r.from, r.to]),
+    [
+      [sec("11:00") * 1000, sec("11:00") * 1000 + 30000],
+      [sec("11:20") * 1000, sec("11:20") * 1000 + 30000],
+    ],
+  );
+  assert.equal(readout(s, "2026-12-16T11:20:00+00:00"), "pressed");
+});
+
+test("a button press older than its pulse leaves no mark", () => {
+  const s = series(button, [
+    { s: "2026-12-16T10:00:00+00:00", lu: sec("10:00") },
+    { s: "2026-12-16T11:30:00+00:00", lu: sec("11:30") },
+  ]);
+  assert.deepEqual(
+    s.segments.map((r) => [r.from, r.to]),
+    [[sec("11:30") * 1000, sec("11:30") * 1000 + 30000]],
+  );
+});
+
+test("an event button shades each new action for its pulse", () => {
+  const s = series(
+    { ...button, entity_id: "event.hall_button", active_states: ["single"] },
+    [
+      { s: "single", lu: sec("11:00") },
+      { s: "double", lu: sec("11:20") },
+      { s: "double", lu: sec("11:45") },
+    ],
+  );
+  // The first row is the state in force at the window's start, not a
+  // press; a repeated action leaves no row in the recorder.
+  assert.deepEqual(
+    s.segments.map((r) => [r.from, r.to]),
+    [[sec("11:20") * 1000, sec("11:20") * 1000 + 30000]],
+  );
+  assert.equal(readout(s, "double"), "double");
+});
