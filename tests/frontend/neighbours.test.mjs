@@ -118,3 +118,61 @@ test("room names are escaped", () => {
   assert.ok(!html.includes("<b>"));
   assert.match(html, /data-neighbour-area="&lt;b&gt;&quot;Den&quot;"/);
 });
+
+const at = (text) => Date.parse(text); // local time, as the summary reads it
+
+test("the latest periods are the ones named, and hours are said", () => {
+  const runs = [];
+  for (let h = 1; h <= 13; h += 2) {
+    const hh = String(h).padStart(2, "0");
+    runs.push({ from: at(`2026-12-16T${hh}:00`), to: at(`2026-12-16T${hh}:20`), kind: "occupied" });
+  }
+  const said = roomSummary("Hall", runs, "en-GB");
+  assert.match(said, /occupied for 2 h 20 min in all/);
+  assert.match(said, /13:00 to 13:20/);
+  assert.doesNotMatch(said, /01:00 to 01:20/);
+});
+
+test("a window over midnight names the day", () => {
+  const said = roomSummary(
+    "Hall",
+    [
+      { from: at("2026-12-15T23:00"), to: at("2026-12-15T23:50"), kind: "clear" },
+      { from: at("2026-12-15T23:50"), to: at("2026-12-16T00:10"), kind: "occupied" },
+    ],
+    "en-GB"
+  );
+  assert.match(said, /Tue.*23:50 to Wed.*00:10/);
+});
+
+test("a visit under a minute is not said as one time to itself", () => {
+  const runs = [{ from: at("2026-12-16T01:00:05"), to: at("2026-12-16T01:00:25"), kind: "occupied" }];
+  const said = roomSummary("Hall", runs, "en-GB");
+  assert.doesNotMatch(said, /01:00 to 01:00/);
+  assert.match(said, /briefly at 01:00/);
+  const html = neighbourHtml(
+    [rooms[1]],
+    { history: { "binary_sensor.hall": [row("11:30", "on"), { lu: ms("11:30") / 1000 + 20, s: "off" }] }, at: end, error: null },
+    model,
+    "1h",
+    end
+  );
+  assert.doesNotMatch(html, /title="Occupied (\d\d:\d\d) – \1"/);
+});
+
+test("a failed refresh stops the strips where they were fetched", () => {
+  // Recent enough not to count as old history on its own.
+  const data = { history: { "binary_sensor.hall": [row("10:00", "on")] }, at: end - 30e3, error: "timed out" };
+  const html = neighbourHtml([rooms[1]], data, model, "1h", null, end);
+  assert.match(html, /neighbour-run none/);
+});
+
+test("the spoken label names the window", () => {
+  assert.match(neighbourHtml([rooms[1]], null, model, "1h"), /aria-label="Last 1 h\./);
+});
+
+test("history reaching no further than before the window is all no data", () => {
+  assert.deepEqual(roomRuns([row("10:00", "on")], start, end, start - 60e3), [
+    { from: start, to: end, kind: "none" },
+  ]);
+});

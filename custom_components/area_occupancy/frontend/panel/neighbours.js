@@ -10,6 +10,12 @@ import { historyRequest, stateRuns, windowLabel } from "./timeline.js";
 /** How many occupied periods a strip's spoken summary names, latest ones. */
 const SPOKEN_PERIODS = 5;
 
+/**
+ * Held history older than this (well over the panel's 30 s refresh) is not
+ * carried on: after that nothing has confirmed the rooms stayed as they were.
+ */
+const STALE_MS = 2 * 60e3;
+
 const escape = (text) =>
   String(text ?? "").replace(
     /[&<>"']/g,
@@ -53,6 +59,13 @@ const clock = (t, lang, withDay) =>
     minute: "2-digit",
   }).format(t);
 
+/** A period's ends as text; under a minute they read the same. */
+function span(r, lang, withDay) {
+  const from = clock(r.from, lang, withDay);
+  const to = clock(r.to, lang, withDay);
+  return { from, to, brief: from === to };
+}
+
 function lengthText(ms) {
   const minutes = Math.round(ms / 60e3);
   if (minutes < 1) return "under a minute";
@@ -61,7 +74,7 @@ function lengthText(ms) {
 }
 
 /** A strip in words, for a screen reader. */
-export function roomSummary(name, runs, lang = navigator.language || "en") {
+export function roomSummary(name, runs, lang = navigator.language || "en", now = null) {
   const occupied = runs.filter((r) => r.kind === "occupied");
   const total = (list) => list.reduce((sum, r) => sum + r.to - r.from, 0);
   const missing = total(runs.filter((r) => r.kind === "none"));
@@ -69,7 +82,11 @@ export function roomSummary(name, runs, lang = navigator.language || "en") {
   const withDay = runs.length > 0 && new Date(runs[0].from).getDate() !== new Date(runs.at(-1).to - 1).getDate();
   const periods = occupied
     .slice(-SPOKEN_PERIODS)
-    .map((r) => `${clock(r.from, lang, withDay)} to ${clock(r.to, lang, withDay)}`)
+    .map((r) => {
+      const { from, to, brief } = span(r, lang, withDay);
+      if (r.to === now) return `${from} to now`;
+      return brief ? `briefly at ${from}` : `${from} to ${to}`;
+    })
     .join(", ");
   const earlier = occupied.length - SPOKEN_PERIODS;
   const said = occupied.length
@@ -87,7 +104,9 @@ function stripHtml(runs, start, end) {
     .filter((r) => r.kind !== "clear") // the track itself reads as clear
     .map((r) => {
       const label = r.kind === "occupied" ? "Occupied" : "No data";
-      return `<div class="neighbour-run ${r.kind}" title="${label} ${escape(clock(r.from, lang))} – ${escape(clock(r.to, lang))}"
+      const { from, to, brief } = span(r, lang);
+      const when = brief ? `briefly at ${from}` : `${from} – ${to}`;
+      return `<div class="neighbour-run ${r.kind}" title="${label} ${escape(when)}"
         style="inset-inline-start: ${pct(r.from - start)}%; width: max(1px, ${pct(r.to - r.from)}%)"></div>`;
     })
     .join("");
@@ -100,19 +119,21 @@ function stripHtml(runs, start, end) {
  * drawn graph's, `rangeKey` and `windowEnd` (null: live) name the window.
  * No rooms: nothing at all.
  */
-export function neighbourHtml(rooms, data, model, rangeKey, windowEnd = null) {
+export function neighbourHtml(rooms, data, model, rangeKey, windowEnd = null, now = Date.now()) {
   if (!rooms.length) return "";
   const { start, end } = model;
   const when = windowLabel(rangeKey, windowEnd);
   const loaded = Boolean(data?.history);
-  // A failed refresh stops the strips at the last good fetch, as the graph does.
-  const until = data?.error ? data.at : end;
+  // A failed refresh, or history gone old, stops the strips at its fetch.
+  const until = data && (data.error || end - data.at > STALE_MS) ? data.at : end;
+  // The graph's right edge is this moment: a room still occupied there is so "to now".
+  const openEnd = windowEnd === null && now - end < STALE_MS ? end : null;
   const rows = rooms
     .map((room) => {
       const ready = loaded || !room.entity_id;
       const runs = ready ? roomRuns(data?.history?.[room.entity_id], start, end, until) : [];
       const waiting = data?.error ? "history not loaded" : "loading";
-      const label = `${when}. ${ready ? roomSummary(room.name, runs) : `${room.name}: ${waiting}.`}`;
+      const label = `${when}. ${ready ? roomSummary(room.name, runs, undefined, openEnd) : `${room.name}: ${waiting}.`}`;
       return `
         <button type="button" class="neighbour-name" data-neighbour-area="${escape(room.name)}"
           title="Open ${escape(room.name)}">${escape(room.name)}</button>

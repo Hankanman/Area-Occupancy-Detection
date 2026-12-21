@@ -47,6 +47,7 @@ import {
 import { activityLabel, nearestPoint, snapPoints, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
 import { connectionLost, errorText } from "./errors.js";
 import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
+import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
 import { isDrawn } from "./plan-geometry.js";
 import "./config.js";
@@ -350,9 +351,8 @@ class AreaOccupancyPanel extends HTMLElement {
     // History for the area tab's timeline: `key` is "<area>|<range>".
     this._timeline = { key: null, history: null, error: null, tried: 0, loading: false };
     this._home = { data: null, error: null, tried: 0, loading: false };
-    // The neighbouring rooms' history under an area's timeline (#838): `key`
-    // is the window it was fetched for, `asked` the one last asked for.
-    this._neighbours = { key: null, history: null, at: 0, error: null, asked: null, tried: 0 };
+    // The neighbouring rooms' history under an area's timeline (#838).
+    this._neighbours = new NeighbourHistory(TIMELINE_REFRESH_MS);
     // Where the timeline's window ends (epoch ms), or null for live (now).
     this._timelineEnd = null;
     this._timelineModel = null;
@@ -682,42 +682,44 @@ class AreaOccupancyPanel extends HTMLElement {
     this._fetchNeighbours();
   }
 
-  /** The rooms around the area on show, and the key of their window's history. */
-  _neighbourWindow() {
-    const detail = this._tab === "area" ? this._timelineSource()?.detail : null;
-    const rooms = detail ? neighbourRooms(detail, this._data?.areas) : [];
-    const ids = rooms.map((r) => r.entity_id).join(",");
-    return { rooms, key: `${detail?.area_id}|${this._range}|${this._timelineEnd ?? "live"}|${ids}` };
+  /**
+   * Where a graph whose latest refresh failed stops (ms): its last good
+   * fetch, rather than carrying those states on as if current. Else null.
+   */
+  _staleAt(source) {
+    const state = this._timeline;
+    const current = state.key === this._timelineKey(source);
+    return current && state.history && state.error && state.at ? state.at : null;
   }
 
   /**
-   * Their history, asked for only after the graph's own, so it never holds
-   * the graph up. A request still pending for another window is left to
-   * finish and its answer dropped.
+   * The rooms around the area on show, the end of the graph's window (null:
+   * live) and the key of their history for it.
    */
+  _neighbourWindow() {
+    const source = this._tab === "area" ? this._timelineSource() : null;
+    const detail = source?.detail;
+    const rooms = detail ? neighbourRooms(detail, this._data?.areas) : [];
+    // A graph frozen by a failed refresh takes the rooms up to the same moment.
+    const end = this._timelineEnd ?? (source ? this._staleAt(source) : null);
+    const ids = rooms.map((r) => r.entity_id).join(",");
+    return { rooms, end, key: `${detail?.area_id}|${this._range}|${end ?? "live"}|${ids}` };
+  }
+
+  /** Their history, asked for only after the graph's own, so it never holds the graph up. */
   async _fetchNeighbours() {
-    const { rooms, key } = this._neighbourWindow();
-    const end = this._timelineEnd ?? Date.now();
-    const request = neighbourRequest(rooms, this._range, end);
-    if (!this._hass || !request) return;
-    const state = this._neighbours;
-    if (state.asked === key) {
-      // A past window, once fetched, stays; otherwise throttled like the graph.
-      if (this._timelineEnd !== null && state.key === key && !state.error) return;
-      if (Date.now() - state.tried < TIMELINE_REFRESH_MS) return;
-    }
-    state.asked = key;
-    state.tried = Date.now();
-    let result;
-    try {
-      result = { history: await this._hass.callWS(request), at: end, error: null };
-    } catch (err) {
-      result = { error: errorText(err) };
-    }
-    if (key !== this._neighbourWindow().key) return;
-    if (result.error && state.key !== key) Object.assign(state, { history: null, at: 0 });
-    Object.assign(state, { key, ...result });
-    this._renderContent();
+    if (!this._hass) return;
+    const { rooms, end, key } = this._neighbourWindow();
+    const until = end ?? Date.now();
+    const changed = await this._neighbours.fetch({
+      key,
+      request: neighbourRequest(rooms, this._range, until),
+      end: until,
+      fixed: end !== null,
+      call: (request) => this._hass.callWS(request),
+      current: () => this._neighbourWindow().key,
+    });
+    if (changed) this._renderContent();
   }
 
   /** The window the area's timeline shows, as [start, end] in ms. */
@@ -1838,9 +1840,8 @@ class AreaOccupancyPanel extends HTMLElement {
     const current = state.key === this._timelineKey(source);
     const now = Date.now();
     const end = this._timelineEnd;
-    // A live window whose latest refresh failed stops at the last good fetch,
-    // rather than carrying its last states on to now as if they were current.
-    const stale = Boolean(current && state.history && state.error && state.at);
+    // A live window whose latest refresh failed stops at the last good fetch.
+    const stale = this._staleAt(source) !== null;
     const drawnEnd = end ?? (stale ? state.at : now);
     // Only an area's own timeline takes tags, not the home's.
     const taggable = Boolean(detail.area_id) && !source.name.startsWith("@");
@@ -1911,8 +1912,7 @@ class AreaOccupancyPanel extends HTMLElement {
   /** The neighbouring rooms' strips for the graph being drawn (#838). */
   _neighbourRows() {
     const { rooms, key } = this._neighbourWindow();
-    const data = this._neighbours.key === key ? this._neighbours : null;
-    return neighbourHtml(rooms, data, this._timelineModel, this._range, this._timelineEnd);
+    return neighbourHtml(rooms, this._neighbours.held(key), this._timelineModel, this._range, this._timelineEnd);
   }
 
   /** "Was this right?" (#788): the few moments of the last day worth a check. */
