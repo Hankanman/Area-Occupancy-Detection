@@ -1,0 +1,315 @@
+"""Doors and windows on the floor plan's walls (#933): placing and keeping them.
+
+An opening sits on one room's wall, in NeonPlan's fields: ``room_id``, the
+``edge`` (from ``points[edge]`` to the next corner) and ``offset``, its
+middle's distance along that wall in metres. A wall two rooms share is an
+edge of each, and the opening belongs to just one of them.
+
+A saved opening must fit its wall and clear every other opening there,
+those of the room on the far side included. When a room is reshaped its
+openings go with it (``carry_openings``); none is ever dropped, even if
+its new wall is too short for it, so a drag can't lose a door and its
+sensor.
+
+``building`` is a cleaned plan (clean_building) throughout, and is left
+alone: each change returns a new one.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+import math
+from typing import Any, Final
+
+from .plan_links import dicts, signed_area, wall_reach
+
+type Points = Sequence[Sequence[float]]
+
+OPENING_TYPES: Final = ("door", "window", "garage")
+# NeonPlan's looks for a door or window; "passage" is a gap with no door.
+OPENING_STYLES: Final = (
+    "interior",
+    "front",
+    "front_glass",
+    "sidelight",
+    "sidelights",
+    "glass",
+    "sliding",
+    "passage",
+    "standard",
+    "bars",
+    "glass_wall",
+    "slide",
+)
+MIN_OPENING: Final = 0.3
+MAX_OPENING: Final = 20.0
+
+# Height of the bottom above the floor, and of the opening itself (m).
+# AOD's plan is flat, but NeonPlan's format needs both.
+_UPRIGHT: Final[dict[str, tuple[float, float]]] = {
+    "door": (0.0, 2.0),
+    "window": (0.9, 1.2),
+    "garage": (0.0, 2.1),
+}
+# Half the millimetre the plan is kept to: less is rounding, not overlap.
+_SLACK: Final = 0.0005
+# Two walls face the same way within about 45 degrees.
+_SAME_WAY: Final = 0.7
+
+
+@dataclass(frozen=True)
+class _Wall:
+    """One wall of a room: its start, length, direction and inward normal."""
+
+    start: tuple[float, float]
+    length: float
+    along: tuple[float, float]
+    inward: tuple[float, float]
+
+    def project(self, x: float, z: float) -> float:
+        """How far along the wall's line the point is, from its start."""
+        dx, dz = x - self.start[0], z - self.start[1]
+        return dx * self.along[0] + dz * self.along[1]
+
+    def depth(self, x: float, z: float) -> float:
+        """How far the point is from the wall's line, into the room."""
+        dx, dz = x - self.start[0], z - self.start[1]
+        return dx * self.inward[0] + dz * self.inward[1]
+
+    def at(self, offset: float) -> tuple[float, float]:
+        return (
+            self.start[0] + self.along[0] * offset,
+            self.start[1] + self.along[1] * offset,
+        )
+
+    def fit(self, offset: float, width: float) -> float:
+        """The offset nearest this one that keeps the whole width on the wall."""
+        half = min(width, self.length) / 2
+        return round(min(self.length - half, max(half, offset)), 3) + 0.0
+
+
+def _wall(points: Points, edge: object) -> _Wall | None:
+    if isinstance(edge, bool) or not isinstance(edge, int):
+        return None
+    if not 0 <= edge < len(points):
+        return None
+    (ax, az), (bx, bz) = points[edge], points[(edge + 1) % len(points)]
+    length = math.hypot(bx - ax, bz - az)
+    if length <= 0:
+        return None
+    ux, uz = (bx - ax) / length, (bz - az) / length
+    # Clockwise on the plan (z down), the room is to the wall's right.
+    inward = (-uz, ux) if signed_area(points) > 0 else (uz, -ux)
+    return _Wall((ax, az), length, (ux, uz), inward)
+
+
+def _length(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _dot(a: tuple[float, float], b: tuple[float, float]) -> float:
+    return a[0] * b[0] + a[1] * b[1]
+
+
+def _edge_after(old: Points, new: Points, edge: int, middle: float) -> int | None:
+    """Which of the new outline's walls the old one's wall ``edge`` became."""
+    was = _wall(old, edge)
+    if was is None:
+        return None
+    walls = [(i, w) for i in range(len(new)) if (w := _wall(new, i)) is not None]
+    facing = [(i, w) for i, w in walls if _dot(was.inward, w.inward) > _SAME_WAY]
+    # No corner added or removed: the same wall, unless it was turned round.
+    if len(old) == len(new) and any(i == edge for i, _ in facing):
+        return edge
+    x, z = was.at(middle)
+
+    def badness(item: tuple[int, _Wall]) -> tuple[bool, float]:
+        _, wall = item
+        t = wall.project(x, z)
+        px, pz = wall.at(min(wall.length, max(0.0, t)))
+        # A wall the opening is squarely in front of comes before one it is
+        # only near the end of: that is where a wall pulled out has gone.
+        return not 0 <= t <= wall.length, math.hypot(x - px, z - pz)
+
+    best = min(facing or walls, key=badness, default=None)
+    return best[0] if best is not None else None
+
+
+def carry_openings(
+    openings: list[Any], room_id: str, old: Points, new: Points
+) -> list[Any]:
+    """A floor's openings after one of its rooms changed outline.
+
+    The room's openings stay on their walls: in the same place on the plan
+    where the wall still passes it, else as far from the wall's start as
+    they were (the room was moved, not resized).
+    """
+    if [list(p) for p in old] == [list(p) for p in new]:
+        return openings
+    shift = {
+        (round(n[0] - o[0], 3), round(n[1] - o[1], 3))
+        for o, n in zip(old, new, strict=False)
+    }
+    if len(old) == len(new) and len(shift) == 1:
+        return openings  # moved whole: every offset still holds
+    carried: list[Any] = []
+    for item in openings:
+        found = _placed(item, {room_id: old})
+        if found is None:
+            carried.append(item)
+            continue
+        opening, was, offset, width = found
+        edge = _edge_after(old, new, opening["edge"], offset)
+        wall = _wall(new, edge)
+        if wall is None:
+            carried.append(item)
+            continue
+        t = wall.project(*was.at(offset))
+        stays = 0 <= t <= wall.length
+        carried.append(
+            {
+                **opening,
+                "edge": edge,
+                "offset": wall.fit(t if stays else offset, width),
+            }
+        )
+    return carried
+
+
+def _placed(
+    item: object, outlines: Mapping[str, Points]
+) -> tuple[dict[str, Any], _Wall, float, float] | None:
+    """An opening on one of these rooms' walls: it, the wall, offset, width.
+
+    None for one in a free-standing wall, on another room, or malformed.
+    """
+    for opening in dicts([item]):
+        room_id = opening.get("room_id")
+        if opening.get("wall") or not isinstance(room_id, str):
+            return None
+        wall = _wall(outlines.get(room_id, ()), opening.get("edge"))
+        offset, width = _length(opening.get("offset")), _length(opening.get("width"))
+        if wall is None or offset is None or width is None or width <= 0:
+            return None
+        width = min(width, wall.length)
+        return opening, wall, wall.fit(offset, width), width
+    return None
+
+
+def _clash(
+    mine: tuple[dict[str, Any], _Wall, float, float],
+    other: tuple[dict[str, Any], _Wall, float, float],
+    reach: float,
+) -> bool:
+    """Whether two openings take up the same stretch of the same wall."""
+    opening, wall, offset, width = mine
+    theirs, their_wall, their_offset, their_width = other
+    x, z = their_wall.at(their_offset)
+    if opening["room_id"] == theirs["room_id"]:
+        if opening["edge"] != theirs["edge"]:
+            return False
+    elif (
+        # The same wall from the other side: the rooms back onto each other.
+        _dot(wall.inward, their_wall.inward) > -0.99
+        or not -reach - _SLACK <= wall.depth(x, z) <= _SLACK
+    ):
+        return False
+    return abs(wall.project(x, z) - offset) < (width + their_width) / 2 - _SLACK
+
+
+_NAMES: Final = {"door": "a door", "window": "a window", "garage": "a garage door"}
+
+
+def set_opening(
+    building: dict[str, Any], given: Mapping[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any] | None, str | None]:
+    """The plan with a door or window placed, or moved and changed by ``id``.
+
+    ``given`` holds the opening's fields; those it leaves out stay as they
+    were. Returns the plan, the opening as kept (its middle moved along the
+    wall if it reached past an end) and None; or the plan unchanged, None
+    and what's wrong, for people.
+    """
+    floors = dicts(building.get("floors"))
+    floor = next(
+        (f for f in floors if any(r["id"] == given["room_id"] for r in f["rooms"])),
+        None,
+    )
+    if floor is None:
+        return building, None, "That room isn't on the plan"
+    everything = [o for f in floors for o in dicts(f.get("openings"))]
+    opening_id = given.get("id")
+    before: dict[str, Any] | None = None
+    if opening_id is not None:
+        before = next((o for o in everything if o.get("id") == opening_id), None)
+        if before is None:
+            return building, None, "That door or window isn't on the plan any more"
+    else:
+        taken, n = {o.get("id") for o in everything}, 1
+        while (opening_id := f"opening-{n}") in taken:
+            n += 1
+
+    opening = {**(before or {}), **given, "id": opening_id}
+    # On a room's wall now, wherever it was.
+    _ = opening.pop("wall", None)
+    if before is None or before.get("type") != opening["type"]:
+        opening["sill"], opening["height"] = _UPRIGHT[opening["type"]]
+    outlines: dict[str, Points] = {r["id"]: r["points"] for r in floor["rooms"]}
+    wall = _wall(outlines[opening["room_id"]], opening["edge"])
+    if wall is None:
+        return building, None, "That wall isn't on the plan any more"
+    width = opening["width"] = round(float(opening["width"]), 3)
+    if width < MIN_OPENING:
+        return building, None, f"It must be at least {MIN_OPENING * 100:.0f} cm wide"
+    if width > wall.length + _SLACK:
+        return building, None, f"Its wall is only {wall.length:.2f} m long"
+    offset = opening["offset"] = wall.fit(float(opening["offset"]), width)
+
+    mine = (opening, wall, offset, width)
+    reach = wall_reach(building)
+    for item in dicts(floor.get("openings")):
+        other = _placed(item, outlines)
+        if other is None or item.get("id") == opening_id:
+            continue
+        if _clash(mine, other, reach):
+            name = _NAMES.get(str(item.get("type")), "another opening")
+            return building, None, f"It overlaps {name} on the same wall"
+
+    return _with(building, opening_id, floor["id"], opening), opening, None
+
+
+def remove_opening(building: dict[str, Any], opening_id: str) -> dict[str, Any] | None:
+    """The plan without this door or window, or None if it isn't there."""
+    if not any(
+        o.get("id") == opening_id
+        for f in dicts(building.get("floors"))
+        for o in dicts(f.get("openings"))
+    ):
+        return None
+    return _with(building, opening_id)
+
+
+def _with(
+    building: dict[str, Any],
+    opening_id: str,
+    floor_id: str | None = None,
+    opening: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The plan with the opening replaced where it was, moved, or taken out."""
+    floors: list[dict[str, Any]] = []
+    for floor in building["floors"]:
+        kept: list[Any] = []
+        placed = opening is None or floor["id"] != floor_id
+        for item in floor["openings"]:
+            if not any(o.get("id") == opening_id for o in dicts([item])):
+                kept.append(item)
+            elif not placed:
+                kept.append(opening)
+                placed = True
+        if not placed:
+            kept.append(opening)
+        floors.append({**floor, "openings": kept})
+    return {**building, "floors": floors}

@@ -980,6 +980,79 @@ async def test_floor_plan_save_outline(
     assert (await client.receive_json())["error"]["code"] == "unauthorized"
 
 
+async def test_floor_plan_openings_are_saved_and_deleted(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_admin_user: Any,
+) -> None:
+    """#933: a door on a room's wall, checked by the server before it's kept."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+    msg_id = 0
+
+    async def send(command: str, **fields: Any) -> dict[str, Any]:
+        nonlocal msg_id
+        msg_id += 1
+        await client.send_json(
+            {"id": msg_id, "type": f"{DOMAIN}/floor_plan{command}", **fields}
+        )
+        return await client.receive_json()
+
+    square = [[0, 0], [4, 0], [4, 4], [0, 4]]
+    assert (await send("/save_outline", area_id=area_id, points=square))["success"]
+    building = (await send(""))["result"]["building"]
+    room_id = building["floors"][0]["rooms"][0]["id"]
+    door = {
+        "room_id": room_id,
+        "edge": 0,
+        "offset": 2,
+        "width": 0.8,
+        "type": "door",
+        "hinge": "right",
+        "contact": "binary_sensor.front_door",
+    }
+    saved = (await send("/save_opening", opening=door))["result"]["opening"]
+    building = (await send(""))["result"]["building"]
+    (shown,) = building["floors"][0]["openings"]
+    assert shown == {**door, "id": saved["id"]}
+
+    for change, problem in (
+        ({"offset": 2.1}, "It overlaps a door"),
+        ({"type": "hatch"}, ""),
+        ({"contact": "light.lamp"}, ""),
+        ({"offset": "nan"}, ""),
+    ):
+        reply = await send("/save_opening", opening={**door, **change})
+        assert reply["success"] is False
+        assert problem in reply["error"]["message"]
+
+    # Only admins: it is everyone's plan.
+    groups, hass_admin_user.groups = hass_admin_user.groups, []
+    for command, fields in (
+        ("/save_opening", {"opening": door}),
+        ("/delete_opening", {"opening_id": saved["id"]}),
+    ):
+        assert (await send(command, **fields))["error"]["code"] == "unauthorized"
+    hass_admin_user.groups = groups
+
+    assert (await send("/delete_opening", opening_id=saved["id"]))["success"]
+    reply = await send("/delete_opening", opening_id=saved["id"])
+    assert reply["error"]["code"] == "not_found"
+    building = (await send(""))["result"]["building"]
+    assert building["floors"][0]["openings"] == []
+
+
 async def test_a_version_1_plan_on_disk_loads_as_a_building(
     hass: HomeAssistant,
     coordinator: AreaOccupancyCoordinator,

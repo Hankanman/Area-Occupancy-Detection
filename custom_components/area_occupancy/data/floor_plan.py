@@ -31,6 +31,7 @@ import math
 import re
 from typing import Any, Final, cast
 
+from .plan_openings import carry_openings
 from .plan_shapes import outline_problem
 
 PLAN_VERSION: Final = 1
@@ -153,8 +154,8 @@ def _floor(raw: object) -> dict[str, Any] | None:
             seen.add(room["id"])
             rooms.append(room)
     floor["rooms"] = rooms
-    # Openings (#933) and placements (#935) are kept as they come until
-    # their steps check them.
+    # Kept as they come: openings (#933) are checked when saved, and drawing
+    # skips one it can't place. Placements (#935) aren't AOD's yet.
     for key in ("openings", "placements"):
         floor[key] = floor[key] if isinstance(floor.get(key), list) else []
     return floor
@@ -462,7 +463,11 @@ def apply_rects(
             if area_id is None or editable.get(area_id) != id(room):
                 rooms.append(room)
             elif area_id in rects:
-                rooms.append(_room_from_rect(room, area_id, rects, measured))
+                changed = _room_from_rect(room, area_id, rects, measured)
+                floor["openings"] = carry_openings(
+                    floor["openings"], room["id"], room["points"], changed["points"]
+                )
+                rooms.append(changed)
         floor["rooms"] = rooms
     shown = set(rects) if areas is None else set(rects) & areas
     for area_id in sorted(shown - set(first)):
@@ -533,6 +538,10 @@ def set_outline(
     others = [(r["name"], r["points"]) for r in floor["rooms"] if r is not room]
     if (problem := outline_problem(points, others)) is not None:
         return clean_building(building), problem
+    if not new:
+        floor["openings"] = carry_openings(
+            floor["openings"], room["id"], room["points"], points
+        )
     room["points"] = points
     _ = room.pop("measured", None)
     if measured:

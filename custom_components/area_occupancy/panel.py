@@ -111,6 +111,13 @@ from .data.plan_links import (
     neighbour_suggestions,
     with_dismissed,
 )
+from .data.plan_openings import (
+    MAX_OPENING,
+    OPENING_STYLES,
+    OPENING_TYPES,
+    remove_opening,
+    set_opening,
+)
 from .data.prior import DEFAULT_SLOT_MINUTES
 from .data.prompts import MAX_PROMPTS, pick_prompts
 from .data.purpose import get_default_decay_half_life
@@ -169,6 +176,8 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             ws_floor_plan,
             ws_floor_plan_save,
             ws_floor_plan_save_outline,
+            ws_floor_plan_save_opening,
+            ws_floor_plan_delete_opening,
             ws_floor_plan_dismiss,
             ws_tags,
             ws_prompts,
@@ -1275,6 +1284,25 @@ async def ws_floor_plan_save(
     connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})
 
 
+async def _own_plan(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> AreaOccupancyCoordinator | None:
+    """The coordinator when AOD's own plan is the one drawn, so can be edited.
+
+    None after sending the error: AOD isn't loaded, or the plan is NeonPlan's.
+    """
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return None
+    if (await _neonplan(hass)).building is not None:
+        connection.send_error(
+            msg["id"], "read_only", "The floor plan comes from NeonPlan 3D"
+        )
+        return None
+    return coordinator
+
+
 _FLOOR_PLAN_OUTLINE_SCHEMA: VolDictType = {
     vol.Required("type"): f"{DOMAIN}/floor_plan/save_outline",
     vol.Required("area_id"): str,
@@ -1301,14 +1329,8 @@ async def ws_floor_plan_save_outline(
     The outline must be a simple polygon, overlapping no other room on its
     floor; otherwise nothing is saved and the reply says what's wrong.
     """
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    coordinator = await _own_plan(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
-        return
-    if (await _neonplan(hass)).building is not None:
-        connection.send_error(
-            msg["id"], "read_only", "The floor plan comes from NeonPlan 3D"
-        )
         return
     shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
     if msg["area_id"] not in shown:
@@ -1334,6 +1356,93 @@ async def ws_floor_plan_save_outline(
         connection.send_error(msg["id"], "invalid_format", problem)
         return
     connection.send_result(msg["id"], {"area_id": msg["area_id"], "points": points})
+
+
+def _finite(value: float) -> float:
+    if not math.isfinite(value):
+        raise vol.Invalid("must be a finite number")
+    return value
+
+
+_FLOOR_PLAN_OPENING_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/floor_plan/save_opening",
+    # NeonPlan's fields. Without an id it is a new one; with one, fields
+    # left out stay as they were.
+    vol.Required("opening"): {
+        vol.Optional("id"): vol.All(str, vol.Length(min=1, max=255)),
+        vol.Required("room_id"): str,
+        # The wall, from the outline's corner of this number to the next.
+        vol.Required("edge"): vol.All(int, vol.Range(min=0, max=MAX_ROOM_POINTS)),
+        # Its middle, in metres along the wall.
+        vol.Required("offset"): vol.All(vol.Coerce(float), _finite),
+        vol.Required("width"): vol.All(
+            vol.Coerce(float), _finite, vol.Range(max=MAX_OPENING)
+        ),
+        vol.Required("type"): vol.In(OPENING_TYPES),
+        vol.Optional("hinge"): vol.In(("left", "right")),
+        vol.Optional("swing"): vol.In(("in", "out")),
+        vol.Optional("leaves"): vol.In((1, 2)),
+        vol.Optional("style"): vol.Any(None, vol.In(OPENING_STYLES)),
+        # The sensor that says whether it's open; null for none.
+        vol.Optional("contact"): vol.Any(
+            None, cv.entity_domain(["binary_sensor", "cover"])
+        ),
+    },
+}
+
+
+@websocket_command(_FLOOR_PLAN_OPENING_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_floor_plan_save_opening(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Place a door or window on a room's wall, or change one (#933).
+
+    It must fit its wall and overlap no other there; otherwise nothing is
+    saved and the reply says what's wrong.
+    """
+    if await _own_plan(hass, connection, msg) is None:
+        return
+    async with _floor_plan_lock(hass):
+        building, opening, problem = set_opening(
+            await _load_building(hass), msg["opening"]
+        )
+        if problem is None:
+            await _floor_plan_store(hass).async_save(building)
+    if problem is not None:
+        connection.send_error(msg["id"], "invalid_format", problem)
+        return
+    connection.send_result(msg["id"], {"opening": opening})
+
+
+_FLOOR_PLAN_DELETE_OPENING_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/floor_plan/delete_opening",
+    vol.Required("opening_id"): str,
+}
+
+
+@websocket_command(_FLOOR_PLAN_DELETE_OPENING_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_floor_plan_delete_opening(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Take a door or window off AOD's own plan (#933)."""
+    if await _own_plan(hass, connection, msg) is None:
+        return
+    async with _floor_plan_lock(hass):
+        building = remove_opening(await _load_building(hass), msg["opening_id"])
+        if building is not None:
+            await _floor_plan_store(hass).async_save(building)
+    if building is None:
+        connection.send_error(msg["id"], "not_found", "No such door or window")
+        return
+    connection.send_result(msg["id"], {"opening_id": msg["opening_id"]})
 
 
 _FLOOR_PLAN_DISMISS_SCHEMA: VolDictType = {
