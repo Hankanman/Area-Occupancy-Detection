@@ -1202,6 +1202,9 @@
             },
             "accuracy": {
                 "name": "Genauigkeit"
+            },
+            "occupancy_forecast": {
+                "name": "Belegungsprognose"
             }
         },
         "number": {
@@ -1260,6 +1263,24 @@
                 "area_id": {
                     "name": "Bereich",
                     "description": "Optionaler Home-Assistant-Bereich. Ohne Angabe wird die Prognose für alle konfigurierten Bereiche zurückgegeben. Die IDs der Sammelzonen (all_areas und floor_[floor_id]) werden ebenfalls akzeptiert, aber die Bereichsauswahl listet nur echte Home-Assistant-Bereiche – gib eine Sammel-ID im YAML-Modus an."
+                }
+            }
+        },
+        "get_forecast": {
+            "name": "Belegungsprognose abrufen",
+            "description": "Die gelernte Wahrscheinlichkeit, dass ein Bereich belegt ist, Stunde für Stunde. Gibt nur Antwortdaten zurück.",
+            "fields": {
+                "area_id": {
+                    "name": "Bereiche",
+                    "description": "Ein oder mehrere in Area Occupancy konfigurierte Bereiche."
+                },
+                "start": {
+                    "name": "Beginn",
+                    "description": "Die erste zurückgegebene Stunde ist die, in die dieser Zeitpunkt fällt. Leer lassen für die nächste Stunde."
+                },
+                "end": {
+                    "name": "Ende",
+                    "description": "Stunden, die zu oder nach diesem Zeitpunkt beginnen, werden weggelassen. Höchstens 7 Tage nach dem Beginn; leer lassen für 24 Stunden."
                 }
             }
         },

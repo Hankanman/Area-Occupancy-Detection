@@ -119,6 +119,7 @@ nav:
       - Room Tracker: features/room-tracker.md
       - Decay: features/decay.md
       - Entities: features/entities.md
+      - Occupancy Forecast: features/forecast.md
       - Sensor Health: features/sensor-health.md
       - Services: features/services.md
       - Sharing Your Data: features/sharing-data.md

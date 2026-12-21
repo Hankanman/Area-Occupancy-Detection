@@ -1202,6 +1202,9 @@
             },
             "accuracy": {
                 "name": "Accuracy"
+            },
+            "occupancy_forecast": {
+                "name": "Occupancy Forecast"
             }
         },
         "number": {
@@ -1260,6 +1263,24 @@
                 "area_id": {
                     "name": "Area",
                     "description": "Optional Home Assistant area. When omitted, the forecast for all configured areas is returned. The aggregate zone ids (all_areas and floor_[floor_id]) are also accepted, but the area picker only lists real Home Assistant areas — pass an aggregate id in YAML mode."
+                }
+            }
+        },
+        "get_forecast": {
+            "name": "Get occupancy forecast",
+            "description": "The learned probability that each area is occupied, hour by hour. Returns response data only.",
+            "fields": {
+                "area_id": {
+                    "name": "Areas",
+                    "description": "One or more areas configured in Area Occupancy."
+                },
+                "start": {
+                    "name": "Start",
+                    "description": "The first hour returned is the one holding this time. Leave empty for the next hour."
+                },
+                "end": {
+                    "name": "End",
+                    "description": "Hours starting at or after this time are left out. At most 7 days after the start; leave empty for 24 hours."
                 }
             }
         },

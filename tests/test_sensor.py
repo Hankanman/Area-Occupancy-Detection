@@ -764,15 +764,15 @@ class TestAsyncSetupEntry:
         entities = []
         for call_args in mock_async_add_entities.call_args_list:
             entities.extend(call_args[0][0])
-        # Should have 10 sensors per area + 5 All Areas sensors (no Evidence/Activity/Health/Accuracy for All Areas)
-        # With 1 area: 10 (area) + 5 (All Areas) = 15 total
+        # Should have 11 sensors per area + 5 All Areas sensors (no Evidence/Activity/Health/Accuracy for All Areas)
+        # With 1 area: 11 (area) + 5 (All Areas) = 16 total
         # Area sensors: ProbabilitySensor, DecaySensor, PriorsSensor, EvidenceSensor,
         #               PresenceProbabilitySensor, EnvironmentalConfidenceSensor,
         #               DetectedActivitySensor, ActivityConfidenceSensor,
-        #               SensorHealthSensor, AccuracySensor
+        #               SensorHealthSensor, AccuracySensor, ForecastSensor
         # All Areas: ProbabilitySensor, DecaySensor, PriorsSensor,
         #            PresenceProbabilitySensor, EnvironmentalConfidenceSensor
-        assert len(entities) == 15
+        assert len(entities) == 16
 
         entity_types = [type(entity).__name__ for entity in entities]
         expected_types = [
@@ -786,6 +786,7 @@ class TestAsyncSetupEntry:
             "ActivityConfidenceSensor",
             "SensorHealthSensor",
             "AccuracySensor",
+            "ForecastSensor",
         ]
         # All expected types should be present (from area sensors)
         for expected_type in expected_types:
@@ -820,9 +821,9 @@ class TestAsyncSetupEntry:
         assert "DetectedActivitySensor" not in all_areas_types
         assert "ActivityConfidenceSensor" not in all_areas_types
 
-        # Should have 10 area sensors (one for each sensor type)
-        assert len(area_entities) == 10, (
-            f"Expected 10 area sensors, got {len(area_entities)}"
+        # Should have 11 area sensors (one for each sensor type)
+        assert len(area_entities) == 11, (
+            f"Expected 11 area sensors, got {len(area_entities)}"
         )
 
         # Verify all entities have correct coordinator assignment

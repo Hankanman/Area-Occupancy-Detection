@@ -1202,6 +1202,9 @@
             },
             "accuracy": {
                 "name": "Doğruluk"
+            },
+            "occupancy_forecast": {
+                "name": "Doluluk Tahmini"
             }
         },
         "number": {
@@ -1260,6 +1263,24 @@
                 "area_id": {
                     "name": "Alan",
                     "description": "İsteğe bağlı Home Assistant alanı. Belirtilmezse yapılandırılmış tüm alanların tahmini döndürülür. Toplu bölge kimlikleri (all_areas ve floor_[floor_id]) de kabul edilir, ancak alan seçici yalnızca gerçek Home Assistant alanlarını listeler — toplu bir kimliği YAML modunda girin."
+                }
+            }
+        },
+        "get_forecast": {
+            "name": "Doluluk tahminini al",
+            "description": "Her alanın dolu olmasının öğrenilmiş olasılığı, saat saat. Yalnızca yanıt verisi döndürür.",
+            "fields": {
+                "area_id": {
+                    "name": "Alanlar",
+                    "description": "Area Occupancy'de yapılandırılmış bir veya daha fazla alan."
+                },
+                "start": {
+                    "name": "Başlangıç",
+                    "description": "Döndürülen ilk saat, bu anı içeren saattir. Sonraki saat için boş bırakın."
+                },
+                "end": {
+                    "name": "Bitiş",
+                    "description": "Bu anda veya sonrasında başlayan saatler dahil edilmez. Başlangıçtan en fazla 7 gün sonra; 24 saat için boş bırakın."
                 }
             }
         },

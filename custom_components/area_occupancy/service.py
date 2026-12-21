@@ -45,6 +45,7 @@ from .const import (
 )
 from .data import statistics_store
 from .data.forecast import build_aggregate_time_priors, build_area_time_priors
+from .data.forecast_hours import hourly_forecast, next_hour
 from .data.house_context import HOUSE_STATISTICS_KEY, house_series
 from .data.prior import DEFAULT_SLOT_MINUTES, PRIOR_FACTOR
 from .data.prompts import MAX_PROMPTS
@@ -89,6 +90,21 @@ TRAINING_EXPORT_FILE = "area_occupancy_training_export.json"
 GET_TIME_PRIORS_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
+    }
+)
+
+# The learned forecast repeats weekly, so a longer range would add nothing.
+GET_FORECAST_MAX_RANGE = timedelta(days=7)
+
+GET_FORECAST_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_AREA_ID): vol.All(
+            cv.ensure_list,
+            [vol.All(str, vol.Length(min=1))],
+            vol.Length(min=1),
+        ),
+        vol.Optional("start"): cv.datetime,
+        vol.Optional("end"): cv.datetime,
     }
 )
 
@@ -759,6 +775,44 @@ async def _get_time_priors(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
     }
 
 
+async def _get_forecast(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    """Return the learned forecast of some areas, hour by hour (#695).
+
+    The same numbers as the forecast sensor, and as ``slots_baseline`` of
+    ``get_time_priors``. A time given without an offset is local time.
+    """
+    coordinator = get_coordinator(hass)
+    given_start = call.data.get("start")
+    given_end = call.data.get("end")
+    start = dt_util.as_utc(given_start) if given_start else next_hour()
+    end = dt_util.as_utc(given_end) if given_end else start + timedelta(hours=24)
+    if end <= start:
+        raise ServiceValidationError("end must be later than start")
+    if end - start > GET_FORECAST_MAX_RANGE:
+        raise ServiceValidationError(
+            f"The range may be at most {GET_FORECAST_MAX_RANGE.days} days"
+        )
+
+    areas: dict[str, dict[str, Any]] = {}
+    for area_id in call.data[CONF_AREA_ID]:
+        area_name, area = _find_area_by_area_id(coordinator, area_id)
+        if area is None:
+            known = sorted(
+                area.config.area_id
+                for area in coordinator.areas.values()
+                if area.config.area_id
+            )
+            raise ServiceValidationError(
+                f"No area found for area_id '{area_id}'. "
+                f"Known area_ids: {', '.join(known) if known else '(none)'}"
+            )
+        areas[area_id] = {
+            "name": area_name,
+            "forecast": hourly_forecast(area.prior, start, end),
+        }
+    return {"slot_minutes": DEFAULT_SLOT_MINUTES, "areas": areas}
+
+
 async def _set_area_option(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
     """Service handler: change one area's tunables from an automation.
 
@@ -951,6 +1005,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     async def handle_get_time_priors(call: ServiceCall) -> dict[str, Any]:
         return await _get_time_priors(hass, call)
 
+    async def handle_get_forecast(call: ServiceCall) -> dict[str, Any]:
+        return await _get_forecast(hass, call)
+
     async def handle_set_area_option(call: ServiceCall) -> dict[str, Any]:
         return await _set_area_option(hass, call)
 
@@ -1012,6 +1069,14 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         supports_response=SupportsResponse.ONLY,
     )
 
+    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
+        DOMAIN,
+        "get_forecast",
+        handle_get_forecast,
+        schema=GET_FORECAST_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+
     hass.services.async_register(
         DOMAIN,
         "set_area_option",
@@ -1058,6 +1123,7 @@ def async_unload_services(hass: HomeAssistant) -> None:
         "backfill_room_tracker",
         "export_training_data",
         "get_time_priors",
+        "get_forecast",
         "set_area_option",
         "tag_area",
         "end_area_tag",
