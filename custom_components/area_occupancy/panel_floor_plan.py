@@ -179,6 +179,11 @@ async def _neonplan(hass: HomeAssistant) -> NeonPlanRead:
     return read
 
 
+async def async_load_plans(hass: HomeAssistant) -> tuple[dict[str, Any], NeonPlanRead]:
+    """AOD's own plan and NeonPlan's, for the public document (#939)."""
+    return await _load_building(hass), await _neonplan(hass)
+
+
 def _saved_rooms(data: Any) -> dict[str, list[int]]:
     """The stored room rectangles, keeping only well-formed ones.
 

@@ -1,0 +1,229 @@
+# Floor Plan API
+
+Other integrations, cards, scripts and templates can read the home's floor plan: floors, rooms, doors and windows, placed devices and stairs. It is **read-only** and **versioned**, so what you build on it keeps working when AOD's internals change.
+
+Read it here rather than from the files in `.storage`. [Those](floor-plan-format.md) are the plan as it is kept, and may change.
+
+## Two ways to ask
+
+Both give the same document.
+
+**The action** `area_occupancy.get_floor_plan` returns it as response data:
+
+```yaml
+action: area_occupancy.get_floor_plan
+data:
+  floor_id: ground_floor # optional
+  include_geo: false # optional
+response_variable: plan
+```
+
+**The websocket command** `area_occupancy/floor_plan/get`, for cards and other frontends:
+
+```js
+const plan = await hass.callWS({ type: "area_occupancy/floor_plan/get" });
+```
+
+| Field | Meaning |
+|---|---|
+| `floor_id` | Only this floor: an id from the plan's `floors`, or a Home Assistant floor id. |
+| `include_geo` | Add the home's location. See [Location and privacy](#location-and-privacy). |
+
+Any signed-in user can read the plan.
+
+The plan is AOD's own, or [NeonPlan 3D's](floor-plan-format.md#where-the-plan-comes-from) when it has one; `source` says which. Ask again to see changes. While NeonPlan is the source, `revision` changes when the plan is edited there.
+
+## When there is nothing to give
+
+| Case | Answer |
+|---|---|
+| Nobody has drawn a plan | A normal reply with `source: "none"`, empty lists, and `stairs` and `north` `null`. A `floor_id` is ignored. |
+| No such floor on the plan | The action fails with a validation error naming the plan's floors; the command returns the error `not_found`. |
+| Area Occupancy isn't loaded | The action doesn't exist; the command returns the error `not_loaded`. |
+
+## Conventions
+
+- Lengths are in metres, areas in square metres, angles in degrees.
+- One frame for the whole home: **x** runs right, **z** runs down the plan, **y** is up. Floors stack on the same x and z.
+- Angles are clockwise on the plan. A `rotation` of 0 faces down the plan (+z), 90 faces left. A compass bearing is `rotation + 180 − north`.
+- **`null` means unknown.** It is never filled in with a guess.
+- **A field ending `_assumed`** says whether the value beside it is a default rather than something anyone set.
+- Ids are strings to compare, not to parse.
+
+## The document
+
+| Field | Meaning |
+|---|---|
+| `schema_version` | `2`. See [Versioning](#versioning). |
+| `source` | `"aod"`, `"neonplan"` or `"none"`. |
+| `revision` | NeonPlan's revision number, or `null`. |
+| `neonplan_problem` | Why a NeonPlan file that is there isn't the source: `"malformed"`, `"unknown_version"` or `"empty"`. Otherwise `null`. |
+| `units` | `{"length": "m", "area": "m2", "angle": "degrees"}` |
+| `axes` | A sentence each for `x`, `z`, `y`, `rotation` and `north`, so the document explains itself. |
+| `north` | Where north points, clockwise from the top of the plan. `null` without a plan. |
+| `north_assumed` | `true` when `north` is 0, which is also what an unset plan holds. |
+| `geo` | `{"lat": …, "lon": …}` of the plan's origin, or `null`. |
+| `geo_status` | `"included"`, or why `geo` is `null`: `"not_requested"`, `"no_user"`, `"not_admin"` or `"not_set"`. |
+| `floors`, `rooms`, `openings`, `placements` | Lists, below. Each entry of the last three carries its `floor_id`. |
+| `stairs` | A list, or `null` when the plan has nowhere to draw them. |
+
+### `floors[]`
+
+Lowest first.
+
+| Field | Meaning |
+|---|---|
+| `id`, `name` | The plan's floor. |
+| `ha_floor_id` | The Home Assistant floor it stands for, or `null`. |
+| `elevation` | Height of its floor level above the ground floor's; negative below. |
+| `elevation_assumed` | `true` in AOD's own plan, which works it out from the HA floor's level × 2.5 m. |
+| `height` | Storey height. |
+| `height_assumed` | `true` when it is the default, 2.5 m. |
+
+### `rooms[]`
+
+| Field | Meaning |
+|---|---|
+| `id`, `floor_id`, `name` | The room. |
+| `area_id` | Its Home Assistant area, or `null` for a room that is none. Several rooms can share one. |
+| `outline` | Corners `[x, z]` in order; the first isn't repeated. Along the middle of the walls, or, in some NeonPlan plans, their inside faces. |
+| `area_m2` | The area inside `outline`, in square metres. |
+| `measured` | `true` when its size was typed in as measured. `false` means only that nobody said so. |
+| `outdoor` | Present and `true` for an outdoor room; otherwise absent. |
+
+### `openings[]`
+
+Doors and windows.
+
+| Field | Meaning |
+|---|---|
+| `id`, `floor_id` | The opening. |
+| `type` | `door`, `window` or `garage`. |
+| `style` | NeonPlan's look, or `null`. `passage` is a gap with no door in it. |
+| `x`, `z` | Its middle on the plan. |
+| `ends` | Its two ends, `[[x, z], [x, z]]`. |
+| `width` | Its width, no more than its wall's. |
+| `sill`, `height` | The height of its bottom above the floor, and its own. |
+| `vertical_assumed` | `true` in AOD's own plan, which fills in usual sizes for `sill` and `height`. |
+| `sides` | Two of `{"room_id", "area_id"}`: the room whose wall it is on, then the room beyond. Both `null` in the second when no room is drawn there, which is often outdoors but need not be. A door in a free-standing partition has the same room on both sides. |
+| `contact_entity_id` | The entity that says whether it is open, or `null`. |
+
+`x`, `z`, `ends` and `width` are `null` together when the plan doesn't say enough to place it.
+
+### `placements[]`
+
+Devices on the plan. A device and one of its entities can both be placed.
+
+| Field | Meaning |
+|---|---|
+| `id`, `floor_id` | The placement. |
+| `room_id`, `area_id` | The room it is in on the plan, and that room's area. `null` outside every room, or on a wall between two. |
+| `ha_area_id` | The area Home Assistant gives it, which may differ. |
+| `device_id`, `entity_id` | The Home Assistant device, and the entity when one entity is placed. |
+| `name` | Its name, with addresses and serial numbers removed. |
+| `kind` | What it is, or `null`. **The list is open: ignore kinds you don't know.** Today: `camera`, `door`, `window`, `presence`, `motion`, `media`, `light`, `environment`, `bluetooth_proxy`, `zigbee`, `zwave`, `thread`, `wifi_access_point`, `other`, and any the user typed. |
+| `kind_assumed` | `true` when `kind` was worked out from its entities, not chosen by the user. |
+| `radios` | What it can do by radio, whatever its `kind`: any of `bluetooth_proxy`, `bluetooth`, `zigbee`, `zwave`, `thread`, `wifi_access_point`. Also open. Empty means none known. **To find Bluetooth scanners, look here, not at `kind`.** |
+| `x`, `z` | Where it is. |
+| `y` | Its height above its floor, or `null`. |
+| `rotation` | Its heading, or `null`. Never assumed. |
+| `fov`, `reach` | Field of view in degrees and range in metres, or `null`. |
+| `fov_assumed`, `reach_assumed` | `true` for the usual value of its kind. |
+| `orphaned` | `true` when the device or entity is no longer in Home Assistant. |
+| `disabled` | `true` when it is disabled. |
+
+### `stairs[]`
+
+NeonPlan draws stairs as furniture, and AOD reads its two built-in staircases. Stairs built from other furniture, or from a furniture pack, aren't listed, so an empty list doesn't mean a home has none. AOD's own plan can't draw stairs yet, so it gives `null`.
+
+| Field | Meaning |
+|---|---|
+| `id`, `floor_id` | The staircase, on the floor it starts from. |
+| `shape` | `straight` or `u`. |
+| `x`, `z` | Its middle. |
+| `y` | Its bottom above the floor. |
+| `rotation`, `width`, `depth` | As drawn: `width` across and `depth` along the plan before turning by `rotation`. |
+| `height` | As stored. NeonPlan draws built-in stairs up to the next floor. |
+| `outline` | The four corners of its footprint, or `null`. |
+
+The plan doesn't say which end is the bottom in a way AOD can vouch for, so the document doesn't either.
+
+## Location and privacy
+
+`geo` is where the home is. It is given only when **all** of these hold:
+
+- `include_geo: true` is asked for;
+- the request is from a signed-in user who is an administrator;
+- AOD's own plan is the source and has an anchor.
+
+An **automation has no user**, and nor does a script it runs, so they never get it (`geo_status: "no_user"`). A script an administrator starts by hand does, and the location then stays in that script's trace. Nothing in AOD sets the anchor yet, so expect `not_set`.
+
+The document holds no MAC addresses, serial numbers or other hardware identifiers as fields, and names are cleaned of them. That is best effort: names are free text, and `entity_id` is given as it is, though some integrations put an address in it. Nothing else of NeonPlan's file is passed on: no surroundings, presence, energy or furniture beyond stairs.
+
+## Versioning
+
+`schema_version` is `2`, the version of the [plan format](floor-plan-format.md) this is a view of.
+
+**Within version 2**, these can happen, and your code should allow for them:
+
+- new fields, anywhere;
+- new values in an open list (`kind`, `radios`, `style`);
+- a `null` becoming known, or an assumed value becoming a real one;
+- a new `source`, or a new `geo_status` or `neonplan_problem` value.
+
+**These won't**, without the version changing:
+
+- a field removed or renamed, or its type or meaning changed;
+- different units, axes or angle direction;
+- anything more private added to what a non-administrator can read.
+
+Ignore fields you don't know, and check `schema_version` before relying on the rest.
+
+## Example: Bluetooth proxies and where they are
+
+What a positioning tool needs from the plan: each Bluetooth scanner, in metres, with its height. Add this to `configuration.yaml` (or make the same script in the UI), then run it from **Developer tools → Actions** as `script.list_bluetooth_proxies`.
+
+```yaml
+script:
+  list_bluetooth_proxies:
+    alias: List Bluetooth proxies with their positions
+    sequence:
+      - action: area_occupancy.get_floor_plan
+        response_variable: plan
+      - variables:
+          result: >
+            {% set found = namespace(proxies=[]) %}
+            {% for p in plan.placements if 'bluetooth_proxy' in p.radios %}
+              {% set floor = plan.floors | selectattr('id', 'eq', p.floor_id) | first %}
+              {% set found.proxies = found.proxies + [{
+                'name': p.name,
+                'floor': floor.name,
+                'area_id': p.area_id,
+                'x': p.x,
+                'z': p.z,
+                'height_above_floor': p.y,
+                'height_above_ground':
+                  none if p.y is none else (floor.elevation + p.y) | round(3),
+                'elevation_assumed': floor.elevation_assumed,
+              }] %}
+            {% endfor %}
+            {{ {'proxies': found.proxies} }}
+      - stop: Done
+        response_variable: result
+```
+
+The reply:
+
+```yaml
+proxies:
+  - name: Hall proxy
+    floor: Ground floor
+    area_id: hall
+    x: 0.1
+    z: 0.5
+    height_above_floor: 1.2
+    height_above_ground: 1.2
+    elevation_assumed: true
+```
+
+A proxy is only listed once it has been placed on the plan.

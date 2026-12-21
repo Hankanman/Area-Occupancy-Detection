@@ -1375,6 +1375,20 @@
                     "description": "Nombre de moments à renvoyer."
                 }
             }
+        },
+        "get_floor_plan": {
+            "name": "Obtenir le plan",
+            "description": "Le plan du logement sous forme de données : étages, pièces, portes, fenêtres, appareils placés et escaliers. Renvoie uniquement des données de réponse.",
+            "fields": {
+                "floor_id": {
+                    "name": "Étage",
+                    "description": "Laisser vide pour tous les étages."
+                },
+                "include_geo": {
+                    "name": "Inclure la position",
+                    "description": "Ajoute la latitude et la longitude du logement, si le plan les contient. Réservé à un administrateur ; jamais pour une automatisation."
+                }
+            }
         }
     },
     "issues": {

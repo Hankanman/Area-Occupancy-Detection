@@ -1375,6 +1375,20 @@
                     "description": "Kaç sonuç döndürüleceği."
                 }
             }
+        },
+        "get_floor_plan": {
+            "name": "Kat planını al",
+            "description": "Evin kat planı veri olarak: katlar, odalar, kapılar, pencereler, yerleştirilmiş cihazlar ve merdivenler. Yalnızca yanıt verisi döndürür.",
+            "fields": {
+                "floor_id": {
+                    "name": "Kat",
+                    "description": "Tüm katlar için boş bırakın."
+                },
+                "include_geo": {
+                    "name": "Konumu ekle",
+                    "description": "Planda varsa evin enlem ve boylamını ekler. Yalnızca yönetici için; otomasyonlara asla verilmez."
+                }
+            }
         }
     },
     "issues": {

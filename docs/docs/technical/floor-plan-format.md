@@ -8,6 +8,8 @@ AOD keeps the home's floor plan in the same layout as [NeonPlan 3D](https://gith
 
 The format is data only: AOD uses no NeonPlan code.
 
+Other integrations, cards and scripts should read the plan through the [Floor Plan API](floor-plan-api.md), a versioned contract, rather than from these files.
+
 AOD's own plan is kept in `.storage/area_occupancy.floor_plan`, Store version 2.
 
 ## Where the plan comes from

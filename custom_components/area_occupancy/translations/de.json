@@ -1375,6 +1375,20 @@
                     "description": "Wie viele zurückgegeben werden."
                 }
             }
+        },
+        "get_floor_plan": {
+            "name": "Grundriss abrufen",
+            "description": "Der Grundriss des Zuhauses als Daten: Stockwerke, Räume, Türen, Fenster, platzierte Geräte und Treppen. Liefert nur Antwortdaten.",
+            "fields": {
+                "floor_id": {
+                    "name": "Stockwerk",
+                    "description": "Leer lassen für alle Stockwerke."
+                },
+                "include_geo": {
+                    "name": "Standort einschließen",
+                    "description": "Breiten- und Längengrad des Zuhauses hinzufügen, sofern der Grundriss sie enthält. Nur für Administratoren, nie für Automatisierungen."
+                }
+            }
         }
     },
     "issues": {

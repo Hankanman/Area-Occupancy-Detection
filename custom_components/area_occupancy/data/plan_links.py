@@ -143,6 +143,23 @@ def _beyond(
     return None
 
 
+def room_beyond(
+    opening: Mapping[str, Any],
+    room: Mapping[str, Any],
+    others: list[Mapping[str, Any]],
+    reach: float,
+) -> Mapping[str, Any] | None:
+    """The room on the far side of an opening in ``room``'s wall, or None.
+
+    Indoor rooms first: a garden can lie under the whole house.
+    """
+    indoor = [r for r in others if not r.get("outdoor")]
+    outdoor = [r for r in others if r.get("outdoor")]
+    return _beyond(opening, room, indoor, reach) or _beyond(
+        opening, room, outdoor, reach
+    )
+
+
 def door_links(building: Mapping[str, Any]) -> list[Link]:
     """Every pair of AOD-relevant areas a floor's doors join.
 

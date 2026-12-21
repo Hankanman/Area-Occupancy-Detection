@@ -1,0 +1,235 @@
+"""The floor plan as other integrations read it (#939).
+
+A versioned, read-only contract, documented in
+docs/docs/technical/floor-plan-api.md. It is built field by field, never by
+copying the stored plan, so nothing reaches a consumer unless it is named
+here: a plan drawn in NeonPlan 3D carries much more than its geometry.
+
+Unknown is ``None`` and an assumed value is flagged ``*_assumed``. Within a
+schema version keys are only added, never removed, renamed or given another
+meaning.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+import math
+from typing import Any, Final
+
+from .floor_plan import DEFAULT_FLOOR_HEIGHT
+from .plan_links import dicts, room_beyond, signed_area, wall_reach
+from .plan_openings import opening_line
+from .plan_placements import number, text
+
+# 2 is the plan format's version (#929), which this document is a view of.
+# Adding a key keeps it; anything a consumer could break on raises it.
+SCHEMA_VERSION: Final = 2
+
+_UNITS: Final = {"length": "m", "area": "m2", "angle": "degrees"}
+_AXES: Final = {
+    "x": "right on the plan",
+    "z": "down the plan",
+    "y": "up, from the floor's own level",
+    "rotation": "clockwise on the plan, 0 facing down it (+z)",
+    "north": "clockwise from the top of the plan",
+}
+# NeonPlan's two built-in staircases, by the shape this document calls them.
+_STAIRS: Final = {"stairs": "straight", "stairs_u": "u"}
+# A placement's fields, and what the page's view of it calls each.
+_PLACEMENT: Final = {
+    "id": "id",
+    "floor_id": "floor_id",
+    "room_id": "room_id",
+    "area_id": "area_id",
+    "ha_area_id": "ha_area_id",
+    "device_id": "device_id",
+    "entity_id": "entity_id",
+    "name": "name",
+    "kind": "kind",
+    "kind_assumed": "kind_default",
+    "radios": "radios",
+    "x": "x",
+    "z": "z",
+    "y": "y",
+    "rotation": "rotation",
+    "fov": "fov",
+    "fov_assumed": "fov_default",
+    "reach": "reach",
+    "reach_assumed": "reach_default",
+    "orphaned": "orphaned",
+    "disabled": "disabled",
+}
+
+
+def select_floors(floors: list[dict[str, Any]], floor_id: str) -> list[dict[str, Any]]:
+    """The floors with this plan id, else those standing for this HA floor."""
+    return [f for f in floors if f["id"] == floor_id] or [
+        f for f in floors if f["ha_floor"] == floor_id
+    ]
+
+
+def _floor(floor: Mapping[str, Any], own_plan: bool) -> dict[str, Any]:
+    return {
+        "id": floor["id"],
+        "name": floor["name"],
+        "ha_floor_id": floor["ha_floor"],
+        "elevation": floor["elevation"],
+        # AOD has nowhere to draw it: it is the HA floor's level in storeys.
+        "elevation_assumed": own_plan,
+        "height": floor["height"],
+        "height_assumed": floor["height"] == DEFAULT_FLOOR_HEIGHT,
+    }
+
+
+def _room(floor_id: str, room: Mapping[str, Any]) -> dict[str, Any]:
+    out = {
+        "id": room["id"],
+        "floor_id": floor_id,
+        "name": room["name"],
+        "area_id": room["area_id"],
+        "outline": [list(point) for point in room["points"]],
+        "area_m2": round(abs(signed_area(room["points"])), 2),
+        "measured": room.get("measured") is True,
+    }
+    if room.get("outdoor") is True:
+        out["outdoor"] = True
+    return out
+
+
+def _side(room: Mapping[str, Any] | None) -> dict[str, Any]:
+    return {
+        "room_id": room["id"] if room else None,
+        "area_id": room.get("area_id") if room else None,
+    }
+
+
+def _openings(
+    floor: Mapping[str, Any], reach: float, own_plan: bool
+) -> list[dict[str, Any]]:
+    rooms = {r["id"]: r for r in floor["rooms"]}
+    outlines = {room_id: r["points"] for room_id, r in rooms.items()}
+    # Free-standing walls (NeonPlan's), by their two ends.
+    walls = {
+        w["id"]: (w.get("a"), w.get("b"))
+        for w in dicts(floor.get("walls"))
+        if isinstance(w.get("id"), str)
+    }
+    out: list[dict[str, Any]] = []
+    for item in dicts(floor.get("openings")):
+        room_id = item.get("room_id")
+        room = rooms.get(room_id) if isinstance(room_id, str) else None
+        if item.get("wall"):
+            # A partition stands inside one room: it is on both sides.
+            far = room
+        else:
+            others = [r for r in rooms.values() if r is not room]
+            far = room_beyond(item, room, others, reach) if room else None
+        line = opening_line(item, outlines, walls)
+        sill, height = number(item.get("sill")), number(item.get("height"))
+        out.append(
+            {
+                "id": text(item.get("id")),
+                "floor_id": floor["id"],
+                "type": text(item.get("type")),
+                "style": text(item.get("style")),
+                "x": line[0][0] if line else None,
+                "z": line[0][1] if line else None,
+                "ends": [list(end) for end in line[1]] if line else None,
+                "width": line[2] if line else None,
+                "sill": sill,
+                "height": height,
+                # AOD's editor never asks: it fills in usual sizes.
+                "vertical_assumed": own_plan and (sill, height) != (None, None),
+                "sides": [_side(room), _side(far)],
+                "contact_entity_id": text(item.get("contact")),
+            }
+        )
+    return out
+
+
+def _stair(floor_id: str, item: Mapping[str, Any]) -> dict[str, Any] | None:
+    shape = _STAIRS.get(str(item.get("type")))
+    x, z = number(item.get("x")), number(item.get("z"))
+    if shape is None or x is None or z is None:
+        return None
+    width, depth = number(item.get("w")), number(item.get("d"))
+    rotation = number(item.get("rotation"))
+    outline = None
+    if width is not None and depth is not None and rotation is not None:
+        # Its footprint as NeonPlan turns it: about its middle, clockwise.
+        cos, sin = math.cos(math.radians(rotation)), math.sin(math.radians(rotation))
+        outline = [
+            [
+                round(x + dx * cos - dz * sin, 3) + 0.0,
+                round(z + dx * sin + dz * cos, 3) + 0.0,
+            ]
+            for dx, dz in (
+                (-width / 2, -depth / 2),
+                (width / 2, -depth / 2),
+                (width / 2, depth / 2),
+                (-width / 2, depth / 2),
+            )
+        ]
+    mount = number(item.get("mount_y"))
+    return {
+        "id": text(item.get("id")),
+        "floor_id": floor_id,
+        "shape": shape,
+        "x": x,
+        "z": z,
+        "y": 0.0 if mount is None else mount,
+        "rotation": rotation,
+        "width": width,
+        "depth": depth,
+        "height": number(item.get("h")),
+        "outline": outline,
+    }
+
+
+def _stairs(floors: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]] | None:
+    """The staircases, or None when the plan has nowhere to draw them."""
+    if not any(isinstance(f.get("furniture"), list) for f in floors):
+        return None
+    return [
+        stair
+        for floor in floors
+        for item in dicts(floor.get("furniture"))
+        if (stair := _stair(floor["id"], item)) is not None
+    ]
+
+
+def plan_document(
+    building: Mapping[str, Any],
+    floors: Sequence[Mapping[str, Any]],
+    placements: Sequence[Mapping[str, Any]],
+    *,
+    source: str,
+) -> dict[str, Any]:
+    """The plan's part of the document.
+
+    ``building`` is a cleaned plan (clean_building), ``floors`` those of its
+    floors to give, ``placements`` what ``placements_view`` says of theirs,
+    and ``source`` "aod", "neonplan" or "none".
+    """
+    own_plan = source == "aod"
+    reach = wall_reach(building)
+    north = None if source == "none" else number(building["settings"].get("north"))
+    listed: list[dict[str, Any]] = []
+    for view in placements:
+        item = {key: view[name] for key, name in _PLACEMENT.items()}
+        item["kind_assumed"] = item["kind"] is not None and item["kind_assumed"]
+        listed.append(item)
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "source": source,
+        "units": dict(_UNITS),
+        "axes": dict(_AXES),
+        "north": north,
+        # 0 is what a plan holds when nobody set it.
+        "north_assumed": north == 0,
+        "floors": [_floor(f, own_plan) for f in floors],
+        "rooms": [_room(f["id"], r) for f in floors for r in f["rooms"]],
+        "openings": [o for f in floors for o in _openings(f, reach, own_plan)],
+        "placements": listed,
+        "stairs": _stairs(floors),
+    }

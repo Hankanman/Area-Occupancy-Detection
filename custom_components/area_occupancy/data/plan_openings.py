@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import math
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from .plan_links import dicts, signed_area, wall_reach
 
@@ -221,6 +221,49 @@ def _placed(
         width = min(width, wall.length)
         return opening, wall, wall.fit(offset, width), width
     return None
+
+
+def opening_line(
+    opening: Mapping[str, Any],
+    outlines: Mapping[str, Points],
+    walls: Mapping[str, tuple[object, object]],
+) -> tuple[tuple[float, float], tuple[tuple[float, float], ...], float] | None:
+    """Where an opening is in the plan: its middle, its ends and its width.
+
+    ``walls`` are the free-standing walls by id, each its two ends. None when
+    the plan doesn't say enough to place it.
+    """
+    free = opening.get("wall")
+    if free:
+        ends = walls.get(free, ()) if isinstance(free, str) else ()
+        points: list[list[float]] = []
+        for end in ends:
+            if not isinstance(end, list) or len(pair := cast("list[object]", end)) != 2:
+                return None
+            x, z = _length(pair[0]), _length(pair[1])
+            if x is None or z is None:
+                return None
+            points.append([x, z])
+        wall = _wall(points, 0)
+    else:
+        room_id = opening.get("room_id")
+        outline = outlines.get(room_id, ()) if isinstance(room_id, str) else ()
+        wall = _wall(outline, opening.get("edge"))
+    offset, width = _length(opening.get("offset")), _length(opening.get("width"))
+    if wall is None or offset is None or width is None or width <= 0:
+        return None
+    width = min(width, wall.length)
+    offset = wall.fit(offset, width)
+
+    def at(distance: float) -> tuple[float, float]:
+        x, z = wall.at(distance)
+        return round(x, 3) + 0.0, round(z, 3) + 0.0
+
+    return (
+        at(offset),
+        (at(offset - width / 2), at(offset + width / 2)),
+        round(width, 3),
+    )
 
 
 def _clash(

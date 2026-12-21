@@ -104,6 +104,7 @@ from .data.tags import (
     tag_store,
 )
 from .diagnostics import area_snapshot
+from .floor_plan_api import ws_floor_plan_get
 from .panel_discover import ws_area_create, ws_discover
 from .panel_floor_plan import FLOOR_PLAN_COMMANDS
 from .panel_house import ws_house, ws_house_save
@@ -142,6 +143,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             ws_accuracy,
             ws_health,
             *FLOOR_PLAN_COMMANDS,
+            ws_floor_plan_get,
             ws_tags,
             ws_prompts,
             ws_prompts_summary,
