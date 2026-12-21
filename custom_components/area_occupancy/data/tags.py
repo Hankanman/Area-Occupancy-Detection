@@ -18,6 +18,7 @@ the next tag in that area starts. Tags in one area don't overlap.
 from __future__ import annotations
 
 import asyncio
+from bisect import bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -185,12 +186,21 @@ class Tag:
         try:
             start = _parse(raw["start"])
             end = _parse(raw["end"]) if raw.get("end") is not None else None
+            # Known activities only, each once and no more than a save allows;
+            # a stray non-string entry is skipped rather than losing the tag.
+            activities = list(
+                dict.fromkeys(
+                    a
+                    for a in raw.get("activities", [])
+                    if isinstance(a, str) and a in ACTIVITIES
+                )
+            )[:MAX_ACTIVITIES]
             tag = cls(
                 tag_id=str(raw["id"]),
                 start=start,
                 end=end,
                 occupied=raw["occupied"],
-                activities=[a for a in raw.get("activities", []) if a in ACTIVITIES],
+                activities=activities,
                 note=str(raw.get("note", ""))[:MAX_NOTE_LENGTH],
                 created=_parse(raw.get("created", raw["start"])),
                 updated=_parse(raw.get("updated", raw["start"])),
@@ -199,7 +209,7 @@ class Tag:
                     raw["source"] if raw.get("source") in TAG_SOURCES else SOURCE_MANUAL
                 ),
             )
-        except KeyError, TypeError, ValueError:
+        except (KeyError, TypeError, ValueError):
             return None
         if end is not None and end < start:
             return None
@@ -207,6 +217,7 @@ class Tag:
 
 
 def _parse(value: Any) -> datetime:
+    """A time as aware UTC; a naive one is taken as Home Assistant's zone."""
     if isinstance(value, datetime):
         parsed = value
     else:
@@ -219,6 +230,7 @@ def _parse(value: Any) -> datetime:
 
 
 def _secs(when: datetime | None) -> datetime | None:
+    """``when`` to the whole second, for comparing times the page sent back."""
     return when.replace(microsecond=0) if when is not None else None
 
 
@@ -328,7 +340,9 @@ def _make_room(
         moments = [o for o in overlapping if o.start == o.end]
         tag.activities = _merged(tag.activities, *(m.activities for m in moments))
         tag.note = _merged_note(tag.note, *(m.note for m in moments))
-    kept: list[Tag] = [o for o in others if o not in overlapping]
+    # By identity: two tags with equal fields are still two tags.
+    in_the_way = {id(o) for o in overlapping}
+    kept: list[Tag] = [o for o in others if id(o) not in in_the_way]
     shared: list[tuple[datetime, datetime]] = []
     shared_pieces: list[Tag] = []
     for other in overlapping:
@@ -400,6 +414,7 @@ class TagStore:
         self._lock: asyncio.Lock = asyncio.Lock()
 
     async def _load(self) -> dict[str, list[Tag]]:
+        """Every area's tags, read from the Store on first use."""
         if self._areas is None:
             data = await self._store.async_load()
             raw = data.get("areas") if isinstance(data, dict) else None
@@ -418,6 +433,7 @@ class TagStore:
         return self._areas
 
     async def _save(self, areas: dict[str, list[Tag]]) -> None:
+        """Write every area that has tags."""
         await self._store.async_save(
             {
                 "areas": {
@@ -484,7 +500,8 @@ class TagStore:
         if overlap not in OVERLAP_MODES:
             raise TagError("invalid_overlap", f"Unknown overlap: {overlap}")
         now = dt_util.utcnow()
-        start, end = _parse(start), _parse(end) if end is not None else None
+        start = _parse(start)
+        end = _parse(end) if end is not None else None
         acts = list(dict.fromkeys(activities))
         unknown = [a for a in acts if a not in ACTIVITIES]
         if unknown:
@@ -667,14 +684,16 @@ def score_tags(
     ``states`` is AOD's occupied state for the area over the tags' span,
     oldest first: ``(when, True/False)``, or None while it was unknown
     (unavailable), which isn't scored. Periods are scored by time, moments
-    by AOD's state at that instant. Returns None when nothing could be
-    scored.
+    by AOD's state at that instant. A tag that starts after ``now`` has
+    nothing to score yet. Returns None when nothing could be scored.
     """
     agreed = missed = false_on = 0.0
     moments = moments_agreed = 0
     scored_tags = 0
     for tag in tags:
         end = min(tag.ends(now), now)
+        if end < tag.start:
+            continue
         if tag.start == end:
             state = _state_at(states, tag.start)
             if state is None:
@@ -700,9 +719,9 @@ def score_tags(
             missed += wrong
         else:
             false_on += wrong
-    checked = agreed + missed + false_on
     if scored_tags == 0:
         return None
+    checked = agreed + missed + false_on
     return {
         "tags": scored_tags,
         "checked_seconds": checked,
@@ -718,8 +737,7 @@ def score_tags(
 
 def score_tags_by_source(
     tags: Iterable[Tag],
-    states: list[tuple[datetime, bool | None]],
-    now: datetime,
+    states: list[tuple[datetime, boolme,
 ) -> dict[str, Any] | None:
     """Score "checked by you", split by where each tag came from (#788).
 
@@ -752,12 +770,9 @@ def score_tags_by_source(
 def _state_at(
     states: list[tuple[datetime, bool | None]], when: datetime
 ) -> bool | None:
-    current: bool | None = None
-    for at, state in states:
-        if at > when:
-            break
-        current = state
-    return current
+    """AOD's state in force at ``when``; ``states`` is sorted by time."""
+    i = bisect_right(states, when, key=lambda s: s[0])
+    return states[i - 1][1] if i else None
 
 
 def _segments(
@@ -765,11 +780,10 @@ def _segments(
 ) -> list[tuple[datetime, datetime, bool | None]]:
     """``start``..``end`` cut where the state changes, with each piece's state."""
     pieces: list[tuple[datetime, datetime, bool | None]] = []
-    current = _state_at(states, start)
+    first = bisect_right(states, start, key=lambda s: s[0])
+    current = states[first - 1][1] if first else None
     at = start
-    for when, state in states:
-        if when <= start:
-            continue
+    for when, state in states[first:]:
         if when >= end:
             break
         pieces.append((at, when, current))
