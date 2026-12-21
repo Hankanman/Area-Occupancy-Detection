@@ -30,18 +30,20 @@ from custom_components.area_occupancy.panel import (
     PANEL_URL_PATH,
     PanelFilesView,
     _probability_entity_id,
-    _saved_measured,
-    _saved_rooms,
     area_accuracy,
     area_detail,
     area_health,
     area_overview,
     async_register_panel,
     async_unregister_panel,
-    floor_plan,
     home,
     overview,
     ws_overview,
+)
+from custom_components.area_occupancy.panel_floor_plan import (
+    _saved_measured,
+    _saved_rooms,
+    floor_plan,
 )
 from homeassistant.components import frontend
 from homeassistant.core import HomeAssistant
