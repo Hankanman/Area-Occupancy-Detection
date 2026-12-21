@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 
 from .const import (
@@ -51,33 +50,6 @@ def device_info_identifiers(
     if isinstance(identifiers, set | frozenset):
         return cast("set[tuple[str, str]]", identifiers)
     return set()
-
-
-def assign_device_to_ha_area(
-    hass: HomeAssistant,
-    device_info: DeviceInfo | ChildDeviceInfo | None,
-    area_id: str | None,
-    config_entry_id: str,
-) -> None:
-    """Assign an entity's device to its configured Home Assistant area.
-
-    Shared by the sensor, binary_sensor, and number platforms in
-    ``async_added_to_hass``. No-op when the area has no ``area_id``
-    configured or the device isn't registered yet.
-
-    The lookup is scoped to ``config_entry_id`` because device identifiers
-    are only unique per config entry since HA 2026.9 (the unscoped
-    ``async_get_device`` is deprecated).
-    """
-    if not area_id or not device_info:
-        return
-    identifier = next(iter(device_info_identifiers(device_info)), None)
-    if identifier is None:
-        return
-    device_registry = dr.async_get(hass)
-    device = device_registry.async_get_device_by_identifier(identifier, config_entry_id)
-    if device and device.area_id != area_id:
-        device_registry.async_update_device(device.id, area_id=area_id)
 
 
 def format_float(value: float, precision: int = ROUNDING_PRECISION) -> float:

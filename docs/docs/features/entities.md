@@ -2,6 +2,10 @@
 
 This integration creates several entities in Home Assistant to expose the calculated data and allow control.
 
+## Where They Appear
+
+Each area's device is put in the Home Assistant area it stands for, so its entities show on that area's page and in cards that list an area's entities. This happens once per device, and only if the device has no area: if you move it or clear its area, AOD leaves it that way. All Areas and floor devices have no area.
+
 ## Primary Entities
 
 *   **`binary_sensor.area_occupancy_status_<area_name>` (Occupancy Status)**

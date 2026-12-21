@@ -25,6 +25,7 @@ from homeassistant.loader import async_get_integration
 
 # Imported first: refuses to load on a Home Assistant older than the minimum.
 from ._ha_version import ensure_supported as ensure_supported
+from .area_devices import async_place_area_devices
 from .config_helpers import iter_area_subentries
 from .const import (
     ACCURACY_STORE_KEY_PREFIX,
@@ -34,6 +35,8 @@ from .const import (
     CONF_AREA_ID,
     CONF_VERSION,
     DB_NAME,
+    DEVICE_AREA_STORE_KEY_PREFIX,
+    DEVICE_AREA_STORE_VERSION,
     DOMAIN,
     DOOR_HOLD_STORE_KEY_PREFIX,
     DOOR_HOLD_STORE_VERSION,
@@ -208,6 +211,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Setup platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # Each new area device goes in its Home Assistant area (#966). Never a
+    # reason to fail the setup.
+    try:
+        await async_place_area_devices(hass, entry, coordinator)
+    except Exception:
+        _LOGGER.exception("Could not put the area devices in their areas")
 
     # Setup services (idempotent - only needs to run once)
     if DOMAIN not in hass.data.get("_services_setup", {}):
@@ -454,6 +464,7 @@ _ENTRY_STORES: tuple[tuple[str, int, str], ...] = (
     ("ground-truth", GROUND_TRUTH_STORE_VERSION, GROUND_TRUTH_STORE_KEY_PREFIX),
     ("room tracker", ROOM_TRACKER_STORE_VERSION, ROOM_TRACKER_STORE_KEY_PREFIX),
     ("closed-door hold", DOOR_HOLD_STORE_VERSION, DOOR_HOLD_STORE_KEY_PREFIX),
+    ("device areas", DEVICE_AREA_STORE_VERSION, DEVICE_AREA_STORE_KEY_PREFIX),
     ("away prior", AWAY_STORE_VERSION, AWAY_STORE_KEY_PREFIX),
     ("learned-fusion", FUSION_STORE_VERSION, FUSION_STORE_KEY_PREFIX),
     ("learned state", LEARNED_STATE_STORE_VERSION, LEARNED_STATE_STORE_KEY_PREFIX),

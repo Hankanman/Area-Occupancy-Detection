@@ -484,6 +484,10 @@ ACCURACY_SUMMARY_DAYS: Final = 30
 GROUND_TRUTH_STORE_VERSION: Final = 1
 GROUND_TRUTH_STORE_KEY_PREFIX: Final = f"{DOMAIN}.ground_truth"
 
+# --- Area devices placed in their Home Assistant area (#966) ---
+DEVICE_AREA_STORE_VERSION: Final = 1
+DEVICE_AREA_STORE_KEY_PREFIX: Final = f"{DOMAIN}.device_areas"
+
 # --- Closed-door hold (#558) ---
 DOOR_HOLD_STORE_VERSION: Final = 1
 DOOR_HOLD_STORE_KEY_PREFIX: Final = f"{DOMAIN}.door_hold"
