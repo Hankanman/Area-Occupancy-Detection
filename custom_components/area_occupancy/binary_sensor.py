@@ -50,7 +50,7 @@ from .const import (
     NAME_WASP_IN_BOX,
 )
 from .data.room_tracker import is_night, parse_time
-from .utils import assign_device_to_ha_area, generate_entity_unique_id
+from .utils import generate_entity_unique_id
 
 if TYPE_CHECKING:
     from .area import Area
@@ -129,12 +129,6 @@ class Occupancy(
         # Let the coordinator know our entity_id. Only for per-area entities, not aggregates.
         if self._handle is not None and (area := self._get_area()) is not None:
             area.occupancy_entity_id = self.entity_id
-            assign_device_to_ha_area(
-                self.hass,
-                self.device_info,
-                area.config.area_id,
-                self.coordinator.entry_id,
-            )
         await self._restore_state_since()
 
     async def _restore_state_since(self) -> None:

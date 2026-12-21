@@ -21,12 +21,7 @@ from .const import ALL_AREAS_IDENTIFIER, DEFAULT_SENSOR_PRECISION
 from .data.activity import ActivityId
 from .data.entity_type import InputType
 from .data.metrics import AccuracyMetrics, suggest_threshold
-from .utils import (
-    assign_device_to_ha_area,
-    format_float,
-    format_percentage,
-    generate_entity_unique_id,
-)
+from .utils import format_float, format_percentage, generate_entity_unique_id
 
 if TYPE_CHECKING:
     from .area import Area
@@ -75,19 +70,6 @@ class AreaOccupancySensorBase(
         self._entry_id = source.coordinator.entry_id
         self._attr_suggested_display_precision = 1
         self._sensor_option_display_precision = 1
-
-    async def async_added_to_hass(self) -> None:
-        """Handle entity which will be added."""
-        await super().async_added_to_hass()
-        # Assign device to Home Assistant area if area_id is configured.
-        # Only for specific areas, not "All Areas" or floor aggregates.
-        if self._area_handle is not None and (area := self._get_area()) is not None:
-            assign_device_to_ha_area(
-                self.hass,
-                self.device_info,
-                area.config.area_id,
-                self.coordinator.entry_id,
-            )
 
     def set_enabled_default(self, enabled: bool) -> None:
         """Set whether the entity should be enabled by default."""

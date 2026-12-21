@@ -23,7 +23,7 @@ from .config_helpers import (
 )
 from .const import CONF_THRESHOLD
 from .coordinator import AreaOccupancyCoordinator
-from .utils import assign_device_to_ha_area, generate_entity_unique_id
+from .utils import generate_entity_unique_id
 
 if TYPE_CHECKING:
     from .area import Area
@@ -65,19 +65,6 @@ class Threshold(CoordinatorEntity["AreaOccupancyCoordinator"], NumberEntity):
         # Get device_info directly from Area
         self._attr_device_info = area_handle.device_info()
         self._attr_state_class = SensorStateClass.MEASUREMENT
-
-    async def async_added_to_hass(self) -> None:
-        """Handle entity which will be added."""
-        await super().async_added_to_hass()
-        # Assign device to Home Assistant area if area_id is configured
-        area = self._get_area()
-        if area is not None:
-            assign_device_to_ha_area(
-                self.hass,
-                self.device_info,
-                area.config.area_id,
-                self.coordinator.entry_id,
-            )
 
     @property
     def native_value(self) -> float:

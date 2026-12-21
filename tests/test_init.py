@@ -231,6 +231,28 @@ class TestAsyncSetupEntry:
             assert await async_setup_entry(hass, entry) is True
         return schedule_reload
 
+    @pytest.mark.parametrize("error", [None, OSError("disk full")])
+    async def test_area_devices_are_placed_after_the_platforms(
+        self, hass: HomeAssistant, mock_config_entry: Mock, error: Exception | None
+    ) -> None:
+        """Devices go in their areas once they exist; a failure isn't fatal."""
+        order: list[str] = []
+
+        async def forward(*_args: Any) -> None:
+            order.append("platforms")
+
+        async def place(*_args: Any) -> None:
+            order.append("placed")
+            if error:
+                raise error
+
+        with patch(
+            "custom_components.area_occupancy.async_place_area_devices", new=place
+        ):
+            await self._setup_with_forward(hass, mock_config_entry, forward)
+
+        assert order == ["platforms", "placed"]
+
     async def test_area_added_during_setup_schedules_a_reload(
         self, hass: HomeAssistant, mock_config_entry: Mock
     ) -> None:
@@ -972,6 +994,7 @@ class TestAsyncRemoveEntry:
         stores = {
             *RETIRED_STORES,
             (ROOM_TRACKER_STORE_VERSION, ROOM_TRACKER_STORE_KEY_PREFIX),
+            (1, f"{DOMAIN_CONST}.device_areas"),
             (1, f"{DOMAIN_CONST}.sojourn"),
             (1, f"{DOMAIN_CONST}.sojourn_learner"),
             (1, f"{DOMAIN_CONST}.continuity"),
