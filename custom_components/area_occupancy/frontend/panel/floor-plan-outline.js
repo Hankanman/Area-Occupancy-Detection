@@ -1,0 +1,397 @@
+// The room-shape editor (#931): its handles on the drawn plan, its bar, and
+// the pointer, clicks and keys that reshape a room. Outline geometry is
+// outline-edit.js; the element holds the state (el._outline*).
+
+import { PX_PER_M, escape } from "./floor-plan-shared.js";
+import {
+  FINE,
+  GRID,
+  deleteCorner,
+  insertCorner,
+  isRectangle,
+  lShape,
+  moveCorner,
+  moveOutlineWall,
+  newRoom,
+  setWallLength,
+  snapTo,
+  wallLengths,
+  wallLines,
+} from "./outline-edit.js";
+
+/**
+ * Outline saves, numbered across the page: a refusal names its save, and
+ * only the latest one's counts, however many elements have come and gone.
+ */
+let outlineSaves = 0;
+
+/** Two presses on one outline handle within this long: a double-click. */
+const DOUBLE_MS = 450;
+
+/**
+ * Each AOD area's first room in the stored plan's order: the one the
+ * server's save_outline changes, so the only one that can be edited.
+ */
+export function firstRooms(plan) {
+  const aod = new Set((plan.areas || []).map((a) => a.area_id));
+  const first = new Map();
+  for (const floor of plan.building?.floors || []) {
+    for (const room of floor.rooms || []) {
+      if (room.area_id && aod.has(room.area_id) && !first.has(room.area_id)) first.set(room.area_id, room);
+    }
+  }
+  return first;
+}
+
+/** A selector for the outline handle or room with keyboard focus, if any. */
+export function focusedHandle(el) {
+  const node = el.shadowRoot.activeElement;
+  if (!node) return null;
+  if (node.dataset?.corner !== undefined) return `.o-corner[data-corner="${node.dataset.corner}"]`;
+  if (node.dataset?.wall !== undefined && node.classList.contains("o-wall")) return `.o-wall[data-wall="${node.dataset.wall}"]`;
+  if (node.dataset?.roomId) return `.room[data-room-id="${CSS.escape(node.dataset.roomId)}"]`;
+  return null;
+}
+
+/** The room being edited, as stored, with its corners as drawn now. */
+function outlineTarget(el) {
+  if (!el._outlineRoom || !el._plan?.building) return null;
+  for (const floor of el._plan.building.floors || []) {
+    const room = (floor.rooms || []).find((r) => r.id === el._outlineRoom);
+    if (room) return { floor, room, points: el._outlinePoints || room.points };
+  }
+  return null;
+}
+
+/** The selected room's walls (wide grab lines, with lengths) and corners. */
+function outlineHandles(el, floor, px) {
+  const target = outlineTarget(el);
+  if (!target || !floor.rooms.some((r) => r.id === target.room.id)) return "";
+  const { points } = target;
+  const n = points.length;
+  const lengths = wallLengths(points);
+  const walls = points
+    .map((p, i) => {
+      const [x1, y1] = px(p);
+      const [x2, y2] = px(points[(i + 1) % n]);
+      const label = `${lengths[i].toFixed(2)} m`;
+      return `<line class="o-wall${i === el._outlineWall ? " selected" : ""}" data-wall="${i}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
+            tabindex="0" role="button" aria-label="Wall ${i + 1} of ${n}, ${label}"></line>
+          <text class="o-length" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2}">${label}</text>`;
+    })
+    .join("");
+  const corners = points
+    .map((p, i) => {
+      const [x, y] = px(p);
+      return `<circle class="o-corner${i === el._outlineCorner ? " selected" : ""}" data-corner="${i}" cx="${x}" cy="${y}" r="7"
+          tabindex="0" role="button" aria-label="Corner ${i + 1} of ${n}"></circle>`;
+    })
+    .join("");
+  return `<g class="outline-edit">${walls}${corners}</g>`;
+}
+
+/** What can be done to the selected room, or how to start. */
+export function outlineBar(el) {
+  const target = outlineTarget(el);
+  if (!target) {
+    return `<div class="editor" role="group" aria-label="Room outlines">
+        <span class="hint long">Select a room to change its shape. Double-click a wall to add a corner, or a corner to remove it.
+        Rooms not on the plan yet are listed under it.</span></div>`;
+  }
+  const { room, points } = target;
+  const name = el._plan.areas.find((a) => a.area_id === room.area_id)?.area_name ?? room.name;
+  const wall = el._outlineWall;
+  const length = wall !== null && wall < points.length ? wallLengths(points)[wall] : null;
+  return `
+      <div class="editor" role="group" aria-label="${escape(`Shape of ${name}`)}">
+        <div class="what">${escape(name)}
+          <span class="hint">${room.measured ? "Measured" : "Estimated"} · ${points.length} corners. Select a wall to type its length.</span></div>
+        ${
+        length !== null
+          ? `<label>Wall ${wall + 1} (m)<input name="length" type="number" inputmode="decimal" min="0.1" max="100" step="0.01" value="${length.toFixed(2)}"></label>
+               <button type="button" data-outline-action="length">${room.measured ? "Update" : "Set as measured"}</button>`
+          : ""
+      }
+        ${isRectangle(points) ? `<button type="button" class="plain" data-outline-action="lshape">Make an L</button>` : ""}
+        ${el._outlineCorner !== null && el._outlineCorner < points.length && points.length > 3 ? `<button type="button" class="plain" data-outline-action="delete">Delete corner ${el._outlineCorner + 1}</button>` : ""}
+        <button type="button" class="plain" data-outline-action="close">Close</button>
+      </div>`;
+}
+
+/** Draw the room's new corners, and ask the page to keep them. */
+function saveOutline(el, points, { measured, focus, areaId } = {}) {
+  const target = areaId ? null : outlineTarget(el);
+  const area = areaId ?? target?.room.area_id;
+  if (!area) return;
+  if (target) el._outlinePoints = points;
+  else el._selectAfter = area;
+  el._note = "";
+  el._focusAfter = focus ?? null;
+  outlineSaves += 1;
+  el._saveSeq = outlineSaves;
+  el._renderDrawn();
+  el.dispatchEvent(
+    new CustomEvent("outline-save", {
+      detail: { area_id: area, points, measured: measured ?? target?.room.measured === true, seq: el._saveSeq },
+      bubbles: true,
+      composed: true,
+    })
+  );
+}
+
+/** A pointer's place on a drawn floor, in metres. */
+function metres(el, event, floorId) {
+  const plan = el.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(floorId)}"]`);
+  const origin = el._frames[floorId];
+  if (!plan || !origin) return null;
+  const box = plan.getBoundingClientRect();
+  const scale = box.width / Number(plan.dataset.width) || 1;
+  return [origin.x + (event.clientX - box.left) / scale / PX_PER_M, origin.z + (event.clientY - box.top) / scale / PX_PER_M];
+}
+
+/** Other rooms' wall lines on the floor being edited, to line up with. */
+function otherLines(el, target) {
+  return wallLines(target.floor.rooms.filter((r) => r.id !== target.room.id).map((r) => r.points));
+}
+
+/** Pick, then drag, a corner or a wall of the selected room. */
+function outlinePointer(el, event) {
+  const corner = event.target.closest?.(".o-corner");
+  const wallLine = event.target.closest?.(".o-wall");
+  const target = outlineTarget(el);
+  if ((!corner && !wallLine) || !target || event.button !== 0) return;
+  event.preventDefault();
+  const floorId = event.target.closest(".plan")?.dataset.floor;
+  const start = metres(el, event, floorId);
+  if (!start) return;
+  const from = target.points.map((p) => [...p]);
+  const lines = otherLines(el, target);
+  const i = Number((corner ?? wallLine).dataset[corner ? "corner" : "wall"]);
+  // A second press on the same handle soon after: a double-click. (The
+  // first press redraws the handles, so the browser's dblclick never comes.)
+  const key = `${corner ? "corner" : "wall"}:${i}`;
+  const now = event.timeStamp;
+  const double = el._lastPress?.key === key && now - el._lastPress.at < DOUBLE_MS;
+  el._lastPress = { key, at: now };
+  if (double) {
+    el._lastPress = null;
+    if (corner) {
+      if (target.points.length > 3) {
+        el._outlineCorner = null;
+        saveOutline(el, deleteCorner(target.points, i));
+      }
+    } else {
+      el._outlineCorner = i + 1;
+      el._outlineWall = null;
+      saveOutline(el, insertCorner(target.points, i, start), { focus: `.o-corner[data-corner="${i + 1}"]` });
+    }
+    return;
+  }
+  el._outlineCorner = corner ? i : null;
+  el._outlineWall = corner ? null : i;
+  let moved = false;
+  el.setPointerCapture(event.pointerId);
+  el._dragging = true;
+  const onMove = (e) => {
+    const at = metres(el, e, floorId);
+    if (!at) return;
+    const grid = e.shiftKey ? FINE : GRID;
+    let points;
+    if (corner) {
+      const to = [snapTo(at[0], lines.xs, grid), snapTo(at[1], lines.zs, grid)];
+      points = moveCorner(from, i, to, e.shiftKey);
+    } else {
+      const [a, b] = [from[i], from[(i + 1) % from.length]];
+      const level = Math.abs(a[1] - b[1]) < 1e-6;
+      const upright = Math.abs(a[0] - b[0]) < 1e-6;
+      let by;
+      if (level) by = snapTo(a[1] + at[1] - start[1], lines.zs, grid) - a[1];
+      else if (upright) by = snapTo(a[0] + at[0] - start[0], lines.xs, grid) - a[0];
+      else {
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const [nx, nz] = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+        by = Math.round(((at[0] - start[0]) * nx + (at[1] - start[1]) * nz) / grid) * grid;
+      }
+      const result = moveOutlineWall(from, i, by);
+      points = result.points;
+      el._outlineWall = result.wall;
+    }
+    moved = moved || JSON.stringify(points) !== JSON.stringify(from);
+    el._outlinePoints = points;
+    el._renderDrawn();
+  };
+  const stop = () => {
+    el.removeEventListener("pointermove", onMove);
+    el.removeEventListener("pointerup", onUp);
+    el.removeEventListener("pointercancel", onCancel);
+    el.removeEventListener("lostpointercapture", onCancel);
+    el._dragging = false;
+  };
+  // Cancelled (the browser took the gesture, or the page went away): the
+  // room goes back as it was, nothing saved.
+  const onCancel = () => {
+    if (!el._dragging) return;
+    stop();
+    el._outlinePoints = null;
+    el._renderDrawn();
+  };
+  const onUp = () => {
+    stop();
+    const kind = corner ? "corner" : "wall";
+    const index = corner ? el._outlineCorner : el._outlineWall;
+    if (moved) {
+      el._lastPress = null;
+      saveOutline(el, el._outlinePoints, { focus: `.o-${kind}[data-${kind}="${index}"]` });
+    } else {
+      el._focusAfter = `.o-${kind}[data-${kind}="${index}"]`;
+      el._renderDrawn();
+    }
+  };
+  el.addEventListener("pointermove", onMove);
+  el.addEventListener("pointerup", onUp);
+  el.addEventListener("pointercancel", onCancel);
+  el.addEventListener("lostpointercapture", onCancel);
+}
+
+/** The outline editor's buttons, rooms and chips. True when handled. */
+function outlineClick(el, event) {
+  const action = event.target.closest?.("[data-outline-action]")?.dataset.outlineAction;
+  const target = outlineTarget(el);
+  if (action) {
+    if (action === "close") {
+      el._outlineRoom = null;
+      el._outlineCorner = el._outlineWall = null;
+      el._renderDrawn();
+    } else if (target && action === "lshape") {
+      saveOutline(el, lShape(target.points));
+    } else if (target && action === "delete" && el._outlineCorner !== null) {
+      const points = deleteCorner(target.points, el._outlineCorner);
+      el._outlineCorner = null;
+      saveOutline(el, points);
+    } else if (target && action === "length") {
+      applyWallLength(el);
+    }
+    return true;
+  }
+  const add = event.target.closest?.("[data-add-room]");
+  if (add) {
+    const areaId = add.dataset.addRoom;
+    const area = el._plan.areas.find((a) => a.area_id === areaId);
+    // On the area's floor in the plan, if it has one, right of its rooms.
+    // Its HA floor's, as the server places it; an area on none goes on
+    // the plan's floor that isn't tied to one.
+    const floor = (el._plan.building?.floors || []).find((f) => (area?.floor_id ? f.ha_floor === area.floor_id : !f.ha_floor));
+    saveOutline(el, newRoom((floor?.rooms || []).map((r) => r.points)), { areaId });
+    return true;
+  }
+  const room = event.target.closest?.(".room[data-room-id]");
+  if (room) {
+    if (room.dataset.roomId !== el._outlineRoom) {
+      el._outlineRoom = room.dataset.roomId;
+      el._outlinePoints = null;
+      el._outlineCorner = el._outlineWall = null;
+      el._note = "";
+      el._focusAfter = `.room[data-room-id="${CSS.escape(room.dataset.roomId)}"]`;
+      el._renderDrawn();
+    }
+    return true;
+  }
+  if (event.target.closest?.(".room")) {
+    el._note = "Only the first room of each of your areas can be reshaped here.";
+    el._renderDrawn();
+    return true;
+  }
+  return Boolean(event.target.closest?.(".outline-edit"));
+}
+
+/** The selected wall made the length typed in; the room is then measured. */
+function applyWallLength(el) {
+  const target = outlineTarget(el);
+  const wall = el._outlineWall;
+  if (!target || wall === null) return;
+  const raw = String(el.shadowRoot.querySelector('.editor input[name="length"]')?.value ?? "").replace(",", ".");
+  const length = raw.trim() ? Number(raw) : NaN;
+  if (!(length >= 0.1 && length <= 100)) {
+    el._note = "A wall's length goes from 0.1 m to 100 m.";
+    el._renderDrawn();
+    return;
+  }
+  saveOutline(el, setWallLength(target.points, wall, length), { measured: true });
+}
+
+/** Keys on the outline: arrows move, Delete removes a corner, Escape lets go. */
+function outlineKey(el, event) {
+  if (event.target.closest?.(".editor")) {
+    if (event.key === "Enter" && event.target.matches("input")) {
+      event.preventDefault();
+      applyWallLength(el);
+    }
+    return;
+  }
+  const target = outlineTarget(el);
+  const room = event.target.closest?.(".room[data-room-id]");
+  if (room && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+    outlineClick(el, event);
+    return;
+  }
+  if (event.key === "Escape" && target) {
+    event.preventDefault();
+    el._outlineRoom = null;
+    el._outlineCorner = el._outlineWall = null;
+    el._renderDrawn();
+    return;
+  }
+  const corner = event.target.closest?.(".o-corner");
+  const wallLine = event.target.closest?.(".o-wall");
+  if (!target || (!corner && !wallLine)) return;
+  const moves = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  const step = event.shiftKey ? FINE : GRID;
+  if (corner) {
+    const i = Number(corner.dataset.corner);
+    el._outlineCorner = i;
+    el._outlineWall = null;
+    if ((event.key === "Delete" || event.key === "Backspace") && target.points.length > 3) {
+      event.preventDefault();
+      el._outlineCorner = null;
+      saveOutline(el, deleteCorner(target.points, i));
+      return;
+    }
+    const move = moves[event.key];
+    if (!move) return;
+    event.preventDefault();
+    const [x, z] = target.points[i];
+    const to = [Math.round((x + move[0] * step) * 1000) / 1000, Math.round((z + move[1] * step) * 1000) / 1000];
+    saveOutline(el, moveCorner(target.points, i, to, event.shiftKey), { focus: `.o-corner[data-corner="${i}"]` });
+    return;
+  }
+  const i = Number(wallLine.dataset.wall);
+  const [a, b] = [target.points[i], target.points[(i + 1) % target.points.length]];
+  const level = Math.abs(a[1] - b[1]) < 1e-6;
+  const move = moves[event.key];
+  // A level wall moves up and down, an upright one left and right.
+  if (!move || (level ? !move[1] : !move[0])) return;
+  event.preventDefault();
+  const { points, wall } = moveOutlineWall(target.points, i, (level ? move[1] : move[0]) * step);
+  el._outlineWall = wall;
+  el._outlineCorner = null;
+  saveOutline(el, points, { focus: `.o-wall[data-wall="${wall}"]` });
+}
+
+/** The editor's layer of the drawn plan: the selected room's handles, on top. */
+export const outlineLayer = {
+  svg(el, { floor, px, editing }) {
+    return editing ? outlineHandles(el, floor, px) : "";
+  },
+  click: (el, event) => el._outlines && outlineClick(el, event),
+  key(el, event) {
+    if (!el._outlines) return false;
+    outlineKey(el, event);
+    return true;
+  },
+  pointerdown(el, event) {
+    if (!el._outlines) return false;
+    outlinePointer(el, event);
+    return true;
+  },
+};
