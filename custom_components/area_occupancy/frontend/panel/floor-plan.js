@@ -40,6 +40,9 @@ const MIN_SCALE = 0.55;
 // Floors go side by side if that needs no smaller zoom than this.
 const ROW_SCALE = 0.7;
 
+/** What a finger drags in the editor, rather than scrolling the page. */
+const DRAG_HANDLES = ".o-opening, .o-wall, .o-corner";
+
 class AodFloorPlan extends HTMLElement {
   constructor() {
     super();
@@ -63,11 +66,24 @@ class AodFloorPlan extends HTMLElement {
     this._outlinePoints = null;
     this._outlineCorner = null;
     this._outlineWall = null;
+    // The door or window picked (its id), and it as changed until saved.
+    this._opening = null;
+    this._openingDraft = null;
     this._selectAfter = null; // an area given a new room: picked when it arrives
     this._frames = {}; // floor id -> where the drawn floor starts, in metres
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
+    this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
     this.shadowRoot.addEventListener("keydown", (e) => this._onKey(e));
     this.shadowRoot.addEventListener("pointerdown", (e) => this._onPointerDown(e));
+    // A finger on a handle drags it: `touch-action` on part of an SVG isn't
+    // honoured everywhere, and the browser would take the press to scroll.
+    this.shadowRoot.addEventListener(
+      "touchstart",
+      (e) => {
+        if (this._outlines && e.target.closest?.(DRAG_HANDLES)) e.preventDefault();
+      },
+      { passive: false }
+    );
     // A plan wider than the card shrinks to fit (down to MIN_SCALE; below
     // that it scrolls, as the text would be too small to read).
     this._resize = new ResizeObserver(() => this._fit());
@@ -118,6 +134,13 @@ class AodFloorPlan extends HTMLElement {
     if (plan !== this._plan && !this._dragging) {
       // A plan fetched again holds what was saved: draw from it.
       this._outlinePoints = null;
+      this._openingDraft = null;
+      // What the change did that its maker may not have meant, said once.
+      if (plan?.notice) {
+        // After a refusal's reason, if one is showing, not instead of it.
+        this._note = [this._note, plan.notice].filter(Boolean).join(" ");
+        plan.notice = "";
+      }
       // An area just given a room: picked once the plan holding it arrives.
       const room = this._selectAfter && plan ? firstRooms(plan).get(this._selectAfter) : null;
       if (room) {
@@ -137,12 +160,18 @@ class AodFloorPlan extends HTMLElement {
     this._outlineRoom = null;
     this._outlinePoints = null;
     this._outlineCorner = this._outlineWall = null;
+    this._opening = this._openingDraft = null;
     this._note = "";
     if (this._plan) this._render();
   }
 
   get outlines() {
     return this._outlines;
+  }
+
+  /** Mid-drag, or typing or choosing in the editor's bar: not to be replaced now. */
+  get busy() {
+    return Boolean(this._dragging || this.shadowRoot.activeElement?.matches?.(".editor input, .editor select"));
   }
 
   /**
@@ -154,6 +183,7 @@ class AodFloorPlan extends HTMLElement {
       room: this._outlineRoom,
       corner: this._outlineCorner,
       wall: this._outlineWall,
+      opening: this._opening,
       note: this._note,
       after: this._selectAfter,
       focus: this._focusAfter ?? focusedHandle(this),
@@ -166,6 +196,7 @@ class AodFloorPlan extends HTMLElement {
     this._outlineRoom = value.room ?? null;
     this._outlineCorner = value.corner ?? null;
     this._outlineWall = value.wall ?? null;
+    this._opening = value.opening ?? null;
     this._note = value.note ?? "";
     this._selectAfter = value.after ?? null;
     this._focusAfter = value.focus ?? null;
@@ -174,13 +205,38 @@ class AodFloorPlan extends HTMLElement {
 
   /**
    * The page couldn't keep an outline: put the room back, and say why. Only
-   * for the latest save: one refused after a later change was made is moot.
+   * for the latest save: an outline refused after a later one was made is
+   * moot. `partial`: the save held only what changed (a door's), so a later
+   * one doesn't replace it, and its refusal is still news.
    */
-  outlineRefused(message, seq) {
-    if (seq !== undefined && seq !== this._saveSeq) return;
-    // Mid-drag, the shape being drawn is newer: only say why.
-    if (!this._dragging) this._outlinePoints = null;
+  outlineRefused(message, seq, partial = false) {
+    const latest = seq === undefined || seq === this._saveSeq;
+    if (!latest && !partial) return;
+    // Mid-drag, or after a later change, what's drawn is newer: only say why.
+    if (latest && !this._dragging) {
+      if (this._opening === "") {
+        // It never came to be: back to the wall it was for.
+        const { room_id: room, edge } = this._openingDraft ?? {};
+        this._opening = null;
+        if (room !== undefined && room === this._outlineRoom) {
+          this._outlineWall = edge;
+          this._focusAfter = `.o-wall[data-wall="${edge}"]`;
+        }
+      }
+      this._outlinePoints = this._openingDraft = null;
+    }
     this._note = message;
+    if (this._plan) this._render();
+  }
+
+  /** A new door or window was kept: pick it by the id it was given. */
+  openingSaved(opening, seq) {
+    if (seq !== this._saveSeq || this._dragging || this._opening !== "") return;
+    // Focus follows it to its new id, unless it has moved on meanwhile.
+    const focused = this.shadowRoot.activeElement?.dataset?.opening === "";
+    this._opening = opening.id;
+    this._openingDraft = opening;
+    if (focused) this._focusAfter = `.o-opening[data-opening="${CSS.escape(opening.id)}"]`;
     if (this._plan) this._render();
   }
 
@@ -312,6 +368,10 @@ class AodFloorPlan extends HTMLElement {
     const tile = event.target.closest?.(".tile[data-area-id], .room[data-area-id], .chip[data-area-id]");
     if (!tile || this._editing) return;
     this.dispatchEvent(new CustomEvent("area-select", { detail: { area_name: tile.dataset.areaName }, bubbles: true, composed: true }));
+  }
+
+  _onChange(event) {
+    if (this._drawn) drawnEvent(this, "change", event);
   }
 
   _onKey(event) {

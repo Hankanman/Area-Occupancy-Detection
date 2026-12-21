@@ -112,10 +112,14 @@ svg.handles { z-index: 2; }
   display: flex; align-items: center; gap: var(--ha-space-2, 8px); }
 .editor .what .hint { font-weight: normal; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
 .editor label { display: flex; flex-direction: column; gap: 4px; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
-.editor input { width: 7em; box-sizing: border-box; padding: 6px 8px; font: inherit; font-size: var(--ha-font-size-m, 14px);
+.editor input { width: 7em; height: 36px; box-sizing: border-box; padding: 6px 8px; font: inherit; font-size: var(--ha-font-size-m, 14px);
   color: var(--primary-text-color); background: var(--card-background-color, transparent);
   border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-sm, 4px); }
-.editor input:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+.editor select { max-width: 16em; height: 36px; box-sizing: border-box; padding: 6px 8px; font: inherit; font-size: var(--ha-font-size-m, 14px);
+  color: var(--primary-text-color); background: var(--card-background-color, transparent);
+  border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-sm, 4px); }
+.editor fieldset { display: contents; border: none; }
+.editor input:focus-visible, .editor select:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 .editor button { font: inherit; font-size: var(--ha-font-size-m, 14px); padding: 6px 14px; cursor: pointer;
   border-radius: var(--ha-border-radius-sm, 4px); border: 1px solid var(--primary-color);
   background: var(--primary-color); color: var(--text-primary-color, #fff); }
@@ -182,6 +186,13 @@ svg.drawn { display: block; overflow: visible; }
 .outline-edit .o-corner:focus { outline: none; }
 .outline-edit .o-length { font-family: inherit; font-size: 11px; fill: var(--secondary-text-color); text-anchor: middle;
   dominant-baseline: middle; paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 4px; pointer-events: none; }
+/* Doors and windows being edited (#933): a grab area over each. */
+.opening-edit .o-opening { fill: var(--primary-color); fill-opacity: 0; stroke: var(--primary-color); stroke-opacity: 0; stroke-width: 2;
+  cursor: grab; touch-action: none; }
+.opening-edit .o-opening:hover { fill-opacity: 0.15; stroke-opacity: 0.5; }
+.opening-edit .o-opening:focus { outline: none; }
+.opening-edit .o-opening:focus-visible { stroke-opacity: 1; stroke-width: 3; }
+.opening-edit .o-opening.selected { fill-opacity: 0.25; stroke-opacity: 1; }
 .editor .hint.long { flex-basis: 100%; }
 .offplan .chip.add ha-icon { --mdc-icon-size: 16px; }
 .offplan { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px);

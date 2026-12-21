@@ -1,9 +1,10 @@
 // The drawn plan (#970): the stored plan to scale, built up in layers.
 
+import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-plan-opening-edit.js";
 import { openingsLayer } from "./floor-plan-openings.js";
 import { firstRooms, focusedHandle, outlineBar, outlineLayer } from "./floor-plan-outline.js";
 import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
-import { drawnFloors, notOnPlan, pathOf, planBounds } from "./plan-geometry.js";
+import { drawnFloors, notOnPlan, pathOf, planBounds, wallThickness } from "./plan-geometry.js";
 
 /**
  * The stored plan as it is (#970): each floor's rooms as their own
@@ -14,13 +15,16 @@ export function renderDrawn(el) {
   const plan = el._plan;
   const editing = el._outlines;
   // Redrawing replaces the handles: focus goes back to the same one. A
-  // wall length being typed is kept too.
-  const typing = editing ? el.shadowRoot.querySelector('.editor input[name="length"]') : null;
-  const typed = typing && el.shadowRoot.activeElement === typing ? { wall: el._outlineWall, value: typing.value } : null;
+  // length or width being typed is kept too.
+  const typing = editing ? el.shadowRoot.activeElement : null;
+  const typed =
+    typing?.matches?.(".editor input") && typing.value !== typing.defaultValue
+      ? { name: typing.name, wall: el._outlineWall, opening: el._opening, value: typing.value }
+      : null;
   const focusAfter = typed ? null : el._focusAfter ?? (editing ? focusedHandle(el) : null);
   el._focusAfter = null;
-  // The room being edited, as it's being drawn.
-  const building =
+  // The room and the opening being edited, as they're being drawn.
+  const shaped =
     editing && el._outlinePoints
       ? {
           ...plan.building,
@@ -30,23 +34,32 @@ export function renderDrawn(el) {
           })),
         }
       : plan.building;
+  const building = editing ? { ...shaped, floors: withDraft(el, shaped.floors) } : shaped;
   const floors = drawnFloors(building, plan.areas, plan.floors);
   const editable = editing ? new Set([...firstRooms(plan).values()].map((r) => r.id)) : new Set();
-  // The outside walls, drawn outward from the outlines (NeonPlan's own
-  // setting, else a typical 24 cm), and the room they need round the plan.
-  const wall = Math.min(0.6, Math.max(0.05, Number(plan.building.settings?.wall_exterior) || 0.24));
+  // The outside walls, drawn outward from the outlines, and the room they
+  // need round the plan.
+  const wall = wallThickness(plan.building);
   el._floorOf = new Map();
   el._labels = new Map();
   const html = floors.map((floor) => {
     // Each floor is framed on its own rooms, so a detached garage on the
     // ground floor doesn't leave an empty band on the floor above. The
     // margin takes the outside walls, and a door swinging out through one.
-    const own = planBounds([floor]);
-    const margin = Math.max(wall, ...DRAWN_LAYERS.map((layer) => layer.margin?.(floor, wall) ?? 0));
-    const width = (own.maxX - own.minX + 2 * margin) * PX_PER_M;
-    const height = (own.maxZ - own.minZ + 2 * margin) * PX_PER_M;
-    const origin = { x: own.minX - margin, z: own.minZ - margin };
-    el._frames[floor.id] = origin;
+    // While something is dragged the frame stays put: one that followed the
+    // rooms would slide the plan about under the pointer.
+    if (!el._dragging || !el._frames[floor.id]) {
+      const own = planBounds([floor]);
+      const margin = Math.max(wall, ...DRAWN_LAYERS.map((layer) => layer.margin?.(floor, wall) ?? 0));
+      el._frames[floor.id] = {
+        x: own.minX - margin,
+        z: own.minZ - margin,
+        width: (own.maxX - own.minX + 2 * margin) * PX_PER_M,
+        height: (own.maxZ - own.minZ + 2 * margin) * PX_PER_M,
+      };
+    }
+    const origin = el._frames[floor.id];
+    const { width, height } = origin;
     const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
     const view = { floor, px, origin, wall, editing, editable };
     const title = floor.name
@@ -79,8 +92,13 @@ export function renderDrawn(el) {
         .join("")}</div>`
     : "";
   const untracked = floors.some((f) => f.rooms.some((r) => !r.area));
+  // The bar above the plan stays as it is mid-drag, for the same reason:
+  // another height would move the plan, and that would read as a drag.
+  if (!el._dragging) {
+    el._bar = editing ? `<div class="note" role="status">${escape(el._note || "")}</div>${openingBar(el) || outlineBar(el, addButtons())}` : "";
+  }
   el.shadowRoot.innerHTML = `
-      ${editing ? `<div class="note" role="status">${escape(el._note || "")}</div>${outlineBar(el)}` : ""}
+      ${el._bar ?? ""}
       <div class="floors">${html.join("")}</div>
       ${offplan}
       <div class="legend">
@@ -96,8 +114,8 @@ export function renderDrawn(el) {
   drawnUpdate(el);
   drawnStates(el);
   if (focusAfter) focusSoon(el, focusAfter);
-  if (typed && typed.wall === el._outlineWall) {
-    const input = el.shadowRoot.querySelector('.editor input[name="length"]');
+  if (typed && typed.wall === el._outlineWall && typed.opening === el._opening) {
+    const input = el.shadowRoot.querySelector(`.editor input[name="${typed.name}"]`);
     if (input) {
       input.value = typed.value;
       input.focus({ preventScroll: true });
@@ -195,13 +213,14 @@ const roomsLayer = {
  * - `margin(floor, wall)`: metres it needs drawn round the floor's rooms.
  * - `update(el)`: the live areas (el._live) changed, or the plan was redrawn.
  * - `states(el)`: Home Assistant's states (el._hass) changed, or a redraw.
- * - `click(el, event)`, `key(el, event)`, `pointerdown(el, event)`: true when
+ * - `click`, `change`, `key` and `pointerdown`, each `(el, event)`: true when
  *   the event was its own, which stops the layers below (and, for a click,
  *   the room's area being opened) from seeing it.
  *
- * The shape editor stays on top: while it is on it takes every key and press.
+ * The editors stay on top: while they are on, the shape editor takes every key
+ * and press the door and window editor above it leaves.
  */
-export const DRAWN_LAYERS = [wallsLayer, roomsLayer, openingsLayer, outlineLayer];
+export const DRAWN_LAYERS = [wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer];
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {
