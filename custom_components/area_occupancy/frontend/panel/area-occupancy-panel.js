@@ -2611,7 +2611,12 @@ class AreaOccupancyPanel extends HTMLElement {
   /** Rooms, floors, neighbours and the saved layout (when the tab opens). */
   async _fetchPlan() {
     const state = this._plan;
-    if (!this._hass || state.loading) return;
+    if (!this._hass) return;
+    if (state.loading) {
+      // One in flight may be answered too late to count: fetch again after.
+      state.again = true;
+      return;
+    }
     state.loading = true;
     // An edit made while this is in flight is newer than its reply.
     const revision = state.revision ?? 0;
@@ -2620,12 +2625,21 @@ class AreaOccupancyPanel extends HTMLElement {
       // Drawn or sketched is the fetched plan's: a save then rewrites the
       // rectangles before the next fetch, and mustn't flip the card.
       data.drawn = isDrawn(data);
-      if ((state.revision ?? 0) === revision || !state.data) state.data = data;
+      if ((state.revision ?? 0) === revision || !state.data) {
+        state.data = data;
+        // Nothing is saved from a drawn plan: an old save's error is moot.
+        if (data.drawn) state.saveError = null;
+      }
       state.error = null;
     } catch (err) {
       state.error = errorText(err);
     } finally {
       state.loading = false;
+    }
+    if (state.again) {
+      state.again = false;
+      this._fetchPlan();
+      return;
     }
     if (this._tab === "plan") this._renderContent();
   }
@@ -2647,6 +2661,9 @@ class AreaOccupancyPanel extends HTMLElement {
       state.saveError = null;
     } catch (err) {
       state.saveError = errorText(err);
+      // Refused: the plan may have changed under the page (NeonPlan's plan
+      // is now the one drawn, say), so show the server's own.
+      this._fetchPlan();
     }
     if (this._tab === "plan" && state.saveError !== before) this._renderPlanFrame();
   }
