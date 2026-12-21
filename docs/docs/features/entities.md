@@ -26,6 +26,10 @@ Each area's device is put in the Home Assistant area it stands for, so its entit
     *   **Device Class:** `power_factor` (used for % display)
     *   **State Class:** `measurement`
 
+*   **`sensor.<area_name>_occupancy_forecast` (Occupancy Forecast)**
+    *   **State:** The learned probability for the next hour, in %; `unknown` if that hour has never been observed.
+    *   **Attributes:** `forecast`, the next 24 hours. See [Occupancy Forecast](forecast.md).
+
 *   **`number.area_occupancy_threshold_<area_name>` (Occupancy Threshold)**
     *   **State:** Numeric value (configurable range, typically 1-99)
     *   **Unit:** `%`

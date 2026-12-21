@@ -1202,6 +1202,9 @@
             },
             "accuracy": {
                 "name": "Précision"
+            },
+            "occupancy_forecast": {
+                "name": "Prévision d’occupation"
             }
         },
         "number": {
@@ -1260,6 +1263,24 @@
                 "area_id": {
                     "name": "Pièce",
                     "description": "Pièce Home Assistant facultative. Si elle est omise, la prévision de toutes les pièces configurées est renvoyée. Les identifiants agrégés (all_areas et floor_[floor_id]) sont également acceptés, mais le sélecteur ne propose que les vraies pièces Home Assistant : passez un identifiant agrégé en mode YAML."
+                }
+            }
+        },
+        "get_forecast": {
+            "name": "Obtenir la prévision d’occupation",
+            "description": "La probabilité apprise que chaque zone soit occupée, heure par heure. Renvoie uniquement des données de réponse.",
+            "fields": {
+                "area_id": {
+                    "name": "Zones",
+                    "description": "Une ou plusieurs zones configurées dans Area Occupancy."
+                },
+                "start": {
+                    "name": "Début",
+                    "description": "La première heure renvoyée est celle qui contient cet instant. Laisser vide pour l’heure suivante."
+                },
+                "end": {
+                    "name": "Fin",
+                    "description": "Les heures commençant à cet instant ou après sont exclues. Au plus 7 jours après le début ; laisser vide pour 24 heures."
                 }
             }
         },

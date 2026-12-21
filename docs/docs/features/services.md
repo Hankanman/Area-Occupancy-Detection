@@ -153,6 +153,13 @@ actions:
 - A companion Lovelace card visualises the matrix. It ships with the integration and loads on
   every dashboard automatically — see [Time Priors Card](time-priors-card.md).
 
+## `area_occupancy.get_forecast`
+
+Returns the learned probability that one or more areas are occupied, hour by
+hour, for any range up to 7 days. Response only. See
+[Occupancy Forecast](forecast.md) for the fields, the matching sensor and an
+automation.
+
 ## `area_occupancy.export_config`
 
 Exports the complete integration configuration as YAML. This is useful for debugging, sharing your setup when reporting issues, or backing up your configuration.
