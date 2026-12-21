@@ -32,6 +32,7 @@ import re
 from typing import Any, Final, cast
 
 from .plan_openings import carry_openings
+from .plan_placements import carry_placements
 from .plan_shapes import outline_problem
 
 PLAN_VERSION: Final = 1
@@ -154,8 +155,8 @@ def _floor(raw: object) -> dict[str, Any] | None:
             seen.add(room["id"])
             rooms.append(room)
     floor["rooms"] = rooms
-    # Kept as they come: openings (#933) are checked when saved, and drawing
-    # skips one it can't place. Placements (#935) aren't AOD's yet.
+    # Kept as they come: openings (#933) and placements (#935) are checked
+    # when saved, and reading skips one it can't place.
     for key in ("openings", "placements"):
         floor[key] = floor[key] if isinstance(floor.get(key), list) else []
     return floor
@@ -431,6 +432,10 @@ def _free_room_id(plan: dict[str, Any], wanted: str) -> str:
     return room_id
 
 
+def _outlines(floor: dict[str, Any]) -> dict[str, list[list[float]]]:
+    return {r["id"]: r["points"] for r in floor["rooms"]}
+
+
 def apply_rects(
     building: dict[str, Any],
     rects: dict[str, list[int]],
@@ -457,6 +462,7 @@ def apply_rects(
         if (areas is None or area_id in areas) and _editor_rect(room) is not None
     }
     for floor in plan["floors"]:
+        was = _outlines(floor)
         rooms: list[dict[str, Any]] = []
         for room in floor["rooms"]:
             area_id = room["area_id"]
@@ -469,6 +475,9 @@ def apply_rects(
                 )
                 rooms.append(changed)
         floor["rooms"] = rooms
+        floor["placements"] = carry_placements(
+            floor["placements"], was, _outlines(floor)
+        )
     shown = set(rects) if areas is None else set(rects) & areas
     for area_id in sorted(shown - set(first)):
         floor = _floor_to_use(plan, context.floor_for(area_id))
@@ -538,11 +547,15 @@ def set_outline(
     others = [(r["name"], r["points"]) for r in floor["rooms"] if r is not room]
     if (problem := outline_problem(points, others)) is not None:
         return clean_building(building), problem
+    was = _outlines(floor)
     if not new:
         floor["openings"] = carry_openings(
             floor["openings"], room["id"], room["points"], points
         )
     room["points"] = points
+    floor["placements"] = carry_placements(
+        floor["placements"], was, {**was, room["id"]: points}
+    )
     _ = room.pop("measured", None)
     if measured:
         room["measured"] = True
