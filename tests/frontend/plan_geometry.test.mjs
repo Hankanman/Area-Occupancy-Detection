@@ -203,7 +203,39 @@ test("openings it can't place are left out, and a sensor must be an entity id", 
     0.35
   );
   assert.deepEqual(placed.map((o) => o.id), ["ok", "linked"]);
-  near(placed[0].c, [4, 0]); // an offset past the edge's end stops at the corner
+  near(placed[0].c, [3.6, 0]); // past the edge's end: the whole opening stays on its wall
   assert.equal(placed[0].contact, null);
   assert.equal(placed[1].contact, "binary_sensor.front_door");
+});
+
+test("a door in a corner faces into its room, whichever way the outline runs", () => {
+  const clockwise = [[0, 0], [4, 0], [4, 3], [0, 3]];
+  const anticlockwise = [...clockwise].reverse();
+  for (const points of [clockwise, anticlockwise]) {
+    const floor = {
+      rooms: [
+        { id: "a", points },
+        { id: "b", points: [[4.1, 0], [8, 0], [8, 3], [4.1, 3]] },
+      ],
+      // On the wall shared with b (x = 4), pushed to each end.
+      openings: [0, 99].map((offset, i) => {
+        const edge = points.findIndex(([x], j) => x === 4 && points[(j + 1) % 4][0] === 4);
+        return { id: `d${i}`, room_id: "a", edge, offset, width: 0.8, type: "door" };
+      }),
+    };
+    for (const door of placeOpenings(floor, 0.35)) {
+      near(door.n, [-1, 0]); // into room a
+      assert.ok(door.depth > 0.09 && door.depth < 0.12, String(door.depth)); // through to b
+      assert.ok(door.c[1] >= 0.4 - 1e-9 && door.c[1] <= 2.6 + 1e-9, String(door.c)); // on its wall
+    }
+  }
+});
+
+test("two leaves, however the plan spells it", () => {
+  const [door] = placeOpenings(
+    { rooms: [{ id: "a", points: [[0, 0], [4, 0], [4, 3], [0, 3]] }], openings: [{ id: "d", room_id: "a", edge: 0, offset: 2, width: 1.6, type: "door", leaves: "2" }] },
+    0.35
+  );
+  assert.equal(door.leaves, 2);
+  assert.equal(door.room_id, "a");
 });

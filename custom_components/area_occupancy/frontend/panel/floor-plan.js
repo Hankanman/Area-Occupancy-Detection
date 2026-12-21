@@ -33,13 +33,15 @@ import { drawnFloors, isDrawn, notOnPlan, pathOf, placeOpenings, planBounds } fr
 
 /** States of a door or window sensor (or a garage door's cover) that mean open. */
 const OPEN_STATES = new Set(["on", "open", "opening", "closing"]);
+/** States that say nothing about the door: neither open nor shut. */
+const NO_STATE = new Set([undefined, "unavailable", "unknown"]);
 
 /**
  * A placed door or window (placeOpenings) as SVG, `px` mapping metres to
  * pixels. The cut clears the wall across its width; a door adds its leaf
  * and swing, a window its frame and glass, a garage door a dashed line.
  */
-function openingSvg(o, px) {
+function openingSvg(o, px, room) {
   const at = (base, along, into) => [base[0] + o.u[0] * along + o.n[0] * into, base[1] + o.u[1] * along + o.n[1] * into];
   const pt = (p) => px(p).map((v) => v.toFixed(1)).join(",");
   const half = o.width / 2;
@@ -74,8 +76,9 @@ function openingSvg(o, px) {
     }
   }
   const kind = o.type === "window" ? "Window" : o.type === "garage" ? "Garage door" : "Door";
-  const link = o.contact ? ` data-entity="${escape(o.contact)}" tabindex="0" role="button"` : "";
-  return `<g class="opening o-${o.type}"${link}><title>${kind}${o.contact ? ` · ${escape(o.contact)}` : ""}</title>
+  const name = room ? `${kind}, ${room}` : kind;
+  const link = o.contact ? ` data-entity="${escape(o.contact)}" data-name="${escape(name)}" tabindex="0" role="button"` : "";
+  return `<g class="opening o-${o.type}"${link}><title>${escape(name)}${o.contact ? ` · ${escape(o.contact)}` : ""}</title>
     <polygon class="cut" points="${cut.map(pt).join(" ")}"></polygon>${body}</g>`;
 }
 
@@ -293,7 +296,6 @@ svg.drawn { display: block; overflow: visible; }
 .room text { font-family: inherit; fill: var(--primary-text-color); text-anchor: middle; pointer-events: none; }
 .room .name { font-size: 14px; font-weight: 500; }
 .room .detail { font-size: 12px; fill: var(--secondary-text-color); }
-/* Rooms AOD doesn't track (stairs, a pantry): the house, not a reading. */
 /* Doors and windows. */
 .opening .cut { fill: var(--card-background-color, #fff); }
 .opening .leaf { stroke: var(--secondary-text-color); stroke-width: 2; stroke-linecap: round; }
@@ -307,6 +309,7 @@ svg.drawn { display: block; overflow: visible; }
 .opening[data-entity]:focus-visible .leaf, .opening[data-entity]:focus-visible .frame { stroke: var(--primary-color); stroke-width: 3; }
 .opening.is-open .leaf, .opening.is-open .glass, .opening.is-open .garage { stroke: var(--warning-color, #ff9800); stroke-width: 3; }
 .opening.is-open .swing { stroke: var(--warning-color, #ff9800); opacity: 1; }
+/* Rooms AOD doesn't track (stairs, a pantry): the house, not a reading. */
 .room.untracked path { fill: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
 .room.untracked .name { font-weight: normal; fill: var(--secondary-text-color); }
 .room.s-active path { fill: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff)); }
@@ -687,11 +690,21 @@ class AodFloorPlan extends HTMLElement {
     this._labels = new Map();
     const html = floors.map((floor) => {
       // Each floor is framed on its own rooms, so a detached garage on the
-      // ground floor doesn't leave an empty band on the floor above.
+      // ground floor doesn't leave an empty band on the floor above. The
+      // margin takes the outside walls, and a door swinging out through one.
       const own = planBounds([floor]);
-      const width = (own.maxX - own.minX + 2 * wall) * PX_PER_M;
-      const height = (own.maxZ - own.minZ + 2 * wall) * PX_PER_M;
-      const origin = { x: own.minX - wall, z: own.minZ - wall };
+      const openings = placeOpenings(floor, wall);
+      const margin = Math.max(
+        wall,
+        ...openings
+          // Out through an outside wall: no room beyond it within the wall.
+          .filter((o) => o.type === "door" && o.swing === "out" && o.depth >= wall - 1e-9)
+          .map((o) => o.depth + (o.leaves === 2 ? o.width / 2 : o.width) + 0.05)
+      );
+      const width = (own.maxX - own.minX + 2 * margin) * PX_PER_M;
+      const height = (own.maxZ - own.minZ + 2 * margin) * PX_PER_M;
+      const origin = { x: own.minX - margin, z: own.minZ - margin };
+      const roomName = new Map(floor.rooms.map((r) => [r.id, r.name]));
       const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
       const rooms = floor.rooms
         .map((room) => {
@@ -731,9 +744,7 @@ class AodFloorPlan extends HTMLElement {
                   .map((room) => `<path d="${pathOf(room.points, origin, PX_PER_M)}"></path>`)
                   .join("")}</g>
                 ${rooms}
-                <g class="openings">${placeOpenings(floor, wall)
-                  .map((o) => openingSvg(o, px))
-                  .join("")}</g>
+                <g class="openings">${openings.map((o) => openingSvg(o, px, roomName.get(o.room_id))).join("")}</g>
               </svg>
               <svg class="links pulses" width="${width}" height="${height}" aria-hidden="true"></svg>
             </div>
@@ -778,8 +789,7 @@ class AodFloorPlan extends HTMLElement {
       const state = states[el.dataset.entity]?.state;
       const open = OPEN_STATES.has(state);
       el.classList.toggle("is-open", open);
-      const kind = el.classList.contains("o-window") ? "Window" : el.classList.contains("o-garage") ? "Garage door" : "Door";
-      el.setAttribute("aria-label", `${kind}: ${state === undefined ? "unknown" : open ? "open" : "shut"}`);
+      el.setAttribute("aria-label", `${el.dataset.name}: ${NO_STATE.has(state) ? "unknown" : open ? "open" : "shut"}`);
     }
   }
 

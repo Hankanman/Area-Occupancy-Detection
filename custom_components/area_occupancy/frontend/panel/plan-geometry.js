@@ -31,6 +31,17 @@ export function polygonArea(points) {
   return Math.abs(twice) / 2;
 }
 
+/** The outline's signed area: positive when it runs clockwise on screen (z down). */
+function signedArea(points) {
+  let twice = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    const [x1, z1] = points[i];
+    const [x2, z2] = points[(i + 1) % points.length];
+    twice += x1 * z2 - x2 * z1;
+  }
+  return twice / 2;
+}
+
 /** Whether a point lies inside the outline (even-odd rule). */
 export function contains(points, x, z) {
   let inside = false;
@@ -200,10 +211,14 @@ export function placeOpenings(floor, wall) {
     const len = Math.hypot(bx - ax, bz - az);
     if (!(len > 0)) continue;
     const u = [(bx - ax) / len, (bz - az) / len];
-    const along = Math.min(len, Math.max(0, Number(o.offset) || 0));
+    const w = Math.min(width, len);
+    // The middle, kept far enough from the corners that the opening stays
+    // on its own wall.
+    const along = Math.min(len - w / 2, Math.max(w / 2, Number(o.offset) || 0));
     const c = [ax + u[0] * along, az + u[1] * along];
-    let n = [-u[1], u[0]];
-    if (!contains(pts, c[0] + n[0] * 0.05, c[1] + n[1] * 0.05)) n = [u[1], -u[0]];
+    // Into the room, from the outline's winding: a probe beside the wall
+    // can land on the next wall when the opening sits in a corner.
+    const n = signedArea(pts) > 0 ? [-u[1], u[0]] : [u[1], -u[0]];
     // Through the wall: the first step that lands in another room.
     const others = (floor.rooms || []).filter((r) => r !== room && (r.points || []).length >= 3);
     let depth = wall;
@@ -222,9 +237,10 @@ export function placeOpenings(floor, wall) {
       id: o.id,
       type: o.type === "window" || o.type === "garage" ? o.type : "door",
       style: o.style || null,
-      leaves: o.leaves === 2 ? 2 : 1,
+      leaves: Number(o.leaves) === 2 ? 2 : 1,
       swing: o.swing === "out" ? "out" : "in",
-      width: Math.min(width, len),
+      width: w,
+      room_id: o.room_id,
       contact: typeof o.contact === "string" && o.contact.includes(".") ? o.contact : null,
       c,
       u,
