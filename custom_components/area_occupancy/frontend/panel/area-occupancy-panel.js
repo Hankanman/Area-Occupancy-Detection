@@ -56,6 +56,7 @@ import "./auto.js";
 const OVERVIEW = "area_occupancy/overview";
 const FLOOR_PLAN = "area_occupancy/floor_plan";
 const FLOOR_PLAN_SAVE = "area_occupancy/floor_plan/save";
+const FLOOR_PLAN_DISMISS = "area_occupancy/floor_plan/dismiss_suggestion";
 const AREA = "area_occupancy/area";
 const SETUP = "area_occupancy/area/setup";
 const SETUP_SAVE = "area_occupancy/area/setup/save";
@@ -1352,6 +1353,9 @@ class AreaOccupancyPanel extends HTMLElement {
   _focusedControl() {
     const el = this.shadowRoot.activeElement;
     if (!el || !this._content?.contains(el)) return null;
+    if (el.hasAttribute("data-neighbour-suggestion")) {
+      return `[data-neighbour-suggestion="${CSS.escape(el.dataset.neighbourSuggestion)}"][data-key="${CSS.escape(el.dataset.key)}"]`;
+    }
     for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-check-area", "data-prompts-toggle"]) {
       if (el.hasAttribute(attr)) {
         const value = el.getAttribute(attr);
@@ -2714,7 +2718,7 @@ class AreaOccupancyPanel extends HTMLElement {
       : "";
     return `
       <div class="section">
-        <ha-card>
+        <ha-card class="plan-card" tabindex="-1">
           <div class="card-header">Floor plan</div>
           <div class="card-content">
             <p class="secondary">
@@ -2734,7 +2738,124 @@ class AreaOccupancyPanel extends HTMLElement {
           </div>
           ${actions}
         </ha-card>
+        ${admin ? this._renderPlanSuggestions() : ""}
       </div>`;
+  }
+
+  /**
+   * Where the plan's doors and the areas' neighbours disagree (#934), each
+   * with a fix and a way to stop being asked. Nothing changes until a
+   * button is pressed.
+   */
+  _renderPlanSuggestions() {
+    const state = this._plan;
+    const list = state.data.neighbour_suggestions || [];
+    if (!list.length && !state.suggestError) return "";
+    const nameOf = new Map(state.data.areas.map((a) => [a.area_id, a.area_name]));
+    const name = (id) => `<b>${escape(nameOf.get(id) ?? id)}</b>`;
+    const fromNeon = state.data.source === "neonplan";
+    const rows = list
+      .map((s) => {
+        const [a, b] = s.areas;
+        const busy = state.suggestBusy === s.key ? " disabled" : "";
+        const text =
+          s.kind === "add"
+            ? `${name(a)} and ${name(b)}: a door joins them on the plan, but they aren't set as neighbours.`
+            : `${name(a)} and ${name(b)} are set as neighbours, but no door joins them on the plan.
+               <span class="secondary">If there is a door or an opening between them, add it${fromNeon ? " in NeonPlan 3D" : " to the plan"}.</span>`;
+        return `
+          <div class="plan-suggestion">
+            <ha-icon icon="${s.kind === "add" ? "mdi:door-open" : "mdi:wall"}"></ha-icon>
+            <div class="plan-suggestion-text">${text}</div>
+            <div class="plan-suggestion-actions">
+              <ha-button appearance="plain" data-neighbour-suggestion="apply" data-key="${escape(s.key)}"${busy}>${s.kind === "add" ? "Make neighbours" : "Not neighbours"}</ha-button>
+              <ha-button appearance="plain" data-neighbour-suggestion="dismiss" data-key="${escape(s.key)}"${busy}>Dismiss</ha-button>
+            </div>
+          </div>`;
+      })
+      .join("");
+    return `
+      <ha-card class="plan-suggestions" tabindex="-1">
+        <div class="card-header">Doors and neighbours</div>
+        <div class="card-content">
+          <p class="secondary">Where the doors on the plan and the areas' neighbours disagree. Neighbours are set in each area's settings; nothing changes until you choose.</p>
+          ${state.suggestError ? `<ha-alert alert-type="warning" title="Couldn't make that change">${escape(state.suggestError)}</ha-alert>` : ""}
+          ${rows}
+        </div>
+      </ha-card>`;
+  }
+
+  /** Apply or dismiss one neighbour suggestion, then fetch the plan again. */
+  async _actOnSuggestion(action, key) {
+    const state = this._plan;
+    const suggestion = (state.data?.neighbour_suggestions || []).find((s) => s.key === key);
+    if (!suggestion || state.suggestBusy) return;
+    state.suggestBusy = key;
+    state.suggestError = null;
+    this._renderPlanFrame();
+    try {
+      if (action === "dismiss") {
+        await this._hass.callWS({ type: FLOOR_PLAN_DISMISS, key });
+      } else {
+        const [a, b] = suggestion.areas;
+        // Each area's neighbours as saved now, not as the plan was fetched:
+        // an earlier change, here or elsewhere, mustn't be written back over.
+        const saved = async (id) => (await this._hass.callWS({ type: SETUP, area_id: id })).adjacent_areas ?? [];
+        const keep = (id, list) => {
+          const area = state.data.areas.find((x) => x.area_id === id);
+          if (area) area.neighbours = [...list];
+        };
+        if (suggestion.kind === "add") {
+          // Neighbours are mutual: saving one side sets the other too.
+          const list = [...new Set([...(await saved(a)), b])];
+          await this._hass.callWS({ type: SETUP_SAVE, area_id: a, adjacent_areas: list });
+          keep(a, list);
+          keep(b, [...new Set([...(state.data.areas.find((x) => x.area_id === b)?.neighbours ?? []), a])]);
+        } else {
+          // Either side listing the other makes them neighbours. One save
+          // clears both (neighbours are mirrored), so stop at the first: a
+          // second could undo someone restoring the pair meanwhile.
+          for (const [from, to] of [[a, b], [b, a]]) {
+            const list = await saved(from);
+            if (!list.includes(to)) continue;
+            await this._hass.callWS({ type: SETUP_SAVE, area_id: from, adjacent_areas: list.filter((n) => n !== to) });
+            break;
+          }
+          for (const [from, to] of [[a, b], [b, a]]) {
+            keep(from, (state.data.areas.find((x) => x.area_id === from)?.neighbours ?? []).filter((n) => n !== to));
+          }
+        }
+      }
+      // Gone from the list now; the fetch below brings the server's own.
+      state.data.neighbour_suggestions = state.data.neighbour_suggestions.filter((s) => s.key !== key);
+    } catch (err) {
+      state.suggestError = errorText(err);
+    } finally {
+      state.suggestBusy = null;
+    }
+    this._renderPlanFrame();
+    // Keep the keyboard's place: the same button after a failure, else the
+    // next suggestion, else the card. A frame later, once the new card has
+    // rendered its buttons (one not yet rendered can't take focus).
+    requestAnimationFrame(() => {
+      const root = this._content;
+      // Only when focus was lost with the old button, not moved on (to
+      // another control here, or the sidebar).
+      let active = document.activeElement;
+      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+      if (!root || (active && active !== document.body && active !== this)) return;
+      const again = state.suggestError
+        ? root.querySelector(`[data-neighbour-suggestion="${CSS.escape(action)}"][data-key="${CSS.escape(key)}"]`)
+        : null;
+      const target =
+        again || root.querySelector("[data-neighbour-suggestion]") || root.querySelector("ha-card.plan-suggestions") || root.querySelector("ha-card.plan-card");
+      try {
+        target?.focus({ preventScroll: true });
+      } catch {
+        // Not rendered yet after all: focus stays on the page.
+      }
+    });
+    this._fetchPlan();
   }
 
   _renderHealth() {
@@ -2895,6 +3016,12 @@ class AreaOccupancyPanel extends HTMLElement {
   // --- Interaction ---
 
   _onClick(event) {
+    // A neighbour suggestion's button on the floor plan (#934).
+    const neighbourButton = event.target.closest("[data-neighbour-suggestion]");
+    if (neighbourButton) {
+      if (event.type === "click") this._actOnSuggestion(neighbourButton.dataset.neighbourSuggestion, neighbourButton.dataset.key);
+      return;
+    }
     const suggestion = event.target.closest("[data-suggestion]");
     if (suggestion) {
       if (event.type !== "click") return;

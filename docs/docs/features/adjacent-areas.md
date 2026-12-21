@@ -50,10 +50,22 @@ The [Diagnostics export](../technical/diagnostics.md) includes a `house_context`
 
 The Occupancy page's area view shows the shift as a change in the odds, under **House context**, whenever it is noticeable.
 
-!!! note "Not in 2026.12.1"
-    The Floor plan tab needs more work and returns in a later release. What follows describes how it will work.
+### The Floor plan tab
 
-The page's **Floor plan** tab sketches the home from these neighbours and each area's purpose, one plan per Home Assistant floor. Each room starts at the size a room of its kind usually is, every pair of neighbours shares a wall with a door in it (a room added after the plan was saved goes in a row below it, joined to its neighbours by a dashed line until it's arranged), gardens go behind the house and driveways in front, and the stairs line up between floors. Each room is coloured by what decides it now, and a dot runs between neighbours when someone moves from one into the other.
+If you've drawn your home in [NeonPlan 3D](https://github.com/Mastershort/neonplan3d), the page's **Floor plan** tab draws that plan as it is: each room's outline, its walls, doors and windows, one plan per floor, to scale. Rooms of your areas are coloured by who's in them now. A door or window linked to a contact sensor in NeonPlan shows open or shut, and selecting it opens the sensor. Area Occupancy only reads NeonPlan's plan, never changes it, and shows any change you make there the next time you open the tab.
+
+#### Doors and neighbours
+
+The plan's doors show which rooms people walk between. Where they disagree with the neighbours set in your areas, an admin sees a **Doors and neighbours** card under the plan:
+
+- **A door joins two areas that aren't neighbours.** **Make neighbours** sets them as neighbours, on both sides.
+- **Two neighbours on the same floor have no door between them on the plan.** Usually the plan is missing a door or an opening; add it in NeonPlan and the suggestion goes. If they really aren't neighbours, **Not neighbours** clears it on both sides.
+
+Nothing changes until you choose. **Dismiss** stops a suggestion being offered again. Neighbours on different floors, joined by the stairs, are never questioned.
+
+#### Without a drawn plan
+
+Without NeonPlan, the tab sketches the home from these neighbours and each area's purpose, one plan per Home Assistant floor. Each room starts at the size a room of its kind usually is, every pair of neighbours shares a wall with a door in it (a room added after the plan was saved goes in a row below it, joined to its neighbours by a dashed line until it's arranged), gardens go behind the house and driveways in front, and the stairs line up between floors. Each room is coloured by what decides it now, and a dot runs between neighbours when someone moves from one into the other.
 
 An admin can choose **Arrange rooms** to turn the sketch into the real plan:
 

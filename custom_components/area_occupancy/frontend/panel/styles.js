@@ -107,6 +107,22 @@ export const layoutCss = `
 :host([narrow]) .cards { gap: var(--ha-space-2, 8px); }
 
 .section + .section { margin-top: var(--ha-space-8, 32px); }
+
+/* The floor plan's neighbour suggestions (#934), under the plan */
+ha-card.plan-suggestions { display: block; margin-block-start: var(--ha-space-4, 16px); }
+.plan-suggestion {
+  display: flex;
+  align-items: center;
+  gap: var(--ha-space-3, 12px);
+  padding-block: var(--ha-space-2, 8px);
+  border-block-start: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+}
+.plan-suggestion > ha-icon { color: var(--secondary-text-color, #5e5e5e); flex: none; }
+.plan-suggestion-text { flex: 1; min-width: 0; }
+.plan-suggestion-text .secondary { display: block; color: var(--secondary-text-color, #5e5e5e); }
+.plan-suggestion-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: none; }
+:host([narrow]) .plan-suggestion { flex-wrap: wrap; }
+:host([narrow]) .plan-suggestion-actions { flex-basis: 100%; }
 /* The overview's home timeline, above the areas */
 .home-timeline { margin-block-end: var(--ha-space-6, 24px); }
 :host([narrow]) .section + .section { margin-top: var(--ha-space-6, 24px); }
