@@ -125,6 +125,28 @@ test("a wall running straight on past the list's end still steps square", () => 
   ]);
 });
 
+test("review fixes: runs move together, lines a hair over 10 cm, corners kept on their wall", () => {
+  // A corner added partway along the top wall: the whole top moves together.
+  assert.deepEqual(moveCorner([[0, 0], [2, 0], [4, 0], [4, 3], [0, 3]], 2, [4, 0.5]), [
+    [0, 0.5],
+    [2, 0.5],
+    [4, 0.5],
+    [4, 3],
+    [0, 3],
+  ]);
+  // 0.4 - 0.3 is a hair over 0.1 in floating point: still lines up.
+  assert.equal(snapTo(0.4, [0.3]), 0.3);
+  // Snapped past the wall's end, or onto a corner: nothing is added.
+  const short = [
+    [0.01, 0],
+    [0.04, 0],
+    [0.04, 2],
+  ];
+  assert.deepEqual(insertCorner(short, 0, [0.03, 0]), short);
+  // Snapped near the end of a longer wall: kept on it.
+  assert.deepEqual(insertCorner([[0, 0], [1.02, 0], [1.02, 2], [0, 2]], 0, [1.01, 0])[1], [1, 0]);
+});
+
 test("a corner is deleted, but a room keeps three", () => {
   const five = insertCorner(RECT, 0, [2, 0]);
   assert.deepEqual(deleteCorner(five, 1), RECT);

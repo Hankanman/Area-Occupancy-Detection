@@ -21,7 +21,7 @@ export function snapTo(value, lines = [], grid = GRID) {
   let best = null;
   for (const line of lines) {
     const gap = Math.abs(line - value);
-    if (gap <= ALIGN && (best === null || gap < Math.abs(best - value))) best = line;
+    if (gap <= ALIGN + EPS && (best === null || gap < Math.abs(best - value))) best = line;
   }
   return mm(best ?? Math.round(value / grid) * grid);
 }
@@ -64,10 +64,18 @@ export function moveCorner(points, i, to, free = false) {
   // Partway along a straight wall: nothing square to keep.
   const straight = (same(prev[0], ox) && same(next[0], ox)) || (same(prev[1], oz) && same(next[1], oz));
   if (straight) return out;
-  for (const j of [index(points, i - 1), index(points, i + 1)]) {
-    const [nx, nz] = points[j];
-    if (same(nx, ox)) out[j][0] = out[i][0];
-    else if (same(nz, oz)) out[j][1] = out[i][1];
+  // Each way round: the wall to the next corner, and on along it while it
+  // runs straight (corners added partway along), all move with the corner.
+  for (const step of [-1, 1]) {
+    const [nx, nz] = at(points, i + step);
+    const axis = same(nx, ox) ? 0 : same(nz, oz) ? 1 : null;
+    if (axis === null) continue;
+    const value = points[i][axis];
+    for (let k = 1; k < points.length; k += 1) {
+      const j = index(points, i + step * k);
+      if (j === i || !same(points[j][axis], value)) break;
+      out[j][axis] = out[i][axis];
+    }
   }
   return out;
 }
@@ -125,11 +133,14 @@ export function insertCorner(points, i, near, grid = GRID) {
   if (!len2) return points.map((p) => [...p]);
   const t = Math.max(0, Math.min(1, ((near[0] - a[0]) * dx + (near[1] - a[1]) * dz) / len2));
   let p = [a[0] + t * dx, a[1] + t * dz];
-  // On a level or upright wall, snap along it and stay on it.
-  if (same(dz, 0)) p = [snapTo(p[0], [], grid), a[1]];
-  else if (same(dx, 0)) p = [a[0], snapTo(p[1], [], grid)];
+  // On a level or upright wall, snap along it, kept within it.
+  const within = (v, lo, hi) => mm(Math.min(Math.max(lo, hi), Math.max(Math.min(lo, hi), v)));
+  if (same(dz, 0)) p = [within(snapTo(p[0], [], grid), a[0], b[0]), a[1]];
+  else if (same(dx, 0)) p = [a[0], within(snapTo(p[1], [], grid), a[1], b[1])];
   else p = [mm(p[0]), mm(p[1])];
   const out = points.map((q) => [...q]);
+  // On a corner already there: nothing to add.
+  if ((same(p[0], a[0]) && same(p[1], a[1])) || (same(p[0], b[0]) && same(p[1], b[1]))) return out;
   out.splice(i + 1, 0, p);
   return out;
 }
