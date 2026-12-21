@@ -206,6 +206,17 @@ Tests use `pytest-homeassistant`, Home Assistant's official test package (its ve
 - `tests/test_harness_aod.py` covers the AOD plugin and tooling (the core's
   own tests live in ha-harness). The instance-level checks run through
   `scripts/harness verify`, not pytest
+- The frontend has its own tests in `tests/frontend/`, run with
+  `node --test tests/frontend/` (also in CI)
+
+## Dependency Rules
+
+- No runtime npm dependencies.
+- Third-party code copied into the repo keeps its LICENSE, records the
+  upstream commit SHA it came from and a short review note, and is updated only
+  by a deliberate PR.
+- Every `uses:` in a workflow is pinned to a full commit SHA, with the version
+  (or branch) in a trailing comment. Dependabot keeps the pins up to date.
 
 ## Important Development Notes
 

@@ -16,6 +16,10 @@ updates:
     target-branch: "next"
     schedule:
       interval: "daily"
+    # Don't take a release the week it's published. Security updates aren't
+    # held back. GitHub Actions supports default-days only, not the semver ones.
+    cooldown:
+      default-days: 7
     groups:
       all-github-actions:
         patterns:

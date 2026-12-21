@@ -117,6 +117,19 @@ Or manually:
 uv run pytest --cov=custom_components/area_occupancy --cov-report=xml --cov-report=term-missing
 ```
 
+If you changed the frontend, also run its tests (Node's built-in runner, nothing to install):
+```bash
+node --test tests/frontend/
+```
+
+## Dependencies
+
+We keep dependencies to a minimum, to limit supply-chain risk.
+
+- No runtime npm dependencies.
+- Third-party code copied into the repository keeps its LICENSE, records the upstream commit SHA it came from and a short review note, and is updated only by a deliberate pull request.
+- Every `uses:` in a GitHub workflow is pinned to a full commit SHA, with the version (or branch) in a trailing comment. Dependabot keeps the pins up to date.
+
 ## License
 
 By contributing, you agree that your contributions will be licensed under its MIT License.
