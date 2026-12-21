@@ -1,0 +1,196 @@
+"""Neighbours from the floor plan's doors (data/plan_links.py, #934)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from custom_components.area_occupancy.data.floor_plan import clean_building
+from custom_components.area_occupancy.data.plan_links import (
+    DISMISSED_KEY,
+    SUGGESTION_KEY,
+    Link,
+    dismissed,
+    door_links,
+    neighbour_suggestions,
+    suggestion_key,
+    with_dismissed,
+)
+
+
+def rect(x1: float, z1: float, x2: float, z2: float) -> list[list[float]]:
+    return [[x1, z1], [x2, z1], [x2, z2], [x1, z2]]
+
+
+def door(oid: str, room: str, edge: int, offset: float, **extra: Any) -> dict[str, Any]:
+    return {
+        "id": oid,
+        "room_id": room,
+        "edge": edge,
+        "offset": offset,
+        "width": 0.8,
+        "type": "door",
+        **extra,
+    }
+
+
+def plan(**floors: tuple[list[dict[str, Any]], list[dict[str, Any]]]) -> dict[str, Any]:
+    """A plan of floors, each ``(rooms, openings)``; walls 0.1 m inside, 0.3 m out.
+
+    Not anyone's home.
+    """
+    return clean_building(
+        {
+            "version": 1,
+            "settings": {"wall_exterior": 0.3},
+            "floors": [
+                {
+                    "id": fid,
+                    "name": fid,
+                    "elevation": i * 2.6,
+                    "rooms": rooms,
+                    "openings": openings,
+                }
+                for i, (fid, (rooms, openings)) in enumerate(floors.items())
+            ],
+        }
+    )
+
+
+# Ground floor, left to right: kitchen | hall | lounge, 0.1 m walls between,
+# and a pantry (no area) under the kitchen.
+GROUND_ROOMS = [
+    {
+        "id": "r_kitchen",
+        "name": "Kitchen",
+        "area_id": "kitchen",
+        "points": rect(0, 0, 4, 3),
+    },
+    {"id": "r_hall", "name": "Hall", "area_id": "hall", "points": rect(4.1, 0, 6, 3)},
+    {
+        "id": "r_lounge",
+        "name": "Lounge",
+        "area_id": "lounge",
+        "points": rect(6.1, 0, 10, 3),
+    },
+    {"id": "r_pantry", "name": "Pantry", "area_id": None, "points": rect(0, 3.1, 4, 5)},
+]
+
+
+def test_a_door_joins_the_rooms_either_side_of_its_wall() -> None:
+    building = plan(
+        ground=(
+            GROUND_ROOMS,
+            [
+                # Kitchen's right edge (1) into the hall.
+                door("d1", "r_kitchen", 1, 1.5),
+                # Hall's right edge into the lounge, as two doors.
+                door("d2", "r_hall", 1, 0.8),
+                door("d3", "r_lounge", 3, 2.0),
+            ],
+        )
+    )
+    assert door_links(building) == [
+        Link(("hall", "kitchen"), "ground", ("d1",)),
+        Link(("hall", "lounge"), "ground", ("d2", "d3")),
+    ]
+
+
+def test_windows_outside_doors_and_rooms_of_no_area_join_nothing() -> None:
+    building = plan(
+        ground=(
+            GROUND_ROOMS,
+            [
+                # A window between kitchen and hall: people don't walk through it.
+                door("w1", "r_kitchen", 1, 1.0, type="window"),
+                # The front door, in the lounge's outside wall.
+                door("d_front", "r_lounge", 1, 1.5),
+                # Kitchen into the pantry, which is no area.
+                door("d_pantry", "r_kitchen", 2, 2.0),
+                # A door in a free-standing wall, and one on a missing edge.
+                door("d_free", "r_kitchen", 1, 1.0, wall="w_partition"),
+                door("d_edge", "r_kitchen", 9, 1.0),
+                door("d_room", "r_gone", 0, 1.0),
+            ],
+        )
+    )
+    assert door_links(building) == []
+
+
+def test_the_far_room_must_be_within_a_wall() -> None:
+    # Two rooms 1 m apart: a door in one doesn't open into the other.
+    building = plan(
+        ground=(
+            [
+                {"id": "a", "name": "A", "area_id": "a", "points": rect(0, 0, 3, 3)},
+                {"id": "b", "name": "B", "area_id": "b", "points": rect(4, 0, 7, 3)},
+            ],
+            [door("d", "a", 1, 1.5)],
+        )
+    )
+    assert door_links(building) == []
+
+
+def test_suggestions_where_the_doors_and_the_neighbours_disagree() -> None:
+    building = plan(
+        ground=(GROUND_ROOMS, [door("d1", "r_kitchen", 1, 1.5)]),
+        first=(
+            [
+                {
+                    "id": "r_landing",
+                    "name": "Landing",
+                    "area_id": "landing",
+                    "points": rect(4.1, 0, 6, 3),
+                }
+            ],
+            [],
+        ),
+    )
+    neighbours = {
+        "kitchen": [],
+        "hall": ["lounge", "landing"],
+        "lounge": ["hall"],
+        "landing": ["hall"],
+    }
+    suggestions = neighbour_suggestions(building, neighbours)
+    assert [(s["kind"], s["areas"], s["openings"]) for s in suggestions] == [
+        # A door, but not neighbours.
+        ("add", ["hall", "kitchen"], ["d1"]),
+        # Neighbours on one floor with doors, but no door between them.
+        ("no_door", ["hall", "lounge"], []),
+        # hall and landing are on different floors: the stairs aren't drawn
+        # as a door, so they're never questioned.
+    ]
+    # Either side listing the other makes them neighbours.
+    assert (
+        neighbour_suggestions(building, {**neighbours, "kitchen": ["hall"]})[0]["kind"]
+        == "no_door"
+    )
+    # Dismissed suggestions aren't offered again.
+    keys = {s["key"] for s in suggestions}
+    assert neighbour_suggestions(building, neighbours, keys) == []
+
+
+def test_no_question_without_doors_on_the_floor() -> None:
+    # A plan with no doors drawn says nothing about which rooms connect.
+    building = plan(ground=(GROUND_ROOMS, []))
+    assert (
+        neighbour_suggestions(building, {"hall": ["lounge"], "lounge": ["hall"]}) == []
+    )
+
+
+def test_only_aod_areas_are_suggested() -> None:
+    # A door into a room whose area isn't an AOD area.
+    building = plan(ground=(GROUND_ROOMS, [door("d1", "r_kitchen", 1, 1.5)]))
+    assert neighbour_suggestions(building, {"kitchen": []}) == []
+
+
+def test_dismissed_suggestions_are_kept_tidily() -> None:
+    key = suggestion_key("add", "kitchen", "hall")
+    assert key == "add:hall|kitchen" == suggestion_key("add", "hall", "kitchen")
+    assert SUGGESTION_KEY.match(key)
+    building = with_dismissed({"floors": [], "other": 1}, key)
+    assert building[DISMISSED_KEY] == [key]
+    assert building["other"] == 1
+    # Stored junk is ignored, and a repeat doesn't duplicate.
+    building[DISMISSED_KEY] += ["nonsense", 7, "remove:a|b"]
+    assert dismissed(with_dismissed(building, key)) == {key}

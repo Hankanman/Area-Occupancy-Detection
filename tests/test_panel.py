@@ -1057,3 +1057,105 @@ async def test_neonplans_plan_is_the_source_live_and_read_only(
     result = (await client.receive_json())["result"]
     assert result["neonplan_reason"] == "malformed"
     assert result["rooms"] == {area_id: [0, 0, 300, 300]}
+
+
+async def test_neighbour_suggestions_from_neonplans_doors(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    tmp_path: Path,
+) -> None:
+    """A door between two areas that aren't neighbours is suggested (#934)."""
+    hass.config.config_dir = str(tmp_path)
+    storage = tmp_path / ".storage"
+    storage.mkdir(exist_ok=True)
+    neon_file = storage / NEONPLAN_STORE_KEY
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    from tests.conftest import create_test_area  # noqa: PLC0415
+
+    first = coordinator.areas[coordinator.get_area_names()[0]].config
+    second = create_test_area(coordinator, area_name="Plan Hall").config
+    first.adjacent_areas, second.adjacent_areas = [], []
+    a, b = first.area_id, second.area_id
+    assert a and b
+    # Two rooms with a 0.1 m wall between them, and a door through it.
+    store = {
+        "version": 1,
+        "minor_version": 2,
+        "key": NEONPLAN_STORE_KEY,
+        "data": {
+            "revision": 1,
+            "building": {
+                "version": 1,
+                "floors": [
+                    {
+                        "id": "ground",
+                        "name": "Ground",
+                        "rooms": [
+                            {
+                                "id": "r1",
+                                "area_id": a,
+                                "points": [[0, 0], [4, 0], [4, 3], [0, 3]],
+                            },
+                            {
+                                "id": "r2",
+                                "area_id": b,
+                                "points": [[4.1, 0], [8, 0], [8, 3], [4.1, 3]],
+                            },
+                        ],
+                        "openings": [
+                            {
+                                "id": "d1",
+                                "room_id": "r1",
+                                "edge": 1,
+                                "offset": 1.5,
+                                "width": 0.8,
+                                "type": "door",
+                            }
+                        ],
+                    }
+                ],
+            },
+        },
+    }
+    raw = json.dumps(store).encode()
+    _ = neon_file.write_bytes(raw)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    [suggestion] = result["neighbour_suggestions"]
+    assert suggestion["kind"] == "add"
+    assert suggestion["areas"] == sorted([a, b])
+    assert suggestion["openings"] == ["d1"]
+
+    # Dismissed, it isn't offered again; NeonPlan's file is untouched.
+    await client.send_json(
+        {
+            "id": 2,
+            "type": f"{DOMAIN}/floor_plan/dismiss_suggestion",
+            "key": suggestion["key"],
+        }
+    )
+    assert (await client.receive_json())["result"]["dismissed"] == [suggestion["key"]]
+    await client.send_json({"id": 3, "type": f"{DOMAIN}/floor_plan"})
+    assert (await client.receive_json())["result"]["neighbour_suggestions"] == []
+    assert neon_file.read_bytes() == raw
+
+    # Only a suggestion's key is accepted.
+    await client.send_json(
+        {
+            "id": 4,
+            "type": f"{DOMAIN}/floor_plan/dismiss_suggestion",
+            "key": "drop table",
+        }
+    )
+    assert (await client.receive_json())["error"]["code"] == "invalid_format"
