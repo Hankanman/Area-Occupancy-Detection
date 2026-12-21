@@ -1131,6 +1131,12 @@ async def ws_floor_plan_save(
     msg: dict[str, Any],
 ) -> None:
     """Keep where the user put the rooms (admins: it is everyone's plan)."""
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    if coordinator is None:
+        # Mid-reload: without the areas, a save can't tell its rooms from
+        # an import's, so it fails rather than reporting a save it skipped.
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
     rooms = _saved_rooms({"rooms": msg["rooms"]})
     if len(rooms) != len(msg["rooms"]):
         # A rectangle the plan can't keep (zero size, say) fails the whole
@@ -1141,14 +1147,9 @@ async def ws_floor_plan_save(
         )
         return
     measured = _saved_measured({"measured": msg["measured"]}, rooms)
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
     # The editor shows AOD's areas only: rooms of other areas (from an
     # import) are not its to remove.
-    shown: set[str] = (
-        {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
-        if coordinator is not None
-        else set()
-    )
+    shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
     building = apply_rects(
         await _load_building(hass), rooms, measured, _plan_context(hass), shown
     )

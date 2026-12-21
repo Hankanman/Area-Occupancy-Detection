@@ -886,6 +886,13 @@ async def test_floor_plan_save_round_trip(
     assert room["measured"] is True
     assert "geo" not in building
 
+    # Mid-reload a save fails rather than reporting one it couldn't make.
+    loaded = hass.data.pop(DOMAIN)
+    await client.send_json({"id": 10, "type": f"{DOMAIN}/floor_plan/save", "rooms": {}})
+    reply = await client.receive_json()
+    assert reply["error"]["code"] == "not_loaded"
+    hass.data[DOMAIN] = loaded
+
     # Only admins move rooms: it is everyone's plan.
     hass_admin_user.groups = []
     await client.send_json({"id": 9, "type": f"{DOMAIN}/floor_plan/save", "rooms": {}})
