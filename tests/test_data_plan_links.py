@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from custom_components.area_occupancy.data.floor_plan import clean_building
 from custom_components.area_occupancy.data.plan_links import (
     DISMISSED_KEY,
     SUGGESTION_KEY,
+    DismissedFull,
     Link,
     dismissed,
     door_links,
@@ -184,6 +187,28 @@ def test_only_aod_areas_are_suggested() -> None:
     assert neighbour_suggestions(building, {"kitchen": []}) == []
 
 
+def test_a_door_in_a_corner_links_whichever_way_the_outline_runs() -> None:
+    clockwise = rect(0, 0, 4, 3)
+    for points in (clockwise, clockwise[::-1]):
+        # The edge on x = 4, the wall shared with the hall.
+        edge = next(
+            i
+            for i, (x, _) in enumerate(points)
+            if x == 4 and points[(i + 1) % 4][0] == 4
+        )
+        rooms = [{**GROUND_ROOMS[0], "points": points}, *GROUND_ROOMS[1:]]
+        for offset in (0, 3, 99, float("inf")):
+            building = plan(ground=(rooms, [door("d", "r_kitchen", edge, offset)]))
+            links = door_links(building)
+            if offset == float("inf"):
+                assert links == []  # not a place on the wall
+            else:
+                assert [link.areas for link in links] == [("hall", "kitchen")], (
+                    points,
+                    offset,
+                )
+
+
 def test_dismissed_suggestions_are_kept_tidily() -> None:
     key = suggestion_key("add", "kitchen", "hall")
     assert key == "add:hall|kitchen" == suggestion_key("add", "hall", "kitchen")
@@ -192,5 +217,36 @@ def test_dismissed_suggestions_are_kept_tidily() -> None:
     assert building[DISMISSED_KEY] == [key]
     assert building["other"] == 1
     # Stored junk is ignored, and a repeat doesn't duplicate.
-    building[DISMISSED_KEY] += ["nonsense", 7, "remove:a|b"]
+    building[DISMISSED_KEY] += ["nonsense", 7, "remove:a|b", "add:a|b\n"]
     assert dismissed(with_dismissed(building, key)) == {key}
+    # In the order dismissed; one naming an area AOD no longer has is let go.
+    stale = suggestion_key("add", "gone", "hall")
+    later = suggestion_key("no_door", "hall", "lounge")
+    kept = with_dismissed(
+        with_dismissed(building, stale), later, {"hall", "kitchen", "lounge"}
+    )
+    assert kept[DISMISSED_KEY] == [key, later]
+    # Full: refused, never quietly forgotten.
+    full = {DISMISSED_KEY: [suggestion_key("add", "a", f"b{i:03}") for i in range(500)]}
+    with pytest.raises(DismissedFull):
+        _ = with_dismissed(full, key)
+    assert with_dismissed(full, full[DISMISSED_KEY][0]) == full
+
+
+def test_a_key_is_a_suggestion_and_nothing_more() -> None:
+    assert SUGGESTION_KEY.match("no_door:hall|lounge")
+    for bad in ("add:a|b\n", "add:a|b|c", "drop:a|b", "add:a b|c", "add:|b"):
+        assert not SUGGESTION_KEY.match(bad), bad
+
+
+def test_moving_rooms_keeps_the_dismissed_suggestions() -> None:
+    from custom_components.area_occupancy.data.floor_plan import (  # noqa: PLC0415
+        PlanContext,
+        apply_rects,
+    )
+
+    key = suggestion_key("add", "hall", "kitchen")
+    building = with_dismissed(plan(ground=(GROUND_ROOMS, [])), key)
+    context = PlanContext({"kitchen": ("Kitchen", None)}, {}, "Home")
+    moved = apply_rects(building, {"kitchen": [0, 0, 500, 400]}, [], context)
+    assert dismissed(moved) == {key}

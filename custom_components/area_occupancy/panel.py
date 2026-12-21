@@ -103,6 +103,7 @@ from .data.neonplan import NEONPLAN_STORE_KEY, NeonPlanRead, parse_neonplan
 from .data.plan_links import (
     DISMISSED_KEY,
     SUGGESTION_KEY,
+    DismissedFull,
     dismissed,
     neighbour_suggestions,
     with_dismissed,
@@ -985,6 +986,22 @@ async def _load_building(hass: HomeAssistant) -> dict[str, Any]:
     return clean_building(await _floor_plan_store(hass).async_load())
 
 
+_FLOOR_PLAN_LOCK: Final = f"{DOMAIN}_floor_plan_lock"
+
+
+def _floor_plan_lock(hass: HomeAssistant) -> asyncio.Lock:
+    """One change to AOD's plan Store at a time.
+
+    Each loads the whole plan, changes its part and saves the whole, so two
+    at once would lose one.
+    """
+    lock: asyncio.Lock | None = hass.data.get(_FLOOR_PLAN_LOCK)
+    if lock is None:
+        lock = asyncio.Lock()
+        hass.data[_FLOOR_PLAN_LOCK] = lock
+    return lock
+
+
 # NeonPlan 3D's plan, when it has one, is the plan's source (#965): read
 # straight from its Store file, never through HA's Store (which would try
 # to migrate it) and never written. Cached on the file's modification time,
@@ -1246,10 +1263,11 @@ async def ws_floor_plan_save(
     # The editor shows AOD's areas only: rooms of other areas (from an
     # import) are not its to remove.
     shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
-    building = apply_rects(
-        await _load_building(hass), rooms, measured, _plan_context(hass), shown
-    )
-    await _floor_plan_store(hass).async_save(building)
+    async with _floor_plan_lock(hass):
+        building = apply_rects(
+            await _load_building(hass), rooms, measured, _plan_context(hass), shown
+        )
+        await _floor_plan_store(hass).async_save(building)
     connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})
 
 
@@ -1273,8 +1291,23 @@ async def ws_floor_plan_dismiss(
     Kept in AOD's own plan Store, so it holds while NeonPlan's plan is the
     one drawn; NeonPlan's file is never written.
     """
-    building = with_dismissed(await _load_building(hass), msg["key"])
-    await _floor_plan_store(hass).async_save(building)
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    # Dismissals of areas AOD no longer has are let go; mid-reload, with no
+    # areas to tell, none is.
+    known = (
+        {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+        if coordinator is not None
+        else None
+    )
+    async with _floor_plan_lock(hass):
+        try:
+            building = with_dismissed(await _load_building(hass), msg["key"], known)
+        except DismissedFull:
+            connection.send_error(
+                msg["id"], "full", "Too many dismissed suggestions to keep another"
+            )
+            return
+        await _floor_plan_store(hass).async_save(building)
     connection.send_result(msg["id"], {"dismissed": building[DISMISSED_KEY]})
 
 

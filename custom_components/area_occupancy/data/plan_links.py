@@ -1,7 +1,8 @@
 """Which areas the floor plan's doors join, and neighbours to suggest (#934).
 
-People walk between rooms through doors, not walls. A door or doorless
-opening on a room's edge joins that room to the room just beyond the wall;
+People walk between rooms through doors, not walls. A door (NeonPlan's
+doorless passage is a door in its own style) or a garage door on a room's
+edge joins that room to the room just beyond the wall;
 when both rooms are AOD areas, the two areas are neighbours on the plan.
 Windows join nothing (a window to the garden is not a way out for the room
 tracker), and nor does a wall with no opening, however long the two rooms
@@ -31,7 +32,7 @@ _STEP: Final = 0.01
 # Openings people walk through.
 _WALKABLE: Final = frozenset({"door", "garage"})
 # A dismissed suggestion, as the page sends it and the Store keeps it.
-SUGGESTION_KEY: Final = re.compile(r"^(add|no_door):[^|\s]{1,255}\|[^|\s]{1,255}$")
+SUGGESTION_KEY: Final = re.compile(r"\A(add|no_door):[^|\s]{1,255}\|[^|\s]{1,255}\Z")
 DISMISSED_KEY: Final = "dismissed_neighbours"
 _DISMISSED_LIMIT: Final = 500
 
@@ -57,6 +58,17 @@ def _contains(points: list[list[float]], x: float, z: float) -> bool:
             inside = not inside
         j = i
     return inside
+
+
+def _signed_area(points: list[list[float]]) -> float:
+    """Positive when the outline runs clockwise on the plan (z down)."""
+    return (
+        sum(
+            x1 * z2 - x2 * z1
+            for (x1, z1), (x2, z2) in zip(points, points[1:] + points[:1], strict=True)
+        )
+        / 2
+    )
 
 
 def _dicts(value: object) -> list[dict[str, Any]]:
@@ -100,13 +112,25 @@ def _beyond(
     offset = opening.get("offset")
     if length <= 0 or isinstance(offset, bool) or not isinstance(offset, int | float):
         return None
+    if not math.isfinite(offset):
+        return None
+    width = opening.get("width")
+    half = (
+        min(float(width), length) / 2
+        if isinstance(width, int | float)
+        and not isinstance(width, bool)
+        and math.isfinite(width)
+        and width > 0
+        else 0.0
+    )
     ux, uz = (bx - ax) / length, (bz - az) / length
-    along = min(length, max(0.0, float(offset)))
+    # ``offset`` is the opening's middle; kept far enough from the corners
+    # that the whole opening is on its own wall.
+    along = min(length - half, max(half, float(offset)))
     cx, cz = ax + ux * along, az + uz * along
-    # Into the room is the side the room is on; the far room is the other.
-    nx, nz = -uz, ux
-    if not _contains(points, cx + nx * 0.05, cz + nz * 0.05):
-        nx, nz = uz, -ux
+    # Into the room, from the outline's winding: a probe beside the wall
+    # can land on the next wall when the door sits in a corner.
+    nx, nz = (-uz, ux) if _signed_area(points) > 0 else (uz, -ux)
     steps = round(reach / _STEP)
     for step in range(1, steps + 1):
         x, z = cx - nx * step * _STEP, cz - nz * step * _STEP
@@ -158,21 +182,49 @@ def suggestion_key(kind: SuggestionKind, a: str, b: str) -> str:
     return f"{kind}:{first}|{second}"
 
 
-def dismissed(building: Mapping[str, Any]) -> set[str]:
-    """The suggestions the user dismissed, from AOD's plan Store."""
+def _dismissed_list(building: Mapping[str, Any]) -> list[str]:
     raw: object = building.get(DISMISSED_KEY)
     if not isinstance(raw, list):
-        return set()
-    return {
+        return []
+    keys: list[str] = []
+    for k in cast("list[object]", raw):
+        if isinstance(k, str) and SUGGESTION_KEY.match(k) and k not in keys:
+            keys.append(k)
+    return keys
+
+
+def dismissed(building: Mapping[str, Any]) -> set[str]:
+    """The suggestions the user dismissed, from AOD's plan Store."""
+    return set(_dismissed_list(building))
+
+
+def _areas_of(key: str) -> tuple[str, str]:
+    first, second = key.split(":", 1)[1].split("|")
+    return first, second
+
+
+class DismissedFull(Exception):
+    """No room to remember another dismissed suggestion."""
+
+
+def with_dismissed(
+    building: dict[str, Any], key: str, known: set[str] | None = None
+) -> dict[str, Any]:
+    """The plan with one more dismissed suggestion, in the order dismissed.
+
+    Keys naming an area that isn't in ``known`` (AOD's areas, when given)
+    are dropped first: that suggestion can't come back. Raises
+    DismissedFull rather than forget one the user dismissed.
+    """
+    keys = [
         k
-        for k in cast("list[object]", raw)
-        if isinstance(k, str) and SUGGESTION_KEY.match(k)
-    }
-
-
-def with_dismissed(building: dict[str, Any], key: str) -> dict[str, Any]:
-    """The plan with one more dismissed suggestion (bounded, oldest kept)."""
-    keys = sorted(dismissed(building) | {key})[:_DISMISSED_LIMIT]
+        for k in _dismissed_list(building)
+        if known is None or set(_areas_of(k)) <= known
+    ]
+    if key not in keys:
+        if len(keys) >= _DISMISSED_LIMIT:
+            raise DismissedFull
+        keys.append(key)
     return {**building, DISMISSED_KEY: keys}
 
 
@@ -192,7 +244,9 @@ def neighbour_suggestions(
       from the plan, or a neighbour that isn't one. Neighbours on different
       floors (by the stairs) are never questioned.
 
-    ``skip`` holds dismissed suggestions' keys.
+    ``skip`` holds dismissed suggestions' keys. An area with rooms on two
+    floors is placed on the first (in the plan's floor order), which can
+    only hold back a ``no_door`` suggestion, never make one up.
     """
     skip = skip or set()
     known = set(neighbours)

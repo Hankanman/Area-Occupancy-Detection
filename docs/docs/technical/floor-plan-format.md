@@ -79,7 +79,7 @@ Fields AOD doesn't use (furniture, styles, roofs) are kept through AOD's saves.
 
 ## Neighbours from doors
 
-The plan's doors say which areas people can walk between. A door, or a doorless opening, on a room's edge joins that room to the room just beyond the wall. The two areas count as neighbours on the plan when both are AOD areas and the far room is within the outside wall's thickness. Windows join nothing, and nor does a wall with no opening, however long it is.
+The plan's doors say which areas people can walk between. A door or garage door on a room's edge (NeonPlan's doorless passage counts as a door) joins that room to the room just beyond the wall. The two areas count as neighbours on the plan when both are AOD areas and the far room is within the outside wall's thickness. Windows join nothing, and nor does a wall with no opening, however long it is.
 
 AOD compares these with each area's configured neighbours and offers the differences as suggestions:
 
