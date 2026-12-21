@@ -56,6 +56,7 @@ import "./auto.js";
 const OVERVIEW = "area_occupancy/overview";
 const FLOOR_PLAN = "area_occupancy/floor_plan";
 const FLOOR_PLAN_SAVE = "area_occupancy/floor_plan/save";
+const FLOOR_PLAN_DISMISS = "area_occupancy/floor_plan/dismiss_suggestion";
 const AREA = "area_occupancy/area";
 const SETUP = "area_occupancy/area/setup";
 const SETUP_SAVE = "area_occupancy/area/setup/save";
@@ -2734,7 +2735,88 @@ class AreaOccupancyPanel extends HTMLElement {
           </div>
           ${actions}
         </ha-card>
+        ${admin ? this._renderPlanSuggestions() : ""}
       </div>`;
+  }
+
+  /**
+   * Where the plan's doors and the areas' neighbours disagree (#934), each
+   * with a fix and a way to stop being asked. Nothing changes until a
+   * button is pressed.
+   */
+  _renderPlanSuggestions() {
+    const state = this._plan;
+    const list = state.data.neighbour_suggestions || [];
+    if (!list.length && !state.suggestError) return "";
+    const nameOf = new Map(state.data.areas.map((a) => [a.area_id, a.area_name]));
+    const name = (id) => `<b>${escape(nameOf.get(id) ?? id)}</b>`;
+    const fromNeon = state.data.source === "neonplan";
+    const rows = list
+      .map((s) => {
+        const [a, b] = s.areas;
+        const busy = state.suggestBusy === s.key ? " disabled" : "";
+        const text =
+          s.kind === "add"
+            ? `${name(a)} and ${name(b)}: a door joins them on the plan, but they aren't set as neighbours.`
+            : `${name(a)} and ${name(b)} are set as neighbours, but no door joins them on the plan.
+               <span class="secondary">If there is a door or an opening between them, add it${fromNeon ? " in NeonPlan 3D" : " to the plan"}.</span>`;
+        return `
+          <div class="plan-suggestion">
+            <ha-icon icon="${s.kind === "add" ? "mdi:door-open" : "mdi:wall"}"></ha-icon>
+            <div class="plan-suggestion-text">${text}</div>
+            <div class="plan-suggestion-actions">
+              <ha-button appearance="plain" data-neighbour-suggestion="apply" data-key="${escape(s.key)}"${busy}>${s.kind === "add" ? "Make neighbours" : "Not neighbours"}</ha-button>
+              <ha-button appearance="plain" data-neighbour-suggestion="dismiss" data-key="${escape(s.key)}"${busy}>Dismiss</ha-button>
+            </div>
+          </div>`;
+      })
+      .join("");
+    return `
+      <ha-card class="plan-suggestions">
+        <div class="card-header">Doors and neighbours</div>
+        <div class="card-content">
+          <p class="secondary">Where the doors on the plan and the areas' neighbours disagree. Neighbours are set in each area's settings; nothing changes until you choose.</p>
+          ${state.suggestError ? `<ha-alert alert-type="warning" title="Couldn't make that change">${escape(state.suggestError)}</ha-alert>` : ""}
+          ${rows}
+        </div>
+      </ha-card>`;
+  }
+
+  /** Apply or dismiss one neighbour suggestion, then fetch the plan again. */
+  async _actOnSuggestion(action, key) {
+    const state = this._plan;
+    const suggestion = (state.data?.neighbour_suggestions || []).find((s) => s.key === key);
+    if (!suggestion || state.suggestBusy) return;
+    state.suggestBusy = key;
+    state.suggestError = null;
+    this._renderPlanFrame();
+    try {
+      if (action === "dismiss") {
+        await this._hass.callWS({ type: FLOOR_PLAN_DISMISS, key });
+      } else {
+        const [a, b] = suggestion.areas;
+        const listed = (id) => state.data.areas.find((x) => x.area_id === id)?.neighbours ?? [];
+        if (suggestion.kind === "add") {
+          // Neighbours are mutual: saving one side sets the other too.
+          await this._hass.callWS({ type: SETUP_SAVE, area_id: a, adjacent_areas: [...new Set([...listed(a), b])] });
+        } else {
+          // Either side listing the other makes them neighbours: clear both.
+          for (const [from, to] of [[a, b], [b, a]]) {
+            if (listed(from).includes(to)) {
+              await this._hass.callWS({ type: SETUP_SAVE, area_id: from, adjacent_areas: listed(from).filter((n) => n !== to) });
+            }
+          }
+        }
+      }
+      // Gone from the list now; the fetch below brings the server's own.
+      state.data.neighbour_suggestions = state.data.neighbour_suggestions.filter((s) => s.key !== key);
+    } catch (err) {
+      state.suggestError = errorText(err);
+    } finally {
+      state.suggestBusy = null;
+    }
+    this._renderPlanFrame();
+    this._fetchPlan();
   }
 
   _renderHealth() {
@@ -2895,6 +2977,12 @@ class AreaOccupancyPanel extends HTMLElement {
   // --- Interaction ---
 
   _onClick(event) {
+    // A neighbour suggestion's button on the floor plan (#934).
+    const neighbourButton = event.target.closest("[data-neighbour-suggestion]");
+    if (neighbourButton) {
+      if (event.type === "click") this._actOnSuggestion(neighbourButton.dataset.neighbourSuggestion, neighbourButton.dataset.key);
+      return;
+    }
     const suggestion = event.target.closest("[data-suggestion]");
     if (suggestion) {
       if (event.type !== "click") return;
