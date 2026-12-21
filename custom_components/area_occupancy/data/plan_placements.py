@@ -117,19 +117,20 @@ def _shift(old: Points, new: Points) -> tuple[float, float] | None:
     """How far a room moved, if it only moved.
 
     The new outline may start from another corner or run the other way
-    round, so each old corner is matched with the nearest new one.
+    round, but its corners must follow each other in the same order.
     """
     if len(old) != len(new):
         return None
-    dx = min(p[0] for p in new) - min(p[0] for p in old)
-    dz = min(p[1] for p in new) - min(p[1] for p in old)
-    left = list(new)
-    moves: list[tuple[float, float]] = []
-    for x, z in old:
-        found = min(left, key=lambda p: math.hypot(p[0] - x - dx, p[1] - z - dz))
-        left.remove(found)
-        moves.append((found[0] - x, found[1] - z))
-    return _spread_shift(moves)
+    for corners in (list(new), list(reversed(new))):
+        for start in range(len(corners)):
+            turned = corners[start:] + corners[:start]
+            moves = [
+                (now[0] - was[0], now[1] - was[1])
+                for was, now in zip(old, turned, strict=True)
+            ]
+            if (shift := _spread_shift(moves)) is not None:
+                return shift
+    return None
 
 
 def carry_placements(placements: list[Any], old: Outlines, new: Outlines) -> list[Any]:
@@ -220,6 +221,9 @@ def set_placement(
         return building, None, "A kind is lower-case letters, numbers and _"
 
     placement = {**before, **fields, "id": placement_id}
+    if number(placement.get("x")) is None or number(placement.get("z")) is None:
+        # One stored without a place it can be drawn at needs one first.
+        return building, None, "It needs a floor and a place on it"
     for key in _CLEARABLE:
         if placement.get(key, "") is None:
             del placement[key]

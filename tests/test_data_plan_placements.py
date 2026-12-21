@@ -14,6 +14,7 @@ from custom_components.area_occupancy.data.floor_plan import (
     set_outline,
 )
 from custom_components.area_occupancy.data.plan_placements import (
+    carry_placements,
     remove_placement,
     room_at,
     set_placement,
@@ -265,3 +266,25 @@ def test_a_room_the_editor_rounds_to_centimetres_still_takes_its_devices() -> No
     # Each stays where it was in the room, to within the editor's centimetre.
     assert (x1, z1) == (pytest.approx(3.5, abs=0.01), 1)
     assert (x2, z2) == (pytest.approx(3.0, abs=0.01), 2)
+
+
+def test_corners_in_another_order_are_a_reshape_not_a_move() -> None:
+    # Every corner has one 10 m further down, but the notch is on another side.
+    was = [(0, 0), (4, 0), (2, 2), (4, 4), (0, 4)]
+    now = [(0, 10), (2, 12), (4, 10), (4, 14), (0, 14)]
+    device = _at(1, 3)
+    assert carry_placements([device], {"a": was}, {"a": now}) == [device]
+    # The same outline from another corner, and the other way round, did move.
+    moved = [(x, z + 10) for x, z in was]
+    for same in (moved[2:] + moved[:2], moved[::-1]):
+        carried = carry_placements([device], {"a": was}, {"a": same})
+        assert (carried[0]["x"], carried[0]["z"]) == (1, 13)
+
+
+def test_one_stored_without_a_place_needs_one_before_anything_else() -> None:
+    plan = _plan({"id": "p", "device_id": "d1", "x": "left", "z": 1})
+    problem = set_placement(plan, {"id": "p", "rotation": 90})[2]
+    assert problem == "It needs a floor and a place on it"
+    placed = set_placement(plan, {"id": "p", "x": 2, "rotation": 90})[1]
+    assert placed is not None
+    assert (placed["x"], placed["z"]) == (2, 1)
