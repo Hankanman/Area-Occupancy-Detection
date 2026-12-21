@@ -139,7 +139,9 @@ export function isDrawn(plan) {
   // area needs the drawn view too.
   // The sketch has no doors of its own to show: one placed on a room it
   // holds needs the drawn view, or it would vanish on leaving the editor.
-  const doors = new Set((plan.building.floors || []).flatMap((f) => (f.openings || []).map((o) => o.room_id)));
+  // Only one that can be drawn, or there'd be nothing there to pick and delete.
+  const wall = wallThickness(plan.building);
+  const doors = new Set((plan.building.floors || []).flatMap((f) => placeOpenings(f, wall).map((o) => o.room_id)));
   return (plan.building.floors || []).some((f) =>
     (f.rooms || []).some((r) => {
       if (!r.area_id) return true;
@@ -232,7 +234,10 @@ export function placeOpenings(floor, wall) {
     const others = (floor.rooms || []).filter((r) => r !== room && (r.points || []).length >= 3);
     let depth = wall;
     let beyond = null;
-    for (let d = 0.01; d <= wall; d += 0.01) {
+    // Counted in whole centimetres, as the server does: adding 0.01 up drifts
+    // past the last step.
+    for (let k = 1; k <= Math.round(wall * 100); k += 1) {
+      const d = k / 100;
       const x = c[0] - n[0] * d;
       const z = c[1] - n[1] * d;
       const far = others.find((r) => contains(r.points, x, z));

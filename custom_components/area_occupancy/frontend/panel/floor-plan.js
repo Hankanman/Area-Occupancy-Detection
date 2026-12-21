@@ -125,7 +125,8 @@ class AodFloorPlan extends HTMLElement {
       this._openingDraft = null;
       // What the change did that its maker may not have meant, said once.
       if (plan?.notice) {
-        this._note = plan.notice;
+        // After a refusal's reason, if one is showing, not instead of it.
+        this._note = [this._note, plan.notice].filter(Boolean).join(" ");
         plan.notice = "";
       }
       // An area just given a room: picked once the plan holding it arrives.

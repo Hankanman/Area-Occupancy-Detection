@@ -70,7 +70,9 @@ function addOpening(el, kind) {
   const target = outlineTarget(el);
   const edge = el._outlineWall;
   if (!target || edge === null || !KINDS[kind]) return;
-  const { room, floor, points } = target;
+  const { room, points } = target;
+  // One just added may not be in the stored plan yet.
+  const [floor] = withDraft(el, [target.floor]);
   const reach = wallThickness(el._plan.building);
   const placed = placeOpenings(floor, reach);
   const next = points[(edge + 1) % points.length];

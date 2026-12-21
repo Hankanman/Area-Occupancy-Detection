@@ -45,6 +45,7 @@ test("arrow keys move an opening the way they point, whichever way its wall runs
   assert.equal(alongWall("ArrowRight", [-1, 0]), -1);
   assert.equal(alongWall("ArrowDown", [0, 1]), 1);
   assert.equal(alongWall("ArrowDown", [1, 0]), 0);
+  assert.equal(alongWall("ArrowDown", [0.98, 0.2]), 0); // nearly across it
   assert.equal(alongWall("Tab", [1, 0]), 0);
 });
 
@@ -90,11 +91,44 @@ test("a door whose wall is no longer shared is told of, once it leads nowhere", 
   assert.equal(partedDoors(plan([A, B], [door({ type: "window" })]), plan([A, away], [door({ type: "window" })])), "");
   assert.equal(partedDoors(before, plan([A, away], [])), "");
   assert.equal(partedDoors(before, plan([A], [door()])), "");
+  // One that already led outside.
+  assert.equal(partedDoors(plan([A, away], [door()]), plan([A, { ...away, points: B.points.map(([x, z]) => [x + 2, z]) }], [door()])), "");
+});
+
+test("sliding a door along its wall is no surprise to its mover", () => {
+  const short = { ...B, points: [[4, 0], [7, 0], [7, 1.6], [4, 1.6]] };
+  assert.equal(partedDoors(plan([A, short], [door({ offset: 1 })]), plan([A, short], [door({ offset: 2.4 })])), "");
 });
 
 test("a sketch with a door on one of its rooms is drawn, so the door shows", () => {
   assert.equal(isDrawn(plan([A, B], [])), false);
   assert.equal(isDrawn(plan([A, B], [door()])), true);
-  // A door left on a room that isn't there draws nothing.
+  // One that can't be drawn doesn't count: nobody could pick it to delete it.
   assert.equal(isDrawn(plan([A, B], [door({ room_id: "gone" })])), false);
+  assert.equal(isDrawn(plan([A, B], [door({ edge: 9 })])), false);
+});
+
+test("a room a whole wall's thickness away is still through the wall", () => {
+  for (const [gap, wall] of [[0.235, 0.24], [0.24, 0.24], [0.3, 0.3], [0.6, 0.6]]) {
+    const far = { ...B, points: B.points.map(([x, z]) => [x + gap, z]) };
+    assert.equal(placeOpenings({ rooms: [A, far], openings: [door()] }, wall)[0].beyond, "b", `${gap} in ${wall}`);
+  }
+});
+
+test("only what is on the same wall is in a new opening's way", () => {
+  // Beyond a wall's thickness; and on another wall of the same room, level with it.
+  const apart = { ...B, points: B.points.map(([x, z]) => [x + 0.5, z]) };
+  const place = (rooms, openings) => freePlace(A, 1, 0.8, placeOpenings({ rooms, openings }, 0.24), 0.24);
+  assert.equal(place([A, apart], [door({ room_id: "b", edge: 3 })]), 1.5);
+  assert.equal(place([A, B], [door({ edge: 3 })]), 1.5);
+  // Just behind it, but in the wall square to it: a full-width one still fits.
+  const square = placeOpenings({ rooms: [A, B], openings: [door({ room_id: "b", edge: 2, offset: 3.85, width: 0.3 })] }, 0.24);
+  assert.equal(freePlace(A, 1, 3, square, 0.24), 1.5);
+});
+
+test("a place beside another opening doesn't round into it", () => {
+  // The other starts at 1.3735: 0.874 would overlap it by half a millimetre.
+  const wall = { id: "a", points: [[0, 0], [2.6, 0], [2.6, 3], [0, 3]] };
+  const placed = placeOpenings({ rooms: [wall], openings: [{ id: "o", room_id: "a", edge: 0, offset: 1.974, width: 1.201, type: "door" }] }, 0.24);
+  assert.equal(freePlace(wall, 0, 1, placed, 0.24), 0.873);
 });

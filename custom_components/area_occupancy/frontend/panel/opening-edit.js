@@ -57,18 +57,20 @@ export function freePlace(room, edge, width, placed, reach) {
   const b = room.points[(edge + 1) % room.points.length];
   const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
   if (width > length + SLACK) return null;
-  const u = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+  // Its direction and which way is into the room, as anything on it has.
+  const [self] = placeOpenings({ rooms: [room], openings: [{ room_id: room.id, edge, offset: 0, width }] }, reach);
+  if (!self) return null;
+  const { u, n } = self;
   const taken = [];
   for (const o of placed) {
     const [dx, dz] = [o.c[0] - a[0], o.c[1] - a[1]];
     if (o.room_id === room.id) {
       if (o.edge !== edge) continue;
     } else {
-      // The same wall from its other side: the rooms back onto each other,
-      // so the far room's outline runs the same line within the wall.
-      const parallel = Math.abs(o.u[0] * u[0] + o.u[1] * u[1]) > 0.99;
-      const away = dx * o.n[0] + dz * o.n[1];
-      if (!parallel || away < -SLACK || away > reach + SLACK) continue;
+      // The same wall from its other side, as the server tells it: the rooms
+      // back onto each other, within a wall's thickness.
+      const depth = dx * n[0] + dz * n[1];
+      if (o.n[0] * n[0] + o.n[1] * n[1] > -0.99 || depth > SLACK || depth < -reach - SLACK) continue;
     }
     const along = dx * u[0] + dz * u[1];
     taken.push([along - o.width / 2, along + o.width / 2]);
@@ -76,8 +78,10 @@ export function freePlace(room, edge, width, placed, reach) {
   const middle = length / 2;
   const half = width / 2;
   const clear = (at) =>
-    at - half >= -SLACK && at + half <= length + SLACK && taken.every(([from, to]) => at + half <= from + SLACK || at - half >= to - SLACK);
+    at - half >= -SLACK && at + half <= length + SLACK && taken.every(([from, to]) => at + half <= from + SLACK / 2 || at - half >= to - SLACK / 2);
+  // Both ways to the millimetre: the nearer can round into its neighbour.
   const places = [middle, half, length - half, ...taken.flatMap(([from, to]) => [from - half, to + half])]
+    .flatMap((at) => [Math.floor(at * 1000 + 1e-6) / 1000, Math.ceil(at * 1000 - 1e-6) / 1000])
     .filter(clear)
     .sort((p, q) => Math.abs(p - middle) - Math.abs(q - middle));
   return places.length ? fit(length, width, places[0]) : null;
@@ -98,6 +102,7 @@ export function contactChoices(hass, areaId, current) {
     const domain = id.split(".")[0];
     if (id !== current && !((domain === "binary_sensor" || domain === "cover") && CONTACT_CLASSES.has(state.attributes?.device_class))) continue;
     const entity = hass.entities?.[id];
+    if (entity?.hidden && id !== current) continue;
     const area = entity?.area_id ?? hass.devices?.[entity?.device_id]?.area_id;
     (areaId && area === areaId ? near : rest).push({ id, name: state.attributes?.friendly_name || id });
   }
@@ -107,17 +112,25 @@ export function contactChoices(hass, areaId, current) {
 }
 
 /**
- * Doors that led to another room before the plan changed and lead outside
- * after it, as a sentence for people; "" when there are none. Both are the
+ * Doors that led to another room before a room was reshaped and lead outside
+ * after it, as a sentence for people; "" when there are none. A door that was
+ * itself moved along its wall isn't one: that was meant. Both plans are the
  * floor_plan command's result.
  */
 export function partedDoors(before, after) {
-  const doors = (plan) =>
-    drawnFloors(plan.building, plan.areas).flatMap((floor) => placeOpenings(floor, wallThickness(plan.building)));
-  const now = new Map(doors(after).map((o) => [o.id, o]));
-  const names = new Map(drawnFloors(after.building, after.areas).flatMap((f) => f.rooms.map((r) => [r.id, r.name])));
-  return doors(before)
-    .filter((o) => o.type !== "window" && o.beyond && names.has(o.beyond) && now.has(o.id) && !now.get(o.id).beyond)
-    .map((o) => `The ${KINDS[kindOf(o)].label.toLowerCase()} from ${names.get(now.get(o.id).room_id)} no longer leads to ${names.get(o.beyond)}: they don't share that wall any more.`)
+  const read = (plan) => {
+    const floors = drawnFloors(plan.building, plan.areas);
+    return {
+      doors: floors.flatMap((floor) => placeOpenings(floor, wallThickness(plan.building))),
+      rooms: new Map(floors.flatMap((f) => f.rooms.map((r) => [r.id, r]))),
+    };
+  };
+  const [was, is] = [read(before), read(after)];
+  const now = new Map(is.doors.map((o) => [o.id, o]));
+  const reshaped = (id) => JSON.stringify(was.rooms.get(id)?.points) !== JSON.stringify(is.rooms.get(id)?.points);
+  return was.doors
+    .filter((o) => o.type !== "window" && o.beyond && is.rooms.has(o.beyond) && now.has(o.id) && !now.get(o.id).beyond)
+    .filter((o) => reshaped(o.room_id) || reshaped(o.beyond))
+    .map((o) => `The ${KINDS[kindOf(o)].label.toLowerCase()} from ${is.rooms.get(now.get(o.id).room_id).name} no longer leads to ${is.rooms.get(o.beyond).name}. It has been kept where it is.`)
     .join(" ");
 }

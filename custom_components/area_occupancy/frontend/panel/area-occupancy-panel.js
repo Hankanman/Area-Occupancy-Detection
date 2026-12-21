@@ -2661,7 +2661,8 @@ class AreaOccupancyPanel extends HTMLElement {
       // the edit didn't (NeonPlan's plan now being the one drawn, say).
       if (!state.data || (!state.saving && (state.revision ?? 0) === revision)) {
         // A room just reshaped may have left a door leading nowhere.
-        if (state.outlines && state.data) data.notice = partedDoors(state.data, data);
+        if (state.reshaped && state.data) data.notice = partedDoors(state.data, data);
+        state.reshaped = false;
         state.data = data;
         // Nothing is saved from a drawn plan: an old save's error is moot.
         if (data.drawn) state.saveError = null;
@@ -2744,6 +2745,7 @@ class AreaOccupancyPanel extends HTMLElement {
   /** Keep one room's new shape; the server checks it first. */
   async _saveOutline({ area_id: areaId, points, measured, seq }) {
     if (!areaId || !Array.isArray(points)) return;
+    this._plan.reshaped = true;
     await this._changePlan({ type: FLOOR_PLAN_OUTLINE, area_id: areaId, points, measured: Boolean(measured) }, seq);
   }
 
