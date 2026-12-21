@@ -75,6 +75,22 @@ An admin can choose **Arrange rooms** to turn the sketch into the real plan:
 
 A change that would leave two neighbours without a wall for their door is refused, with the reason. The plan is saved for everyone, in centimetres; it is not part of any area's settings. **Auto arrange** forgets it, measurements included, and sketches the plan again.
 
+#### Room shapes
+
+Not every room is a rectangle. An admin can choose **Edit shapes** to give a room any outline: an L, a T, a bay, a sloping wall. The sketch is saved first, so every room on it can be reshaped, and while you edit, the plan is drawn to scale. Once a room isn't a rectangle, the tab draws the plan as it is, as it does a NeonPlan one.
+
+- **Select a room** to show its corners and the length of each wall.
+- **Drag a corner** to move it. Walls stay square to the plan and line up with the rooms next to them; hold **Shift** to move the corner on its own, in 1 cm steps.
+- **Drag a wall** to move it straight out or in. Drag part of a straight wall, between two corners you've added, to make a bay or a recess.
+- **Double-click a wall** to add a corner there, or **double-click a corner** to remove it.
+- **Make an L** cuts a corner out of a rectangular room.
+- **Select a wall** to type its measured length. The room is then marked as measured.
+- With the keyboard, Tab reaches each corner and wall: the arrow keys move it 5 cm (1 cm with Shift), Delete removes a corner, and Escape lets the room go.
+
+Each change is checked and saved for everyone straight away. One that would make walls cross, or overlap another room, is refused with the reason, and the room goes back as it was. Areas not on the plan yet are listed under it: select one to add it as a 3 m square, beside the rooms on its floor.
+
+While NeonPlan's plan is the one drawn, shapes are edited in NeonPlan.
+
 ## FAQ
 
 **Does this work immediately after I configure two areas as adjacent?**
