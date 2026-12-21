@@ -66,6 +66,23 @@ export function labelPoint(points) {
   const box = bounds(points);
   let best = [(box.minX + box.maxX) / 2, (box.minZ + box.maxZ) / 2];
   let bestDepth = contains(points, ...best) ? edgeDistance(points, ...best) : -1;
+  // A seed inside the outline, for arms too thin for the first grid: just
+  // inside each wall's middle, on whichever side is the room.
+  for (let i = 0; i < points.length && bestDepth < 0; i += 1) {
+    const [ax, az] = points[i];
+    const [bx, bz] = points[(i + 1) % points.length];
+    const len = Math.hypot(bx - ax, bz - az);
+    if (!len) continue;
+    const step = Math.min(0.05, len / 4);
+    for (const side of [1, -1]) {
+      const p = [(ax + bx) / 2 - (side * (bz - az) * step) / len, (az + bz) / 2 + (side * (bx - ax) * step) / len];
+      if (contains(points, ...p)) {
+        best = p;
+        bestDepth = edgeDistance(points, ...p);
+        break;
+      }
+    }
+  }
   let cellX = (box.maxX - box.minX) / 16;
   let cellZ = (box.maxZ - box.minZ) / 16;
   let centre = best;
@@ -106,8 +123,17 @@ export function isDrawn(plan) {
   if (plan.source === "neonplan") return true;
   const held = plan.rooms || {};
   const aod = new Set((plan.areas || []).map((a) => a.area_id));
+  const seen = new Set();
+  // The editor holds one rectangle per area: a second room of the same
+  // area needs the drawn view too.
   return (plan.building.floors || []).some((f) =>
-    (f.rooms || []).some((r) => !r.area_id || (aod.has(r.area_id) && !(r.area_id in held)))
+    (f.rooms || []).some((r) => {
+      if (!r.area_id) return true;
+      if (!aod.has(r.area_id)) return false;
+      if (!Object.hasOwn(held, r.area_id) || seen.has(r.area_id)) return true;
+      seen.add(r.area_id);
+      return false;
+    })
   );
 }
 

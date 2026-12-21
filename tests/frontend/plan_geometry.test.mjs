@@ -136,4 +136,13 @@ test("the stored plan is drawn when the sketch can't hold it", () => {
   // A room of an area AOD no longer has doesn't take the editor away.
   const gone = { id: "g", area_id: "old_area", points: SQUARE };
   assert.equal(isDrawn({ ...own, building: { floors: [{ rooms: [rect, gone] }] } }), false);
+  // A second room of a held area, or an area id that is an Object name.
+  assert.equal(isDrawn({ ...own, building: { floors: [{ rooms: [rect, { ...rect, id: "r2" }] }] } }), true);
+  const odd = { ...own, areas: [{ area_id: "constructor" }], rooms: {} };
+  assert.equal(isDrawn({ ...odd, building: { floors: [{ rooms: [{ ...rect, area_id: "constructor" }] }] } }), true);
+});
+
+test("a label lands inside an L with arms too thin for the first grid", () => {
+  const ell = [[0, 0], [30, 0], [30, 0.9], [0.9, 0.9], [0.9, 30], [0, 30]];
+  assert.ok(contains(ell, ...labelPoint(ell)));
 });
