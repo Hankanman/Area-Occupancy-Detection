@@ -18,6 +18,7 @@ from custom_components.area_occupancy.data.floor_plan import (
     rect_of,
     rect_points,
     rects_of,
+    set_outline,
 )
 
 # Two HA floors (ground at level 0, upstairs at level 1) and an area on none.
@@ -466,3 +467,49 @@ def test_a_v1_room_of_an_area_since_deleted_is_not_carried_over() -> None:
     old = {"rooms": {"lounge": [0, 0, 400, 300], "deleted": [0, 0, 100, 100]}}
     plan = migrate_v1(old, CONTEXT)
     assert [r["area_id"] for f in plan["floors"] for r in f["rooms"]] == ["lounge"]
+
+
+ELL = [[0.0, 0.0], [6.0, 0.0], [6.0, 3.0], [3.0, 3.0], [3.0, 5.0], [0.0, 5.0]]
+
+
+def test_an_area_gets_an_l_shaped_room_and_the_sketch_lets_it_go() -> None:
+    """#931: any outline, checked, kept; the rectangle editor then leaves it be."""
+    building = apply_rects(
+        empty_building(), {"kitchen": [600, 0, 300, 300]}, [], CONTEXT
+    )
+    plan, problem = set_outline(building, "lounge", ELL, True, CONTEXT)
+    assert problem is None
+    (ground,) = plan["floors"]
+    lounge = next(r for r in ground["rooms"] if r["area_id"] == "lounge")
+    assert (lounge["points"], lounge["measured"]) == (ELL, True)
+    # Not a rectangle: the old editor neither shows nor removes it.
+    assert "lounge" not in rects_of(plan)[0]
+    kept = apply_rects(plan, {"kitchen": [600, 0, 300, 300]}, [], CONTEXT)
+    assert [r["area_id"] for r in kept["floors"][0]["rooms"]] == ["kitchen", "lounge"]
+    # Reshaped again: the same room, now unmeasured.
+    square = [[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0]]
+    again, problem = set_outline(plan, "lounge", square, False, CONTEXT)
+    assert problem is None
+    lounge = next(r for r in again["floors"][0]["rooms"] if r["area_id"] == "lounge")
+    assert (lounge["id"], lounge["points"], "measured" in lounge) == (
+        "lounge",
+        square,
+        False,
+    )
+
+
+def test_an_outline_that_overlaps_or_crosses_is_refused_unchanged() -> None:
+    building = apply_rects(
+        empty_building(), {"kitchen": [400, 200, 300, 300]}, [], CONTEXT
+    )
+    before = copy.deepcopy(building)
+    plan, problem = set_outline(building, "lounge", ELL, False, CONTEXT)
+    assert problem == "It overlaps Kitchen"
+    assert plan == clean_building(before)
+    bow_tie = [[0.0, 0.0], [4.0, 3.0], [4.0, 0.0], [0.0, 3.0]]
+    assert (
+        set_outline(building, "lounge", bow_tie, False, CONTEXT)[1]
+        == "The walls cross each other"
+    )
+    # Rooms on another floor are no obstacle.
+    assert set_outline(building, "bedroom", ELL, False, CONTEXT)[1] is None

@@ -31,6 +31,8 @@ import math
 import re
 from typing import Any, Final, cast
 
+from .plan_shapes import outline_problem
+
 PLAN_VERSION: Final = 1
 
 # The default storey height (m), as NeonPlan's.
@@ -491,6 +493,53 @@ def _room_from_rect(
     if area_id in measured:
         room["measured"] = True
     return room
+
+
+def clean_outline(raw: object) -> list[list[float]] | None:
+    """An outline as the plan keeps it (mm-rounded metres), or None."""
+    return _points(raw)
+
+
+def set_outline(
+    building: dict[str, Any],
+    area_id: str,
+    points: list[list[float]],
+    measured: bool,
+    context: PlanContext,
+) -> tuple[dict[str, Any], str | None]:
+    """The plan with an area's room given this outline (#931).
+
+    The room is the area's first, the one the editor shows; an area with
+    none gets one on its floor. Returns the plan and None, or the plan
+    unchanged and what's wrong with the outline, for people: it must be
+    a simple polygon with no wall under ``MIN_EDGE`` that overlaps no
+    other room on its floor.
+    """
+    plan = clean_building(building)
+    found = _first_rooms(plan).get(area_id)
+    if found is None:
+        floor = _floor_to_use(plan, context.floor_for(area_id))
+        name = context.areas.get(area_id, (area_id, None))[0]
+        room: dict[str, Any] = {
+            "id": _free_room_id(plan, area_id),
+            "name": name,
+            "area_id": area_id,
+        }
+        new = True
+    else:
+        room = found
+        floor = next(f for f in plan["floors"] if any(r is room for r in f["rooms"]))
+        new = False
+    others = [(r["name"], r["points"]) for r in floor["rooms"] if r is not room]
+    if (problem := outline_problem(points, others)) is not None:
+        return clean_building(building), problem
+    room["points"] = points
+    _ = room.pop("measured", None)
+    if measured:
+        room["measured"] = True
+    if new:
+        floor["rooms"].append(room)
+    return plan, None
 
 
 def rects_of(building: dict[str, Any]) -> tuple[dict[str, list[int]], list[str]]:

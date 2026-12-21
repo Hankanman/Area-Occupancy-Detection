@@ -77,6 +77,17 @@ NeonPlan allows extra keys on every item, so AOD's additions live alongside Neon
 
 Fields AOD doesn't use (furniture, styles, roofs) are kept through AOD's saves.
 
+## Room outlines
+
+A room in AOD's own plan can have any outline, an L or a T for example, not only a rectangle. Before an outline is kept, AOD checks that:
+
+- it has at least three corners, no two in the same place;
+- every wall is at least 10 cm long;
+- no wall crosses or touches another, apart from neighbouring walls meeting at their corner (this also rules out a room with no floor area);
+- it doesn't overlap another room on the same floor. Sharing a wall, part of one, or a corner is fine.
+
+The check works to the millimetre in exact arithmetic, so a shared wall is never mistaken for a sliver of overlap. An outline that fails isn't saved, and the reason is given. While NeonPlan's plan is the one drawn, outlines are edited in NeonPlan, not here.
+
 ## Neighbours from doors
 
 The plan's doors say which areas people can walk between. A door or garage door on a room's edge (NeonPlan's doorless passage counts as a door) joins that room to the room just beyond the wall. The two areas count as neighbours on the plan when both are AOD areas and the far room is within the outside wall's thickness. Windows join nothing, and nor does a wall with no opening, however long it is.

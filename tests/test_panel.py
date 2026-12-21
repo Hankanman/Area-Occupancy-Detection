@@ -905,6 +905,81 @@ async def test_floor_plan_save_round_trip(
     assert reply["error"]["code"] == "unauthorized"
 
 
+async def test_floor_plan_save_outline(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_admin_user: Any,
+) -> None:
+    """#931: a room of any outline, checked by the server before it's kept."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+    tee = [[0, 0], [7, 0], [7, 2], [5, 2], [5, 6], [2, 6], [2, 2], [0, 2]]
+
+    await client.send_json(
+        {
+            "id": 1,
+            "type": f"{DOMAIN}/floor_plan/save_outline",
+            "area_id": area_id,
+            "points": tee,
+            "measured": True,
+        }
+    )
+    reply = await client.receive_json()
+    assert reply["success"] is True
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    (room,) = [r for f in result["building"]["floors"] for r in f["rooms"]]
+    assert (room["area_id"], room["measured"]) == (area_id, True)
+    assert room["points"] == [[float(x), float(z)] for x, z in tee]
+    assert result["rooms"] == {}  # a T isn't the rectangle editor's
+
+    # Refused, with the reason, and nothing changed.
+    bad = (
+        (3, area_id, [[0, 0], [4, 3], [4, 0], [0, 3]], "cross"),
+        (4, area_id, [[0, 0], [5000, 0], [0, 3]], ""),
+        (5, "no_such_area", tee, ""),
+    )
+    for msg_id, target, points, problem in bad:
+        await client.send_json(
+            {
+                "id": msg_id,
+                "type": f"{DOMAIN}/floor_plan/save_outline",
+                "area_id": target,
+                "points": points,
+            }
+        )
+        reply = await client.receive_json()
+        assert reply["success"] is False
+        assert problem in reply["error"]["message"]
+    await client.send_json({"id": 6, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    (room,) = [r for f in result["building"]["floors"] for r in f["rooms"]]
+    assert room["points"] == [[float(x), float(z)] for x, z in tee]
+
+    # Only admins: it is everyone's plan.
+    hass_admin_user.groups = []
+    await client.send_json(
+        {
+            "id": 7,
+            "type": f"{DOMAIN}/floor_plan/save_outline",
+            "area_id": area_id,
+            "points": tee,
+        }
+    )
+    assert (await client.receive_json())["error"]["code"] == "unauthorized"
+
+
 async def test_a_version_1_plan_on_disk_loads_as_a_building(
     hass: HomeAssistant,
     coordinator: AreaOccupancyCoordinator,
@@ -1032,6 +1107,17 @@ async def test_neonplans_plan_is_the_source_live_and_read_only(
     reply = await client.receive_json()
     assert reply["error"]["code"] == "read_only"
     assert neon_file.read_bytes() == raw
+    await client.send_json(
+        {
+            "id": 5,
+            "type": f"{DOMAIN}/floor_plan/save_outline",
+            "area_id": area_id,
+            "points": [[0, 0], [3, 0], [3, 3], [0, 3]],
+        }
+    )
+    reply = await client.receive_json()
+    assert reply["error"]["code"] == "read_only"
+    assert neon_file.read_bytes() == raw
 
     # An edit in NeonPlan shows on the next fetch.
     store["data"]["revision"] = 43
@@ -1039,21 +1125,21 @@ async def test_neonplans_plan_is_the_source_live_and_read_only(
     _ = neon_file.write_bytes(json.dumps(store).encode())
     stat = neon_file.stat()
     os.utime(neon_file, (stat.st_atime, stat.st_mtime + 5))
-    await client.send_json({"id": 5, "type": f"{DOMAIN}/floor_plan"})
+    await client.send_json({"id": 6, "type": f"{DOMAIN}/floor_plan"})
     result = (await client.receive_json())["result"]
     assert (result["revision"], len(result["building"]["floors"])) == (43, 1)
 
     # A file it can't use: AOD's own plan, and why.
     _ = neon_file.write_bytes(b"{not json")
     os.utime(neon_file, (stat.st_atime, stat.st_mtime + 10))
-    await client.send_json({"id": 6, "type": f"{DOMAIN}/floor_plan"})
+    await client.send_json({"id": 7, "type": f"{DOMAIN}/floor_plan"})
     result = (await client.receive_json())["result"]
     assert (result["source"], result["neonplan_reason"]) == ("aod", "malformed")
 
     # JSON null is a file it can't use, not a missing one.
     _ = neon_file.write_bytes(b"null")
     os.utime(neon_file, (stat.st_atime, stat.st_mtime + 15))
-    await client.send_json({"id": 7, "type": f"{DOMAIN}/floor_plan"})
+    await client.send_json({"id": 8, "type": f"{DOMAIN}/floor_plan"})
     result = (await client.receive_json())["result"]
     assert result["neonplan_reason"] == "malformed"
     assert result["rooms"] == {area_id: [0, 0, 300, 300]}
