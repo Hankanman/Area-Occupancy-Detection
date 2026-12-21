@@ -36,8 +36,16 @@ DEFAULT_FLOOR_HEIGHT: Final = 2.5
 # Lengths beyond a kilometre from the origin are no home's.
 MAX_COORD: Final = 1000.0
 MAX_ROOM_POINTS: Final = 200
-# The floor of the areas on no Home Assistant floor.
-HOME_FLOOR_ID: Final = "home"
+# The floor of the areas on no Home Assistant floor. HA slugifies floor
+# ids with underscores, so a hyphen keeps this one from meeting a floor
+# the user named "Home".
+HOME_FLOOR_ID: Final = "aod-home"
+# A floor's own keys; anything else on it is another tool's and keeps it.
+_FLOOR_KEYS: Final = frozenset(
+    {"id", "name", "elevation", "height", "ha_floor", "rooms", "openings", "placements"}
+)
+# The old editor's rectangles: whole cm, 0–200 m from the plan's top left.
+RECT_LIMIT_CM: Final = 20000
 
 DEFAULT_SETTINGS: Final[dict[str, float]] = {
     "north": 0.0,
@@ -61,7 +69,10 @@ def _number(value: object) -> float | None:
     # bool is an int to Python, never a length.
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:  # an int past float's range
+        return None
     return number if math.isfinite(number) else None
 
 
@@ -219,6 +230,23 @@ def rect_of(points: list[list[float]]) -> list[int]:
     return [left, top, round(max(xs) * 100) - left, round(max(zs) * 100) - top]
 
 
+def rect_is_valid(rect: object) -> bool:
+    """Whether the old editor can hold this rectangle."""
+    if not isinstance(rect, list):
+        return False
+    values = cast("list[object]", rect)
+    return (
+        len(values) == 4
+        # bool is an int to Python, never a measurement.
+        and all(
+            isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= RECT_LIMIT_CM
+            for v in values
+        )
+        and cast("int", values[2]) >= 1
+        and cast("int", values[3]) >= 1
+    )
+
+
 @dataclass(frozen=True)
 class PlanContext:
     """What a plan needs from Home Assistant to place an area's room.
@@ -258,11 +286,54 @@ class PlanContext:
         }
 
 
-def _has_content(floor: dict[str, Any]) -> bool:
+def _keep_floor(floor: dict[str, Any]) -> bool:
+    """A floor stays while it holds anything: content, or another tool's keys."""
     return any(
-        isinstance(value, list) and len(cast("list[object]", value)) > 0
-        for value in floor.values()
+        (isinstance(value, list) and len(cast("list[object]", value)) > 0)
+        or key not in _FLOOR_KEYS
+        for key, value in floor.items()
     )
+
+
+def _first_rooms(building: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Each area's first room in plan order: the one the old editor shows."""
+    first: dict[str, dict[str, Any]] = {}
+    for floor in building.get("floors", []):
+        for room in floor.get("rooms", []):
+            area_id = room.get("area_id")
+            if area_id and area_id not in first:
+                first[area_id] = room
+    return first
+
+
+def _floor_to_use(plan: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
+    """The plan's floor for a new room, adding ``new`` if there is none.
+
+    A floor is found by its HA floor, or for areas on none, by the home
+    floor's id; a different floor already holding that id gets ``new`` a
+    fresh one, so two floors are never merged.
+    """
+    for floor in plan["floors"]:
+        if new["ha_floor"] is not None and floor["ha_floor"] == new["ha_floor"]:
+            return floor
+        if new["ha_floor"] is None and floor["id"] == HOME_FLOOR_ID:
+            return floor
+    taken = {f["id"] for f in plan["floors"]}
+    base, n = new["id"], 2
+    while new["id"] in taken:
+        new["id"] = f"{base}-{n}"
+        n += 1
+    plan["floors"].append(new)
+    return new
+
+
+def _free_room_id(plan: dict[str, Any], wanted: str) -> str:
+    taken = {r["id"] for f in plan["floors"] for r in f["rooms"]}
+    room_id, n = wanted, 2
+    while room_id in taken:
+        room_id = f"{wanted}-{n}"
+        n += 1
+    return room_id
 
 
 def apply_rects(
@@ -273,36 +344,38 @@ def apply_rects(
 ) -> dict[str, Any]:
     """The plan with the old editor's rectangles written into it.
 
-    The editor sends every area's rectangle, replacing the stored ones, so
-    an area's room that isn't sent is removed; rooms tied to no area (from
-    an import) are never the editor's and stay. A floor left with nothing
-    on it is dropped.
+    The editor holds one rectangle per area: each area's first room, when
+    its outline fits a valid rectangle. It sends every one it holds, so
+    such a room that isn't sent is removed, and one whose rectangle is
+    unchanged keeps its own outline. Every other room (tied to no area, an
+    area's second, or one the editor can't show) is not the editor's and
+    stays; an area with such a room gets no new one from the editor.
+    A floor is dropped only when nothing at all is left on it.
     """
     plan = clean_building(building)
-    placed: set[str] = set()
+    first = _first_rooms(plan)
+    editable = {
+        area_id: id(room)
+        for area_id, room in first.items()
+        if rect_is_valid(rect_of(room["points"]))
+    }
     for floor in plan["floors"]:
         rooms: list[dict[str, Any]] = []
         for room in floor["rooms"]:
             area_id = room["area_id"]
-            if area_id is None:
+            if area_id is None or editable.get(area_id) != id(room):
                 rooms.append(room)
-            elif area_id in rects and area_id not in placed:
-                placed.add(area_id)
+            elif area_id in rects:
                 rooms.append(_room_from_rect(room, area_id, rects, measured))
         floor["rooms"] = rooms
-    for area_id in sorted(set(rects) - placed):
-        floor = context.floor_for(area_id)
-        existing = next((f for f in plan["floors"] if f["id"] == floor["id"]), None)
-        if existing is None:
-            plan["floors"].append(floor)
-            existing = floor
+    for area_id in sorted(set(rects) - set(first)):
+        floor = _floor_to_use(plan, context.floor_for(area_id))
         name = context.areas.get(area_id, (area_id, None))[0]
-        existing["rooms"].append(
-            _room_from_rect({"id": area_id, "name": name}, area_id, rects, measured)
-        )
+        room = {"id": _free_room_id(plan, area_id), "name": name}
+        floor["rooms"].append(_room_from_rect(room, area_id, rects, measured))
     plan["floors"] = sorted(
-        (f for f in plan["floors"] if _has_content(f)),
-        key=lambda f: (f["elevation"], f["id"]),
+        (f for f in plan["floors"] if _keep_floor(f)),
+        key=lambda f: (f["elevation"], f["id"] == HOME_FLOOR_ID, f["id"]),
     )
     return plan
 
@@ -313,7 +386,12 @@ def _room_from_rect(
     rects: dict[str, list[int]],
     measured: list[str],
 ) -> dict[str, Any]:
-    room = {**room, "area_id": area_id, "points": rect_points(rects[area_id])}
+    rect = rects[area_id]
+    old = room.get("points")
+    # The editor sends every room at once: one it didn't move keeps its
+    # own outline and millimetres.
+    points = old if old and rect_of(old) == rect else rect_points(rect)
+    room = {**room, "area_id": area_id, "points": points}
     room.pop("measured", None)
     if area_id in measured:
         room["measured"] = True
@@ -321,17 +399,19 @@ def _room_from_rect(
 
 
 def rects_of(building: dict[str, Any]) -> tuple[dict[str, list[int]], list[str]]:
-    """The plan as the old editor reads it: area rectangles, measured ones."""
+    """The plan as the old editor reads it: area rectangles, measured ones.
+
+    Only rooms the editor can hold are given (see ``apply_rects``).
+    """
     rects: dict[str, list[int]] = {}
     measured: list[str] = []
-    for floor in building.get("floors", []):
-        for room in floor.get("rooms", []):
-            area_id = room.get("area_id")
-            if not area_id or area_id in rects:
-                continue
-            rects[area_id] = rect_of(room["points"])
-            if room.get("measured") is True:
-                measured.append(area_id)
+    for area_id, room in _first_rooms(building).items():
+        rect = rect_of(room["points"])
+        if not rect_is_valid(rect):
+            continue
+        rects[area_id] = rect
+        if room.get("measured") is True:
+            measured.append(area_id)
     return rects, sorted(measured)
 
 
@@ -342,16 +422,8 @@ def migrate_v1(old: object, context: PlanContext) -> dict[str, Any]:
     raw_rooms = data.get("rooms")
     if isinstance(raw_rooms, dict):
         for area_id, rect in cast("dict[object, object]", raw_rooms).items():
-            if not isinstance(area_id, str) or not isinstance(rect, list):
-                continue
-            values = cast("list[object]", rect)
-            ints = [
-                v
-                for v in values
-                if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 20000
-            ]
-            if len(values) == len(ints) == 4 and ints[2] >= 1 and ints[3] >= 1:
-                rects[area_id] = ints
+            if isinstance(area_id, str) and rect_is_valid(rect):
+                rects[area_id] = cast("list[int]", rect)
     raw_measured = data.get("measured")
     measured = (
         [v for v in cast("list[object]", raw_measured) if isinstance(v, str)]

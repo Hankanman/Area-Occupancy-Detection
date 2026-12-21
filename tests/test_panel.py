@@ -929,7 +929,7 @@ async def test_a_version_1_plan_on_disk_loads_as_a_building(
     (floor,) = result["building"]["floors"]
     # The test area is on no HA floor: it stands on the home's floor.
     assert (floor["id"], floor["name"], floor["elevation"]) == (
-        "home",
+        "aod-home",
         "Our House",
         0.0,
     )

@@ -257,3 +257,133 @@ def test_a_new_area_goes_on_its_floor_and_resetting_clears_the_areas() -> None:
     )
     assert [f["id"] for f in after["floors"]] == [HOME_FLOOR_ID, "upstairs"]
     assert apply_rects(after, {}, [], CONTEXT)["floors"] == []
+
+
+def _room(
+    room_id: str, area_id: str | None, points: list[list[float]]
+) -> dict[str, Any]:
+    return {"id": room_id, "name": room_id, "area_id": area_id, "points": points}
+
+
+def _floor(floor_id: str, rooms: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+    return {
+        "id": floor_id,
+        "name": floor_id,
+        "elevation": 0.0,
+        "height": 2.5,
+        "ha_floor": floor_id,
+        "rooms": rooms,
+        "openings": [],
+        "placements": [],
+        **extra,
+    }
+
+
+def test_a_number_past_float_range_drops_its_room_not_the_plan() -> None:
+    plan = clean_building(
+        {
+            "floors": [
+                _floor(
+                    "ground",
+                    [
+                        _room("big", None, [[10**309, 0], [1, 0], [1, 1]]),
+                        _room("ok", None, [[0, 0], [1, 0], [1, 1]]),
+                    ],
+                )
+            ]
+        }
+    )
+    assert [r["id"] for r in plan["floors"][0]["rooms"]] == ["ok"]
+
+
+def test_an_ha_floor_called_home_is_not_merged_with_the_home_floor() -> None:
+    # HA would give a floor named "Home" the id "home".
+    context = PlanContext(
+        areas={"study": ("Study", "home"), "shed": ("Shed", None)},
+        floors={"home": ("Home", 1)},
+        home_name="Our House",
+    )
+    rects = {"study": [0, 0, 300, 300], "shed": [0, 0, 200, 200]}
+    after = apply_rects(empty_building(), rects, [], context)
+    assert [
+        (f["id"], f["ha_floor"], f["elevation"], [r["id"] for r in f["rooms"]])
+        for f in after["floors"]
+    ] == [(HOME_FLOOR_ID, None, 0.0, ["shed"]), ("home", "home", 2.5, ["study"])]
+    # Saved again, each room stays on its own floor.
+    again = apply_rects(after, rects, [], context)
+    assert again["floors"] == after["floors"]
+
+
+def test_a_floor_with_another_tools_data_survives_losing_its_rooms() -> None:
+    plan = clean_building(
+        {
+            "floors": [
+                _floor("ground", [_room("lounge", "lounge", [[0, 0], [4, 0], [4, 3]])]),
+                _floor(
+                    "attic",
+                    [_room("bedroom", "bedroom", [[0, 0], [3, 0], [3, 3], [0, 3]])],
+                    background={"image": "/media/attic.png"},
+                ),
+            ]
+        }
+    )
+    after = apply_rects(plan, {"lounge": [0, 0, 400, 300]}, [], CONTEXT)
+    attic = next(f for f in after["floors"] if f["id"] == "attic")
+    assert attic["rooms"] == []
+    assert attic["background"] == {"image": "/media/attic.png"}
+
+
+def test_rooms_the_editor_cannot_hold_survive_its_saves() -> None:
+    off_plan = _room(
+        "lounge", "lounge", [[-1.0, 0.0], [0.0, 0.0], [0.0, 1.0], [-1.0, 1.0]]
+    )
+    first = _room(
+        "kitchen", "kitchen", [[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0]]
+    )
+    second = _room(
+        "pantry", "kitchen", [[3.0, 0.0], [4.0, 0.0], [4.0, 1.0], [3.0, 1.0]]
+    )
+    plan = clean_building({"floors": [_floor("ground", [off_plan, first, second])]})
+
+    rects, _ = rects_of(plan)
+    # Off the plan's top left: not given to the editor; the area's second
+    # room isn't either.
+    assert rects == {"kitchen": [0, 0, 300, 300]}
+
+    # The editor lays the lounge out afresh and moves the kitchen.
+    after = apply_rects(
+        plan, {"lounge": [0, 0, 200, 200], "kitchen": [0, 0, 350, 300]}, [], CONTEXT
+    )
+    rooms = after["floors"][0]["rooms"]
+    assert [r["id"] for r in rooms] == ["lounge", "kitchen", "pantry"]
+    assert rooms[0]["points"] == off_plan["points"]  # no second lounge either
+    assert rooms[1]["points"][1] == [3.5, 0.0]
+    assert rooms[2]["points"] == second["points"]
+
+    # Deleting the kitchen in the editor removes only the room it held.
+    after = apply_rects(after, {}, [], CONTEXT)
+    assert [r["id"] for r in after["floors"][0]["rooms"]] == ["lounge", "pantry"]
+
+
+def test_a_new_area_room_never_takes_an_imported_rooms_id() -> None:
+    imported = _room("kitchen", None, [[5.0, 0.0], [6.0, 0.0], [6.0, 1.0]])
+    plan = clean_building({"floors": [_floor("ground", [imported])]})
+    after = apply_rects(plan, {"kitchen": [0, 0, 300, 300]}, [], CONTEXT)
+    # Through a load, both rooms are still there.
+    rooms = clean_building(json.loads(json.dumps(after)))["floors"][0]["rooms"]
+    assert [(r["id"], r["area_id"]) for r in rooms] == [
+        ("kitchen", None),
+        ("kitchen-2", "kitchen"),
+    ]
+
+
+def test_a_room_the_editor_did_not_move_keeps_its_outline() -> None:
+    outline = [[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [2.0, 3.0], [0.0, 3.004]]
+    plan = clean_building(
+        {"floors": [_floor("ground", [_room("lounge", "lounge", outline)])]}
+    )
+    rects, _ = rects_of(plan)
+    after = apply_rects(plan, rects, ["lounge"], CONTEXT)
+    (lounge,) = after["floors"][0]["rooms"]
+    assert lounge["points"] == outline
+    assert lounge["measured"] is True

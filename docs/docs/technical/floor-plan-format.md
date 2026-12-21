@@ -53,7 +53,7 @@ A device's compass bearing is `rotation + 180 − north`: `rotation` is measured
 
 | Field | Meaning |
 |---|---|
-| `floors[]` | Lowest first. `elevation` is the floor's height above the ground floor (a cellar is negative). `height` is the storey height (default 2.5 m). `ha_floor` is the Home Assistant floor it stands for, or `null`. Areas on no HA floor share a floor with the id `home`, named after the home. |
+| `floors[]` | Lowest first (at the same height, the floor for areas on no HA floor comes last). `elevation` is the floor's height above the ground floor (a cellar is negative). `height` is the storey height (default 2.5 m). `ha_floor` is the Home Assistant floor it stands for, or `null`. Areas on no HA floor share a floor with the id `aod-home`, named after the home (a hyphen, so no HA floor id can match it). |
 | `rooms[]` | `id`, `name`, `area_id` (the Home Assistant area, or `null` for a room AOD doesn't track) and `points`. |
 | `openings[]` | Doors and windows on walls, in NeonPlan's fields (`room_id`, `edge`, `offset`, `width`, `type`, …). Coming in #933. |
 | `placements[]` | Devices on the plan, in NeonPlan's fields (`entity_id`, `x`, `z`, `y`, `rotation`, `fov`, `reach`). Coming in #935. |
@@ -75,4 +75,4 @@ Fields AOD doesn't use (furniture, styles, roofs from a NeonPlan import) are kep
 - each room goes on its area's HA floor, with `elevation` = the floor's level × 2.5 m;
 - `measured` moves onto the rooms.
 
-The Floor plan tab's editor still works in rectangles until the polygon editor arrives (#930, #931). The websocket API turns the building into rectangles for it and back again.
+The Floor plan tab's editor still works in rectangles until the polygon editor arrives (#930, #931). The websocket API turns the building into rectangles for it and back again. The editor holds each area's first room, when its outline fits a rectangle on the plan. Its saves change only those rooms: a room whose rectangle it didn't move keeps its own outline, and every other room (unlinked, an area's second room, or one off the plan's top left) stays as it is.
