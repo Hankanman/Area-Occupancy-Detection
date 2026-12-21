@@ -228,10 +228,7 @@ async def test_sensor_follows_the_hour_and_the_coordinator(
     sensor.hass = hass
     sensor.entity_id = "sensor.testing_occupancy_forecast"
 
-    with (
-        patch.object(sensor, "async_write_ha_state") as write,
-        patch("custom_components.area_occupancy.sensor.assign_device_to_ha_area"),
-    ):
+    with patch.object(sensor, "async_write_ha_state") as write:
         await sensor.async_added_to_hass()
         freezer.move_to("2026-12-21T14:00:01+00:00")
         async_fire_time_changed(hass)
