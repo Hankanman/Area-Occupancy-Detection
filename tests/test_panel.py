@@ -895,7 +895,7 @@ async def test_floor_plan_save_round_trip(
 
     # Only admins move rooms: it is everyone's plan.
     hass_admin_user.groups = []
-    await client.send_json({"id": 9, "type": f"{DOMAIN}/floor_plan/save", "rooms": {}})
+    await client.send_json({"id": 11, "type": f"{DOMAIN}/floor_plan/save", "rooms": {}})
     reply = await client.receive_json()
     assert reply["success"] is False
     assert reply["error"]["code"] == "unauthorized"
