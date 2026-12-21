@@ -18,7 +18,7 @@ The plan is kept in `.storage/area_occupancy.floor_plan`, Store version 2.
 | **Axes** | One frame for the whole home. **x** runs to the right, **z** runs down the plan (from the top of the drawing to the bottom), and **y** is up. Floors stack on the same x and z. |
 | **Angles** | Degrees clockwise on the plan. A `rotation` of 0 faces down the plan (+z), and 90 faces left. |
 | **North** | `settings.north` is where north points on the plan, in degrees clockwise from up. 0 means the top of the plan is north. |
-| **Room outlines** | `points` are the corners in order, along the middle of the walls, so neighbouring rooms share their edge. A rectangle is four corners. The first corner is not repeated at the end. |
+| **Room outlines** | `points` are the corners in order, as drawn. A rectangle is four corners. The first corner is not repeated at the end. Outlines along the middle of the walls let neighbouring rooms share an edge, which is what NeonPlan's own import assumes by default. A plan drawn in NeonPlan's editor may instead trace a room's inside faces, leaving a wall's thickness between neighbours, so code that compares rooms must allow for either. |
 
 A device's compass bearing is `rotation + 180 − north`: `rotation` is measured from "down the plan", and north is measured from up.
 

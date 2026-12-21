@@ -14,8 +14,9 @@ Conventions (see docs/docs/technical/floor-plan-format.md):
 - Angles in degrees clockwise on the plan. A ``rotation`` of 0 faces down
   the plan (+z); ``settings.north`` is where north points, clockwise from
   up.
-- A room's ``points`` are its outline's corners in order, along the middle
-  of its walls; a rectangle is four of them.
+- A room's ``points`` are its outline's corners in order, as drawn: along
+  the wall middles or, from NeonPlan's editor, often the inside faces.
+  A rectangle is four of them.
 
 Extra keys on the building, a floor or a room are kept, so a plan
 imported from NeonPlan keeps what AOD doesn't use through AOD's saves.
