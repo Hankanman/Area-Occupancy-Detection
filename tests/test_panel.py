@@ -1049,4 +1049,11 @@ async def test_neonplans_plan_is_the_source_live_and_read_only(
     await client.send_json({"id": 6, "type": f"{DOMAIN}/floor_plan"})
     result = (await client.receive_json())["result"]
     assert (result["source"], result["neonplan_reason"]) == ("aod", "malformed")
+
+    # JSON null is a file it can't use, not a missing one.
+    _ = neon_file.write_bytes(b"null")
+    os.utime(neon_file, (stat.st_atime, stat.st_mtime + 15))
+    await client.send_json({"id": 7, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    assert result["neonplan_reason"] == "malformed"
     assert result["rooms"] == {area_id: [0, 0, 300, 300]}

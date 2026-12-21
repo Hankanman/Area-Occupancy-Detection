@@ -996,15 +996,17 @@ def _neonplan_mtime(path: Path) -> float | None:
 def _read_neonplan_file(path: Path) -> tuple[float | None, object]:
     """The file's modification time and its parsed JSON (executor).
 
-    No file is ``(None, None)``; a file that isn't JSON is ``_MALFORMED``.
+    No file is ``(None, None)``; a file that isn't JSON, or is JSON ``null``,
+    is ``_MALFORMED``.
     """
     try:
         mtime = path.stat().st_mtime
-        return mtime, json.loads(path.read_bytes())
+        raw: object = json.loads(path.read_bytes())
     except FileNotFoundError:
         return None, None
     except OSError, ValueError:
         return None, _MALFORMED
+    return mtime, _MALFORMED if raw is None else raw
 
 
 async def _neonplan(hass: HomeAssistant) -> NeonPlanRead:

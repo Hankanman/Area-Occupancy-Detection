@@ -44,6 +44,11 @@ class NeonPlanRead:
     reason: NeonPlanReason | None = None
 
 
+def _is_version(value: object, known: int) -> bool:
+    # true == 1 to Python; a version is an int, never a bool.
+    return isinstance(value, int) and not isinstance(value, bool) and value == known
+
+
 def parse_neonplan(raw: object) -> NeonPlanRead:
     """NeonPlan's Store file, already parsed from JSON, as a plan.
 
@@ -64,9 +69,9 @@ def parse_neonplan(raw: object) -> NeonPlanRead:
     if not isinstance(building, dict):
         return NeonPlanRead(None, reason="malformed")
     plan = cast("dict[str, object]", building)
-    if (
-        store.get("version") != NEONPLAN_STORE_VERSION
-        or plan.get("version") != NEONPLAN_BUILDING_VERSION
+    if not (
+        _is_version(store.get("version"), NEONPLAN_STORE_VERSION)
+        and _is_version(plan.get("version"), NEONPLAN_BUILDING_VERSION)
     ):
         return NeonPlanRead(None, reason="unknown_version")
     revision = cast("dict[str, object]", data).get("revision")

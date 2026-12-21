@@ -162,6 +162,10 @@ def test_what_can_not_be_used_says_why() -> None:
     store = neonplan_store()
     store["version"] = 2
     assert parse_neonplan(store).reason == "unknown_version"
+    # true is 1 to Python, but not a version.
+    store["version"] = True
+    assert parse_neonplan(store).reason == "unknown_version"
+    assert parse_neonplan(neonplan_store(version=True)).reason == "unknown_version"
     assert parse_neonplan(neonplan_store(version=2)).reason == "unknown_version"
 
     # NeonPlan installed but nothing drawn: AOD's own plan stays.
