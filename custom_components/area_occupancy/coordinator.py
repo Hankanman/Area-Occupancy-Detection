@@ -3037,9 +3037,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if not entity_id:
                     return
                 reported = event.data.get("last_reported")
-                pressed_at = (
+                reported_at = (
                     reported if isinstance(reported, datetime) else dt_util.utcnow()
                 )
+                new_state = event.data.get("new_state")
+                state_value = getattr(new_state, "state", None)
                 recorded = False
                 for area in self.areas.values():
                     try:
@@ -3049,6 +3051,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if entity.type.input_type is not InputType.BUTTON:
                         continue
                     if area.probability() >= area.threshold():
+                        continue
+                    # A re-report of an unchanged timestamp is not a press;
+                    # the entity decides from the reported state.
+                    pressed_at = entity.press_time_for_report(state_value, reported_at)
+                    if pressed_at is None:
                         continue
                     entity.note_button_press(pressed_at)
                     recorded = True

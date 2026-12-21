@@ -614,6 +614,9 @@ class Entity:
         self.press_recorded_at = to_utc(pressed_at)
         self.last_updated = self.press_recorded_at
         self.previous_evidence = False
+        # A press during a running fade restarts the pulse: keeping the
+        # old decay start would fade the new press early.
+        self.decay.stop_decay()
         self.decay.start_decay(delay=self.button_pulse_duration)
 
     def _button_press_time(self, state: Any) -> datetime:
@@ -649,6 +652,29 @@ class Entity:
         """
         self.record_press(pressed_at)
         self.previous_evidence = True
+
+    def press_time_for_report(
+        self, state: Any, reported_at: datetime
+    ) -> datetime | None:
+        """When a state-reported write was a press, or ``None``.
+
+        ``EVENT_STATE_REPORTED`` repeats a state and its attributes
+        unchanged. A timestamp-valued state — native ``event`` entities —
+        only counts while that timestamp is fresh: re-reporting an old
+        event (a config write, a restore) is not a new press. An
+        action-valued state — Zigbee2MQTT buttons — counts on every
+        report, timed by ``reported_at``.
+        """
+        if state is None or str(state) in (STATE_UNKNOWN, STATE_UNAVAILABLE, ""):
+            return None
+        pressed_at = dt_util.parse_datetime(str(state))
+        if pressed_at is not None:
+            pressed_at = to_utc(pressed_at)
+            age = (dt_util.utcnow() - pressed_at).total_seconds()
+            if not 0 <= age <= self.button_pulse_duration:
+                return None
+            return pressed_at
+        return to_utc(reported_at)
 
     @property
     def active(self) -> bool:
@@ -850,7 +876,12 @@ class Entity:
         if self.type.input_type == InputType.BUTTON:
             state_changed = current_state != self.previous_state
             self.previous_state = current_state
-            if state_changed and count_button_press and current_state is not None:
+            if (
+                state_changed
+                and count_button_press
+                and current_state is not None
+                and str(current_state) not in (STATE_UNKNOWN, STATE_UNAVAILABLE, "")
+            ):
                 pressed_at = self._button_press_time(current_state)
                 if (
                     0

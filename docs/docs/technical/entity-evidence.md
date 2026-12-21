@@ -12,10 +12,14 @@ Buttons are event-based rather than state-based entities. When Home Assistant
 fires a `button.press` service event for a configured button, the coordinator
 records the press time on that entity. `event` entities (what Zigbee2MQTT
 buttons expose) report each press as a state change or a repeated state
-report of the action, which is recorded the same way. The entity reports
-positive evidence until its configured button pulse duration expires. This
-keeps a button press as a short-lived but direct presence signal without
-treating the button as continuous occupancy evidence.
+report of the action, which is recorded the same way. A repeated report is
+only a press when the entity reads it as one: a timestamp-valued state must
+still be fresh, while an action-valued state counts on every report. The
+entity reports positive evidence until its configured button pulse
+duration expires. This keeps a button press as a short-lived but
+direct presence signal without treating the button as continuous
+occupancy evidence. The coordinator skips button presses entirely while
+the area's probability is at or above its threshold.
 
 ## Entity State Tracking
 

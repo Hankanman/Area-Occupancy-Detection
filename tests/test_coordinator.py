@@ -1144,6 +1144,7 @@ class TestAreaOccupancyCoordinator:
         button = Mock()
         button.entity_id = "event.test_button"
         button.type.input_type = InputType.BUTTON
+        button.press_time_for_report.return_value = dt_util.utcnow()
         area.entities.add_entity(button)
         area.probability = Mock(return_value=0.9 if occupied else 0.1)
         area.threshold = Mock(return_value=0.5)
@@ -1172,6 +1173,7 @@ class TestAreaOccupancyCoordinator:
             mock_event.data = {
                 "entity_id": "event.test_button",
                 "last_reported": dt_util.utcnow(),
+                "new_state": Mock(state="single"),
             }
             await report_handler(mock_event)
 
@@ -1181,6 +1183,59 @@ class TestAreaOccupancyCoordinator:
         else:
             button.note_button_press.assert_not_called()
             mock_refresh.assert_not_awaited()
+
+    async def test_event_button_report_that_is_not_a_press_is_ignored(
+        self,
+        hass: HomeAssistant,
+        mock_realistic_config_entry: Mock,
+    ) -> None:
+        """A re-report the entity doesn't read as a press records nothing.
+
+        E.g. an unchanged timestamp state rewritten by a config update:
+        press_time_for_report returns None and no refresh happens.
+        """
+        coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+        coordinator._setup_complete = True
+        area = create_test_area(coordinator, area_name="Test Area")
+        button = Mock()
+        button.entity_id = "event.test_button"
+        button.type.input_type = InputType.BUTTON
+        button.press_time_for_report.return_value = None
+        area.entities.add_entity(button)
+        area.probability = Mock(return_value=0.1)
+        area.threshold = Mock(return_value=0.5)
+
+        report_handler = None
+
+        def track_report(_hass: Any, _ids: Any, callback: Any) -> Mock:
+            nonlocal report_handler
+            report_handler = callback
+            return Mock()
+
+        with (
+            patch.object(coordinator, "async_refresh", new=AsyncMock()) as mock_refresh,
+            patch(
+                "custom_components.area_occupancy.coordinator.async_track_state_change_event",
+                return_value=Mock(),
+            ),
+            patch(
+                "custom_components.area_occupancy.coordinator.async_track_state_report_event",
+                side_effect=track_report,
+            ),
+        ):
+            await coordinator.track_entity_state_changes(["event.test_button"])
+            assert report_handler is not None
+            mock_event = Mock()
+            mock_event.data = {
+                "entity_id": "event.test_button",
+                "last_reported": dt_util.utcnow(),
+                "new_state": Mock(state="2020-01-01T00:00:00+00:00"),
+            }
+            await report_handler(mock_event)
+
+        button.press_time_for_report.assert_called_once()
+        button.note_button_press.assert_not_called()
+        mock_refresh.assert_not_awaited()
 
     async def test_setup_with_intervals_empty(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock

@@ -122,16 +122,43 @@ test("an event button shades each new action for its pulse", () => {
   const s = series(
     { ...button, entity_id: "event.hall_button", active_states: ["single"] },
     [
-      { s: "single", lu: sec("11:00") },
+      // Written before the window: the state in force at its start, not a press.
+      { s: "single", lu: sec("10:30") },
       { s: "double", lu: sec("11:20") },
       { s: "double", lu: sec("11:45") },
     ],
   );
-  // The first row is the state in force at the window's start, not a
-  // press; a repeated action leaves no row in the recorder.
+  // A repeated action leaves no row in the recorder.
   assert.deepEqual(
     s.segments.map((r) => [r.from, r.to]),
     [[sec("11:20") * 1000, sec("11:20") * 1000 + 30000]],
   );
   assert.equal(readout(s, "double"), "double");
+});
+
+test("an event button's first in-window row is a press", () => {
+  const s = series(
+    { ...button, entity_id: "event.hall_button", active_states: ["single"] },
+    [{ s: "single", lu: sec("11:05") }],
+  );
+  assert.deepEqual(
+    s.segments.map((r) => [r.from, r.to]),
+    [[sec("11:05") * 1000, sec("11:05") * 1000 + 30000]],
+  );
+});
+
+test("a numeric event action is not mistaken for a timestamp", () => {
+  const s = series(
+    { ...button, entity_id: "event.hall_button", active_states: ["1"] },
+    [
+      { s: "1", lu: sec("10:30") },
+      { s: "2", lu: sec("11:20") },
+    ],
+  );
+  // Date.parse would read "2" as February 2001; it is an action here.
+  assert.deepEqual(
+    s.segments.map((r) => [r.from, r.to]),
+    [[sec("11:20") * 1000, sec("11:20") * 1000 + 30000]],
+  );
+  assert.equal(readout(s, "2"), "2");
 });
