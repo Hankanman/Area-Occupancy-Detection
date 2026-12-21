@@ -171,7 +171,10 @@ const wallsLayer = {
 /** The rooms themselves, and their live state. */
 const roomsLayer = {
   svg(el, { floor, px, origin, editing, editable }) {
-    return floor.rooms
+    // One being dragged goes on top, so it can be seen over another.
+    const dragged = (room) => Boolean(editing && el._dragging && room.id === el._outlineRoom);
+    return [...floor.rooms]
+      .sort((a, b) => dragged(a) - dragged(b))
       .map((room) => {
         const [lx, ly] = px(room.label);
         const tracked = Boolean(room.area);
