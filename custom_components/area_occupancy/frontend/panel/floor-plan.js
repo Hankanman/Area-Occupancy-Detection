@@ -29,6 +29,7 @@ import {
   toSaved,
   walls,
 } from "./floor-layout.js";
+import { drawnFloors, isDrawn, notOnPlan, pathOf, planBounds } from "./plan-geometry.js";
 
 const escape = (text) =>
   String(text ?? "")
@@ -229,7 +230,42 @@ svg.handles { z-index: 2; }
 .legend .k-link { width: 14px; height: 0; border: none; border-block-start: 2px dashed var(--secondary-text-color); opacity: 0.6; border-radius: 0; }
 .legend .k-hold { border-style: dashed; border-width: 2px; }
 .legend .scale { margin-inline-start: auto; }
+/* The stored plan, drawn as it is (#970): each room its own outline. */
+svg.drawn { display: block; overflow: visible; }
+/* Under every room, its outline drawn a wall thick: where rooms are traced
+   on their inside faces the gaps between them fill in as solid walls. */
+.walls path { fill: none; stroke: color-mix(in srgb, var(--primary-text-color) 42%, var(--card-background-color, #fff));
+  stroke-linejoin: miter; }
+.room path { fill: var(--card-background-color, #fff); stroke: color-mix(in srgb, var(--primary-text-color) 42%, var(--card-background-color, #fff));
+  stroke-width: 1.5; stroke-linejoin: miter; transition: fill 0.6s ease; }
+.room[data-area-id] { cursor: pointer; }
+.room[data-area-id]:hover path { stroke: var(--primary-text-color); }
+.room:focus { outline: none; }
+.room:focus-visible path { stroke: var(--primary-color); stroke-width: 3; }
+.room text { font-family: inherit; fill: var(--primary-text-color); text-anchor: middle; pointer-events: none; }
+.room .name { font-size: 14px; font-weight: 500; }
+.room .detail { font-size: 12px; fill: var(--secondary-text-color); }
+/* Rooms AOD doesn't track (stairs, a pantry): the house, not a reading. */
+.room.untracked path { fill: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
+.room.untracked .name { font-weight: normal; fill: var(--secondary-text-color); }
+.room.s-active path { fill: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff)); }
+.room.s-still path, .room.s-occupied path { fill: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff)); }
+.room.s-active .detail, .room.s-still .detail, .room.s-occupied .detail { fill: var(--primary-text-color); }
+.room.s-phantom path { fill: url(#hatch); }
+.room.holding path { stroke-dasharray: 8 5; }
+.room.s-unknown { opacity: 0.6; }
+.hatch-lines { stroke: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 35%, transparent); stroke-width: 2; }
+.offplan { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px);
+  margin-block-start: var(--ha-space-4, 16px); font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
+.offplan .chip { font: inherit; display: inline-flex; gap: 6px; align-items: center; cursor: pointer;
+  padding: 4px 10px; border-radius: 999px; border: 1px solid var(--divider-color);
+  background: var(--card-background-color, #fff); color: var(--primary-text-color); }
+.offplan .chip.s-active { background: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff)); border-color: ${OCCUPIED}; }
+.offplan .chip.s-still, .offplan .chip.s-occupied { background: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff)); }
+.offplan .chip:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+.legend .k-untracked { background: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
 @media (prefers-reduced-motion: reduce) {
+  .room path { transition: none; }
   .tile { transition: none; }
   .pulse { display: none; }
 }
@@ -390,6 +426,11 @@ class AodFloorPlan extends HTMLElement {
       this.shadowRoot.innerHTML = "";
       return;
     }
+    this._drawn = plan.drawn ?? isDrawn(plan);
+    if (this._drawn) {
+      this._renderDrawn();
+      return;
+    }
     const floors = this._floors();
     const layouts = this._layout(floors);
     const nameOf = new Map(plan.areas.map((r) => [r.area_id, r.area_name]));
@@ -547,6 +588,10 @@ class AodFloorPlan extends HTMLElement {
 
   /** Colours, labels and bars from the live data, without redrawing. */
   _update() {
+    if (this._drawn) {
+      this._updateDrawn();
+      return;
+    }
     for (const tile of this.shadowRoot.querySelectorAll(".tile[data-area-id]")) {
       const live = this._live.get(tile.dataset.areaId);
       const state = roomState(live);
@@ -566,19 +611,128 @@ class AodFloorPlan extends HTMLElement {
     }
   }
 
+  /**
+   * The stored plan as it is (#970): each floor's rooms as their own
+   * outlines, to one scale. Read-only; rooms of AOD areas take their live
+   * state, the rest are drawn as the house.
+   */
+  _renderDrawn() {
+    const plan = this._plan;
+    const floors = drawnFloors(plan.building, plan.areas, plan.floors);
+    // The outside walls, drawn outward from the outlines (NeonPlan's own
+    // setting, else a typical 24 cm), and the room they need round the plan.
+    const wall = Math.min(0.6, Math.max(0.05, Number(plan.building.settings?.wall_exterior) || 0.24));
+    this._floorOf = new Map();
+    this._labels = new Map();
+    const html = floors.map((floor) => {
+      // Each floor is framed on its own rooms, so a detached garage on the
+      // ground floor doesn't leave an empty band on the floor above.
+      const own = planBounds([floor]);
+      const width = (own.maxX - own.minX + 2 * wall) * PX_PER_M;
+      const height = (own.maxZ - own.minZ + 2 * wall) * PX_PER_M;
+      const origin = { x: own.minX - wall, z: own.minZ - wall };
+      const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
+      const rooms = floor.rooms
+        .map((room) => {
+          const [lx, ly] = px(room.label);
+          const tracked = Boolean(room.area);
+          if (tracked) {
+            this._floorOf.set(room.area_id, floor.id);
+            this._labels.set(room.area_id, [lx, ly]);
+          }
+          const attrs = tracked
+            ? ` data-area-id="${escape(room.area_id)}" data-area-name="${escape(room.area.area_name)}" tabindex="0" role="button"`
+            : ` aria-label="${escape(room.name)}"`;
+          // A small room (a WC) shows its name alone.
+          const detail = tracked && room.size >= 2.5 ? `<text class="detail" x="${lx}" y="${ly + 16}"></text>` : "";
+          return `
+            <g class="room${tracked ? "" : " untracked"}"${attrs}>
+              <title>${escape(room.name)}${tracked ? "" : " (not tracked by Area Occupancy)"}</title>
+              <path d="${pathOf(room.points, origin, PX_PER_M)}"></path>
+              <text class="name" x="${lx}" y="${detail ? ly - 2 : ly + 5}">${escape(room.name)}</text>
+              ${detail}
+            </g>`;
+        })
+        .join("");
+      const title = floor.name
+        ? `<div class="floor-title">${floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${escape(floor.name)}</div>`
+        : "";
+      return `
+        <section class="floor">
+          ${title}
+          <div class="scroller">
+            <div class="plan" data-floor="${escape(floor.id)}" data-width="${width}" style="width:${width}px; height:${height}px">
+              <svg class="drawn" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+                <defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                  <rect width="7" height="7" fill="var(--card-background-color, #fff)"></rect>
+                  <line class="hatch-lines" x1="0" y1="0" x2="0" y2="7"></line></pattern></defs>
+                <g class="walls" style="stroke-width:${2 * wall * PX_PER_M}px">${floor.rooms
+                  .map((room) => `<path d="${pathOf(room.points, origin, PX_PER_M)}"></path>`)
+                  .join("")}</g>
+                ${rooms}
+              </svg>
+              <svg class="links pulses" width="${width}" height="${height}" aria-hidden="true"></svg>
+            </div>
+          </div>
+        </section>`;
+    });
+    const missing = notOnPlan(plan.building, plan.areas);
+    const offplan = missing.length
+      ? `<div class="offplan"><span>Not on the plan:</span>${missing
+          .map((a) => `<button class="chip" data-area-id="${escape(a.area_id)}" data-area-name="${escape(a.area_name)}"><span>${escape(a.area_name)}</span><span class="pct"></span></button>`)
+          .join("")}</div>`
+      : "";
+    const untracked = floors.some((f) => f.rooms.some((r) => !r.area));
+    this.shadowRoot.innerHTML = `
+      <div class="floors">${html.join("")}</div>
+      ${offplan}
+      <div class="legend">
+        <span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Someone moving</span>
+        <span><i class="tile s-still" style="position:static;width:14px;height:10px;padding:0"></i>Someone still, or occupied</span>
+        <span><i class="tile" style="position:static;width:14px;height:10px;padding:0"></i>Empty</span>
+        <span><i class="tile s-phantom" style="position:static;width:14px;height:10px;padding:0"></i>Motion it doesn't trust</span>
+        <span><i class="k-hold"></i>Staying occupied</span>
+        ${untracked ? `<span><i class="k-untracked"></i>Not tracked by Area Occupancy</span>` : ""}
+        <span class="scale">${plan.source === "neonplan" ? "From NeonPlan 3D, to scale" : "To scale"}</span>
+      </div>`;
+    this._fit();
+    this._updateDrawn();
+  }
+
+  /** The drawn plan's colours and figures from the live data. */
+  _updateDrawn() {
+    for (const el of this.shadowRoot.querySelectorAll(".room[data-area-id], .chip[data-area-id]")) {
+      const live = this._live.get(el.dataset.areaId);
+      const state = roomState(live);
+      const isRoom = el.classList.contains("room");
+      const holding = live?.method === "tracker" && live?.tracker?.holding;
+      el.setAttribute("class", `${isRoom ? "room" : "chip"} s-${state.key}${holding ? " holding" : ""}`);
+      const pct = live ? `${Math.round(Number(live.probability ?? 0) * 100)}%` : "";
+      const detail = el.querySelector(isRoom ? ".detail" : ".pct");
+      if (detail) detail.textContent = isRoom ? [state.label, pct].filter(Boolean).join(" · ") : pct;
+      el.setAttribute("aria-label", `${el.dataset.areaName}: ${state.label}${pct ? `, ${pct}` : ""}`);
+    }
+  }
+
   /** A dot running from one room to its neighbour. */
   _pulse(from, to) {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const floor = this._floorOf.get(to);
     // Rooms on different floors: no line to run along.
     if (!floor || this._floorOf.get(from) !== floor) return;
-    const a = this._rects[from];
-    const b = this._rects[to];
     const svg = this.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(floor)}"] svg.pulses`);
-    if (!a || !b || !svg) return;
-    const origin = this._origin[floor];
-    const [x1, y1] = centre(a, origin);
-    const [x2, y2] = centre(b, origin);
+    let ends;
+    if (this._drawn) {
+      ends = [this._labels.get(from), this._labels.get(to)];
+    } else {
+      const a = this._rects[from];
+      const b = this._rects[to];
+      ends = a && b ? [centre(a, this._origin[floor]), centre(b, this._origin[floor])] : [];
+    }
+    const [start, end] = ends;
+    if (!start || !end || !svg) return;
+    const [x1, y1] = start;
+    const [x2, y2] = end;
     const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
     dot.setAttribute("class", "pulse");
     dot.setAttribute("r", "6");
@@ -607,7 +761,7 @@ class AodFloorPlan extends HTMLElement {
       else if (action === "close") this._select(null);
       return;
     }
-    const tile = event.target.closest?.(".tile[data-area-id]");
+    const tile = event.target.closest?.(".tile[data-area-id], .room[data-area-id], .chip[data-area-id]");
     if (!tile || this._editing) return;
     this.dispatchEvent(new CustomEvent("area-select", { detail: { area_name: tile.dataset.areaName }, bubbles: true, composed: true }));
   }
@@ -625,6 +779,14 @@ class AodFloorPlan extends HTMLElement {
         this._applyMeasurements();
       } else if (event.key === "Escape") {
         this._select(null);
+      }
+      return;
+    }
+    if (this._drawn) {
+      // Drawn plans are read-only: Enter or Space opens the room's area.
+      if ((event.key === "Enter" || event.key === " ") && event.target.closest?.(".room[data-area-id]")) {
+        event.preventDefault();
+        this._onClick(event);
       }
       return;
     }

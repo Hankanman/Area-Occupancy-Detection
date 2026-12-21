@@ -47,6 +47,7 @@ import {
 import { activityLabel, nearestPoint, snapPoints, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
 import { connectionLost, errorText } from "./errors.js";
 import "./floor-plan.js";
+import { isDrawn } from "./plan-geometry.js";
 import "./config.js";
 import "./setup.js";
 import "./house.js";
@@ -1089,7 +1090,7 @@ class AreaOccupancyPanel extends HTMLElement {
         <div slot="title">Occupancy</div>
         <ha-tab-group slot="subRow" class="page-tabs">
           <ha-tab-group-tab slot="nav" panel="overview" active>Overview</ha-tab-group-tab>
-          <!-- Floor plan tab (panel="plan") is held back until it is ready (#855); its code stays. -->
+          <ha-tab-group-tab slot="nav" panel="plan">Floor plan</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="area">Area</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="accuracy">Accuracy</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="health">Health</ha-tab-group-tab>
@@ -2610,18 +2611,40 @@ class AreaOccupancyPanel extends HTMLElement {
   /** Rooms, floors, neighbours and the saved layout (when the tab opens). */
   async _fetchPlan() {
     const state = this._plan;
-    if (!this._hass || state.loading) return;
+    if (!this._hass) return;
+    if (state.loading) {
+      // One in flight may be answered too late to count: fetch again after.
+      state.again = true;
+      return;
+    }
     state.loading = true;
     // An edit made while this is in flight is newer than its reply.
     const revision = state.revision ?? 0;
     try {
       const data = await this._hass.callWS({ type: FLOOR_PLAN });
-      if ((state.revision ?? 0) === revision || !state.data) state.data = data;
+      // Drawn or sketched is the fetched plan's: a save then rewrites the
+      // rectangles before the next fetch, and mustn't flip the card.
+      data.drawn = isDrawn(data);
+      // A reply older than an edit, or than a save still in flight, is
+      // dropped and fetched again once the saves settle: it may hold news
+      // the edit didn't (NeonPlan's plan now being the one drawn, say).
+      if (!state.data || (!state.saving && (state.revision ?? 0) === revision)) {
+        state.data = data;
+        // Nothing is saved from a drawn plan: an old save's error is moot.
+        if (data.drawn) state.saveError = null;
+      } else {
+        state.again = true;
+      }
       state.error = null;
     } catch (err) {
       state.error = errorText(err);
     } finally {
       state.loading = false;
+    }
+    if (state.again && !state.saving) {
+      state.again = false;
+      this._fetchPlan();
+      return;
     }
     if (this._tab === "plan") this._renderContent();
   }
@@ -2638,11 +2661,22 @@ class AreaOccupancyPanel extends HTMLElement {
       state.data.measured = measured;
     }
     const before = state.saveError;
+    state.saving = (state.saving ?? 0) + 1;
     try {
       await this._hass.callWS({ type: FLOOR_PLAN_SAVE, rooms, measured });
       state.saveError = null;
     } catch (err) {
       state.saveError = errorText(err);
+      // Refused: the plan may have changed under the page (NeonPlan's plan
+      // is now the one drawn, say), so show the server's own, once no
+      // other save is on its way.
+      state.again = true;
+    } finally {
+      state.saving -= 1;
+    }
+    if (state.again && !state.saving && !state.loading) {
+      state.again = false;
+      this._fetchPlan();
     }
     if (this._tab === "plan" && state.saveError !== before) this._renderPlanFrame();
   }
@@ -2663,8 +2697,14 @@ class AreaOccupancyPanel extends HTMLElement {
       return `<div class="loading"><ha-spinner size="medium"></ha-spinner><span>Loading…</span></div>`;
     }
     const admin = Boolean(this._hass?.user?.is_admin);
-    const noNeighbours = state.data.areas.every((a) => !a.neighbours.length);
-    const actions = admin
+    // The stored plan drawn as it is (#970): read-only here, so no arranging.
+    const drawn = state.data.drawn ?? isDrawn(state.data);
+    // A drawn plan has no arranging: leave it, or rooms stop opening and
+    // the arranging help stays with no button to close it.
+    if (drawn) state.editing = false;
+    const fromNeon = state.data.source === "neonplan";
+    const noNeighbours = !drawn && state.data.areas.every((a) => !a.neighbours.length);
+    const actions = admin && !drawn
       ? `
         <div class="card-actions">
           <ha-button appearance="plain" data-plan-action="arrange">${state.editing ? "Done" : "Arrange rooms"}</ha-button>
@@ -2678,9 +2718,14 @@ class AreaOccupancyPanel extends HTMLElement {
           <div class="card-header">Floor plan</div>
           <div class="card-content">
             <p class="secondary">
-              Each room, coloured by who's in it now; a dot runs along a door
+              ${
+                drawn
+                  ? `Your home as drawn${fromNeon ? " in NeonPlan 3D" : ""}, each room coloured by who's in it now.
+              Select a room for its details.${fromNeon ? " To change the plan, edit it in NeonPlan 3D; it shows here when you next open this tab." : ""}`
+                  : `Each room, coloured by who's in it now; a dot runs along a door
               when someone moves through. Rooms are a typical size for their
-              kind until you measure them. Select a room for its details.
+              kind until you measure them. Select a room for its details.`
+              }
             </p>
             ${state.editing ? `<ha-alert alert-type="info">Drag a wall to resize the rooms either side of it. Select a room to type in its measured width and depth; a measured room keeps its size. Drag a room onto another, or focus it and use the arrow keys, to swap the two. Changes that would part neighbours are refused. The plan is saved for everyone.</ha-alert>` : ""}
             ${state.saveError ? `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
