@@ -1027,6 +1027,12 @@ async def test_floor_plan_openings_are_saved_and_deleted(
     (shown,) = building["floors"][0]["openings"]
     assert shown == {**door, "id": saved["id"]}
 
+    # Only what changes need be sent.
+    reply = await send(
+        "/save_opening", opening={"id": saved["id"], "contact": "cover.front_door"}
+    )
+    assert reply["result"]["opening"] == {**saved, "contact": "cover.front_door"}
+
     for change, problem in (
         ({"offset": 2.1}, "It overlaps a door"),
         ({"type": "hatch"}, ""),

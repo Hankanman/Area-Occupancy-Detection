@@ -166,6 +166,29 @@ def test_a_reshaped_room_keeps_its_door(
     assert (door["width"], door["contact"]) == (0.8, "cover.d")
 
 
+def test_an_outline_listed_from_another_corner_keeps_its_doors() -> None:
+    ell: list[list[float]] = [[0, 0], [4, 0], [4, 2], [2, 2], [2, 4], [0, 4]]
+    plan = placed(reshaped(home(), ell), offset=1.0)
+    (door,) = openings(reshaped(plan, [*ell[2:], *ell[:2]]))
+    assert (door["edge"], door["offset"]) == (5, 1.0)
+
+
+def test_a_wall_shrunk_and_grown_back_has_its_whole_door_on_it() -> None:
+    plan = reshaped(placed(home()), [[0, 0], [4, 0], [4, 0.5], [0, 0.5]])
+    (door,) = openings(reshaped(plan, [[0, 0], [4, 0], [4, 3], [0, 3]]))
+    assert (door["offset"], door["width"]) == (0.4, 0.8)
+
+
+def test_a_change_may_give_only_what_changes_but_a_new_one_needs_it_all() -> None:
+    plan = placed(home())
+    _, door, problem = set_opening(plan, {"id": "opening-1", "contact": "cover.d"})
+    assert problem is None
+    assert door == {**openings(plan)[0], "contact": "cover.d"}
+    for field in DOOR:
+        given = {k: v for k, v in DOOR.items() if k != field}
+        assert set_opening(home(), given)[2] is not None
+
+
 def test_the_sketch_editor_carries_doors_and_leaves_other_rooms_be() -> None:
     plan = placed(home())
     plan = placed(plan, room_id="hall", edge=1, offset=1.0)

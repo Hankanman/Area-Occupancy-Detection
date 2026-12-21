@@ -121,6 +121,11 @@ def _edge_after(old: Points, new: Points, edge: int, middle: float) -> int | Non
         return None
     walls = [(i, w) for i in range(len(new)) if (w := _wall(new, i)) is not None]
     facing = [(i, w) for i, w in walls if _dot(was.inward, w.inward) > _SAME_WAY]
+    # A wall that hasn't moved is itself, wherever the list now starts.
+    ends = {tuple(old[edge]), tuple(old[(edge + 1) % len(old)])}
+    for i, _ in facing:
+        if {tuple(new[i]), tuple(new[(i + 1) % len(new)])} == ends:
+            return i
     # No corner added or removed: the same wall, unless it was turned round.
     if len(old) == len(new) and any(i == edge for i, _ in facing):
         return edge
@@ -161,7 +166,7 @@ def carry_openings(
         if found is None:
             carried.append(item)
             continue
-        opening, was, offset, width = found
+        opening, was, offset, _ = found
         edge = _edge_after(old, new, opening["edge"], offset)
         wall = _wall(new, edge)
         if wall is None:
@@ -173,7 +178,8 @@ def carry_openings(
             {
                 **opening,
                 "edge": edge,
-                "offset": wall.fit(t if stays else offset, width),
+                # By its own width, not what an old short wall showed of it.
+                "offset": wall.fit(t if stays else offset, float(opening["width"])),
             }
         )
     return carried
@@ -234,12 +240,6 @@ def set_opening(
     and what's wrong, for people.
     """
     floors = dicts(building.get("floors"))
-    floor = next(
-        (f for f in floors if any(r["id"] == given["room_id"] for r in f["rooms"])),
-        None,
-    )
-    if floor is None:
-        return building, None, "That room isn't on the plan"
     everything = [o for f in floors for o in dicts(f.get("openings"))]
     opening_id = given.get("id")
     before: dict[str, Any] | None = None
@@ -253,12 +253,22 @@ def set_opening(
             n += 1
 
     opening = {**(before or {}), **given, "id": opening_id}
+    if any(_length(opening.get(k)) is None for k in ("offset", "width")) or not (
+        opening.get("type") in OPENING_TYPES and "room_id" in opening
+    ):
+        return building, None, "It needs a room, a wall, a place, a width and a type"
+    floor = next(
+        (f for f in floors if any(r["id"] == opening["room_id"] for r in f["rooms"])),
+        None,
+    )
+    if floor is None:
+        return building, None, "That room isn't on the plan"
     # On a room's wall now, wherever it was.
     _ = opening.pop("wall", None)
     if before is None or before.get("type") != opening["type"]:
         opening["sill"], opening["height"] = _UPRIGHT[opening["type"]]
     outlines: dict[str, Points] = {r["id"]: r["points"] for r in floor["rooms"]}
-    wall = _wall(outlines[opening["room_id"]], opening["edge"])
+    wall = _wall(outlines[opening["room_id"]], opening.get("edge"))
     if wall is None:
         return building, None, "That wall isn't on the plan any more"
     width = opening["width"] = round(float(opening["width"]), 3)

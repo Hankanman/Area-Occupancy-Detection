@@ -1366,19 +1366,20 @@ def _finite(value: float) -> float:
 
 _FLOOR_PLAN_OPENING_SCHEMA: VolDictType = {
     vol.Required("type"): f"{DOMAIN}/floor_plan/save_opening",
-    # NeonPlan's fields. Without an id it is a new one; with one, fields
+    # NeonPlan's fields. Without an id it is a new one, and needs its room,
+    # edge, offset, width and type (set_opening checks); with one, fields
     # left out stay as they were.
     vol.Required("opening"): {
         vol.Optional("id"): vol.All(str, vol.Length(min=1, max=255)),
-        vol.Required("room_id"): str,
+        vol.Optional("room_id"): str,
         # The wall, from the outline's corner of this number to the next.
-        vol.Required("edge"): vol.All(int, vol.Range(min=0, max=MAX_ROOM_POINTS)),
+        vol.Optional("edge"): vol.All(int, vol.Range(min=0, max=MAX_ROOM_POINTS)),
         # Its middle, in metres along the wall.
-        vol.Required("offset"): vol.All(vol.Coerce(float), _finite),
-        vol.Required("width"): vol.All(
+        vol.Optional("offset"): vol.All(vol.Coerce(float), _finite),
+        vol.Optional("width"): vol.All(
             vol.Coerce(float), _finite, vol.Range(max=MAX_OPENING)
         ),
-        vol.Required("type"): vol.In(OPENING_TYPES),
+        vol.Optional("type"): vol.In(OPENING_TYPES),
         vol.Optional("hinge"): vol.In(("left", "right")),
         vol.Optional("swing"): vol.In(("in", "out")),
         vol.Optional("leaves"): vol.In((1, 2)),
