@@ -226,6 +226,3 @@ class TestThreshold:
         with patch.object(threshold_entity, "_get_area", return_value=None):
             await threshold_entity.async_set_native_value(50.0)
             # No exception should be raised
-
-        # Assert: Device area assignment should not have been called
-        # (no exception raised, but area_id assignment skipped)

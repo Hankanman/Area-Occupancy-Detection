@@ -100,25 +100,37 @@ def entry(
     return mock_entry
 
 
+async def _add_platforms(
+    hass: HomeAssistant, entry: MockConfigEntry, *modules: Any
+) -> None:
+    for module in modules:
+        platform = MockEntityPlatform(
+            hass,
+            domain=module.__name__.rsplit(".", 1)[1],
+            platform_name=DOMAIN,
+            platform=module,
+        )
+        assert await platform.async_setup_entry(entry)
+    await hass.async_block_till_done()
+
+
+async def _start(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> AreaOccupancyCoordinator:
+    coordinator = AreaOccupancyCoordinator(hass, entry)
+    await coordinator.setup()
+    entry.runtime_data = coordinator
+    hass.data[DOMAIN] = coordinator
+    return coordinator
+
+
 @pytest.fixture
 async def running(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> AreaOccupancyCoordinator:
     """The integration's real entities and devices, before any placing."""
-    coordinator = AreaOccupancyCoordinator(hass, entry)
-    await coordinator.setup()
-    entry.runtime_data = coordinator
-    hass.data[DOMAIN] = coordinator
-    for domain, module in (
-        ("binary_sensor", binary_sensor),
-        ("number", number),
-        ("sensor", sensor),
-    ):
-        platform = MockEntityPlatform(
-            hass, domain=domain, platform_name=DOMAIN, platform=module
-        )
-        assert await platform.async_setup_entry(entry)
-    await hass.async_block_till_done()
+    coordinator = await _start(hass, entry)
+    await _add_platforms(hass, entry, binary_sensor, number, sensor)
     return coordinator
 
 
@@ -188,7 +200,7 @@ async def test_a_cleared_area_is_not_given_again(
     device = _device(hass, entry, kitchen)
     assert (
         device.id
-        in hass_storage[f"{DOMAIN}.device_areas.{entry.entry_id}"]["data"]["device_ids"]
+        in hass_storage[f"{DOMAIN}.device_areas.{entry.entry_id}"]["data"]["devices"]
     )
     dr.async_get(hass).async_update_device(device.id, area_id=None)
 
@@ -213,6 +225,97 @@ async def test_deleted_ha_area_does_nothing(
 
     assert _device(hass, entry, kitchen).area_id is None
     assert len(list(registry.async_list_areas())) == count
+
+
+async def test_a_recreated_ha_area_gets_its_device_back(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    running: AreaOccupancyCoordinator,
+    setup_area_registry: dict[str, str],
+) -> None:
+    """Deleted and made again under the same id before AOD reloads."""
+    kitchen = setup_area_registry["Kitchen"]
+    await async_place_area_devices(hass, entry, running)
+    registry = ar.async_get(hass)
+    registry.async_delete(kitchen)
+    assert _device(hass, entry, kitchen).area_id is None
+    assert registry.async_create("Kitchen").id == kitchen
+
+    await async_place_area_devices(hass, entry, running)
+
+    assert _device(hass, entry, kitchen).area_id == kitchen
+
+
+@pytest.mark.parametrize("missing", [sensor, binary_sensor])
+async def test_a_device_waits_for_its_main_entities(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    setup_area_registry: dict[str, str],
+    hass_storage: dict[str, Any],
+    missing: Any,
+) -> None:
+    """A platform that failed on the first setup doesn't get doubled ids."""
+    kitchen = setup_area_registry["Kitchen"]
+    coordinator = await _start(hass, entry)
+    others = [m for m in (binary_sensor, number, sensor) if m is not missing]
+    await _add_platforms(hass, entry, *others)
+
+    await async_place_area_devices(hass, entry, coordinator)
+
+    assert _device(hass, entry, kitchen).area_id is None
+    assert f"{DOMAIN}.device_areas.{entry.entry_id}" not in hass_storage
+
+    await _add_platforms(hass, entry, missing)
+    await async_place_area_devices(hass, entry, coordinator)
+
+    assert _device(hass, entry, kitchen).area_id == kitchen
+    ids = {e.entity_id for e in _own_entities(hass)}
+    assert {
+        "binary_sensor.kitchen_occupancy_status",
+        "sensor.kitchen_occupancy_probability",
+    } <= ids
+
+
+async def test_disabled_main_entities_still_count(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    running: AreaOccupancyCoordinator,
+    setup_area_registry: dict[str, str],
+) -> None:
+    """A user who disabled them still gets the device placed."""
+    registry = er.async_get(hass)
+    for found in _own_entities(hass):
+        registry.async_update_entity(
+            found.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+        )
+
+    await async_place_area_devices(hass, entry, running)
+
+    kitchen = setup_area_registry["Kitchen"]
+    assert _device(hass, entry, kitchen).area_id == kitchen
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [{"foo": 1}, {"device_ids": None}, {"devices": None}, ["x"], []],
+)
+async def test_a_store_of_the_wrong_shape_is_replaced(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    running: AreaOccupancyCoordinator,
+    setup_area_registry: dict[str, str],
+    hass_storage: dict[str, Any],
+    stored: Any,
+) -> None:
+    """Read as empty and written over, rather than raising on every start."""
+    key = f"{DOMAIN}.device_areas.{entry.entry_id}"
+    hass_storage[key] = {"version": 1, "minor_version": 1, "key": key, "data": stored}
+
+    await async_place_area_devices(hass, entry, running)
+
+    kitchen = setup_area_registry["Kitchen"]
+    assert _device(hass, entry, kitchen).area_id == kitchen
+    assert _device(hass, entry, kitchen).id in hass_storage[key]["data"]["devices"]
 
 
 async def test_nothing_to_place_is_left_alone(
@@ -249,8 +352,8 @@ async def test_a_removed_devices_mark_is_dropped(
     await async_place_area_devices(hass, entry, running)
 
     stored = hass_storage[f"{DOMAIN}.device_areas.{entry.entry_id}"]["data"]
-    assert device.id not in stored["device_ids"]
-    assert len(stored["device_ids"]) == 1
+    assert device.id not in stored["devices"]
+    assert len(stored["devices"]) == 1
 
 
 async def test_own_entities_are_never_offered_as_inputs(

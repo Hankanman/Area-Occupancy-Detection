@@ -4,7 +4,7 @@ This integration creates several entities in Home Assistant to expose the calcul
 
 ## Where They Appear
 
-Each area's device is put in the Home Assistant area it stands for, so its entities show on that area's page and in cards that list an area's entities. This happens once per device, and only if the device has no area: if you move it or clear its area, AOD leaves it that way. All Areas and floor devices have no area.
+Each area's device is put in the Home Assistant area it stands for, so its entities show on that area's page and in cards that list an area's entities. This happens only if the device has no area, and once: if you move it or clear its area, AOD leaves it that way (deleting the Home Assistant area and creating it again counts as a new area). All Areas and floor devices have no area.
 
 ## Primary Entities
 

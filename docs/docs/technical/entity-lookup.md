@@ -18,7 +18,7 @@ Two other kinds of device aggregate several areas and stand for no single one:
 | A floor | `("area_occupancy", "floor_<floor_id>")` |
 
 !!! note
-    Find the device by its identifier, not by the Home Assistant area it is in. AOD puts an area's device in its area once, when the device has none, and the user may move or clear it afterwards. All Areas and floor devices are never put in an area by AOD.
+    Find the device by its identifier, not by the Home Assistant area it is in. AOD puts an area's device in its area when the device has none, and the user may move or clear it afterwards. All Areas and floor devices are never put in an area by AOD.
 
 ## The entities
 
