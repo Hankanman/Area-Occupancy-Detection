@@ -1353,6 +1353,9 @@ class AreaOccupancyPanel extends HTMLElement {
   _focusedControl() {
     const el = this.shadowRoot.activeElement;
     if (!el || !this._content?.contains(el)) return null;
+    if (el.hasAttribute("data-neighbour-suggestion")) {
+      return `[data-neighbour-suggestion="${CSS.escape(el.dataset.neighbourSuggestion)}"][data-key="${CSS.escape(el.dataset.key)}"]`;
+    }
     for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-check-area", "data-prompts-toggle"]) {
       if (el.hasAttribute(attr)) {
         const value = el.getAttribute(attr);
@@ -2772,7 +2775,7 @@ class AreaOccupancyPanel extends HTMLElement {
       })
       .join("");
     return `
-      <ha-card class="plan-suggestions">
+      <ha-card class="plan-suggestions" tabindex="-1">
         <div class="card-header">Doors and neighbours</div>
         <div class="card-content">
           <p class="secondary">Where the doors on the plan and the areas' neighbours disagree. Neighbours are set in each area's settings; nothing changes until you choose.</p>
@@ -2795,16 +2798,27 @@ class AreaOccupancyPanel extends HTMLElement {
         await this._hass.callWS({ type: FLOOR_PLAN_DISMISS, key });
       } else {
         const [a, b] = suggestion.areas;
-        const listed = (id) => state.data.areas.find((x) => x.area_id === id)?.neighbours ?? [];
+        // Each area's neighbours as saved now, not as the plan was fetched:
+        // an earlier change, here or elsewhere, mustn't be written back over.
+        const saved = async (id) => (await this._hass.callWS({ type: SETUP, area_id: id })).adjacent_areas ?? [];
+        const keep = (id, list) => {
+          const area = state.data.areas.find((x) => x.area_id === id);
+          if (area) area.neighbours = [...list];
+        };
         if (suggestion.kind === "add") {
           // Neighbours are mutual: saving one side sets the other too.
-          await this._hass.callWS({ type: SETUP_SAVE, area_id: a, adjacent_areas: [...new Set([...listed(a), b])] });
+          const list = [...new Set([...(await saved(a)), b])];
+          await this._hass.callWS({ type: SETUP_SAVE, area_id: a, adjacent_areas: list });
+          keep(a, list);
+          keep(b, [...new Set([...(state.data.areas.find((x) => x.area_id === b)?.neighbours ?? []), a])]);
         } else {
           // Either side listing the other makes them neighbours: clear both.
           for (const [from, to] of [[a, b], [b, a]]) {
-            if (listed(from).includes(to)) {
-              await this._hass.callWS({ type: SETUP_SAVE, area_id: from, adjacent_areas: listed(from).filter((n) => n !== to) });
+            const list = await saved(from);
+            if (list.includes(to)) {
+              await this._hass.callWS({ type: SETUP_SAVE, area_id: from, adjacent_areas: list.filter((n) => n !== to) });
             }
+            keep(from, list.filter((n) => n !== to));
           }
         }
       }
@@ -2816,6 +2830,22 @@ class AreaOccupancyPanel extends HTMLElement {
       state.suggestBusy = null;
     }
     this._renderPlanFrame();
+    // Keep the keyboard's place: the same button after a failure, else the
+    // next suggestion, else the card. A frame later, once the new card has
+    // rendered its buttons (one not yet rendered can't take focus).
+    requestAnimationFrame(() => {
+      const root = this._content;
+      if (!root || (this.shadowRoot.activeElement && this.shadowRoot.activeElement !== this)) return;
+      const again = state.suggestError
+        ? root.querySelector(`[data-neighbour-suggestion="${CSS.escape(action)}"][data-key="${CSS.escape(key)}"]`)
+        : null;
+      const target = again || root.querySelector("[data-neighbour-suggestion]") || root.querySelector("ha-card.plan-suggestions");
+      try {
+        target?.focus({ preventScroll: true });
+      } catch {
+        // Not rendered yet after all: focus stays on the page.
+      }
+    });
     this._fetchPlan();
   }
 
