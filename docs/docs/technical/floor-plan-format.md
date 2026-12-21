@@ -2,13 +2,22 @@
 
 AOD keeps the home's floor plan in the same layout as [NeonPlan 3D](https://github.com/Mastershort/neonplan3d), the most-used floor plan for Home Assistant. It uses a subset of NeonPlan's building format, with the same names and conventions:
 
-- **Importing a NeonPlan plan** is close to a copy (#965).
+- **A plan drawn in NeonPlan** is used as it is, with nothing to convert (#965).
 - **The format is proven** in thousands of homes.
 - **Other floor plans** have one well-documented layout to read.
 
 The format is data only: AOD uses no NeonPlan code.
 
-The plan is kept in `.storage/area_occupancy.floor_plan`, Store version 2.
+AOD's own plan is kept in `.storage/area_occupancy.floor_plan`, Store version 2.
+
+## Where the plan comes from
+
+When NeonPlan 3D holds a plan on the same Home Assistant, **that plan is AOD's floor plan**, live and read-only. AOD reads `.storage/neonplan3d.building` directly and never writes to it, so there's no copy to fall out of date. Edit the plan in NeonPlan, and the Occupancy page shows the change the next time it loads the plan.
+
+- NeonPlan's plan is used when its file has versions AOD knows (Store version 1, any minor version; building version 1) and at least one room.
+- Otherwise AOD uses its own plan. The page is told why when NeonPlan's file exists but can't be used (`malformed`, `unknown_version` or `empty`).
+- While NeonPlan is the source, AOD's own editor doesn't save: the plan is edited in NeonPlan.
+- Both plans go through the same cleaning, so a damaged room is dropped rather than failing the page, and the home's location is never sent to it.
 
 ## Conventions
 
@@ -65,7 +74,7 @@ NeonPlan allows extra keys on every item, so AOD's additions live alongside Neon
 - **`measured`** on a room: its size was typed in, not estimated.
 - **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics.
 
-Fields AOD doesn't use (furniture, styles, roofs from a NeonPlan import) are kept through AOD's saves.
+Fields AOD doesn't use (furniture, styles, roofs) are kept through AOD's saves.
 
 ## Version 1
 

@@ -1,0 +1,180 @@
+"""NeonPlan 3D's stored plan as the floor plan's source (#965)."""
+
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+from custom_components.area_occupancy.data.neonplan import (
+    NEONPLAN_STORE_KEY,
+    parse_neonplan,
+)
+
+
+def neonplan_store(**building: Any) -> dict[str, Any]:
+    """A synthetic NeonPlan Store file, shaped like a real one.
+
+    Not anyone's home: two floors with rooms at slightly negative
+    coordinates (outlines along the inside faces), rooms on no area, an
+    L-shaped room, and the extra keys NeonPlan keeps on everything.
+    """
+    plan: dict[str, Any] = {
+        "version": 1,
+        "floors": [
+            {
+                "id": "ground",
+                "name": "Ground",
+                "elevation": 0.0,
+                "height": 2.5,
+                "ha_floor": "ground",
+                "cut_height": 1.2,
+                "outdoor": [],
+                "background": None,
+                "start_view": None,
+                "rooms": [
+                    {
+                        "id": "r_0a1b2c3d",
+                        "name": "Living room",
+                        "area_id": "living_room",
+                        # An L: six corners.
+                        "points": [
+                            [-0.01, -0.04],
+                            [4.0, -0.04],
+                            [4.0, 2.5],
+                            [2.5, 2.5],
+                            [2.5, 4.0],
+                            [-0.01, 4.0],
+                        ],
+                        "floor_material": "oak",
+                        "wall_thickness": [None, None, 0.1, None, None, None],
+                        "climate": None,
+                    },
+                    {
+                        "id": "room_stairs1",
+                        "name": "Stairs",
+                        "area_id": None,
+                        "points": [[4.07, 0.0], [5.0, 0.0], [5.0, 2.5], [4.07, 2.5]],
+                    },
+                ],
+                "openings": [
+                    {
+                        "id": "o_11111111",
+                        "room_id": "r_0a1b2c3d",
+                        "edge": 1,
+                        "offset": 1.0,
+                        "width": 0.8,
+                        "type": "door",
+                        "contact": None,
+                    }
+                ],
+                "placements": [],
+                "furniture": [{"id": "f_1", "type": "sofa"}],
+                "walls": [],
+            },
+            {
+                "id": "first",
+                "name": "First",
+                "elevation": 2.62,
+                "height": 2.5,
+                "ha_floor": "first_floor",
+                "rooms": [
+                    {
+                        "id": "r_4e5f6a7b",
+                        "name": "Bedroom",
+                        "area_id": "bedroom",
+                        "points": [
+                            [-0.01, -0.04],
+                            [3.5, -0.04],
+                            [3.5, 3.0],
+                            [-0.01, 3.0],
+                        ],
+                        "hidden": False,
+                    }
+                ],
+                "openings": [],
+                "placements": [],
+            },
+        ],
+        "settings": {
+            "north": 125.0,
+            "units": None,
+            "wall_exterior": 0.35,
+            "wall_interior": 0.075,
+            "grid": 0.05,
+            "roof": {"type": "none"},
+        },
+        "energy": {"meter": None},
+        "presence": [],
+        "card_templates": [],
+    }
+    plan.update(building)
+    return {
+        "version": 1,
+        "minor_version": 2,
+        "key": NEONPLAN_STORE_KEY,
+        "data": {"revision": 42, "building": plan},
+    }
+
+
+def test_a_neonplan_plan_is_read_as_it_is() -> None:
+    store = neonplan_store()
+    before = copy.deepcopy(store)
+    read = parse_neonplan(store)
+
+    assert store == before  # nothing read is changed
+    assert read.reason is None
+    assert read.revision == 42
+    building = read.building
+    assert building is not None
+    assert [(f["id"], f["ha_floor"], f["elevation"]) for f in building["floors"]] == [
+        ("ground", "ground", 0.0),
+        ("first", "first_floor", 2.62),
+    ]
+    living, stairs = building["floors"][0]["rooms"]
+    # The L keeps its corners, negative coordinates included.
+    assert living["points"][0] == [-0.01, -0.04]
+    assert len(living["points"]) == 6
+    assert living["floor_material"] == "oak"
+    assert (stairs["id"], stairs["area_id"]) == ("room_stairs1", None)
+    # NeonPlan's own keys ride along untouched.
+    assert building["floors"][0]["furniture"] == [{"id": "f_1", "type": "sofa"}]
+    assert building["floors"][0]["openings"][0]["type"] == "door"
+    assert building["settings"]["north"] == 125.0
+    assert building["settings"]["units"] is None
+    assert building["settings"]["roof"] == {"type": "none"}
+
+
+def test_a_newer_minor_version_is_read() -> None:
+    store = neonplan_store()
+    store["minor_version"] = 9
+    assert parse_neonplan(store).building is not None
+
+
+def test_what_can_not_be_used_says_why() -> None:
+    assert parse_neonplan(None).reason == "missing"
+    assert parse_neonplan([]).reason == "malformed"
+    assert parse_neonplan({"version": 1, "data": {}}).reason == "malformed"
+    assert (
+        parse_neonplan({"version": 1, "data": {"building": []}}).reason == "malformed"
+    )
+
+    store = neonplan_store()
+    store["version"] = 2
+    assert parse_neonplan(store).reason == "unknown_version"
+    assert parse_neonplan(neonplan_store(version=2)).reason == "unknown_version"
+
+    # NeonPlan installed but nothing drawn: AOD's own plan stays.
+    empty = parse_neonplan(neonplan_store(floors=[]))
+    assert (empty.building, empty.reason) == (None, "empty")
+
+
+def test_a_damaged_room_is_dropped_not_the_plan() -> None:
+    store = neonplan_store()
+    store["data"]["building"]["floors"][1]["rooms"].append(
+        {"id": "r_bad", "name": "Bad", "area_id": "x", "points": [[0, 0]]}
+    )
+    store["data"]["revision"] = True  # not a revision
+    read = parse_neonplan(store)
+    assert read.building is not None
+    assert [r["id"] for r in read.building["floors"][1]["rooms"]] == ["r_4e5f6a7b"]
+    assert read.revision is None

@@ -1,0 +1,81 @@
+"""NeonPlan 3D's stored plan, used as the floor plan's source (#965).
+
+When NeonPlan 3D holds a plan on the same Home Assistant, AOD draws that
+plan, live and read-only, rather than keeping a copy that would drift from
+the user's edits. Since #929, AOD keeps its own plan in the same building
+format, so the plan read here goes through the same ``clean_building`` as
+AOD's own and one drawing path serves both.
+
+This reads NeonPlan's stored JSON as data; no NeonPlan code is used, and
+AOD never writes to the file. The layout read is NeonPlan's Store
+(``.storage/neonplan3d.building``)::
+
+    {"version": 1, "minor_version": 2, "key": "neonplan3d.building",
+     "data": {"revision": 529, "building": {"version": 1, "floors": [...], ...}}}
+
+A newer minor version only adds fields, so it is read; a major version,
+or a building version, AOD doesn't know is not, so AOD never draws half a
+plan it misunderstood.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Final, Literal, cast
+
+from .floor_plan import clean_building
+
+NEONPLAN_STORE_KEY: Final = "neonplan3d.building"
+# The versions this reader knows: the Store's major version and the
+# building's own.
+NEONPLAN_STORE_VERSION: Final = 1
+NEONPLAN_BUILDING_VERSION: Final = 1
+
+# Why NeonPlan's plan isn't the source, when it isn't.
+type NeonPlanReason = Literal["missing", "malformed", "unknown_version", "empty"]
+
+
+@dataclass(frozen=True)
+class NeonPlanRead:
+    """NeonPlan's plan, cleaned, or why it can't be used."""
+
+    building: dict[str, Any] | None
+    revision: int | None = None
+    reason: NeonPlanReason | None = None
+
+
+def parse_neonplan(raw: object) -> NeonPlanRead:
+    """NeonPlan's Store file, already parsed from JSON, as a plan.
+
+    ``raw`` is None when there is no file. The plan is only used when it
+    holds at least one room: an empty NeonPlan doesn't hide AOD's own plan.
+    """
+    if raw is None:
+        return NeonPlanRead(None, reason="missing")
+    if not isinstance(raw, dict):
+        return NeonPlanRead(None, reason="malformed")
+    store = cast("dict[str, object]", raw)
+    data = store.get("data")
+    building = (
+        cast("dict[str, object]", data).get("building")
+        if isinstance(data, dict)
+        else None
+    )
+    if not isinstance(building, dict):
+        return NeonPlanRead(None, reason="malformed")
+    plan = cast("dict[str, object]", building)
+    if (
+        store.get("version") != NEONPLAN_STORE_VERSION
+        or plan.get("version") != NEONPLAN_BUILDING_VERSION
+    ):
+        return NeonPlanRead(None, reason="unknown_version")
+    revision = cast("dict[str, object]", data).get("revision")
+    cleaned = clean_building(plan)
+    if not any(floor["rooms"] for floor in cleaned["floors"]):
+        return NeonPlanRead(None, reason="empty")
+    return NeonPlanRead(
+        cleaned,
+        revision=revision
+        if isinstance(revision, int) and not isinstance(revision, bool)
+        else None,
+    )
