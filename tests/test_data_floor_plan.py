@@ -387,3 +387,61 @@ def test_a_room_the_editor_did_not_move_keeps_its_outline() -> None:
     (lounge,) = after["floors"][0]["rooms"]
     assert lounge["points"] == outline
     assert lounge["measured"] is True
+
+
+def test_floors_keep_one_order_so_reads_and_saves_pick_the_same_room() -> None:
+    upper = _floor(
+        "upstairs", [_room("lounge-up", "lounge", [[0, 0], [2, 0], [2, 2], [0, 2]])]
+    )
+    upper["elevation"] = 2.5
+    ground = _floor(
+        "ground", [_room("lounge", "lounge", [[0, 0], [4, 0], [4, 3], [0, 3]])]
+    )
+    # Stored upper floor first, as another tool might write it.
+    plan = clean_building({"floors": [upper, ground]})
+    assert [f["id"] for f in plan["floors"]] == ["ground", "upstairs"]
+    rects, _ = rects_of(plan)
+    assert rects == {"lounge": [0, 0, 400, 300]}
+    # The same payload twice: both outlines untouched.
+    once = apply_rects(plan, rects, [], CONTEXT)
+    twice = apply_rects(once, rects, [], CONTEXT)
+    assert twice["floors"] == plan["floors"]
+
+
+def test_an_unbound_home_floor_is_shared_and_a_bound_one_is_not_used() -> None:
+    # An imported floor that took the home floor's id but stands for an
+    # HA floor.
+    taken = _floor(HOME_FLOOR_ID, [])
+    taken["ha_floor"] = "ground"
+    taken["furniture"] = [{"id": "sofa"}]
+    plan = clean_building({"floors": [taken]})
+    context = PlanContext(
+        areas={"shed": ("Shed", None), "garage": ("Garage", None)},
+        floors={},
+        home_name="Our House",
+    )
+    after = apply_rects(plan, {"shed": [0, 0, 100, 100]}, [], context)
+    after = apply_rects(
+        after, {"shed": [0, 0, 100, 100], "garage": [0, 0, 200, 200]}, [], context
+    )
+    home = [f for f in after["floors"] if f["ha_floor"] is None]
+    assert [(f["id"], [r["id"] for r in f["rooms"]]) for f in home] == [
+        (f"{HOME_FLOOR_ID}-2", ["shed", "garage"])
+    ]
+    assert next(f for f in after["floors"] if f["id"] == HOME_FLOOR_ID)["rooms"] == []
+
+
+def test_rooms_of_areas_the_editor_does_not_show_are_left_alone() -> None:
+    hall = _room("hall", "hall", [[0, 0], [1, 0], [1, 1], [0, 1]])
+    lounge = _room("lounge", "lounge", [[1, 0], [4, 0], [4, 3], [1, 3]])
+    plan = clean_building({"floors": [_floor("ground", [hall, lounge])]})
+    # The editor shows only AOD's areas and sends the lounge alone; a hall
+    # rectangle it never held must neither delete nor add a room.
+    after = apply_rects(
+        plan,
+        {"lounge": [100, 0, 300, 300], "stray": [0, 0, 100, 100]},
+        [],
+        CONTEXT,
+        {"lounge"},
+    )
+    assert after["floors"][0]["rooms"] == plan["floors"][0]["rooms"]

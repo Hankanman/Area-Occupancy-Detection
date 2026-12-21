@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import re
 from typing import Any, Final, cast
 
 PLAN_VERSION: Final = 1
@@ -188,7 +189,8 @@ def clean_building(raw: object) -> dict[str, Any]:
         if floor is not None and floor["id"] not in seen:
             seen.add(floor["id"])
             floors.append(floor)
-    building["floors"] = floors
+    # One order everywhere, so every read and save picks the same room.
+    building["floors"] = sorted(floors, key=_floor_order)
     geo: object = building.get("geo")
     if geo is not None:
         anchor = cast("dict[str, object]", geo) if isinstance(geo, dict) else {}
@@ -295,6 +297,18 @@ def _keep_floor(floor: dict[str, Any]) -> bool:
     )
 
 
+def _is_home_floor(floor: dict[str, Any]) -> bool:
+    """AOD's floor for areas on no HA floor (suffixed if its id was taken)."""
+    return floor["ha_floor"] is None and bool(
+        re.fullmatch(rf"{re.escape(HOME_FLOOR_ID)}(-\d+)?", floor["id"])
+    )
+
+
+def _floor_order(floor: dict[str, Any]) -> tuple[float, bool, str]:
+    """Lowest first; at one height the home floor last, then by id."""
+    return (floor["elevation"], _is_home_floor(floor), floor["id"])
+
+
 def _first_rooms(building: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Each area's first room in plan order: the one the old editor shows."""
     first: dict[str, dict[str, Any]] = {}
@@ -309,14 +323,14 @@ def _first_rooms(building: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def _floor_to_use(plan: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     """The plan's floor for a new room, adding ``new`` if there is none.
 
-    A floor is found by its HA floor, or for areas on none, by the home
-    floor's id; a different floor already holding that id gets ``new`` a
-    fresh one, so two floors are never merged.
+    A floor is found by its HA floor, or for areas on none, as the home
+    floor (unbound, by id); a different floor already holding that id
+    gets ``new`` a fresh one, so two floors are never merged.
     """
     for floor in plan["floors"]:
         if new["ha_floor"] is not None and floor["ha_floor"] == new["ha_floor"]:
             return floor
-        if new["ha_floor"] is None and floor["id"] == HOME_FLOOR_ID:
+        if new["ha_floor"] is None and _is_home_floor(floor):
             return floor
     taken = {f["id"] for f in plan["floors"]}
     base, n = new["id"], 2
@@ -341,6 +355,7 @@ def apply_rects(
     rects: dict[str, list[int]],
     measured: list[str],
     context: PlanContext,
+    areas: set[str] | None = None,
 ) -> dict[str, Any]:
     """The plan with the old editor's rectangles written into it.
 
@@ -350,14 +365,16 @@ def apply_rects(
     unchanged keeps its own outline. Every other room (tied to no area, an
     area's second, or one the editor can't show) is not the editor's and
     stays; an area with such a room gets no new one from the editor.
-    A floor is dropped only when nothing at all is left on it.
+    ``areas``, when given, are the areas the editor shows (AOD's); rooms
+    of any other area are left alone. A floor is dropped only when nothing at all is left on it.
     """
     plan = clean_building(building)
     first = _first_rooms(plan)
     editable = {
         area_id: id(room)
         for area_id, room in first.items()
-        if rect_is_valid(rect_of(room["points"]))
+        if (areas is None or area_id in areas)
+        and rect_is_valid(rect_of(room["points"]))
     }
     for floor in plan["floors"]:
         rooms: list[dict[str, Any]] = []
@@ -368,14 +385,15 @@ def apply_rects(
             elif area_id in rects:
                 rooms.append(_room_from_rect(room, area_id, rects, measured))
         floor["rooms"] = rooms
-    for area_id in sorted(set(rects) - set(first)):
+    shown = set(rects) if areas is None else set(rects) & areas
+    for area_id in sorted(shown - set(first)):
         floor = _floor_to_use(plan, context.floor_for(area_id))
         name = context.areas.get(area_id, (area_id, None))[0]
         room = {"id": _free_room_id(plan, area_id), "name": name}
         floor["rooms"].append(_room_from_rect(room, area_id, rects, measured))
     plan["floors"] = sorted(
         (f for f in plan["floors"] if _keep_floor(f)),
-        key=lambda f: (f["elevation"], f["id"] == HOME_FLOOR_ID, f["id"]),
+        key=_floor_order,
     )
     return plan
 

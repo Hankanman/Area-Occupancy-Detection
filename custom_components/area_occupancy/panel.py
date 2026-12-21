@@ -1141,8 +1141,16 @@ async def ws_floor_plan_save(
         )
         return
     measured = _saved_measured({"measured": msg["measured"]}, rooms)
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    # The editor shows AOD's areas only: rooms of other areas (from an
+    # import) are not its to remove.
+    shown: set[str] = (
+        {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+        if coordinator is not None
+        else set()
+    )
     building = apply_rects(
-        await _load_building(hass), rooms, measured, _plan_context(hass)
+        await _load_building(hass), rooms, measured, _plan_context(hass), shown
     )
     await _floor_plan_store(hass).async_save(building)
     connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})
