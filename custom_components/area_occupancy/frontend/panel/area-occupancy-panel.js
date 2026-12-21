@@ -46,6 +46,7 @@ import {
 } from "./timeline.js";
 import { activityLabel, nearestPoint, snapPoints, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
 import { connectionLost, errorText } from "./errors.js";
+import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
 import "./floor-plan.js";
 import { isDrawn } from "./plan-geometry.js";
 import "./config.js";
@@ -312,6 +313,7 @@ class AreaOccupancyPanel extends HTMLElement {
       ...panelStyles.slice(0, -1),
       timelineStyle,
       tagsStyle,
+      neighbourStyle,
       ...panelStyles.slice(-1),
     ];
     this._hass = null;
@@ -348,6 +350,9 @@ class AreaOccupancyPanel extends HTMLElement {
     // History for the area tab's timeline: `key` is "<area>|<range>".
     this._timeline = { key: null, history: null, error: null, tried: 0, loading: false };
     this._home = { data: null, error: null, tried: 0, loading: false };
+    // The neighbouring rooms' history under an area's timeline (#838): `key`
+    // is the window it was fetched for, `asked` the one last asked for.
+    this._neighbours = { key: null, history: null, at: 0, error: null, asked: null, tried: 0 };
     // Where the timeline's window ends (epoch ms), or null for live (now).
     this._timelineEnd = null;
     this._timelineModel = null;
@@ -641,8 +646,13 @@ class AreaOccupancyPanel extends HTMLElement {
     if (state.loading) return;
     if (!force && state.key === key) {
       // A past window doesn't change: fetched once (retried only after an error).
-      if (this._timelineEnd !== null && !state.error) return;
-      if (Date.now() - state.tried < TIMELINE_REFRESH_MS) return;
+      if (
+        (this._timelineEnd !== null && !state.error) ||
+        Date.now() - state.tried < TIMELINE_REFRESH_MS
+      ) {
+        this._fetchNeighbours();
+        return;
+      }
     }
     state.loading = true;
     state.tried = Date.now();
@@ -669,6 +679,45 @@ class AreaOccupancyPanel extends HTMLElement {
     Object.assign(state, { key, ...result });
     if (this._timelineSource()) this._renderContent();
     this._fetchTags();
+    this._fetchNeighbours();
+  }
+
+  /** The rooms around the area on show, and the key of their window's history. */
+  _neighbourWindow() {
+    const detail = this._tab === "area" ? this._timelineSource()?.detail : null;
+    const rooms = detail ? neighbourRooms(detail, this._data?.areas) : [];
+    const ids = rooms.map((r) => r.entity_id).join(",");
+    return { rooms, key: `${detail?.area_id}|${this._range}|${this._timelineEnd ?? "live"}|${ids}` };
+  }
+
+  /**
+   * Their history, asked for only after the graph's own, so it never holds
+   * the graph up. A request still pending for another window is left to
+   * finish and its answer dropped.
+   */
+  async _fetchNeighbours() {
+    const { rooms, key } = this._neighbourWindow();
+    const end = this._timelineEnd ?? Date.now();
+    const request = neighbourRequest(rooms, this._range, end);
+    if (!this._hass || !request) return;
+    const state = this._neighbours;
+    if (state.asked === key) {
+      // A past window, once fetched, stays; otherwise throttled like the graph.
+      if (this._timelineEnd !== null && state.key === key && !state.error) return;
+      if (Date.now() - state.tried < TIMELINE_REFRESH_MS) return;
+    }
+    state.asked = key;
+    state.tried = Date.now();
+    let result;
+    try {
+      result = { history: await this._hass.callWS(request), at: end, error: null };
+    } catch (err) {
+      result = { error: errorText(err) };
+    }
+    if (key !== this._neighbourWindow().key) return;
+    if (result.error && state.key !== key) Object.assign(state, { history: null, at: 0 });
+    Object.assign(state, { key, ...result });
+    this._renderContent();
   }
 
   /** The window the area's timeline shows, as [start, end] in ms. */
@@ -1079,9 +1128,11 @@ class AreaOccupancyPanel extends HTMLElement {
     const span = model.end - model.start;
     const a = (Math.min(this._drag.from, this._drag.to) - model.start) / span;
     const b = (Math.max(this._drag.from, this._drag.to) - model.start) / span;
-    const sel = chart.querySelector(".tag-selection");
-    sel.style.insetInlineStart = `${(a * 100).toFixed(3)}%`;
-    sel.style.width = `${((b - a) * 100).toFixed(3)}%`;
+    // Over the graph and each neighbouring room's strip.
+    for (const sel of chart.querySelectorAll(".tag-selection")) {
+      sel.style.insetInlineStart = `${(a * 100).toFixed(3)}%`;
+      sel.style.width = `${((b - a) * 100).toFixed(3)}%`;
+    }
   }
 
   // --- Rendering ---
@@ -1369,7 +1420,7 @@ class AreaOccupancyPanel extends HTMLElement {
     if (el.hasAttribute("data-neighbour-suggestion")) {
       return `[data-neighbour-suggestion="${CSS.escape(el.dataset.neighbourSuggestion)}"][data-key="${CSS.escape(el.dataset.key)}"]`;
     }
-    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-check-area", "data-prompts-toggle"]) {
+    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-check-area", "data-prompts-toggle", "data-neighbour-area"]) {
       if (el.hasAttribute(attr)) {
         const value = el.getAttribute(attr);
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
@@ -1814,6 +1865,7 @@ class AreaOccupancyPanel extends HTMLElement {
       tags: taggable && this._timelineModel
         ? tagRowHtml(this._tags.list, this._timelineModel.start, this._timelineModel.end, drawnEnd, this._tags.suggestions)
         : "",
+      under: taggable && this._timelineModel ? this._neighbourRows() : "",
       ...(help ? { help } : {}),
     });
     let content = body;
@@ -1854,6 +1906,13 @@ class AreaOccupancyPanel extends HTMLElement {
           ${taggable ? this._promptsCard(detail) : ""}
         </div>
       </ha-card>`;
+  }
+
+  /** The neighbouring rooms' strips for the graph being drawn (#838). */
+  _neighbourRows() {
+    const { rooms, key } = this._neighbourWindow();
+    const data = this._neighbours.key === key ? this._neighbours : null;
+    return neighbourHtml(rooms, data, this._timelineModel, this._range, this._timelineEnd);
   }
 
   /** "Was this right?" (#788): the few moments of the last day worth a check. */
@@ -2072,7 +2131,7 @@ class AreaOccupancyPanel extends HTMLElement {
     chart.classList.toggle("hovering", hovering);
     if (!hovering) return;
     const x = ((t - model.start) / (model.end - model.start)) * 100;
-    chart.querySelector(".cursor").style.insetInlineStart = `${x}%`;
+    for (const cursor of chart.querySelectorAll(".cursor")) cursor.style.insetInlineStart = `${x}%`;
     const tooltip = chart.querySelector(".tooltip");
     tooltip.innerHTML = tooltipHtml(model, t, {
       hidden: this._hiddenSeries(),
@@ -3294,6 +3353,15 @@ class AreaOccupancyPanel extends HTMLElement {
       if (event.type === "keydown" && event.key !== "Enter") return;
       event.preventDefault();
       this._showTab(tabLink.dataset.tab);
+      return;
+    }
+    const neighbourRoom = event.target.closest("[data-neighbour-area]");
+    if (neighbourRoom) {
+      // A button, so Enter and Space arrive as clicks. Already on the Area tab.
+      if (event.type !== "click") return;
+      this._selectArea(neighbourRoom.dataset.neighbourArea);
+      // The button goes with the old room: keep the keyboard on the new one's tab.
+      this._areaPicker?.querySelector("ha-tab-group-tab[active]")?.focus();
       return;
     }
     const areaLink = event.target.closest("[data-area]");

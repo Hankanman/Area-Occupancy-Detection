@@ -293,6 +293,18 @@ value, and the key says it is scaled.
 - Its CSS is `timelineCss` in `timeline.js`; the panel adopts it before
   `fallbackStyle`.
 
+#### Neighbouring rooms (Area tab)
+
+`neighbours.js` adds one 14px strip per configured neighbour under the tag
+band (#838), as rows of `.timeline`'s own grid, so they share the graph's
+time axis, window and zoom. Occupied takes HA's occupancy colour, clear the
+plain track, no data a hatch. The room's name (a button that opens it) sits
+beside its strip, above it when narrow. The hover cursor and a dragged tag
+selection run across the strips too. Every neighbour gets a row, in name
+order; one no longer configured is skipped, and with none there is no
+section. Their history is a second `history/history_during_period` request,
+made after the graph's own.
+
 #### Home timeline (Overview)
 
 The same graph at the top of the Overview, for the whole home

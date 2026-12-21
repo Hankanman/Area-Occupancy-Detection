@@ -255,6 +255,24 @@ function runs(pts, end, classify) {
   return out;
 }
 
+/**
+ * One entity's history as runs of `classify(state)` covering `start`..`end`,
+ * with `none` where nothing is known: before its first row and after `until`.
+ */
+export function stateRuns(rows, start, end, until, classify) {
+  const pts = points(rows, start).filter((p) => p.t < until);
+  const out = runs(pts, until, classify);
+  const gap = (from, to) => {
+    if (to <= from) return;
+    const at = out.findIndex((r) => r.from >= to);
+    out.splice(at < 0 ? out.length : at, 0, { from, to, kind: "none" });
+  };
+  const known = out.length ? out[0].from : until;
+  gap(start, known);
+  gap(Math.max(start, until), end);
+  return out;
+}
+
 function isActive(sensor, state) {
   if (sensor.active_range) {
     const v = Number(state);
@@ -547,6 +565,7 @@ export function timelineHtml(
     now = Date.now(),
     probabilityLabel = "Probability",
     tags = "", // the tag band (tags.js), under the time axis
+    under = "", // further rows on the same time axis (neighbours.js)
     help = "Select a sensor in the key to show or hide it. Numeric sensors each have their own scale: their range over this window with 30% room above and below, so small drift stays small and real jumps stand out. Hover for their values; double-click the graph to zoom in there.",
   }
 ) {
@@ -622,6 +641,7 @@ export function timelineHtml(
       <div></div>
       <div class="time-axis">${timeAxis(model, narrow)}</div>
       ${tags ? `<div></div>${tags}` : ""}
+      ${under}
     </div>
     <div class="series-legend">
       <span class="fixed"><span class="key line probability"></span>${escape(probabilityLabel)}</span>
