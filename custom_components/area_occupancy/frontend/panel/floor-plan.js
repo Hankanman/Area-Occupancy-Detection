@@ -29,6 +29,21 @@ import {
   toSaved,
   walls,
 } from "./floor-layout.js";
+import {
+  FINE,
+  GRID,
+  deleteCorner,
+  insertCorner,
+  isRectangle,
+  lShape,
+  moveCorner,
+  moveOutlineWall,
+  newRoom,
+  setWallLength,
+  snapTo,
+  wallLengths,
+  wallLines,
+} from "./outline-edit.js";
 import { drawnFloors, isDrawn, notOnPlan, pathOf, placeOpenings, planBounds } from "./plan-geometry.js";
 
 /** States of a door or window sensor (or a garage door's cover) that mean open. */
@@ -94,6 +109,8 @@ const escape = (text) =>
 // counts as someone moving between them.
 export const MOVE_WINDOW_MS = 120000;
 const PULSE_MS = 1600;
+/** Two presses on one outline handle within this long: a double-click. */
+const DOUBLE_MS = 450;
 // Drawing scale: pixels to a metre. A WC (about 1 x 1.8 m) still has room
 // for its name and bar.
 const PX_PER_M = 72;
@@ -319,6 +336,20 @@ svg.drawn { display: block; overflow: visible; }
 .room.holding path { stroke-dasharray: 8 5; }
 .room.s-unknown { opacity: 0.6; }
 .hatch-lines { stroke: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 35%, transparent); stroke-width: 2; }
+/* Editing a room's outline (#931). The wall lines are wide, invisible
+   targets; the corners are the handles. */
+.room.selected path { stroke: var(--primary-color); stroke-width: 2.5; }
+.outline-edit .o-wall { stroke: transparent; stroke-width: 16; stroke-linecap: round; cursor: move; }
+.outline-edit .o-wall:hover, .outline-edit .o-wall.selected { stroke: color-mix(in srgb, var(--primary-color) 35%, transparent); }
+.outline-edit .o-wall:focus { outline: none; }
+.outline-edit .o-wall:focus-visible { stroke: color-mix(in srgb, var(--primary-color) 55%, transparent); }
+.outline-edit .o-corner { fill: var(--card-background-color, #fff); stroke: var(--primary-color); stroke-width: 2.5; cursor: grab; }
+.outline-edit .o-corner.selected, .outline-edit .o-corner:focus-visible { fill: var(--primary-color); }
+.outline-edit .o-corner:focus { outline: none; }
+.outline-edit .o-length { font-family: inherit; font-size: 11px; fill: var(--secondary-text-color); text-anchor: middle;
+  dominant-baseline: middle; paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 4px; pointer-events: none; }
+.editor .hint.long { flex-basis: 100%; }
+.offplan .chip.add ha-icon { --mdc-icon-size: 16px; }
 .offplan { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px);
   margin-block-start: var(--ha-space-4, 16px); font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
 .offplan .chip { font: inherit; display: inline-flex; gap: 6px; align-items: center; cursor: pointer;
@@ -351,6 +382,15 @@ class AodFloorPlan extends HTMLElement {
     this._note = ""; // why the last change was refused, if it was
     this._selected = null; // the room whose measurements are being edited
     this._walls = {}; // floor_id -> the movable walls drawn, by index
+    // Editing room outlines (#931): on, the room being edited (its id), its
+    // corners as being drawn until the save comes back, and what's picked.
+    this._outlines = false;
+    this._outlineRoom = null;
+    this._outlinePoints = null;
+    this._outlineCorner = null;
+    this._outlineWall = null;
+    this._selectAfter = null; // an area given a new room: picked when it arrives
+    this._frames = {}; // floor id -> where the drawn floor starts, in metres
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("keydown", (e) => this._onKey(e));
     this.shadowRoot.addEventListener("pointerdown", (e) => this._onPointerDown(e));
@@ -401,8 +441,75 @@ class AodFloorPlan extends HTMLElement {
 
   /** The floor_plan command's result: floors, areas, saved rooms. */
   set plan(plan) {
+    if (plan !== this._plan && !this._dragging) {
+      // A plan fetched again holds what was saved: draw from it.
+      this._outlinePoints = null;
+      if (this._selectAfter && plan) {
+        const room = this._firstRooms(plan).get(this._selectAfter);
+        if (room) [this._outlineRoom, this._outlineCorner, this._outlineWall] = [room.id, null, null];
+        this._selectAfter = null;
+      }
+    }
     this._plan = plan;
     this._render();
+  }
+
+  /** Editing room outlines (#931): the drawn plan, with handles. */
+  set outlines(value) {
+    const on = Boolean(value);
+    if (on === this._outlines) return;
+    this._outlines = on;
+    this._outlineRoom = null;
+    this._outlinePoints = null;
+    this._outlineCorner = this._outlineWall = null;
+    this._note = "";
+    if (this._plan) this._render();
+  }
+
+  get outlines() {
+    return this._outlines;
+  }
+
+  /**
+   * What's picked in the outline editor, and why the last change was
+   * refused: the page hands it to the element that replaces this one.
+   */
+  get selection() {
+    return {
+      room: this._outlineRoom,
+      corner: this._outlineCorner,
+      wall: this._outlineWall,
+      note: this._note,
+      after: this._selectAfter,
+      focus: this._focusAfter ?? this._focusedHandle(),
+    };
+  }
+
+  set selection(value) {
+    if (!value) return;
+    this._outlineRoom = value.room ?? null;
+    this._outlineCorner = value.corner ?? null;
+    this._outlineWall = value.wall ?? null;
+    this._note = value.note ?? "";
+    this._selectAfter = value.after ?? null;
+    this._focusAfter = value.focus ?? null;
+  }
+
+  /** A selector for the outline handle or room with keyboard focus, if any. */
+  _focusedHandle() {
+    const el = this.shadowRoot.activeElement;
+    if (!el) return null;
+    if (el.dataset?.corner !== undefined) return `.o-corner[data-corner="${el.dataset.corner}"]`;
+    if (el.dataset?.wall !== undefined && el.classList.contains("o-wall")) return `.o-wall[data-wall="${el.dataset.wall}"]`;
+    if (el.dataset?.roomId) return `.room[data-room-id="${CSS.escape(el.dataset.roomId)}"]`;
+    return null;
+  }
+
+  /** The page couldn't keep the last outline: put the room back, and say why. */
+  outlineRefused(message) {
+    this._outlinePoints = null;
+    this._note = message;
+    if (this._plan) this._render();
   }
 
   get plan() {
@@ -490,7 +597,7 @@ class AodFloorPlan extends HTMLElement {
       this.shadowRoot.innerHTML = "";
       return;
     }
-    this._drawn = plan.drawn ?? isDrawn(plan);
+    this._drawn = this._outlines || (plan.drawn ?? isDrawn(plan));
     if (this._drawn) {
       this._renderDrawn();
       return;
@@ -682,7 +789,23 @@ class AodFloorPlan extends HTMLElement {
    */
   _renderDrawn() {
     const plan = this._plan;
-    const floors = drawnFloors(plan.building, plan.areas, plan.floors);
+    const editing = this._outlines;
+    // Redrawing replaces the handles: focus goes back to the same one.
+    const focusAfter = this._focusAfter ?? (editing ? this._focusedHandle() : null);
+    this._focusAfter = null;
+    // The room being edited, as it's being drawn.
+    const building =
+      editing && this._outlinePoints
+        ? {
+            ...plan.building,
+            floors: plan.building.floors.map((f) => ({
+              ...f,
+              rooms: f.rooms.map((r) => (r.id === this._outlineRoom ? { ...r, points: this._outlinePoints } : r)),
+            })),
+          }
+        : plan.building;
+    const floors = drawnFloors(building, plan.areas, plan.floors);
+    const editable = editing ? new Set([...this._firstRooms(plan).values()].map((r) => r.id)) : new Set();
     // The outside walls, drawn outward from the outlines (NeonPlan's own
     // setting, else a typical 24 cm), and the room they need round the plan.
     const wall = Math.min(0.6, Math.max(0.05, Number(plan.building.settings?.wall_exterior) || 0.24));
@@ -704,6 +827,7 @@ class AodFloorPlan extends HTMLElement {
       const width = (own.maxX - own.minX + 2 * margin) * PX_PER_M;
       const height = (own.maxZ - own.minZ + 2 * margin) * PX_PER_M;
       const origin = { x: own.minX - margin, z: own.minZ - margin };
+      this._frames[floor.id] = origin;
       const roomName = new Map(floor.rooms.map((r) => [r.id, r.name]));
       const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
       const rooms = floor.rooms
@@ -715,12 +839,14 @@ class AodFloorPlan extends HTMLElement {
             this._labels.set(room.area_id, [lx, ly]);
           }
           const attrs = tracked
-            ? ` data-area-id="${escape(room.area_id)}" data-area-name="${escape(room.area.area_name)}" tabindex="0" role="button"`
+            ? ` data-area-id="${escape(room.area_id)}" data-area-name="${escape(room.area.area_name)}" tabindex="0" role="button"${
+                editable.has(room.id) ? ` data-room-id="${escape(room.id)}"` : ""
+              }`
             : ` aria-label="${escape(room.name)}"`;
           // A small room (a WC) shows its name alone.
           const detail = tracked && room.size >= 2.5 ? `<text class="detail" x="${lx}" y="${ly + 16}"></text>` : "";
           return `
-            <g class="room${tracked ? "" : " untracked"}"${attrs}>
+            <g class="room${tracked ? "" : " untracked"}${editing && room.id === this._outlineRoom ? " selected" : ""}"${attrs}>
               <title>${escape(room.name)}${tracked ? "" : " (not tracked by Area Occupancy)"}</title>
               <path d="${pathOf(room.points, origin, PX_PER_M)}"></path>
               <text class="name" x="${lx}" y="${detail ? ly - 2 : ly + 5}">${escape(room.name)}</text>
@@ -745,6 +871,7 @@ class AodFloorPlan extends HTMLElement {
                   .join("")}</g>
                 ${rooms}
                 <g class="openings">${openings.map((o) => openingSvg(o, px, roomName.get(o.room_id))).join("")}</g>
+                ${editing ? this._outlineHandles(floor, px) : ""}
               </svg>
               <svg class="links pulses" width="${width}" height="${height}" aria-hidden="true"></svg>
             </div>
@@ -753,12 +880,17 @@ class AodFloorPlan extends HTMLElement {
     });
     const missing = notOnPlan(plan.building, plan.areas);
     const offplan = missing.length
-      ? `<div class="offplan"><span>Not on the plan:</span>${missing
-          .map((a) => `<button class="chip" data-area-id="${escape(a.area_id)}" data-area-name="${escape(a.area_name)}"><span>${escape(a.area_name)}</span><span class="pct"></span></button>`)
+      ? `<div class="offplan"><span>${editing ? "Add to the plan:" : "Not on the plan:"}</span>${missing
+          .map((a) =>
+            editing
+              ? `<button class="chip add" data-add-room="${escape(a.area_id)}"><ha-icon icon="mdi:plus"></ha-icon><span>${escape(a.area_name)}</span></button>`
+              : `<button class="chip" data-area-id="${escape(a.area_id)}" data-area-name="${escape(a.area_name)}"><span>${escape(a.area_name)}</span><span class="pct"></span></button>`
+          )
           .join("")}</div>`
       : "";
     const untracked = floors.some((f) => f.rooms.some((r) => !r.area));
     this.shadowRoot.innerHTML = `
+      ${editing ? `<div class="note" role="status">${escape(this._note || "")}</div>${this._outlineBar()}` : ""}
       <div class="floors">${html.join("")}</div>
       ${offplan}
       <div class="legend">
@@ -773,6 +905,24 @@ class AodFloorPlan extends HTMLElement {
     this._fit();
     this._updateDrawn();
     this._updateOpenings();
+    if (focusAfter) this._focusSoon(focusAfter);
+  }
+
+  /**
+   * Focus a handle by its selector. In a card the page has just made, nothing
+   * can take focus until the card renders its slot, a frame or two later:
+   * try again for a few frames, unless focus has moved on meanwhile.
+   */
+  _focusSoon(selector, tries = 4) {
+    const target = this.shadowRoot.querySelector(selector);
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    if (this.shadowRoot.activeElement === target || tries <= 0) return;
+    requestAnimationFrame(() => {
+      const active = this.shadowRoot.activeElement;
+      if (active && this.shadowRoot.contains(active)) return;
+      this._focusSoon(selector, tries - 1);
+    });
   }
 
   /** Home Assistant, for the door and window sensors' states. */
@@ -800,7 +950,8 @@ class AodFloorPlan extends HTMLElement {
       const state = roomState(live);
       const isRoom = el.classList.contains("room");
       const holding = live?.method === "tracker" && live?.tracker?.holding;
-      el.setAttribute("class", `${isRoom ? "room" : "chip"} s-${state.key}${holding ? " holding" : ""}`);
+      const selected = isRoom && this._outlines && el.dataset.roomId === this._outlineRoom;
+      el.setAttribute("class", `${isRoom ? "room" : "chip"} s-${state.key}${holding ? " holding" : ""}${selected ? " selected" : ""}`);
       const pct = live ? `${Math.round(Number(live.probability ?? 0) * 100)}%` : "";
       const detail = el.querySelector(isRoom ? ".detail" : ".pct");
       if (detail) detail.textContent = isRoom ? [state.label, pct].filter(Boolean).join(" · ") : pct;
@@ -845,9 +996,330 @@ class AodFloorPlan extends HTMLElement {
     animation.onfinish = () => dot.remove();
   }
 
+  // --- Room outlines (#931) ---
+
+  /**
+   * Each AOD area's first room in the stored plan's order: the one the
+   * server's save_outline changes, so the only one that can be edited.
+   */
+  _firstRooms(plan) {
+    const aod = new Set((plan.areas || []).map((a) => a.area_id));
+    const first = new Map();
+    for (const floor of plan.building?.floors || []) {
+      for (const room of floor.rooms || []) {
+        if (room.area_id && aod.has(room.area_id) && !first.has(room.area_id)) first.set(room.area_id, room);
+      }
+    }
+    return first;
+  }
+
+  /** The room being edited, as stored, with its corners as drawn now. */
+  _outlineTarget() {
+    if (!this._outlineRoom || !this._plan?.building) return null;
+    for (const floor of this._plan.building.floors || []) {
+      const room = (floor.rooms || []).find((r) => r.id === this._outlineRoom);
+      if (room) return { floor, room, points: this._outlinePoints || room.points };
+    }
+    return null;
+  }
+
+  /** The selected room's walls (wide grab lines, with lengths) and corners. */
+  _outlineHandles(floor, px) {
+    const target = this._outlineTarget();
+    if (!target || !floor.rooms.some((r) => r.id === target.room.id)) return "";
+    const { points } = target;
+    const n = points.length;
+    const lengths = wallLengths(points);
+    const walls = points
+      .map((p, i) => {
+        const [x1, y1] = px(p);
+        const [x2, y2] = px(points[(i + 1) % n]);
+        const label = `${lengths[i].toFixed(2)} m`;
+        return `<line class="o-wall${i === this._outlineWall ? " selected" : ""}" data-wall="${i}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
+            tabindex="0" role="button" aria-label="Wall ${i + 1} of ${n}, ${label}"></line>
+          <text class="o-length" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2}">${label}</text>`;
+      })
+      .join("");
+    const corners = points
+      .map((p, i) => {
+        const [x, y] = px(p);
+        return `<circle class="o-corner${i === this._outlineCorner ? " selected" : ""}" data-corner="${i}" cx="${x}" cy="${y}" r="7"
+          tabindex="0" role="button" aria-label="Corner ${i + 1} of ${n}"></circle>`;
+      })
+      .join("");
+    return `<g class="outline-edit">${walls}${corners}</g>`;
+  }
+
+  /** What can be done to the selected room, or how to start. */
+  _outlineBar() {
+    const target = this._outlineTarget();
+    if (!target) {
+      return `<div class="editor" role="group" aria-label="Room outlines">
+        <span class="hint long">Select a room to change its shape. Double-click a wall to add a corner, or a corner to remove it.
+        Rooms not on the plan yet are listed under it.</span></div>`;
+    }
+    const { room, points } = target;
+    const name = this._plan.areas.find((a) => a.area_id === room.area_id)?.area_name ?? room.name;
+    const wall = this._outlineWall;
+    const length = wall !== null && wall < points.length ? wallLengths(points)[wall] : null;
+    return `
+      <div class="editor" role="group" aria-label="${escape(`Shape of ${name}`)}">
+        <div class="what">${escape(name)}
+          <span class="hint">${room.measured ? "Measured" : "Estimated"} · ${points.length} corners. Select a wall to type its length.</span></div>
+        ${
+          length !== null
+            ? `<label>Wall ${wall + 1} (m)<input name="length" type="number" inputmode="decimal" min="0.1" max="100" step="0.01" value="${length.toFixed(2)}"></label>
+               <button type="button" data-outline-action="length">${room.measured ? "Update" : "Set as measured"}</button>`
+            : ""
+        }
+        ${isRectangle(points) ? `<button type="button" class="plain" data-outline-action="lshape">Make an L</button>` : ""}
+        ${this._outlineCorner !== null && this._outlineCorner < points.length && points.length > 3 ? `<button type="button" class="plain" data-outline-action="delete">Delete corner ${this._outlineCorner + 1}</button>` : ""}
+        <button type="button" class="plain" data-outline-action="close">Close</button>
+      </div>`;
+  }
+
+  /** Draw the room's new corners, and ask the page to keep them. */
+  _saveOutline(points, { measured, focus, areaId } = {}) {
+    const target = areaId ? null : this._outlineTarget();
+    const area = areaId ?? target?.room.area_id;
+    if (!area) return;
+    if (target) this._outlinePoints = points;
+    else this._selectAfter = area;
+    this._note = "";
+    this._focusAfter = focus ?? null;
+    this._renderDrawn();
+    this.dispatchEvent(
+      new CustomEvent("outline-save", {
+        detail: { area_id: area, points, measured: measured ?? target?.room.measured === true },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  /** A pointer's place on a drawn floor, in metres. */
+  _metres(event, floorId) {
+    const plan = this.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(floorId)}"]`);
+    const origin = this._frames[floorId];
+    if (!plan || !origin) return null;
+    const box = plan.getBoundingClientRect();
+    const scale = box.width / Number(plan.dataset.width) || 1;
+    return [origin.x + (event.clientX - box.left) / scale / PX_PER_M, origin.z + (event.clientY - box.top) / scale / PX_PER_M];
+  }
+
+  /** Other rooms' wall lines on the floor being edited, to line up with. */
+  _lines(target) {
+    return wallLines(target.floor.rooms.filter((r) => r.id !== target.room.id).map((r) => r.points));
+  }
+
+  /** Pick, then drag, a corner or a wall of the selected room. */
+  _outlinePointer(event) {
+    const corner = event.target.closest?.(".o-corner");
+    const wallLine = event.target.closest?.(".o-wall");
+    const target = this._outlineTarget();
+    if ((!corner && !wallLine) || !target || event.button !== 0) return;
+    event.preventDefault();
+    const floorId = event.target.closest(".plan")?.dataset.floor;
+    const start = this._metres(event, floorId);
+    if (!start) return;
+    const from = target.points.map((p) => [...p]);
+    const lines = this._lines(target);
+    const i = Number((corner ?? wallLine).dataset[corner ? "corner" : "wall"]);
+    // A second press on the same handle soon after: a double-click. (The
+    // first press redraws the handles, so the browser's dblclick never comes.)
+    const key = `${corner ? "corner" : "wall"}:${i}`;
+    const now = event.timeStamp;
+    const double = this._lastPress?.key === key && now - this._lastPress.at < DOUBLE_MS;
+    this._lastPress = { key, at: now };
+    if (double) {
+      this._lastPress = null;
+      if (corner) {
+        if (target.points.length > 3) {
+          this._outlineCorner = null;
+          this._saveOutline(deleteCorner(target.points, i));
+        }
+      } else {
+        this._outlineCorner = i + 1;
+        this._outlineWall = null;
+        this._saveOutline(insertCorner(target.points, i, start), { focus: `.o-corner[data-corner="${i + 1}"]` });
+      }
+      return;
+    }
+    this._outlineCorner = corner ? i : null;
+    this._outlineWall = corner ? null : i;
+    let moved = false;
+    this.setPointerCapture(event.pointerId);
+    this._dragging = true;
+    const onMove = (e) => {
+      const at = this._metres(e, floorId);
+      if (!at) return;
+      const grid = e.shiftKey ? FINE : GRID;
+      let points;
+      if (corner) {
+        const to = [snapTo(at[0], lines.xs, grid), snapTo(at[1], lines.zs, grid)];
+        points = moveCorner(from, i, to, e.shiftKey);
+      } else {
+        const [a, b] = [from[i], from[(i + 1) % from.length]];
+        const level = Math.abs(a[1] - b[1]) < 1e-6;
+        const upright = Math.abs(a[0] - b[0]) < 1e-6;
+        let by;
+        if (level) by = snapTo(a[1] + at[1] - start[1], lines.zs, grid) - a[1];
+        else if (upright) by = snapTo(a[0] + at[0] - start[0], lines.xs, grid) - a[0];
+        else {
+          const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          const [nx, nz] = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+          by = Math.round(((at[0] - start[0]) * nx + (at[1] - start[1]) * nz) / grid) * grid;
+        }
+        const result = moveOutlineWall(from, i, by);
+        points = result.points;
+        this._outlineWall = result.wall;
+      }
+      moved = moved || JSON.stringify(points) !== JSON.stringify(from);
+      this._outlinePoints = points;
+      this._renderDrawn();
+    };
+    const onUp = () => {
+      this.removeEventListener("pointermove", onMove);
+      this.removeEventListener("pointerup", onUp);
+      this.removeEventListener("pointercancel", onUp);
+      this._dragging = false;
+      const kind = corner ? "corner" : "wall";
+      const index = corner ? this._outlineCorner : this._outlineWall;
+      if (moved) {
+        this._lastPress = null;
+        this._saveOutline(this._outlinePoints, { focus: `.o-${kind}[data-${kind}="${index}"]` });
+      } else {
+        this._focusAfter = `.o-${kind}[data-${kind}="${index}"]`;
+        this._renderDrawn();
+      }
+    };
+    this.addEventListener("pointermove", onMove);
+    this.addEventListener("pointerup", onUp);
+    this.addEventListener("pointercancel", onUp);
+  }
+
+  /** The outline editor's buttons, rooms and chips. True when handled. */
+  _outlineClick(event) {
+    const action = event.target.closest?.("[data-outline-action]")?.dataset.outlineAction;
+    const target = this._outlineTarget();
+    if (action) {
+      if (action === "close") {
+        this._outlineRoom = null;
+        this._outlineCorner = this._outlineWall = null;
+        this._renderDrawn();
+      } else if (target && action === "lshape") {
+        this._saveOutline(lShape(target.points));
+      } else if (target && action === "delete" && this._outlineCorner !== null) {
+        const points = deleteCorner(target.points, this._outlineCorner);
+        this._outlineCorner = null;
+        this._saveOutline(points);
+      } else if (target && action === "length") {
+        this._applyWallLength();
+      }
+      return true;
+    }
+    const add = event.target.closest?.("[data-add-room]");
+    if (add) {
+      const areaId = add.dataset.addRoom;
+      const area = this._plan.areas.find((a) => a.area_id === areaId);
+      // On the area's floor in the plan, if it has one, right of its rooms.
+      const floor = (this._plan.building?.floors || []).find((f) => f.ha_floor && f.ha_floor === area?.floor_id);
+      this._saveOutline(newRoom((floor?.rooms || []).map((r) => r.points)), { areaId });
+      return true;
+    }
+    const room = event.target.closest?.(".room[data-room-id]");
+    if (room) {
+      if (room.dataset.roomId !== this._outlineRoom) {
+        this._outlineRoom = room.dataset.roomId;
+        this._outlinePoints = null;
+        this._outlineCorner = this._outlineWall = null;
+        this._note = "";
+        this._focusAfter = `.room[data-room-id="${CSS.escape(room.dataset.roomId)}"]`;
+        this._renderDrawn();
+      }
+      return true;
+    }
+    return Boolean(event.target.closest?.(".outline-edit, .room"));
+  }
+
+  /** The selected wall made the length typed in; the room is then measured. */
+  _applyWallLength() {
+    const target = this._outlineTarget();
+    const wall = this._outlineWall;
+    if (!target || wall === null) return;
+    const raw = String(this.shadowRoot.querySelector('.editor input[name="length"]')?.value ?? "").replace(",", ".");
+    const length = raw.trim() ? Number(raw) : NaN;
+    if (!(length >= 0.1 && length <= 100)) {
+      this._note = "A wall's length goes from 0.1 m to 100 m.";
+      this._renderDrawn();
+      return;
+    }
+    this._saveOutline(setWallLength(target.points, wall, length), { measured: true });
+  }
+
+  /** Keys on the outline: arrows move, Delete removes a corner, Escape lets go. */
+  _outlineKey(event) {
+    if (event.target.closest?.(".editor")) {
+      if (event.key === "Enter" && event.target.matches("input")) {
+        event.preventDefault();
+        this._applyWallLength();
+      }
+      return;
+    }
+    const target = this._outlineTarget();
+    const room = event.target.closest?.(".room[data-room-id]");
+    if (room && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      this._outlineClick(event);
+      return;
+    }
+    if (event.key === "Escape" && target) {
+      event.preventDefault();
+      this._outlineRoom = null;
+      this._outlineCorner = this._outlineWall = null;
+      this._renderDrawn();
+      return;
+    }
+    const corner = event.target.closest?.(".o-corner");
+    const wallLine = event.target.closest?.(".o-wall");
+    if (!target || (!corner && !wallLine)) return;
+    const moves = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const step = event.shiftKey ? FINE : GRID;
+    if (corner) {
+      const i = Number(corner.dataset.corner);
+      this._outlineCorner = i;
+      this._outlineWall = null;
+      if ((event.key === "Delete" || event.key === "Backspace") && target.points.length > 3) {
+        event.preventDefault();
+        this._outlineCorner = null;
+        this._saveOutline(deleteCorner(target.points, i));
+        return;
+      }
+      const move = moves[event.key];
+      if (!move) return;
+      event.preventDefault();
+      const [x, z] = target.points[i];
+      const to = [Math.round((x + move[0] * step) * 1000) / 1000, Math.round((z + move[1] * step) * 1000) / 1000];
+      this._saveOutline(moveCorner(target.points, i, to, event.shiftKey), { focus: `.o-corner[data-corner="${i}"]` });
+      return;
+    }
+    const i = Number(wallLine.dataset.wall);
+    const [a, b] = [target.points[i], target.points[(i + 1) % target.points.length]];
+    const level = Math.abs(a[1] - b[1]) < 1e-6;
+    const move = moves[event.key];
+    // A level wall moves up and down, an upright one left and right.
+    if (!move || (level ? !move[1] : !move[0])) return;
+    event.preventDefault();
+    const { points, wall } = moveOutlineWall(target.points, i, (level ? move[1] : move[0]) * step);
+    this._outlineWall = wall;
+    this._outlineCorner = null;
+    this._saveOutline(points, { focus: `.o-wall[data-wall="${wall}"]` });
+  }
+
   // --- Interaction ---
 
   _onClick(event) {
+    if (this._outlines && this._outlineClick(event)) return;
     const action = event.target.closest?.("[data-edit-action]")?.dataset.editAction;
     if (action) {
       if (action === "apply") this._applyMeasurements();
@@ -873,6 +1345,10 @@ class AodFloorPlan extends HTMLElement {
   }
 
   _onKey(event) {
+    if (this._outlines) {
+      this._outlineKey(event);
+      return;
+    }
     if (event.target.closest?.(".editor")) {
       if (event.key === "Enter" && event.target.matches("input")) {
         event.preventDefault();
@@ -923,6 +1399,10 @@ class AodFloorPlan extends HTMLElement {
   }
 
   _onPointerDown(event) {
+    if (this._outlines) {
+      this._outlinePointer(event);
+      return;
+    }
     if (!this._editing || event.button !== 0) return;
     const handle = event.target.closest?.(".handle[data-wall]");
     if (handle) {

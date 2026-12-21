@@ -57,6 +57,7 @@ const OVERVIEW = "area_occupancy/overview";
 const FLOOR_PLAN = "area_occupancy/floor_plan";
 const FLOOR_PLAN_SAVE = "area_occupancy/floor_plan/save";
 const FLOOR_PLAN_DISMISS = "area_occupancy/floor_plan/dismiss_suggestion";
+const FLOOR_PLAN_OUTLINE = "area_occupancy/floor_plan/save_outline";
 const AREA = "area_occupancy/area";
 const SETUP = "area_occupancy/area/setup";
 const SETUP_SAVE = "area_occupancy/area/setup/save";
@@ -1222,6 +1223,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._content.addEventListener("rooms-changed", (event) =>
       this._savePlan(event.detail?.rooms ?? {}, event.detail?.measured ?? [])
     );
+    this._content.addEventListener("outline-save", (event) => this._saveOutline(event.detail ?? {}));
     this._content.addEventListener("wa-tab-show", (event) => {
       if (!event.target.classList.contains("area-picker")) return;
       this._selectArea(event.detail?.name);
@@ -1309,6 +1311,8 @@ class AreaOccupancyPanel extends HTMLElement {
     // Redrawing replaces every control, so keyboard focus would fall back to
     // the page: note which control had it and give it to its replacement.
     const focused = this._focusedControl();
+    // The outline editor's selection, carried to the element that replaces it.
+    const selection = this._plan.outlines ? this._planElement()?.selection : null;
     // New cards lay out a frame later, so the page is briefly short and the
     // scroll would jump to the top (#800): hold its height until they have.
     content.style.minHeight = `${content.offsetHeight}px`;
@@ -1319,6 +1323,8 @@ class AreaOccupancyPanel extends HTMLElement {
     if (plan) {
       // Areas first: a plan given its rooms then notes no movement.
       plan.areas = this._data?.areas ?? [];
+      plan.outlines = Boolean(this._plan.outlines);
+      plan.selection = selection;
       plan.plan = this._plan.data;
       plan.editing = this._plan.editing;
     }
@@ -2685,6 +2691,43 @@ class AreaOccupancyPanel extends HTMLElement {
     if (this._tab === "plan" && state.saveError !== before) this._renderPlanFrame();
   }
 
+  /**
+   * Into or out of editing room shapes (#931). A sketch not saved yet is
+   * saved first, so every room it shows is on the plan to be reshaped.
+   */
+  async _toggleOutlines() {
+    const state = this._plan;
+    state.outlines = !state.outlines;
+    state.editing = false;
+    if (state.outlines && state.data && !state.data.drawn) {
+      const rooms = this._planElement()?.rooms;
+      if (rooms && Object.keys(rooms).length) await this._savePlan(rooms, state.data.measured ?? []);
+      this._fetchPlan();
+    }
+    this._renderPlanFrame();
+  }
+
+  /** Keep one room's new shape; the server checks it first. */
+  async _saveOutline({ area_id: areaId, points, measured }) {
+    const state = this._plan;
+    if (!areaId || !Array.isArray(points)) return;
+    state.revision = (state.revision ?? 0) + 1;
+    state.saving = (state.saving ?? 0) + 1;
+    try {
+      await this._hass.callWS({ type: FLOOR_PLAN_OUTLINE, area_id: areaId, points, measured: Boolean(measured) });
+    } catch (err) {
+      this._planElement()?.outlineRefused(errorText(err));
+    } finally {
+      state.saving -= 1;
+    }
+    // The plan as saved: the new shape, the frame round it, the labels.
+    state.again = true;
+    if (!state.saving && !state.loading) {
+      state.again = false;
+      this._fetchPlan();
+    }
+  }
+
   /** Redraw the plan's card around a fresh element (its buttons changed). */
   _renderPlanFrame() {
     const plan = this._planElement();
@@ -2707,15 +2750,24 @@ class AreaOccupancyPanel extends HTMLElement {
     // the arranging help stays with no button to close it.
     if (drawn) state.editing = false;
     const fromNeon = state.data.source === "neonplan";
+    // Shapes are edited on AOD's own plan only; NeonPlan's is edited there.
+    if (fromNeon) state.outlines = false;
     const noNeighbours = !drawn && state.data.areas.every((a) => !a.neighbours.length);
-    const actions = admin && !drawn
-      ? `
-        <div class="card-actions">
-          <ha-button appearance="plain" data-plan-action="arrange">${state.editing ? "Done" : "Arrange rooms"}</ha-button>
-          <ha-button appearance="plain" data-plan-action="auto"
-            title="Forget the arrangement and any measurements, and sketch the plan again">Auto arrange</ha-button>
-        </div>`
-      : "";
+    const buttons = [];
+    if (admin && !drawn && !state.outlines) {
+      buttons.push(
+        `<ha-button appearance="plain" data-plan-action="arrange">${state.editing ? "Done" : "Arrange rooms"}</ha-button>`,
+        `<ha-button appearance="plain" data-plan-action="auto"
+            title="Forget the arrangement and any measurements, and sketch the plan again">Auto arrange</ha-button>`
+      );
+    }
+    if (admin && !fromNeon && !state.editing) {
+      buttons.push(
+        `<ha-button appearance="plain" data-plan-action="outlines"
+            title="Give rooms any shape: an L, a bay, a sloping wall">${state.outlines ? "Done" : "Edit shapes"}</ha-button>`
+      );
+    }
+    const actions = buttons.length ? `<div class="card-actions">${buttons.join("")}</div>` : "";
     return `
       <div class="section">
         <ha-card class="plan-card" tabindex="-1">
@@ -2731,6 +2783,7 @@ class AreaOccupancyPanel extends HTMLElement {
               kind until you measure them. Select a room for its details.`
               }
             </p>
+            ${state.outlines ? `<ha-alert alert-type="info">Select a room, then drag its corners and walls. Walls stay square unless you hold Shift, and line up with the rooms next to them. Each change is checked and saved for everyone; one that would cross a wall or overlap another room is refused, with the reason.</ha-alert>` : ""}
             ${state.editing ? `<ha-alert alert-type="info">Drag a wall to resize the rooms either side of it. Select a room to type in its measured width and depth; a measured room keeps its size. Drag a room onto another, or focus it and use the arrow keys, to swap the two. Changes that would part neighbours are refused. The plan is saved for everyone.</ha-alert>` : ""}
             ${state.saveError ? `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
             ${noNeighbours ? `<ha-alert alert-type="info">No area has neighbours set, so the rooms stand apart. Set them in each area's options under Adjacent Areas.</ha-alert>` : ""}
@@ -3116,6 +3169,8 @@ class AreaOccupancyPanel extends HTMLElement {
         // saved rooms.
         this._plan.editing = false;
         this._savePlan({}).then(() => this._renderPlanFrame());
+      } else if (planAction.dataset.planAction === "outlines") {
+        this._toggleOutlines();
       }
       return;
     }
