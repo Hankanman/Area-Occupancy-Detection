@@ -426,7 +426,7 @@ class AodFloorPlan extends HTMLElement {
       this.shadowRoot.innerHTML = "";
       return;
     }
-    this._drawn = isDrawn(plan);
+    this._drawn = plan.drawn ?? isDrawn(plan);
     if (this._drawn) {
       this._renderDrawn();
       return;

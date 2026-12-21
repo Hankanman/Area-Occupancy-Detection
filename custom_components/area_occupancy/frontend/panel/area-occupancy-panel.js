@@ -2617,6 +2617,9 @@ class AreaOccupancyPanel extends HTMLElement {
     const revision = state.revision ?? 0;
     try {
       const data = await this._hass.callWS({ type: FLOOR_PLAN });
+      // Drawn or sketched is the fetched plan's: a save then rewrites the
+      // rectangles before the next fetch, and mustn't flip the card.
+      data.drawn = isDrawn(data);
       if ((state.revision ?? 0) === revision || !state.data) state.data = data;
       state.error = null;
     } catch (err) {
@@ -2665,7 +2668,10 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     const admin = Boolean(this._hass?.user?.is_admin);
     // The stored plan drawn as it is (#970): read-only here, so no arranging.
-    const drawn = isDrawn(state.data);
+    const drawn = state.data.drawn ?? isDrawn(state.data);
+    // A drawn plan has no arranging: leave it, or rooms stop opening and
+    // the arranging help stays with no button to close it.
+    if (drawn) state.editing = false;
     const fromNeon = state.data.source === "neonplan";
     const noNeighbours = !drawn && state.data.areas.every((a) => !a.neighbours.length);
     const actions = admin && !drawn

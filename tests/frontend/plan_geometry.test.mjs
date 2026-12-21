@@ -120,7 +120,12 @@ test("every floor shares one box, and areas missing from the plan are listed", (
 
 test("the stored plan is drawn when the sketch can't hold it", () => {
   const rect = { id: "r", area_id: "lounge", points: SQUARE };
-  const own = { source: "aod", rooms: { lounge: [0, 0, 300, 300] }, building: { floors: [{ rooms: [rect] }] } };
+  const own = {
+    source: "aod",
+    areas: [{ area_id: "lounge" }, { area_id: "hall" }],
+    rooms: { lounge: [0, 0, 300, 300] },
+    building: { floors: [{ rooms: [rect] }] },
+  };
   // AOD's own rectangles: the sketch, with its editor.
   assert.equal(isDrawn(own), false);
   assert.equal(isDrawn({ ...own, building: undefined }), false);
@@ -128,4 +133,7 @@ test("the stored plan is drawn when the sketch can't hold it", () => {
   assert.equal(isDrawn({ ...own, source: "neonplan" }), true);
   assert.equal(isDrawn({ ...own, building: { floors: [{ rooms: [rect, { id: "s", area_id: null, points: SQUARE }] }] } }), true);
   assert.equal(isDrawn({ ...own, rooms: {} }), true);
+  // A room of an area AOD no longer has doesn't take the editor away.
+  const gone = { id: "g", area_id: "old_area", points: SQUARE };
+  assert.equal(isDrawn({ ...own, building: { floors: [{ rooms: [rect, gone] }] } }), false);
 });

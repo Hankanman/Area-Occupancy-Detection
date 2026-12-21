@@ -92,14 +92,23 @@ export function labelPoint(points) {
 
 /**
  * Whether the page draws the stored plan as it is, rather than its own
- * sketch: when NeonPlan is the source, or when AOD's plan has any room its
- * rectangle editor doesn't hold (tied to no AOD area, or not a rectangle).
+ * sketch: when NeonPlan is the source, or when AOD's plan has a room its
+ * rectangle editor doesn't hold. That is a room on no area (stairs, say),
+ * or one of AOD's areas whose room isn't a rectangle. A room of an area AOD
+ * no longer has is left out: it would otherwise take the editor away for
+ * good, with nothing on the page to remove it.
+ *
+ * Decided once per fetch (the panel keeps it as `drawn`): a save changes
+ * the rectangles before the plan is fetched again.
  */
 export function isDrawn(plan) {
   if (!plan?.building) return false;
   if (plan.source === "neonplan") return true;
   const held = plan.rooms || {};
-  return (plan.building.floors || []).some((f) => (f.rooms || []).some((r) => !r.area_id || !(r.area_id in held)));
+  const aod = new Set((plan.areas || []).map((a) => a.area_id));
+  return (plan.building.floors || []).some((f) =>
+    (f.rooms || []).some((r) => !r.area_id || (aod.has(r.area_id) && !(r.area_id in held)))
+  );
 }
 
 /**
