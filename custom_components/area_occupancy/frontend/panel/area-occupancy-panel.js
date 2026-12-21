@@ -1305,9 +1305,10 @@ class AreaOccupancyPanel extends HTMLElement {
     const notice = this._renderNotice();
     const current = this._tab === "plan" && !notice ? this._planElement() : null;
     // Editing shapes, a refetched plan goes to the element in place, so a
-    // drag under way, the selection and the focus all carry on.
+    // drag under way, the selection and the focus all carry on. A card that
+    // should change waits until nothing is being dragged or typed.
     const sameFrame = this._plan.frameKey === this._planFrameKey();
-    if (current && (current.plan === this._plan.data || (this._plan.outlines && this._plan.data && sameFrame))) {
+    if (current && (current.plan === this._plan.data || (this._plan.outlines && this._plan.data && (sameFrame || current.busy)))) {
       current.areas = this._data?.areas ?? [];
       if (current.plan !== this._plan.data) current.plan = this._plan.data;
       if (this._plan.outlines) this._plan.selection = current.selection;
@@ -2771,7 +2772,7 @@ class AreaOccupancyPanel extends HTMLElement {
       const reply = await this._hass.callWS(message);
       kept?.(reply);
     } catch (err) {
-      this._planElement()?.outlineRefused(errorText(err), seq);
+      this._planElement()?.outlineRefused(errorText(err), seq, message.type !== FLOOR_PLAN_OUTLINE);
     } finally {
       state.saving -= 1;
     }

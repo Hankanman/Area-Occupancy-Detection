@@ -23,13 +23,14 @@ const element = (openings = [{ ...DOOR }], points = [[0, 0], [4, 0], [4, 3], [0,
     _openingDraft: null,
     _frames: { g: { x: 0, z: 0 } },
     _plan: { areas: [{ area_id: "hall", area_name: "Hall" }], building: { floors: [{ id: "g", rooms: [{ id: "a", area_id: "hall", points }], openings }] } },
-    _renderDrawn() {},
+    draws: 0,
+    _renderDrawn: () => (el.draws += 1),
     dispatchEvent: (e) => el.sent.push([e.type, e.detail]),
     setPointerCapture() {},
     addEventListener: (type, fn) => (listeners[type] = fn),
     removeEventListener: (type) => delete listeners[type],
     // The plan drawn at 72 px a metre, unzoomed.
-    shadowRoot: { querySelector: () => ({ dataset: { width: 288 }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 288 }) }) },
+    shadowRoot: { querySelectorAll: () => [], querySelector: () => ({ dataset: { width: 288 }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 288 }) }) },
   };
   return el;
 };
@@ -38,7 +39,7 @@ const target = (matches) => ({
   matches: () => false,
   closest: (selector) => Object.entries(matches).find(([s]) => selector.split(", ").includes(s))?.[1] ?? null,
 });
-const onDoor = { ".o-opening": { dataset: { opening: "d" } }, ".plan": { dataset: { floor: "g" } } };
+const onDoor = { ".o-opening": { dataset: { opening: "d" }, classList: { add() {} } }, ".plan": { dataset: { floor: "g" } } };
 const press = (key, matches = onDoor, more = {}) => ({ key, target: target(matches), preventDefault() {}, ...more });
 const change = (el, name, value) => layer.change(el, { target: target({ ".openings-editor select": { name, value } }) });
 const add = (el, kind) => layer.click(el, { target: target({ "[data-opening-add]": { dataset: { openingAdd: kind } } }) });
@@ -125,4 +126,28 @@ test("a press picks a door; only a real drag moves it", () => {
   el.listeners.pointermove(at(144)); // a metre down
   el.listeners.pointerup(at(144));
   assert.deepEqual(savedBy(el), [["opening-save", { id: "d", offset: 2 }]]);
+});
+
+test("a press doesn't redraw the plan: that would end a finger's drag", () => {
+  const el = element();
+  layer.pointerdown(el, { clientX: 288, clientY: 72, button: 0, pointerId: 1, ...press(null) });
+  assert.equal(el.draws, 0);
+});
+
+test("a press that isn't a move keeps the change still being saved", () => {
+  const el = element();
+  layer.key(el, press("ArrowDown"));
+  const at = { clientX: 288, clientY: 108, button: 0, pointerId: 1, ...press(null) };
+  layer.pointerdown(el, at);
+  el.listeners.pointerup(at);
+  layer.key(el, press("ArrowDown"));
+  assert.deepEqual(savedBy(el).map(([, o]) => o.offset), [1.55, 1.6]);
+});
+
+test("Escape lets go of the door before the room", () => {
+  const el = element();
+  el._opening = "d";
+  assert.equal(layer.key(el, press("Escape", { ".room": {} })), true);
+  assert.deepEqual([el._opening, el._outlineRoom], [null, "a"]);
+  assert.equal(layer.key(el, press("Escape", { ".room": {} })), false); // the room's turn
 });

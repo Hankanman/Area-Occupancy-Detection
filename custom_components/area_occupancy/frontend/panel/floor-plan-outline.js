@@ -347,6 +347,7 @@ function outlineKey(el, event) {
   }
   if (event.key === "Escape" && target) {
     event.preventDefault();
+    el._focusAfter = `.room[data-room-id="${CSS.escape(target.room.id)}"]`;
     el._outlineRoom = null;
     el._outlineCorner = el._outlineWall = null;
     el._renderDrawn();

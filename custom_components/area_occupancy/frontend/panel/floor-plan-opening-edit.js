@@ -55,8 +55,9 @@ function saveOpening(el, stored, changes, focus) {
 }
 
 function removeOpening(el, id) {
-  // Focus goes to the room being edited, as the opening is gone.
-  el._focusAfter = el._outlineRoom ? `.room[data-room-id="${CSS.escape(el._outlineRoom)}"]` : null;
+  // The opening is gone, so focus goes to the room it was in.
+  const gone = el._plan.building.floors.flatMap((f) => f.openings || []).find((o) => o.id === id);
+  el._focusAfter = gone ? `.room[data-room-id="${CSS.escape(gone.room_id)}"]` : null;
   el._opening = null;
   el._openingDraft = null;
   el._note = "";
@@ -188,6 +189,8 @@ function onPointerDown(el, event) {
   }
   const { stored, placed } = target;
   let offset = placed.offset;
+  // An earlier change still being saved, to go back to if this isn't a move.
+  const held = el._openingDraft;
   el.setPointerCapture(event.pointerId);
   el._dragging = true;
   const onMove = (e) => {
@@ -210,7 +213,7 @@ function onPointerDown(el, event) {
   const onCancel = () => {
     if (!el._dragging) return;
     stop();
-    el._openingDraft = null;
+    el._openingDraft = held;
     el._renderDrawn();
   };
   const onUp = () => {
@@ -218,7 +221,7 @@ function onPointerDown(el, event) {
     if (offset !== placed.offset) {
       saveOpening(el, stored, { offset }, handle(id));
     } else {
-      el._openingDraft = null;
+      el._openingDraft = held;
       el._focusAfter = handle(id);
       el._renderDrawn();
     }
@@ -227,7 +230,10 @@ function onPointerDown(el, event) {
   el.addEventListener("pointerup", onUp);
   el.addEventListener("pointercancel", onCancel);
   el.addEventListener("lostpointercapture", onCancel);
-  el._renderDrawn();
+  // Shown as picked without a redraw: taking away what a finger is on, before
+  // its touchstart, would leave the browser free to scroll instead.
+  for (const other of el.shadowRoot.querySelectorAll(".o-opening.selected")) other.classList.remove("selected");
+  node.classList.add("selected");
   return true;
 }
 
@@ -250,7 +256,7 @@ function onClick(el, event) {
   }
   if (event.target.closest?.(".o-opening, .openings-editor")) return true;
   // A room picked instead: its shape is what's being edited now.
-  if (el._opening !== null && event.target.closest?.(".room")) {
+  if (el._opening !== null && event.target.closest?.(".room, [data-add-room]")) {
     letGo(el);
     el._renderDrawn();
   }
@@ -286,6 +292,13 @@ function onKey(el, event) {
   const node = event.target.closest?.(".o-opening");
   if (!node) {
     // A key that picks or moves something else: that's what's edited now.
+    if (event.key === "Escape" && el._opening !== null) {
+      // Lets go of the opening first; the room, if picked, takes another.
+      event.preventDefault();
+      letGo(el);
+      el._renderDrawn();
+      return true;
+    }
     const picks = event.key === "Enter" || event.key === " ";
     if ((picks && event.target.closest?.(".room")) || ((picks || event.key.startsWith("Arrow")) && event.target.closest?.(".o-wall, .o-corner"))) letGo(el);
     return false;

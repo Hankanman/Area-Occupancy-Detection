@@ -69,6 +69,7 @@ function updateOpenings(el) {
 
 /** A door or window with a sensor opens the sensor's details. True when handled. */
 function openSensor(el, event) {
+  if (el._outlines) return false; // being edited: a press there isn't about its sensor
   const sensor = event.target.closest?.(".opening[data-entity]");
   if (!sensor) return false;
   el.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: sensor.dataset.entity }, bubbles: true, composed: true }));
