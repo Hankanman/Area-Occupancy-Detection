@@ -100,6 +100,14 @@ from .data.metrics import (
     threshold_cost,
 )
 from .data.neonplan import NEONPLAN_STORE_KEY, NeonPlanRead, parse_neonplan
+from .data.plan_links import (
+    DISMISSED_KEY,
+    SUGGESTION_KEY,
+    DismissedFull,
+    dismissed,
+    neighbour_suggestions,
+    with_dismissed,
+)
 from .data.prior import DEFAULT_SLOT_MINUTES
 from .data.prompts import MAX_PROMPTS, pick_prompts
 from .data.purpose import get_default_decay_half_life
@@ -157,6 +165,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             ws_health,
             ws_floor_plan,
             ws_floor_plan_save,
+            ws_floor_plan_dismiss,
             ws_tags,
             ws_prompts,
             ws_prompts_summary,
@@ -977,6 +986,22 @@ async def _load_building(hass: HomeAssistant) -> dict[str, Any]:
     return clean_building(await _floor_plan_store(hass).async_load())
 
 
+_FLOOR_PLAN_LOCK: Final = f"{DOMAIN}_floor_plan_lock"
+
+
+def _floor_plan_lock(hass: HomeAssistant) -> asyncio.Lock:
+    """One change to AOD's plan Store at a time.
+
+    Each loads the whole plan, changes its part and saves the whole, so two
+    at once would lose one.
+    """
+    lock: asyncio.Lock | None = hass.data.get(_FLOOR_PLAN_LOCK)
+    if lock is None:
+        lock = asyncio.Lock()
+        hass.data[_FLOOR_PLAN_LOCK] = lock
+    return lock
+
+
 # NeonPlan 3D's plan, when it has one, is the plan's source (#965): read
 # straight from its Store file, never through HA's Store (which would try
 # to migrate it) and never written. Cached on the file's modification time,
@@ -1150,20 +1175,33 @@ async def ws_floor_plan(
     ``measured`` are AOD's plan as rectangles for the page's editor, empty
     while NeonPlan is the source. ``neonplan_reason`` says why NeonPlan's
     plan isn't used, when there is a file it couldn't use.
+    ``neighbour_suggestions`` are where the plan's doors and the areas'
+    configured neighbours disagree (#934), less those dismissed.
     """
     coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     neon = await _neonplan(hass)
+    building = await _load_building(hass)
+    # Dismissed suggestions are AOD's, kept in its own plan Store even
+    # while NeonPlan's plan is the one drawn.
+    skip = dismissed(building)
+    neighbours = {
+        area.config.area_id: area.config.adjacent_areas
+        for area in coordinator.areas.values()
+        if area.config.area_id and area.config.area_id != ALL_AREAS_IDENTIFIER
+    }
     if neon.building is not None:
         result = floor_plan(hass, coordinator, {}, [])
         result["building"] = for_page(neon.building)
         result["source"] = "neonplan"
         result["revision"] = neon.revision
+        result["neighbour_suggestions"] = neighbour_suggestions(
+            neon.building, neighbours, skip
+        )
         connection.send_result(msg["id"], result)
         return
-    building = await _load_building(hass)
     rects, marked = rects_of(building)
     # Only rectangles the editor can hold: an imported room far from the
     # origin waits for the polygon editor (#931).
@@ -1172,6 +1210,7 @@ async def ws_floor_plan(
     result = floor_plan(hass, coordinator, rooms, measured)
     result["building"] = for_page(building)
     result["source"] = "aod"
+    result["neighbour_suggestions"] = neighbour_suggestions(building, neighbours, skip)
     if neon.reason not in (None, "missing"):
         result["neonplan_reason"] = neon.reason
     connection.send_result(msg["id"], result)
@@ -1224,11 +1263,52 @@ async def ws_floor_plan_save(
     # The editor shows AOD's areas only: rooms of other areas (from an
     # import) are not its to remove.
     shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
-    building = apply_rects(
-        await _load_building(hass), rooms, measured, _plan_context(hass), shown
-    )
-    await _floor_plan_store(hass).async_save(building)
+    async with _floor_plan_lock(hass):
+        building = apply_rects(
+            await _load_building(hass), rooms, measured, _plan_context(hass), shown
+        )
+        await _floor_plan_store(hass).async_save(building)
     connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})
+
+
+_FLOOR_PLAN_DISMISS_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/floor_plan/dismiss_suggestion",
+    # A suggestion's ``key``, as the floor_plan reply gives it.
+    vol.Required("key"): vol.All(str, vol.Match(SUGGESTION_KEY)),
+}
+
+
+@websocket_command(_FLOOR_PLAN_DISMISS_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_floor_plan_dismiss(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Stop offering one neighbour suggestion (admins: it is about config).
+
+    Kept in AOD's own plan Store, so it holds while NeonPlan's plan is the
+    one drawn; NeonPlan's file is never written.
+    """
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    # Dismissals of areas AOD no longer has are let go; mid-reload, with no
+    # areas to tell, none is.
+    known = (
+        {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+        if coordinator is not None
+        else None
+    )
+    async with _floor_plan_lock(hass):
+        try:
+            building = with_dismissed(await _load_building(hass), msg["key"], known)
+        except DismissedFull:
+            connection.send_error(
+                msg["id"], "full", "Too many dismissed suggestions to keep another"
+            )
+            return
+        await _floor_plan_store(hass).async_save(building)
+    connection.send_result(msg["id"], {"dismissed": building[DISMISSED_KEY]})
 
 
 # --- Tags (#773): the household's account of a period in an area ---

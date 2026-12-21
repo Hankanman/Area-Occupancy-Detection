@@ -72,9 +72,21 @@ A device's compass bearing is `rotation + 180 − north`: `rotation` is measured
 NeonPlan allows extra keys on every item, so AOD's additions live alongside NeonPlan's fields:
 
 - **`measured`** on a room: its size was typed in, not estimated.
+- **`dismissed_neighbours`** on the building: neighbour suggestions the user dismissed (see below).
 - **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics. The page gets an allowlist of the plan: floors, rooms (id, name, area, outline, measured), openings and placements by their drawing fields, and the settings north, wall sizes, grid and units. Anything else, a NeonPlan plan's surroundings, presence and energy included, stays in Home Assistant.
 
 Fields AOD doesn't use (furniture, styles, roofs) are kept through AOD's saves.
+
+## Neighbours from doors
+
+The plan's doors say which areas people can walk between. A door or garage door on a room's edge (NeonPlan's doorless passage counts as a door) joins that room to the room just beyond the wall. The two areas count as neighbours on the plan when both are AOD areas and the far room is within the outside wall's thickness. Windows join nothing, and nor does a wall with no opening, however long it is.
+
+AOD compares these with each area's configured neighbours and offers the differences as suggestions:
+
+- **Add:** a door joins two areas that aren't neighbours.
+- **No door:** two neighbours sit on one floor of the plan, and no door joins them. The plan may be missing a door, or they may not really be neighbours. Neighbours on different floors are never questioned, as stairs aren't drawn as doors. A floor with no doors drawn raises no questions either.
+
+Nothing changes until you choose to apply a suggestion, which saves through the area's own settings and keeps neighbours mutual. A dismissed suggestion is remembered in AOD's own plan file, under `dismissed_neighbours`, and isn't offered again. This holds even while NeonPlan's plan is the one drawn.
 
 ## Version 1
 
