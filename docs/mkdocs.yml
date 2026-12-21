@@ -136,6 +136,7 @@ nav:
       - Entity Evidence: technical/entity-evidence.md
       - Likelihood Calculation: technical/likelihood-calculation.md
       - Where Learning Is Kept: technical/learning-storage.md
+      - Floor Plan Format: technical/floor-plan-format.md
       - Database Schema (legacy): technical/database-schema.md
       - Pre-Releases: technical/prerelease.md
       - Diagnostics: technical/diagnostics.md

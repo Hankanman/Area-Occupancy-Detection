@@ -21,7 +21,7 @@ import logging
 import math
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast, override
 
 from aiohttp import web
 import probatio as vol
@@ -81,6 +81,14 @@ from .const import (
 )
 from .data.activity import ActivityId
 from .data.entity_type import AnalysisStatus
+from .data.floor_plan import (
+    PlanContext,
+    apply_rects,
+    clean_building,
+    migrate_v1,
+    rects_of,
+    without_geo,
+)
 from .data.forecast import build_area_time_priors
 from .data.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
 from .data.metrics import (
@@ -920,20 +928,51 @@ def ws_health(
 # AOD knows which areas are next to each other, not their shapes, so the
 # page lays the plan out itself (a schematic, one per HA floor). Where the
 # user moved rooms is the page's own layout, kept in a Store: it is never
-# area config, and nothing but the page reads it.
+# area config. The Store holds the plan in NeonPlan 3D's building format
+# (#929); until the editor works in polygons (#930, #931) the page still
+# reads and writes rectangles, turned to and from the building here.
 
 _FLOOR_PLAN_DATA: Final = f"{DOMAIN}_floor_plan_store"
-# Rooms are kept in centimetres, as they would be measured: up to 200 m,
-# generous, but a bound on what a client can store.
+# The page's rectangles are in centimetres, as they would be measured: up to
+# 200 m, generous, but a bound on what a client can store.
 _PLAN_LIMIT_CM: Final = 20000
+
+
+def _plan_context(hass: HomeAssistant) -> PlanContext:
+    """The registries' areas and floors, to place a room on its floor."""
+    areas = {
+        area.id: (area.name, area.floor_id)
+        for area in ar.async_get(hass).areas.values()
+    }
+    floors = {
+        floor.floor_id: (floor.name, floor.level)
+        for floor in fr.async_get(hass).async_list_floors()
+    }
+    return PlanContext(areas, floors, hass.config.location_name or "Home")
+
+
+class _FloorPlanStore(Store[dict[str, Any]]):
+    """The plan's Store, which moves a version 1 plan to the building format."""
+
+    @override
+    async def _async_migrate_func(  # type: ignore[override]
+        self, old_major_version: int, old_minor_version: int, old_data: Any
+    ) -> dict[str, Any]:
+        if old_major_version == 1:
+            return migrate_v1(old_data, _plan_context(self.hass))
+        return clean_building(old_data)
 
 
 def _floor_plan_store(hass: HomeAssistant) -> Store[dict[str, Any]]:
     store: Store[dict[str, Any]] | None = hass.data.get(_FLOOR_PLAN_DATA)
     if store is None:
-        store = Store(hass, FLOOR_PLAN_STORE_VERSION, FLOOR_PLAN_STORE_KEY)
+        store = _FloorPlanStore(hass, FLOOR_PLAN_STORE_VERSION, FLOOR_PLAN_STORE_KEY)
         hass.data[_FLOOR_PLAN_DATA] = store
     return store
+
+
+async def _load_building(hass: HomeAssistant) -> dict[str, Any]:
+    return clean_building(await _floor_plan_store(hass).async_load())
 
 
 def _saved_rooms(data: Any) -> dict[str, list[int]]:
@@ -1050,15 +1089,24 @@ async def ws_floor_plan(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """The floor plan's rooms, floors, neighbours and saved rectangles."""
+    """The floor plan's rooms, floors, neighbours and saved rectangles.
+
+    ``building`` is the stored plan itself, without the home's location;
+    ``rooms`` and ``measured`` are its rectangles for the page's editor.
+    """
     coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
-    stored = await _floor_plan_store(hass).async_load()
-    rooms = _saved_rooms(stored)
-    measured = _saved_measured(stored, rooms)
-    connection.send_result(msg["id"], floor_plan(hass, coordinator, rooms, measured))
+    building = await _load_building(hass)
+    rects, marked = rects_of(building)
+    # Only rectangles the editor can hold: an imported room far from the
+    # origin waits for the polygon editor (#931).
+    rooms = _saved_rooms({"rooms": rects})
+    measured = _saved_measured({"measured": marked}, rooms)
+    result = floor_plan(hass, coordinator, rooms, measured)
+    result["building"] = without_geo(building)
+    connection.send_result(msg["id"], result)
 
 
 _RECT_CM = vol.All(
@@ -1083,6 +1131,12 @@ async def ws_floor_plan_save(
     msg: dict[str, Any],
 ) -> None:
     """Keep where the user put the rooms (admins: it is everyone's plan)."""
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    if coordinator is None:
+        # Mid-reload: without the areas, a save can't tell its rooms from
+        # an import's, so it fails rather than reporting a save it skipped.
+        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
     rooms = _saved_rooms({"rooms": msg["rooms"]})
     if len(rooms) != len(msg["rooms"]):
         # A rectangle the plan can't keep (zero size, say) fails the whole
@@ -1093,7 +1147,13 @@ async def ws_floor_plan_save(
         )
         return
     measured = _saved_measured({"measured": msg["measured"]}, rooms)
-    await _floor_plan_store(hass).async_save({"rooms": rooms, "measured": measured})
+    # The editor shows AOD's areas only: rooms of other areas (from an
+    # import) are not its to remove.
+    shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+    building = apply_rects(
+        await _load_building(hass), rooms, measured, _plan_context(hass), shown
+    )
+    await _floor_plan_store(hass).async_save(building)
     connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})
 
 

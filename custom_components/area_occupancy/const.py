@@ -495,9 +495,10 @@ TRANSITION_SHADOW_STORE_KEY_PREFIX: Final = f"{DOMAIN}.transition_shadow"
 TRANSITION_DIFF_TOLERANCE: Final = 0.1
 
 # --- The Occupancy page's floor plan ---
-# Each room's rectangle in centimetres, as arranged on the page: the page's
-# own layout, not area config (no options flow reads it).
-FLOOR_PLAN_STORE_VERSION: Final = 1
+# The home's plan in NeonPlan 3D's building format (#929, data/floor_plan.py):
+# the page's own layout, not area config (no options flow reads it).
+# Version 1 kept a rectangle in centimetres per area.
+FLOOR_PLAN_STORE_VERSION: Final = 2
 FLOOR_PLAN_STORE_KEY: Final = f"{DOMAIN}.floor_plan"
 
 # --- Tags: the household's account of a period in an area (#773) ---

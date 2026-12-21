@@ -1,0 +1,78 @@
+# Floor Plan Format
+
+AOD keeps the home's floor plan in the same layout as [NeonPlan 3D](https://github.com/Mastershort/neonplan3d), the most-used floor plan for Home Assistant. It uses a subset of NeonPlan's building format, with the same names and conventions:
+
+- **Importing a NeonPlan plan** is close to a copy (#965).
+- **The format is proven** in thousands of homes.
+- **Other floor plans** have one well-documented layout to read.
+
+The format is data only: AOD uses no NeonPlan code.
+
+The plan is kept in `.storage/area_occupancy.floor_plan`, Store version 2.
+
+## Conventions
+
+| | |
+|---|---|
+| **Units** | Metres, rounded to the millimetre (3 decimals) every time the plan is saved, so repeated saves never drift. |
+| **Axes** | One frame for the whole home. **x** runs to the right, **z** runs down the plan (from the top of the drawing to the bottom), and **y** is up. Floors stack on the same x and z. |
+| **Angles** | Degrees clockwise on the plan. A `rotation` of 0 faces down the plan (+z), and 90 faces left. |
+| **North** | `settings.north` is where north points on the plan, in degrees clockwise from up. 0 means the top of the plan is north. |
+| **Room outlines** | `points` are the corners in order, as drawn. A rectangle is four corners. The first corner is not repeated at the end. Outlines along the middle of the walls let neighbouring rooms share an edge, which is what NeonPlan's own import assumes by default. A plan drawn in NeonPlan's editor may instead trace a room's inside faces, leaving a wall's thickness between neighbours, so code that compares rooms must allow for either. |
+
+A device's compass bearing is `rotation + 180 − north`: `rotation` is measured from "down the plan", and north is measured from up.
+
+## The building
+
+```json
+{
+  "version": 1,
+  "settings": { "north": 0.0, "wall_exterior": 0.24, "wall_interior": 0.12, "grid": 0.05 },
+  "floors": [
+    {
+      "id": "ground",
+      "name": "Ground Floor",
+      "elevation": 0.0,
+      "height": 2.5,
+      "ha_floor": "ground",
+      "rooms": [
+        {
+          "id": "lounge",
+          "name": "Lounge",
+          "area_id": "lounge",
+          "points": [[0.0, 0.0], [4.2, 0.0], [4.2, 3.8], [0.0, 3.8]],
+          "measured": true
+        }
+      ],
+      "openings": [],
+      "placements": []
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `floors[]` | Lowest first (at the same height, the floor for areas on no HA floor comes last). `elevation` is the floor's height above the ground floor (a cellar is negative). `height` is the storey height (default 2.5 m). `ha_floor` is the Home Assistant floor it stands for, or `null`. Areas on no HA floor share a floor with the id `aod-home`, named after the home (a hyphen, so no HA floor id can match it). |
+| `rooms[]` | `id`, `name`, `area_id` (the Home Assistant area, or `null` for a room AOD doesn't track) and `points`. |
+| `openings[]` | Doors and windows on walls, in NeonPlan's fields (`room_id`, `edge`, `offset`, `width`, `type`, …). Coming in #933. |
+| `placements[]` | Devices on the plan, in NeonPlan's fields (`entity_id`, `x`, `z`, `y`, `rotation`, `fov`, `reach`). Coming in #935. |
+
+## AOD's own fields
+
+NeonPlan allows extra keys on every item, so AOD's additions live alongside NeonPlan's fields:
+
+- **`measured`** on a room: its size was typed in, not estimated.
+- **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics.
+
+Fields AOD doesn't use (furniture, styles, roofs from a NeonPlan import) are kept through AOD's saves.
+
+## Version 1
+
+2026.12.x kept one rectangle per area, `[x, y, width, depth]` in centimetres, and a `measured` list. On the first load after upgrading:
+
+- each rectangle becomes four corners in metres, with no flip, because v1's y already ran down the plan;
+- each room goes on its area's HA floor, with `elevation` = the floor's level × 2.5 m;
+- `measured` moves onto the rooms.
+
+The Floor plan tab's editor still works in rectangles until the polygon editor arrives (#930, #931). The websocket API turns the building into rectangles for it and back again. The editor holds the first room of each AOD area (floors lowest first), when its outline is a rectangle square to the plan and on it. Any other outline, such as an L-shaped room from NeonPlan, waits for the polygon editor, so a reset can't flatten or delete it. Its saves change only those rooms: a room whose rectangle it didn't move keeps its own outline, and every other room (unlinked, linked to an area AOD doesn't track, an area's second room, a non-rectangle, or one off the plan's top left) stays as it is.
