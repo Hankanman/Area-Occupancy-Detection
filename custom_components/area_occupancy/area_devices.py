@@ -109,7 +109,9 @@ async def async_place_area_devices(
         if not _has_main_entities(entities, device.id):
             continue
         if device.area_id is None:
-            devices.async_update_device(device.id, area_id=area_id)
+            _ = devices.async_update_device(  # pyright: ignore[reportUnknownMemberType]
+                device.id, area_id=area_id
+            )
         placed[device.id] = created
 
     data = {"devices": placed}
