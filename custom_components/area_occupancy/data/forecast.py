@@ -34,9 +34,36 @@ FORECAST_RESPONSE_PRECISION = 4
 # monotonically onto a plausible persistence range. This is a heuristic, not a
 # measurement; PERSISTENCE_TAU_DIVISOR is the knob, and learning tau from the
 # median occupied-run length per area is the principled successor.
+#
+# PERSISTENCE_TAU_MIN / PERSISTENCE_TAU_MAX bound the persistence in *hours*,
+# before it is converted to slots, so a room keeps the same physical
+# persistence whatever the slot resolution.
 PERSISTENCE_TAU_DIVISOR = 600.0
 PERSISTENCE_TAU_MIN = 0.5
 PERSISTENCE_TAU_MAX = 3.0
+
+
+def _clamp_forecast(value: float) -> float:
+    """Clamp a forecast probability to ``[MIN_PRIOR, MAX_PRIOR]``."""
+    return max(MIN_PRIOR, min(MAX_PRIOR, value))
+
+
+def _logit(probability: float) -> float:
+    """Return the log-odds of a probability, kept away from 0 and 1."""
+    p = clamp_probability(probability)
+    return math.log(p / (1 - p))
+
+
+def _round(value: float) -> float:
+    """Round a value for a service response."""
+    return round(value, FORECAST_RESPONSE_PRECISION)
+
+
+def _slots_per_day(slot_minutes: int) -> int:
+    """Return the number of slots per day, rejecting a non-positive resolution."""
+    if slot_minutes <= 0:
+        raise ValueError(f"slot_minutes must be positive, got {slot_minutes}")
+    return max(1, 1440 // slot_minutes)
 
 
 def persistence_tau_slots(purpose_half_life: float, slot_minutes: int) -> float:
@@ -48,13 +75,16 @@ def persistence_tau_slots(purpose_half_life: float, slot_minutes: int) -> float:
             the resolution is not the default 60 minutes.
 
     Returns:
-        Tau in slots, clamped to ``[PERSISTENCE_TAU_MIN, PERSISTENCE_TAU_MAX]``.
-        With hourly slots: passageway 0.5, working 1.0, sleeping 2.0.
+        Tau in slots. The persistence is clamped to
+        ``[PERSISTENCE_TAU_MIN, PERSISTENCE_TAU_MAX]`` hours *before* the
+        conversion to slots. With hourly slots: passageway 0.5, working 1.0,
+        sleeping 2.0; with 15-minute slots the same rooms get 2.0, 4.0, 8.0.
     """
-    tau = purpose_half_life / PERSISTENCE_TAU_DIVISOR
-    if slot_minutes and slot_minutes != 60:
-        tau *= 60.0 / slot_minutes
-    return max(PERSISTENCE_TAU_MIN, min(PERSISTENCE_TAU_MAX, tau))
+    tau_hours = purpose_half_life / PERSISTENCE_TAU_DIVISOR
+    tau_hours = max(PERSISTENCE_TAU_MIN, min(PERSISTENCE_TAU_MAX, tau_hours))
+    if slot_minutes > 0 and slot_minutes != 60:
+        return tau_hours * 60.0 / slot_minutes
+    return tau_hours
 
 
 def conditioned_forecast(
@@ -69,8 +99,8 @@ def conditioned_forecast(
     to be occupied next hour than its average says.
 
     The evidence's weight decays exponentially with the horizon, so slot 0
-    returns the posterior unchanged (matching the area's
-    ``occupancy_probability`` sensor exactly, which is what lets a consumer
+    returns the posterior (clamped to ``[MIN_PRIOR, MAX_PRIOR]``, so it matches
+    the area's ``occupancy_probability`` sensor, which is what lets a consumer
     treat this single series as its only source) and distant slots return the
     baseline untouched.
 
@@ -80,24 +110,24 @@ def conditioned_forecast(
         slots_ahead: Distance from the current slot, in slots. Never negative:
             callers wrap around the weekly grid, so "yesterday" is ~167 slots
             ahead and lands on the baseline.
-        tau: Persistence in slots, from :func:`persistence_tau_slots`.
+        tau: Persistence in slots, from :func:`persistence_tau_slots`. A
+            non-positive tau means no persistence: every future slot returns
+            the baseline.
 
     Returns:
         Evidence-conditioned probability in ``[MIN_PRIOR, MAX_PRIOR]``.
     """
     if slots_ahead <= 0:
-        return max(MIN_PRIOR, min(MAX_PRIOR, posterior))
+        return _clamp_forecast(posterior)
+    if tau <= 0:
+        return _clamp_forecast(slot_forecast)
     weight = math.exp(-slots_ahead / tau)
     if weight < 1e-6:
-        return max(MIN_PRIOR, min(MAX_PRIOR, slot_forecast))
+        return _clamp_forecast(slot_forecast)
     # Blend in logit space, mirroring combine_priors: averaging probabilities
     # directly would pull mid-range values around far too aggressively.
-    p_post = clamp_probability(posterior)
-    p_slot = clamp_probability(slot_forecast)
-    logit = weight * math.log(p_post / (1 - p_post)) + (1 - weight) * math.log(
-        p_slot / (1 - p_slot)
-    )
-    return max(MIN_PRIOR, min(MAX_PRIOR, 1 / (1 + math.exp(-logit))))
+    logit = weight * _logit(posterior) + (1 - weight) * _logit(slot_forecast)
+    return _clamp_forecast(1 / (1 + math.exp(-logit)))
 
 
 def slots_ahead_of(
@@ -173,10 +203,10 @@ def forecast_prior(
         Forecast occupancy probability in ``[MIN_PRIOR, MAX_PRIOR]``.
     """
     if global_prior is None:
-        return max(MIN_PRIOR, min(MAX_PRIOR, slot_time_prior))
+        return _clamp_forecast(slot_time_prior)
     slot_time_prior = shrink_slot_prior(slot_time_prior, weeks, global_prior)
     adjusted = combine_priors(global_prior, slot_time_prior) * prior_factor
-    return max(MIN_PRIOR, min(MAX_PRIOR, adjusted))
+    return _clamp_forecast(adjusted)
 
 
 def build_area_time_priors(area: Area, slot_minutes: int) -> dict[str, Any]:
@@ -187,22 +217,26 @@ def build_area_time_priors(area: Area, slot_minutes: int) -> dict[str, Any]:
     a forward-looking occupancy profile — something the per-area
     ``occupancy_probability`` sensor (a current-state estimate) cannot do.
 
+    Assumes the area's time-prior cache is already warm (the caller pre-loads
+    it off the event loop).
+
     Args:
         area: The area whose learned priors should be exported.
         slot_minutes: Slot resolution echoed into the response.
 
     Returns:
         Dict with the area's ``area_id``, learned ``global_prior``, the
-        ``slot_minutes`` resolution, and three parallel per-slot maps keyed by
+        ``slot_minutes`` resolution, and four parallel per-slot maps keyed by
         ``"day,slot"``:
 
         - ``slots``: the **evidence-conditioned** forecast — the slot's baseline
           blended with the area's live posterior, weighted by how far ahead the
           slot is (see :func:`conditioned_forecast`). This is the single series
           a consumer should act on: at the current slot it equals the area's
-          ``occupancy_probability`` exactly, and it relaxes to the baseline over
-          the next few slots. Because it depends on the moment of the call, it
-          is a forecast *issued now*, not a stable weekly matrix.
+          ``occupancy_probability`` (up to rounding to
+          :data:`FORECAST_RESPONSE_PRECISION` places), and it relaxes to the
+          baseline over the next few slots. Because it depends on the moment of
+          the call, it is a forecast *issued now*, not a stable weekly matrix.
         - ``slots_baseline``: the same forecast **without** the live evidence —
           a stable weekly matrix that only changes when the hourly analysis
           relearns. This is the field to drive an old-fashioned thermostat
@@ -220,13 +254,13 @@ def build_area_time_priors(area: Area, slot_minutes: int) -> dict[str, Any]:
         anchor that aligns the live estimate to the grid), ``threshold`` and
         ``tau_slots``.
 
-        Assumes the area's time-prior cache is already warm (the caller
-        pre-loads it off the event loop).
+    Raises:
+        ValueError: If ``slot_minutes`` is not positive.
     """
     prior = area.prior
     matrix = prior.all_time_priors()
     points = prior.all_time_prior_points()
-    slots_per_day = max(1, 1440 // slot_minutes)
+    slots_per_day = _slots_per_day(slot_minutes)
 
     posterior = area.probability()
     tau = persistence_tau_slots(area.purpose.half_life, slot_minutes)
@@ -240,16 +274,14 @@ def build_area_time_priors(area: Area, slot_minutes: int) -> dict[str, Any]:
         key = f"{day},{slot}"
         ahead = slots_ahead_of(day, slot, now_day, now_slot, slots_per_day)
         baseline = prior.prior_for(day, slot)
-        slots[key] = round(
-            conditioned_forecast(posterior, baseline, ahead, tau),
-            FORECAST_RESPONSE_PRECISION,
-        )
-        slots_baseline[key] = round(baseline, FORECAST_RESPONSE_PRECISION)
-        slots_raw[key] = round(matrix[(day, slot)], FORECAST_RESPONSE_PRECISION)
+        slots[key] = _round(conditioned_forecast(posterior, baseline, ahead, tau))
+        slots_baseline[key] = _round(baseline)
+        slots_raw[key] = _round(matrix[(day, slot)])
         data_points[key] = points.get((day, slot), 0)
+    global_prior = prior.global_prior
     return {
         "area_id": area.config.area_id,
-        "global_prior": prior.global_prior,
+        "global_prior": _round(global_prior) if global_prior is not None else None,
         "slot_minutes": slot_minutes,
         "current_slot": f"{now_day},{now_slot}",
         "threshold": area.config.threshold,
@@ -282,83 +314,93 @@ def build_aggregate_time_priors(
     the habit and at least any member's own live-conditioned forecast, so a
     zone reads busy whenever one of its rooms does.
 
+    The response has the same keys as :func:`build_area_time_priors`, plus
+    ``name``, ``aggregate`` and ``members``. ``threshold`` and ``tau_slots``
+    are ``None``: a zone has no threshold of its own, and each member keeps
+    its own persistence.
+
     Returns ``None`` when there are no members (nothing to aggregate). Assumes
     each member's time-prior cache is already warm.
+
+    Raises:
+        ValueError: If ``slot_minutes`` is not positive.
     """
     if not members:
         return None
-    keys: set[tuple[int, int]] = set()
-    for member in members:
-        keys.update(member.prior.all_time_priors())
+    slots_per_day = _slots_per_day(slot_minutes)
+    # Read the clock once: every member and the response share one anchor,
+    # even if the call straddles a slot boundary.
+    first = members[0].prior
+    now_day, now_slot = first.day_of_week, first.time_slot
+
     member_matrices = [m.prior.all_time_priors() for m in members]
     member_points = [m.prior.all_time_prior_points() for m in members]
-    slots_per_day = max(1, 1440 // slot_minutes)
+    keys: set[tuple[int, int]] = set()
+    for matrix in member_matrices:
+        keys.update(matrix)
     # Each member is conditioned on its *own* live evidence and its own
-    # persistence before averaging: a floor whose study is occupied right now
-    # should read higher than its climatology, even if the other rooms are empty.
+    # persistence before taking the maximum: a floor whose study is occupied
+    # right now should read higher than its climatology, even if the other
+    # rooms are empty.
     member_ctx = [
-        (
-            m,
-            m.probability(),
-            persistence_tau_slots(m.purpose.half_life, slot_minutes),
-            m.prior.day_of_week,
-            m.prior.time_slot,
-        )
+        (m.probability(), persistence_tau_slots(m.purpose.half_life, slot_minutes))
         for m in members
     ]
+    zone_global = empirical.global_prior if empirical is not None else None
+
     slots: dict[str, float] = {}
     slots_baseline: dict[str, float] = {}
     slots_raw: dict[str, float] = {}
     data_points: dict[str, int] = {}
     for day, slot in sorted(keys):
         key = f"{day},{slot}"
-        zone_slot = (
-            empirical.time_priors.get((day, slot)) if empirical is not None else None
-        )
-        if empirical is not None and zone_slot is not None:
+        ahead = slots_ahead_of(day, slot, now_day, now_slot, slots_per_day)
+        member_baselines = [m.prior.prior_for(day, slot) for m in members]
+        zone_slot: float | None = None
+        zone_weeks = 0
+        if empirical is not None:
+            zone_slot = empirical.time_priors.get((day, slot))
+            zone_weeks = empirical.data_points.get((day, slot), 0)
+
+        if zone_slot is not None:
             baseline = forecast_prior(
-                empirical.global_prior,
-                zone_slot,
-                prior_factor=prior_factor,
-                weeks=empirical.data_points.get((day, slot), 0),
+                zone_global, zone_slot, prior_factor=prior_factor, weeks=zone_weeks
             )
         else:
-            baseline = max(m.prior.prior_for(day, slot) for m in members)
-        baseline = max(MIN_PRIOR, min(MAX_PRIOR, baseline))
-        slots_baseline[key] = round(baseline, FORECAST_RESPONSE_PRECISION)
+            baseline = _clamp_forecast(max(member_baselines))
+        slots_baseline[key] = _round(baseline)
+
         values = [
-            conditioned_forecast(
-                posterior,
-                member.prior.prior_for(day, slot),
-                slots_ahead_of(day, slot, n_day, n_slot, slots_per_day),
-                tau,
+            conditioned_forecast(posterior, member_baseline, ahead, tau)
+            for (posterior, tau), member_baseline in zip(
+                member_ctx, member_baselines, strict=True
             )
-            for member, posterior, tau, n_day, n_slot in member_ctx
         ]
-        live = max(baseline, *values)
-        slots[key] = round(
-            max(MIN_PRIOR, min(MAX_PRIOR, live)), FORECAST_RESPONSE_PRECISION
-        )
-        if empirical is not None and zone_slot is not None:
-            slots_raw[key] = round(zone_slot, FORECAST_RESPONSE_PRECISION)
-            data_points[key] = empirical.data_points.get((day, slot), 0)
+        # Every input is already clamped to [MIN_PRIOR, MAX_PRIOR].
+        slots[key] = _round(max(baseline, *values))
+
+        if zone_slot is not None:
+            slots_raw[key] = _round(zone_slot)
+            data_points[key] = zone_weeks
         else:
-            raw = [m[(day, slot)] for m in member_matrices if (day, slot) in m]
-            slots_raw[key] = round(
-                max(raw) if raw else 0.0, FORECAST_RESPONSE_PRECISION
+            # Keys come from the member matrices, so at least one member
+            # holds this slot.
+            slots_raw[key] = _round(
+                max(m[(day, slot)] for m in member_matrices if (day, slot) in m)
             )
             # Weakest member wins: the zone is only as well-learned as its
             # least observed room, so a consumer never over-trusts it.
-            per_member = [p.get((day, slot), 0) for p in member_points]
-            data_points[key] = min(per_member) if per_member else 0
-    first = members[0].prior
+            data_points[key] = min(p.get((day, slot), 0) for p in member_points)
     return {
         "area_id": area_id,
         "name": name,
         "aggregate": True,
         "members": [m.config.area_id for m in members if m.config.area_id],
+        "global_prior": _round(zone_global) if zone_global is not None else None,
         "slot_minutes": slot_minutes,
-        "current_slot": f"{first.day_of_week},{first.time_slot}",
+        "current_slot": f"{now_day},{now_slot}",
+        "threshold": None,
+        "tau_slots": None,
         "slots": slots,
         "slots_baseline": slots_baseline,
         "slots_raw": slots_raw,
