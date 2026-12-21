@@ -2625,7 +2625,10 @@ class AreaOccupancyPanel extends HTMLElement {
       // Drawn or sketched is the fetched plan's: a save then rewrites the
       // rectangles before the next fetch, and mustn't flip the card.
       data.drawn = isDrawn(data);
-      if ((state.revision ?? 0) === revision || !state.data) {
+      // A save still in flight is newer than this reply too: fetch again
+      // once the saves settle.
+      if (state.saving) state.again = true;
+      else if ((state.revision ?? 0) === revision || !state.data) {
         state.data = data;
         // Nothing is saved from a drawn plan: an old save's error is moot.
         if (data.drawn) state.saveError = null;
@@ -2636,7 +2639,7 @@ class AreaOccupancyPanel extends HTMLElement {
     } finally {
       state.loading = false;
     }
-    if (state.again) {
+    if (state.again && !state.saving) {
       state.again = false;
       this._fetchPlan();
       return;
@@ -2656,13 +2659,21 @@ class AreaOccupancyPanel extends HTMLElement {
       state.data.measured = measured;
     }
     const before = state.saveError;
+    state.saving = (state.saving ?? 0) + 1;
     try {
       await this._hass.callWS({ type: FLOOR_PLAN_SAVE, rooms, measured });
       state.saveError = null;
     } catch (err) {
       state.saveError = errorText(err);
       // Refused: the plan may have changed under the page (NeonPlan's plan
-      // is now the one drawn, say), so show the server's own.
+      // is now the one drawn, say), so show the server's own, once no
+      // other save is on its way.
+      state.again = true;
+    } finally {
+      state.saving -= 1;
+    }
+    if (state.again && !state.saving && !state.loading) {
+      state.again = false;
       this._fetchPlan();
     }
     if (this._tab === "plan" && state.saveError !== before) this._renderPlanFrame();
