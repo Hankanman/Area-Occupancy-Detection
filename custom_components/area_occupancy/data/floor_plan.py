@@ -20,8 +20,8 @@ Conventions (see docs/docs/technical/floor-plan-format.md):
 
 Extra keys on the building, a floor or a room are kept, so a plan
 imported from NeonPlan keeps what AOD doesn't use through AOD's saves.
-AOD's own additions ride along the same way: a room's ``measured`` and the
-building's optional ``geo`` anchor.
+AOD's own additions ride along the same way: a room's ``measured`` and
+``outdoor``, and the building's optional ``geo`` anchor.
 """
 
 from __future__ import annotations
@@ -119,11 +119,10 @@ def _room(raw: object) -> dict[str, Any] | None:
     room["area_id"] = area_id if isinstance(area_id, str) and area_id else None
     room["name"] = room["name"] if isinstance(room.get("name"), str) else room["id"]
     room["points"] = points
-    if "measured" in room:
-        if room["measured"] is True:
-            room["measured"] = True
-        else:
-            del room["measured"]
+    # Flags are true or absent.
+    for flag in ("measured", "outdoor"):
+        if flag in room and room[flag] is not True:
+            del room[flag]
     return room
 
 
@@ -211,7 +210,7 @@ def clean_building(raw: object) -> dict[str, Any]:
 # and energy entities, card templates), and none of that is the page's.
 _PAGE_SETTINGS: Final = ("north", "wall_exterior", "wall_interior", "grid", "units")
 _PAGE_FLOOR: Final = ("id", "name", "elevation", "height", "ha_floor")
-_PAGE_ROOM: Final = ("id", "name", "area_id", "points", "measured")
+_PAGE_ROOM: Final = ("id", "name", "area_id", "points", "measured", "outdoor")
 _PAGE_OPENING: Final = (
     "id",
     "room_id",
@@ -304,10 +303,11 @@ def _editor_rect(room: dict[str, Any]) -> list[int] | None:
     """The room as the old editor holds it, or None when it can't.
 
     Only a rectangle square to the plan and on it: the editor would
-    flatten any other outline, and its reset would delete it.
+    flatten any other outline, and its reset would delete it. Nor an
+    outdoor room, which the editor's sketch can't show.
     """
     points = room["points"]
-    if not _is_rectangle(points):
+    if room.get("outdoor") or not _is_rectangle(points):
         return None
     rect = rect_of(points)
     return rect if rect_is_valid(rect) else None
@@ -344,7 +344,10 @@ class PlanContext:
 
     def floor_for(self, area_id: str) -> dict[str, Any]:
         """A new, empty floor for the area's HA floor."""
-        ha_floor = self.areas.get(area_id, (area_id, None))[1]
+        return self.new_floor(self.areas.get(area_id, (area_id, None))[1])
+
+    def new_floor(self, ha_floor: str | None) -> dict[str, Any]:
+        """A new, empty floor for an HA floor, or the home floor."""
         if ha_floor is None or ha_floor not in self.floors:
             return {
                 "id": HOME_FLOOR_ID,
@@ -505,29 +508,83 @@ def clean_outline(raw: object) -> list[list[float]] | None:
     return _points(raw)
 
 
+def find_room(
+    building: dict[str, Any], room_id: str
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """The room with this id and its floor, or None."""
+    return next(
+        (
+            (floor, room)
+            for floor in building.get("floors", [])
+            for room in floor["rooms"]
+            if room["id"] == room_id
+        ),
+        None,
+    )
+
+
+def _named_floor(
+    plan: dict[str, Any], floor_id: str, context: PlanContext
+) -> dict[str, Any] | None:
+    """The floor a new room was put on, by the plan's floor id or HA's."""
+    for key in ("id", "ha_floor"):
+        for floor in plan["floors"]:
+            if floor[key] == floor_id:
+                return floor
+    if floor_id == HOME_FLOOR_ID:
+        return _floor_to_use(plan, context.new_floor(None))
+    if floor_id in context.floors:
+        return _floor_to_use(plan, context.new_floor(floor_id))
+    return None
+
+
 def set_outline(
     building: dict[str, Any],
-    area_id: str,
+    area_id: str | None,
     points: list[list[float]],
     measured: bool,
     context: PlanContext,
+    *,
+    room_id: str | None = None,
+    name: str | None = None,
+    floor_id: str | None = None,
+    outdoor: bool | None = None,
 ) -> tuple[dict[str, Any], str | None]:
-    """The plan with an area's room given this outline (#931).
+    """The plan with a room given this outline (#931, #932).
 
-    The room is the area's first, the one the editor shows; an area with
-    none gets one on its floor. Returns the plan and None, or the plan
-    unchanged and what's wrong with the outline, for people: it must be
-    a simple polygon with no wall under ``MIN_EDGE`` that overlaps no
-    other room on its floor.
+    The room is the one with ``room_id``, else ``area_id``'s first (the one
+    the editor shows). An area with none gets one, on ``floor_id`` or else
+    its HA floor. With neither id it is a new room of no area, which needs a
+    ``name`` and a ``floor_id``. ``name`` and ``outdoor`` are left as they
+    are when None.
+
+    Returns the plan and None, or the plan unchanged and what's wrong, for
+    people: the outline must be a simple polygon with no wall under
+    ``MIN_EDGE`` that overlaps no other room on its floor.
     """
     plan = clean_building(building)
-    found = _first_rooms(plan).get(area_id)
+    if room_id is not None:
+        held = find_room(plan, room_id)
+        if held is None:
+            return clean_building(building), "That room isn't on the plan"
+        found = held[1]
+        if area_id is not None and found["area_id"] != area_id:
+            return clean_building(building), "That room isn't that area's"
+    else:
+        found = _first_rooms(plan).get(area_id) if area_id else None
     if found is None:
-        floor = _floor_to_use(plan, context.floor_for(area_id))
-        name = context.areas.get(area_id, (area_id, None))[0]
+        if area_id is None and (name is None or floor_id is None):
+            return clean_building(building), "A room of no area needs a name and floor"
+        floor = (
+            _floor_to_use(plan, context.floor_for(area_id or ""))
+            if floor_id is None
+            else _named_floor(plan, floor_id, context)
+        )
+        if floor is None:
+            return clean_building(building), "No such floor"
         room: dict[str, Any] = {
-            "id": _free_room_id(plan, area_id),
-            "name": name,
+            "id": _free_room_id(plan, area_id or "room"),
+            "name": context.areas.get(area_id or "", (area_id, None))[0],
             "area_id": area_id,
         }
         new = True
@@ -535,6 +592,10 @@ def set_outline(
         room = found
         floor = next(f for f in plan["floors"] if any(r is room for r in f["rooms"]))
         new = False
+        if floor_id is not None and floor_id not in (floor["id"], floor["ha_floor"]):
+            return clean_building(building), "That room is on another floor"
+    if name is not None:
+        room["name"] = name
     others = [(r["name"], r["points"]) for r in floor["rooms"] if r is not room]
     if (problem := outline_problem(points, others)) is not None:
         return clean_building(building), problem
@@ -546,11 +607,43 @@ def set_outline(
     _ = room.pop("measured", None)
     if measured:
         room["measured"] = True
+    if outdoor is True:
+        room["outdoor"] = True
+    elif outdoor is False:
+        _ = room.pop("outdoor", None)
     if new:
         floor["rooms"].append(room)
         # A floor added for it goes in its place, as everywhere else.
         plan["floors"] = sorted(plan["floors"], key=_floor_order)
     return plan, None
+
+
+def remove_room(
+    building: dict[str, Any], room_id: str
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]] | None:
+    """The plan without a room (#932), or None if it isn't there.
+
+    Returns the plan, the room taken off and the doors and windows that were
+    on its walls, which go with it. Placed devices sit on the floor, not in
+    a room, so they stay, and keep their floor even when its last room goes.
+    """
+    plan = clean_building(building)
+    held = find_room(plan, room_id)
+    if held is None:
+        return None
+    floor, room = held
+    floor["rooms"] = [r for r in floor["rooms"] if r is not room]
+    gone: list[dict[str, Any]] = []
+    kept: list[Any] = []
+    for item in floor["openings"]:
+        opening = cast("dict[str, Any]", item) if isinstance(item, dict) else None
+        if opening is not None and opening.get("room_id") == room_id:
+            gone.append(opening)
+        else:
+            kept.append(item)
+    floor["openings"] = kept
+    plan["floors"] = [f for f in plan["floors"] if _keep_floor(f)]
+    return plan, room, gone
 
 
 def rects_of(building: dict[str, Any]) -> tuple[dict[str, list[int]], list[str]]:

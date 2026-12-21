@@ -63,7 +63,7 @@ A device's compass bearing is `rotation + 180 − north`: `rotation` is measured
 | Field | Meaning |
 |---|---|
 | `floors[]` | Lowest first (at the same height, the floor for areas on no HA floor comes last). `elevation` is the floor's height above the ground floor (a cellar is negative). `height` is the storey height (default 2.5 m). `ha_floor` is the Home Assistant floor it stands for, or `null`. Areas on no HA floor share a floor with the id `aod-home`, named after the home (a hyphen, so no HA floor id can match it). |
-| `rooms[]` | `id`, `name`, `area_id` (the Home Assistant area, or `null` for a room AOD doesn't track) and `points`. |
+| `rooms[]` | `id`, `name`, `area_id` (the Home Assistant area, or `null` for a room that is none), `points`, and `outdoor` (`true`, or absent). See [Rooms](#rooms). |
 | `openings[]` | Doors and windows on walls, in NeonPlan's fields (`room_id`, `edge`, `offset`, `width`, `type`, …). See [Doors and windows](#doors-and-windows). |
 | `placements[]` | Devices on the plan, in NeonPlan's fields (`entity_id`, `x`, `z`, `y`, `rotation`, `fov`, `reach`). Coming in #935. |
 
@@ -72,10 +72,26 @@ A device's compass bearing is `rotation + 180 − north`: `rotation` is measured
 NeonPlan allows extra keys on every item, so AOD's additions live alongside NeonPlan's fields:
 
 - **`measured`** on a room: its size was typed in, not estimated.
+- **`outdoor`** on a room: it is outside, such as a garden or a drive (NeonPlan's name for the same, see [Rooms](#rooms)).
 - **`dismissed_neighbours`** on the building: neighbour suggestions the user dismissed (see below).
-- **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics. The page gets an allowlist of the plan: floors, rooms (id, name, area, outline, measured), openings and placements by their drawing fields, and the settings north, wall sizes, grid and units. Anything else, a NeonPlan plan's surroundings, presence and energy included, stays in Home Assistant.
+- **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics. The page gets an allowlist of the plan: floors, rooms (id, name, area, outline, measured, outdoor), openings and placements by their drawing fields, and the settings north, wall sizes, grid and units. Anything else, a NeonPlan plan's surroundings, presence and energy included, stays in Home Assistant.
 
 Fields AOD doesn't use (furniture, styles, roofs) are kept through AOD's saves.
+
+## Rooms
+
+A room on the plan needn't be an area AOD tracks:
+
+- **Any Home Assistant area** can have a room, such as a hallway with no sensors.
+- **A room of no area** (`area_id: null`) has just a name and a floor, such as a cupboard.
+- **Outdoor rooms** (`outdoor: true`) are gardens, drives and the like.
+- **Outbuildings**, such as a detached garage or shed, are simply rooms apart from the house on the same floor. There is no grouping into buildings.
+
+Putting an area on the plan never adds it to AOD's config, and a room of an area AOD doesn't track has no occupancy and no activity. The rules for [outlines](#room-outlines) apply to every room, so outdoor rooms sit around the house, not over it: a garden on all sides of a house is more than one room.
+
+A room can be taken off the plan. The doors and windows on its walls go with it, and the reply lists them. Placed devices sit on the floor rather than in a room, so they stay. The area and its AOD config are untouched; an AOD area without a room is offered as not on the plan.
+
+NeonPlan keeps outdoor surfaces (lawns, terraces, drives and so on) apart from its rooms, in a floor's `outdoor` list. As NeonPlan itself does, AOD reads each one that has a Home Assistant area, other than a hedge, fence or pergola, as that area's room, flagged `outdoor`. They come first among the floor's rooms, so the house is drawn over a garden that surrounds it.
 
 ## Room outlines
 
@@ -107,7 +123,9 @@ When a room is reshaped, its openings go with it. Where the wall still passes an
 
 ## Neighbours from doors
 
-The plan's doors say which areas people can walk between. A door or garage door on a room's edge (NeonPlan's doorless passage counts as a door) joins that room to the room just beyond the wall. The two areas count as neighbours on the plan when both are AOD areas and the far room is within the outside wall's thickness. Windows join nothing, and nor does a wall with no opening, however long it is.
+The plan's doors say which areas people can walk between. A door or garage door on a room's edge (NeonPlan's doorless passage counts as a door) joins that room to the room just beyond the wall. The two areas count as neighbours on the plan when both are AOD areas and the far room is within the outside wall's thickness. Windows join nothing, and nor does a wall with no opening, however long it is. Where rooms lie over each other (a NeonPlan garden under the house), an indoor room is preferred.
+
+Only direct doors count. A door from an AOD area into a room AOD doesn't track (a hallway, say) joins nothing, so two AOD areas on either side of that hallway aren't suggested as neighbours. A floor whose doors all lead to such rooms has no doors between AOD areas, so raises no questions. Where a floor does have one, two configured neighbours that only connect through the hallway are offered as **No door**, which can be dismissed.
 
 AOD compares these with each area's configured neighbours and offers the differences as suggestions:
 
@@ -124,4 +142,4 @@ Nothing changes until you choose to apply a suggestion, which saves through the 
 - each room goes on its area's HA floor, with `elevation` = the floor's level × 2.5 m;
 - `measured` moves onto the rooms.
 
-The Floor plan tab's editor still works in rectangles until the polygon editor arrives (#930, #931). The websocket API turns the building into rectangles for it and back again. The editor holds the first room of each AOD area (floors lowest first), when its outline is a rectangle square to the plan and on it. Any other outline, such as an L-shaped room from NeonPlan, waits for the polygon editor, so a reset can't flatten or delete it. Its saves change only those rooms: a room whose rectangle it didn't move keeps its own outline, and every other room (unlinked, linked to an area AOD doesn't track, an area's second room, a non-rectangle, or one off the plan's top left) stays as it is.
+The Floor plan tab's editor still works in rectangles until the polygon editor arrives (#930, #931). The websocket API turns the building into rectangles for it and back again. The editor holds the first room of each AOD area (floors lowest first), when its outline is a rectangle square to the plan and on it. Any other outline, such as an L-shaped room from NeonPlan, and any outdoor room, waits for the polygon editor, so a reset can't flatten or delete it. Its saves change only those rooms: a room whose rectangle it didn't move keeps its own outline, and every other room (unlinked, linked to an area AOD doesn't track, an area's second room, a non-rectangle, or one off the plan's top left) stays as it is.

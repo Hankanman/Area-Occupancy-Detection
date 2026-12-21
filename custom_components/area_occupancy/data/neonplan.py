@@ -16,6 +16,10 @@ AOD never writes to the file. The layout read is NeonPlan's Store
 A newer minor version only adds fields, so it is read; a major version,
 or a building version, AOD doesn't know is not, so AOD never draws half a
 plan it misunderstood.
+
+NeonPlan keeps its outdoor surfaces (lawns, terraces, drives) apart from its
+rooms, in a floor's ``outdoor``. As NeonPlan itself does, those with a Home
+Assistant area are read as that area's room, here flagged ``outdoor``.
 """
 
 from __future__ import annotations
@@ -24,12 +28,15 @@ from dataclasses import dataclass
 from typing import Any, Final, Literal, cast
 
 from .floor_plan import clean_building
+from .plan_links import dicts
 
 NEONPLAN_STORE_KEY: Final = "neonplan3d.building"
 # The versions this reader knows: the Store's major version and the
 # building's own.
 NEONPLAN_STORE_VERSION: Final = 1
 NEONPLAN_BUILDING_VERSION: Final = 1
+# Outdoor kinds that stand on the ground, with no surface to be a room.
+_STANDING: Final = frozenset({"hedge", "fence", "pergola"})
 
 # Why NeonPlan's plan isn't the source, when it isn't.
 type NeonPlanReason = Literal["missing", "malformed", "unknown_version", "empty"]
@@ -47,6 +54,29 @@ class NeonPlanRead:
 def _is_version(value: object, known: int) -> bool:
     # true == 1 to Python; a version is an int, never a bool.
     return isinstance(value, int) and not isinstance(value, bool) and value == known
+
+
+def _with_outdoor_rooms(floor: dict[str, Any]) -> dict[str, Any]:
+    """The floor with its outdoor areas among its rooms.
+
+    First, so the house is drawn over a garden that surrounds it.
+    """
+    taken = {room["id"] for room in floor["rooms"]}
+    outdoor = [
+        {
+            "id": item.get("id"),
+            "name": item.get("name") or str(item.get("type", "")).capitalize(),
+            "area_id": item["area_id"],
+            "points": item.get("points"),
+            "outdoor": True,
+        }
+        for item in dicts(floor.get("outdoor"))
+        if isinstance(item.get("area_id"), str)
+        and item["area_id"]
+        and item.get("type") not in _STANDING
+        and item.get("id") not in taken
+    ]
+    return {**floor, "rooms": [*outdoor, *floor["rooms"]]}
 
 
 def parse_neonplan(raw: object) -> NeonPlanRead:
@@ -78,8 +108,9 @@ def parse_neonplan(raw: object) -> NeonPlanRead:
     cleaned = clean_building(plan)
     if not any(floor["rooms"] for floor in cleaned["floors"]):
         return NeonPlanRead(None, reason="empty")
+    floors = [_with_outdoor_rooms(floor) for floor in cleaned["floors"]]
     return NeonPlanRead(
-        cleaned,
+        clean_building({**cleaned, "floors": floors}),
         revision=revision
         if isinstance(revision, int) and not isinstance(revision, bool)
         else None,
