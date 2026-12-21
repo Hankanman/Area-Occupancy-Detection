@@ -74,10 +74,10 @@ const PROMPTS_SUMMARY = "area_occupancy/prompts/summary";
 const PROMPTS_FRESH_MS = 5 * 60e3;
 const TAGS_SAVE = "area_occupancy/tags/save";
 const TAGS_DELETE = "area_occupancy/tags/delete";
-// A drag narrower than this (share of the graph) is a click, not a period.
 // Where a moment can be read and a period dragged out: the graph, and each
 // neighbouring room's strip, which shares its x box (#838).
 const TIME_LAYERS = ".timeline .plot, .timeline .neighbour-strip";
+// A drag narrower than this (share of the graph) is a click, not a period.
 const MIN_DRAG = 0.01;
 // A dragged edge within this share of the window of a detected change or a
 // tag's edge snaps to it (#788); Alt held drags freely.
