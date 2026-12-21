@@ -86,9 +86,9 @@ from .data.floor_plan import (
     PlanContext,
     apply_rects,
     clean_building,
+    for_page,
     migrate_v1,
     rects_of,
-    without_geo,
 )
 from .data.forecast import build_area_time_priors
 from .data.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
@@ -1156,7 +1156,7 @@ async def ws_floor_plan(
     neon = await _neonplan(hass)
     if neon.building is not None:
         result = floor_plan(hass, coordinator, {}, [])
-        result["building"] = without_geo(neon.building)
+        result["building"] = for_page(neon.building)
         result["source"] = "neonplan"
         result["revision"] = neon.revision
         connection.send_result(msg["id"], result)
@@ -1168,7 +1168,7 @@ async def ws_floor_plan(
     rooms = _saved_rooms({"rooms": rects})
     measured = _saved_measured({"measured": marked}, rooms)
     result = floor_plan(hass, coordinator, rooms, measured)
-    result["building"] = without_geo(building)
+    result["building"] = for_page(building)
     result["source"] = "aod"
     if neon.reason not in (None, "missing"):
         result["neonplan_reason"] = neon.reason

@@ -13,11 +13,11 @@ from custom_components.area_occupancy.data.floor_plan import (
     apply_rects,
     clean_building,
     empty_building,
+    for_page,
     migrate_v1,
     rect_of,
     rect_points,
     rects_of,
-    without_geo,
 )
 
 # Two HA floors (ground at level 0, upstairs at level 1) and an area on none.
@@ -180,7 +180,7 @@ def test_the_home_location_never_leaves_with_the_plan() -> None:
     )
     # Its other keys are kept, as everywhere in the plan.
     assert plan["geo"] == {"lat": 51.5, "lon": -0.12, "alt": 30}
-    assert "geo" not in without_geo(plan)
+    assert "geo" not in for_page(plan)
 
 
 def test_rectangles_and_corners_convert_both_ways() -> None:

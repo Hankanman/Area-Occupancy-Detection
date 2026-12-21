@@ -72,7 +72,7 @@ A device's compass bearing is `rotation + 180 − north`: `rotation` is measured
 NeonPlan allows extra keys on every item, so AOD's additions live alongside NeonPlan's fields:
 
 - **`measured`** on a room: its size was typed in, not estimated.
-- **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics.
+- **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics. The page gets an allowlist of the plan: floors, rooms (id, name, area, outline, measured), openings and placements by their drawing fields, and the settings north, wall sizes, grid and units. Anything else, a NeonPlan plan's surroundings, presence and energy included, stays in Home Assistant.
 
 Fields AOD doesn't use (furniture, styles, roofs) are kept through AOD's saves.
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from custom_components.area_occupancy.data.floor_plan import for_page
 from custom_components.area_occupancy.data.neonplan import (
     NEONPLAN_STORE_KEY,
     parse_neonplan,
@@ -178,3 +179,44 @@ def test_a_damaged_room_is_dropped_not_the_plan() -> None:
     assert read.building is not None
     assert [r["id"] for r in read.building["floors"][1]["rooms"]] == ["r_4e5f6a7b"]
     assert read.revision is None
+
+
+def test_the_page_gets_only_what_drawing_needs() -> None:
+    store = neonplan_store(
+        surroundings={"lat": 51.5, "lon": -0.12},
+        presence=[{"person": "person.someone", "sensor": "sensor.ble"}],
+    )
+    read = parse_neonplan(store)
+    assert read.building is not None
+    page = for_page(read.building)
+
+    assert set(page) == {"version", "floors", "settings"}
+    assert page["settings"] == {
+        "north": 125.0,
+        "wall_exterior": 0.35,
+        "wall_interior": 0.075,
+        "grid": 0.05,
+        "units": None,
+    }
+    ground = page["floors"][0]
+    assert set(ground) == {
+        "id",
+        "name",
+        "elevation",
+        "height",
+        "ha_floor",
+        "rooms",
+        "openings",
+        "placements",
+    }
+    assert set(ground["rooms"][0]) == {"id", "name", "area_id", "points"}
+    assert ground["openings"][0] == {
+        "id": "o_11111111",
+        "room_id": "r_0a1b2c3d",
+        "edge": 1,
+        "offset": 1.0,
+        "width": 0.8,
+        "type": "door",
+        "contact": None,
+    }
+    assert "51.5" not in repr(page)

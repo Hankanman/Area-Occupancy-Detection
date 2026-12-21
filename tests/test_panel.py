@@ -1008,13 +1008,16 @@ async def test_neonplans_plan_is_the_source_live_and_read_only(
     # NeonPlan draws a plan: it is the source.
     store = neonplan_store()
     store["data"]["building"]["geo"] = {"lat": 51.5, "lon": -0.12}
+    store["data"]["building"]["surroundings"] = {"lat": 51.5, "lon": -0.12}
     raw = json.dumps(store).encode()
     _ = neon_file.write_bytes(raw)
     await client.send_json({"id": 3, "type": f"{DOMAIN}/floor_plan"})
     result = (await client.receive_json())["result"]
     assert (result["source"], result["revision"]) == ("neonplan", 42)
     assert [f["id"] for f in result["building"]["floors"]] == ["ground", "first"]
-    assert "geo" not in result["building"]
+    # Only what drawing needs: never the home's location, wherever it sits.
+    assert set(result["building"]) == {"version", "floors", "settings"}
+    assert "51.5" not in json.dumps(result["building"])
     # The rectangle editor has nothing of NeonPlan's to hold.
     assert result["rooms"] == {}
 
