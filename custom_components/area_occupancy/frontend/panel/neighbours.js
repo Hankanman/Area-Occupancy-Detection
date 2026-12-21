@@ -135,7 +135,7 @@ export function neighbourHtml(rooms, data, model, rangeKey, windowEnd = null, no
       const waiting = data?.error ? "history not loaded" : "loading";
       const label = `${when}. ${ready ? roomSummary(room.name, runs, undefined, openEnd) : `${room.name}: ${waiting}.`}`;
       return `
-        <button type="button" class="neighbour-name" data-neighbour-area="${escape(room.name)}"
+        <button type="button" class="neighbour-name" dir="auto" data-neighbour-area="${escape(room.name)}"
           title="Open ${escape(room.name)}">${escape(room.name)}</button>
         <div class="neighbour-strip${ready ? "" : " pending"}" role="img" aria-label="${escape(label)}">
           ${ready ? stripHtml(runs, start, end) : ""}<div class="cursor"></div><div class="tag-selection"></div>
@@ -189,6 +189,8 @@ export const neighbourCss = `
 }
 .neighbour-strip {
   position: relative; height: 14px; align-self: center; overflow: hidden;
+  /* read and dragged as the graph is */
+  cursor: crosshair; touch-action: pan-y;
   margin-block-end: var(--ha-space-1, 4px);
 }
 .neighbour-strip.pending { background: none; outline: 1px dashed var(--divider-color, #0000001f); outline-offset: -1px; }

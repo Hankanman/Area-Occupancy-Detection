@@ -565,7 +565,10 @@ export function timelineHtml(
     now = Date.now(),
     probabilityLabel = "Probability",
     tags = "", // the tag band (tags.js), under the time axis
-    under = "", // further rows on the same time axis (neighbours.js)
+    // Further rows on the same time axis (neighbours.js). With them, the key
+    // and captions sit between the graph and these rows, so the key stays by
+    // the graph however many there are.
+    under = "",
     help = "Select a sensor in the key to show or hide it. Numeric sensors each have their own scale: their range over this window with 30% room above and below, so small drift stays small and real jumps stand out. Hover for their values; double-click the graph to zoom in there.",
   }
 ) {
@@ -620,29 +623,7 @@ export function timelineHtml(
         ${swatch(s)}<span>${escape(shortName(s.sensor.name, areaName))}</span></button>`;
     })
     .join("");
-  const body = `
-    <div class="timeline">
-      <div class="y-axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
-      <div class="plot" role="img" aria-label="Occupancy probability and sensors over the last ${escape(model.range.label)}">
-        ${strips}
-        ${bands}
-        <div class="gridline" style="inset-block-start: 50%"></div>
-        ${holdBand}
-        ${hasThreshold ? `<div class="threshold-line" style="inset-block-start: ${th}%"></div>` : ""}
-        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
-          ${lines}
-          <path class="probability-halo" d="${probability}"></path>
-          <path class="probability-line" d="${probability}"></path>
-        </svg>
-        <div class="cursor"></div>
-        <div class="tag-selection"></div>
-        <div class="tooltip" role="status"></div>
-      </div>
-      <div></div>
-      <div class="time-axis">${timeAxis(model, narrow)}</div>
-      ${tags ? `<div></div>${tags}` : ""}
-      ${under}
-    </div>
+  const keyHtml = `
     <div class="series-legend">
       <span class="fixed"><span class="key line probability"></span>${escape(probabilityLabel)}</span>
       ${
@@ -675,6 +656,30 @@ export function timelineHtml(
       return "";
     })()}
     <p class="caption">${escape(help)}</p>`;
+  const body = `
+    <div class="timeline">
+      <div class="y-axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
+      <div class="plot" role="img" aria-label="Occupancy probability and sensors over the last ${escape(model.range.label)}">
+        ${strips}
+        ${bands}
+        <div class="gridline" style="inset-block-start: 50%"></div>
+        ${holdBand}
+        ${hasThreshold ? `<div class="threshold-line" style="inset-block-start: ${th}%"></div>` : ""}
+        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+          ${lines}
+          <path class="probability-halo" d="${probability}"></path>
+          <path class="probability-line" d="${probability}"></path>
+        </svg>
+        <div class="cursor"></div>
+        <div class="tag-selection"></div>
+        <div class="tooltip" role="status"></div>
+      </div>
+      <div></div>
+      <div class="time-axis">${timeAxis(model, narrow)}</div>
+      ${tags ? `<div></div>${tags}` : ""}
+      ${under ? `<div class="timeline-key">${keyHtml}</div>${under}` : ""}
+    </div>
+    ${under ? "" : keyHtml}`;
   return { picker, nav, body };
 }
 
@@ -920,6 +925,10 @@ export const timelineCss = `
 .time-axis span { position: absolute; inset-block-start: 4px; transform: translateX(-50%); white-space: nowrap; }
 /* Centred on its tick: placed from the right in RTL, so shifted the other way */
 .timeline[rtl] .time-axis span { transform: translateX(50%); }
+
+/* Above any further rows, the key is a row of the chart's own grid */
+.timeline-key { grid-column: 1 / -1; min-width: 0; }
+.timeline-key > p { max-width: 80ch; user-select: text; } /* as outside the grid */
 
 /* Key: swatches beside text in the text colour, never coloured text */
 .series-legend {

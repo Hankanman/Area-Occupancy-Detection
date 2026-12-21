@@ -295,19 +295,20 @@ value, and the key says it is scaled.
 
 #### Neighbouring rooms (Area tab)
 
-`neighbours.js` adds one 14px strip per configured neighbour under the tag
-band (#838), as rows of `.timeline`'s own grid, so they share the graph's
-time axis, window and zoom. Occupied takes HA's occupancy colour, clear the
-plain track, no data a hatch. The room's name (a button that opens it) sits
-beside its strip, above it when narrow. The hover cursor and a dragged tag
-selection run across the strips too. Every neighbour gets a row, in name
-order; one no longer configured is skipped, and with none there is no
-section. Their history is a second `history/history_during_period` request,
-made after the graph's own.
+`neighbours.js` adds one 14px strip per configured neighbour (#838), after
+the graph, its tag band and its key with the captions, as rows of
+`.timeline`'s own grid, so they share the graph's time axis, window and
+zoom. Occupied takes HA's occupancy colour, clear the plain track, no data
+a hatch. The room's name (a button that opens it) sits beside its strip,
+above it when narrow. Strips are hovered and dragged on as the graph is,
+and the cursor and selection run across them all. Every neighbour gets a
+row, in name order; one no longer configured is skipped, and with none
+there is no section. Their history is a second
+`history/history_during_period` request, made after the graph's own.
 `neighbour-history.js` keeps it: one request at a time per window, and an
 answer for a window no longer on show is dropped. Strips stop at the last
-fetch once it is over two minutes old or the refresh failed; a graph frozen
-by a failed refresh asks for the rooms up to the same moment.
+fetch once it is over two minutes old or the refresh failed; a graph
+frozen by a failed refresh asks for the rooms up to the same moment.
 
 #### Home timeline (Overview)
 

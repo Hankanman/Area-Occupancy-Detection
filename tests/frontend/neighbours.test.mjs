@@ -176,3 +176,7 @@ test("history reaching no further than before the window is all no data", () => 
     { from: start, to: end, kind: "none" },
   ]);
 });
+
+test("a room's name sets its own direction, so right-to-left pages don't scramble it", () => {
+  assert.match(neighbourHtml([rooms[1]], null, model, "1h"), /<button [^>]*dir="auto"/);
+});

@@ -75,6 +75,9 @@ const PROMPTS_FRESH_MS = 5 * 60e3;
 const TAGS_SAVE = "area_occupancy/tags/save";
 const TAGS_DELETE = "area_occupancy/tags/delete";
 // A drag narrower than this (share of the graph) is a click, not a period.
+// Where a moment can be read and a period dragged out: the graph, and each
+// neighbouring room's strip, which shares its x box (#838).
+const TIME_LAYERS = ".timeline .plot, .timeline .neighbour-strip";
 const MIN_DRAG = 0.01;
 // A dragged edge within this share of the window of a detected change or a
 // tag's edge snaps to it (#788); Alt held drags freely.
@@ -1111,7 +1114,7 @@ class AreaOccupancyPanel extends HTMLElement {
 
   /** The time (ms) under a pointer event on the plot, or null. */
   _timeAt(event) {
-    const layer = event.target.closest?.(".timeline .plot");
+    const layer = event.target.closest?.(TIME_LAYERS);
     const model = this._timelineModel;
     if (!layer || !model) return null;
     const box = layer.getBoundingClientRect();
@@ -1204,7 +1207,7 @@ class AreaOccupancyPanel extends HTMLElement {
       this._drag = { from: t, to: t, fromPoint: null, toPoint: null, points: this._snapPoints() };
       const at = this._dragAt(t, event);
       Object.assign(this._drag, { from: at.t, to: at.t, fromPoint: at.point });
-      event.target.closest(".plot")?.setPointerCapture?.(event.pointerId);
+      event.target.closest(TIME_LAYERS)?.setPointerCapture?.(event.pointerId);
       event.preventDefault();
     });
     this._content.addEventListener("pointerup", (event) => {
@@ -1408,9 +1411,11 @@ class AreaOccupancyPanel extends HTMLElement {
         target?.focus({ preventScroll: true });
       });
     }
-    // A re-render (every refresh) keeps the reading under the pointer.
+    // A re-render (every refresh) keeps the reading under the pointer, and
+    // the period being dragged out.
     if (this._tab === "area" || this._tab === "overview") {
       this._applyHover();
+      this._applyDrag();
       this._focusSeries(this._focusIndex ?? null);
     }
   }
@@ -2144,7 +2149,7 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   _onPointer(event) {
-    const layer = event.target.closest?.(".timeline .plot");
+    const layer = event.target.closest?.(TIME_LAYERS);
     const model = this._timelineModel;
     if (!layer || !model || event.type === "pointerleave") {
       if (this._hoverAt !== null) {
