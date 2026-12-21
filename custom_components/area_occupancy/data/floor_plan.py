@@ -228,17 +228,6 @@ _PAGE_OPENING: Final = (
     "contact",
     "sensor",
 )
-_PAGE_PLACEMENT: Final = (
-    "entity_id",
-    "x",
-    "z",
-    "y",
-    "mount",
-    "rotation",
-    "fov",
-    "reach",
-    "tilt",
-)
 
 
 def _pick(item: object, keys: tuple[str, ...]) -> dict[str, Any] | None:
@@ -253,14 +242,16 @@ def _picked(items: list[Any], keys: tuple[str, ...]) -> list[dict[str, Any]]:
 
 
 def for_page(building: dict[str, Any]) -> dict[str, Any]:
-    """A cleaned plan as the page gets it: an allowlist, never the home's location."""
+    """A cleaned plan as the page gets it: an allowlist, never the home's location.
+
+    Without the placements: the reply lists those once, on their own (#935).
+    """
     settings = _pick(building.get("settings"), _PAGE_SETTINGS) or {}
     floors: list[dict[str, Any]] = []
     for floor in building.get("floors", []):
         page = _pick(floor, _PAGE_FLOOR) or {}
         page["rooms"] = _picked(floor.get("rooms", []), _PAGE_ROOM)
         page["openings"] = _picked(floor.get("openings", []), _PAGE_OPENING)
-        page["placements"] = _picked(floor.get("placements", []), _PAGE_PLACEMENT)
         floors.append(page)
     return {"version": building.get("version"), "floors": floors, "settings": settings}
 

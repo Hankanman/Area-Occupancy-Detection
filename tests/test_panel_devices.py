@@ -1,0 +1,710 @@
+"""Tests for the floor plan's device commands, on real registries (#935)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+import time
+from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
+
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+
+from custom_components.area_occupancy import panel_floor_plan
+from custom_components.area_occupancy.const import DOMAIN
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.neonplan import NEONPLAN_STORE_KEY
+from custom_components.area_occupancy.panel import async_register_panel
+from custom_components.area_occupancy.panel_devices import (
+    placements_view,
+    public_name,
+    refreshed,
+    resolve_target,
+    unplaced_devices,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+)
+from homeassistant.setup import async_setup_component
+
+MAC = "AA:BB:CC:11:22:33"
+
+
+def _entry(hass: HomeAssistant, domain: str, **data: Any) -> MockConfigEntry:
+    entry = MockConfigEntry(domain=domain, data=data)
+    entry.add_to_hass(hass)
+    return entry
+
+
+def _device(hass: HomeAssistant, entry: MockConfigEntry, key: str, **more: Any) -> str:
+    more.setdefault("identifiers", {(entry.domain, key)})
+    more.setdefault("name", key)
+    registry = dr.async_get(hass)
+    return registry.async_get_or_create(config_entry_id=entry.entry_id, **more).id
+
+
+def _entity(
+    hass: HomeAssistant,
+    platform: str,
+    domain: str,
+    key: str,
+    device_id: str | None,
+    **more: Any,
+) -> er.RegistryEntry:
+    return er.async_get(hass).async_get_or_create(
+        domain,
+        platform,
+        key,
+        device_id=device_id,
+        suggested_object_id=key,
+        **more,
+    )
+
+
+def _plan(*placements: dict[str, Any]) -> dict[str, Any]:
+    room = {
+        "id": "lounge",
+        "area_id": "lounge",
+        "points": [[0, 0], [4, 0], [4, 4], [0, 4]],
+    }
+    floor = {"id": "ground", "rooms": [room], "placements": list(placements)}
+    return {"floors": [floor]}
+
+
+def test_radios_come_from_how_each_integration_registers(hass: HomeAssistant) -> None:
+    esphome = _entry(hass, "esphome")
+    proxy = _device(
+        hass, esphome, "proxy", connections={(dr.CONNECTION_NETWORK_MAC, MAC)}
+    )
+    # HA's Bluetooth integration adds its own device for a remote scanner,
+    # which stands for the ESPHome one and isn't a second thing.
+    scanner = _entry(
+        hass,
+        "bluetooth",
+        source_config_entry_id=esphome.entry_id,
+        source_device_id=proxy,
+    )
+    shadow = _device(
+        hass,
+        scanner,
+        "shadow",
+        identifiers=set(),
+        connections={(dr.CONNECTION_BLUETOOTH, MAC)},
+        via_device_id=proxy,
+    )
+    adapter = _device(
+        hass,
+        _entry(hass, "bluetooth"),
+        "adapter",
+        identifiers=set(),
+        name=f"hci0 ({MAC})",
+        connections={(dr.CONNECTION_BLUETOOTH, "11:22:33:44:55:66")},
+    )
+    ble = _device(
+        hass,
+        _entry(hass, "switchbot"),
+        "ble",
+        connections={(dr.CONNECTION_BLUETOOTH, "22:33:44:55:66:77")},
+    )
+    zha = _entry(hass, "zha")
+    coordinator = _device(hass, zha, "zha-coordinator")
+    plug = _device(hass, zha, "plug", via_device_id=coordinator)
+    mqtt = _entry(hass, "mqtt")
+    bridge = _device(
+        hass,
+        mqtt,
+        "bridge",
+        identifiers={("mqtt", "zigbee2mqtt_bridge_0x00124b0000000001")},
+    )
+    z2m = _device(
+        hass,
+        mqtt,
+        "0x00124b0000000002",
+        identifiers={("mqtt", "zigbee2mqtt_0x00124b0000000002")},
+        via_device_id=bridge,
+    )
+    zwave = _device(hass, _entry(hass, "zwave_js"), "3245-2")
+    matter = _device(hass, _entry(hass, "matter"), "thready")
+    _ = _entity(
+        hass,
+        "matter",
+        "sensor",
+        "role",
+        matter,
+        translation_key="thread_routing_role",
+        disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+    )
+
+    found = {d["device_id"]: d for d in unplaced_devices(hass, _plan())}
+
+    assert shadow not in found
+    assert {key: (found[key]["kind"], found[key]["radios"]) for key in found} == {
+        proxy: ("bluetooth_proxy", ["bluetooth_proxy"]),
+        adapter: ("bluetooth_proxy", ["bluetooth_proxy"]),
+        ble: ("other", ["bluetooth"]),
+        coordinator: ("zigbee", ["zigbee"]),
+        plug: ("other", ["zigbee"]),
+        bridge: ("zigbee", ["zigbee"]),
+        z2m: ("other", ["zigbee"]),
+        zwave: ("other", ["zwave"]),
+        matter: ("other", ["thread"]),
+    }
+    assert found[adapter]["name"] == "hci0"
+    # Z2M names a device after its address until the user renames it.
+    assert found[z2m]["name"] is None
+
+
+def test_what_is_not_offered_or_accepted(hass: HomeAssistant) -> None:
+    other = _entry(hass, "hue")
+    service = _device(hass, other, "cloud", entry_type=dr.DeviceEntryType.SERVICE)
+    disabled = _device(hass, other, "off", disabled_by=dr.DeviceEntryDisabler.USER)
+    mine = _device(hass, _entry(hass, DOMAIN), "lounge-occupancy")
+    lamp = _device(hass, other, "lamp", serial_number="SN-99887", name="Lamp SN-99887")
+    light = _entity(hass, "hue", "light", "lamp", lamp)
+    group = _device(
+        hass,
+        _entry(hass, "mqtt"),
+        "zigbee2mqtt_zigbee2mqtt_1",
+        manufacturer="Zigbee2MQTT",
+        model="Group",
+    )
+
+    found = unplaced_devices(hass, _plan())
+
+    assert [(d["device_id"], d["name"], d["area_id"]) for d in found] == [
+        (lamp, "Lamp", None)
+    ]
+    for device_id, problem in (
+        (service, "service"),
+        (disabled, "disabled"),
+        (group, "group"),
+        (mine, "own devices"),
+        ("nope", "No such device"),
+    ):
+        said = resolve_target(hass, {"device_id": device_id}, {})[1]
+        assert said is not None
+        assert problem in said
+
+    assert resolve_target(hass, {"entity_id": "light.nope"}, {})[1] == "No such entity"
+    said = resolve_target(
+        hass, {"entity_id": light.entity_id, "device_id": service}, {}
+    )[1]
+    assert said == "That entity isn't on that device"
+    fields, problem = resolve_target(hass, {"entity_id": light.entity_id}, {})
+    assert problem is None
+    assert (fields["device_id"], fields["entity_uid"]) == (lamp, light.id)
+    # Back to the whole device.
+    fields, problem = resolve_target(hass, {"entity_id": None}, fields)
+    assert problem is None
+    assert (fields["entity_id"], fields["entity_uid"]) == (None, None)
+
+
+async def test_reading_placements(hass: HomeAssistant) -> None:
+    entry = _entry(hass, "hue")
+    sensor = _device(hass, entry, "hall sensor")
+    motion = _entity(
+        hass,
+        "hue",
+        "binary_sensor",
+        "movement",
+        sensor,
+        original_device_class="motion",
+        config_entry=entry,
+    )
+    plan = _plan(
+        {"id": "a", "device_id": sensor, "x": 1, "y": 2.2, "z": 1},
+        {
+            "id": "b",
+            "device_id": sensor,
+            "entity_id": motion.entity_id,
+            "entity_uid": motion.id,
+            "x": 9,
+            "y": None,
+            "z": 9,
+            "rotation": 0,
+            "reach": 3,
+        },
+        {"id": "c", "device_id": "deleted", "x": 1, "y": None, "z": 1},
+        {"id": "d", "entity_id": "sensor.deleted", "x": 1, "z": 1, "kind": "thread"},
+        {"id": "broken", "device_id": sensor},
+    )
+    _ = er.async_get(hass).async_update_entity(
+        motion.entity_id, new_entity_id="binary_sensor.renamed"
+    )
+
+    a, b, c, d = placements_view(hass, plan)
+
+    assert (a["area_id"], a["kind"], a["kind_default"]) == ("lounge", "motion", True)
+    assert (a["fov"], a["fov_default"], a["reach"], a["reach_default"]) == (
+        110,
+        True,
+        7,
+        True,
+    )
+    assert (a["rotation"], a["y"], a["orphaned"]) == (None, 2.2, False)
+    assert (b["entity_id"], b["room_id"], b["area_id"]) == (
+        "binary_sensor.renamed",
+        None,
+        None,
+    )
+    assert (b["rotation"], b["reach"], b["reach_default"], b["fov_default"]) == (
+        0,
+        3,
+        False,
+        True,
+    )
+    assert (c["orphaned"], c["kind"], c["name"], c["fov"]) == (True, None, None, None)
+    assert (d["orphaned"], d["kind"], d["radios"]) == (True, "thread", ["thread"])
+    # NeonPlan writes 0 for a heading nobody set.
+    assert placements_view(hass, plan, neonplan=True)[1]["rotation"] is None
+    # An orphan can still be moved; its target isn't checked again.
+    assert (
+        resolve_target(hass, {"id": "c", "x": 2}, plan["floors"][0]["placements"][2])[1]
+        is None
+    )
+
+    # A deleted device leaves its placements, orphaned.
+    dr.async_get(hass).async_remove_device(sensor)
+    await hass.async_block_till_done()
+    assert [p["orphaned"] for p in placements_view(hass, plan)] == [True] * 4
+
+
+def test_a_name_loses_its_addresses(hass: HomeAssistant) -> None:
+    for name, public in (
+        ("Proxy aabbccddeeff", "Proxy"),
+        ("shelly-a8032ab12345", "shelly"),
+        ("hub [192.168.1.20]", "hub"),
+        ("Sensor 00:12:4b:00:00:00:00:01", "Sensor"),
+        ("Bedroom 2 lamp", "Bedroom 2 lamp"),
+        ("Facade decadecade", "Facade decadecade"),
+    ):
+        assert public_name(name) == public
+
+
+def test_500_devices_are_listed_quickly(hass: HomeAssistant) -> None:
+    entry = _entry(hass, "hue")
+    for n in range(500):
+        device = _device(hass, entry, f"lamp {n}")
+        _ = _entity(hass, "hue", "light", f"lamp_{n}", device)
+        _ = _entity(
+            hass,
+            "hue",
+            "sensor",
+            f"signal_{n}",
+            device,
+            entity_category=er.EntityCategory.DIAGNOSTIC,
+        )
+
+    started = time.perf_counter()
+    found = unplaced_devices(hass, _plan())
+    listing = time.perf_counter() - started
+    placed = [
+        {"id": d["device_id"], "device_id": d["device_id"], "x": 1, "z": 1}
+        for d in found
+    ]
+    started = time.perf_counter()
+    view = placements_view(hass, _plan(*placed))
+    reading = time.perf_counter() - started
+
+    assert len(found) == len(view) == 500
+    # A few milliseconds each on a desktop; the bound allows a slow runner.
+    assert max(listing, reading) < 2, (listing, reading)
+
+
+async def test_device_commands(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_read_only_access_token: str,
+    tmp_path: Path,
+) -> None:
+    hass.config.config_dir = str(tmp_path)
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+    lamp = _device(
+        hass,
+        _entry(hass, "hue"),
+        "lamp",
+        connections={(dr.CONNECTION_NETWORK_MAC, MAC)},
+        serial_number="SN-99887",
+    )
+
+    async def call(command: str, using: Any = client, **more: Any) -> dict[str, Any]:
+        await using.send_json_auto_id({"type": f"{DOMAIN}/floor_plan{command}", **more})
+        return await using.receive_json()
+
+    assert (
+        await call("/save_outline", area_id=area_id, points=[[0, 0], [4, 0], [4, 4]])
+    )["success"]
+    floor_id = (await call(""))["result"]["building"]["floors"][0]["id"]
+    unplaced = (await call("/list_unplaced"))["result"]["devices"]
+    assert lamp in [d["device_id"] for d in unplaced]
+
+    new = {"device_id": lamp, "floor_id": floor_id, "x": 3, "z": 1}
+    reply = await call("/save_placement", placement=new)
+    placement = reply["result"]["placement"]
+    assert placement["area_id"] == area_id
+    reply = await call("/save_placement", placement=new)
+    assert reply["error"]["message"] == "That device is already on the plan"
+    reply = await call("/save_placement", placement={"id": placement["id"], "x": "NaN"})
+    assert reply["error"]["code"] == "invalid_format"
+    for key in ("x", "z", "y", "rotation", "fov", "reach"):
+        reply = await call(
+            "/save_placement", placement={"id": placement["id"], key: True}
+        )
+        assert reply.get("error", {}).get("code") == "invalid_format", key
+
+    plan = await call("")
+    assert "placements" not in plan["result"]["building"]["floors"][0]
+    assert [p["id"] for p in plan["result"]["placements"]] == [placement["id"]]
+    listed = (await call("/list_unplaced"))["result"]["devices"]
+    assert lamp not in [d["device_id"] for d in listed]
+    for reply in (plan["result"], unplaced, placement):
+        sent = json.dumps(reply)
+        assert MAC.casefold() not in sent.casefold()
+        assert "SN-99887" not in sent
+
+    # A save brings a renamed entity's stored id up to date.
+    light = _entity(hass, "hue", "light", "bulb", lamp)
+    reply = await call(
+        "/save_placement", placement={**new, "entity_id": light.entity_id}
+    )
+    part = reply["result"]["placement"]["id"]
+    _ = er.async_get(hass).async_update_entity(
+        light.entity_id, new_entity_id="light.renamed"
+    )
+    assert (await call("/save_placement", placement={"id": part, "x": 2}))["success"]
+    stored = await panel_floor_plan._load_building(hass)  # noqa: SLF001
+    assert [
+        p.get("entity_id") for p in stored["floors"][0]["placements"] if p["id"] == part
+    ] == ["light.renamed"]
+    assert (await call("/delete_placement", placement_id=part))["success"]
+
+    reader = await hass_ws_client(hass, hass_read_only_access_token)
+    for command, more in (
+        ("/save_placement", {"placement": new}),
+        ("/delete_placement", {"placement_id": placement["id"]}),
+        ("/list_unplaced", {}),
+    ):
+        reply = await call(command, reader, **more)
+        assert reply["error"]["code"] == "unauthorized"
+
+    # While NeonPlan's plan is the source, AOD's isn't changed.
+    from tests.test_data_neonplan import neonplan_store  # noqa: PLC0415
+
+    storage = tmp_path / ".storage"
+    storage.mkdir(exist_ok=True)
+    neon_file = storage / NEONPLAN_STORE_KEY
+    neon = neonplan_store()
+    neon["data"]["building"]["floors"][0]["placements"] = [
+        {"entity_id": "light.a", "x": 1, "z": 1, "y": None, "rotation": 0}
+    ]
+    _ = neon_file.write_text(json.dumps(neon))
+    (read,) = (await call(""))["result"]["placements"]
+    assert (read["rotation"], read["id"]) == (None, "neonplan:ground:light.a")
+    for command, more in (
+        ("/save_placement", {"placement": new}),
+        ("/delete_placement", {"placement_id": placement["id"]}),
+        ("/list_unplaced", {}),
+    ):
+        reply = await call(command, **more)
+        assert reply["error"]["code"] == "read_only"
+    neon_file.unlink()
+
+    reply = await call("/delete_placement", placement_id=placement["id"])
+    assert reply["success"]
+    reply = await call("/delete_placement", placement_id=placement["id"])
+    assert reply["error"]["code"] == "not_found"
+    assert (await call(""))["result"]["placements"] == []
+
+
+def _sensor(
+    hass: HomeAssistant, entry: MockConfigEntry, key: str, device: str, **more: Any
+) -> er.RegistryEntry:
+    domain = more.pop("domain", "binary_sensor")
+    return _entity(hass, entry.domain, domain, key, device, config_entry=entry, **more)
+
+
+def test_a_pir_is_motion_whatever_class_it_reports(hass: HomeAssistant) -> None:
+    mqtt = _entry(hass, "mqtt")
+    pir = _device(hass, mqtt, "aqara", manufacturer="Aqara", model="RTCGQ11LM")
+    _ = _sensor(hass, mqtt, "pir", pir, original_device_class="occupancy")
+    radar = _device(hass, mqtt, "radar")
+    _ = _sensor(hass, mqtt, "held", radar, original_device_class="occupancy")
+    _ = _sensor(hass, mqtt, "target_distance", radar, domain="sensor")
+
+    kinds = {d["device_id"]: d["kind"] for d in unplaced_devices(hass, _plan())}
+
+    assert kinds == {pir: "motion", radar: "presence"}
+
+
+@pytest.mark.parametrize("odd", [5, [1], {"a": 1}])
+def test_one_odd_stored_value_does_not_break_the_reply(
+    hass: HomeAssistant, odd: Any
+) -> None:
+    lamp = _device(hass, _entry(hass, "hue"), "lamp")
+    at = {"x": 1, "z": 1}
+    plan = _plan(
+        {"id": "a", "entity_id": odd, "device_id": lamp, **at},
+        {"id": "b", "device_id": odd, **at},
+        {"id": "c", "entity_id": "light.x", "entity_uid": odd, "device_id": odd, **at},
+        {"id": odd, "device_id": lamp, **at},
+    )
+
+    a, b, c, d = placements_view(hass, plan)
+
+    assert (a["entity_id"], a["device_id"], a["orphaned"]) == (None, lamp, False)
+    assert (b["device_id"], b["orphaned"]) == (None, True)
+    assert (c["device_id"], d["id"]) == (None, None)
+    assert unplaced_devices(hass, plan) == []
+    # Without a usable entity id, "a" places the whole lamp.
+    assert unplaced_devices(hass, _plan(plan["floors"][0]["placements"][0])) == []
+    before = plan["floors"][0]["placements"][1]
+    assert resolve_target(hass, {"id": "b", "entity_id": None}, before)[1] is None
+    assert refreshed(hass, plan)["floors"][0]["placements"][0]["device_id"] == lamp
+
+
+def test_a_renamed_then_disabled_entity_can_still_be_moved(
+    hass: HomeAssistant,
+) -> None:
+    hue = _entry(hass, "hue")
+    lamp = _device(hass, hue, "lamp")
+    light = _sensor(hass, hue, "bulb", lamp, domain="light")
+    plan = _plan(
+        {
+            "id": "a",
+            "device_id": lamp,
+            "entity_id": light.entity_id,
+            "entity_uid": light.id,
+            "x": 1,
+            "z": 1,
+        }
+    )
+    registry = er.async_get(hass)
+    _ = registry.async_update_entity(
+        light.entity_id,
+        new_entity_id="light.renamed",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+
+    fresh = refreshed(hass, plan)
+    before = fresh["floors"][0]["placements"][0]
+
+    assert before["entity_id"] == "light.renamed"
+    assert plan["floors"][0]["placements"][0]["entity_id"] == light.entity_id
+    # The page sends the name it was given.
+    given = {"id": "a", "entity_id": "light.renamed", "x": 2}
+    assert resolve_target(hass, given, before)[1] is None
+
+
+def test_names_and_models_lose_what_the_device_is_known_by(
+    hass: HomeAssistant,
+) -> None:
+    hue = _entry(hass, "hue")
+    device = _device(
+        hass,
+        hue,
+        "XY4471",
+        name="Lamp",
+        manufacturer="Acme XY4471",
+        model="Bulb SN-99887",
+        serial_number="SN-99887",
+    )
+    named = _sensor(
+        hass, hue, "bulb", device, domain="light", original_name="Glow SN-99887"
+    )
+    other = _sensor(
+        hass, hue, "strip", device, domain="light", original_name="Strip XY4471"
+    )
+    hass.states.async_set("sensor.loose", "1", {"friendly_name": f"Loose {MAC}"})
+    at = {"x": 1, "z": 1}
+    plan = _plan(
+        {"id": "a", "entity_id": named.entity_id, "device_id": device, **at},
+        {"id": "b", "entity_id": other.entity_id, "device_id": device, **at},
+        {"id": "c", "entity_id": "sensor.loose", **at},
+    )
+
+    assert [p["name"] for p in placements_view(hass, plan)] == [
+        "Glow",
+        "Strip",
+        "Loose",
+    ]
+    (listed,) = unplaced_devices(hass, _plan())
+    assert (listed["manufacturer"], listed["model"]) == ("Acme", "Bulb")
+
+
+def test_only_working_entities_say_what_a_device_is(hass: HomeAssistant) -> None:
+    hue = _entry(hass, "hue")
+    device = _device(hass, hue, "thing")
+    _ = _sensor(
+        hass,
+        hue,
+        "glow",
+        device,
+        domain="light",
+        entity_category=er.EntityCategory.CONFIG,
+    )
+    _ = _sensor(
+        hass,
+        hue,
+        "eye",
+        device,
+        domain="camera",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+
+    assert [d["kind"] for d in unplaced_devices(hass, _plan())] == ["other"]
+
+
+def test_the_entitys_own_area_wins(hass: HomeAssistant) -> None:
+    hue = _entry(hass, "hue")
+    hall = ar.async_get(hass).async_create("Hall").id
+    porch = ar.async_get(hass).async_create("Porch").id
+    device = _device(hass, hue, "lamp")
+    _ = dr.async_get(hass).async_update_device(device, area_id=hall)
+    light = _sensor(hass, hue, "bulb", device, domain="light", original_name="Bulb")
+    _ = er.async_get(hass).async_update_entity(light.entity_id, area_id=porch)
+    plan = _plan({"id": "a", "entity_id": light.entity_id, "x": 1, "z": 1})
+
+    assert placements_view(hass, plan)[0]["ha_area_id"] == porch
+
+
+def test_an_entity_that_is_not_a_thing_is_refused(hass: HomeAssistant) -> None:
+    mine = _entity(hass, DOMAIN, "sensor", "probability", None)
+    off = _entity(
+        hass,
+        "hue",
+        "light",
+        "off",
+        None,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    for entity, problem in ((mine, "own entities"), (off, "disabled")):
+        said = resolve_target(hass, {"entity_id": entity.entity_id}, {})[1]
+        assert said is not None
+        assert problem in said
+
+
+def test_a_bluetooth_stand_in_is_the_device_it_stands_for(
+    hass: HomeAssistant,
+) -> None:
+    esphome = _entry(hass, "esphome")
+    proxy = _device(hass, esphome, "proxy")
+    scanner = _entry(
+        hass,
+        "bluetooth",
+        source_config_entry_id=esphome.entry_id,
+        source_device_id=proxy,
+    )
+    shadow = _device(hass, scanner, "shadow", via_device_id=proxy)
+
+    said = resolve_target(hass, {"device_id": shadow}, {})[1]
+    assert said is not None
+    assert "Bluetooth" in said
+    # One placed before the two could be told apart still counts.
+    old = {"id": "a", "device_id": shadow, "x": 1, "z": 1}
+    assert unplaced_devices(hass, _plan(old)) == []
+
+
+def test_a_device_with_one_entity_placed_names_it(hass: HomeAssistant) -> None:
+    hue = _entry(hass, "hue")
+    lamp = _device(hass, hue, "lamp")
+    light = _sensor(hass, hue, "bulb", lamp, domain="light")
+    plan = _plan({"id": "a", "entity_id": light.entity_id, "x": 1, "z": 1})
+
+    (listed,) = unplaced_devices(hass, plan)
+
+    assert listed["placed_entities"] == [light.entity_id]
+
+
+def test_neonplans_placements_get_ids_on_read(hass: HomeAssistant) -> None:
+    at = {"x": 1, "z": 1, "rotation": 0}
+    plan = _plan(
+        {"entity_id": "light.a", **at},
+        {"entity_id": "light.a", **at},
+        {"entity_id": "light.b", **at},
+    )
+    before = json.dumps(plan)
+
+    view = placements_view(hass, plan, neonplan=True)
+
+    assert [p["id"] for p in view] == [
+        "neonplan:ground:light.a",
+        "neonplan:ground:light.a#2",
+        "neonplan:ground:light.b",
+    ]
+    assert json.dumps(plan) == before
+    assert [p["rotation"] for p in view] == [None] * 3
+    assert [p["id"] for p in placements_view(hass, plan)] == [None] * 3
+
+
+async def test_two_saves_at_once_keep_both(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    tmp_path: Path,
+) -> None:
+    hass.config.config_dir = str(tmp_path)
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+    hue = _entry(hass, "hue")
+    lamps = [_device(hass, hue, key) for key in ("one", "two")]
+    await client.send_json_auto_id(
+        {
+            "type": f"{DOMAIN}/floor_plan/save_outline",
+            "area_id": area_id,
+            "points": [[0, 0], [4, 0], [4, 4]],
+        }
+    )
+    assert (await client.receive_json())["success"]
+    load = panel_floor_plan._load_building  # noqa: SLF001
+
+    async def slow(hass: HomeAssistant) -> dict[str, Any]:
+        building = await load(hass)
+        await asyncio.sleep(0.05)
+        return building
+
+    floor_id = (await load(hass))["floors"][0]["id"]
+    with patch.object(panel_floor_plan, "_load_building", slow):
+        for lamp in lamps:
+            await client.send_json_auto_id(
+                {
+                    "type": f"{DOMAIN}/floor_plan/save_placement",
+                    "placement": {
+                        "device_id": lamp,
+                        "floor_id": floor_id,
+                        "x": 1,
+                        "z": 1,
+                    },
+                }
+            )
+        for _ in lamps:
+            assert (await client.receive_json())["success"]
+
+    placed = (await load(hass))["floors"][0]["placements"]
+    assert sorted(p["device_id"] for p in placed) == sorted(lamps)

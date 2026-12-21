@@ -65,7 +65,7 @@ A device's compass bearing is `rotation + 180 − north`: `rotation` is measured
 | `floors[]` | Lowest first (at the same height, the floor for areas on no HA floor comes last). `elevation` is the floor's height above the ground floor (a cellar is negative). `height` is the storey height (default 2.5 m). `ha_floor` is the Home Assistant floor it stands for, or `null`. Areas on no HA floor share a floor with the id `aod-home`, named after the home (a hyphen, so no HA floor id can match it). |
 | `rooms[]` | `id`, `name`, `area_id` (the Home Assistant area, or `null` for a room AOD doesn't track) and `points`. |
 | `openings[]` | Doors and windows on walls, in NeonPlan's fields (`room_id`, `edge`, `offset`, `width`, `type`, …). See [Doors and windows](#doors-and-windows). |
-| `placements[]` | Devices on the plan, in NeonPlan's fields (`entity_id`, `x`, `z`, `y`, `rotation`, `fov`, `reach`). Coming in #935. |
+| `placements[]` | Devices on the plan, in NeonPlan's fields (`entity_id`, `x`, `z`, `y`, `rotation`, `fov`, `reach`) and AOD's. See [Devices](#devices). |
 
 ## AOD's own fields
 
@@ -73,7 +73,7 @@ NeonPlan allows extra keys on every item, so AOD's additions live alongside Neon
 
 - **`measured`** on a room: its size was typed in, not estimated.
 - **`dismissed_neighbours`** on the building: neighbour suggestions the user dismissed (see below).
-- **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics. The page gets an allowlist of the plan: floors, rooms (id, name, area, outline, measured), openings and placements by their drawing fields, and the settings north, wall sizes, grid and units. Anything else, a NeonPlan plan's surroundings, presence and energy included, stays in Home Assistant.
+- **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics. The page gets an allowlist of the plan: floors, rooms (id, name, area, outline, measured), openings by their drawing fields, and the settings north, wall sizes, grid and units. Placements are sent once, as their own list (see [Devices](#devices)). Anything else, a NeonPlan plan's surroundings, presence and energy included, stays in Home Assistant.
 
 Fields AOD doesn't use (furniture, styles, roofs) are kept through AOD's saves.
 
@@ -104,6 +104,63 @@ An opening sits on one room's wall:
 Before AOD keeps an opening in its own plan, it checks that the opening is at least 30 cm wide, fits on its wall, and doesn't overlap another on that wall, from either side. One that reaches past the end of its wall is moved along to fit.
 
 When a room is reshaped, its openings go with it. Where the wall still passes an opening's place, the opening stays put; if the room moved, it keeps its distance along the wall. If corners were added or removed, it goes to the wall facing the same way that it is in front of. An opening is never dropped, even when its wall becomes too short for it, so a reshape can't lose a door and its sensor.
+
+## Devices
+
+A placement puts a device, or one of its entities, on a floor:
+
+| Field | Meaning |
+|---|---|
+| `x`, `z` | Where it is on the plan, in metres. It may be outside every room. |
+| `y` | Its height above that floor, or `null` when unknown. |
+| `entity_id` | NeonPlan's field: the one entity placed. Without it, the whole device is. |
+| `rotation` | Its heading, in degrees clockwise, 0 down the plan. |
+| `fov`, `reach` | Its field of view (10 to 360 degrees) and range (0.5 to 50 m). |
+| `id` | AOD's own: the placement's id. |
+| `device_id` | AOD's own: the Home Assistant device. |
+| `entity_uid` | AOD's own: the entity's registry id, so a renamed entity is still found. A save brings the stored `entity_id` up to date. |
+| `kind` | AOD's own: what the user says it is. |
+
+`rotation`, `fov`, `reach` and `kind` are stored only when the user sets them. When AOD reads a placement it works out the kind, and assumes a field of view and range for kinds that sense in a direction: motion 110 degrees and 7 m, presence 120 degrees and 6 m, camera 90 degrees and 8 m. Assumed values are marked (`kind_default`, `fov_default`, `reach_default`). A heading is never assumed. NeonPlan writes a `rotation` of 0 for a device nobody turned, so in its plan 0 reads as unknown.
+
+A device has at most one placement, and so does an entity; a device and one of its entities can both be placed. AOD's own devices, services, Zigbee2MQTT groups and disabled devices can't be newly placed. When a placed device or entity is deleted from Home Assistant, the placement is kept and read as `orphaned` until you move it to another device or delete it. An entity is looked for by its registry id and then by its `entity_id`, so if another entity has taken over the id (a sensor swapped for new hardware under the same name), the placement follows it, as your automations do, and isn't orphaned.
+
+NeonPlan's placements have no `id`, so one is made from the floor and entity when read (`neonplan:ground:light.hall`, numbered if repeated) and never written to NeonPlan's file.
+
+Identifiers, addresses and serial numbers aren't sent as fields. Names, makers and models are cleaned of the device's own identifiers (those with a digit), connections and serial number, and of anything that looks like an address. That is best effort: a name is free text, and `entity_id` is sent as it is.
+
+A placement belongs to its floor, not to a room. A room moved as a whole takes the devices in it along, because that corrects where the room was drawn; one on a wall between rooms goes when they all move the same way. A room reshaped or removed leaves them where they are, so no edit ever loses one; one left outside every room is read with no room.
+
+### Kinds and radios
+
+Kinds are an open list: a kind AOD doesn't know is kept as stored. The suggestion comes from the device's enabled entities, leaving out diagnostic and configuration ones. The first rule that fits wins:
+
+| Kind | When the device has |
+|---|---|
+| `camera` | a camera |
+| `door` | a door, garage door or gate sensor or cover, and nothing that switches, plays or heats |
+| `window` | a window sensor or cover, on the same condition |
+| `presence` | a motion, occupancy or presence sensor that is a presence sensor, such as an mmWave radar (judged as the room tracker judges it, from the integration and model, not the class) |
+| `motion` | any other motion, occupancy or presence sensor (a PIR), or a moving sensor |
+| `media` | a media player |
+| `light` | a light |
+| `environment` | a thermostat, or a temperature, humidity, light level or air quality sensor and no switch, fan, cover, lock or vacuum |
+| `bluetooth_proxy` | none of the above, a Bluetooth scanner, and no switch or cover |
+| `zigbee` | none of the above, and it is the ZHA coordinator or Zigbee2MQTT bridge |
+| `other` | anything else, including phones and cars (anything with a device tracker) |
+
+`zwave`, `thread` and `wifi_access_point` are only ever set by the user.
+
+A device's radios are listed apart from its kind, as it can have several:
+
+| Radio | How it is known |
+|---|---|
+| `bluetooth_proxy` | Home Assistant's Bluetooth integration scans from it (a local adapter, or an ESPHome or Shelly proxy) |
+| `bluetooth` | it has a Bluetooth address and isn't a scanner |
+| `zigbee` | a ZHA device, or a Zigbee2MQTT one |
+| `zwave` | a Z-Wave JS device |
+| `thread` | a Matter device with Thread diagnostic entities |
+| `wifi_access_point` | the user set that kind: Home Assistant doesn't say which devices are access points |
 
 ## Neighbours from doors
 
