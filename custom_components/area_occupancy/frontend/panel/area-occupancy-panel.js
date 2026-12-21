@@ -2877,6 +2877,8 @@ class AreaOccupancyPanel extends HTMLElement {
   /** Set the object properties HA's elements read (never attributes). */
   _updateLiveProperties() {
     if (!this._hass || !this._content) return;
+    const plan = this._planElement();
+    if (plan) plan.hass = this._hass;
     for (const icon of this._content.querySelectorAll("ha-state-icon[data-entity]")) {
       const stateObj = this._hass.states[icon.dataset.entity];
       if (stateObj) {

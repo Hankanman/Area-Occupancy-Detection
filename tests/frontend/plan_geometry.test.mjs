@@ -10,6 +10,7 @@ import {
   isDrawn,
   labelPoint,
   notOnPlan,
+  placeOpenings,
   pathOf,
   planBounds,
   polygonArea,
@@ -145,4 +146,64 @@ test("the stored plan is drawn when the sketch can't hold it", () => {
 test("a label lands inside an L with arms too thin for the first grid", () => {
   const ell = [[0, 0], [30, 0], [30, 0.9], [0.9, 0.9], [0.9, 30], [0, 30]];
   assert.ok(contains(ell, ...labelPoint(ell)));
+});
+
+// Two rooms 4 m by 3 m, side by side with a 0.1 m wall between them.
+const twoRooms = (openings) => ({
+  rooms: [
+    { id: "a", points: [[0, 0], [4, 0], [4, 3], [0, 3]] },
+    { id: "b", points: [[4.1, 0], [8, 0], [8, 3], [4.1, 3]] },
+  ],
+  openings,
+});
+const near = (actual, expected) => actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < 1e-9, `${actual} != ${expected}`));
+
+test("a door sits on its room's edge, facing into the room", () => {
+  // Edge 1 runs (4,0) to (4,3): the wall shared with room b.
+  const [door] = placeOpenings(twoRooms([{ id: "d", room_id: "a", edge: 1, offset: 1.5, width: 0.8, type: "door", hinge: "left" }]), 0.35);
+  near(door.c, [4, 1.5]);
+  near(door.u, [0, 1]);
+  near(door.n, [-1, 0]); // into room a
+  // Through the wall to room b: about 0.1 m, not the outside wall's 0.35.
+  assert.ok(door.depth > 0.09 && door.depth < 0.12, String(door.depth));
+  // Facing the wall from room a (east), the left hand is north: up the plan.
+  near(door.toHinge, [0, -1]);
+  assert.equal(door.swing, "in");
+  assert.equal(door.leaves, 1);
+});
+
+test("a hinge on the right, and a window in an outside wall", () => {
+  const placed = placeOpenings(
+    twoRooms([
+      { id: "d", room_id: "a", edge: 1, offset: 1.5, width: 0.8, type: "door", hinge: "right", swing: "out", leaves: 2 },
+      { id: "w", room_id: "a", edge: 0, offset: 2, width: 1.2, type: "window" },
+    ]),
+    0.35
+  );
+  near(placed[0].toHinge, [0, 1]);
+  assert.equal(placed[0].swing, "out");
+  assert.equal(placed[0].leaves, 2);
+  const window = placed[1];
+  near(window.c, [2, 0]);
+  near(window.n, [0, 1]);
+  assert.equal(window.type, "window");
+  assert.equal(window.depth, 0.35); // nothing beyond: an outside wall
+});
+
+test("openings it can't place are left out, and a sensor must be an entity id", () => {
+  const placed = placeOpenings(
+    twoRooms([
+      { id: "free", room_id: "a", edge: 0, offset: 1, width: 0.8, type: "door", wall: "w1" },
+      { id: "no-room", room_id: "zz", edge: 0, offset: 1, width: 0.8, type: "door" },
+      { id: "no-edge", room_id: "a", edge: 9, offset: 1, width: 0.8, type: "door" },
+      { id: "no-width", room_id: "a", edge: 0, offset: 1, width: 0, type: "door" },
+      { id: "ok", room_id: "a", edge: 0, offset: 9, width: 0.8, type: "door", contact: "none" },
+      { id: "linked", room_id: "b", edge: 0, offset: 1, width: 0.8, type: "door", contact: "binary_sensor.front_door" },
+    ]),
+    0.35
+  );
+  assert.deepEqual(placed.map((o) => o.id), ["ok", "linked"]);
+  near(placed[0].c, [4, 0]); // an offset past the edge's end stops at the corner
+  assert.equal(placed[0].contact, null);
+  assert.equal(placed[1].contact, "binary_sensor.front_door");
 });
