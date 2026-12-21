@@ -17,6 +17,7 @@ import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from functools import partial
+import json
 import logging
 import math
 from pathlib import Path
@@ -46,7 +47,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.http import HomeAssistantView
-from homeassistant.helpers.storage import Store
+from homeassistant.helpers.storage import STORAGE_DIR, Store
 from homeassistant.helpers.typing import VolDictType
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
@@ -85,9 +86,9 @@ from .data.floor_plan import (
     PlanContext,
     apply_rects,
     clean_building,
+    for_page,
     migrate_v1,
     rects_of,
-    without_geo,
 )
 from .data.forecast import build_area_time_priors
 from .data.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
@@ -98,6 +99,7 @@ from .data.metrics import (
     pool_days,
     threshold_cost,
 )
+from .data.neonplan import NEONPLAN_STORE_KEY, NeonPlanRead, parse_neonplan
 from .data.prior import DEFAULT_SLOT_MINUTES
 from .data.prompts import MAX_PROMPTS, pick_prompts
 from .data.purpose import get_default_decay_half_life
@@ -975,6 +977,57 @@ async def _load_building(hass: HomeAssistant) -> dict[str, Any]:
     return clean_building(await _floor_plan_store(hass).async_load())
 
 
+# NeonPlan 3D's plan, when it has one, is the plan's source (#965): read
+# straight from its Store file, never through HA's Store (which would try
+# to migrate it) and never written. Cached on the file's modification time,
+# so an edit in NeonPlan shows on the page's next fetch.
+_NEONPLAN_CACHE: Final = f"{DOMAIN}_neonplan_cache"
+_MALFORMED: Final = object()
+
+
+def _neonplan_mtime(path: Path) -> float | None:
+    """The file's modification time, or None without one (executor)."""
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _read_neonplan_file(path: Path) -> tuple[float | None, object]:
+    """The file's modification time and its parsed JSON (executor).
+
+    No file is ``(None, None)``; a file that isn't JSON, or is JSON ``null``,
+    is ``_MALFORMED``.
+    """
+    try:
+        mtime = path.stat().st_mtime
+        raw: object = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return None, None
+    except OSError, ValueError:
+        return None, _MALFORMED
+    return mtime, _MALFORMED if raw is None else raw
+
+
+async def _neonplan(hass: HomeAssistant) -> NeonPlanRead:
+    path = Path(hass.config.path(STORAGE_DIR, NEONPLAN_STORE_KEY))
+    cached: tuple[float, NeonPlanRead] | None = hass.data.get(_NEONPLAN_CACHE)
+    mtime = await hass.async_add_executor_job(_neonplan_mtime, path)
+    if cached is not None and mtime is not None and cached[0] == mtime:
+        return cached[1]
+    mtime, raw = await hass.async_add_executor_job(_read_neonplan_file, path)
+    read = (
+        NeonPlanRead(None, reason="malformed")
+        if raw is _MALFORMED
+        else parse_neonplan(raw)
+    )
+    if mtime is not None:
+        hass.data[_NEONPLAN_CACHE] = (mtime, read)
+    else:
+        _ = hass.data.pop(_NEONPLAN_CACHE, None)
+    return read
+
+
 def _saved_rooms(data: Any) -> dict[str, list[int]]:
     """The stored room rectangles, keeping only well-formed ones.
 
@@ -1091,12 +1144,24 @@ async def ws_floor_plan(
 ) -> None:
     """The floor plan's rooms, floors, neighbours and saved rectangles.
 
-    ``building`` is the stored plan itself, without the home's location;
-    ``rooms`` and ``measured`` are its rectangles for the page's editor.
+    ``building`` is the plan itself, without the home's location: NeonPlan
+    3D's when it holds one (``source`` "neonplan", read-only, with its
+    ``revision``), else AOD's own (``source`` "aod"). ``rooms`` and
+    ``measured`` are AOD's plan as rectangles for the page's editor, empty
+    while NeonPlan is the source. ``neonplan_reason`` says why NeonPlan's
+    plan isn't used, when there is a file it couldn't use.
     """
     coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
+    neon = await _neonplan(hass)
+    if neon.building is not None:
+        result = floor_plan(hass, coordinator, {}, [])
+        result["building"] = for_page(neon.building)
+        result["source"] = "neonplan"
+        result["revision"] = neon.revision
+        connection.send_result(msg["id"], result)
         return
     building = await _load_building(hass)
     rects, marked = rects_of(building)
@@ -1105,7 +1170,10 @@ async def ws_floor_plan(
     rooms = _saved_rooms({"rooms": rects})
     measured = _saved_measured({"measured": marked}, rooms)
     result = floor_plan(hass, coordinator, rooms, measured)
-    result["building"] = without_geo(building)
+    result["building"] = for_page(building)
+    result["source"] = "aod"
+    if neon.reason not in (None, "missing"):
+        result["neonplan_reason"] = neon.reason
     connection.send_result(msg["id"], result)
 
 
@@ -1136,6 +1204,12 @@ async def ws_floor_plan_save(
         # Mid-reload: without the areas, a save can't tell its rooms from
         # an import's, so it fails rather than reporting a save it skipped.
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
+        return
+    if (await _neonplan(hass)).building is not None:
+        # NeonPlan's plan is the source: it is edited there, never here.
+        connection.send_error(
+            msg["id"], "read_only", "The floor plan comes from NeonPlan 3D"
+        )
         return
     rooms = _saved_rooms({"rooms": msg["rooms"]})
     if len(rooms) != len(msg["rooms"]):

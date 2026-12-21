@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import json
+import os
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
@@ -20,6 +23,7 @@ from custom_components.area_occupancy.data.activity import ActivityId, DetectedA
 from custom_components.area_occupancy.data.entity_type import AnalysisStatus
 from custom_components.area_occupancy.data.health import HealthIssue, HealthIssueType
 from custom_components.area_occupancy.data.metrics import AccuracyTally
+from custom_components.area_occupancy.data.neonplan import NEONPLAN_STORE_KEY
 from custom_components.area_occupancy.panel import (
     PANEL_COMPONENT,
     PANEL_TITLE,
@@ -959,3 +963,97 @@ def test_area_detail_carries_the_stored_settings(
     assert settings["decay_half_life"] == stored.get("decay_half_life", 0)
     assert settings["purpose_half_life"] > 0
     assert settings["limits"] == {"threshold": [1, 100], "half_life": [10, 3600]}
+
+
+async def test_neonplans_plan_is_the_source_live_and_read_only(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    tmp_path: Path,
+) -> None:
+    """NeonPlan's plan is drawn, never copied or written (#965)."""
+    from tests.test_data_neonplan import neonplan_store  # noqa: PLC0415
+
+    hass.config.config_dir = str(tmp_path)
+    storage = tmp_path / ".storage"
+    storage.mkdir(exist_ok=True)
+    neon_file = storage / NEONPLAN_STORE_KEY
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+
+    # No NeonPlan: AOD's own plan, which the editor can save.
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    assert result["source"] == "aod"
+    assert "neonplan_reason" not in result
+    await client.send_json(
+        {
+            "id": 2,
+            "type": f"{DOMAIN}/floor_plan/save",
+            "rooms": {area_id: [0, 0, 300, 300]},
+        }
+    )
+    assert (await client.receive_json())["success"] is True
+
+    # NeonPlan draws a plan: it is the source.
+    store = neonplan_store()
+    store["data"]["building"]["geo"] = {"lat": 51.5, "lon": -0.12}
+    store["data"]["building"]["surroundings"] = {"lat": 51.5, "lon": -0.12}
+    raw = json.dumps(store).encode()
+    _ = neon_file.write_bytes(raw)
+    await client.send_json({"id": 3, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    assert (result["source"], result["revision"]) == ("neonplan", 42)
+    assert [f["id"] for f in result["building"]["floors"]] == ["ground", "first"]
+    # Only what drawing needs: never the home's location, wherever it sits.
+    assert set(result["building"]) == {"version", "floors", "settings"}
+    assert "51.5" not in json.dumps(result["building"])
+    # The rectangle editor has nothing of NeonPlan's to hold.
+    assert result["rooms"] == {}
+
+    # ... and AOD won't save over it.
+    await client.send_json(
+        {
+            "id": 4,
+            "type": f"{DOMAIN}/floor_plan/save",
+            "rooms": {area_id: [0, 0, 100, 100]},
+        }
+    )
+    reply = await client.receive_json()
+    assert reply["error"]["code"] == "read_only"
+    assert neon_file.read_bytes() == raw
+
+    # An edit in NeonPlan shows on the next fetch.
+    store["data"]["revision"] = 43
+    store["data"]["building"]["floors"].pop()
+    _ = neon_file.write_bytes(json.dumps(store).encode())
+    stat = neon_file.stat()
+    os.utime(neon_file, (stat.st_atime, stat.st_mtime + 5))
+    await client.send_json({"id": 5, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    assert (result["revision"], len(result["building"]["floors"])) == (43, 1)
+
+    # A file it can't use: AOD's own plan, and why.
+    _ = neon_file.write_bytes(b"{not json")
+    os.utime(neon_file, (stat.st_atime, stat.st_mtime + 10))
+    await client.send_json({"id": 6, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    assert (result["source"], result["neonplan_reason"]) == ("aod", "malformed")
+
+    # JSON null is a file it can't use, not a missing one.
+    _ = neon_file.write_bytes(b"null")
+    os.utime(neon_file, (stat.st_atime, stat.st_mtime + 15))
+    await client.send_json({"id": 7, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    assert result["neonplan_reason"] == "malformed"
+    assert result["rooms"] == {area_id: [0, 0, 300, 300]}
