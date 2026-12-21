@@ -177,6 +177,11 @@ svg.drawn { display: block; overflow: visible; }
 /* Editing a room's outline (#931). The wall lines are wide, invisible
    targets; the corners are the handles. */
 .room.selected path { stroke: var(--primary-color); stroke-width: 2.5; }
+.room[data-room-id] { cursor: grab; -webkit-user-select: none; user-select: none; }
+.outline-edit { -webkit-user-select: none; user-select: none; }
+.room[data-room-id].selected { touch-action: none; }
+/* Dragged onto another room: letting go here would be refused. */
+.room.selected.bad path { stroke: var(--error-color, #db4437); stroke-dasharray: 6 4; fill: color-mix(in srgb, var(--error-color, #db4437) 15%, var(--card-background-color, #fff)); }
 .outline-edit .o-wall { stroke: transparent; stroke-width: 16; stroke-linecap: round; cursor: move; touch-action: none; }
 .outline-edit .o-wall:hover, .outline-edit .o-wall.selected { stroke: color-mix(in srgb, var(--primary-color) 35%, transparent); }
 .outline-edit .o-wall:focus { outline: none; }

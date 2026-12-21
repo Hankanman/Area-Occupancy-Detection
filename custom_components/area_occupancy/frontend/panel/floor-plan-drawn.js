@@ -6,6 +6,9 @@ import { firstRooms, focusedHandle, outlineBar, outlineLayer } from "./floor-pla
 import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
 import { drawnFloors, notOnPlan, pathOf, planBounds, wallThickness } from "./plan-geometry.js";
 
+/** Space round each floor while it's edited, to drag a room into (metres). */
+const EDIT_MARGIN = 1.5;
+
 /**
  * The stored plan as it is (#970): each floor's rooms as their own
  * outlines, to one scale. Read-only; rooms of AOD areas take their live
@@ -50,7 +53,7 @@ export function renderDrawn(el) {
     // rooms would slide the plan about under the pointer.
     if (!el._dragging || !el._frames[floor.id]) {
       const own = planBounds([floor]);
-      const margin = Math.max(wall, ...DRAWN_LAYERS.map((layer) => layer.margin?.(floor, wall) ?? 0));
+      const margin = Math.max(wall, ...DRAWN_LAYERS.map((layer) => layer.margin?.(floor, wall) ?? 0)) + (editing ? EDIT_MARGIN : 0);
       el._frames[floor.id] = {
         x: own.minX - margin,
         z: own.minZ - margin,
@@ -148,7 +151,7 @@ function updateRooms(el) {
     const isRoom = node.classList.contains("room");
     const holding = live?.method === "tracker" && live?.tracker?.holding;
     const selected = isRoom && el._outlines && node.dataset.roomId === el._outlineRoom;
-    node.setAttribute("class", `${isRoom ? "room" : "chip"} s-${state.key}${holding ? " holding" : ""}${selected ? " selected" : ""}`);
+    node.setAttribute("class", `${isRoom ? "room" : "chip"} s-${state.key}${holding ? " holding" : ""}${selected ? ` selected${el._outlineBad ? " bad" : ""}` : ""}`);
     const pct = live ? `${Math.round(Number(live.probability ?? 0) * 100)}%` : "";
     const detail = node.querySelector(isRoom ? ".detail" : ".pct");
     if (detail) detail.textContent = isRoom ? [state.label, pct].filter(Boolean).join(" · ") : pct;
@@ -184,7 +187,7 @@ const roomsLayer = {
         // A small room (a WC) shows its name alone.
         const detail = tracked && room.size >= 2.5 ? `<text class="detail" x="${lx}" y="${ly + 16}"></text>` : "";
         return `
-            <g class="room${tracked ? "" : " untracked"}${editing && room.id === el._outlineRoom ? " selected" : ""}"${attrs}>
+            <g class="room${tracked ? "" : " untracked"}${editing && room.id === el._outlineRoom ? ` selected${el._outlineBad ? " bad" : ""}` : ""}"${attrs}>
               <title>${escape(room.name)}${tracked ? "" : " (not tracked by Area Occupancy)"}</title>
               <path d="${pathOf(room.points, origin, PX_PER_M)}"></path>
               <text class="name" x="${lx}" y="${detail ? ly - 2 : ly + 5}">${escape(room.name)}</text>

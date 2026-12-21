@@ -41,7 +41,7 @@ const MIN_SCALE = 0.55;
 const ROW_SCALE = 0.7;
 
 /** What a finger drags in the editor, rather than scrolling the page. */
-const DRAG_HANDLES = ".o-opening, .o-wall, .o-corner";
+const DRAG_HANDLES = ".o-opening, .o-wall, .o-corner, .room.selected[data-room-id]";
 
 class AodFloorPlan extends HTMLElement {
   constructor() {
@@ -69,6 +69,7 @@ class AodFloorPlan extends HTMLElement {
     // The door or window picked (its id), and it as changed until saved.
     this._opening = null;
     this._openingDraft = null;
+    this._outlineBad = false; // dragged onto another room, right now
     this._selectAfter = null; // an area given a new room: picked when it arrives
     this._frames = {}; // floor id -> where the drawn floor starts, in metres
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
