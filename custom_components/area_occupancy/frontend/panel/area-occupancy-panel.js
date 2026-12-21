@@ -2718,7 +2718,7 @@ class AreaOccupancyPanel extends HTMLElement {
       : "";
     return `
       <div class="section">
-        <ha-card>
+        <ha-card class="plan-card" tabindex="-1">
           <div class="card-header">Floor plan</div>
           <div class="card-content">
             <p class="secondary">
@@ -2812,13 +2812,17 @@ class AreaOccupancyPanel extends HTMLElement {
           keep(a, list);
           keep(b, [...new Set([...(state.data.areas.find((x) => x.area_id === b)?.neighbours ?? []), a])]);
         } else {
-          // Either side listing the other makes them neighbours: clear both.
+          // Either side listing the other makes them neighbours. One save
+          // clears both (neighbours are mirrored), so stop at the first: a
+          // second could undo someone restoring the pair meanwhile.
           for (const [from, to] of [[a, b], [b, a]]) {
             const list = await saved(from);
-            if (list.includes(to)) {
-              await this._hass.callWS({ type: SETUP_SAVE, area_id: from, adjacent_areas: list.filter((n) => n !== to) });
-            }
-            keep(from, list.filter((n) => n !== to));
+            if (!list.includes(to)) continue;
+            await this._hass.callWS({ type: SETUP_SAVE, area_id: from, adjacent_areas: list.filter((n) => n !== to) });
+            break;
+          }
+          for (const [from, to] of [[a, b], [b, a]]) {
+            keep(from, (state.data.areas.find((x) => x.area_id === from)?.neighbours ?? []).filter((n) => n !== to));
           }
         }
       }
@@ -2835,11 +2839,16 @@ class AreaOccupancyPanel extends HTMLElement {
     // rendered its buttons (one not yet rendered can't take focus).
     requestAnimationFrame(() => {
       const root = this._content;
-      if (!root || (this.shadowRoot.activeElement && this.shadowRoot.activeElement !== this)) return;
+      // Only when focus was lost with the old button, not moved on (to
+      // another control here, or the sidebar).
+      let active = document.activeElement;
+      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+      if (!root || (active && active !== document.body && active !== this)) return;
       const again = state.suggestError
         ? root.querySelector(`[data-neighbour-suggestion="${CSS.escape(action)}"][data-key="${CSS.escape(key)}"]`)
         : null;
-      const target = again || root.querySelector("[data-neighbour-suggestion]") || root.querySelector("ha-card.plan-suggestions");
+      const target =
+        again || root.querySelector("[data-neighbour-suggestion]") || root.querySelector("ha-card.plan-suggestions") || root.querySelector("ha-card.plan-card");
       try {
         target?.focus({ preventScroll: true });
       } catch {
