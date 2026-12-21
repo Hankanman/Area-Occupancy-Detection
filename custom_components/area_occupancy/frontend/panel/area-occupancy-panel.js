@@ -2625,13 +2625,15 @@ class AreaOccupancyPanel extends HTMLElement {
       // Drawn or sketched is the fetched plan's: a save then rewrites the
       // rectangles before the next fetch, and mustn't flip the card.
       data.drawn = isDrawn(data);
-      // A save still in flight is newer than this reply too: fetch again
-      // once the saves settle.
-      if (state.saving) state.again = true;
-      else if ((state.revision ?? 0) === revision || !state.data) {
+      // A reply older than an edit, or than a save still in flight, is
+      // dropped and fetched again once the saves settle: it may hold news
+      // the edit didn't (NeonPlan's plan now being the one drawn, say).
+      if (!state.data || (!state.saving && (state.revision ?? 0) === revision)) {
         state.data = data;
         // Nothing is saved from a drawn plan: an old save's error is moot.
         if (data.drawn) state.saveError = null;
+      } else {
+        state.again = true;
       }
       state.error = null;
     } catch (err) {
