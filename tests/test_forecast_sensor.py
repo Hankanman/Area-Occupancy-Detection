@@ -13,7 +13,7 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.area_occupancy.area import Area
-from custom_components.area_occupancy.const import DOMAIN
+from custom_components.area_occupancy.const import CONF_SENSOR_PRECISION, DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.forecast_hours import (
     hourly_forecast,
@@ -216,13 +216,13 @@ async def test_get_forecast_needs_an_area(hass: HomeAssistant) -> None:
         await _call(hass, "get_forecast", {"area_id": []})
 
 
-async def test_sensor_moves_on_at_the_top_of_the_hour(
+async def test_sensor_follows_the_hour_and_the_coordinator(
     hass: HomeAssistant,
     coordinator: AreaOccupancyCoordinator,
     default_area: Area,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """With nothing else happening, the state is still written each hour."""
+    """Written each hour and on each refresh, until the entity is removed."""
     freezer.move_to("2026-12-21T13:59:00+00:00")
     sensor = _sensor(coordinator, default_area)
     sensor.hass = hass
@@ -236,8 +236,135 @@ async def test_sensor_moves_on_at_the_top_of_the_hour(
         freezer.move_to("2026-12-21T14:00:01+00:00")
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
+        assert write.call_count == 1
 
-    write.assert_called_once()
-    await sensor.async_will_remove_from_hass()
-    for unsubscribe in sensor._on_remove or []:  # noqa: SLF001
-        unsubscribe()
+        # An analysis that relearns refreshes the coordinator.
+        coordinator.async_update_listeners()
+        assert write.call_count == 2
+
+        sensor._call_on_remove_callbacks()  # noqa: SLF001
+        freezer.move_to("2026-12-21T15:00:01+00:00")
+        async_fire_time_changed(hass)
+        coordinator.async_update_listeners()
+        await hass.async_block_till_done()
+        assert write.call_count == 2
+
+
+def test_state_uses_the_sensor_precision(
+    coordinator: AreaOccupancyCoordinator, default_area: Area
+) -> None:
+    """The state is rounded as the other percentage sensors are."""
+    _learn(default_area)
+    sensor = _sensor(coordinator, default_area)
+    probability = sensor.extra_state_attributes["forecast"][0]["probability"]
+
+    entry = coordinator.integration_config.config_entry
+    with patch.object(entry, "options", {CONF_SENSOR_PRECISION: 0}):
+        assert sensor.native_value == round(probability * 100)
+
+
+@pytest.mark.usefixtures("london", "services")
+@pytest.mark.parametrize(
+    ("start", "end", "hours"),
+    [
+        ("2026-07-01 00:00:00", "2026-07-08 00:00:00", 168),
+        # The week the clocks go back holds 169 hours, forward 167.
+        ("2026-10-20 00:00:00", "2026-10-27 00:00:00", 169),
+        ("2027-03-24 00:00:00", "2027-03-31 00:00:00", 167),
+    ],
+)
+async def test_get_forecast_allows_seven_local_days(
+    hass: HomeAssistant, default_area: Area, start: str, end: str, hours: int
+) -> None:
+    """Exactly seven days on the local calendar is accepted, a minute more isn't."""
+    area_id = default_area.config.area_id
+    data = {"area_id": area_id, "start": start}
+
+    response = await _call(hass, "get_forecast", data | {"end": end})
+
+    assert len(response["areas"][area_id]["forecast"]) == hours
+    with pytest.raises(ServiceValidationError, match="at most 7 days"):
+        await _call(
+            hass, "get_forecast", data | {"end": end.replace("00:00:00", "00:01:00")}
+        )
+
+
+@pytest.mark.usefixtures("london", "services")
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"start": "9999-12-31 12:00:00"},
+        {"start": "9999-12-31 22:00:00", "end": "9999-12-31 23:30:00"},
+        {"start": "0001-01-01 00:00:00+14:00"},
+    ],
+)
+async def test_get_forecast_rejects_dates_off_the_calendar(
+    hass: HomeAssistant, default_area: Area, data: dict[str, str]
+) -> None:
+    """A time Python can't step past is bad input, not a crash."""
+    with pytest.raises(ServiceValidationError, match="out of range"):
+        await _call(
+            hass, "get_forecast", {"area_id": default_area.config.area_id} | data
+        )
+
+
+@pytest.mark.usefixtures("london", "services")
+async def test_get_forecast_default_end_is_24_hours(
+    hass: HomeAssistant, default_area: Area
+) -> None:
+    """With no end, a start within an hour still gives 24 entries."""
+    area_id = default_area.config.area_id
+
+    response = await _call(
+        hass, "get_forecast", {"area_id": area_id, "start": "2026-07-01 08:30:00"}
+    )
+
+    entries = response["areas"][area_id]["forecast"]
+    assert len(entries) == 24
+    assert entries[0]["start"] == "2026-07-01T08:00:00+01:00"
+
+
+@pytest.mark.parametrize(
+    ("start", "local_times"),
+    [
+        # 4 October 2026: 02:00 jumps to 02:30.
+        ("2026-10-03T13:30:00+00:00", ["00:00", "01:00", "02:30", "03:00", "04:00"]),
+        # 4 April 2027: 02:00 falls back to 01:30.
+        ("2027-04-03T13:00:00+00:00", ["00:00", "01:00", "01:30", "02:00", "03:00"]),
+    ],
+)
+async def test_half_hour_clock_change_returns_to_the_hour(
+    hass: HomeAssistant, default_area: Area, start: str, local_times: list[str]
+) -> None:
+    """Lord Howe moves its clocks by 30 minutes; later starts stay on :00."""
+    await hass.config.async_set_time_zone("Australia/Lord_Howe")
+    _learn(default_area)
+    begin = datetime.fromisoformat(start)
+
+    entries = hourly_forecast(default_area.prior, begin, begin + 8 * HOUR)
+
+    starts = [datetime.fromisoformat(entry["start"]) for entry in entries]
+    assert [f"{s:%H:%M}" for s in starts[:5]] == local_times
+    assert {s.minute for s in starts[5:]} == {0}
+    assert all(a.timestamp() < b.timestamp() for a, b in itertools.pairwise(starts))
+    for when, entry in zip(starts, entries, strict=True):
+        expected = default_area.prior.prior_for(when.weekday(), when.hour)
+        assert entry["probability"] == round(expected, 4)
+
+
+@pytest.mark.parametrize(
+    "zone",
+    ["UTC", "Europe/London", "America/Havana", "America/St_Johns", "Asia/Kathmandu"],
+)
+async def test_other_zones_step_by_exactly_an_hour(
+    hass: HomeAssistant, default_area: Area, zone: str
+) -> None:
+    """Across a year of clock changes, every entry is an hour after the last."""
+    await hass.config.async_set_time_zone(zone)
+    start = next_hour(datetime(2026, 1, 1, tzinfo=dt_util.UTC))
+
+    entries = hourly_forecast(default_area.prior, start, start + 8760 * HOUR)
+
+    stamps = [datetime.fromisoformat(e["start"]).timestamp() for e in entries]
+    assert len(stamps) == 8760
+    assert {b - a for a, b in itertools.pairwise(stamps)} == {3600.0}

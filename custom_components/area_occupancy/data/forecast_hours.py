@@ -39,6 +39,17 @@ def floor_hour(value: datetime) -> datetime:
     return to_utc(to_local(value).replace(minute=0, second=0, microsecond=0))
 
 
+def _following(hour: datetime) -> datetime:
+    """Return the start, in UTC, of the entry after the one starting at ``hour``.
+
+    An hour later, pulled back to the local clock's hour: where clocks move by
+    30 minutes (Lord Howe) a plain hour would stay on :30 and read the wrong
+    slot from then on.
+    """
+    step = floor_hour(hour + SLOT)
+    return step if step > hour else hour + SLOT
+
+
 def next_hour(now: datetime | None = None) -> datetime:
     """Return the start, in UTC, of the hour after the one holding ``now``."""
     return floor_hour(now or dt_util.utcnow()) + SLOT
@@ -55,8 +66,8 @@ def hourly_forecast(
         end: Aware datetime; hours starting at or after it are left out.
 
     Returns:
-        One entry per real hour, so a daylight-saving change skips or repeats
-        a local hour. ``start`` is local time with its offset. ``probability``
+        One entry per local clock hour as it happens, so a daylight-saving
+        change skips or repeats one. ``start`` is local time with its offset. ``probability``
         is ``None`` for a weekly slot that has never been observed, which the
         card draws as "no data".
     """
@@ -75,5 +86,5 @@ def hourly_forecast(
             else None
         )
         entries.append({"start": local.isoformat(), "probability": probability})
-        hour += SLOT
+        hour = _following(hour)
     return entries

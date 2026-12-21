@@ -49,7 +49,8 @@ days. The forecast repeats weekly, so a longer range would add nothing.
 | `start` | No | The first hour returned is the one holding this time. Default: the next hour |
 | `end` | No | Hours starting at or after this time are left out. Default: 24 hours after `start` |
 
-A time without an offset is local time.
+A time without an offset is local time. The 7 days are counted on the local
+calendar, so the week the clocks go back still fits.
 
 ```yaml
 action: area_occupancy.get_forecast
@@ -132,5 +133,29 @@ Two things to know:
   counting. The limit is 24 hours for a working room, 32 for a relaxing room
   and 48 for a bedroom. If the long stretch is real, ignore the repair and the
   sensor counts again.
-- If your sensor usually switches off within 2 minutes, it is treated like a
-  PIR motion sensor: the area's motion timeout is added after each detection.
+- Area Occupancy has to tell whether your sensor is a presence sensor, which
+  stays on while someone is there, or a PIR, which only sees movement. A PIR
+  gets the area's motion timeout added each time it switches off. This is
+  decided by what the sensor is, not by how long it stays on: see below.
+
+### Presence sensor or PIR
+
+The first of these that gives an answer decides:
+
+1. What the sensor's integration and device say about it, such as radar or PIR
+   settings on the same device, or a known Zigbee model.
+2. The name the integration gives it. `motion` or `pir` means PIR; words such
+   as `presence`, `occupied` or `desk` mean presence.
+3. The device class: `motion` is a PIR, `presence` is a presence sensor.
+4. For a sensor with no device, such as a template, the same words in its
+   entity id.
+
+Anything left is treated as a PIR. That includes
+`binary_sensor.office_occupancy` with the device class `occupancy`, however
+long it stays on.
+
+If your sensor holds on while the room is in use, give it the device class
+`presence`: set `device_class: presence` on a template sensor, or choose
+**Show as → Presence** in the entity's settings. Keep `motion` and `PIR` out of
+its name. To check the result, download the integration's diagnostics and look
+for `sensor_kinds`.
