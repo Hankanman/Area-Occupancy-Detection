@@ -339,11 +339,11 @@ svg.drawn { display: block; overflow: visible; }
 /* Editing a room's outline (#931). The wall lines are wide, invisible
    targets; the corners are the handles. */
 .room.selected path { stroke: var(--primary-color); stroke-width: 2.5; }
-.outline-edit .o-wall { stroke: transparent; stroke-width: 16; stroke-linecap: round; cursor: move; }
+.outline-edit .o-wall { stroke: transparent; stroke-width: 16; stroke-linecap: round; cursor: move; touch-action: none; }
 .outline-edit .o-wall:hover, .outline-edit .o-wall.selected { stroke: color-mix(in srgb, var(--primary-color) 35%, transparent); }
 .outline-edit .o-wall:focus { outline: none; }
 .outline-edit .o-wall:focus-visible { stroke: color-mix(in srgb, var(--primary-color) 55%, transparent); }
-.outline-edit .o-corner { fill: var(--card-background-color, #fff); stroke: var(--primary-color); stroke-width: 2.5; cursor: grab; }
+.outline-edit .o-corner { fill: var(--card-background-color, #fff); stroke: var(--primary-color); stroke-width: 2.5; cursor: grab; touch-action: none; }
 .outline-edit .o-corner.selected, .outline-edit .o-corner:focus-visible { fill: var(--primary-color); }
 .outline-edit .o-corner:focus { outline: none; }
 .outline-edit .o-length { font-family: inherit; font-size: 11px; fill: var(--secondary-text-color); text-anchor: middle;
@@ -444,9 +444,10 @@ class AodFloorPlan extends HTMLElement {
     if (plan !== this._plan && !this._dragging) {
       // A plan fetched again holds what was saved: draw from it.
       this._outlinePoints = null;
-      if (this._selectAfter && plan) {
-        const room = this._firstRooms(plan).get(this._selectAfter);
-        if (room) [this._outlineRoom, this._outlineCorner, this._outlineWall] = [room.id, null, null];
+      // An area just given a room: picked once the plan holding it arrives.
+      const room = this._selectAfter && plan ? this._firstRooms(plan).get(this._selectAfter) : null;
+      if (room) {
+        [this._outlineRoom, this._outlineCorner, this._outlineWall] = [room.id, null, null];
         this._selectAfter = null;
       }
     }
@@ -482,6 +483,7 @@ class AodFloorPlan extends HTMLElement {
       note: this._note,
       after: this._selectAfter,
       focus: this._focusAfter ?? this._focusedHandle(),
+      seq: this._saveSeq,
     };
   }
 
@@ -493,6 +495,7 @@ class AodFloorPlan extends HTMLElement {
     this._note = value.note ?? "";
     this._selectAfter = value.after ?? null;
     this._focusAfter = value.focus ?? null;
+    this._saveSeq = value.seq;
   }
 
   /** A selector for the outline handle or room with keyboard focus, if any. */
@@ -505,8 +508,12 @@ class AodFloorPlan extends HTMLElement {
     return null;
   }
 
-  /** The page couldn't keep the last outline: put the room back, and say why. */
-  outlineRefused(message) {
+  /**
+   * The page couldn't keep an outline: put the room back, and say why. Only
+   * for the latest save: one refused after a later change was made is moot.
+   */
+  outlineRefused(message, seq) {
+    if (seq !== undefined && seq !== this._saveSeq) return;
     this._outlinePoints = null;
     this._note = message;
     if (this._plan) this._render();
@@ -790,8 +797,11 @@ class AodFloorPlan extends HTMLElement {
   _renderDrawn() {
     const plan = this._plan;
     const editing = this._outlines;
-    // Redrawing replaces the handles: focus goes back to the same one.
-    const focusAfter = this._focusAfter ?? (editing ? this._focusedHandle() : null);
+    // Redrawing replaces the handles: focus goes back to the same one. A
+    // wall length being typed is kept too.
+    const typing = editing ? this.shadowRoot.querySelector('.editor input[name="length"]') : null;
+    const typed = typing && this.shadowRoot.activeElement === typing ? { wall: this._outlineWall, value: typing.value } : null;
+    const focusAfter = typed ? null : this._focusAfter ?? (editing ? this._focusedHandle() : null);
     this._focusAfter = null;
     // The room being edited, as it's being drawn.
     const building =
@@ -906,6 +916,13 @@ class AodFloorPlan extends HTMLElement {
     this._updateDrawn();
     this._updateOpenings();
     if (focusAfter) this._focusSoon(focusAfter);
+    if (typed && typed.wall === this._outlineWall) {
+      const input = this.shadowRoot.querySelector('.editor input[name="length"]');
+      if (input) {
+        input.value = typed.value;
+        input.focus({ preventScroll: true });
+      }
+    }
   }
 
   /**
@@ -1087,10 +1104,11 @@ class AodFloorPlan extends HTMLElement {
     else this._selectAfter = area;
     this._note = "";
     this._focusAfter = focus ?? null;
+    this._saveSeq = (this._saveSeq ?? 0) + 1;
     this._renderDrawn();
     this.dispatchEvent(
       new CustomEvent("outline-save", {
-        detail: { area_id: area, points, measured: measured ?? target?.room.measured === true },
+        detail: { area_id: area, points, measured: measured ?? target?.room.measured === true, seq: this._saveSeq },
         bubbles: true,
         composed: true,
       })
@@ -1178,11 +1196,23 @@ class AodFloorPlan extends HTMLElement {
       this._outlinePoints = points;
       this._renderDrawn();
     };
-    const onUp = () => {
+    const stop = () => {
       this.removeEventListener("pointermove", onMove);
       this.removeEventListener("pointerup", onUp);
-      this.removeEventListener("pointercancel", onUp);
+      this.removeEventListener("pointercancel", onCancel);
+      this.removeEventListener("lostpointercapture", onCancel);
       this._dragging = false;
+    };
+    // Cancelled (the browser took the gesture, or the page went away): the
+    // room goes back as it was, nothing saved.
+    const onCancel = () => {
+      if (!this._dragging) return;
+      stop();
+      this._outlinePoints = null;
+      this._renderDrawn();
+    };
+    const onUp = () => {
+      stop();
       const kind = corner ? "corner" : "wall";
       const index = corner ? this._outlineCorner : this._outlineWall;
       if (moved) {
@@ -1195,7 +1225,8 @@ class AodFloorPlan extends HTMLElement {
     };
     this.addEventListener("pointermove", onMove);
     this.addEventListener("pointerup", onUp);
-    this.addEventListener("pointercancel", onUp);
+    this.addEventListener("pointercancel", onCancel);
+    this.addEventListener("lostpointercapture", onCancel);
   }
 
   /** The outline editor's buttons, rooms and chips. True when handled. */
@@ -1239,7 +1270,12 @@ class AodFloorPlan extends HTMLElement {
       }
       return true;
     }
-    return Boolean(event.target.closest?.(".outline-edit, .room"));
+    if (event.target.closest?.(".room")) {
+      this._note = "Only the first room of each of your areas can be reshaped here.";
+      this._renderDrawn();
+      return true;
+    }
+    return Boolean(event.target.closest?.(".outline-edit"));
   }
 
   /** The selected wall made the length typed in; the room is then measured. */

@@ -1298,8 +1298,13 @@ class AreaOccupancyPanel extends HTMLElement {
     // The floor plan keeps its element across refreshes, so a drag, the
     // focus and a running pulse survive: only its data is handed on.
     const notice = this._renderNotice();
-    if (this._tab === "plan" && !notice && this._planElement()?.plan === this._plan.data) {
-      this._planElement().areas = this._data?.areas ?? [];
+    const current = this._tab === "plan" && !notice ? this._planElement() : null;
+    // Editing shapes, a refetched plan goes to the element in place, so a
+    // drag under way, the selection and the focus all carry on.
+    if (current && (current.plan === this._plan.data || (this._plan.outlines && this._plan.data))) {
+      current.areas = this._data?.areas ?? [];
+      if (current.plan !== this._plan.data) current.plan = this._plan.data;
+      if (this._plan.outlines) this._plan.selection = current.selection;
       return;
     }
     const render = {
@@ -1312,7 +1317,8 @@ class AreaOccupancyPanel extends HTMLElement {
     // the page: note which control had it and give it to its replacement.
     const focused = this._focusedControl();
     // The outline editor's selection, carried to the element that replaces it.
-    const selection = this._plan.outlines ? this._planElement()?.selection : null;
+    const selection = this._plan.outlines ? (this._planElement()?.selection ?? this._plan.selection) : null;
+    if (this._plan.outlines && this._planElement()) this._plan.selection = selection;
     // New cards lay out a frame later, so the page is briefly short and the
     // scroll would jump to the top (#800): hold its height until they have.
     content.style.minHeight = `${content.offsetHeight}px`;
@@ -2699,16 +2705,26 @@ class AreaOccupancyPanel extends HTMLElement {
     const state = this._plan;
     state.outlines = !state.outlines;
     state.editing = false;
+    state.selection = null;
     if (state.outlines && state.data && !state.data.drawn) {
       const rooms = this._planElement()?.rooms;
-      if (rooms && Object.keys(rooms).length) await this._savePlan(rooms, state.data.measured ?? []);
-      this._fetchPlan();
+      if (rooms && Object.keys(rooms).length) {
+        await this._savePlan(rooms, state.data.measured ?? []);
+        // Not saved: the sketch stays as it was, and so does the button.
+        if (state.saveError) {
+          state.outlines = false;
+          this._renderPlanFrame();
+          return;
+        }
+      }
+      // The plan as saved, before its rooms can be reshaped or added.
+      await this._fetchPlan();
     }
     this._renderPlanFrame();
   }
 
   /** Keep one room's new shape; the server checks it first. */
-  async _saveOutline({ area_id: areaId, points, measured }) {
+  async _saveOutline({ area_id: areaId, points, measured, seq }) {
     const state = this._plan;
     if (!areaId || !Array.isArray(points)) return;
     state.revision = (state.revision ?? 0) + 1;
@@ -2716,7 +2732,7 @@ class AreaOccupancyPanel extends HTMLElement {
     try {
       await this._hass.callWS({ type: FLOOR_PLAN_OUTLINE, area_id: areaId, points, measured: Boolean(measured) });
     } catch (err) {
-      this._planElement()?.outlineRefused(errorText(err));
+      this._planElement()?.outlineRefused(errorText(err), seq);
     } finally {
       state.saving -= 1;
     }
