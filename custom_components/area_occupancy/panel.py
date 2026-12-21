@@ -17,12 +17,11 @@ import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from functools import partial
-import json
 import logging
 import math
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Any, Final, cast, override
+from typing import TYPE_CHECKING, Any, Final
 
 from aiohttp import web
 import probatio as vol
@@ -39,15 +38,12 @@ from homeassistant.components.websocket_api import (
 )
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import (
-    area_registry as ar,
     config_validation as cv,
     device_registry as dr,
     entity_registry as er,
-    floor_registry as fr,
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.http import HomeAssistantView
-from homeassistant.helpers.storage import STORAGE_DIR, Store
 from homeassistant.helpers.typing import VolDictType
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
@@ -74,25 +70,12 @@ from .const import (
     DEFAULT_PURPOSE,
     DEFAULT_THRESHOLD,
     DOMAIN,
-    FLOOR_PLAN_STORE_KEY,
-    FLOOR_PLAN_STORE_VERSION,
     FRONTEND_DIR,
     FRONTEND_URL_BASE,
     SIGNAL_LOADED,
 )
 from .data.activity import ActivityId
 from .data.entity_type import AnalysisStatus
-from .data.floor_plan import (
-    MAX_ROOM_POINTS,
-    PlanContext,
-    apply_rects,
-    clean_building,
-    clean_outline,
-    for_page,
-    migrate_v1,
-    rects_of,
-    set_outline,
-)
 from .data.forecast import build_area_time_priors
 from .data.house_context import NEIGHBOUR_BIN_LABELS, parse_cell
 from .data.metrics import (
@@ -101,22 +84,6 @@ from .data.metrics import (
     metrics_from_tally,
     pool_days,
     threshold_cost,
-)
-from .data.neonplan import NEONPLAN_STORE_KEY, NeonPlanRead, parse_neonplan
-from .data.plan_links import (
-    DISMISSED_KEY,
-    SUGGESTION_KEY,
-    DismissedFull,
-    dismissed,
-    neighbour_suggestions,
-    with_dismissed,
-)
-from .data.plan_openings import (
-    MAX_OPENING,
-    OPENING_STYLES,
-    OPENING_TYPES,
-    remove_opening,
-    set_opening,
 )
 from .data.prior import DEFAULT_SLOT_MINUTES
 from .data.prompts import MAX_PROMPTS, pick_prompts
@@ -138,6 +105,7 @@ from .data.tags import (
 )
 from .diagnostics import area_snapshot
 from .panel_discover import ws_area_create, ws_discover
+from .panel_floor_plan import FLOOR_PLAN_COMMANDS
 from .panel_house import ws_house, ws_house_save
 from .panel_setup import ws_area_setup, ws_area_setup_save
 from .utils import clamp_probability, evidence_value, logit
@@ -173,12 +141,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             ws_home,
             ws_accuracy,
             ws_health,
-            ws_floor_plan,
-            ws_floor_plan_save,
-            ws_floor_plan_save_outline,
-            ws_floor_plan_save_opening,
-            ws_floor_plan_delete_opening,
-            ws_floor_plan_dismiss,
+            *FLOOR_PLAN_COMMANDS,
             ws_tags,
             ws_prompts,
             ws_prompts_summary,
@@ -945,545 +908,6 @@ def ws_health(
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
     connection.send_result(msg["id"], health(hass, coordinator))
-
-
-# --- Floor plan ---
-#
-# AOD knows which areas are next to each other, not their shapes, so the
-# page lays the plan out itself (a schematic, one per HA floor). Where the
-# user moved rooms is the page's own layout, kept in a Store: it is never
-# area config. The Store holds the plan in NeonPlan 3D's building format
-# (#929); until the editor works in polygons (#930, #931) the page still
-# reads and writes rectangles, turned to and from the building here.
-
-_FLOOR_PLAN_DATA: Final = f"{DOMAIN}_floor_plan_store"
-# The page's rectangles are in centimetres, as they would be measured: up to
-# 200 m, generous, but a bound on what a client can store.
-_PLAN_LIMIT_CM: Final = 20000
-
-
-def _plan_context(hass: HomeAssistant) -> PlanContext:
-    """The registries' areas and floors, to place a room on its floor."""
-    areas = {
-        area.id: (area.name, area.floor_id)
-        for area in ar.async_get(hass).areas.values()
-    }
-    floors = {
-        floor.floor_id: (floor.name, floor.level)
-        for floor in fr.async_get(hass).async_list_floors()
-    }
-    return PlanContext(areas, floors, hass.config.location_name or "Home")
-
-
-class _FloorPlanStore(Store[dict[str, Any]]):
-    """The plan's Store, which moves a version 1 plan to the building format."""
-
-    @override
-    async def _async_migrate_func(  # type: ignore[override]
-        self, old_major_version: int, old_minor_version: int, old_data: Any
-    ) -> dict[str, Any]:
-        if old_major_version == 1:
-            return migrate_v1(old_data, _plan_context(self.hass))
-        return clean_building(old_data)
-
-
-def _floor_plan_store(hass: HomeAssistant) -> Store[dict[str, Any]]:
-    store: Store[dict[str, Any]] | None = hass.data.get(_FLOOR_PLAN_DATA)
-    if store is None:
-        store = _FloorPlanStore(hass, FLOOR_PLAN_STORE_VERSION, FLOOR_PLAN_STORE_KEY)
-        hass.data[_FLOOR_PLAN_DATA] = store
-    return store
-
-
-async def _load_building(hass: HomeAssistant) -> dict[str, Any]:
-    return clean_building(await _floor_plan_store(hass).async_load())
-
-
-_FLOOR_PLAN_LOCK: Final = f"{DOMAIN}_floor_plan_lock"
-
-
-def _floor_plan_lock(hass: HomeAssistant) -> asyncio.Lock:
-    """One change to AOD's plan Store at a time.
-
-    Each loads the whole plan, changes its part and saves the whole, so two
-    at once would lose one.
-    """
-    lock: asyncio.Lock | None = hass.data.get(_FLOOR_PLAN_LOCK)
-    if lock is None:
-        lock = asyncio.Lock()
-        hass.data[_FLOOR_PLAN_LOCK] = lock
-    return lock
-
-
-# NeonPlan 3D's plan, when it has one, is the plan's source (#965): read
-# straight from its Store file, never through HA's Store (which would try
-# to migrate it) and never written. Cached on the file's modification time,
-# so an edit in NeonPlan shows on the page's next fetch.
-_NEONPLAN_CACHE: Final = f"{DOMAIN}_neonplan_cache"
-_MALFORMED: Final = object()
-
-
-def _neonplan_mtime(path: Path) -> float | None:
-    """The file's modification time, or None without one (executor)."""
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return None
-
-
-def _read_neonplan_file(path: Path) -> tuple[float | None, object]:
-    """The file's modification time and its parsed JSON (executor).
-
-    No file is ``(None, None)``; a file that isn't JSON, or is JSON ``null``,
-    is ``_MALFORMED``.
-    """
-    try:
-        mtime = path.stat().st_mtime
-        raw: object = json.loads(path.read_bytes())
-    except FileNotFoundError:
-        return None, None
-    except OSError, ValueError:
-        return None, _MALFORMED
-    return mtime, _MALFORMED if raw is None else raw
-
-
-async def _neonplan(hass: HomeAssistant) -> NeonPlanRead:
-    path = Path(hass.config.path(STORAGE_DIR, NEONPLAN_STORE_KEY))
-    cached: tuple[float, NeonPlanRead] | None = hass.data.get(_NEONPLAN_CACHE)
-    mtime = await hass.async_add_executor_job(_neonplan_mtime, path)
-    if cached is not None and mtime is not None and cached[0] == mtime:
-        return cached[1]
-    mtime, raw = await hass.async_add_executor_job(_read_neonplan_file, path)
-    read = (
-        NeonPlanRead(None, reason="malformed")
-        if raw is _MALFORMED
-        else parse_neonplan(raw)
-    )
-    if mtime is not None:
-        hass.data[_NEONPLAN_CACHE] = (mtime, read)
-    else:
-        _ = hass.data.pop(_NEONPLAN_CACHE, None)
-    return read
-
-
-def _saved_rooms(data: Any) -> dict[str, list[int]]:
-    """The stored room rectangles, keeping only well-formed ones.
-
-    Each is ``[x, y, width, depth]`` in centimetres, from the plan's top
-    left (width and depth at least 1). Anything else, including the tile
-    cells an earlier version kept under ``positions``, is dropped, so that
-    plan is laid out afresh.
-    """
-    raw: object = (
-        cast("dict[str, object]", data).get("rooms") if isinstance(data, dict) else None
-    )
-    if not isinstance(raw, dict):
-        return {}
-    rooms: dict[str, list[int]] = {}
-    for area_id, rect in cast("dict[object, object]", raw).items():
-        if not isinstance(area_id, str) or not isinstance(rect, list):
-            continue
-        values = cast("list[object]", rect)
-        # bool is an int to Python, never a measurement.
-        ints = [
-            v
-            for v in values
-            if isinstance(v, int)
-            and not isinstance(v, bool)
-            and 0 <= v <= _PLAN_LIMIT_CM
-        ]
-        if len(values) == len(ints) == 4 and ints[2] >= 1 and ints[3] >= 1:
-            rooms[area_id] = ints
-    return rooms
-
-
-def _saved_measured(data: Any, rooms: dict[str, list[int]]) -> list[str]:
-    """The rooms whose size was measured (typed in), not estimated.
-
-    Only rooms with a stored rectangle: a measurement is of one.
-    """
-    raw: object = (
-        cast("dict[str, object]", data).get("measured")
-        if isinstance(data, dict)
-        else None
-    )
-    if not isinstance(raw, list):
-        return []
-    return sorted(
-        {v for v in cast("list[object]", raw) if isinstance(v, str) and v in rooms}
-    )
-
-
-def floor_plan(
-    hass: HomeAssistant,
-    coordinator: AreaOccupancyCoordinator,
-    rooms: dict[str, list[int]],
-    measured: list[str] | None = None,
-) -> dict[str, Any]:
-    """The areas, their floors and neighbours, and where the user put them.
-
-    Neighbours are kept only when both ends are AOD areas, so every edge
-    joins two rooms the plan draws. Areas on no floor share one plan.
-    """
-    area_reg = ar.async_get(hass)
-    floor_reg = fr.async_get(hass)
-    areas: list[dict[str, Any]] = []
-    for name, area in coordinator.areas.items():
-        area_id = area.config.area_id
-        if not area_id or area_id == ALL_AREAS_IDENTIFIER:
-            continue
-        entry = area_reg.async_get_area(area_id)
-        areas.append(
-            {
-                "area_id": area_id,
-                "area_name": name,
-                "floor_id": entry.floor_id if entry else None,
-                "icon": entry.icon if entry else None,
-                # Garden and driveway are outdoors on the plan.
-                "purpose": str(area.config.purpose),
-                "neighbours": list(area.config.adjacent_areas),
-            }
-        )
-    known = {a["area_id"] for a in areas}
-    for a in areas:
-        a["neighbours"] = sorted({n for n in a["neighbours"] if n in known})
-    floor_ids = {a["floor_id"] for a in areas if a["floor_id"]}
-    # Highest level first, as a building reads top-down.
-    listed = sorted(
-        (f for f in floor_reg.async_list_floors() if f.floor_id in floor_ids),
-        key=lambda f: (-(f.level or 0), f.name),
-    )
-    floors = [
-        {
-            "floor_id": floor.floor_id,
-            "name": floor.name,
-            "level": floor.level,
-            "icon": floor.icon,
-        }
-        for floor in listed
-    ]
-    return {
-        "floors": floors,
-        "areas": areas,
-        "rooms": {k: v for k, v in rooms.items() if k in known},
-        "measured": [k for k in measured or [] if k in known],
-    }
-
-
-_FLOOR_PLAN_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/floor_plan"}
-
-
-@websocket_command(_FLOOR_PLAN_SCHEMA)
-@websocket_api.async_response
-async def ws_floor_plan(
-    hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-) -> None:
-    """The floor plan's rooms, floors, neighbours and saved rectangles.
-
-    ``building`` is the plan itself, without the home's location: NeonPlan
-    3D's when it holds one (``source`` "neonplan", read-only, with its
-    ``revision``), else AOD's own (``source`` "aod"). ``rooms`` and
-    ``measured`` are AOD's plan as rectangles for the page's editor, empty
-    while NeonPlan is the source. ``neonplan_reason`` says why NeonPlan's
-    plan isn't used, when there is a file it couldn't use.
-    ``neighbour_suggestions`` are where the plan's doors and the areas'
-    configured neighbours disagree (#934), less those dismissed.
-    """
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
-    if coordinator is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
-        return
-    neon = await _neonplan(hass)
-    building = await _load_building(hass)
-    # Dismissed suggestions are AOD's, kept in its own plan Store even
-    # while NeonPlan's plan is the one drawn.
-    skip = dismissed(building)
-    neighbours = {
-        area.config.area_id: area.config.adjacent_areas
-        for area in coordinator.areas.values()
-        if area.config.area_id and area.config.area_id != ALL_AREAS_IDENTIFIER
-    }
-    if neon.building is not None:
-        result = floor_plan(hass, coordinator, {}, [])
-        result["building"] = for_page(neon.building)
-        result["source"] = "neonplan"
-        result["revision"] = neon.revision
-        result["neighbour_suggestions"] = neighbour_suggestions(
-            neon.building, neighbours, skip
-        )
-        connection.send_result(msg["id"], result)
-        return
-    rects, marked = rects_of(building)
-    # Only rectangles the editor can hold: an imported room far from the
-    # origin waits for the polygon editor (#931).
-    rooms = _saved_rooms({"rooms": rects})
-    measured = _saved_measured({"measured": marked}, rooms)
-    result = floor_plan(hass, coordinator, rooms, measured)
-    result["building"] = for_page(building)
-    result["source"] = "aod"
-    result["neighbour_suggestions"] = neighbour_suggestions(building, neighbours, skip)
-    if neon.reason not in (None, "missing"):
-        result["neonplan_reason"] = neon.reason
-    connection.send_result(msg["id"], result)
-
-
-_RECT_CM = vol.All(
-    [vol.All(int, vol.Range(min=0, max=_PLAN_LIMIT_CM))], vol.Length(min=4, max=4)
-)
-_FLOOR_PLAN_SAVE_SCHEMA: VolDictType = {
-    vol.Required("type"): f"{DOMAIN}/floor_plan/save",
-    # Every room's rectangle, replacing the stored ones; {} resets to the
-    # automatic layout.
-    vol.Required("rooms"): vol.All({str: _RECT_CM}, vol.Length(max=500)),
-    # The rooms among them whose size was measured, not estimated.
-    vol.Optional("measured", default=list): vol.All([str], vol.Length(max=500)),
-}
-
-
-@websocket_command(_FLOOR_PLAN_SAVE_SCHEMA)
-@websocket_api.require_admin
-@websocket_api.async_response
-async def ws_floor_plan_save(
-    hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-) -> None:
-    """Keep where the user put the rooms (admins: it is everyone's plan)."""
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
-    if coordinator is None:
-        # Mid-reload: without the areas, a save can't tell its rooms from
-        # an import's, so it fails rather than reporting a save it skipped.
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
-        return
-    if (await _neonplan(hass)).building is not None:
-        # NeonPlan's plan is the source: it is edited there, never here.
-        connection.send_error(
-            msg["id"], "read_only", "The floor plan comes from NeonPlan 3D"
-        )
-        return
-    rooms = _saved_rooms({"rooms": msg["rooms"]})
-    if len(rooms) != len(msg["rooms"]):
-        # A rectangle the plan can't keep (zero size, say) fails the whole
-        # save rather than quietly dropping that room's place.
-        bad = sorted(set(msg["rooms"]) - set(rooms))
-        connection.send_error(
-            msg["id"], "invalid_format", f"Not a room rectangle: {', '.join(bad)}"
-        )
-        return
-    measured = _saved_measured({"measured": msg["measured"]}, rooms)
-    # The editor shows AOD's areas only: rooms of other areas (from an
-    # import) are not its to remove.
-    shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
-    async with _floor_plan_lock(hass):
-        building = apply_rects(
-            await _load_building(hass), rooms, measured, _plan_context(hass), shown
-        )
-        await _floor_plan_store(hass).async_save(building)
-    connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})
-
-
-async def _own_plan(
-    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
-) -> AreaOccupancyCoordinator | None:
-    """The coordinator when AOD's own plan is the one drawn, so can be edited.
-
-    None after sending the error: AOD isn't loaded, or the plan is NeonPlan's.
-    """
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
-    if coordinator is None:
-        connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
-        return None
-    if (await _neonplan(hass)).building is not None:
-        connection.send_error(
-            msg["id"], "read_only", "The floor plan comes from NeonPlan 3D"
-        )
-        return None
-    return coordinator
-
-
-_FLOOR_PLAN_OUTLINE_SCHEMA: VolDictType = {
-    vol.Required("type"): f"{DOMAIN}/floor_plan/save_outline",
-    vol.Required("area_id"): str,
-    # Corners in metres (x right, z down), in order round the room.
-    vol.Required("points"): vol.All(
-        [vol.All([vol.Coerce(float)], vol.Length(min=2, max=2))],
-        vol.Length(min=3, max=MAX_ROOM_POINTS),
-    ),
-    # Whether its walls' lengths were measured, not estimated.
-    vol.Optional("measured", default=False): bool,
-}
-
-
-@websocket_command(_FLOOR_PLAN_OUTLINE_SCHEMA)
-@websocket_api.require_admin
-@websocket_api.async_response
-async def ws_floor_plan_save_outline(
-    hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-) -> None:
-    """Give one area's room any outline (#931), checked first.
-
-    The outline must be a simple polygon, overlapping no other room on its
-    floor; otherwise nothing is saved and the reply says what's wrong.
-    """
-    coordinator = await _own_plan(hass, connection, msg)
-    if coordinator is None:
-        return
-    shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
-    if msg["area_id"] not in shown:
-        connection.send_error(msg["id"], "not_found", "No such area")
-        return
-    points = clean_outline(msg["points"])
-    if points is None:
-        connection.send_error(
-            msg["id"], "invalid_format", "The corners must lie within 1 km"
-        )
-        return
-    async with _floor_plan_lock(hass):
-        building, problem = set_outline(
-            await _load_building(hass),
-            msg["area_id"],
-            points,
-            msg["measured"],
-            _plan_context(hass),
-        )
-        if problem is None:
-            await _floor_plan_store(hass).async_save(building)
-    if problem is not None:
-        connection.send_error(msg["id"], "invalid_format", problem)
-        return
-    connection.send_result(msg["id"], {"area_id": msg["area_id"], "points": points})
-
-
-def _finite(value: float) -> float:
-    if not math.isfinite(value):
-        raise vol.Invalid("must be a finite number")
-    return value
-
-
-_FLOOR_PLAN_OPENING_SCHEMA: VolDictType = {
-    vol.Required("type"): f"{DOMAIN}/floor_plan/save_opening",
-    # NeonPlan's fields. Without an id it is a new one, and needs its room,
-    # edge, offset, width and type (set_opening checks); with one, fields
-    # left out stay as they were.
-    vol.Required("opening"): {
-        vol.Optional("id"): vol.All(str, vol.Length(min=1, max=255)),
-        vol.Optional("room_id"): str,
-        # The wall, from the outline's corner of this number to the next.
-        vol.Optional("edge"): vol.All(int, vol.Range(min=0, max=MAX_ROOM_POINTS)),
-        # Its middle, in metres along the wall.
-        vol.Optional("offset"): vol.All(vol.Coerce(float), _finite),
-        vol.Optional("width"): vol.All(
-            vol.Coerce(float), _finite, vol.Range(max=MAX_OPENING)
-        ),
-        vol.Optional("type"): vol.In(OPENING_TYPES),
-        vol.Optional("hinge"): vol.In(("left", "right")),
-        vol.Optional("swing"): vol.In(("in", "out")),
-        vol.Optional("leaves"): vol.In((1, 2)),
-        vol.Optional("style"): vol.Any(None, vol.In(OPENING_STYLES)),
-        # The sensor that says whether it's open; null for none.
-        vol.Optional("contact"): vol.Any(
-            None, cv.entity_domain(["binary_sensor", "cover"])
-        ),
-    },
-}
-
-
-@websocket_command(_FLOOR_PLAN_OPENING_SCHEMA)
-@websocket_api.require_admin
-@websocket_api.async_response
-async def ws_floor_plan_save_opening(
-    hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-) -> None:
-    """Place a door or window on a room's wall, or change one (#933).
-
-    It must fit its wall and overlap no other there; otherwise nothing is
-    saved and the reply says what's wrong.
-    """
-    if await _own_plan(hass, connection, msg) is None:
-        return
-    async with _floor_plan_lock(hass):
-        building, opening, problem = set_opening(
-            await _load_building(hass), msg["opening"]
-        )
-        if problem is None:
-            await _floor_plan_store(hass).async_save(building)
-    if problem is not None:
-        connection.send_error(msg["id"], "invalid_format", problem)
-        return
-    connection.send_result(msg["id"], {"opening": opening})
-
-
-_FLOOR_PLAN_DELETE_OPENING_SCHEMA: VolDictType = {
-    vol.Required("type"): f"{DOMAIN}/floor_plan/delete_opening",
-    vol.Required("opening_id"): str,
-}
-
-
-@websocket_command(_FLOOR_PLAN_DELETE_OPENING_SCHEMA)
-@websocket_api.require_admin
-@websocket_api.async_response
-async def ws_floor_plan_delete_opening(
-    hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-) -> None:
-    """Take a door or window off AOD's own plan (#933)."""
-    if await _own_plan(hass, connection, msg) is None:
-        return
-    async with _floor_plan_lock(hass):
-        building = remove_opening(await _load_building(hass), msg["opening_id"])
-        if building is not None:
-            await _floor_plan_store(hass).async_save(building)
-    if building is None:
-        connection.send_error(msg["id"], "not_found", "No such door or window")
-        return
-    connection.send_result(msg["id"], {"opening_id": msg["opening_id"]})
-
-
-_FLOOR_PLAN_DISMISS_SCHEMA: VolDictType = {
-    vol.Required("type"): f"{DOMAIN}/floor_plan/dismiss_suggestion",
-    # A suggestion's ``key``, as the floor_plan reply gives it.
-    vol.Required("key"): vol.All(str, vol.Match(SUGGESTION_KEY)),
-}
-
-
-@websocket_command(_FLOOR_PLAN_DISMISS_SCHEMA)
-@websocket_api.require_admin
-@websocket_api.async_response
-async def ws_floor_plan_dismiss(
-    hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-) -> None:
-    """Stop offering one neighbour suggestion (admins: it is about config).
-
-    Kept in AOD's own plan Store, so it holds while NeonPlan's plan is the
-    one drawn; NeonPlan's file is never written.
-    """
-    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
-    # Dismissals of areas AOD no longer has are let go; mid-reload, with no
-    # areas to tell, none is.
-    known = (
-        {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
-        if coordinator is not None
-        else None
-    )
-    async with _floor_plan_lock(hass):
-        try:
-            building = with_dismissed(await _load_building(hass), msg["key"], known)
-        except DismissedFull:
-            connection.send_error(
-                msg["id"], "full", "Too many dismissed suggestions to keep another"
-            )
-            return
-        await _floor_plan_store(hass).async_save(building)
-    connection.send_result(msg["id"], {"dismissed": building[DISMISSED_KEY]})
 
 
 # --- Tags (#773): the household's account of a period in an area ---
