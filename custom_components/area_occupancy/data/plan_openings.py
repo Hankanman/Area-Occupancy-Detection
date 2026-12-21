@@ -54,6 +54,8 @@ _UPRIGHT: Final[dict[str, tuple[float, float]]] = {
 }
 # Half the millimetre the plan is kept to: less is rounding, not overlap.
 _SLACK: Final = 0.0005
+# A corner put on a sloping wall is rounded off it by up to about this.
+_ON_LINE: Final = 0.002
 # Two walls face the same way within about 45 degrees.
 _SAME_WAY: Final = 0.7
 
@@ -126,10 +128,18 @@ def _edge_after(old: Points, new: Points, edge: int, middle: float) -> int | Non
     for i, _ in facing:
         if {tuple(new[i]), tuple(new[(i + 1) % len(new)])} == ends:
             return i
+    x, z = was.at(middle)
+    # The wall it is still in, if any: its own number first.
+    still = [
+        i
+        for i, w in facing
+        if abs(w.depth(x, z)) <= _ON_LINE and 0 <= w.project(x, z) <= w.length
+    ]
+    if still:
+        return edge if edge in still else still[0]
     # No corner added or removed: the same wall, unless it was turned round.
     if len(old) == len(new) and any(i == edge for i, _ in facing):
         return edge
-    x, z = was.at(middle)
 
     def badness(item: tuple[int, _Wall]) -> tuple[bool, float]:
         _, wall = item
@@ -143,6 +153,19 @@ def _edge_after(old: Points, new: Points, edge: int, middle: float) -> int | Non
     return best[0] if best is not None else None
 
 
+def _moved_whole(old: Points, new: Points) -> Points | None:
+    """The old outline where the new one is, if the room only moved.
+
+    The new one may start from another corner or run the other way round,
+    as the sketch editor always lists a rectangle's corners in one order.
+    """
+    dx = min(p[0] for p in new) - min(p[0] for p in old)
+    dz = min(p[1] for p in new) - min(p[1] for p in old)
+    moved = [[round(x + dx, 3), round(z + dz, 3)] for x, z in old]
+    there = sorted([round(x, 3), round(z, 3)] for x, z in new)
+    return moved if sorted(moved) == there else None
+
+
 def carry_openings(
     openings: list[Any], room_id: str, old: Points, new: Points
 ) -> list[Any]:
@@ -154,12 +177,7 @@ def carry_openings(
     """
     if [list(p) for p in old] == [list(p) for p in new]:
         return openings
-    shift = {
-        (round(n[0] - o[0], 3), round(n[1] - o[1], 3))
-        for o, n in zip(old, new, strict=False)
-    }
-    if len(old) == len(new) and len(shift) == 1:
-        return openings  # moved whole: every offset still holds
+    old = _moved_whole(old, new) or old
     carried: list[Any] = []
     for item in openings:
         found = _placed(item, {room_id: old})
@@ -235,7 +253,9 @@ def set_opening(
     """The plan with a door or window placed, or moved and changed by ``id``.
 
     ``given`` holds the opening's fields; those it leaves out stay as they
-    were. Returns the plan, the opening as kept (its middle moved along the
+    were. One already placed that isn't being moved or resized is saved even
+    if a reshape has left it too wide for its wall or against another, so
+    its sensor can still be set. Returns the plan, the opening as kept (its middle moved along the
     wall if it reached past an end) and None; or the plan unchanged, None
     and what's wrong, for people.
     """
@@ -271,6 +291,11 @@ def set_opening(
     wall = _wall(outlines[opening["room_id"]], opening.get("edge"))
     if wall is None:
         return building, None, "That wall isn't on the plan any more"
+    if before is not None and all(
+        opening.get(k) == before.get(k)
+        for k in ("room_id", "wall", "edge", "offset", "width")
+    ):
+        return _with(building, opening_id, floor["id"], opening), opening, None
     width = opening["width"] = round(float(opening["width"]), 3)
     if width < MIN_OPENING:
         return building, None, f"It must be at least {MIN_OPENING * 100:.0f} cm wide"

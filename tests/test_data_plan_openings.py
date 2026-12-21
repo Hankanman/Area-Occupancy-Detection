@@ -173,6 +173,76 @@ def test_an_outline_listed_from_another_corner_keeps_its_doors() -> None:
     assert (door["edge"], door["offset"]) == (5, 1.0)
 
 
+def test_a_corner_swapped_for_one_on_its_wall_leaves_the_door_there() -> None:
+    drawn: list[list[float]] = [[0, 0], [4, 0], [4, 3], [3, 3], [0, 3]]
+    plan = placed(reshaped(home(), drawn))
+    # As many corners as before, but its wall's old number is now a stub.
+    points: list[list[float]] = [[0, 0], [4, 0], [4, 0.75], [4, 3], [0, 3]]
+    (door,) = openings(reshaped(plan, points))
+    assert (door["edge"], door["offset"]) == (2, 0.75)
+
+
+def test_a_room_moved_along_its_doors_wall_takes_the_door() -> None:
+    # The sketch editor lists the corners in its own order, too.
+    drawn: list[list[float]] = [[4, 0], [4, 3], [0, 3], [0, 0]]
+    plan = placed(reshaped(home(), drawn), edge=3, offset=1.0)
+    plan = apply_rects(plan, {"lounge": [50, 0, 400, 300]}, [], CONTEXT)
+    (door,) = openings(plan)
+    # The top wall, a metre from its left end as before.
+    assert (door["edge"], door["offset"]) == (0, 1.0)
+
+
+def test_a_door_left_where_it_does_not_fit_can_still_be_given_a_sensor() -> None:
+    narrow = reshaped(placed(home()), [[0, 0], [4, 0], [4, 0.5], [0, 0.5]])
+    plan = placed(placed(home(), edge=0, offset=0.5), edge=0, offset=3.5)
+    crowded = reshaped(plan, [[0, 0], [1, 0], [1, 3], [0, 3]])
+    for building, at in ((narrow, 0.25), (crowded, 0.5)):
+        change = {"id": "opening-1", "contact": "cover.d"}
+        _, door, problem = set_opening(building, change)
+        assert (problem, door and door["contact"]) == (None, "cover.d")
+        # Moving it is still checked.
+        assert set_opening(building, {**change, "offset": at + 0.01})[2] is not None
+
+
+def test_doors_of_an_area_taken_off_the_plan_come_back_with_it() -> None:
+    # A room is named after its area, so this is the same room again.
+    plan = apply_rects(placed(home()), {"hall": [400, 0, 200, 300]}, [], CONTEXT)
+    assert len(openings(plan)) == 1
+    plan = apply_rects(plan, {"lounge": [0, 0, 400, 300]}, [], CONTEXT)
+    assert [(o["room_id"], o["edge"]) for o in openings(plan)] == [("lounge", 1)]
+
+
+@pytest.mark.parametrize(
+    ("gap", "edge", "offset", "clashes"),
+    [
+        (0, 3, 2.6, True),
+        # A wall's thickness between the rooms is still one wall.
+        (20, 3, 2.6, True),
+        # Further apart, they are two walls.
+        (100, 3, 2.6, False),
+        # Round the corner from it, however near.
+        (0, 0, 0.15, False),
+        # The far side of the hall, level with it and no further than a wall.
+        (0, 1, 0.4, False),
+    ],
+)
+def test_only_doors_in_the_same_wall_clash(
+    gap: int, edge: int, offset: float, clashes: bool
+) -> None:
+    building = apply_rects(
+        clean_building({"settings": {"wall_exterior": 0.3}}),
+        {"lounge": [0, 0, 400, 300], "hall": [400 + gap, 0, 30, 300]},
+        [],
+        CONTEXT,
+    )
+    hall = {"room_id": "hall", "edge": edge, "offset": offset, "width": 0.3}
+    lounge = {**DOOR, "offset": 0.4}
+    # Whichever is placed first.
+    for first, second in ((hall, lounge), (lounge, {**DOOR, **hall})):
+        problem = set_opening(placed(building, **first), second)[2]
+        assert (problem is not None) is clashes
+
+
 def test_a_wall_shrunk_and_grown_back_has_its_whole_door_on_it() -> None:
     plan = reshaped(placed(home()), [[0, 0], [4, 0], [4, 0.5], [0, 0.5]])
     (door,) = openings(reshaped(plan, [[0, 0], [4, 0], [4, 3], [0, 3]]))
