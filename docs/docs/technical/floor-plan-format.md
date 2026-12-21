@@ -64,7 +64,7 @@ A device's compass bearing is `rotation + 180 − north`: `rotation` is measured
 |---|---|
 | `floors[]` | Lowest first (at the same height, the floor for areas on no HA floor comes last). `elevation` is the floor's height above the ground floor (a cellar is negative). `height` is the storey height (default 2.5 m). `ha_floor` is the Home Assistant floor it stands for, or `null`. Areas on no HA floor share a floor with the id `aod-home`, named after the home (a hyphen, so no HA floor id can match it). |
 | `rooms[]` | `id`, `name`, `area_id` (the Home Assistant area, or `null` for a room AOD doesn't track) and `points`. |
-| `openings[]` | Doors and windows on walls, in NeonPlan's fields (`room_id`, `edge`, `offset`, `width`, `type`, …). Coming in #933. |
+| `openings[]` | Doors and windows on walls, in NeonPlan's fields (`room_id`, `edge`, `offset`, `width`, `type`, …). See [Doors and windows](#doors-and-windows). |
 | `placements[]` | Devices on the plan, in NeonPlan's fields (`entity_id`, `x`, `z`, `y`, `rotation`, `fov`, `reach`). Coming in #935. |
 
 ## AOD's own fields
@@ -87,6 +87,23 @@ A room in AOD's own plan can have any outline, an L or a T for example, not only
 - it doesn't overlap another room on the same floor. Sharing a wall, part of one, or a corner is fine.
 
 The check works to the millimetre in exact arithmetic, so a shared wall is never mistaken for a sliver of overlap. An outline that fails isn't saved, and the reason is given. While NeonPlan's plan is the one drawn, outlines are edited in NeonPlan, not here.
+
+## Doors and windows
+
+An opening sits on one room's wall:
+
+| Field | Meaning |
+|---|---|
+| `room_id`, `edge` | The room, and which of its walls: from corner number `edge` to the next. A wall two rooms share is an edge of each; the opening belongs to one of them. |
+| `offset`, `width` | Its middle's distance along the wall from corner `edge`, and its width. |
+| `type` | `door`, `window` or `garage`. A gap with no door is a `door` with the `style` `passage`. |
+| `hinge`, `swing`, `leaves` | `left` or `right` as seen from the room, `in` to the room or `out` of it, and 1 or 2. |
+| `contact` | The `binary_sensor` or `cover` that says whether it's open, or `null`. |
+| `sill`, `height` | The height of its bottom above the floor, and its own. NeonPlan needs both; AOD fills in usual sizes. |
+
+Before AOD keeps an opening in its own plan, it checks that the opening is at least 30 cm wide, fits on its wall, and doesn't overlap another on that wall, from either side. One that reaches past the end of its wall is moved along to fit.
+
+When a room is reshaped, its openings go with it. Where the wall still passes an opening's place, the opening stays put; if the room moved, it keeps its distance along the wall. If corners were added or removed, it goes to the wall facing the same way that it is in front of. An opening is never dropped, even when its wall becomes too short for it, so a reshape can't lose a door and its sensor.
 
 ## Neighbours from doors
 

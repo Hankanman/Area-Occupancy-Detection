@@ -17,7 +17,7 @@ Store so it isn't offered again.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import math
 import re
@@ -60,18 +60,20 @@ def _contains(points: list[list[float]], x: float, z: float) -> bool:
     return inside
 
 
-def _signed_area(points: list[list[float]]) -> float:
+def signed_area(points: Sequence[Sequence[float]]) -> float:
     """Positive when the outline runs clockwise on the plan (z down)."""
     return (
         sum(
             x1 * z2 - x2 * z1
-            for (x1, z1), (x2, z2) in zip(points, points[1:] + points[:1], strict=True)
+            for (x1, z1), (x2, z2) in zip(
+                points, (*points[1:], *points[:1]), strict=True
+            )
         )
         / 2
     )
 
 
-def _dicts(value: object) -> list[dict[str, Any]]:
+def dicts(value: object) -> list[dict[str, Any]]:
     """The dicts in a list, or none."""
     if not isinstance(value, list):
         return []
@@ -82,7 +84,8 @@ def _dicts(value: object) -> list[dict[str, Any]]:
     ]
 
 
-def _reach(building: Mapping[str, Any]) -> float:
+def wall_reach(building: Mapping[str, Any]) -> float:
+    """How thick a wall between two rooms can be: the outside walls' size."""
     settings: object = building.get("settings")
     wall: object = (
         cast("dict[str, object]", settings).get("wall_exterior")
@@ -130,7 +133,7 @@ def _beyond(
     cx, cz = ax + ux * along, az + uz * along
     # Into the room, from the outline's winding: a probe beside the wall
     # can land on the next wall when the door sits in a corner.
-    nx, nz = (-uz, ux) if _signed_area(points) > 0 else (uz, -ux)
+    nx, nz = (-uz, ux) if signed_area(points) > 0 else (uz, -ux)
     steps = round(reach / _STEP)
     for step in range(1, steps + 1):
         x, z = cx - nx * step * _STEP, cz - nz * step * _STEP
@@ -146,14 +149,14 @@ def door_links(building: Mapping[str, Any]) -> list[Link]:
     ``building`` is a cleaned plan (clean_building). Rooms of no area, and
     doors between two rooms of one area, join nothing here.
     """
-    reach = _reach(building)
+    reach = wall_reach(building)
     found: dict[tuple[str, str, str], list[str]] = {}
-    for floor in _dicts(building.get("floors")):
+    for floor in dicts(building.get("floors")):
         rooms: list[Mapping[str, Any]] = [
-            r for r in _dicts(floor.get("rooms")) if len(r.get("points") or []) >= 3
+            r for r in dicts(floor.get("rooms")) if len(r.get("points") or []) >= 3
         ]
         by_id = {r["id"]: r for r in rooms}
-        for opening in _dicts(floor.get("openings")):
+        for opening in dicts(floor.get("openings")):
             # A door in a free-standing wall belongs to no room edge.
             if opening.get("type") not in _WALKABLE or opening.get("wall"):
                 continue
@@ -274,8 +277,8 @@ def neighbour_suggestions(
                 }
             )
     floor_of: dict[str, str] = {}
-    for floor in _dicts(building.get("floors")):
-        for room in _dicts(floor.get("rooms")):
+    for floor in dicts(building.get("floors")):
+        for room in dicts(floor.get("rooms")):
             area: object = room.get("area_id")
             if isinstance(area, str) and area in known:
                 _ = floor_of.setdefault(area, str(floor["id"]))
