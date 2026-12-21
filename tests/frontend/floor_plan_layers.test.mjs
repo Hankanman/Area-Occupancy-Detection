@@ -5,6 +5,7 @@ import test from "node:test";
 
 const { DRAWN_LAYERS, drawnEvent, drawnStates } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-drawn.js");
 const { openingsLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-openings.js");
+const { openingEditLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-opening-edit.js");
 const { outlineLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-outline.js");
 
 /** A target whose closest() finds `match` for the one selector given. */
@@ -16,9 +17,10 @@ const element = (more = {}) => {
   return { sent, _outlines: false, dispatchEvent: (e) => sent.push([e.type, e.detail]), ...more };
 };
 
-test("openings are drawn over the rooms, the shape editor over everything", () => {
+test("openings are drawn over the rooms, the editors over everything", () => {
   assert.equal(DRAWN_LAYERS.indexOf(openingsLayer), 2);
-  assert.equal(DRAWN_LAYERS.at(-1), outlineLayer);
+  assert.equal(DRAWN_LAYERS.at(-2), outlineLayer);
+  assert.equal(DRAWN_LAYERS.at(-1), openingEditLayer);
 });
 
 test("an event goes to the top layer first and stops at the one that takes it", () => {

@@ -137,11 +137,14 @@ export function isDrawn(plan) {
   const seen = new Set();
   // The editor holds one rectangle per area: a second room of the same
   // area needs the drawn view too.
+  // The sketch has no doors of its own to show: one placed on a room it
+  // holds needs the drawn view, or it would vanish on leaving the editor.
+  const doors = new Set((plan.building.floors || []).flatMap((f) => (f.openings || []).map((o) => o.room_id)));
   return (plan.building.floors || []).some((f) =>
     (f.rooms || []).some((r) => {
       if (!r.area_id) return true;
       if (!aod.has(r.area_id)) return false;
-      if (!Object.hasOwn(held, r.area_id) || seen.has(r.area_id)) return true;
+      if (!Object.hasOwn(held, r.area_id) || seen.has(r.area_id) || doors.has(r.id)) return true;
       seen.add(r.area_id);
       return false;
     })
@@ -182,6 +185,9 @@ export function drawnFloors(building, areas, haFloors = []) {
     });
 }
 
+/** How thick the plan's outside walls are, in metres (NeonPlan's own setting, else a typical 24 cm). */
+export const wallThickness = (building) => Math.min(0.6, Math.max(0.05, Number(building?.settings?.wall_exterior) || 0.24));
+
 /**
  * A floor's doors and windows, placed: each sits on its room's edge `edge`
  * (points[edge] to the next corner), its middle `offset` metres along it.
@@ -191,7 +197,10 @@ export function drawnFloors(building, areas, haFloors = []) {
  * - `n`, into the room;
  * - `depth`, through the wall: to the next room when there is one within
  *   `wall`, else `wall` (an outside wall);
- * - `toHinge`, from the middle towards the hinge.
+ * - `toHinge`, from the middle towards the hinge;
+ * - `beyond`, the id of the room through the wall, or null (outside);
+ * - `edge`, `offset` and `length`, the wall, the middle along it as drawn, and
+ *   the wall's length.
  *
  * Openings in a free-standing wall, on a missing room or edge, or with no
  * width are left out.
@@ -222,11 +231,14 @@ export function placeOpenings(floor, wall) {
     // Through the wall: the first step that lands in another room.
     const others = (floor.rooms || []).filter((r) => r !== room && (r.points || []).length >= 3);
     let depth = wall;
+    let beyond = null;
     for (let d = 0.01; d <= wall; d += 0.01) {
       const x = c[0] - n[0] * d;
       const z = c[1] - n[1] * d;
-      if (others.some((r) => contains(r.points, x, z))) {
+      const far = others.find((r) => contains(r.points, x, z));
+      if (far) {
         depth = d;
+        beyond = far.id;
         break;
       }
     }
@@ -247,6 +259,10 @@ export function placeOpenings(floor, wall) {
       n,
       depth,
       toHinge,
+      beyond,
+      edge,
+      offset: along,
+      length: len,
     });
   }
   return out;

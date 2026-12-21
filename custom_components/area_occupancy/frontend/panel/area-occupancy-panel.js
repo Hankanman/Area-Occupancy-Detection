@@ -47,6 +47,7 @@ import {
 import { activityLabel, nearestPoint, snapPoints, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
 import { connectionLost, errorText } from "./errors.js";
 import "./floor-plan.js";
+import { partedDoors } from "./opening-edit.js";
 import { isDrawn } from "./plan-geometry.js";
 import "./config.js";
 import "./setup.js";
@@ -58,6 +59,8 @@ const FLOOR_PLAN = "area_occupancy/floor_plan";
 const FLOOR_PLAN_SAVE = "area_occupancy/floor_plan/save";
 const FLOOR_PLAN_DISMISS = "area_occupancy/floor_plan/dismiss_suggestion";
 const FLOOR_PLAN_OUTLINE = "area_occupancy/floor_plan/save_outline";
+const FLOOR_PLAN_OPENING = "area_occupancy/floor_plan/save_opening";
+const FLOOR_PLAN_DELETE_OPENING = "area_occupancy/floor_plan/delete_opening";
 const AREA = "area_occupancy/area";
 const SETUP = "area_occupancy/area/setup";
 const SETUP_SAVE = "area_occupancy/area/setup/save";
@@ -1224,6 +1227,8 @@ class AreaOccupancyPanel extends HTMLElement {
       this._savePlan(event.detail?.rooms ?? {}, event.detail?.measured ?? [])
     );
     this._content.addEventListener("outline-save", (event) => this._saveOutline(event.detail ?? {}));
+    this._content.addEventListener("opening-save", (event) => this._saveOpening(event.detail ?? {}));
+    this._content.addEventListener("opening-delete", (event) => this._deleteOpening(event.detail ?? {}));
     this._content.addEventListener("wa-tab-show", (event) => {
       if (!event.target.classList.contains("area-picker")) return;
       this._selectArea(event.detail?.name);
@@ -2655,6 +2660,8 @@ class AreaOccupancyPanel extends HTMLElement {
       // dropped and fetched again once the saves settle: it may hold news
       // the edit didn't (NeonPlan's plan now being the one drawn, say).
       if (!state.data || (!state.saving && (state.revision ?? 0) === revision)) {
+        // A room just reshaped may have left a door leading nowhere.
+        if (state.outlines && state.data) data.notice = partedDoors(state.data, data);
         state.data = data;
         // Nothing is saved from a drawn plan: an old save's error is moot.
         if (data.drawn) state.saveError = null;
@@ -2736,12 +2743,31 @@ class AreaOccupancyPanel extends HTMLElement {
 
   /** Keep one room's new shape; the server checks it first. */
   async _saveOutline({ area_id: areaId, points, measured, seq }) {
-    const state = this._plan;
     if (!areaId || !Array.isArray(points)) return;
+    await this._changePlan({ type: FLOOR_PLAN_OUTLINE, area_id: areaId, points, measured: Boolean(measured) }, seq);
+  }
+
+  /** Place a door or window, or keep a change to one; the server checks it. */
+  async _saveOpening({ opening, seq }) {
+    if (!opening) return;
+    await this._changePlan({ type: FLOOR_PLAN_OPENING, opening }, seq, (reply) =>
+      this._planElement()?.openingSaved(reply.opening, seq)
+    );
+  }
+
+  async _deleteOpening({ opening_id: openingId, seq }) {
+    if (!openingId) return;
+    await this._changePlan({ type: FLOOR_PLAN_DELETE_OPENING, opening_id: openingId }, seq);
+  }
+
+  /** Send one change from the plan's editors, then show the plan as saved. */
+  async _changePlan(message, seq, kept) {
+    const state = this._plan;
     state.revision = (state.revision ?? 0) + 1;
     state.saving = (state.saving ?? 0) + 1;
     try {
-      await this._hass.callWS({ type: FLOOR_PLAN_OUTLINE, area_id: areaId, points, measured: Boolean(measured) });
+      const reply = await this._hass.callWS(message);
+      kept?.(reply);
     } catch (err) {
       this._planElement()?.outlineRefused(errorText(err), seq);
     } finally {
@@ -2803,7 +2829,7 @@ class AreaOccupancyPanel extends HTMLElement {
     if (admin && !fromNeon && !state.editing) {
       buttons.push(
         `<ha-button appearance="plain" data-plan-action="outlines"
-            title="Give rooms any shape: an L, a bay, a sloping wall">${state.outlines ? "Done" : "Edit shapes"}</ha-button>`
+            title="Give rooms any shape, and place doors and windows">${state.outlines ? "Done" : "Edit plan"}</ha-button>`
       );
     }
     const actions = buttons.length ? `<div class="card-actions">${buttons.join("")}</div>` : "";
@@ -2822,7 +2848,7 @@ class AreaOccupancyPanel extends HTMLElement {
               kind until you measure them. Select a room for its details.`
               }
             </p>
-            ${state.outlines ? `<ha-alert alert-type="info">Select a room, then drag its corners and walls. Walls stay square unless you hold Shift, and line up with the rooms next to them. Each change is checked and saved for everyone; one that would cross a wall or overlap another room is refused, with the reason.</ha-alert>` : ""}
+            ${state.outlines ? `<ha-alert alert-type="info">Select a room, then drag its corners and walls. Walls stay square unless you hold Shift, and line up with the rooms next to them. Each change is checked and saved for everyone; one that would cross a wall or overlap another room is refused, with the reason. Select a wall to put a door or window on it, and link a door to its sensor to see it open and shut here.</ha-alert>` : ""}
             ${state.editing ? `<ha-alert alert-type="info">Drag a wall to resize the rooms either side of it. Select a room to type in its measured width and depth; a measured room keeps its size. Drag a room onto another, or focus it and use the arrow keys, to swap the two. Changes that would part neighbours are refused. The plan is saved for everyone.</ha-alert>` : ""}
             ${state.saveError ? `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
             ${noNeighbours ? `<ha-alert alert-type="info">No area has neighbours set, so the rooms stand apart. Set them in each area's options under Adjacent Areas.</ha-alert>` : ""}

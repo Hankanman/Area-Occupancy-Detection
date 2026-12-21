@@ -77,7 +77,7 @@ A change that would leave two neighbours without a wall for their door is refuse
 
 #### Room shapes
 
-Not every room is a rectangle. An admin can choose **Edit shapes** to give a room any outline: an L, a T, a bay, a sloping wall. The sketch is saved first, so every room on it can be reshaped, and while you edit, the plan is drawn to scale. Once a room isn't a rectangle, the tab draws the plan as it is, as it does a NeonPlan one.
+Not every room is a rectangle. An admin can choose **Edit plan** to give a room any outline: an L, a T, a bay, a sloping wall. The sketch is saved first, so every room on it can be reshaped, and while you edit, the plan is drawn to scale. Once a room isn't a rectangle, or has a door or window on it, the tab draws the plan as it is, as it does a NeonPlan one.
 
 - **Select a room** to show its corners and the length of each wall.
 - **Drag a corner** to move it. Walls stay square to the plan and line up with the rooms next to them; hold **Shift** to move the corner on its own, in 1 cm steps.
@@ -85,11 +85,25 @@ Not every room is a rectangle. An admin can choose **Edit shapes** to give a roo
 - **Double-click a wall** to add a corner there, or **double-click a corner** to remove it.
 - **Make an L** cuts a corner out of a rectangular room.
 - **Select a wall** to type its measured length. The room is then marked as measured.
-- With the keyboard, Tab reaches each corner and wall: the arrow keys move it 5 cm (1 cm with Shift), Delete removes a corner, and Escape lets the room go.
+- With the keyboard, Tab reaches each corner and wall: Enter selects it, the arrow keys move it 5 cm (1 cm with Shift), Delete removes a corner, and Escape lets the room go.
 
 Each change is checked and saved for everyone straight away. One that would make walls cross, or overlap another room, is refused with the reason, and the room goes back as it was. Areas not on the plan yet are listed under it: select one to add it as a 3 m square, beside the rooms on its floor.
 
-While NeonPlan's plan is the one drawn, shapes are edited in NeonPlan.
+#### Doors and windows
+
+While editing the plan, an admin can also put doors and windows on the walls:
+
+- **Add one:** select a room, then one of its walls, and choose **Add door**, **Add opening** (a gap with no door), **Add window** or **Add garage door**. It goes as near the middle of the wall as there's room for.
+- **Move it:** drag it along its wall, or focus it and use the arrow keys (5 cm, or 1 cm when you hold **Shift** while dragging or pressing). To put it on another wall, delete it and add it there.
+- **Change it:** select it to set its type, width, hinge side, which way it opens, and single or double doors.
+- **Link a sensor:** choose the door's or window's sensor, or a garage door's cover, and the plan shows it open or shut. Sensors in the same area are listed first. Outside the editor, select the door to see the sensor's details.
+- **Delete it** with its button, or the Delete key.
+
+A door that would overlap another on the same wall, or is wider than its wall, is refused with the reason. When you reshape a room its doors and windows stay on their walls, sensors included. If a door led to a room that no longer shares the wall, it is kept and you're told.
+
+Doors also drive the neighbour suggestions under the plan: a door between two areas that aren't neighbours offers to make them so.
+
+While NeonPlan's plan is the one drawn, shapes, doors and windows are edited in NeonPlan.
 
 ## FAQ
 

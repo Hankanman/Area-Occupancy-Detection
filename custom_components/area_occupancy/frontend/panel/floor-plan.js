@@ -63,9 +63,13 @@ class AodFloorPlan extends HTMLElement {
     this._outlinePoints = null;
     this._outlineCorner = null;
     this._outlineWall = null;
+    // The door or window picked (its id), and it as changed until saved.
+    this._opening = null;
+    this._openingDraft = null;
     this._selectAfter = null; // an area given a new room: picked when it arrives
     this._frames = {}; // floor id -> where the drawn floor starts, in metres
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
+    this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
     this.shadowRoot.addEventListener("keydown", (e) => this._onKey(e));
     this.shadowRoot.addEventListener("pointerdown", (e) => this._onPointerDown(e));
     // A plan wider than the card shrinks to fit (down to MIN_SCALE; below
@@ -118,6 +122,12 @@ class AodFloorPlan extends HTMLElement {
     if (plan !== this._plan && !this._dragging) {
       // A plan fetched again holds what was saved: draw from it.
       this._outlinePoints = null;
+      this._openingDraft = null;
+      // What the change did that its maker may not have meant, said once.
+      if (plan?.notice) {
+        this._note = plan.notice;
+        plan.notice = "";
+      }
       // An area just given a room: picked once the plan holding it arrives.
       const room = this._selectAfter && plan ? firstRooms(plan).get(this._selectAfter) : null;
       if (room) {
@@ -137,6 +147,7 @@ class AodFloorPlan extends HTMLElement {
     this._outlineRoom = null;
     this._outlinePoints = null;
     this._outlineCorner = this._outlineWall = null;
+    this._opening = this._openingDraft = null;
     this._note = "";
     if (this._plan) this._render();
   }
@@ -154,6 +165,7 @@ class AodFloorPlan extends HTMLElement {
       room: this._outlineRoom,
       corner: this._outlineCorner,
       wall: this._outlineWall,
+      opening: this._opening,
       note: this._note,
       after: this._selectAfter,
       focus: this._focusAfter ?? focusedHandle(this),
@@ -166,6 +178,7 @@ class AodFloorPlan extends HTMLElement {
     this._outlineRoom = value.room ?? null;
     this._outlineCorner = value.corner ?? null;
     this._outlineWall = value.wall ?? null;
+    this._opening = value.opening ?? null;
     this._note = value.note ?? "";
     this._selectAfter = value.after ?? null;
     this._focusAfter = value.focus ?? null;
@@ -179,8 +192,17 @@ class AodFloorPlan extends HTMLElement {
   outlineRefused(message, seq) {
     if (seq !== undefined && seq !== this._saveSeq) return;
     // Mid-drag, the shape being drawn is newer: only say why.
-    if (!this._dragging) this._outlinePoints = null;
+    if (!this._dragging) this._outlinePoints = this._openingDraft = null;
     this._note = message;
+    if (this._plan) this._render();
+  }
+
+  /** A new door or window was kept: pick it by the id it was given. */
+  openingSaved(opening, seq) {
+    if (seq !== this._saveSeq || this._dragging || this._opening !== "") return;
+    this._opening = opening.id;
+    this._openingDraft = opening;
+    this._focusAfter = `.o-opening[data-opening="${CSS.escape(opening.id)}"]`;
     if (this._plan) this._render();
   }
 
@@ -312,6 +334,10 @@ class AodFloorPlan extends HTMLElement {
     const tile = event.target.closest?.(".tile[data-area-id], .room[data-area-id], .chip[data-area-id]");
     if (!tile || this._editing) return;
     this.dispatchEvent(new CustomEvent("area-select", { detail: { area_name: tile.dataset.areaName }, bubbles: true, composed: true }));
+  }
+
+  _onChange(event) {
+    if (this._drawn) drawnEvent(this, "change", event);
   }
 
   _onKey(event) {

@@ -14,7 +14,7 @@ const NO_STATE = new Set([undefined, "unavailable", "unknown"]);
  * pixels. The cut clears the wall across its width; a door adds its leaf
  * and swing, a window its frame and glass, a garage door a dashed line.
  */
-function openingSvg(o, px, room) {
+function openingSvg(o, px, room, editing) {
   const at = (base, along, into) => [base[0] + o.u[0] * along + o.n[0] * into, base[1] + o.u[1] * along + o.n[1] * into];
   const pt = (p) => px(p).map((v) => v.toFixed(1)).join(",");
   const half = o.width / 2;
@@ -29,7 +29,7 @@ function openingSvg(o, px, room) {
   } else if (o.type === "garage") {
     const [a, b] = [px(at(o.c, -half, -o.depth / 2)), px(at(o.c, half, -o.depth / 2))];
     body = `<line class="garage" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"></line>`;
-  } else {
+  } else if (o.style !== "passage") {
     // The leaf drawn open, square to the wall, on the side it swings to;
     // its arc runs from the leaf's end back to the frame it closes on.
     const into = o.swing === "in" ? 1 : -1;
@@ -48,9 +48,9 @@ function openingSvg(o, px, room) {
         <path class="swing" d="M${E[0]},${E[1]} A${r},${r} 0 0 ${cross > 0 ? 1 : 0} ${S[0]},${S[1]}"></path>`;
     }
   }
-  const kind = o.type === "window" ? "Window" : o.type === "garage" ? "Garage door" : "Door";
+  const kind = o.type === "window" ? "Window" : o.type === "garage" ? "Garage door" : o.style === "passage" ? "Opening" : "Door";
   const name = room ? `${kind}, ${room}` : kind;
-  const link = o.contact ? ` data-entity="${escape(o.contact)}" data-name="${escape(name)}" tabindex="0" role="button"` : "";
+  const link = o.contact ? ` data-entity="${escape(o.contact)}" data-name="${escape(name)}"${editing ? "" : ` tabindex="0" role="button"`}` : "";
   return `<g class="opening o-${o.type}"${link}><title>${escape(name)}${o.contact ? ` · ${escape(o.contact)}` : ""}</title>
     <polygon class="cut" points="${cut.map(pt).join(" ")}"></polygon>${body}</g>`;
 }
@@ -82,13 +82,13 @@ export const openingsLayer = {
       0,
       ...placeOpenings(floor, wall)
         // Out through an outside wall: no room beyond it within the wall.
-        .filter((o) => o.type === "door" && o.swing === "out" && o.depth >= wall - 1e-9)
+        .filter((o) => o.type === "door" && o.style !== "passage" && o.swing === "out" && o.depth >= wall - 1e-9)
         .map((o) => o.depth + (o.leaves === 2 ? o.width / 2 : o.width) + 0.05)
     );
   },
-  svg(el, { floor, px, wall }) {
+  svg(el, { floor, px, wall, editing }) {
     const roomName = new Map(floor.rooms.map((r) => [r.id, r.name]));
-    return `<g class="openings">${placeOpenings(floor, wall).map((o) => openingSvg(o, px, roomName.get(o.room_id))).join("")}</g>`;
+    return `<g class="openings">${placeOpenings(floor, wall).map((o) => openingSvg(o, px, roomName.get(o.room_id), editing)).join("")}</g>`;
   },
   states: updateOpenings,
   click: openSensor,
