@@ -616,6 +616,40 @@ class Entity:
         self.previous_evidence = False
         self.decay.start_decay(delay=self.button_pulse_duration)
 
+    def _button_press_time(self, state: Any) -> datetime:
+        """When the current state says its button was pressed.
+
+        ``button`` entities carry the press time as their state. ``event``
+        entities — what Zigbee2MQTT buttons like the IKEA Bilresa expose —
+        carry the action instead, so the state change itself is the press,
+        timed by when the state last changed so a stale restored state
+        doesn't count after a restart.
+        """
+        pressed_at = dt_util.parse_datetime(str(state))
+        if pressed_at is not None:
+            return to_utc(pressed_at)
+        if self.state_provider is not None:
+            state_obj = self.state_provider(self.entity_id)
+        elif self.hass is not None:
+            state_obj = self.hass.states.get(self.entity_id)
+        else:
+            state_obj = None
+        changed = getattr(state_obj, "last_changed", None)
+        return to_utc(changed) if isinstance(changed, datetime) else dt_util.utcnow()
+
+    def note_button_press(self, pressed_at: datetime) -> None:
+        """Record a press reported without a state change.
+
+        ``event`` entities re-report the same action state on every press
+        (EVENT_STATE_REPORTED), which ``has_new_evidence`` never sees as a
+        change; the coordinator calls this for those reports. ``previous_
+        evidence`` is set as a state-reported press leaves it, so the next
+        ``has_new_evidence`` doesn't read the running pulse as a new
+        FALSE→TRUE transition.
+        """
+        self.record_press(pressed_at)
+        self.previous_evidence = True
+
     @property
     def active(self) -> bool:
         """Get the entity active status."""
@@ -817,11 +851,10 @@ class Entity:
             state_changed = current_state != self.previous_state
             self.previous_state = current_state
             if state_changed and count_button_press and current_state is not None:
-                pressed_at = dt_util.parse_datetime(str(current_state))
+                pressed_at = self._button_press_time(current_state)
                 if (
-                    pressed_at is not None
-                    and 0
-                    <= (dt_util.utcnow() - to_utc(pressed_at)).total_seconds()
+                    0
+                    <= (dt_util.utcnow() - pressed_at).total_seconds()
                     <= self.button_pulse_duration
                 ):
                     self.record_press(pressed_at)
