@@ -199,7 +199,7 @@ def clean_building(raw: object) -> dict[str, Any]:
         if lat is None or lon is None or abs(lat) > 90 or abs(lon) > 180:
             del building["geo"]
         else:
-            building["geo"] = {"lat": lat, "lon": lon}
+            building["geo"] = {**anchor, "lat": lat, "lon": lon}
     return building
 
 
@@ -231,6 +231,30 @@ def rect_of(points: list[list[float]]) -> list[int]:
     zs = [p[1] for p in points]
     left, top = round(min(xs) * 100), round(min(zs) * 100)
     return [left, top, round(max(xs) * 100) - left, round(max(zs) * 100) - top]
+
+
+def _is_rectangle(points: list[list[float]]) -> bool:
+    """Four corners on two xs and two zs: a rectangle square to the plan."""
+    xs = {p[0] for p in points}
+    zs = {p[1] for p in points}
+    return (
+        len(points) == 4
+        and len(xs) == len(zs) == 2
+        and {(p[0], p[1]) for p in points} == {(x, z) for x in xs for z in zs}
+    )
+
+
+def _editor_rect(room: dict[str, Any]) -> list[int] | None:
+    """The room as the old editor holds it, or None when it can't.
+
+    Only a rectangle square to the plan and on it: the editor would
+    flatten any other outline, and its reset would delete it.
+    """
+    points = room["points"]
+    if not _is_rectangle(points):
+        return None
+    rect = rect_of(points)
+    return rect if rect_is_valid(rect) else None
 
 
 def rect_is_valid(rect: object) -> bool:
@@ -361,7 +385,7 @@ def apply_rects(
     """The plan with the old editor's rectangles written into it.
 
     The editor holds one rectangle per area: each area's first room, when
-    its outline fits a valid rectangle. It sends every one it holds, so
+    its outline is a rectangle square to the plan and on it. It sends every one it holds, so
     such a room that isn't sent is removed, and one whose rectangle is
     unchanged keeps its own outline. Every other room (tied to no area, an
     area's second, or one the editor can't show) is not the editor's and
@@ -374,8 +398,7 @@ def apply_rects(
     editable = {
         area_id: id(room)
         for area_id, room in first.items()
-        if (areas is None or area_id in areas)
-        and rect_is_valid(rect_of(room["points"]))
+        if (areas is None or area_id in areas) and _editor_rect(room) is not None
     }
     for floor in plan["floors"]:
         rooms: list[dict[str, Any]] = []
@@ -425,8 +448,8 @@ def rects_of(building: dict[str, Any]) -> tuple[dict[str, list[int]], list[str]]
     rects: dict[str, list[int]] = {}
     measured: list[str] = []
     for area_id, room in _first_rooms(building).items():
-        rect = rect_of(room["points"])
-        if not rect_is_valid(rect):
+        rect = _editor_rect(room)
+        if rect is None:
             continue
         rects[area_id] = rect
         if room.get("measured") is True:
@@ -449,4 +472,6 @@ def migrate_v1(old: object, context: PlanContext) -> dict[str, Any]:
         if isinstance(raw_measured, list)
         else []
     )
+    # v1 hid rooms of areas since deleted; they aren't carried over.
+    rects = {a: r for a, r in rects.items() if a in context.areas}
     return apply_rects(empty_building(), rects, measured, context)

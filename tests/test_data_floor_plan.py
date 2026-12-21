@@ -178,7 +178,8 @@ def test_the_home_location_never_leaves_with_the_plan() -> None:
     plan = clean_building(
         {**empty_building(), "geo": {"lat": 51.5, "lon": -0.12, "alt": 30}}
     )
-    assert plan["geo"] == {"lat": 51.5, "lon": -0.12}
+    # Its other keys are kept, as everywhere in the plan.
+    assert plan["geo"] == {"lat": 51.5, "lon": -0.12, "alt": 30}
     assert "geo" not in without_geo(plan)
 
 
@@ -378,7 +379,8 @@ def test_a_new_area_room_never_takes_an_imported_rooms_id() -> None:
 
 
 def test_a_room_the_editor_did_not_move_keeps_its_outline() -> None:
-    outline = [[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [2.0, 3.0], [0.0, 3.004]]
+    # Millimetres the editor's centimetres can't hold.
+    outline = [[0.0, 0.0], [4.004, 0.0], [4.004, 3.0], [0.0, 3.0]]
     plan = clean_building(
         {"floors": [_floor("ground", [_room("lounge", "lounge", outline)])]}
     )
@@ -445,3 +447,22 @@ def test_rooms_of_areas_the_editor_does_not_show_are_left_alone() -> None:
         {"lounge"},
     )
     assert after["floors"][0]["rooms"] == plan["floors"][0]["rooms"]
+
+
+def test_a_room_that_is_not_a_rectangle_survives_a_reset() -> None:
+    l_shape = _room(
+        "lounge", "lounge", [[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [2.0, 3.0], [0.0, 3.0]]
+    )
+    kitchen = _room("kitchen", "kitchen", [[4, 0], [7, 0], [7, 3], [4, 3]])
+    plan = clean_building({"floors": [_floor("ground", [l_shape, kitchen])]})
+    # The editor isn't given the L-shaped room, so it can't flatten it ...
+    assert rects_of(plan)[0] == {"kitchen": [400, 0, 300, 300]}
+    # ... and its reset clears only the rectangle it held.
+    after = apply_rects(plan, {}, [], CONTEXT, {"lounge", "kitchen"})
+    assert after["floors"][0]["rooms"] == [l_shape]
+
+
+def test_a_v1_room_of_an_area_since_deleted_is_not_carried_over() -> None:
+    old = {"rooms": {"lounge": [0, 0, 400, 300], "deleted": [0, 0, 100, 100]}}
+    plan = migrate_v1(old, CONTEXT)
+    assert [r["area_id"] for f in plan["floors"] for r in f["rooms"]] == ["lounge"]
