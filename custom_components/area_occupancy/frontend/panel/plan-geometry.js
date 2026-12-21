@@ -31,6 +31,17 @@ export function polygonArea(points) {
   return Math.abs(twice) / 2;
 }
 
+/** The outline's signed area: positive when it runs clockwise on screen (z down). */
+function signedArea(points) {
+  let twice = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    const [x1, z1] = points[i];
+    const [x2, z2] = points[(i + 1) % points.length];
+    twice += x1 * z2 - x2 * z1;
+  }
+  return twice / 2;
+}
+
 /** Whether a point lies inside the outline (even-odd rule). */
 export function contains(points, x, z) {
   let inside = false;
@@ -154,6 +165,7 @@ export function drawnFloors(building, areas, haFloors = []) {
         id: floor.id,
         name: ha?.name || floor.name || "",
         icon: ha?.icon || null,
+        openings: floor.openings || [],
         rooms: floor.rooms.map((room) => {
           const area = room.area_id ? aod.get(room.area_id) || null : null;
           return {
@@ -168,6 +180,76 @@ export function drawnFloors(building, areas, haFloors = []) {
         }),
       };
     });
+}
+
+/**
+ * A floor's doors and windows, placed: each sits on its room's edge `edge`
+ * (points[edge] to the next corner), its middle `offset` metres along it.
+ * Returns, in metres:
+ * - `c`, the middle on the room's side of the wall;
+ * - `u`, along the wall;
+ * - `n`, into the room;
+ * - `depth`, through the wall: to the next room when there is one within
+ *   `wall`, else `wall` (an outside wall);
+ * - `toHinge`, from the middle towards the hinge.
+ *
+ * Openings in a free-standing wall, on a missing room or edge, or with no
+ * width are left out.
+ */
+export function placeOpenings(floor, wall) {
+  const rooms = new Map((floor?.rooms || []).map((r) => [r.id, r]));
+  const out = [];
+  for (const o of floor?.openings || []) {
+    const room = rooms.get(o.room_id);
+    const pts = room?.points;
+    const width = Number(o.width);
+    if (o.wall || !pts || pts.length < 3 || !(width > 0)) continue;
+    const edge = Number(o.edge);
+    if (!Number.isInteger(edge) || edge < 0 || edge >= pts.length) continue;
+    const [ax, az] = pts[edge];
+    const [bx, bz] = pts[(edge + 1) % pts.length];
+    const len = Math.hypot(bx - ax, bz - az);
+    if (!(len > 0)) continue;
+    const u = [(bx - ax) / len, (bz - az) / len];
+    const w = Math.min(width, len);
+    // The middle, kept far enough from the corners that the opening stays
+    // on its own wall.
+    const along = Math.min(len - w / 2, Math.max(w / 2, Number(o.offset) || 0));
+    const c = [ax + u[0] * along, az + u[1] * along];
+    // Into the room, from the outline's winding: a probe beside the wall
+    // can land on the next wall when the opening sits in a corner.
+    const n = signedArea(pts) > 0 ? [-u[1], u[0]] : [u[1], -u[0]];
+    // Through the wall: the first step that lands in another room.
+    const others = (floor.rooms || []).filter((r) => r !== room && (r.points || []).length >= 3);
+    let depth = wall;
+    for (let d = 0.01; d <= wall; d += 0.01) {
+      const x = c[0] - n[0] * d;
+      const z = c[1] - n[1] * d;
+      if (others.some((r) => contains(r.points, x, z))) {
+        depth = d;
+        break;
+      }
+    }
+    // Hinge "as seen from the room": facing the wall (-n), left is (-n.z, n.x).
+    const left = [-n[1], n[0]];
+    const toHinge = o.hinge === "right" ? [-left[0], -left[1]] : left;
+    out.push({
+      id: o.id,
+      type: o.type === "window" || o.type === "garage" ? o.type : "door",
+      style: o.style || null,
+      leaves: Number(o.leaves) === 2 ? 2 : 1,
+      swing: o.swing === "out" ? "out" : "in",
+      width: w,
+      room_id: o.room_id,
+      contact: typeof o.contact === "string" && o.contact.includes(".") ? o.contact : null,
+      c,
+      u,
+      n,
+      depth,
+      toHinge,
+    });
+  }
+  return out;
 }
 
 /** One box round every floor's rooms, so the floors share a scale and line up. */

@@ -29,7 +29,58 @@ import {
   toSaved,
   walls,
 } from "./floor-layout.js";
-import { drawnFloors, isDrawn, notOnPlan, pathOf, planBounds } from "./plan-geometry.js";
+import { drawnFloors, isDrawn, notOnPlan, pathOf, placeOpenings, planBounds } from "./plan-geometry.js";
+
+/** States of a door or window sensor (or a garage door's cover) that mean open. */
+const OPEN_STATES = new Set(["on", "open", "opening", "closing"]);
+/** States that say nothing about the door: neither open nor shut. */
+const NO_STATE = new Set([undefined, "unavailable", "unknown"]);
+
+/**
+ * A placed door or window (placeOpenings) as SVG, `px` mapping metres to
+ * pixels. The cut clears the wall across its width; a door adds its leaf
+ * and swing, a window its frame and glass, a garage door a dashed line.
+ */
+function openingSvg(o, px, room) {
+  const at = (base, along, into) => [base[0] + o.u[0] * along + o.n[0] * into, base[1] + o.u[1] * along + o.n[1] * into];
+  const pt = (p) => px(p).map((v) => v.toFixed(1)).join(",");
+  const half = o.width / 2;
+  // A hair into each room, to clear the rooms' own edges too.
+  const lip = 0.02;
+  const cut = [at(o.c, -half, lip), at(o.c, half, lip), at(o.c, half, -o.depth - lip), at(o.c, -half, -o.depth - lip)];
+  let body = "";
+  if (o.type === "window") {
+    const face = [at(o.c, -half, 0), at(o.c, half, 0), at(o.c, half, -o.depth), at(o.c, -half, -o.depth)];
+    body = `<polygon class="frame" points="${face.map(pt).join(" ")}"></polygon>
+      <line class="glass" x1="${px(at(o.c, -half, -o.depth / 2))[0]}" y1="${px(at(o.c, -half, -o.depth / 2))[1]}" x2="${px(at(o.c, half, -o.depth / 2))[0]}" y2="${px(at(o.c, half, -o.depth / 2))[1]}"></line>`;
+  } else if (o.type === "garage") {
+    const [a, b] = [px(at(o.c, -half, -o.depth / 2)), px(at(o.c, half, -o.depth / 2))];
+    body = `<line class="garage" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"></line>`;
+  } else {
+    // The leaf drawn open, square to the wall, on the side it swings to;
+    // its arc runs from the leaf's end back to the frame it closes on.
+    const into = o.swing === "in" ? 1 : -1;
+    const face = o.swing === "in" ? 0 : -o.depth;
+    const leaf = o.leaves === 2 ? half : o.width;
+    const hinges = o.leaves === 2 ? [1, -1] : [1];
+    for (const side of hinges) {
+      const h = [o.toHinge[0] * side, o.toHinge[1] * side];
+      const hinge = [o.c[0] + h[0] * half + o.n[0] * face, o.c[1] + h[1] * half + o.n[1] * face];
+      const end = [hinge[0] + o.n[0] * into * leaf, hinge[1] + o.n[1] * into * leaf];
+      const shut = [hinge[0] - h[0] * leaf, hinge[1] - h[1] * leaf];
+      const [H, E, S] = [px(hinge), px(end), px(shut)];
+      const r = Math.hypot(E[0] - H[0], E[1] - H[1]);
+      const cross = (E[0] - H[0]) * (S[1] - H[1]) - (E[1] - H[1]) * (S[0] - H[0]);
+      body += `<line class="leaf" x1="${H[0]}" y1="${H[1]}" x2="${E[0]}" y2="${E[1]}"></line>
+        <path class="swing" d="M${E[0]},${E[1]} A${r},${r} 0 0 ${cross > 0 ? 1 : 0} ${S[0]},${S[1]}"></path>`;
+    }
+  }
+  const kind = o.type === "window" ? "Window" : o.type === "garage" ? "Garage door" : "Door";
+  const name = room ? `${kind}, ${room}` : kind;
+  const link = o.contact ? ` data-entity="${escape(o.contact)}" data-name="${escape(name)}" tabindex="0" role="button"` : "";
+  return `<g class="opening o-${o.type}"${link}><title>${escape(name)}${o.contact ? ` · ${escape(o.contact)}` : ""}</title>
+    <polygon class="cut" points="${cut.map(pt).join(" ")}"></polygon>${body}</g>`;
+}
 
 const escape = (text) =>
   String(text ?? "")
@@ -245,6 +296,19 @@ svg.drawn { display: block; overflow: visible; }
 .room text { font-family: inherit; fill: var(--primary-text-color); text-anchor: middle; pointer-events: none; }
 .room .name { font-size: 14px; font-weight: 500; }
 .room .detail { font-size: 12px; fill: var(--secondary-text-color); }
+/* Doors and windows. */
+.opening .cut { fill: var(--card-background-color, #fff); }
+.opening .leaf { stroke: var(--secondary-text-color); stroke-width: 2; stroke-linecap: round; }
+.opening .swing { fill: none; stroke: var(--secondary-text-color); stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.7; }
+.opening .frame { fill: color-mix(in srgb, var(--primary-color) 10%, var(--card-background-color, #fff));
+  stroke: var(--secondary-text-color); stroke-width: 1; }
+.opening .glass { stroke: var(--primary-color); stroke-width: 1.5; }
+.opening .garage { stroke: var(--secondary-text-color); stroke-width: 2; stroke-dasharray: 6 4; }
+.opening[data-entity] { cursor: pointer; }
+.opening[data-entity]:focus { outline: none; }
+.opening[data-entity]:focus-visible .leaf, .opening[data-entity]:focus-visible .frame { stroke: var(--primary-color); stroke-width: 3; }
+.opening.is-open .leaf, .opening.is-open .glass, .opening.is-open .garage { stroke: var(--warning-color, #ff9800); stroke-width: 3; }
+.opening.is-open .swing { stroke: var(--warning-color, #ff9800); opacity: 1; }
 /* Rooms AOD doesn't track (stairs, a pantry): the house, not a reading. */
 .room.untracked path { fill: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
 .room.untracked .name { font-weight: normal; fill: var(--secondary-text-color); }
@@ -626,11 +690,21 @@ class AodFloorPlan extends HTMLElement {
     this._labels = new Map();
     const html = floors.map((floor) => {
       // Each floor is framed on its own rooms, so a detached garage on the
-      // ground floor doesn't leave an empty band on the floor above.
+      // ground floor doesn't leave an empty band on the floor above. The
+      // margin takes the outside walls, and a door swinging out through one.
       const own = planBounds([floor]);
-      const width = (own.maxX - own.minX + 2 * wall) * PX_PER_M;
-      const height = (own.maxZ - own.minZ + 2 * wall) * PX_PER_M;
-      const origin = { x: own.minX - wall, z: own.minZ - wall };
+      const openings = placeOpenings(floor, wall);
+      const margin = Math.max(
+        wall,
+        ...openings
+          // Out through an outside wall: no room beyond it within the wall.
+          .filter((o) => o.type === "door" && o.swing === "out" && o.depth >= wall - 1e-9)
+          .map((o) => o.depth + (o.leaves === 2 ? o.width / 2 : o.width) + 0.05)
+      );
+      const width = (own.maxX - own.minX + 2 * margin) * PX_PER_M;
+      const height = (own.maxZ - own.minZ + 2 * margin) * PX_PER_M;
+      const origin = { x: own.minX - margin, z: own.minZ - margin };
+      const roomName = new Map(floor.rooms.map((r) => [r.id, r.name]));
       const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
       const rooms = floor.rooms
         .map((room) => {
@@ -670,6 +744,7 @@ class AodFloorPlan extends HTMLElement {
                   .map((room) => `<path d="${pathOf(room.points, origin, PX_PER_M)}"></path>`)
                   .join("")}</g>
                 ${rooms}
+                <g class="openings">${openings.map((o) => openingSvg(o, px, roomName.get(o.room_id))).join("")}</g>
               </svg>
               <svg class="links pulses" width="${width}" height="${height}" aria-hidden="true"></svg>
             </div>
@@ -697,6 +772,25 @@ class AodFloorPlan extends HTMLElement {
       </div>`;
     this._fit();
     this._updateDrawn();
+    this._updateOpenings();
+  }
+
+  /** Home Assistant, for the door and window sensors' states. */
+  set hass(hass) {
+    this._hass = hass;
+    if (this._drawn) this._updateOpenings();
+  }
+
+  /** Doors and windows with a sensor: open or shut, from its state. */
+  _updateOpenings() {
+    const states = this._hass?.states;
+    if (!states) return;
+    for (const el of this.shadowRoot.querySelectorAll(".opening[data-entity]")) {
+      const state = states[el.dataset.entity]?.state;
+      const open = OPEN_STATES.has(state);
+      el.classList.toggle("is-open", open);
+      el.setAttribute("aria-label", `${el.dataset.name}: ${NO_STATE.has(state) ? "unknown" : open ? "open" : "shut"}`);
+    }
   }
 
   /** The drawn plan's colours and figures from the live data. */
@@ -761,6 +855,12 @@ class AodFloorPlan extends HTMLElement {
       else if (action === "close") this._select(null);
       return;
     }
+    // A door or window with a sensor opens the sensor's details.
+    const sensor = this._drawn ? event.target.closest?.(".opening[data-entity]") : null;
+    if (sensor) {
+      this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: sensor.dataset.entity }, bubbles: true, composed: true }));
+      return;
+    }
     const tile = event.target.closest?.(".tile[data-area-id], .room[data-area-id], .chip[data-area-id]");
     if (!tile || this._editing) return;
     this.dispatchEvent(new CustomEvent("area-select", { detail: { area_name: tile.dataset.areaName }, bubbles: true, composed: true }));
@@ -784,7 +884,7 @@ class AodFloorPlan extends HTMLElement {
     }
     if (this._drawn) {
       // Drawn plans are read-only: Enter or Space opens the room's area.
-      if ((event.key === "Enter" || event.key === " ") && event.target.closest?.(".room[data-area-id]")) {
+      if ((event.key === "Enter" || event.key === " ") && event.target.closest?.(".room[data-area-id], .opening[data-entity]")) {
         event.preventDefault();
         this._onClick(event);
       }

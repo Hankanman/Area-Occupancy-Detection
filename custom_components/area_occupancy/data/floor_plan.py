@@ -219,6 +219,8 @@ _PAGE_OPENING: Final = (
     "wall",
     "hinge",
     "swing",
+    "leaves",
+    "style",
     "contact",
     "sensor",
 )
