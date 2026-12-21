@@ -47,6 +47,7 @@ import {
 import { activityLabel, nearestPoint, snapPoints, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
 import { connectionLost, errorText } from "./errors.js";
 import "./floor-plan.js";
+import { isDrawn } from "./plan-geometry.js";
 import "./config.js";
 import "./setup.js";
 import "./house.js";
@@ -1089,7 +1090,7 @@ class AreaOccupancyPanel extends HTMLElement {
         <div slot="title">Occupancy</div>
         <ha-tab-group slot="subRow" class="page-tabs">
           <ha-tab-group-tab slot="nav" panel="overview" active>Overview</ha-tab-group-tab>
-          <!-- Floor plan tab (panel="plan") is held back until it is ready (#855); its code stays. -->
+          <ha-tab-group-tab slot="nav" panel="plan">Floor plan</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="area">Area</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="accuracy">Accuracy</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="health">Health</ha-tab-group-tab>
@@ -2663,8 +2664,11 @@ class AreaOccupancyPanel extends HTMLElement {
       return `<div class="loading"><ha-spinner size="medium"></ha-spinner><span>Loading…</span></div>`;
     }
     const admin = Boolean(this._hass?.user?.is_admin);
-    const noNeighbours = state.data.areas.every((a) => !a.neighbours.length);
-    const actions = admin
+    // The stored plan drawn as it is (#970): read-only here, so no arranging.
+    const drawn = isDrawn(state.data);
+    const fromNeon = state.data.source === "neonplan";
+    const noNeighbours = !drawn && state.data.areas.every((a) => !a.neighbours.length);
+    const actions = admin && !drawn
       ? `
         <div class="card-actions">
           <ha-button appearance="plain" data-plan-action="arrange">${state.editing ? "Done" : "Arrange rooms"}</ha-button>
@@ -2678,9 +2682,14 @@ class AreaOccupancyPanel extends HTMLElement {
           <div class="card-header">Floor plan</div>
           <div class="card-content">
             <p class="secondary">
-              Each room, coloured by who's in it now; a dot runs along a door
+              ${
+                drawn
+                  ? `Your home as drawn${fromNeon ? " in NeonPlan 3D" : ""}, each room coloured by who's in it now.
+              Select a room for its details.${fromNeon ? " To change the plan, edit it in NeonPlan 3D; it shows here when you next open this tab." : ""}`
+                  : `Each room, coloured by who's in it now; a dot runs along a door
               when someone moves through. Rooms are a typical size for their
-              kind until you measure them. Select a room for its details.
+              kind until you measure them. Select a room for its details.`
+              }
             </p>
             ${state.editing ? `<ha-alert alert-type="info">Drag a wall to resize the rooms either side of it. Select a room to type in its measured width and depth; a measured room keeps its size. Drag a room onto another, or focus it and use the arrow keys, to swap the two. Changes that would part neighbours are refused. The plan is saved for everyone.</ha-alert>` : ""}
             ${state.saveError ? `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
