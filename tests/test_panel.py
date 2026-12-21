@@ -9,7 +9,11 @@ from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.area_occupancy.const import DOMAIN, SIGNAL_LOADED
+from custom_components.area_occupancy.const import (
+    DOMAIN,
+    FLOOR_PLAN_STORE_KEY,
+    SIGNAL_LOADED,
+)
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import room_tracker as rt
 from custom_components.area_occupancy.data.activity import ActivityId, DetectedActivity
@@ -872,12 +876,69 @@ async def test_floor_plan_save_round_trip(
         area_id: [120, 0, 420, 380]
     }
 
+    # The Store holds the building (#929): the room in metres, on the
+    # area's floor, with the home's location kept out of the reply.
+    await client.send_json({"id": 8, "type": f"{DOMAIN}/floor_plan"})
+    building = (await client.receive_json())["result"]["building"]
+    (room,) = [r for f in building["floors"] for r in f["rooms"]]
+    assert room["area_id"] == area_id
+    assert room["points"] == [[1.2, 0.0], [5.4, 0.0], [5.4, 3.8], [1.2, 3.8]]
+    assert room["measured"] is True
+    assert "geo" not in building
+
     # Only admins move rooms: it is everyone's plan.
     hass_admin_user.groups = []
-    await client.send_json({"id": 7, "type": f"{DOMAIN}/floor_plan/save", "rooms": {}})
+    await client.send_json({"id": 9, "type": f"{DOMAIN}/floor_plan/save", "rooms": {}})
     reply = await client.receive_json()
     assert reply["success"] is False
     assert reply["error"]["code"] == "unauthorized"
+
+
+async def test_a_version_1_plan_on_disk_loads_as_a_building(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_storage: dict[str, Any],
+) -> None:
+    """A plan saved on 2026.12.x opens unchanged after the upgrade (#929)."""
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+    hass_storage[FLOOR_PLAN_STORE_KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": FLOOR_PLAN_STORE_KEY,
+        "data": {"rooms": {area_id: [120, 35, 420, 380]}, "measured": [area_id]},
+    }
+    hass.config.location_name = "Our House"
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    # The page's editor sees exactly the rectangle it saved.
+    assert result["rooms"] == {area_id: [120, 35, 420, 380]}
+    assert result["measured"] == [area_id]
+    (floor,) = result["building"]["floors"]
+    # The test area is on no HA floor: it stands on the home's floor.
+    assert (floor["id"], floor["name"], floor["elevation"]) == (
+        "home",
+        "Our House",
+        0.0,
+    )
+    assert floor["rooms"][0]["points"] == [
+        [1.2, 0.35],
+        [5.4, 0.35],
+        [5.4, 4.15],
+        [1.2, 4.15],
+    ]
 
 
 def test_area_detail_carries_the_stored_settings(
