@@ -619,17 +619,19 @@ class AodFloorPlan extends HTMLElement {
   _renderDrawn() {
     const plan = this._plan;
     const floors = drawnFloors(plan.building, plan.areas, plan.floors);
-    const box = planBounds(floors);
     // The outside walls, drawn outward from the outlines (NeonPlan's own
     // setting, else a typical 24 cm), and the room they need round the plan.
     const wall = Math.min(0.6, Math.max(0.05, Number(plan.building.settings?.wall_exterior) || 0.24));
-    const width = (box.maxX - box.minX + 2 * wall) * PX_PER_M;
-    const height = (box.maxZ - box.minZ + 2 * wall) * PX_PER_M;
-    const origin = { x: box.minX - wall, z: box.minZ - wall };
-    const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
     this._floorOf = new Map();
     this._labels = new Map();
     const html = floors.map((floor) => {
+      // Each floor is framed on its own rooms, so a detached garage on the
+      // ground floor doesn't leave an empty band on the floor above.
+      const own = planBounds([floor]);
+      const width = (own.maxX - own.minX + 2 * wall) * PX_PER_M;
+      const height = (own.maxZ - own.minZ + 2 * wall) * PX_PER_M;
+      const origin = { x: own.minX - wall, z: own.minZ - wall };
+      const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
       const rooms = floor.rooms
         .map((room) => {
           const [lx, ly] = px(room.label);
