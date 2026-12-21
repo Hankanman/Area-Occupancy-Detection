@@ -539,6 +539,8 @@ def set_outline(
         room["measured"] = True
     if new:
         floor["rooms"].append(room)
+        # A floor added for it goes in its place, as everywhere else.
+        plan["floors"] = sorted(plan["floors"], key=_floor_order)
     return plan, None
 
 

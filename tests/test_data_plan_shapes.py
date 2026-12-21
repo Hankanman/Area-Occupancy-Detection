@@ -76,6 +76,23 @@ def test_overlaps_are_found(other: list[list[float]]) -> None:
     assert overlaps(other, rect(0, 0, 4, 3))
 
 
+def test_overlap_is_exact_however_thin_or_whichever_way_round() -> None:
+    # A sliver a millimetre wide at most: probing a fixed step in from each
+    # wall can land outside it, so the test has to be exact (#980).
+    sliver = [[0, 0], [5, 4.998], [2.501, 2.5]]
+    assert outline_problem(sliver) is None
+    assert overlaps(sliver, sliver)
+    assert overlaps(sliver, sliver[::-1])
+    assert overlaps(sliver, rect(2, 1, 3, 3))
+    assert not overlaps(sliver, rect(3, 0, 5, 1))
+    # The same room wound the other way, and a wall shared both ways round.
+    room = rect(0, 0, 4, 3)
+    assert overlaps(room, room[::-1])
+    for one, two in [(room, rect(4, 0, 8, 3)), (room[::-1], rect(4, 0, 8, 3))]:
+        assert not overlaps(one, two)
+        assert not overlaps(one, two[::-1])
+
+
 def test_an_overlap_names_the_other_room() -> None:
     problem = outline_problem(
         ELL, [("Hall", rect(6, 0, 8, 3)), ("Store", rect(4, 2, 5, 4))]

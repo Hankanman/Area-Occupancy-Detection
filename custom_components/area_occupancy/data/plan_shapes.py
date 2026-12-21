@@ -22,10 +22,6 @@ MIN_EDGE: Final = 0.1
 
 type Point = tuple[Fraction, Fraction]
 
-# How far beside a wall to look for the room on its inside: far less than
-# any two millimetre-grid features can be apart, so it can't reach past one.
-_STEP: Final = Fraction(1, 10**7)
-
 
 def _exact(points: Sequence[Sequence[float]]) -> list[Point]:
     # Whole millimetres: the plan keeps outlines to the millimetre.
@@ -137,15 +133,32 @@ def _pieces(points: list[Point], other: list[Point]) -> list[tuple[Point, Point]
 
 
 def _reaches_into(points: list[Point], other: list[Point]) -> bool:
-    """Whether the room just inside any piece of this outline is in ``other``."""
-    clockwise = _twice_area(points) > 0
+    """Whether the room inside this outline shares any area with ``other``.
+
+    Split where the outlines meet, each piece of this outline lies wholly
+    inside ``other``, wholly outside it, or along one of its walls. A piece
+    inside means the rooms overlap. A piece along a wall is shared: the
+    rooms overlap there only if both lie on the same side of it, which the
+    two outlines' directions say exactly. If neither happens anywhere, then
+    neither happens the other way round either, or the rooms share no area.
+    """
+    turn = 1 if _twice_area(points) > 0 else -1
+    other_turn = 1 if _twice_area(other) > 0 else -1
     for a, b in _pieces(points, other):
-        mx, mz = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
-        dx, dz = b[0] - a[0], b[1] - a[1]
-        # Into the room: (-dz, dx) when the outline runs clockwise on screen
-        # (z down; a positive shoelace sum), the other side otherwise.
-        nx, nz = (-dz, dx) if clockwise else (dz, -dx)
-        if _strictly_inside(other, (mx + nx * _STEP, mz + nz * _STEP)):
+        middle = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        wall = next(
+            ((c, d) for c, d in _edges(other) if _on_segment(middle, c, d)), None
+        )
+        if wall is None:
+            if _strictly_inside(other, middle):
+                return True
+            continue
+        c, d = wall
+        # Along the other's wall: the same way round or opposite?
+        same_way = (b[0] - a[0]) * (d[0] - c[0]) + (b[1] - a[1]) * (d[1] - c[1]) > 0
+        # Each room is on the same side of its walls as its winding turns,
+        # so both are on one side when the windings and directions agree.
+        if (turn == other_turn) == same_way:
             return True
     return False
 

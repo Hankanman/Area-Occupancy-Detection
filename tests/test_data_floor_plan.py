@@ -513,3 +513,13 @@ def test_an_outline_that_overlaps_or_crosses_is_refused_unchanged() -> None:
     )
     # Rooms on another floor are no obstacle.
     assert set_outline(building, "bedroom", ELL, False, CONTEXT)[1] is None
+
+
+def test_a_room_on_a_floor_not_yet_drawn_keeps_the_floors_in_order() -> None:
+    upstairs_only = apply_rects(
+        empty_building(), {"bedroom": [0, 0, 300, 300]}, [], CONTEXT
+    )
+    plan, problem = set_outline(upstairs_only, "lounge", ELL, False, CONTEXT)
+    assert problem is None
+    assert [f["ha_floor"] for f in plan["floors"]] == ["ground", "upstairs"]
+    assert plan == clean_building(plan)
