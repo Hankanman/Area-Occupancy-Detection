@@ -103,6 +103,7 @@ nav:
       - Configuration: getting-started/configuration.md
       - Why AOD: getting-started/why.md
       - Basic Usage: getting-started/basic-usage.md
+      - Works Well With: getting-started/works-well-with.md
   - Features:
       - Purpose: features/purpose.md
       - Sensors: features/sensors.md
