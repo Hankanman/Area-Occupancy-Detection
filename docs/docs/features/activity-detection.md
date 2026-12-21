@@ -77,6 +77,8 @@ When you drag across the timeline to tag a period, each end snaps to a nearby ch
 
 A tag that is still going can't be replaced or combined: end it first.
 
+To help you judge a period, the timeline also shows **Neighbouring rooms**: a strip for each of the area's [adjacent areas](adjacent-areas.md), yellow while that room was occupied, grey while it was clear and hatched where nothing was recorded. Select a room's name to open it. The strips are only for you to look at; they don't change any probability.
+
 Under the Area tab's timeline, a folded **Was this right?** list (click it to open) shows up to five moments from the last day that are worth checking: activities AOD is least sure of, occupied stretches it couldn't name, and clear stretches. **Yes** records the moment as checked; **No, edit** lets you correct it, which is what teaches AOD. Moments you've already tagged aren't asked about again. The Overview says how many moments there are to check and links to the area with the most. To be reminded, the [`area_occupancy.get_prompts`](services.md#area_occupancyget_prompts) action returns the day's top moments for a notification.
 
 Learning only changes what the **Detected Activity** sensor reports. The occupancy probability still takes its activity boost from the rules, so tagging never changes when an area is occupied.
