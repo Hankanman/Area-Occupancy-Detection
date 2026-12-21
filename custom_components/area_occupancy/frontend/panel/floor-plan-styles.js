@@ -1,0 +1,201 @@
+// The floor plan's stylesheet: the sketch, the drawn plan and both editors.
+
+import { ROW_GAP_PX } from "./floor-plan-shared.js";
+import { sheet } from "./styles.js";
+
+const OCCUPIED = `var(--state-binary_sensor-occupancy-on-color, var(--state-binary_sensor-active-color, var(--state-active-color, #ffc107)))`;
+
+export const planStyle = sheet(`
+:host { display: block; }
+.note:empty { display: none; }
+.note { margin-block-end: var(--ha-space-3, 12px); padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
+  border-radius: var(--ha-border-radius-md, 8px); font-size: var(--ha-font-size-s, 12px);
+  background: color-mix(in srgb, var(--warning-color, #ffa600) 14%, transparent); color: var(--primary-text-color); }
+.floor + .floor { margin-block-start: var(--ha-space-6, 24px); }
+/* Wide enough for every floor at full size: side by side, the ground floor
+   first (row-reverse, as they're listed top floor first), each plan dropped
+   by its lead so the houses share rows and the stairs line up across. */
+.floors[data-row] { display: flex; flex-direction: row-reverse; justify-content: flex-end;
+  align-items: flex-start; gap: ${ROW_GAP_PX}px; }
+.floors[data-row] .floor + .floor { margin-block-start: 0; }
+.floors[data-row] .plan { margin-block-start: calc(var(--lead, 0) * 1px); }
+.floor-title {
+  display: flex; align-items: center; gap: var(--ha-space-2, 8px);
+  font-size: var(--ha-font-size-l, 16px); font-weight: var(--ha-font-weight-medium, 500);
+  color: var(--primary-text-color); margin-block-end: var(--ha-space-3, 12px);
+}
+.floor-title ha-icon { --mdc-icon-size: 20px; color: var(--secondary-text-color); }
+.scroller { overflow-x: auto; padding-block-end: var(--ha-space-2, 8px); }
+/* A plan is a map, not text: left to right in every language, so the tiles
+   and the SVG walls agree. The names inside still read in their own direction. */
+.plan { position: relative; direction: ltr; }
+.tile .name, .tile .state { unicode-bidi: plaintext; }
+svg.links { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+/* Pulses run over the tiles (and a dragged one). */
+svg.pulses { z-index: 3; }
+.link { stroke: var(--secondary-text-color); stroke-width: 2; stroke-dasharray: 5 4; fill: none; opacity: 0.6; }
+/* Walls fill the gap between rooms; a door is an opening in one, marked. */
+.wall { stroke: var(--primary-text-color); stroke-width: 4; stroke-linecap: square; opacity: 0.55; }
+.door { stroke: var(--primary-color); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 2 4; }
+.pulse { fill: ${OCCUPIED}; filter: drop-shadow(0 0 4px ${OCCUPIED}); }
+.tile {
+  position: absolute; box-sizing: border-box; overflow: hidden;
+  padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
+  border-radius: var(--ha-border-radius-sm, 4px);
+  border: 1px solid var(--divider-color);
+  background: var(--card-background-color, var(--ha-card-background));
+  color: var(--primary-text-color);
+  display: flex; flex-direction: column; gap: 2px;
+  cursor: pointer; user-select: none; touch-action: none;
+  transition: background-color 0.6s ease, border-color 0.6s ease, box-shadow 0.2s ease;
+}
+.tile:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+.tile:hover { box-shadow: var(--ha-card-box-shadow, 0 2px 6px rgba(0,0,0,0.15)); }
+.tile .top { display: flex; align-items: center; gap: var(--ha-space-2, 8px); min-width: 0; }
+.tile ha-icon { --mdc-icon-size: 18px; flex: none; color: var(--secondary-text-color); }
+.tile .name { font-weight: var(--ha-font-weight-medium, 500); font-size: var(--ha-font-size-m, 14px);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile .state { font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A narrow room (a WC, a hall): the name alone on top, the figure under it. */
+.tile[data-slim] { padding-inline: var(--ha-space-1, 4px); }
+.tile[data-slim] .top > ha-icon:first-child { display: none; }
+/* The whole name, on two lines if need be, rather than "Hallw…". */
+.tile[data-slim] .name { white-space: normal; overflow-wrap: anywhere; font-size: var(--ha-font-size-s, 12px); line-height: 1.2; }
+.tile .top .stairs-icon { --mdc-icon-size: 14px; }
+.tile[data-slim] .top { flex-wrap: wrap; row-gap: 0; }
+.tile[data-slim] .pct { margin-inline-start: 0; }
+.tile .pct { margin-inline-start: auto; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
+.tile .size { font-size: var(--ha-font-size-xs, 10px); color: var(--secondary-text-color); }
+.tile .bar { position: relative; margin-block-start: auto; height: 4px; border-radius: 2px; flex: none;
+  background: var(--secondary-background-color); }
+.tile .fill { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 2px; background: var(--primary-color); }
+.tile .mark { position: absolute; inset-block: -3px; width: 2px; background: var(--primary-text-color); opacity: 0.6; }
+.tile .mark.clear { opacity: 0.35; }
+.tile .stairs { font-size: var(--ha-font-size-xs, 10px); color: var(--secondary-text-color);
+  display: flex; align-items: center; gap: 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tile .stairs ha-icon { --mdc-icon-size: 12px; }
+/* Open ground: tinted green, no walls of its own. Before the states, so
+   someone in the garden still colours it. */
+.tile.k-outdoor { background: color-mix(in srgb, var(--green-color, #4caf50) 12%, var(--card-background-color, #fff));
+  border-style: dashed; border-color: color-mix(in srgb, var(--green-color, #4caf50) 45%, var(--divider-color)); }
+/* A building of its own: a heavier outline. */
+.tile.k-outbuilding { border-width: 2px; border-color: var(--secondary-text-color); }
+/* Moving and still are clearly two strengths of one colour, and a phantom
+   is hatched, so no two states read as the same yellow (#824). */
+.tile.s-active { background: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff));
+  border-color: ${OCCUPIED}; }
+.tile.s-still, .tile.s-occupied { background: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff));
+  border-color: color-mix(in srgb, ${OCCUPIED} 60%, var(--divider-color)); }
+.tile.s-phantom { background: repeating-linear-gradient(45deg,
+  color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 18%, transparent) 0 2px, transparent 2px 7px),
+  var(--card-background-color, #fff); }
+.tile.s-active .state, .tile.s-still .state, .tile.s-occupied .state { color: var(--primary-text-color); }
+.tile.holding { border-style: dashed; border-width: 2px; }
+.tile.s-unknown { opacity: 0.6; }
+:host([editing]) .tile { cursor: grab; border-style: dashed; }
+.tile.dragging { cursor: grabbing; z-index: 2; transition: none; opacity: 0.85;
+  box-shadow: var(--ha-card-box-shadow, 0 4px 12px rgba(0,0,0,0.25)); }
+.tile.drop { outline: 2px dashed var(--primary-color); outline-offset: -4px; }
+.tile.selected { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+.tile .size ha-icon { --mdc-icon-size: 11px; margin-inline-end: 2px; color: var(--primary-color); }
+/* Walls that can be dragged: an invisible wide line over each, showing on hover. */
+svg.handles { z-index: 2; }
+.handle { stroke: var(--primary-color); stroke-width: var(--handle-width, 14); stroke-opacity: 0; pointer-events: stroke; stroke-linecap: butt; touch-action: none; }
+.handle.v { cursor: col-resize; }
+.handle.h { cursor: row-resize; }
+.handle:hover, .handle.dragging { stroke-opacity: 0.35; }
+.editor { display: flex; flex-wrap: wrap; align-items: end; gap: var(--ha-space-3, 12px);
+  margin-block-end: var(--ha-space-4, 16px); background: var(--card-background-color, transparent); padding: var(--ha-space-3, 12px);
+  border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px); }
+.editor .what { flex-basis: 100%; font-weight: var(--ha-font-weight-medium, 500); color: var(--primary-text-color);
+  display: flex; align-items: center; gap: var(--ha-space-2, 8px); }
+.editor .what .hint { font-weight: normal; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
+.editor label { display: flex; flex-direction: column; gap: 4px; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
+.editor input { width: 7em; box-sizing: border-box; padding: 6px 8px; font: inherit; font-size: var(--ha-font-size-m, 14px);
+  color: var(--primary-text-color); background: var(--card-background-color, transparent);
+  border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-sm, 4px); }
+.editor input:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+.editor button { font: inherit; font-size: var(--ha-font-size-m, 14px); padding: 6px 14px; cursor: pointer;
+  border-radius: var(--ha-border-radius-sm, 4px); border: 1px solid var(--primary-color);
+  background: var(--primary-color); color: var(--text-primary-color, #fff); }
+.editor button.plain { background: transparent; color: var(--primary-color); border-color: transparent; }
+.editor button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+.legend { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-4, 16px);
+  margin-block-start: var(--ha-space-4, 16px); font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { display: inline-block; width: 14px; height: 10px; border-radius: 3px; border: 1px solid var(--divider-color); }
+.legend .k-wall { width: 14px; height: 0; border: none; border-block-start: 4px solid var(--primary-text-color); opacity: 0.55; border-radius: 0; }
+.legend .k-door { width: 14px; height: 0; border: none; border-block-start: 3px dotted var(--primary-color); border-radius: 0; }
+.legend .k-out { background: color-mix(in srgb, var(--green-color, #4caf50) 12%, var(--card-background-color, #fff)); border-style: dashed; }
+.legend .k-shed { border-width: 2px; border-color: var(--secondary-text-color); }
+.legend .k-link { width: 14px; height: 0; border: none; border-block-start: 2px dashed var(--secondary-text-color); opacity: 0.6; border-radius: 0; }
+.legend .k-hold { border-style: dashed; border-width: 2px; }
+.legend .scale { margin-inline-start: auto; }
+/* The stored plan, drawn as it is (#970): each room its own outline. */
+svg.drawn { display: block; overflow: visible; }
+/* Under every room, its outline drawn a wall thick: where rooms are traced
+   on their inside faces the gaps between them fill in as solid walls. */
+.walls path { fill: none; stroke: color-mix(in srgb, var(--primary-text-color) 42%, var(--card-background-color, #fff));
+  stroke-linejoin: miter; }
+.room path { fill: var(--card-background-color, #fff); stroke: color-mix(in srgb, var(--primary-text-color) 42%, var(--card-background-color, #fff));
+  stroke-width: 1.5; stroke-linejoin: miter; transition: fill 0.6s ease; }
+.room[data-area-id] { cursor: pointer; }
+.room[data-area-id]:hover path { stroke: var(--primary-text-color); }
+.room:focus { outline: none; }
+.room:focus-visible path { stroke: var(--primary-color); stroke-width: 3; }
+.room text { font-family: inherit; fill: var(--primary-text-color); text-anchor: middle; pointer-events: none; }
+.room .name { font-size: 14px; font-weight: 500; }
+.room .detail { font-size: 12px; fill: var(--secondary-text-color); }
+/* Doors and windows. */
+.opening .cut { fill: var(--card-background-color, #fff); }
+.opening .leaf { stroke: var(--secondary-text-color); stroke-width: 2; stroke-linecap: round; }
+.opening .swing { fill: none; stroke: var(--secondary-text-color); stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.7; }
+.opening .frame { fill: color-mix(in srgb, var(--primary-color) 10%, var(--card-background-color, #fff));
+  stroke: var(--secondary-text-color); stroke-width: 1; }
+.opening .glass { stroke: var(--primary-color); stroke-width: 1.5; }
+.opening .garage { stroke: var(--secondary-text-color); stroke-width: 2; stroke-dasharray: 6 4; }
+.opening[data-entity] { cursor: pointer; }
+.opening[data-entity]:focus { outline: none; }
+.opening[data-entity]:focus-visible .leaf, .opening[data-entity]:focus-visible .frame { stroke: var(--primary-color); stroke-width: 3; }
+.opening.is-open .leaf, .opening.is-open .glass, .opening.is-open .garage { stroke: var(--warning-color, #ff9800); stroke-width: 3; }
+.opening.is-open .swing { stroke: var(--warning-color, #ff9800); opacity: 1; }
+/* Rooms AOD doesn't track (stairs, a pantry): the house, not a reading. */
+.room.untracked path { fill: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
+.room.untracked .name { font-weight: normal; fill: var(--secondary-text-color); }
+.room.s-active path { fill: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff)); }
+.room.s-still path, .room.s-occupied path { fill: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff)); }
+.room.s-active .detail, .room.s-still .detail, .room.s-occupied .detail { fill: var(--primary-text-color); }
+.room.s-phantom path { fill: url(#hatch); }
+.room.holding path { stroke-dasharray: 8 5; }
+.room.s-unknown { opacity: 0.6; }
+.hatch-lines { stroke: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 35%, transparent); stroke-width: 2; }
+/* Editing a room's outline (#931). The wall lines are wide, invisible
+   targets; the corners are the handles. */
+.room.selected path { stroke: var(--primary-color); stroke-width: 2.5; }
+.outline-edit .o-wall { stroke: transparent; stroke-width: 16; stroke-linecap: round; cursor: move; touch-action: none; }
+.outline-edit .o-wall:hover, .outline-edit .o-wall.selected { stroke: color-mix(in srgb, var(--primary-color) 35%, transparent); }
+.outline-edit .o-wall:focus { outline: none; }
+.outline-edit .o-wall:focus-visible { stroke: color-mix(in srgb, var(--primary-color) 55%, transparent); }
+.outline-edit .o-corner { fill: var(--card-background-color, #fff); stroke: var(--primary-color); stroke-width: 2.5; cursor: grab; touch-action: none; }
+.outline-edit .o-corner.selected, .outline-edit .o-corner:focus-visible { fill: var(--primary-color); }
+.outline-edit .o-corner:focus { outline: none; }
+.outline-edit .o-length { font-family: inherit; font-size: 11px; fill: var(--secondary-text-color); text-anchor: middle;
+  dominant-baseline: middle; paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 4px; pointer-events: none; }
+.editor .hint.long { flex-basis: 100%; }
+.offplan .chip.add ha-icon { --mdc-icon-size: 16px; }
+.offplan { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px);
+  margin-block-start: var(--ha-space-4, 16px); font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
+.offplan .chip { font: inherit; display: inline-flex; gap: 6px; align-items: center; cursor: pointer;
+  padding: 4px 10px; border-radius: 999px; border: 1px solid var(--divider-color);
+  background: var(--card-background-color, #fff); color: var(--primary-text-color); }
+.offplan .chip.s-active { background: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff)); border-color: ${OCCUPIED}; }
+.offplan .chip.s-still, .offplan .chip.s-occupied { background: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff)); }
+.offplan .chip:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+.legend .k-untracked { background: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
+@media (prefers-reduced-motion: reduce) {
+  .room path { transition: none; }
+  .tile { transition: none; }
+  .pulse { display: none; }
+}
+`);

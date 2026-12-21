@@ -1,0 +1,70 @@
+// The drawn plan's layers (frontend/panel/floor-plan-drawn.js, #927): their
+// stacking order, and who is offered an event first.
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const { DRAWN_LAYERS, drawnEvent, drawnStates } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-drawn.js");
+const { openingsLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-openings.js");
+const { outlineLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-outline.js");
+
+/** A target whose closest() finds `match` for the one selector given. */
+const on = (selector, match) => ({ closest: (s) => (s === selector ? match : null) });
+
+/** A stand-in for the element: what it dispatched. */
+const element = (more = {}) => {
+  const sent = [];
+  return { sent, _outlines: false, dispatchEvent: (e) => sent.push([e.type, e.detail]), ...more };
+};
+
+test("openings are drawn over the rooms, the shape editor over everything", () => {
+  assert.equal(DRAWN_LAYERS.indexOf(openingsLayer), 2);
+  assert.equal(DRAWN_LAYERS.at(-1), outlineLayer);
+});
+
+test("an event goes to the top layer first and stops at the one that takes it", () => {
+  const seen = [];
+  const lower = { click: () => seen.push("lower") > 0 };
+  const upper = { click: () => seen.push("upper") > 0 };
+  DRAWN_LAYERS.push(lower, upper);
+  try {
+    assert.equal(drawnEvent(element(), "click", { target: on() }), true);
+    assert.deepEqual(seen, ["upper"]);
+  } finally {
+    DRAWN_LAYERS.splice(-2);
+  }
+});
+
+test("a door with a sensor opens its details, by click or by key", () => {
+  const event = (more) => ({ target: on(".opening[data-entity]", { dataset: { entity: "binary_sensor.door" } }), ...more });
+  const el = element();
+  assert.equal(drawnEvent(el, "click", event()), true);
+  let prevented = false;
+  assert.equal(drawnEvent(el, "key", event({ key: "Enter", preventDefault: () => (prevented = true) })), true);
+  assert.ok(prevented);
+  assert.deepEqual(el.sent, Array(2).fill(["hass-more-info", { entityId: "binary_sensor.door" }]));
+  assert.equal(drawnEvent(el, "key", event({ key: "ArrowUp" })), false);
+});
+
+test("the shape editor takes every key and press only while it is on", () => {
+  const event = { key: "a", button: 0, target: on() };
+  assert.equal(drawnEvent(element(), "key", event), false);
+  assert.equal(drawnEvent(element(), "pointerdown", event), false);
+  const editing = element({ _outlines: true, _outlineRoom: null });
+  assert.equal(drawnEvent(editing, "key", event), true);
+  assert.equal(drawnEvent(editing, "pointerdown", event), true);
+});
+
+test("a door says whether it is open from its sensor", () => {
+  const classes = new Map();
+  const attrs = {};
+  const door = {
+    dataset: { entity: "binary_sensor.door", name: "Door, Hall" },
+    classList: { toggle: (name, value) => classes.set(name, value) },
+    setAttribute: (name, value) => (attrs[name] = value),
+  };
+  const el = element({ _hass: { states: { "binary_sensor.door": { state: "on" } } } });
+  el.shadowRoot = { querySelectorAll: (s) => (s === ".opening[data-entity]" ? [door] : []) };
+  drawnStates(el);
+  assert.equal(classes.get("is-open"), true);
+  assert.equal(attrs["aria-label"], "Door, Hall: open");
+});
