@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+const { traceLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-trace.js");
 const { DRAWN_LAYERS, drawnEvent, drawnStates } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-drawn.js");
 const { openingsLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-openings.js");
 const { openingEditLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-opening-edit.js");
@@ -28,8 +29,10 @@ test("openings are drawn over the rooms, the editors over them, devices on top",
   assert.equal(DRAWN_LAYERS.indexOf(openingsLayer), 4);
   // The room and floor controls take their own keys before the shape editor,
   // a picture being placed takes its presses before any of them, and devices
-  // are offered theirs first of all. Using them (#937) is over placing them.
-  assert.deepEqual(DRAWN_LAYERS.slice(-7), [outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer]);
+  // are offered theirs first of all. Using them (#937) is over placing them,
+  // and a room being drawn (#942) is over both.
+  assert.deepEqual(DRAWN_LAYERS.slice(-8, -1), [outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer]);
+  assert.equal(DRAWN_LAYERS.at(-1), traceLayer);
 });
 
 test("an event goes to the top layer first and stops at the one that takes it", () => {

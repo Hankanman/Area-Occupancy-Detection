@@ -236,6 +236,23 @@ svg.drawn { display: block; overflow: visible; }
 .legend .k-outdoor { background: color-mix(in srgb, var(--green-color, #4caf50) 13%, var(--card-background-color, #fff));
   border-color: color-mix(in srgb, var(--green-color, #4caf50) 55%, var(--card-background-color, #fff)); }
 .legend .k-untracked { background: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
+/* A room being drawn (#942): the whole floor takes the presses. */
+.trace .t-surface { fill: transparent; cursor: crosshair; }
+.trace .t-surface:focus { outline: none; }
+.trace .t-surface:focus-visible { stroke: var(--primary-color); stroke-width: 3; }
+.trace .t-walls, .trace .t-next, .trace .t-cross { fill: none; stroke: var(--primary-color); stroke-width: 2.5; pointer-events: none; }
+.trace .t-walls.closed { fill: color-mix(in srgb, var(--primary-color) 14%, transparent); }
+.trace .t-next { stroke-dasharray: 6 4; }
+.trace .t-corner { fill: var(--primary-color); pointer-events: none; }
+.trace .t-corner.first { fill: var(--card-background-color, #fff); stroke: var(--primary-color); stroke-width: 2.5; }
+.trace .t-length { font-size: calc(13px * var(--unzoom, 1)); font-weight: 700; fill: var(--primary-color); text-anchor: middle; pointer-events: none;
+  paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 4px; }
+/* At the window's foot while its floor is on screen: nothing above moves. */
+.trace-panel { margin-block: var(--ha-space-2, 8px) 0; position: sticky; inset-block-end: 0; z-index: 3; background: var(--card-background-color, #fff); }
+.trace-panel .what { flex-direction: column; align-items: flex-start; gap: 2px; }
+.trace-panel .replaces, .trace-panel .slant { flex-basis: 100%; }
+.trace-note { flex-basis: 100%; color: var(--error-color, #db4437); }
+.visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* A picture of the real plan under the floor (#941): the rooms let it show. */
 svg.picture { pointer-events: none; }
 .with-picture .room path { fill-opacity: 0.15; }

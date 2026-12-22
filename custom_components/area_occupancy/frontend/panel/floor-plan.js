@@ -23,6 +23,7 @@
 
 import { toSaved } from "./floor-layout.js";
 import { layoutHandles } from "./floor-plan-coverage.js";
+import { ended, kept, recheck, stop } from "./floor-plan-trace.js";
 import { drawnEvent, drawnStates, drawnUpdate, renderDrawn } from "./floor-plan-drawn.js";
 import { focusedHandle } from "./floor-plan-outline.js";
 import { ROW_GAP_PX, centre, roomState } from "./floor-plan-shared.js";
@@ -80,6 +81,7 @@ class AodFloorPlan extends HTMLElement {
     this._addName = ""; // the new room being named, and the floors picked
     this._addFloor = this._areaFloor = null;
     this._pic = {}; // the picture controls' state (floor-plan-picture.js)
+    this._trace = null; // the room being drawn (floor-plan-trace.js)
     this._frames = {}; // floor id -> where the drawn floor starts, in metres
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
@@ -87,6 +89,9 @@ class AodFloorPlan extends HTMLElement {
     this.shadowRoot.addEventListener("keydown", (e) => this._onKey(e));
     this.shadowRoot.addEventListener("pointerdown", (e) => this._onPointerDown(e));
     this.shadowRoot.addEventListener("contextmenu", (e) => this._drawn && drawnEvent(this, "contextmenu", e));
+    this.shadowRoot.addEventListener("pointermove", (e) => {
+      if (this._trace) drawnEvent(this, "move", e);
+    });
     // A finger on a handle drags it: `touch-action` on part of an SVG isn't
     // honoured everywhere, and the browser would take the press to scroll.
     this.shadowRoot.addEventListener(
@@ -170,6 +175,18 @@ class AodFloorPlan extends HTMLElement {
         this._selectAfter = null;
       }
     }
+    // A room being drawn outlives a new plan, unless there's nowhere for it.
+    const why = plan !== this._plan && this._trace && plan ? ended(this._trace, plan) : "";
+    if (why) stop(this, why);
+    if (plan !== this._plan && this._trace && plan) {
+      const room = kept(this._trace, plan);
+      if (room) {
+        // As if the reply had come: done, and the room picked.
+        this._trace = null;
+        [this._outlineRoom, this._outlineCorner, this._outlineWall] = [room.id, null, null];
+        this._note = "";
+      } else recheck(this._trace, plan);
+    }
     // A plan is only handed over once every save is in.
     if (plan !== this._plan) this._kept.clear();
     this._plan = plan;
@@ -187,6 +204,7 @@ class AodFloorPlan extends HTMLElement {
     this._outlineCorner = this._outlineWall = null;
     this._opening = this._openingDraft = null;
     this._pic = {};
+    this._trace = null;
     this._note = "";
     if (this._plan) this._render();
   }
@@ -219,6 +237,7 @@ class AodFloorPlan extends HTMLElement {
       focus: this._focusAfter ?? focusedHandle(this) ?? this._owed,
       seq: this._saveSeq,
       pic: this._pic,
+      trace: this._trace,
     };
   }
 
@@ -237,6 +256,7 @@ class AodFloorPlan extends HTMLElement {
     this._focusAfter = value.focus ?? null;
     this._saveSeq = value.seq;
     this._pic = value.pic ?? {};
+    this._trace = value.trace ?? null;
   }
 
   /**
@@ -246,6 +266,12 @@ class AodFloorPlan extends HTMLElement {
    * door's), so a later one doesn't replace it, and its refusal is still news.
    */
   outlineRefused(message, seq, partial = false) {
+    // A room being drawn keeps its corners, and says why beside them.
+    if (this._trace && seq !== undefined && this._trace.seq === seq) {
+      Object.assign(this._trace, { note: message, sent: null });
+      if (this._plan) this._render();
+      return;
+    }
     const latest = seq === undefined || seq === this._saveSeq;
     const [moved] = [...this._kept].find(([, kept]) => kept.seq === seq) ?? [];
     if (moved !== undefined) this._kept.delete(moved);
@@ -279,6 +305,9 @@ class AodFloorPlan extends HTMLElement {
 
   /** A new room was kept: pick it once the plan holding it arrives. */
   roomSaved(roomId, seq) {
+    // A drawing begun since is left alone, selection and focus too.
+    if (this._trace && this._trace.seq !== seq) return;
+    this._trace = null;
     if (seq !== this._saveSeq) return;
     this._selectAfter = roomId;
     this._focusAfter = `.room[data-room-id="${CSS.escape(roomId)}"]`;
