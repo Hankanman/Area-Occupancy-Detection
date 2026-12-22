@@ -244,6 +244,7 @@ test("what's gone or disabled says so, and only the user's heading is drawn", ()
   assert.equal(html.match(/data-device=/g).length, 3);
   assert.match(html, /Hall PIR, Motion: no longer in Home Assistant/);
   assert.match(html, /&lt;img&gt;, Motion: disabled/);
+  assert.doesNotMatch(html, /<img/);
   assert.equal(html.match(/class="facing"/g).length, 1);
   // With no name left, what it was.
   const lost = element({ _plan: { placements: [{ ...PIR, name: null, kind: null, orphaned: true, entity_id: "sensor.old" }] } });

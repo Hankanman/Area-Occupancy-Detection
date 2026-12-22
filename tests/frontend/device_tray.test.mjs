@@ -216,9 +216,12 @@ test("no free spot in the room is said, and nothing sent", () => {
   const data = { ...DATA, building: { floors: [{ id: "g", rooms: [{ id: "r", area_id: "hall", points: [[0, 0], [0.001, 0], [0.001, 0.001]] }] }] }, placements: [] };
   const el = tray({ data, holding: LAMP, render() {} });
   data.placements = Array.from({ length: 4 }, () => ({ floor_id: "g", x: 0.001, z: 0 })).concat({ floor_id: "g", x: 0, z: 0 });
+  const said = [];
+  el.say = (text) => said.push(text);
   el.putInRoom("r");
   assert.deepEqual(el.sent, []);
   assert.match(el.refused, /no free spot/);
+  assert.deepEqual(said, [el.refused]);
 });
 
 const row = (id) => ({ dataset: { device: id }, classList: { contains: (c) => c === "row" } });
