@@ -118,16 +118,6 @@ export function openingLegend(building) {
 }
 
 export const openingsLayer = {
-  // The room a door swinging out through an outside wall needs round the plan.
-  margin(floor, wall) {
-    return Math.max(
-      0,
-      ...placeOpenings(floor, wall)
-        // Out through an outside wall: no room beyond it within the wall.
-        .filter((o) => o.type === "door" && o.style !== "passage" && o.swing === "out" && o.depth >= wall - 1e-9)
-        .map((o) => o.depth + (o.leaves === 2 ? o.width / 2 : o.width) + 0.05)
-    );
-  },
   svg(el, { floor, px, wall, editing }) {
     const roomName = new Map(floor.rooms.map((r) => [r.id, r.name]));
     return `<g class="openings">${placeOpenings(floor, wall).map((o) => openingSvg(o, px, roomName.get(o.room_id), editing)).join("")}</g>`;

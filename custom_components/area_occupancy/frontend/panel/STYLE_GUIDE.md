@@ -222,6 +222,44 @@ nothing for says so in a line (`emptySection`).
 
 ## Overview contents
 
+Top to bottom: the summary, the rooms, the home timeline, then the admins'
+links. `overview.js` holds its markup helpers and CSS.
+
+### Summary
+
+One `.fact` per answer (a value and a few words, a link where there is a tab
+for it), in one line: occupied now, agreement, learning progress, and at the
+end the moments to check. A fact that says nothing is left out (learning once
+every room has learned, checks when there are none); the end is where a late
+one lands, so nothing before it moves. Where the card is narrow, `.kind`,
+`.with` and `.more` words are dropped (each fact's full wording is its
+tooltip) and the room's name is cut short. "This month" always stays: touch has
+no tooltip. A phone lines the facts up two by two, each value over its words.
+Values are `dir="ltr"` in effect, so "81–100%" reads the same in any layout.
+
+### Room tiles
+
+Three parts, in the same places whether the room is occupied or clear: name
+and state chip; the figure with what it's doing and why beside it; the meter.
+An occupied tile is tinted and ringed in the occupancy colour, to be seen from
+across a room. `grid-auto-rows: 1fr` and a fixed height for the words
+(`.tile-about`) keep one height per width and text size, whatever the rooms
+are doing. A clear room with no learned hour says nothing.
+
+Door closed and holding are words ahead of why, not more chips. They are never
+cut; the reason after them is shown only where a useful part (6em) fits.
+
+`fitTiles` measures what CSS can't: where a name would be cut the chip shows
+its icon alone, and where the held words can't share a line with an activity,
+the activity makes way. It runs after a redraw has laid out and on resize. On
+a phone the name takes a line, the chip sits beside the figure and why goes
+under the meter.
+
+The summary's two tighter wordings are queried in `em`, so they follow Home
+Assistant's text size.
+
+## Area tab and shared parts
+
 ### Area card: value, status, meter
 
 ```html
@@ -366,9 +404,45 @@ answer for a window no longer on show is dropped. Strips stop at the last
 fetch once it is over two minutes old or the refresh failed; a graph
 frozen by a failed refresh asks for the rooms up to the same moment.
 
+#### Floor plan tab
+
+One frame for every mode (`floor-plan-frame.js`): a 40px row of controls,
+then the plan, then a 280–360px column. Nothing may move or resize the plan
+but a change to the plan itself:
+
+- New controls, panels, notices and questions go in the column (`mid`,
+  `foot`, or the page's `side`, `ask` and `alert` slots), never above or below
+  the plan. It is the only scroller there: nothing in it scrolls by itself. At
+  most one short line of help, for what is picked. Why something wasn't saved
+  is sticky at the top.
+- The mode's way out is **Done**, first in the row.
+- The frame takes the rooms of all floors plus `MARGIN`, the same in every
+  mode but drawing a room (`DRAW_MARGIN`, the one allowed resize), and is scaled to the space, at most `MAX_SCALE`. Under `STACK` px
+  wide it stacks and the page scrolls; the picked thing's controls stick to
+  the foot.
+- The skeleton is built once and only its parts are redrawn, so the column's
+  scroll and the slotted content survive.
+- Anything that settles after first paint needs a fixed box (the tabs'
+  `ha-icon`s): `.floors` is observed, but the plan shouldn't have to jump.
+- Names are never under 14px on screen, states never under 12px: drop the
+  state, then shorten the name (`floor-plan-labels.js`).
+- Icons keep off a room's name: the label moves first, then drops its figure;
+  only then are icons drawn aside, to a free place in their own room, never
+  while placing. No stored position changes. A name still covered is drawn
+  again in `svg.names`, above the icons, taking no pointer events.
+- Anything that scrolls is positioned (`.side`, `.floors`, the tray's
+  `.list`): visually hidden text is `absolute`, and without that it escapes
+  the scroller and lengthens the page.
+- A row of controls with nothing in it is collapsed (`nobar`).
+- Hover looks go under `@media (hover: hover)`. Under `(pointer: coarse)`,
+  buttons, device icons, corners and doors get 44px to press (`::after`, or
+  an unseen `.o-reach` shape), looking no different with a mouse.
+- The floor's name is said once: on its tab, or in the row if there are no
+  tabs.
+
 #### Home timeline (Overview)
 
-The same graph at the top of the Overview, for the whole home
+The same graph under the Overview's rooms, for the whole home
 (`area_occupancy/home`: the All Areas device's probability and occupancy
 sensors, and each included area's). The bold line is the home's
 probability, which is the highest of its rooms', so there is no threshold
@@ -379,6 +453,50 @@ same colour, off until chosen in the key, on the graph's own 0–100% axis
 module's `sensors` (`colour`, `percent`, `active_label`, `idle_label`,
 `keep_order`), so the module has no home-specific code. Range, paging and
 series choices are shared with the Area tab's timeline.
+
+With `stripToggles`, the strips' names leave the plot for a column of their
+own at its start, before the 0–100% labels, so no data is under a name and no
+line crosses one. Each is a button that shows or hides the room's band and its
+probability line; the key doesn't name the rooms again. A hidden room keeps its
+slot, with a dashed outline and an eye-off icon, so it comes back where it
+went. Strips are at least 22px high, 45px on `(pointer: coarse)`, so a home of
+many rooms makes a taller plot. The plot's width is still the time axis, so
+hover, drag and zoom read it as before, in either direction.
+
+A column costs too much on a phone (a container under 500px): there the lines
+have their own height at the top of the plot (`.line-area`), and under it each
+room (`.lanes`) has a full-width 32px row for its name above its band. That row
+is the button and stops where the band starts, so a tap on data reads the graph.
+It is under 44px on purpose: 44px rows made the plot 700px rather than 592px.
+
+A room's probability line goes with its room. With no room shown, the "Each
+room's probability" key (or a one-room home's own) is disabled.
+
+## Accuracy tab
+
+`accuracy.js` (its own CSS, `accuracyCss`): one card holding one table, a row
+per room, so nine rooms, the headings and one key fit 1280×720 (#1023). Add to
+the fold, not to the row, or the page starts scrolling.
+
+- Row: room (a heading holding the button that opens it), agreement (the
+  household's own tags on a second line under it), the two wrong shares, the
+  month's chart, "Use N%" when a threshold would have done better, and the
+  unfold button. Rows are 48px; `table-layout: fixed` keeps columns still when
+  one unfolds.
+- Fold: scored days, exact minutes, unrated shares, the threshold sentence,
+  "Checked by you", the larger chart and every day as text. Which rows are
+  unfolded is kept in the panel's `_open`, so refreshes leave them.
+- Chart: occupied while empty is above the line, clear while someone was there
+  below it, so the two never rest on colour alone. **Every room shares one
+  scale**, the worst day of either kind, and the key says what it is.
+- Narrow, by the card's width: at 61em or less the threshold in use leaves
+  the row (screen readers still get it); at 50em the chart does too (the
+  unfolded row has it). In em, so HA's larger text does this sooner. Under
+  760px of screen, or 540px of card, rows stack;
+  the table roles are written out so the semantics survive that.
+- The explanation and key sit under the table, so the card starts where the
+  other tabs' do. Column headings are sticky. Text may wrap and rows grow with
+  HA's larger font sizes: no `nowrap` or fixed line heights in a cell.
 
 ### Text, empty, loading, notices
 
@@ -398,6 +516,15 @@ series choices are shared with the Area tab's timeline.
 ```
 
 `.empty` and `.loading` work inside a card or on their own.
+
+## Health contents
+
+Problems first, the learning table last. `health.js` draws one card with a row
+per room that has issues: its name (a link) beside its issues, each a line of
+name, kind and age over its sentence, with any fix at the end. Rooms without
+issues take no space. Where an issue names a sensor, its text is a
+`role="button"` that opens more-info (click, Enter or Space); the fix's button
+is beside it, never inside.
 
 ## Theme variables used
 

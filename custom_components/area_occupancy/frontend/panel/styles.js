@@ -33,7 +33,7 @@ export function sheet(cssText) {
 // The colour HA gives an "on" occupancy binary sensor: a theme may set the
 // device-class colour, else the binary_sensor active colour, else the global
 // active colour. Same fallback chain as HA's own state colouring.
-const OCCUPIED = `var(--state-binary_sensor-occupancy-on-color, var(--state-binary_sensor-active-color, var(--state-active-color, #ffc107)))`;
+export const OCCUPIED = `var(--state-binary_sensor-occupancy-on-color, var(--state-binary_sensor-active-color, var(--state-active-color, #ffc107)))`;
 
 export const hostCss = `
 :host {
@@ -167,10 +167,15 @@ details.help ha-icon { --mdc-icon-size: 20px; }
   white-space: nowrap;
 }
 
-/* What Auto arrange asks before it forgets, where its button was */
-.plan-ask span { display: block; padding: var(--ha-space-2, 8px); }
-/* The floor plan's neighbour suggestions (#934), under the plan */
-ha-card.plan-suggestions { display: block; margin-block-start: var(--ha-space-4, 16px); }
+/* The floor plan's right-hand place (#1023): the page's own parts of it. */
+ha-card.plan-card > .card-content { padding: var(--ha-space-3, 12px) var(--ha-space-4, 16px); }
+.plan-ask span { display: block; padding-block: var(--ha-space-2, 8px); }
+[slot="ask"] ha-alert { display: block; margin-block-end: var(--ha-space-2, 8px); }
+p[slot="side"] { margin: 0; }
+/* Its neighbour suggestions (#934) */
+ha-card.plan-suggestions { display: block; }
+[slot="side"] .plan-suggestion { flex-wrap: wrap; }
+[slot="side"] .plan-suggestion-actions { flex-basis: 100%; }
 .plan-suggestion {
   display: flex;
   align-items: center;
@@ -182,10 +187,6 @@ ha-card.plan-suggestions { display: block; margin-block-start: var(--ha-space-4,
 .plan-suggestion-text { flex: 1; min-width: 0; }
 .plan-suggestion-text .secondary { display: block; color: var(--secondary-text-color, #5e5e5e); }
 .plan-suggestion-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: none; }
-:host([narrow]) .plan-suggestion { flex-wrap: wrap; }
-:host([narrow]) .plan-suggestion-actions { flex-basis: 100%; }
-/* The overview's home timeline, above the areas */
-.home-timeline { margin-block-end: var(--ha-space-6, 24px); }
 :host([narrow]) .section + .section { margin-top: var(--ha-space-2, 8px); }
 `;
 
@@ -345,75 +346,6 @@ ha-label.status ha-icon { --mdc-icon-size: 16px; }
 }
 .driver:not(.active) .driver-evidence .meter { --meter-fill: var(--state-inactive-color, #9e9e9e); }
 :host([narrow]) .driver-evidence .meter { width: 40px; }
-/* Overview tiles: each area at a glance, the whole tile a link */
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
-  gap: var(--ha-space-4, 16px);
-}
-:host([narrow]) .tiles { gap: var(--ha-space-2, 8px); grid-template-columns: repeat(2, minmax(0, 1fr)); }
-:host([narrow]) ha-card.area-tile { padding: var(--ha-space-3, 12px); }
-:host([narrow]) .tile-chips .chip-text { display: none; }
-:host([narrow]) .tile-name { font-size: var(--ha-font-size-m, 14px); }
-:host([narrow]) .tile-main { flex-wrap: wrap; row-gap: 0; }
-/* Half-width tiles: two lines of why rather than one cut short */
-:host([narrow]) .tile-why {
-  white-space: normal;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-}
-ha-card.area-tile {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ha-space-2, 8px);
-  padding: var(--ha-space-4, 16px);
-  cursor: pointer;
-  /* The same height in a row, so the meters line up */
-  height: 100%;
-  box-sizing: border-box;
-}
-ha-card.area-tile:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 2px; }
-ha-card.area-tile:hover { border-color: var(--secondary-text-color, #5e5e5e); }
-ha-card.area-tile.occupied {
-  border-color: ${OCCUPIED};
-  background: color-mix(in srgb, ${OCCUPIED} 8%, var(--ha-card-background, var(--card-background-color, #fff)));
-}
-.tile-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ha-space-2, 8px);
-}
-.tile-name {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: var(--ha-font-size-l, 16px);
-  font-weight: var(--ha-font-weight-medium, 500);
-}
-.tile-chips { display: flex; gap: var(--ha-space-1, 4px); flex: none; }
-.tile-main { display: flex; align-items: baseline; gap: var(--ha-space-3, 12px); min-width: 0; }
-.tile-doing {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ha-space-1, 4px);
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-weight: var(--ha-font-weight-medium, 500);
-}
-.tile-doing ha-icon { --mdc-icon-size: 18px; color: ${OCCUPIED}; flex: none; }
-.area-tile .meter { margin: 0; }
-.tile-why {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 /* Empty and loading states, inside a card or on their own */
 .empty, .loading {
   display: flex;
@@ -660,8 +592,6 @@ details.nested { margin-block: 2px; }
 /* ------------------------------------------------------------------ */
 /* Accuracy and health tabs                                           */
 /* ------------------------------------------------------------------ */
-const FALSE_ON = `var(--warning-color, #ffa600)`;
-const FALSE_OFF = `var(--error-color, #db4437)`;
 
 export const insightCss = `
 /* Headline figures: a big number over a short label */
@@ -685,109 +615,14 @@ export const insightCss = `
   font-size: var(--ha-font-size-s, 12px);
   color: var(--secondary-text-color, #5e5e5e);
 }
-/* The overview's summary: three answers in a row above the timeline */
-.home-summary { margin-block-end: var(--ha-space-4, 16px); }
-.summary-figures {
-  /* Three across, even on a phone: each is a number and a few words */
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-block-end: 0;
-}
-.summary-figures .label { font-size: var(--ha-font-size-m, 14px); }
-a.figure { color: inherit; text-decoration: none; border-radius: var(--ha-border-radius-md, 8px); }
-/* Moments to check (#788): one line under the figures */
-.to-check {
-  display: flex; align-items: center; gap: var(--ha-space-2, 8px);
-  padding-block-start: 0; color: var(--secondary-text-color, #5e5e5e);
-}
-.to-check ha-icon { --mdc-icon-size: 18px; }
-.to-check a { color: var(--primary-color, #009ac7); text-decoration: none; }
-.to-check a:hover, .to-check a:focus-visible { text-decoration: underline; }
-/* The three read alike; a link says so on hover and focus (#824) */
-a.figure:hover .label, a.figure:focus-visible .label { text-decoration: underline; color: var(--primary-color, #009ac7); }
-a.figure:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 4px; }
-.suggestion { display: flex; align-items: center; gap: var(--ha-space-3, 12px); margin-block-end: var(--ha-space-3, 12px); }
-.suggestion .caption { margin: 0; flex: 1; }
 .issue-fix { margin-block-start: var(--ha-space-2, 8px); }
 .history-note { margin-block-start: var(--ha-space-2, 8px); }
-:host([narrow]) .summary-figures { gap: var(--ha-space-2, 8px); }
-:host([narrow]) .summary-figures .value { font-size: var(--ha-font-size-xl, 20px); }
-:host([narrow]) .summary-figures .label { font-size: var(--ha-font-size-s, 12px); }
-.swatch {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  margin-inline-end: 4px;
-  vertical-align: baseline;
-}
-.swatch.false-on, .day-bars .false-on { background: ${FALSE_ON}; }
-.swatch.false-off, .day-bars .false-off { background: ${FALSE_OFF}; }
-
-/* Wrong minutes per day: one stacked column a day, oldest on the left */
-.day-chart {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 0 var(--ha-space-2, 8px);
-  font-size: var(--ha-font-size-s, 12px);
-  color: var(--secondary-text-color, #5e5e5e);
-  font-variant-numeric: tabular-nums;
-}
-.day-chart .y-axis {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  text-align: end;
-  height: 96px;
-}
-.day-bars {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 2px;
-  align-items: end;
-  height: 96px;
-  border-block-end: 1px solid var(--divider-color, #0000001f);
-}
-.day-bars .bar {
-  display: flex;
-  flex-direction: column-reverse;
-  height: 100%;
-}
-.day-bars .bar > div { min-height: 0; }
-.day-bars .bar > .false-off { border-radius: 0; }
-.day-bars .bar > :last-child { border-start-start-radius: 2px; border-start-end-radius: 2px; }
-.day-bars .bar.unscored, .swatch.unscored { background: repeating-linear-gradient(
-  135deg, transparent 0 3px, var(--divider-color, #0000001f) 3px 4px); }
-.swatch.unscored { box-shadow: inset 0 0 0 1px var(--divider-color, #0000001f); }
-/* A day with nothing wrong: a short tick on the baseline */
-.day-bars .bar.right > div, .swatch.right { background: var(--success-color, #43a047); }
-.day-bars .bar.right > div { height: 3px; }
-.day-chart .x-axis {
-  grid-column: 2;
-  display: flex;
-  justify-content: space-between;
-  margin-block-start: var(--ha-space-1, 4px);
-}
-.chart-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ha-space-1, 4px) var(--ha-space-4, 16px);
-  margin-block-start: var(--ha-space-3, 12px);
-  font-size: var(--ha-font-size-s, 12px);
-  color: var(--secondary-text-color, #5e5e5e);
-}
-
 /* Health: issue rows reuse .drivers; the details wrap under the name */
 .issue-details {
   font-size: var(--ha-font-size-s, 12px);
   color: var(--secondary-text-color, #5e5e5e);
   white-space: normal;
 }
-.driver .issue-since {
-  font-size: var(--ha-font-size-s, 12px);
-  color: var(--secondary-text-color, #5e5e5e);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 ha-icon.driver-icon { color: var(--state-icon-color, var(--secondary-text-color, #5e5e5e)); }
 

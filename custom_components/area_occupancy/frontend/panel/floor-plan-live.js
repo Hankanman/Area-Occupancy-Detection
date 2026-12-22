@@ -4,6 +4,7 @@
 // tap runs the device's default action, and a hold, a right-click, Shift+Enter
 // or the menu key opens all its entities beside it.
 
+import { layoutLabels } from "./floor-plan-labels.js";
 import { closeDialog, focusDialog, openDialog, updateDialog } from "./device-dialog.js";
 import { faceEntities, look, tapAction } from "./live-devices.js";
 import { callEntity, moreInfo, notify } from "./live-actions.js";
@@ -35,6 +36,8 @@ function paint(el) {
     shown.set(node, { entities: hass.entities, ids, states: ids.map((id) => hass.states[id]) });
     show(node, look(hass, placement, ids));
   }
+  // A reading that came or went changes what the names have to keep clear of.
+  if (el._drawn) layoutLabels(el);
 }
 
 function show(node, face) {

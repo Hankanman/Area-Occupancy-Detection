@@ -29,7 +29,9 @@ import { drawnEvent, drawnStates, drawnUpdate, renderDrawn } from "./floor-plan-
 import { focusedHandle } from "./floor-plan-outline.js";
 import { startMoving } from "./floor-plan-osm-move.js";
 import { GAP, PX_PER_M, centre, roomState } from "./floor-plan-shared.js";
-import { NARROW, fitScale, floorClick, floorKey, goToFloor, placeView, showFloor, viewScrolled } from "./floor-plan-floors.js";
+import { MAX_SCALE, NARROW, fitScale, floorClick, floorKey, goToFloor, placeView, showFloor, viewScrolled } from "./floor-plan-floors.js";
+import { STACK, slotted } from "./floor-plan-frame.js";
+import { layoutLabels, layoutTiles } from "./floor-plan-labels.js";
 import { floorsOf, renderSketch, sketchClick, sketchKey, sketchPointerDown, updateSketch } from "./floor-plan-sketch.js";
 import { liveStyle } from "./floor-plan-live-styles.js";
 import { planStyle } from "./floor-plan-styles.js";
@@ -43,7 +45,7 @@ export const MOVE_WINDOW_MS = 120000;
 const PULSE_MS = 1600;
 
 /** What a finger drags in the editor, rather than scrolling the page. */
-const DRAG_HANDLES = ".osm-hit, .osm-moving, .o-opening, .o-wall, .o-corner, .o-point, .o-picture.moving, .room.selected[data-room-id], .device, .cone-handle";
+const DRAG_HANDLES = ".osm-hit, .osm-moving, .o-opening, .o-wall, .o-corner, .o-reach, .o-point, .o-picture.moving, .room.selected[data-room-id], .device, .cone-handle";
 
 class AodFloorPlan extends HTMLElement {
   constructor() {
@@ -91,15 +93,17 @@ class AodFloorPlan extends HTMLElement {
     this._house = null; // the house's middle, across, in the plan's pixels
     // A scroll doesn't bubble: caught on its way down.
     this.shadowRoot.addEventListener("scroll", (e) => viewScrolled(this, e), true);
-    this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
-    this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
-    this.shadowRoot.addEventListener("input", (e) => this._onInput(e));
-    this.shadowRoot.addEventListener("keydown", (e) => this._onKey(e));
-    this.shadowRoot.addEventListener("pointerdown", (e) => this._onPointerDown(e));
-    this.shadowRoot.addEventListener("contextmenu", (e) => this._drawn && drawnEvent(this, "contextmenu", e));
-    this.shadowRoot.addEventListener("pointermove", (e) => {
-      if (this._trace) drawnEvent(this, "move", e);
-    });
+    // What the page slots into the frame is its own: none of it is the plan's.
+    const own = (type, handle) => this.shadowRoot.addEventListener(type, (e) => slotted(this, e) || handle(e));
+    // The page's buttons may come after the plan was fitted.
+    own("slotchange", () => this._fit());
+    own("click", (e) => this._onClick(e));
+    own("change", (e) => this._onChange(e));
+    own("input", (e) => this._onInput(e));
+    own("keydown", (e) => this._onKey(e));
+    own("pointerdown", (e) => this._onPointerDown(e));
+    own("contextmenu", (e) => this._drawn && drawnEvent(this, "contextmenu", e));
+    own("pointermove", (e) => this._trace && drawnEvent(this, "move", e));
     // A finger on a handle drags it: `touch-action` on part of an SVG isn't
     // honoured everywhere, and the browser would take the press to scroll.
     this.shadowRoot.addEventListener(
@@ -110,7 +114,7 @@ class AodFloorPlan extends HTMLElement {
       },
       { passive: false }
     );
-    // The plan is as large as the card and the window allow.
+    // The plan is as large as the space left for it.
     this._onResize = () => this._fit();
     this._resize = new ResizeObserver(this._onResize);
   }
@@ -132,14 +136,38 @@ class AodFloorPlan extends HTMLElement {
     const width = this.clientWidth;
     if (!width) return;
     this.toggleAttribute?.("narrow", width < NARROW);
+    const fills = width >= STACK;
+    this.toggleAttribute?.("stacked", !fills);
+    this.querySelector?.("aod-device-tray")?.toggleAttribute("below", !fills);
+    // What the frame holds depends on it, while a room is drawn.
+    const changed = this._fills !== fills;
+    this._fills = fills;
+    if (changed && this._trace) return this._render();
+    // The space itself changes too, when what stands beside it does.
+    const space = this.shadowRoot.querySelector(".floors");
+    if (space !== this._space) {
+      if (this._space) this._resize.unobserve?.(this._space);
+      if (space) this._resize.observe?.(space);
+      this._space = space;
+    }
     this.shadowRoot.querySelector(".floor-tabs")?.setAttribute("aria-orientation", width < NARROW ? "horizontal" : "vertical");
     // Every floor has the same frame, so one size serves them all.
     const plans = [...this.shadowRoot.querySelectorAll(".plan")];
     if (!plans.length) return;
+    // No buttons at all (a NeonPlan plan, mostly): their row goes. NeonPlan's
+    // has no floor's name or actions either: stacked, its row needs no height.
+    const controls = this.querySelector?.('[slot="actions"] ha-button') ?? this.shadowRoot.querySelector(".bar button, .bar .floor-title");
+    this.toggleAttribute?.("nobar", !controls);
+    this.toggleAttribute?.("slim", this._plan?.source === "neonplan");
     const size = [Number(plans[0].dataset.width), Number(plans[0].dataset.height)];
-    const room = this.shadowRoot.querySelector(".floors")?.clientWidth || width;
+    const room = space?.clientWidth || width;
     // Mid-drag the size stays: the plan mustn't change under the pointer.
-    if (!this._dragging || !this._scale) this._scale = fitScale(...size, room, globalThis.innerHeight);
+    if (!this._dragging || !this._scale) {
+      this._scale =
+        fills && space?.clientHeight
+          ? Math.min(MAX_SCALE, room / size[0], space.clientHeight / size[1])
+          : fitScale(...size, room, globalThis.innerHeight);
+    }
     const scale = this._scale;
     for (const plan of plans) {
       plan.style.zoom = String(scale);
@@ -149,9 +177,12 @@ class AodFloorPlan extends HTMLElement {
       plan.style.setProperty("--handle-width", String(Math.max(14, 28 / scale)));
       // And a device's icon stays one size.
       plan.style.setProperty("--unzoom", String(1 / scale));
+      plan.toggleAttribute?.("data-small", scale < 0.75);
     }
     // The cones' handles keep apart in screen pixels, so the zoom moves them.
     layoutHandles(this);
+    if (this._drawn) layoutLabels(this);
+    else layoutTiles(this);
     placeView(this);
   }
 
@@ -405,6 +436,7 @@ class AodFloorPlan extends HTMLElement {
   _render() {
     const plan = this._plan;
     if (!plan) {
+      this._skeleton = null;
       this.shadowRoot.innerHTML = "";
       return;
     }

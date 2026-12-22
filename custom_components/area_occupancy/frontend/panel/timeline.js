@@ -434,17 +434,38 @@ function bandsHtml(series, model, slot, slots) {
     .join("");
 }
 
-/** Faint rules between the strips, and each strip's name at its start. */
-function stripsHtml(bandSeries, areaName) {
+/**
+ * Faint rules between the strips, and each strip's name at its start (`named`
+ * false where the names have a column of their own).
+ */
+function stripsHtml(bandSeries, areaName, named = true) {
   const slots = bandSeries.length;
   const names = stripNames(bandSeries.map((s) => s.sensor.name), areaName);
   return bandSeries
     .map((s, slot) => {
       const top = (slot / slots) * 100;
+      const name = named ? `<span class="strip-name" dir="auto">${stripLabel(names[slot], names)}</span>` : "";
       return `<div class="strip" data-series="${s.index}" style="inset-block-start: ${top.toFixed(3)}%; height: ${(100 / slots).toFixed(3)}%">
-        <span class="strip-name" dir="auto">${stripLabel(names[slot], names)}</span></div>`;
+        ${name}</div>`;
     })
     .join("");
+}
+
+/**
+ * The names of the strips as a column outside the plot, one slot a strip, each
+ * a button that shows or hides its own series.
+ */
+function stripNamesHtml(bandSeries, areaName, hidden) {
+  const slots = bandSeries
+    .map((s) => {
+      const on = !hidden.has(s.sensor.entity_id);
+      const mark = on ? swatch(s) : `<ha-icon icon="mdi:eye-off-outline"></ha-icon>`;
+      return `<div class="strip-slot"><button type="button" class="strip-toggle" data-series-toggle="${escape(s.sensor.entity_id)}"
+        data-series-index="${s.index}" aria-pressed="${on}" title="${on ? "Hide" : "Show"} ${escape(s.sensor.name)}">
+        <span class="room-name">${mark}<span class="room-text">${escape(shortName(s.sensor.name, areaName))}</span></span></button></div>`;
+    })
+    .join("");
+  return `<div class="strip-names" role="group" aria-label="Rooms shown">${slots}</div>`;
 }
 
 const localOffset = (t) => new Date(t).getTimezoneOffset() * 60e3;
@@ -537,11 +558,17 @@ export function stripName(name, areaName) {
 
 /** A room's strip names, the room's name kept where two would read the same. */
 function stripNames(names, areaName) {
-  const short = names.map((name) => stripName(name, areaName));
-  const lower = short.map((text) => text.toLowerCase());
-  return short.map((text, i) =>
-    lower.indexOf(lower[i]) === lower.lastIndexOf(lower[i]) ? text : String(names[i] ?? "")
-  );
+  let shown = names.map((name) => stripName(name, areaName));
+  // A name given back can match another's short one: look again until none do.
+  for (let changed = true; changed; ) {
+    const lower = shown.map((text) => text.toLowerCase());
+    const next = shown.map((text, i) =>
+      lower.indexOf(lower[i]) === lower.lastIndexOf(lower[i]) ? text : String(names[i] ?? "")
+    );
+    changed = next.some((text, i) => text !== shown[i]);
+    shown = next;
+  }
+  return shown;
 }
 
 /**
@@ -611,6 +638,10 @@ export function timelineHtml(
     end = null,
     now = Date.now(),
     probabilityLabel = "Probability",
+    // Strip names, in a column of their own, show and hide their series (the
+    // home's rooms): a hidden one keeps its strip, and the key doesn't name
+    // them a second time.
+    stripToggles = false,
     tags = "", // the tag band (tags.js), under the time axis
     // Further rows on the same time axis (neighbours.js). With them, the key
     // and captions sit between the graph and these rows, so the key stays by
@@ -627,11 +658,11 @@ export function timelineHtml(
   const nav = navHtml(rangeKey, end, now);
   if (!model) return { picker, nav, body: "" };
   const shown = model.series.filter((s) => !hidden.has(s.sensor.entity_id));
-  const bandSeries = shown.filter((s) => !s.numeric);
+  const bandSeries = (stripToggles ? model.series : shown).filter((s) => !s.numeric);
   const bands = bandSeries
-    .map((s, slot) => bandsHtml(s, model, slot, bandSeries.length))
+    .map((s, slot) => (hidden.has(s.sensor.entity_id) ? "" : bandsHtml(s, model, slot, bandSeries.length)))
     .join("");
-  const strips = stripsHtml(bandSeries, areaName);
+  const strips = stripsHtml(bandSeries, areaName, !stripToggles);
   const lines = shown
     .filter((s) => s.numeric)
     .map(
@@ -653,19 +684,23 @@ export function timelineHtml(
   // The home's per-room probability lines share one key entry (#824): one
   // per room filled a phone screen.
   const grouped = model.series.filter((s) => s.sensor.input_type === "probability");
+  // A room's probability goes with its room: with none shown there is nothing
+  // for the key to do.
+  const roomHidden = (s) => Boolean(s.sensor.room) && hidden.has(s.sensor.room);
   const group = grouped.length > 1
-    ? `<button type="button" class="series-toggle" data-series-group="probability"
+    ? `<button type="button" class="series-toggle" data-series-group="probability"${grouped.every(roomHidden) ? " disabled" : ""}
         aria-pressed="${grouped.some((s) => !hidden.has(s.sensor.entity_id))}"
         title="Each room's probability, as a line in the room's colour on the same 0–100% scale">
         <span class="key line" style="--c: var(--secondary-text-color, #5e5e5e)"></span><span>Each room's probability</span></button>`
     : "";
   const legend = model.series
     .filter((s) => !group || s.sensor.input_type !== "probability")
+    .filter((s) => !stripToggles || s.numeric)
     .map((s) => {
       const on = !hidden.has(s.sensor.entity_id);
       const scaled = s.numeric && !s.sensor.percent ? " · on its own scale (its range ± 30%)" : "";
       return `<button type="button" class="series-toggle" data-series-toggle="${escape(s.sensor.entity_id)}"
-        data-series-index="${s.index}" aria-pressed="${on}" title="${escape(s.sensor.name)}${scaled}">
+        data-series-index="${s.index}" aria-pressed="${on}"${roomHidden(s) ? " disabled" : ""} title="${escape(s.sensor.name)}${scaled}">
         ${swatch(s)}<span>${escape(shortName(s.sensor.name, areaName))}</span></button>`;
     })
     .join("");
@@ -701,12 +736,7 @@ export function timelineHtml(
       }
       return "";
     })()}`;
-  const body = `
-    <div class="timeline">
-      <div class="y-axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
-      <div class="plot" role="img" aria-label="Occupancy probability and sensors over the last ${escape(model.range.label)}">
-        ${strips}
-        ${bands}
+  const marks = `
         <div class="gridline" style="inset-block-start: 50%"></div>
         ${holdBand}
         ${hasThreshold ? `<div class="threshold-line" style="inset-block-start: ${th}%"></div>` : ""}
@@ -714,12 +744,25 @@ export function timelineHtml(
           ${lines}
           <path class="probability-halo" d="${probability}"></path>
           <path class="probability-line" d="${probability}"></path>
-        </svg>
+        </svg>`;
+  // With names of their own, the strips and the lines are each a layer, so a
+  // narrow chart can set the strips below the lines.
+  const layers = stripToggles
+    ? `<div class="lanes">${strips}${bands}</div><div class="line-area">${marks}</div>`
+    : `${strips}${bands}${marks}`;
+  // The empty cells under the names and the 0-100% labels.
+  const gutter = stripToggles ? `<div></div><div class="names-gutter"></div>` : "<div></div>";
+  const body = `
+    <div class="timeline${stripToggles ? " strip-toggles" : ""}"${stripToggles ? ` style="--strips: ${bandSeries.length}"` : ""}>
+      ${stripToggles ? stripNamesHtml(bandSeries, areaName, hidden) : ""}
+      <div class="y-axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
+      <div class="plot" role="img" aria-label="Occupancy probability and sensors over the last ${escape(model.range.label)}">
+        ${layers}
         <div class="cursor"></div>
         <div class="tag-selection"></div>
         <div class="tooltip" role="status"></div>
       </div>
-      <div></div>
+      ${gutter}
       <div class="time-axis">${timeAxis(model, narrow)}</div>
       ${tags ? `<div></div>${tags}` : ""}
       ${under ? `<div class="timeline-key">${keyHtml}</div>${under}` : ""}

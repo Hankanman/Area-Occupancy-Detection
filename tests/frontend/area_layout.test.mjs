@@ -570,7 +570,10 @@ test("focus moving, or a scroll that isn't ours, ends the scroll to the prompts"
   assert.equal(p._toPrompts, 0);
 });
 
-test("Accept all going leaves the keyboard on Tag a period", () => {
+test("Accept all going leaves the keyboard on Tag a period", (t) => {
+  const page = globalThis.document;
+  t.after(() => (globalThis.document = page));
+  globalThis.document = { ...page, activeElement: null };
   for (const gone of [null, { disabled: true, closest: () => null }]) {
     const focused = [];
     const tag = { focus: () => focused.push("tag") };
@@ -661,6 +664,11 @@ test("a fresh page opens on the timeline", () => {
   }
 });
 
+test("a name in parts stays hidden on a narrow page, like the others", () => {
+  assert.match(areaViewCss, /:host\(:not\(\[narrow\]\)\) \.area-section \.strip-name:has\(\.strip-tail\) \{ display: inline-flex; \}/);
+  assert.doesNotMatch(areaViewCss, /^\.area-section \.strip-name:has/m);
+});
+
 test("a room's strips can be told apart", () => {
   assert.deepEqual(strips(["Aqara FP2 presence zone 1 motion sensor", "Aqara FP2 presence zone 2 motion sensor"]), [
     "Aqara FP2 presence zone| 1 motion sensor",
@@ -668,6 +676,9 @@ test("a room's strips can be told apart", () => {
   ]);
   // Where dropping the room's name makes two alike, it stays on that one.
   assert.deepEqual(strips(["Motion", "Living Room Motion", "Living Room Door"]), ["Motion", "Living| Room Motion", "Door"]);
+  // Nor may the name given back match another's short one.
+  const nested = strips(["Motion", "Living Room Motion", "Living Living Room Room Motion"]);
+  assert.equal(new Set(nested.map((name) => name.replaceAll("|", ""))).size, 3, nested.join(", "));
   // A closing number is never cut, and the word that differs starts the ending.
   assert.deepEqual(strips(["Belegungsmelder 1", "Belegungsmelder 2"]), ["Belegungsmelder| 1", "Belegungsmelder| 2"]);
   assert.deepEqual(strips(["Wardrobe door left contact", "Wardrobe door right contact"]), ["Wardrobe door| left contact", "Wardrobe door| right contact"]);

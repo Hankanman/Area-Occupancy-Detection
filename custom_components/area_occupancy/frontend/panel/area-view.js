@@ -200,8 +200,9 @@ export const areaViewCss = `
   line-height: 1.2;
 }
 /* A long name loses its middle, not what tells two apart (stripLabel): the
-   start gives way first, down to a little of it, then the ending */
-.area-section .strip-name:has(.strip-tail) { display: inline-flex; }
+   start gives way first, down to a little of it, then the ending. Not on a
+   narrow page, where the timeline hides the names. */
+:host(:not([narrow])) .area-section .strip-name:has(.strip-tail) { display: inline-flex; }
 .strip-head, .strip-tail { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .strip-head { flex: 0 1000 auto; min-width: 2.5em; }
 .strip-tail { flex: 0 1 auto; min-width: 0; }

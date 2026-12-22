@@ -73,7 +73,8 @@ export const shownOutline = (el) => el._osmDraft ?? outlineOf(el._plan?.building
  */
 export const osmLayer = {
   points(el) {
-    return shownOutline(el) ?? [];
+    // The saved one: moving it mustn't move the plan until it's saved.
+    return outlineOf(el._plan?.building) ?? [];
   },
   svg(el, { floor, origin, editing }) {
     const points = shownOutline(el);
