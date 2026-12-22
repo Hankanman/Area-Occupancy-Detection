@@ -94,6 +94,18 @@ test("a sensor drops its room's name, keeping it in the tooltip", () => {
   assert.match(html, /<div class="driver-name" title="Study Speaker">Speaker<\/div>/);
 });
 
+test("a click outside closes a help for good, one inside doesn't", () => {
+  const p = panel();
+  const help = { open: true, dataset: { key: "help-week" } };
+  p._content = { querySelectorAll: () => (help.open ? [help] : []) };
+  p._open.add("help-week");
+  p._closeHelp({ composedPath: () => [help] });
+  assert.equal(help.open, true);
+  p._closeHelp({ composedPath: () => [] });
+  assert.equal(help.open, false);
+  assert.ok(!p._open.has("help-week"), "a redraw before `toggle` mustn't reopen it");
+});
+
 test("a card's help stays open across a refresh", () => {
   const p = panel();
   const detail = { weekly: {} };

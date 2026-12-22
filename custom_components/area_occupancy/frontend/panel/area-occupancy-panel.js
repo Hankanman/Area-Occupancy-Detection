@@ -1231,6 +1231,8 @@ class AreaOccupancyPanel extends HTMLElement {
       this._showTab(event.detail?.name)
     );
     this._content.addEventListener("click", (event) => this._onClick(event));
+    // On the whole page, ahead of the tabs: a click there closes a help too.
+    this.shadowRoot.addEventListener?.("click", (event) => this._closeHelp(event), true);
     // Remember what is open: HA's expansion panels say so with
     // expanded-changed; <details> with toggle, which doesn't bubble.
     const remember = (key, open) => {
@@ -3523,12 +3525,14 @@ class AreaOccupancyPanel extends HTMLElement {
   _closeHelp(event) {
     const path = event.composedPath?.() ?? [];
     for (const help of this._content?.querySelectorAll?.("details.help[open]") ?? []) {
-      if (!path.includes(help)) help.open = false;
+      if (path.includes(help)) continue;
+      help.open = false;
+      // Forgotten now: the click may redraw the card before `toggle` fires.
+      this._open.delete(help.dataset.key);
     }
   }
 
   _onClick(event) {
-    if (event.type === "click") this._closeHelp(event);
     // A neighbour suggestion's button on the floor plan (#934).
     const neighbourButton = event.target.closest("[data-neighbour-suggestion]");
     if (neighbourButton) {
