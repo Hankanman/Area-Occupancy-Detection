@@ -356,6 +356,59 @@ async def test_a_removed_devices_mark_is_dropped(
     assert len(stored["devices"]) == 1
 
 
+async def test_unique_ids_are_a_promise(
+    hass: HomeAssistant,
+    setup_area_registry: dict[str, str],
+    floor_id: str,
+    running: AreaOccupancyCoordinator,
+) -> None:
+    """Every entity's unique id, written out (#923).
+
+    Other integrations store these, and Home Assistant hangs a user's entity
+    settings and history on them. docs/docs/technical/for-integrations.md
+    promises they never change, so don't edit a line here to make this pass.
+    They're built from the NAME_* constants: rewording one changes an id. A new
+    entity adds a line.
+    """
+    zone = {
+        "binary_sensor": {"occupancy_status"},
+        "sensor": {
+            "decay_status",
+            "environmental_confidence",
+            "occupancy_probability",
+            "presence_confidence",
+            "prior_probability",
+        },
+    }
+    room = {
+        "binary_sensor": {"occupancy_status", "wasp_in_box"},
+        "number": {"occupancy_threshold"},
+        "sensor": zone["sensor"]
+        | {
+            "accuracy",
+            "activity_confidence",
+            "detected_activity",
+            "evidence",
+            "occupancy_forecast",
+            "sensor_health",
+        },
+    }
+    living, kitchen = (setup_area_registry[n] for n in ("Living Room", "Kitchen"))
+    expected = {
+        (domain, f"device_area_entry_{key}_{suffix}")
+        for key, made in (
+            (living, room),
+            (kitchen, room),
+            ("all_areas", zone),
+            (f"floor_{floor_id}", zone),
+        )
+        for domain, suffixes in made.items()
+        for suffix in suffixes
+    } | {("binary_sensor", f"device_area_entry_{living}_sleeping")}
+
+    assert {(e.domain, e.unique_id) for e in _own_entities(hass)} == expected
+
+
 async def test_own_entities_are_never_offered_as_inputs(
     hass: HomeAssistant,
     entry: MockConfigEntry,
