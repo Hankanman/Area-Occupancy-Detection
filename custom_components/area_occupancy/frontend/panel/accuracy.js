@@ -163,7 +163,7 @@ const checkedByYou = (area) => {
           <div class="label"><span class="swatch false-off"></span>Clear when you said occupied</div>
         </div>
       </div>`;
-  return `<div class="checked-by-you"><h3>Checked by you</h3>${body}${accepted}</div>`;
+  return `<h3>Checked by you</h3>${body}${accepted}`;
 };
 
 const detail = (area, days, top) => {
@@ -224,14 +224,14 @@ const row = (area, today, top, open, thresholdButton, index) => {
   const better = !s
     ? ""
     : button
-      ? `<span class="secondary">now ${s.threshold}%</span>${button}`
+      ? `<span class="secondary acc-now">now ${s.threshold}%</span>${button}`
       : `<span class="secondary">${s.percent}% fits better than ${s.threshold}%</span>`;
   return `
     <tr role="row" class="acc-row">
       <th role="rowheader" scope="row" class="acc-name"><h2><button type="button" data-area="${name}" title="Open ${name}"><span>${name}</span></button></h2></th>
       <td role="cell" class="acc-figure"><span class="acc-label" aria-hidden="true">Agreed</span><span class="value">${rate(month.days ? month.agreement : null)}</span><span class="acc-you">${escape(taggedShort(area.checked_by_you))}</span></td>
-      ${cell("▲ Occupied while empty", month.false_on_rate, "empty")}
-      ${cell("▼ Clear while there", month.false_off_rate, "occupied")}
+      ${cell("▲ Of empty time", month.false_on_rate, "empty")}
+      ${cell("▼ Of occupied time", month.false_off_rate, "occupied")}
       <td role="cell" class="acc-chart">${chart}</td>
       <td role="cell" class="acc-better">${better ? `<div>${better}</div>` : ""}</td>
       <td role="cell" class="acc-more"><button type="button" data-acc-toggle="${escape(key)}" aria-expanded="${shown}" aria-controls="${id}" aria-label="Details for ${name}" title="Details for ${name}"><ha-icon icon="mdi:chevron-down"></ha-icon></button></td>
@@ -265,11 +265,11 @@ export const accuracyHtml = (data, open, thresholdButton) => {
           <tbody role="rowgroup">${areas.map((a, i) => row(a, data.today, top, open, thresholdButton, i)).join("")}</tbody>
         </table>
         <div class="acc-key">
-          <span><span class="swatch false-on"></span>▲ Occupied while empty, above the line</span>
-          <span><span class="swatch false-off"></span>▼ Clear while someone was there, below</span>
+          <span><span class="swatch false-on"></span>▲ Occupied while empty</span>
+          <span><span class="swatch false-off"></span>▼ Clear while occupied</span>
           <span><span class="swatch right"></span>Right all day</span>
           <span><span class="swatch unscored"></span>No data</span>
-          <span>All rooms share one scale: up to ${minutesText(top)} a day each way</span>
+          <span>Same scale: ${minutesText(top)} each way</span>
         </div>
       </div>
     </ha-card>`;
@@ -305,9 +305,12 @@ const stacked = `
   .acc-table .acc-more { grid-column: 3; grid-row: 1; justify-self: end; }
   .acc-table .acc-figure { text-align: start; }
   .acc-table .acc-label { display: block; }
+  .acc-table .acc-you { position: static; display: block; }
+  .acc-table tbody tr.acc-row:first-child { border-block-start: 0; }
   .acc-table .acc-chart, .acc-table .acc-better { grid-column: 1 / -1; }
   .acc-table .acc-better > div { justify-content: flex-start; }
   .acc-table .acc-better:empty { display: none; }
+  .acc-table .acc-now { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
 `;
 
 export const accuracyCss = `
@@ -321,8 +324,8 @@ ha-card > .card-content.acc { padding: var(--ha-space-1, 4px) var(--ha-space-2, 
 }
 .acc-table .c-name { width: 17%; }
 .acc-table .c-agreed { width: 76px; }
-.acc-table .c-figure { width: 92px; }
-.acc-table .c-better { width: 150px; }
+.acc-table .c-figure { width: 104px; }
+.acc-table .c-better { width: 160px; }
 .acc-table .c-more { width: 52px; }
 .acc-table thead th {
   text-align: start;
@@ -335,7 +338,7 @@ ha-card > .card-content.acc { padding: var(--ha-space-1, 4px) var(--ha-space-2, 
 }
 .acc-table .acc-row > * {
   height: 48px;
-  padding: 2px var(--ha-space-1, 4px);
+  padding: 1px var(--ha-space-1, 4px);
   border-block-start: 1px solid var(--divider-color, #0000001f);
   vertical-align: middle;
   text-align: start;
@@ -370,11 +373,13 @@ ha-card > .card-content.acc { padding: var(--ha-space-1, 4px) var(--ha-space-2, 
   line-height: var(--ha-line-height-condensed, 1.2);
   color: var(--secondary-text-color, #5e5e5e);
 }
-.acc-you { display: block; white-space: nowrap; }
+.acc-table td.acc-figure { position: relative; }
+.acc-you { position: absolute; inset-block-start: calc(50% + 8px); white-space: nowrap; }
 .acc-label { display: none; }
 .acc-chart .secondary { font-size: var(--ha-font-size-s, 12px); }
 .acc-better > div { display: flex; align-items: center; justify-content: flex-end; gap: var(--ha-space-2, 8px); }
 .acc-better ha-button { flex: none; }
+.acc-better > div > .secondary { white-space: nowrap; }
 
 .acc-bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 1px; height: 36px; }
 .acc-bars .bar { display: flex; flex-direction: column; }
@@ -389,7 +394,7 @@ ha-card > .card-content.acc { padding: var(--ha-space-1, 4px) var(--ha-space-2, 
 .acc-bars .bar.right::before { content: ""; height: 3px; }
 .acc-bars .bar.unscored, .swatch.unscored {
   background: repeating-linear-gradient(135deg, transparent 0 3px, var(--secondary-text-color, #5e5e5e) 3px 4px);
-  opacity: 0.35;
+  opacity: 0.18;
 }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-inline-end: 4px; }
 .acc-key {
@@ -438,6 +443,14 @@ ha-card > .card-content.acc { padding: var(--ha-space-1, 4px) var(--ha-space-2, 
   .acc-better ha-button { --ha-button-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .acc-more ha-icon { transition: none; } }
+/* A tablet with the sidebar open: give the chart the room. The threshold in
+   use stays in the unfolded row, and for screen readers. */
+@container (max-width: 860px) {
+  .acc-table .c-name { width: 16%; }
+  .acc-table .c-agreed { width: 72px; }
+  .acc-table .c-better { width: 104px; }
+  .acc-now { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 @media (max-width: 759px) {${stacked}}
 @container (max-width: 699px) {${stacked}}
 `;

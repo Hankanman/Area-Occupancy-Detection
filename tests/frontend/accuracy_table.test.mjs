@@ -148,7 +148,7 @@ test("every room's bars share one scale", () => {
   const [first, second] = rows(panel([loud, quiet])._renderAccuracy());
   assert.match(first, /false-on" style="height: max\(1px, 100\.00%\)/);
   assert.match(second, /false-on" style="height: max\(1px, 16\.67%\)/);
-  assert.match(panel([loud, quiet])._renderAccuracy(), /up to 3 h a day each way/);
+  assert.match(panel([loud, quiet])._renderAccuracy(), /Same scale: 3 h each way/);
 });
 
 test("a room with no data yet keeps all its columns", () => {

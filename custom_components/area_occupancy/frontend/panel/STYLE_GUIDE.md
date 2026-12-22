@@ -340,6 +340,27 @@ module's `sensors` (`colour`, `percent`, `active_label`, `idle_label`,
 `keep_order`), so the module has no home-specific code. Range, paging and
 series choices are shared with the Area tab's timeline.
 
+## Accuracy tab
+
+`accuracy.js` (its own CSS, `accuracyCss`): one card holding one table, a row
+per room, so nine rooms, the headings and one key fit 1280×720 (#1023). Add to
+the fold, not to the row, or the page starts scrolling.
+
+- Row: room (a heading holding the button that opens it), agreement (the
+  household's own tags on a second line under it), the two wrong shares, the
+  month's chart, "Use N%" when a threshold would have done better, and the
+  unfold button. Rows are 48px; `table-layout: fixed` keeps columns still when
+  one unfolds.
+- Fold: scored days, exact minutes, unrated shares, the threshold sentence,
+  "Checked by you", the larger chart and every day as text. Which rows are
+  unfolded is kept in the panel's `_open`, so refreshes leave them.
+- Chart: occupied while empty is above the line, clear while someone was there
+  below it, so the two never rest on colour alone. **Every room shares one
+  scale**, the worst day of either kind, and the key says what it is.
+- Narrow: at a panel width of 860px or less the threshold in use leaves the
+  row (screen readers still get it). Under 760px of screen, or 700px of card,
+  rows stack; the table roles are written out so the semantics survive that.
+
 ### Text, empty, loading, notices
 
 ```html
