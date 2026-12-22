@@ -434,14 +434,25 @@ function bandsHtml(series, model, slot, slots) {
     .join("");
 }
 
-/** Faint rules between the strips, and each strip's name at its start. */
-function stripsHtml(bandSeries, areaName) {
+/**
+ * Faint rules between the strips, and each strip's name at its start. Given the
+ * `hidden` ids, each name is a button that shows or hides its own series.
+ */
+function stripsHtml(bandSeries, areaName, hidden = null) {
   const slots = bandSeries.length;
   return bandSeries
     .map((s, slot) => {
       const top = (slot / slots) * 100;
+      let name = `<span class="strip-name">${escape(shortName(s.sensor.name, areaName))}</span>`;
+      if (hidden) {
+        const on = !hidden.has(s.sensor.entity_id);
+        const mark = on ? swatch(s) : `<ha-icon icon="mdi:eye-off-outline"></ha-icon>`;
+        name = `<button type="button" class="strip-toggle" data-series-toggle="${escape(s.sensor.entity_id)}"
+          data-series-index="${s.index}" aria-pressed="${on}" title="${on ? "Hide" : "Show"} ${escape(s.sensor.name)}">
+          <span class="strip-name">${mark}${escape(shortName(s.sensor.name, areaName))}</span></button>`;
+      }
       return `<div class="strip" data-series="${s.index}" style="inset-block-start: ${top.toFixed(3)}%; height: ${(100 / slots).toFixed(3)}%">
-        <span class="strip-name">${escape(shortName(s.sensor.name, areaName))}</span></div>`;
+        ${name}</div>`;
     })
     .join("");
 }
@@ -564,6 +575,9 @@ export function timelineHtml(
     end = null,
     now = Date.now(),
     probabilityLabel = "Probability",
+    // Strip names show and hide their series (the home's rooms): a hidden one
+    // keeps its strip, and the key doesn't name them a second time.
+    stripToggles = false,
     tags = "", // the tag band (tags.js), under the time axis
     // Further rows on the same time axis (neighbours.js). With them, the key
     // and captions sit between the graph and these rows, so the key stays by
@@ -580,11 +594,11 @@ export function timelineHtml(
   const nav = navHtml(rangeKey, end, now);
   if (!model) return { picker, nav, body: "" };
   const shown = model.series.filter((s) => !hidden.has(s.sensor.entity_id));
-  const bandSeries = shown.filter((s) => !s.numeric);
+  const bandSeries = (stripToggles ? model.series : shown).filter((s) => !s.numeric);
   const bands = bandSeries
-    .map((s, slot) => bandsHtml(s, model, slot, bandSeries.length))
+    .map((s, slot) => (hidden.has(s.sensor.entity_id) ? "" : bandsHtml(s, model, slot, bandSeries.length)))
     .join("");
-  const strips = stripsHtml(bandSeries, areaName);
+  const strips = stripsHtml(bandSeries, areaName, stripToggles ? hidden : null);
   const lines = shown
     .filter((s) => s.numeric)
     .map(
@@ -614,6 +628,7 @@ export function timelineHtml(
     : "";
   const legend = model.series
     .filter((s) => !group || s.sensor.input_type !== "probability")
+    .filter((s) => !stripToggles || s.numeric)
     .map((s) => {
       const on = !hidden.has(s.sensor.entity_id);
       const scaled = s.numeric && !s.sensor.percent ? " · on its own scale (its range ± 30%)" : "";
@@ -655,9 +670,9 @@ export function timelineHtml(
       return "";
     })()}`;
   const body = `
-    <div class="timeline">
+    <div class="timeline${stripToggles ? " strip-toggles" : ""}">
       <div class="y-axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
-      <div class="plot" role="img" aria-label="Occupancy probability and sensors over the last ${escape(model.range.label)}">
+      <div class="plot"${stripToggles ? ` style="--strips: ${bandSeries.length}" role="group"` : ` role="img"`} aria-label="Occupancy probability and sensors over the last ${escape(model.range.label)}">
         ${strips}
         ${bands}
         <div class="gridline" style="inset-block-start: 50%"></div>

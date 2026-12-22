@@ -1,0 +1,226 @@
+// The Overview and Health layouts (#1023): what the summary says and links to,
+// what a tile holds occupied or clear, rooms shown and hidden from their strips,
+// and problems above the learning table.
+import assert from "node:assert/strict";
+import test from "node:test";
+
+globalThis.CSSStyleSheet ??= class {
+  replaceSync() {}
+};
+globalThis.HTMLElement ??= class {};
+const defined = new Map();
+globalThis.customElements = {
+  get: (name) => defined.get(name),
+  define: (name, type) => defined.set(name, type),
+  whenDefined: () => new Promise(() => {}),
+};
+globalThis.window = globalThis;
+window.customCards = [];
+globalThis.CSS ??= { escape: (s) => String(s) };
+
+const dir = "../../custom_components/area_occupancy/frontend/panel/";
+await import(`${dir}area-occupancy-panel.js`);
+const Panel = defined.get("area-occupancy-panel");
+
+const HOSTILE = `<img src=x onerror="alert(1)">`;
+
+const panel = (extra = {}) =>
+  Object.assign(Object.create(Panel.prototype), {
+    _hass: { user: { is_admin: true }, states: {} },
+    _open: new Set(),
+    _insights: { accuracy: { data: null, error: null }, health: { data: null, error: null } },
+    _promptSummary: { data: null },
+    _data: { areas: [] },
+    _thresholdError: null,
+    ...extra,
+  });
+
+const area = (extra = {}) => ({
+  area_name: "Study",
+  area_id: "study",
+  probability: 0.1,
+  threshold: 0.5,
+  occupied: false,
+  drivers: [],
+  ...extra,
+});
+
+/** The elements of `html` with a class, as their whole opening tag and text. */
+const facts = (html) => [...html.matchAll(/<(a|div)([^>]*class="fact[^"]*"[^>]*)>(.*?)<\/\1>/gs)].map((m) => ({ tag: m[1], attrs: m[2], text: m[3].replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim() }));
+
+const summaryPanel = () =>
+  panel({
+    _insights: { accuracy: { data: { areas: [{ last_month: { days: 4, agreement: 0.72 } }, { last_month: { days: 4, agreement: 0.94 } }] }, error: null } },
+    _promptSummary: { data: { areas: [{ area_name: "Study", count: 3 }, { area_name: "Hall", count: 1 }] } },
+  });
+
+test("the summary gives each fact and its link, the moments last", () => {
+  const html = summaryPanel()._homeSummary([area({ occupied: true, method: "tracker" }), area({ area_name: "Hall" })]);
+  const [occupied, accuracy, learned, check] = facts(html);
+  assert.equal(occupied.text, "1 of 2 occupied now");
+  assert.equal(accuracy.text, "72–94% agreed with motion sensors this month");
+  assert.match(accuracy.attrs, /href="#" data-tab="accuracy"/);
+  assert.equal(learned.text, "1 of 2 routines learned");
+  assert.match(learned.attrs, /data-tab="health"/);
+  assert.equal(check.text, "4 moments to check, most in Study");
+  assert.match(check.attrs, /data-check-area="Study"/);
+});
+
+test("the summary leaves out what says nothing, and keeps the rest in place", () => {
+  const all = [area({ method: "tracker" }), area({ area_name: "Hall", tracker: { engaged: true } })];
+  const p = summaryPanel();
+  p._promptSummary.data.areas = [];
+  const html = p._homeSummary(all);
+  assert.equal(facts(html).length, 2);
+  assert.doesNotMatch(html, /learned|to check/);
+  // Day one still says how far along the home is.
+  const learning = [area({ tracker: { engaged: false, reason: "collecting history", history_days: 3, engage_days: 7 } })];
+  assert.match(p._homeSummary(learning), /data-tab="health"[^>]*>.*day 3<span class="unit"> of 7/s);
+});
+
+test("a tile holds the same parts occupied or clear, with no blank line", () => {
+  const p = panel();
+  const busy = p._areaTile(area({ occupied: true, probability: 0.8, held: true, drivers: [{ name: "Study motion", input_type: "motion" }], activity: { id: "working" } }));
+  const clear = p._areaTile(area());
+  for (const html of [busy, clear]) {
+    for (const part of ['class="tile-name"', 'class="chip-text"', 'class="probability-value"', 'class="tile-about"', 'role="meter"']) {
+      assert.ok(html.includes(part), part);
+    }
+  }
+  assert.match(busy, /<span class="chip-text">Occupied<\/span>/);
+  // Held is said ahead of why, where it can't squeeze the name.
+  assert.match(busy, /tile-why[^>]*>Door closed · From motion</);
+  assert.equal((busy.match(/<ha-label/g) || []).length, 1);
+  assert.match(p._areaTile(area({ occupied: true, tracker: { holding: true } })), /tile-why[^>]*>Holding</);
+  assert.match(busy, /aria-label="Study: occupied, 80%, door closed"/);
+  assert.match(clear, /<span class="chip-text">Clear<\/span>/);
+  assert.match(clear, /<div class="tile-about"><\/div>/);
+  assert.doesNotMatch(clear, /tile-why|&nbsp;/);
+  assert.match(p._areaTile(area({ prior_learned: true, prior: 0.2 })), /tile-why[^>]*>Usually 20% occupied at this time/);
+});
+
+/** A panel on the Overview with a home of two rooms and its history held. */
+function homePanel() {
+  const rooms = ["Study", HOSTILE].map((name, i) => ({
+    area_name: name,
+    occupancy_entity_id: `binary_sensor.room_${i}`,
+    probability_entity_id: `sensor.room_${i}`,
+  }));
+  const p = panel({
+    _tab: "overview",
+    _range: "24h",
+    _timelineEnd: null,
+    _narrow: false,
+    _seriesChoices: {},
+    _home: { data: { areas: rooms, probability_entity_id: "sensor.home" } },
+  });
+  p._renderContent = () => {};
+  const source = p._timelineSource();
+  const lu = Date.now() / 1000 - 3600;
+  p._timeline = {
+    key: p._timelineKey(source),
+    error: null,
+    history: Object.fromEntries(source.detail.sensors.map((s) => [s.entity_id, [{ lu, s: s.percent ? "40" : "on" }]])),
+  };
+  p.card = () => p._timelineCard(p._timelineSource(), { stripToggles: true, probabilityLabel: "Home" });
+  return p;
+}
+
+/** A click on the control carrying `data-series-toggle="id"`. */
+const press = (p, id) => {
+  const button = { dataset: { seriesToggle: id } };
+  p._onClick({ type: "click", preventDefault() {}, target: { closest: (s) => (s === "button[data-series-toggle]" ? button : null) } });
+};
+
+const strip = (html, id) => html.match(new RegExp(`<button[^>]*data-series-toggle="${id}"[^>]*>`))?.[0];
+const bands = (html) => (html.match(/class="band[ "]/g) || []).length;
+
+test("a strip's name shows and hides its room, and stays so over refreshes", () => {
+  globalThis.localStorage = { store: {}, setItem(k, v) { this.store[k] = v; } };
+  const p = homePanel();
+  const first = p.card();
+  assert.match(strip(first, "binary_sensor.room_0"), /aria-pressed="true"/);
+  assert.equal(bands(first), 2);
+
+  press(p, "binary_sensor.room_0");
+  for (const html of [p.card(), p.card()]) {
+    assert.match(strip(html, "binary_sensor.room_0"), /aria-pressed="false"[^>]*title="Show Study"/);
+    assert.equal(bands(html), 1, "its band goes, its strip stays");
+  }
+  assert.match(localStorage.store["area-occupancy-timeline-series"], /"binary_sensor.room_0":false/);
+
+  press(p, "binary_sensor.room_0");
+  assert.equal(bands(p.card()), 2);
+});
+
+test("the home's key names no room again, keeping the home and every room's line", () => {
+  const html = homePanel().card();
+  const legend = html.slice(html.indexOf('class="series-legend"'));
+  assert.doesNotMatch(legend, /data-series-toggle/);
+  assert.match(legend, /probability"><\/span>Home/);
+  assert.match(legend, /data-series-group="probability"/);
+  assert.match(html, /class="plot" style="--strips: 2" role="group"/);
+  assert.doesNotMatch(html, /<img/);
+  assert.match(html, /&lt;img/);
+});
+
+test("pointing at a strip's name reads no moment from the graph", () => {
+  const p = panel({ _hoverAt: 5, _timelineModel: {}, _applyHover() {} });
+  p._onPointer({ type: "pointermove", target: { closest: (s) => (s.includes(".plot") || s === ".strip-toggle" ? {} : null) } });
+  assert.equal(p._hoverAt, null);
+});
+
+const issue = (extra = {}) => ({
+  issue_type: "stuck_active",
+  entity_id: "binary_sensor.study_motion",
+  name: "Study motion",
+  input_type: "motion",
+  details: "On for a day",
+  duration_hours: 26,
+  ...extra,
+});
+
+const health = (areas) =>
+  panel({ _insights: { health: { data: { enabled: true, areas }, error: null } } })._renderHealth();
+
+test("problems sit above the learning table, each with its text, link and action", () => {
+  const html = health([
+    { area_name: "Hall", area_id: "hall", issues: [] },
+    { area_name: "Study", area_id: "study", issues: [issue(), issue({ issue_type: "prior_above_threshold", entity_id: null, suggested_threshold: 0.7, details: "sum" })] },
+  ]);
+  assert.ok(html.indexOf("health-problems") < html.indexOf(">Learning<"));
+  assert.equal((html.match(/class="health-room"/g) || []).length, 1, "only rooms with issues");
+  assert.match(html, /<h2 class="health-name" data-area="Study" role="button" tabindex="0">Study<\/h2>/);
+  assert.match(html, /<li class="driver" data-entity="binary_sensor\.study_motion">/);
+  assert.match(html, /Motion · Stuck on · for 26 h/);
+  assert.match(html, /title="On for a day">On for a day</);
+  assert.match(html, /A threshold of 70% fixes that/);
+  assert.match(html, /data-set-threshold="study" data-value="70"/);
+});
+
+test("with no problems, nothing but a line stands above the table", () => {
+  const html = health([{ area_name: "Hall", area_id: "hall", issues: [], last_check: new Date().toISOString() }]);
+  assert.match(html, /No problems found\./);
+  assert.doesNotMatch(html, /health-problems|health-room/);
+});
+
+test("a problem's room and texts are escaped", () => {
+  const html = health([{ area_name: HOSTILE, area_id: "x", issues: [issue({ name: HOSTILE, details: HOSTILE })] }]);
+  assert.doesNotMatch(html, /<img/);
+  assert.doesNotMatch(panel()._areaTile(area({ area_name: HOSTILE, occupied: true, activity: { id: HOSTILE } })), /<img/);
+});
+
+test("a redraw finds the focused control of either tab again", () => {
+  const controls = {
+    "data-series-toggle": "binary_sensor.room_0",
+    "data-tab": "accuracy",
+    "data-check-area": "Study",
+    "data-area": "Study",
+    "data-set-threshold": "study",
+  };
+  for (const [attr, value] of Object.entries(controls)) {
+    const el = { hasAttribute: (a) => a === attr, getAttribute: () => value };
+    const p = panel({ shadowRoot: { activeElement: el }, _content: { contains: () => true } });
+    assert.equal(p._focusedControl(), `[${attr}="${value}"]`);
+  }
+});

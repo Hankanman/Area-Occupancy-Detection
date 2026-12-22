@@ -182,6 +182,31 @@ The grid drops to one column on its own; that doesn't depend on `narrow`.
 
 ## Overview contents
 
+Top to bottom: the summary, the rooms, the home timeline, then the admins'
+links. `overview.js` holds its markup helpers and CSS.
+
+### Summary
+
+One `.fact` per answer (a value and a few words, a link where there is a tab
+for it), in one line: occupied now, agreement, learning progress, and at the
+end the moments to check. A fact that says nothing is left out (learning once
+every room has learned, checks when there are none); the end is where a late
+one lands, so nothing before it moves. Where the card is narrow, `.more` words
+are dropped (each fact's full wording is its tooltip) and the room's name is
+cut short; a phone takes two columns.
+
+### Room tiles
+
+Three parts, in the same places whether the room is occupied or clear: name
+and state chip; the figure with what it's doing and why beside it; the meter.
+`grid-auto-rows: 1fr` keeps every tile one size. A clear room with no learned
+hour says nothing rather than leave a blank line. Door closed and holding are
+words ahead of why, not more chips, so the name keeps its width. On a phone
+the name takes a line, the chip (with its word) sits beside the figure and why
+goes under the meter.
+
+## Area tab and shared parts
+
 ### Area card: value, status, meter
 
 ```html
@@ -328,7 +353,7 @@ frozen by a failed refresh asks for the rooms up to the same moment.
 
 #### Home timeline (Overview)
 
-The same graph at the top of the Overview, for the whole home
+The same graph under the Overview's rooms, for the whole home
 (`area_occupancy/home`: the All Areas device's probability and occupancy
 sensors, and each included area's). The bold line is the home's
 probability, which is the highest of its rooms', so there is no threshold
@@ -339,6 +364,13 @@ same colour, off until chosen in the key, on the graph's own 0–100% axis
 module's `sensors` (`colour`, `percent`, `active_label`, `idle_label`,
 `keep_order`), so the module has no home-specific code. Range, paging and
 series choices are shared with the Area tab's timeline.
+
+With `stripToggles`, each strip's name is a button (swatch and name on a
+card-coloured plate, so the probability line can't run through it) that shows
+or hides the room's band; the key doesn't name the rooms again. A hidden room
+keeps its strip, with a dashed plate and an eye-off icon, so it comes back
+where it went. Strips are at least 22px high, 45px on `(pointer: coarse)`, so
+a home of many rooms makes a taller plot.
 
 ### Text, empty, loading, notices
 
@@ -358,6 +390,13 @@ series choices are shared with the Area tab's timeline.
 ```
 
 `.empty` and `.loading` work inside a card or on their own.
+
+## Health contents
+
+Problems first, the learning table last. `health.js` draws one card with a row
+per room that has issues: its name (a link) beside its issues, each a line of
+name, kind and age over its sentence, with any fix at the end. Rooms without
+issues take no space.
 
 ## Theme variables used
 
