@@ -80,7 +80,8 @@ NeonPlan allows extra keys on every item, so AOD's additions live alongside Neon
 - **`dismissed_neighbours`** on the building: neighbour suggestions the user dismissed (see below).
 - **`removed_areas`** on the building: AOD areas whose last room has been taken off the plan. An area is listed only while it has no room: saving one for it drops it, and **Auto arrange** (saving an empty plan) or `forget_removed` on `floor_plan/save` clears the list. An area AOD didn't track when its room was removed is never listed. The list isn't sent to the page; the `floor_plan` reply says `areas_removed: true` while one of AOD's areas is listed, and the tab then draws the plan itself rather than its sketch, which would show the area again.
 - **`plan_image`** on a floor: a picture of the real plan under it (see [Floor pictures](#floor-pictures)).
-- **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics. The page gets an allowlist of the plan: floors, rooms (id, name, area, outline, measured, outdoor), openings by their drawing fields, each floor's `plan_image` (to administrators only), and the settings north, wall sizes, grid and units. Placements are sent once, as their own list (see [Devices](#devices)). Anything else, a NeonPlan plan's surroundings, presence and energy included, stays in Home Assistant.
+- **`osm_outline`** on the building: the house's outline from OpenStreetMap (see [House outline](#house-outline-from-openstreetmap)).
+- **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics. The page gets an allowlist of the plan: floors, rooms (id, name, area, outline, measured, outdoor), openings by their drawing fields, each floor's `plan_image` (to administrators only), the OpenStreetMap outline with its attribution, and the settings north, wall sizes, grid and units. Placements are sent once, as their own list (see [Devices](#devices)). Anything else, a NeonPlan plan's surroundings, presence and energy included, stays in Home Assistant.
 
 Fields AOD doesn't use (furniture, styles, roofs) are kept through AOD's saves.
 
@@ -237,6 +238,51 @@ AOD compares these with each area's configured neighbours and offers the differe
 - **No door:** two neighbours sit on one floor of the plan, and no door joins them. The plan may be missing a door, or they may not really be neighbours. Neighbours on different floors are never questioned, as stairs aren't drawn as doors. It is asked only once some door on the floor joins two areas, and every indoor area there with a neighbour on that floor has a door into another indoor room that isn't part of the same area. Until then the doors are still being drawn. Windows and doors to the outside don't count, even where the garden is drawn as a room.
 
 Nothing changes until you choose to apply a suggestion, which saves through the area's own settings and keeps neighbours mutual. A dismissed suggestion is remembered in AOD's own plan file, under `dismissed_neighbours`, and isn't offered again. This holds even while NeonPlan's plan is the one drawn.
+
+## House outline from OpenStreetMap
+
+An administrator can ask AOD to find the house on [OpenStreetMap](https://www.openstreetmap.org/copyright), as a starting point for drawing the plan. AOD's own plan keeps the one chosen:
+
+```json
+"osm_outline": {
+  "points": [[0.0, 0.0], [8.4, 0.0], [8.4, 6.2], [0.0, 6.2]],
+  "source": "OpenStreetMap",
+  "starting_point": true,
+  "north": 330.0,
+  "squared": true,
+  "holes_dropped": false
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `points` | The outer walls, in the plan's metres, centred on the rooms indoors on the lowest floor that has any, else with the top left of the outline's bounding box at the plan's origin. `geo` is where the origin is. |
+| `north` | The `settings.north` the outline was drawn with. `settings.north` is 0 when nobody set it; this one is known. |
+| `squared` | The walls have one clear direction, and `north` turns them square to the page, by no more than 45 degrees either way. Without one (a round building) the outline is drawn north up. |
+| `holes_dropped` | The building has courtyards, which aren't kept. |
+
+- Every corner of OpenStreetMap's outline is within 10 cm of the kept wall: only corners on a straight wall and tiny jogs are dropped.
+- The shapes are the `buildings` layer of OpenStreetMap's vector map tiles, read by the page. Semis and terraced houses are mostly separate shapes; their corners are on a grid of about 0.4 m at 52° north.
+- A building under 10 m² or over 5,000 m², self-crossing, or with a wall under 10 cm can't be used.
+- **New homes are often not on the map yet.** Then there is no outline to use: draw your rooms, or trace them from a [picture](#floor-pictures).
+- Accepting an outline sets `osm_outline`, `settings.north` and `geo`. No room, opening or placement moves. Removing it takes the outline and `geo` off again and puts `north` back to what it was before (kept as `north_before` in the outline), unless it has been changed since.
+- **Moving it:** the outline can be shifted and turned by quarter turns about the middle of its box, to line it up with rooms already drawn. The page sends `area_occupancy/floor_plan/osm_move` (administrators only) with `points` (the outline as it was seen), `dx` and `dz` (metres) and `turns` (0 to 3, clockwise). The outline's `north`, `settings.north` (unless changed by hand since) and `geo` follow, so every corner stays at the same place on Earth, and Remove still restores `north_before`. Rooms, openings and placements don't move. A move made from an outline that has since changed is refused.
+- The outline is attributed wherever it is sent: **© OpenStreetMap contributors**, with [its licence](https://www.openstreetmap.org/copyright). Anything that draws it must show both. OpenStreetMap data is under the [Open Database Licence](https://opendatacommons.org/licenses/odbl/).
+- It isn't part of the [Floor Plan API](floor-plan-api.md) document. Like any plan there, `geo` is given only once the plan has a floor.
+- While NeonPlan's plan is the one drawn, nothing can be looked up or accepted, and nothing is sent. An outline AOD kept before can still be removed.
+
+### Finding your house: what is sent
+
+Nothing is asked of anyone until an administrator agrees. Then the page shows a map, through Home Assistant's own map tile service (`map_tiles`).
+
+| | |
+|---|---|
+| **What is asked for** | Map tiles of the area on screen: pictures from `tile.openstreetmap.org` and building shapes from `vector.openstreetmap.org`. |
+| **By whom** | Your Home Assistant server, never your browser. |
+| **What OpenStreetMap learns** | Which part of the map is shown, down to the street you're on (the most detailed picture is about 47 m across at 52° north), and your home's internet address. Not which house is yours: that is picked in your browser. Both servers are run by the OpenStreetMap Foundation, which has its [own privacy policy](https://osmfoundation.org/wiki/Privacy_Policy). |
+| **What is kept** | Only if you use a building: its outline, north and the anchor, in AOD's plan file in Home Assistant (and so in its backups). While NeonPlan's plan is the one drawn, the page tells an administrator that AOD still holds an outline, without where, so it can be removed. |
+
+Saving sends the chosen corners and their place from the page to your Home Assistant, which works out north, the size and the anchor itself. AOD never writes them to its logs or diagnostics. Home Assistant's own debug logging of `websocket_api`, if you turn it on, records every command from the page, this one included.
 
 ## Version 1
 

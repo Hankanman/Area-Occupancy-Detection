@@ -21,7 +21,8 @@ Conventions (see docs/docs/technical/floor-plan-format.md):
 Extra keys on the building, a floor or a room are kept, so a plan
 imported from NeonPlan keeps what AOD doesn't use through AOD's saves.
 AOD's own additions ride along the same way: a room's ``measured`` and
-``outdoor``, and the building's optional ``geo`` anchor.
+``outdoor``, and the building's optional ``geo`` anchor and ``osm_outline``
+(#948).
 """
 
 from __future__ import annotations
@@ -58,6 +59,13 @@ _FLOOR_KEYS: Final = frozenset(
 )
 # The old editor's rectangles: whole cm, 0–200 m from the plan's top left.
 RECT_LIMIT_CM: Final = 20000
+
+# The house's outline as OpenStreetMap has it (#948), a starting point.
+OSM_OUTLINE_KEY: Final = "osm_outline"
+OSM_SOURCE: Final = "OpenStreetMap"
+# Its licence (ODbL) asks for these wherever it is shown.
+OSM_ATTRIBUTION: Final = "© OpenStreetMap contributors"
+OSM_ATTRIBUTION_URL: Final = "https://www.openstreetmap.org/copyright"
 
 DEFAULT_SETTINGS: Final[dict[str, float]] = {
     "north": 0.0,
@@ -221,6 +229,17 @@ def clean_building(raw: object) -> dict[str, Any]:
             del building["geo"]
         else:
             building["geo"] = {**anchor, "lat": lat, "lon": lon}
+    if OSM_OUTLINE_KEY in building:
+        raw_outline: object = building[OSM_OUTLINE_KEY]
+        outline = (
+            dict(cast("dict[str, Any]", raw_outline))
+            if isinstance(raw_outline, dict)
+            else {}
+        )
+        if (points := _points(outline.get("points"))) is None:
+            del building[OSM_OUTLINE_KEY]
+        else:
+            building[OSM_OUTLINE_KEY] = {**outline, "points": points}
     return building
 
 
@@ -230,6 +249,14 @@ def clean_building(raw: object) -> dict[str, Any]:
 _PAGE_SETTINGS: Final = ("north", "wall_exterior", "wall_interior", "grid", "units")
 _PAGE_FLOOR: Final = ("id", "name", "elevation", "height", "ha_floor")
 _PAGE_ROOM: Final = ("id", "name", "area_id", "points", "measured", "outdoor")
+_PAGE_OUTLINE: Final = (
+    "points",
+    "source",
+    "starting_point",
+    "north",
+    "squared",
+    "holes_dropped",
+)
 _PAGE_OPENING: Final = (
     "id",
     "room_id",
@@ -306,7 +333,23 @@ def for_page(building: dict[str, Any]) -> dict[str, Any]:
         if walls := _page_walls(floor.get("walls")):
             page["walls"] = walls
         floors.append(page)
-    return {"version": building.get("version"), "floors": floors, "settings": settings}
+    page = {
+        "version": building.get("version"),
+        "floors": floors,
+        "settings": settings,
+    }
+    if isinstance(outline := building.get(OSM_OUTLINE_KEY), dict):
+        page[OSM_OUTLINE_KEY] = outline_for_page(cast("dict[str, Any]", outline))
+    return page
+
+
+def outline_for_page(outline: dict[str, Any]) -> dict[str, Any]:
+    """An OpenStreetMap outline as it is sent: never without its attribution."""
+    return {
+        **(_pick(outline, _PAGE_OUTLINE) or {}),
+        "attribution": OSM_ATTRIBUTION,
+        "attribution_url": OSM_ATTRIBUTION_URL,
+    }
 
 
 def _removed_areas(building: dict[str, Any]) -> list[str]:
