@@ -181,6 +181,26 @@ the host (see the code above) and on `ha-top-app-bar-fixed`. The CSS then:
 
 The grid drops to one column on its own; that doesn't depend on `narrow`.
 
+### Bottom sheets
+
+On a narrow screen a list or a dialog goes in HA's `ha-bottom-sheet`, through
+`phone-sheet.js`: it is registered on a custom panel page loaded cold (checked
+in 2027.1), modal, and brings Escape, the tap outside, a swipe down, the safe
+area and reduced motion.
+
+- Use it only when `useSheets()` says so; otherwise keep the wide layout. HA's
+  elements aren't a public API.
+- Add a close button of our own, and focus it on `after-show`, not a text box.
+- Its height stops at `70dvh`. Scroll an element inside it
+  (`overflow-y: auto; overscroll-behavior: contain`), under a sticky heading.
+- It is modal, so nothing under it can be pressed or dragged to. To work on the
+  page behind, close it and leave a fixed bar saying what's going on.
+- Make what's in it `inert` while it slides up (and for 400 ms at least), or
+  the second tap of a double tap picks whatever arrives under the finger.
+- Keep as much room under the page as a fixed bar is high: measure it.
+- Don't move an open sheet in the DOM: it stops being modal. Return focus once
+  it has `closed`, as the page takes none before.
+
 ### Touch and hover
 
 Wall tablets are touch screens (#1023).

@@ -233,6 +233,8 @@ Choose **Place devices**. The devices not yet on the plan are listed beside it (
 
 Areas with a room on the plan are listed first. Dragging near the top or bottom of the screen scrolls the page.
 
+On a narrow screen the list is in a sheet instead: press **Devices to place** at the bottom of the screen. Choosing a device closes the sheet and leaves a bar naming it, so the plan is clear for you to press; the bar also has **Room**, **Place in room** and **Cancel**. Nothing is dragged from the sheet. **Close**, Escape, a press outside it or a swipe down closes it.
+
 To move a device, drag it, or focus it and use the arrow keys (5 cm, or 1 cm with **Shift**). Press Delete, or **Remove from the plan**, to take it off. Enter picks a device, and Enter again goes to its settings; Escape lets it go. A device dragged off the plan goes back where it was. To move one to another floor, select it and choose its **Floor**: it keeps the same position.
 
 ![Placing devices: the list, the selected device's settings and what each motion sensor can see](../images/floor-plan-placing.png)
@@ -282,7 +284,7 @@ A device's icon shows its live state in Home Assistant's colours: a light takes 
 
 ![Holding a media player shows its entities beside it](../images/floor-plan-hold.png)
 
-**Tap** an icon (or press Enter) for the device's usual action. **Hold** it (or right-click, or press **Shift+Enter** or the menu key) to see all its entities beside it, with their states. You can work switches, lights, fans and media players there, and open anything else for its details. Settings and diagnostic entities are listed separately. Escape, a press outside, tabbing past either end or scrolling the icon out of sight closes it. A press that drifts, scrolls or lasts half a second is never a tap.
+**Tap** an icon (or press Enter) for the device's usual action. **Hold** it (or right-click, or press **Shift+Enter** or the menu key) to see all its entities beside it, with their states. You can work switches, lights, fans and media players there, and open anything else for its details. Settings and diagnostic entities are listed separately. Escape, a press outside, tabbing past either end or scrolling the icon out of sight closes it. On a narrow screen they open in a sheet at the bottom of the screen; its close button, Escape, a press outside it or a swipe down closes it. A press that drifts, scrolls or lasts half a second is never a tap.
 
 A tap switches something only when Home Assistant leaves no doubt what the device is:
 
