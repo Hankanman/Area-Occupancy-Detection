@@ -40,11 +40,14 @@ from .data.floor_plan import (
     MAX_ROOM_POINTS,
     PlanContext,
     apply_rects,
+    areas_taken_off,
     clean_building,
     clean_outline,
+    find_room,
     for_page,
     migrate_v1,
     rects_of,
+    remove_room,
     set_outline,
 )
 from .data.neonplan import NEONPLAN_STORE_KEY, NeonPlanRead, parse_neonplan
@@ -288,7 +291,45 @@ def floor_plan(
     }
 
 
+def _other_areas(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    building: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """HA's areas that are neither AOD's nor on the plan, to offer (#932)."""
+    taken: set[str | None] = {
+        room["area_id"] for floor in building["floors"] for room in floor["rooms"]
+    }
+    taken.update(a.config.area_id for a in coordinator.areas.values())
+    floor_reg = fr.async_get(hass)
+    found: list[dict[str, Any]] = []
+    for area in ar.async_get(hass).areas.values():
+        if area.id in taken:
+            continue
+        floor = floor_reg.async_get_floor(area.floor_id) if area.floor_id else None
+        found.append(
+            {
+                "area_id": area.id,
+                "area_name": area.name,
+                "floor_id": area.floor_id,
+                "floor_name": floor.name if floor else None,
+                "icon": area.icon,
+            }
+        )
+    return sorted(found, key=lambda a: a["area_name"].casefold())
+
+
 _FLOOR_PLAN_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/floor_plan"}
+
+
+def _named_by_ha(hass: HomeAssistant, plan: dict[str, Any]) -> dict[str, Any]:
+    """The page's copy of a plan, its areas' rooms under HA's current names."""
+    area_reg = ar.async_get(hass)
+    for floor in plan["floors"]:
+        for room in floor["rooms"]:
+            if room["area_id"] and (area := area_reg.async_get_area(room["area_id"])):
+                room["name"] = area.name
+    return plan
 
 
 @websocket_command(_FLOOR_PLAN_SCHEMA)
@@ -310,6 +351,10 @@ async def ws_floor_plan(
     configured neighbours disagree (#934), less those dismissed.
     ``placements`` are the plan's devices with what the registries say of
     them (#935).
+    Rooms of an area HA still has carry its current name. ``areas_removed``
+    is true while an AOD area taken off the plan has no room on it.
+    ``other_areas``, for admins while AOD's plan is the source, are the HA
+    areas that could be added to it (#932).
     """
     coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
     if coordinator is None:
@@ -327,7 +372,7 @@ async def ws_floor_plan(
     }
     if neon.building is not None:
         result = floor_plan(hass, coordinator, {}, [])
-        result["building"] = for_page(neon.building)
+        result["building"] = _named_by_ha(hass, for_page(neon.building))
         result["placements"] = placements_view(hass, neon.building, neonplan=True)
         result["source"] = "neonplan"
         result["revision"] = neon.revision
@@ -342,10 +387,15 @@ async def ws_floor_plan(
     rooms = _saved_rooms({"rooms": rects})
     measured = _saved_measured({"measured": marked}, rooms)
     result = floor_plan(hass, coordinator, rooms, measured)
-    result["building"] = for_page(building)
+    result["building"] = _named_by_ha(hass, for_page(building))
+    if areas_taken_off(building, {a["area_id"] for a in result["areas"]}):
+        # The page draws the plan: its sketch would show those areas again.
+        result["areas_removed"] = True
     result["placements"] = placements_view(hass, building)
     result["source"] = "aod"
     result["neighbour_suggestions"] = neighbour_suggestions(building, neighbours, skip)
+    if connection.user.is_admin:
+        result["other_areas"] = _other_areas(hass, coordinator, building)
     if neon.reason not in (None, "missing"):
         result["neonplan_reason"] = neon.reason
     connection.send_result(msg["id"], result)
@@ -361,6 +411,8 @@ _FLOOR_PLAN_SAVE_SCHEMA: VolDictType = {
     vol.Required("rooms"): vol.All({str: _RECT_CM}, vol.Length(max=500)),
     # The rooms among them whose size was measured, not estimated.
     vol.Optional("measured", default=list): vol.All([str], vol.Length(max=500)),
+    # Let the sketch show areas taken off the plan again (#932).
+    vol.Optional("forget_removed", default=False): bool,
 }
 
 
@@ -402,6 +454,8 @@ async def ws_floor_plan_save(
         building = apply_rects(
             await _load_building(hass), rooms, measured, _plan_context(hass), shown
         )
+        if msg["forget_removed"]:
+            _ = building.pop("removed_areas", None)
         await _floor_plan_store(hass).async_save(building)
     connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})
 
@@ -427,7 +481,17 @@ async def _own_plan(
 
 _FLOOR_PLAN_OUTLINE_SCHEMA: VolDictType = {
     vol.Required("type"): f"{DOMAIN}/floor_plan/save_outline",
-    vol.Required("area_id"): str,
+    # Which room: ``room_id``, else ``area_id``'s. Neither makes a new room
+    # of no area, which needs ``name`` and ``floor_id`` (#932).
+    vol.Optional("area_id"): vol.Any(None, str),
+    vol.Optional("room_id"): str,
+    vol.Optional("name"): vol.All(str, str.strip, vol.Length(min=1, max=100)),
+    # A floor of the plan or of HA, for a new room.
+    vol.Optional("floor_id"): str,
+    # A new room is meant: refused if the area already has one.
+    vol.Optional("add", default=False): bool,
+    # Left as it was when not given.
+    vol.Optional("outdoor"): bool,
     # Corners in metres (x right, z down), in order round the room.
     vol.Required("points"): vol.All(
         [vol.All([vol.Coerce(float)], vol.Length(min=2, max=2))],
@@ -446,16 +510,25 @@ async def ws_floor_plan_save_outline(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Give one area's room any outline (#931), checked first.
+    """Give one room any outline (#931, #932), checked first.
 
-    The outline must be a simple polygon, overlapping no other room on its
-    floor; otherwise nothing is saved and the reply says what's wrong.
+    Any HA area can have a room, AOD's or not; adding one to the plan never
+    adds it to AOD's config. The outline must be a simple polygon,
+    overlapping no other room on its floor; otherwise nothing is saved and
+    the reply says what's wrong.
     """
     coordinator = await _own_plan(hass, connection, msg)
     if coordinator is None:
         return
-    shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
-    if msg["area_id"] not in shown:
+    area_id: str | None = msg.get("area_id")
+    room_id: str | None = msg.get("room_id")
+    # A room already on the plan can be changed after its HA area is gone.
+    if (
+        room_id is None
+        and area_id is not None
+        and ar.async_get(hass).async_get_area(area_id) is None
+        and area_id not in {a.config.area_id for a in coordinator.areas.values()}
+    ):
         connection.send_error(msg["id"], "not_found", "No such area")
         return
     points = clean_outline(msg["points"])
@@ -465,19 +538,80 @@ async def ws_floor_plan_save_outline(
         )
         return
     async with _floor_plan_lock(hass):
+        before = await _load_building(hass)
         building, problem = set_outline(
-            await _load_building(hass),
-            msg["area_id"],
+            before,
+            area_id,
             points,
             msg["measured"],
             _plan_context(hass),
+            room_id=room_id,
+            name=msg.get("name"),
+            floor_id=msg.get("floor_id"),
+            outdoor=msg.get("outdoor"),
+            add=msg["add"],
         )
         if problem is None:
             await _floor_plan_store(hass).async_save(building)
     if problem is not None:
         connection.send_error(msg["id"], "invalid_format", problem)
         return
-    connection.send_result(msg["id"], {"area_id": msg["area_id"], "points": points})
+    # The room asked for, else the one just added, else the area's first.
+    rooms = [r for f in building["floors"] for r in f["rooms"]]
+    room = next(
+        (r for r in rooms if r["id"] == room_id),
+        None,
+    ) or next(
+        (r for r in rooms if find_room(before, r["id"]) is None),
+        None,
+    )
+    room = room or next(r for r in rooms if r["area_id"] == area_id)
+    connection.send_result(
+        msg["id"],
+        {"room_id": room["id"], "area_id": room["area_id"], "points": points},
+    )
+
+
+_FLOOR_PLAN_DELETE_ROOM_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/floor_plan/delete_room",
+    vol.Required("room_id"): str,
+}
+
+
+@websocket_command(_FLOOR_PLAN_DELETE_ROOM_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_floor_plan_delete_room(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Take a room off AOD's own plan (#932), with its doors and windows.
+
+    The area itself, and AOD's config for it, are untouched. The reply holds
+    what went with the room, so no door is lost unsaid.
+    """
+    coordinator = await _own_plan(hass, connection, msg)
+    if coordinator is None:
+        return
+    tracked = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+    async with _floor_plan_lock(hass):
+        removed = remove_room(await _load_building(hass), msg["room_id"], tracked)
+        if removed is not None:
+            await _floor_plan_store(hass).async_save(removed[0])
+    if removed is None:
+        connection.send_error(msg["id"], "not_found", "No such room")
+        return
+    _, room, openings = removed
+    connection.send_result(
+        msg["id"],
+        {
+            "room_id": room["id"],
+            "area_id": room["area_id"],
+            "name": room["name"],
+            "openings": openings,
+        },
+    )
 
 
 def _finite(value: float) -> float:
@@ -726,6 +860,7 @@ FLOOR_PLAN_COMMANDS: Final = (
     ws_floor_plan,
     ws_floor_plan_save,
     ws_floor_plan_save_outline,
+    ws_floor_plan_delete_room,
     ws_floor_plan_save_opening,
     ws_floor_plan_delete_opening,
     ws_floor_plan_save_placement,

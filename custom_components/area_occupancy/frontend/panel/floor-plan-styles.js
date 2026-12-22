@@ -167,6 +167,12 @@ svg.drawn { display: block; overflow: visible; }
 /* Rooms AOD doesn't track (stairs, a pantry): the house, not a reading. */
 .room.untracked path { fill: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
 .room.untracked .name { font-weight: normal; fill: var(--secondary-text-color); }
+/* Open ground: quiet, thin-edged and without walls. Green like the sketch's,
+   never the occupancy colour; before the states, so someone there still shows. */
+.room.outdoor path { fill: color-mix(in srgb, var(--green-color, #4caf50) 13%, var(--card-background-color, #fff));
+  stroke: color-mix(in srgb, var(--green-color, #4caf50) 55%, var(--card-background-color, #fff)); stroke-width: 1; }
+.room.untracked.outdoor path { fill: color-mix(in srgb, var(--green-color, #4caf50) 13%, var(--card-background-color, #fff)); }
+.room.outdoor:focus-visible path { stroke: var(--primary-color); stroke-width: 3; }
 .room.s-active path { fill: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff)); }
 .room.s-still path, .room.s-occupied path { fill: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff)); }
 .room.s-active .detail, .room.s-still .detail, .room.s-occupied .detail { fill: var(--primary-text-color); }
@@ -200,6 +206,16 @@ svg.drawn { display: block; overflow: visible; }
 .opening-edit .o-opening.selected { fill-opacity: 0.25; stroke-opacity: 1; }
 .editor .hint.long { flex-basis: 100%; }
 .offplan .chip.add ha-icon { --mdc-icon-size: 16px; }
+.offplan .chip[aria-disabled="true"] { opacity: 0.5; cursor: progress; }
+.offplan input, .offplan select { font: inherit; font-size: var(--ha-font-size-m, 14px); height: 32px; box-sizing: border-box;
+  padding: 4px 8px; max-width: 100%; color: var(--primary-text-color); background: var(--card-background-color, #fff);
+  border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-sm, 4px); }
+.offplan input:focus-visible, .offplan select:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+.room-controls { display: flex; flex-wrap: wrap; flex-basis: 100%; align-items: end; gap: var(--ha-space-3, 12px);
+  border-block-start: 1px solid var(--divider-color); padding-block-start: var(--ha-space-3, 12px); }
+.room-controls.confirm { align-items: center; color: var(--primary-text-color); }
+.editor label.check { flex-direction: row; align-items: center; gap: var(--ha-space-2, 8px); min-height: 36px;
+  font-size: var(--ha-font-size-m, 14px); color: var(--primary-text-color); }
 .offplan { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px);
   margin-block-start: var(--ha-space-4, 16px); font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
 .offplan .chip { font: inherit; display: inline-flex; gap: 6px; align-items: center; cursor: pointer;
@@ -208,6 +224,8 @@ svg.drawn { display: block; overflow: visible; }
 .offplan .chip.s-active { background: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff)); border-color: ${OCCUPIED}; }
 .offplan .chip.s-still, .offplan .chip.s-occupied { background: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff)); }
 .offplan .chip:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+.legend .k-outdoor { background: color-mix(in srgb, var(--green-color, #4caf50) 13%, var(--card-background-color, #fff));
+  border-color: color-mix(in srgb, var(--green-color, #4caf50) 55%, var(--card-background-color, #fff)); }
 .legend .k-untracked { background: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
 @media (prefers-reduced-motion: reduce) {
   .room path { transition: none; }

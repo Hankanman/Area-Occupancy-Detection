@@ -63,6 +63,7 @@ const FLOOR_PLAN_DISMISS = "area_occupancy/floor_plan/dismiss_suggestion";
 const FLOOR_PLAN_OUTLINE = "area_occupancy/floor_plan/save_outline";
 const FLOOR_PLAN_OPENING = "area_occupancy/floor_plan/save_opening";
 const FLOOR_PLAN_DELETE_OPENING = "area_occupancy/floor_plan/delete_opening";
+const FLOOR_PLAN_DELETE_ROOM = "area_occupancy/floor_plan/delete_room";
 const AREA = "area_occupancy/area";
 const SETUP = "area_occupancy/area/setup";
 const SETUP_SAVE = "area_occupancy/area/setup/save";
@@ -1285,6 +1286,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._content.addEventListener("outline-save", (event) => this._saveOutline(event.detail ?? {}));
     this._content.addEventListener("opening-save", (event) => this._saveOpening(event.detail ?? {}));
     this._content.addEventListener("opening-delete", (event) => this._deleteOpening(event.detail ?? {}));
+    this._content.addEventListener("room-delete", (event) => this._deleteRoom(event.detail ?? {}));
     this._content.addEventListener("wa-tab-show", (event) => {
       if (!event.target.classList.contains("area-picker")) return;
       this._selectArea(event.detail?.name);
@@ -2749,8 +2751,27 @@ class AreaOccupancyPanel extends HTMLElement {
     if (this._tab === "plan") this._renderContent();
   }
 
+  /**
+   * Whether the plan is drawn only because areas were taken off it, so the
+   * sketch can be had back without adding them again.
+   */
+  _sketchHidden() {
+    const data = this._plan.data;
+    return Boolean(this._hass?.user?.is_admin && data?.areas_removed && !isDrawn({ ...data, areas_removed: false }));
+  }
+
+  /** Back to the sketch, the arrangement as it was: it shows every area. */
+  async _restoreSketch() {
+    const { data } = this._plan;
+    this._plan.outlines = false;
+    this._plan.selection = null;
+    await this._savePlan(data.rooms ?? {}, data.measured ?? [], { forget_removed: true });
+    await this._fetchPlan();
+    this._renderPlanFrame();
+  }
+
   /** Keep where the rooms are now; {} goes back to the automatic layout. */
-  async _savePlan(rooms, measured = []) {
+  async _savePlan(rooms, measured = [], more = {}) {
     const state = this._plan;
     state.revision = (state.revision ?? 0) + 1;
     // In place: the element has drawn the move already, and keeping the
@@ -2763,7 +2784,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const before = state.saveError;
     state.saving = (state.saving ?? 0) + 1;
     try {
-      await this._hass.callWS({ type: FLOOR_PLAN_SAVE, rooms, measured });
+      await this._hass.callWS({ type: FLOOR_PLAN_SAVE, rooms, measured, ...more });
       state.saveError = null;
     } catch (err) {
       state.saveError = errorText(err);
@@ -2807,11 +2828,21 @@ class AreaOccupancyPanel extends HTMLElement {
     this._renderPlanFrame();
   }
 
-  /** Keep one room's new shape; the server checks it first. */
-  async _saveOutline({ area_id: areaId, points, measured, seq }) {
-    if (!areaId || !Array.isArray(points)) return;
+  /**
+   * Keep one room, new or changed: save_outline's own fields (room_id, or
+   * what a new one is of). The server checks it first.
+   */
+  async _saveOutline({ seq, ...room }) {
+    if (!Array.isArray(room.points)) return;
     this._plan.reshaped = true;
-    await this._changePlan({ type: FLOOR_PLAN_OUTLINE, area_id: areaId, points, measured: Boolean(measured) }, seq);
+    await this._changePlan({ type: FLOOR_PLAN_OUTLINE, ...room, measured: Boolean(room.measured) }, seq, (reply) => {
+      if (!room.room_id) this._planElement()?.roomSaved(reply.room_id, seq);
+    });
+  }
+
+  async _deleteRoom({ room_id: roomId, seq }) {
+    if (!roomId) return;
+    await this._changePlan({ type: FLOOR_PLAN_DELETE_ROOM, room_id: roomId }, seq);
   }
 
   /** Place a door or window, or keep a change to one; the server checks it. */
@@ -2836,7 +2867,9 @@ class AreaOccupancyPanel extends HTMLElement {
       const reply = await this._hass.callWS(message);
       kept?.(reply);
     } catch (err) {
-      this._planElement()?.outlineRefused(errorText(err), seq, message.type !== FLOOR_PLAN_OUTLINE);
+      // A change to one room is replaced by a later one; nothing else is.
+      const replaced = message.type === FLOOR_PLAN_OUTLINE && Boolean(message.room_id);
+      this._planElement()?.outlineRefused(errorText(err), seq, !replaced);
     } finally {
       state.saving -= 1;
     }
@@ -2851,6 +2884,8 @@ class AreaOccupancyPanel extends HTMLElement {
   /** Redraw the plan's card around a fresh element (its buttons changed). */
   _renderPlanFrame() {
     const plan = this._planElement();
+    // Once it's removed, what was picked and typed can't be asked of it.
+    if (plan && this._plan.outlines) this._plan.selection = plan.selection;
     if (plan) plan.remove(); // the fast path in _renderContent no longer applies
     this._renderContent();
   }
@@ -2863,7 +2898,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const state = this._plan;
     const data = state.data;
     if (!data) return "";
-    return JSON.stringify([data.source, data.drawn, state.saveError, state.suggestError, data.neighbour_suggestions ?? []]);
+    return JSON.stringify([data.source, data.drawn, !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, data.neighbour_suggestions ?? []]);
   }
 
   _renderPlan() {
@@ -2899,6 +2934,12 @@ class AreaOccupancyPanel extends HTMLElement {
             title="Give rooms any shape, and place doors and windows">${state.outlines ? "Done" : "Edit plan"}</ha-button>`
       );
     }
+    if (drawn && !fromNeon && !state.outlines && this._sketchHidden()) {
+      buttons.push(
+        `<ha-button appearance="plain" data-plan-action="sketch"
+            title="Show every area again, in the sketch">Back to the sketch</ha-button>`
+      );
+    }
     const actions = buttons.length ? `<div class="card-actions">${buttons.join("")}</div>` : "";
     return `
       <div class="section">
@@ -2915,7 +2956,7 @@ class AreaOccupancyPanel extends HTMLElement {
               kind until you measure them. Select a room for its details.`
               }
             </p>
-            ${state.outlines ? `<ha-alert alert-type="info">Drag a room to move it. Select it to drag its corners and walls. They stay square unless you hold Shift, and line up with the rooms next to them. Each change is checked and saved for everyone; one that would cross a wall or overlap another room is refused, with the reason. Select a wall to put a door or window on it, and link a door to its sensor to see it open and shut here.</ha-alert>` : ""}
+            ${state.outlines ? `<ha-alert alert-type="info">Drag a room to move it. Select it to drag its corners and walls. They stay square unless you hold Shift, and line up with the rooms next to them. Each change is checked and saved for everyone; one that would cross a wall or overlap another room is refused, with the reason. Select a wall to put a door or window on it, and link a door to its sensor to see it open and shut here. A selected room can be marked as outdoors or removed, and rooms are added from under the plan; that never changes which areas Area Occupancy tracks.</ha-alert>` : ""}
             ${state.editing ? `<ha-alert alert-type="info">Drag a wall to resize the rooms either side of it. Select a room to type in its measured width and depth; a measured room keeps its size. Drag a room onto another, or focus it and use the arrow keys, to swap the two. Changes that would part neighbours are refused. The plan is saved for everyone.</ha-alert>` : ""}
             ${state.saveError ? `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
             ${noNeighbours ? `<ha-alert alert-type="info">No area has neighbours set, so the rooms stand apart. Set them in each area's options under Adjacent Areas.</ha-alert>` : ""}
@@ -3303,6 +3344,8 @@ class AreaOccupancyPanel extends HTMLElement {
         this._savePlan({}).then(() => this._renderPlanFrame());
       } else if (planAction.dataset.planAction === "outlines") {
         this._toggleOutlines();
+      } else if (planAction.dataset.planAction === "sketch") {
+        this._restoreSketch();
       }
       return;
     }

@@ -183,7 +183,11 @@ def door_links(building: Mapping[str, Any]) -> list[Link]:
             if room is None:
                 continue
             others = [r for r in rooms if r is not room]
-            other = _beyond(opening, room, others, reach)
+            # Indoor rooms first: a NeonPlan garden can lie under the whole
+            # house, and would otherwise be what every door leads to.
+            other = _beyond(
+                opening, room, [r for r in others if not r.get("outdoor")], reach
+            ) or _beyond(opening, room, [r for r in others if r.get("outdoor")], reach)
             a, b = room.get("area_id"), other.get("area_id") if other else None
             if not a or not b or a == b:
                 continue

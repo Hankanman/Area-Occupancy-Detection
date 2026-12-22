@@ -2,29 +2,34 @@
 
 import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-plan-opening-edit.js";
 import { openingsLayer } from "./floor-plan-openings.js";
-import { firstRooms, focusedHandle, keptFloors, outlineBar, outlineLayer } from "./floor-plan-outline.js";
+import { focusedHandle, keptFloors, outlineBar, outlineLayer } from "./floor-plan-outline.js";
+import { addSection, roomControls, roomEditLayer } from "./floor-plan-rooms.js";
 import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
 import { drawnFloors, notOnPlan, pathOf, planBounds, wallThickness } from "./plan-geometry.js";
+
+/** The boxes whose typing a redraw must keep. */
+const TYPED = ["length", "opening-width", "room-name", "add-name"];
 
 /** Space round each floor while it's edited, to drag a room into (metres). */
 const EDIT_MARGIN = 1.5;
 
 /**
  * The stored plan as it is (#970): each floor's rooms as their own
- * outlines, to one scale. Read-only; rooms of AOD areas take their live
- * state, the rest are drawn as the house.
+ * outlines, to one scale. Rooms of AOD areas take their live state, the rest
+ * are drawn as the house, outdoor ones as open ground.
  */
 export function renderDrawn(el) {
   const plan = el._plan;
   const editing = el._outlines;
   // Redrawing replaces the handles: focus goes back to the same one. A
-  // length or width being typed is kept too.
+  // length, width or name being typed is kept too.
   const typing = editing ? el.shadowRoot.activeElement : null;
   const typed =
-    typing?.matches?.(".editor input") && typing.value !== typing.defaultValue
-      ? { name: typing.name, wall: el._outlineWall, opening: el._opening, value: typing.value }
+    typing && TYPED.includes(typing.name) && typing.value !== typing.defaultValue
+      ? { name: typing.name, value: typing.value, wall: el._outlineWall, opening: el._opening, room: el._outlineRoom }
       : null;
-  const focusAfter = typed ? null : el._focusAfter ?? (editing ? focusedHandle(el) : null);
+  // `_owed`: focus sent somewhere that couldn't take it yet.
+  const focusAfter = typed ? null : el._focusAfter ?? (editing ? (focusedHandle(el) ?? el._owed) : null);
   el._focusAfter = null;
   // The room and the opening being edited, as they're being drawn.
   const shaped = el._outlinePoints
@@ -35,7 +40,6 @@ export function renderDrawn(el) {
     : keptFloors(el);
   const building = editing ? { ...plan.building, floors: withDraft(el, shaped) } : plan.building;
   const floors = drawnFloors(building, plan.areas, plan.floors);
-  const editable = editing ? new Set([...firstRooms(plan).values()].map((r) => r.id)) : new Set();
   // The outside walls, drawn outward from the outlines, and the room they
   // need round the plan.
   const wall = wallThickness(plan.building);
@@ -60,7 +64,7 @@ export function renderDrawn(el) {
     const origin = el._frames[floor.id];
     const { width, height } = origin;
     const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
-    const view = { floor, px, origin, wall, editing, editable };
+    const view = { floor, px, origin, wall, editing };
     const title = floor.name
       ? `<div class="floor-title">${floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${escape(floor.name)}</div>`
       : "";
@@ -73,7 +77,7 @@ export function renderDrawn(el) {
                 <defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
                   <rect width="7" height="7" fill="var(--card-background-color, #fff)"></rect>
                   <line class="hatch-lines" x1="0" y1="0" x2="0" y2="7"></line></pattern></defs>
-                ${DRAWN_LAYERS.map((layer) => layer.svg(el, view)).join("\n                ")}
+                ${DRAWN_LAYERS.map((layer) => layer.svg?.(el, view) ?? "").join("\n                ")}
               </svg>
               <svg class="links pulses" width="${width}" height="${height}" aria-hidden="true"></svg>
             </div>
@@ -81,20 +85,21 @@ export function renderDrawn(el) {
         </section>`;
   });
   const missing = notOnPlan(plan.building, plan.areas);
-  const offplan = missing.length
-    ? `<div class="offplan"><span>${editing ? "Add to the plan:" : "Not on the plan:"}</span>${missing
-        .map((a) =>
-          editing
-            ? `<button class="chip add" data-add-room="${escape(a.area_id)}"><ha-icon icon="mdi:plus"></ha-icon><span>${escape(a.area_name)}</span></button>`
-            : `<button class="chip" data-area-id="${escape(a.area_id)}" data-area-name="${escape(a.area_name)}"><span>${escape(a.area_name)}</span><span class="pct"></span></button>`
+  const listed = missing.length
+    ? `<div class="offplan"><span>Not on the plan:</span>${missing
+        .map(
+          (a) =>
+            `<button class="chip" data-area-id="${escape(a.area_id)}" data-area-name="${escape(a.area_name)}"><span>${escape(a.area_name)}</span><span class="pct"></span></button>`
         )
         .join("")}</div>`
     : "";
-  const untracked = floors.some((f) => f.rooms.some((r) => !r.area));
+  const offplan = editing ? addSection(el) : listed;
+  const untracked = floors.some((f) => f.rooms.some((r) => !r.area && !r.outdoor));
+  const outdoor = floors.some((f) => f.rooms.some((r) => r.outdoor));
   // The bar above the plan stays as it is mid-drag, for the same reason:
   // another height would move the plan, and that would read as a drag.
   if (!el._dragging) {
-    el._bar = editing ? `<div class="note" role="status">${escape(el._note || "")}</div>${openingBar(el) || outlineBar(el, addButtons())}` : "";
+    el._bar = editing ? `<div class="note" role="status">${escape(el._note || "")}</div>${openingBar(el) || outlineBar(el, addButtons(), roomControls(el))}` : "";
   }
   el.shadowRoot.innerHTML = `
       ${el._bar ?? ""}
@@ -107,14 +112,17 @@ export function renderDrawn(el) {
         <span><i class="tile s-phantom" style="position:static;width:14px;height:10px;padding:0"></i>Motion it doesn't trust</span>
         <span><i class="k-hold"></i>Staying occupied</span>
         ${untracked ? `<span><i class="k-untracked"></i>Not tracked by Area Occupancy</span>` : ""}
+        ${outdoor ? `<span><i class="k-outdoor"></i>Outdoor</span>` : ""}
         <span class="scale">${plan.source === "neonplan" ? "From NeonPlan 3D, to scale" : "To scale"}</span>
       </div>`;
   el._fit();
   drawnUpdate(el);
   drawnStates(el);
+  el._owed = focusAfter;
   if (focusAfter) focusSoon(el, focusAfter);
-  if (typed && typed.wall === el._outlineWall && typed.opening === el._opening) {
-    const input = el.shadowRoot.querySelector(`.editor input[name="${typed.name}"]`);
+  const same = typed && typed.wall === el._outlineWall && typed.opening === el._opening && typed.room === el._outlineRoom;
+  if (same) {
+    const input = el.shadowRoot.querySelector(`input[name="${typed.name}"]`);
     if (input) {
       input.value = typed.value;
       input.focus({ preventScroll: true });
@@ -128,13 +136,25 @@ export function renderDrawn(el) {
  * try again for a few frames, unless focus has moved on meanwhile.
  */
 function focusSoon(el, selector, tries = 4) {
-  const target = el.shadowRoot.querySelector(selector);
+  // What had it may have gone (a room removed, a chip used up): the bar then.
+  const target = el.shadowRoot.querySelector(selector) ?? (el._outlines ? el.shadowRoot.querySelector(".editor") : null);
   if (!target) return;
-  target.focus({ preventScroll: true });
-  if (el.shadowRoot.activeElement === target || tries <= 0) return;
+  // A component not yet rendered (ha-switch) throws instead: it's tried again.
+  try {
+    target.focus({ preventScroll: true });
+  } catch (error) {
+    // Tried again below.
+  }
+  if (el.shadowRoot.activeElement === target || tries <= 0) {
+    el._owed = null;
+    return;
+  }
   requestAnimationFrame(() => {
     const active = el.shadowRoot.activeElement;
-    if (active && el.shadowRoot.contains(active)) return;
+    if (active && el.shadowRoot.contains(active)) {
+      el._owed = null;
+      return;
+    }
     focusSoon(el, selector, tries - 1);
   });
 }
@@ -147,7 +167,8 @@ function updateRooms(el) {
     const isRoom = node.classList.contains("room");
     const holding = live?.method === "tracker" && live?.tracker?.holding;
     const selected = isRoom && el._outlines && node.dataset.roomId === el._outlineRoom;
-    node.setAttribute("class", `${isRoom ? "room" : "chip"} s-${state.key}${holding ? " holding" : ""}${selected ? ` selected${el._outlineBad ? " bad" : ""}` : ""}`);
+    const ground = node.dataset.outdoor ? " outdoor" : "";
+    node.setAttribute("class", `${isRoom ? "room" : "chip"}${ground} s-${state.key}${holding ? " holding" : ""}${selected ? ` selected${el._outlineBad ? " bad" : ""}` : ""}`);
     const pct = live ? `${Math.round(Number(live.probability ?? 0) * 100)}%` : "";
     const detail = node.querySelector(isRoom ? ".detail" : ".pct");
     if (detail) detail.textContent = isRoom ? [state.label, pct].filter(Boolean).join(" · ") : pct;
@@ -155,44 +176,62 @@ function updateRooms(el) {
   }
 }
 
-/** The walls under the rooms: every outline drawn a wall thick. */
-const wallsLayer = {
-  svg(el, { floor, origin, wall }) {
-    return `<g class="walls" style="stroke-width:${2 * wall * PX_PER_M}px">${floor.rooms
-      .map((room) => `<path d="${pathOf(room.points, origin, PX_PER_M)}"></path>`)
-      .join("")}</g>`;
-  },
-};
-
-/** The rooms themselves, and their live state. */
-const roomsLayer = {
-  svg(el, { floor, px, origin, editing, editable }) {
-    // One being dragged goes on top, so it can be seen over another.
-    const dragged = (room) => Boolean(editing && el._dragging && room.id === el._outlineRoom);
-    return [...floor.rooms]
-      .sort((a, b) => dragged(a) - dragged(b))
-      .map((room) => {
-        const [lx, ly] = px(room.label);
-        const tracked = Boolean(room.area);
-        if (tracked) {
-          el._floorOf.set(room.area_id, floor.id);
-          el._labels.set(room.area_id, [lx, ly]);
-        }
-        const attrs = tracked
-          ? ` data-area-id="${escape(room.area_id)}" data-area-name="${escape(room.area.area_name)}" tabindex="0" role="button"${
-              editable.has(room.id) ? ` data-room-id="${escape(room.id)}"` : ""
-            }`
-          : ` aria-label="${escape(room.name)}"`;
-        // A small room (a WC) shows its name alone.
-        const detail = tracked && room.size >= 2.5 ? `<text class="detail" x="${lx}" y="${ly + 16}"></text>` : "";
-        return `
-            <g class="room${tracked ? "" : " untracked"}${editing && room.id === el._outlineRoom ? ` selected${el._outlineBad ? " bad" : ""}` : ""}"${attrs}>
+/** One room: its outline, name and, if AOD tracks it, its figures. */
+function roomSvg(el, { floor, px, origin, editing }, room) {
+  const [lx, ly] = px(room.label);
+  const tracked = Boolean(room.area);
+  if (tracked) {
+    el._floorOf.set(room.area_id, floor.id);
+    // An area with a room indoors and one out: the pulse ends indoors.
+    if (!room.outdoor || !el._labels.has(room.area_id)) el._labels.set(room.area_id, [lx, ly]);
+  }
+  // While edited every room can be picked; otherwise only an area's opens.
+  const picks = editing ? ` data-room-id="${escape(room.id)}"` : "";
+  const attrs = tracked
+    ? ` data-area-id="${escape(room.area_id)}" data-area-name="${escape(room.area.area_name)}" tabindex="0" role="button"${picks}`
+    : `${picks}${editing ? ` tabindex="0" role="button"` : ""} aria-label="${escape(room.name)}"`;
+  // A small room (a WC) shows its name alone.
+  const detail = tracked && room.size >= 2.5 ? `<text class="detail" x="${lx}" y="${ly + 16}"></text>` : "";
+  const kind = `${tracked ? "" : " untracked"}${room.outdoor ? " outdoor" : ""}`;
+  return `
+            <g class="room${kind}${editing && room.id === el._outlineRoom ? ` selected${el._outlineBad ? " bad" : ""}` : ""}"${attrs}${room.outdoor ? ` data-outdoor="true"` : ""}>
               <title>${escape(room.name)}${tracked ? "" : " (not tracked by Area Occupancy)"}</title>
               <path d="${pathOf(room.points, origin, PX_PER_M)}"></path>
               <text class="name" x="${lx}" y="${detail ? ly - 2 : ly + 5}">${escape(room.name)}</text>
               ${detail}
             </g>`;
-      })
+}
+
+/** The room being dragged is drawn over the others, a garden included. */
+const dragged = (el, room) => Boolean(el._outlines && el._dragging && room.id === el._outlineRoom);
+
+/** Open ground (gardens, drives): under the house, with no walls. */
+const groundLayer = {
+  svg(el, view) {
+    return `<g class="ground">${view.floor.rooms
+      .filter((r) => r.outdoor && !dragged(el, r))
+      .map((room) => roomSvg(el, view, room))
+      .join("")}</g>`;
+  },
+};
+
+/** The walls under the rooms: every indoor outline drawn a wall thick. */
+const wallsLayer = {
+  svg(el, { floor, origin, wall }) {
+    return `<g class="walls" style="stroke-width:${2 * wall * PX_PER_M}px">${floor.rooms
+      .filter((r) => !r.outdoor)
+      .map((room) => `<path d="${pathOf(room.points, origin, PX_PER_M)}"></path>`)
+      .join("")}</g>`;
+  },
+};
+
+/** The house's rooms, and every room's live state. */
+const roomsLayer = {
+  svg(el, view) {
+    return view.floor.rooms
+      .filter((r) => !r.outdoor || dragged(el, r))
+      .sort((a, b) => dragged(el, a) - dragged(el, b))
+      .map((room) => roomSvg(el, view, room))
       .join("");
   },
   update: updateRooms,
@@ -211,18 +250,18 @@ const roomsLayer = {
  *
  * - `svg(el, view)`: its markup for one floor, normally one `<g>` with a class
  *   of its own. `view` is {floor (from drawnFloors), px ([x, z] metres to
- *   pixels), origin, wall (thickness, metres), editing, editable (room ids)}.
+ *   pixels), origin, wall (thickness, metres), editing}.
  * - `margin(floor, wall)`: metres it needs drawn round the floor's rooms.
  * - `update(el)`: the live areas (el._live) changed, or the plan was redrawn.
  * - `states(el)`: Home Assistant's states (el._hass) changed, or a redraw.
- * - `click`, `change`, `key` and `pointerdown`, each `(el, event)`: true when
+ * - `click`, `change`, `input`, `key` and `pointerdown`, each `(el, event)`: true when
  *   the event was its own, which stops the layers below (and, for a click,
  *   the room's area being opened) from seeing it.
  *
  * The editors stay on top: while they are on, the shape editor takes every key
  * and press the door and window editor above it leaves.
  */
-export const DRAWN_LAYERS = [wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer];
+export const DRAWN_LAYERS = [groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer];
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {

@@ -71,12 +71,15 @@ export function edgeDistance(points, x, z) {
 /**
  * Where a room's name goes: the point deepest inside its outline, so an
  * L-shaped room's label sits in one of its arms, never in the corner it
- * doesn't have. A grid search, refined round the best point found.
+ * doesn't have. A grid search, refined round the best point found. It keeps
+ * out of the `avoid` outlines (the house, over a garden that surrounds it).
  */
-export function labelPoint(points) {
+export function labelPoint(points, avoid = []) {
   const box = bounds(points);
+  const inside = (x, z) => contains(points, x, z) && !avoid.some((other) => contains(other, x, z));
+  const depthAt = (x, z) => Math.min(edgeDistance(points, x, z), ...avoid.map((other) => edgeDistance(other, x, z)));
   let best = [(box.minX + box.maxX) / 2, (box.minZ + box.maxZ) / 2];
-  let bestDepth = contains(points, ...best) ? edgeDistance(points, ...best) : -1;
+  let bestDepth = inside(...best) ? depthAt(...best) : -1;
   // A seed inside the outline, for arms too thin for the first grid: just
   // inside each wall's middle, on whichever side is the room.
   for (let i = 0; i < points.length && bestDepth < 0; i += 1) {
@@ -87,9 +90,9 @@ export function labelPoint(points) {
     const step = Math.min(0.05, len / 4);
     for (const side of [1, -1]) {
       const p = [(ax + bx) / 2 - (side * (bz - az) * step) / len, (az + bz) / 2 + (side * (bx - ax) * step) / len];
-      if (contains(points, ...p)) {
+      if (inside(...p)) {
         best = p;
-        bestDepth = edgeDistance(points, ...p);
+        bestDepth = depthAt(...p);
         break;
       }
     }
@@ -103,8 +106,8 @@ export function labelPoint(points) {
       for (let j = 0; j <= 16; j += 1) {
         const x = cx + i * cellX;
         const z = cz + j * cellZ;
-        if (!contains(points, x, z)) continue;
-        const depth = edgeDistance(points, x, z);
+        if (!inside(x, z)) continue;
+        const depth = depthAt(x, z);
         if (depth > bestDepth) {
           bestDepth = depth;
           best = [x, z];
@@ -115,23 +118,25 @@ export function labelPoint(points) {
     cellX /= 8;
     cellZ /= 8;
   }
-  return best;
+  // Nothing of it shows: label it as if it lay on its own.
+  return bestDepth < 0 && avoid.length ? labelPoint(points) : best;
 }
 
 /**
  * Whether the page draws the stored plan as it is, rather than its own
- * sketch: when NeonPlan is the source, or when AOD's plan has a room its
- * rectangle editor doesn't hold. That is a room on no area (stairs, say),
- * or one of AOD's areas whose room isn't a rectangle. A room of an area AOD
- * no longer has is left out: it would otherwise take the editor away for
- * good, with nothing on the page to remove it.
+ * sketch: when NeonPlan is the source, when an AOD area has been taken off
+ * the plan (`areas_removed`: the sketch shows every area, and would put it
+ * back), or when AOD's plan has a room its
+ * rectangle editor doesn't hold. That is a room on no area or on one AOD
+ * doesn't track (a cupboard, a hallway), or one of AOD's areas whose room
+ * is outdoors or not a rectangle.
  *
  * Decided once per fetch (the panel keeps it as `drawn`): a save changes
  * the rectangles before the plan is fetched again.
  */
 export function isDrawn(plan) {
   if (!plan?.building) return false;
-  if (plan.source === "neonplan") return true;
+  if (plan.source === "neonplan" || plan.areas_removed) return true;
   const held = plan.rooms || {};
   const aod = new Set((plan.areas || []).map((a) => a.area_id));
   const seen = new Set();
@@ -144,8 +149,7 @@ export function isDrawn(plan) {
   const doors = new Set((plan.building.floors || []).flatMap((f) => placeOpenings(f, wall).map((o) => o.room_id)));
   return (plan.building.floors || []).some((f) =>
     (f.rooms || []).some((r) => {
-      if (!r.area_id) return true;
-      if (!aod.has(r.area_id)) return false;
+      if (!r.area_id || !aod.has(r.area_id)) return true;
       if (!Object.hasOwn(held, r.area_id) || seen.has(r.area_id) || doors.has(r.id)) return true;
       seen.add(r.area_id);
       return false;
@@ -156,6 +160,8 @@ export function isDrawn(plan) {
 /**
  * The floors to draw, the top floor first (as a building reads), each with
  * its rooms: outline, label point, and the AOD area it shows, if any.
+ * Outdoor rooms come first, so they are drawn under the house, the largest
+ * of them first, so one that lies on another doesn't hide it.
  * `areas` is the floor_plan reply's AOD areas; `haFloors` its HA floors.
  */
 export function drawnFloors(building, areas, haFloors = []) {
@@ -166,20 +172,27 @@ export function drawnFloors(building, areas, haFloors = []) {
     .sort((a, b) => (b.elevation ?? 0) - (a.elevation ?? 0))
     .map((floor) => {
       const ha = floor.ha_floor ? floorName.get(floor.ha_floor) : null;
+      const order = [...floor.rooms].sort(
+        (a, b) => Boolean(b.outdoor) - Boolean(a.outdoor) || (a.outdoor ? polygonArea(b.points) - polygonArea(a.points) : 0)
+      );
       return {
         id: floor.id,
         name: ha?.name || floor.name || "",
         icon: ha?.icon || null,
         openings: floor.openings || [],
-        rooms: floor.rooms.map((room) => {
+        rooms: order.map((room, i) => {
           const area = room.area_id ? aod.get(room.area_id) || null : null;
+          const outdoor = room.outdoor === true;
+          // What is drawn over open ground: the smaller ground, and the house.
+          const over = outdoor ? order.slice(i + 1).map((r) => r.points) : [];
           return {
             id: room.id,
             name: area?.area_name || room.name || "",
             area_id: room.area_id || null,
             area,
             points: room.points,
-            label: labelPoint(room.points),
+            outdoor,
+            label: labelPoint(room.points, over),
             size: polygonArea(room.points),
           };
         }),
@@ -197,8 +210,8 @@ export const wallThickness = (building) => Math.min(0.6, Math.max(0.05, Number(b
  * - `c`, the middle on the room's side of the wall;
  * - `u`, along the wall;
  * - `n`, into the room;
- * - `depth`, through the wall: to the next room when there is one within
- *   `wall`, else `wall` (an outside wall);
+ * - `depth`, through the wall: to the next room indoors when there is one
+ *   within `wall`, else `wall` (an outside wall, open ground beyond or not);
  * - `toHinge`, from the middle towards the hinge;
  * - `beyond`, the id of the room through the wall, or null (outside);
  * - `edge`, `offset` and `length`, the wall, the middle along it as drawn, and
@@ -230,21 +243,24 @@ export function placeOpenings(floor, wall) {
     // Into the room, from the outline's winding: a probe beside the wall
     // can land on the next wall when the opening sits in a corner.
     const n = signedArea(pts) > 0 ? [-u[1], u[0]] : [u[1], -u[0]];
-    // Through the wall: the first step that lands in another room.
+    // Through the wall: the first step that lands in another room. Indoor
+    // rooms first, as the server has it: a garden can lie under the house.
     const others = (floor.rooms || []).filter((r) => r !== room && (r.points || []).length >= 3);
     let depth = wall;
     let beyond = null;
     // Counted in whole centimetres, as the server does: adding 0.01 up drifts
     // past the last step.
-    for (let k = 1; k <= Math.round(wall * 100); k += 1) {
-      const d = k / 100;
-      const x = c[0] - n[0] * d;
-      const z = c[1] - n[1] * d;
-      const far = others.find((r) => contains(r.points, x, z));
-      if (far) {
-        depth = d;
-        beyond = far.id;
-        break;
+    for (const rooms of [others.filter((r) => !r.outdoor), others.filter((r) => r.outdoor)]) {
+      for (let k = 1; k <= Math.round(wall * 100) && beyond === null; k += 1) {
+        const d = k / 100;
+        const x = c[0] - n[0] * d;
+        const z = c[1] - n[1] * d;
+        const far = rooms.find((r) => contains(r.points, x, z));
+        if (far) {
+          // Open ground can lie under the wall: it's cut right through.
+          depth = far.outdoor ? wall : d;
+          beyond = far.id;
+        }
       }
     }
     // Hinge "as seen from the room": facing the wall (-n), left is (-n.z, n.x).
