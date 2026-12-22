@@ -64,9 +64,13 @@ def owned_file(media_content_id: str) -> tuple[str, str] | None:
 def _number(value: object, low: float, high: float) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    if not (math.isfinite(value) and low <= value <= high):
+    try:
+        number = float(value)
+    except OverflowError:  # an int past float's range
         return None
-    return float(value)
+    if not (math.isfinite(number) and low <= number <= high):
+        return None
+    return number
 
 
 def clean_image(raw: object) -> dict[str, Any] | None:
@@ -82,7 +86,7 @@ def clean_image(raw: object) -> dict[str, Any] | None:
         return None
     if x is None or z is None or scale is None:
         return None
-    rotation = _number(image.get("rotation", 0), -1e6, 1e6) or 0.0
+    rotation = _number(image.get("rotation", 0), -math.inf, math.inf) or 0.0
     opacity = _number(image.get("opacity"), MIN_OPACITY, 1)
     cleaned: dict[str, Any] = {
         "media_content_id": content_id,
@@ -103,13 +107,18 @@ def find_floor(building: dict[str, Any], floor_id: str) -> dict[str, Any] | None
     return next((f for f in building.get("floors", []) if f["id"] == floor_id), None)
 
 
-def pictures_in(building: dict[str, Any]) -> set[str]:
-    """Every picture a floor of the plan uses."""
+def pictures_by_floor(building: dict[str, Any]) -> dict[str, Any]:
+    """Each floor's picture, for the floors that have one."""
     return {
-        floor[IMAGE_KEY]["media_content_id"]
+        floor["id"]: floor[IMAGE_KEY]
         for floor in building.get("floors", [])
         if IMAGE_KEY in floor
     }
+
+
+def pictures_in(building: dict[str, Any]) -> set[str]:
+    """Every picture a floor of the plan uses."""
+    return {p["media_content_id"] for p in pictures_by_floor(building).values()}
 
 
 def with_pictures(page: dict[str, Any], building: dict[str, Any]) -> None:

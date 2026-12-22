@@ -90,7 +90,7 @@ def test_a_floor_keeps_its_picture_and_drops_a_broken_one() -> None:
     assert _building(IMAGE)["floors"][0]["plan_image"]["x"] == 1.0
     assert "plan_image" not in _building({"x": 1})["floors"][0]
     # The last room going leaves the floor, so the picture can be traced again.
-    removed = remove_room(_building(IMAGE), "a")
+    removed = remove_room(_building(IMAGE), "a", set())
     assert removed is not None
     assert removed[0]["floors"][0]["plan_image"]["media_content_id"] == CONTENT_ID
 
@@ -102,3 +102,9 @@ def test_the_page_gets_a_picture_only_when_asked_for() -> None:
     with_pictures(page, building)
     assert page["floors"][0]["plan_image"]["owned"] is True
     assert "owned" not in building["floors"][0]["plan_image"]
+
+
+def test_a_number_too_big_for_a_float_drops_only_the_picture() -> None:
+    for field in ("x", "z", "scale", "rotation", "opacity"):
+        cleaned = _building({**IMAGE, field: 10**400})
+        assert cleaned["floors"][0]["rooms"], field

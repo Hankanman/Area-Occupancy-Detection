@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
+import errno
 import json
 from pathlib import Path
+import threading
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -14,10 +17,16 @@ from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.neonplan import NEONPLAN_STORE_KEY
 from custom_components.area_occupancy.panel import async_register_panel
-from custom_components.area_occupancy.panel_floor_plan_image import FloorPlanImageView
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import area_registry as ar
+from custom_components.area_occupancy.panel_floor_plan import plan_change
+from custom_components.area_occupancy.panel_floor_plan_image import (
+    FloorPlanImageView,
+    _unlink,
+)
+from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.helpers import area_registry as ar, floor_registry as fr
+from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
+from homeassistant.util.file import WriteError
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 JPEG = b"\xff\xd8\xff\xe0" + b"0" * 64
@@ -246,3 +255,239 @@ async def test_neonplans_plan_takes_no_pictures(plan: Any, tmp_path: Path) -> No
     for command in ("/remove_image", "/set_image"):
         assert (await call(command, floor_id=floor))["error"]["code"] == "read_only"
     assert _files(media) == []
+
+
+MODULE = "custom_components.area_occupancy.panel_floor_plan_image"
+
+
+async def _fail_write(self: Any, data: Any) -> None:
+    raise WriteError("disk full")
+
+
+def _stored(hass_storage: dict[str, Any]) -> Any:
+    return hass_storage["area_occupancy.floor_plan"]["data"]["floors"][0].get(
+        "plan_image"
+    )
+
+
+async def test_a_plan_that_didnt_save_keeps_its_picture_file(
+    plan: Any, hass_storage: dict[str, Any]
+) -> None:
+    call, http, floor, media = plan
+    _, body = await _upload(http, floor, PNG)
+    first = body["plan_image"]["media_content_id"]
+    name = first.rsplit("/", 1)[1]
+    # HA's Store logs a failed write and returns: nothing raises.
+    with patch.object(Store, "_async_write_data", _fail_write):
+        assert (await _upload(http, floor, JPEG))[0] == 500
+        assert _files(media) == [name]
+        for command in ("/remove_image", "/set_image"):
+            reply = await call(
+                command,
+                floor_id=floor,
+                **({"opacity": 0.3} if command == "/set_image" else {}),
+            )
+            assert reply["error"]["code"] == "save_failed"
+    assert _files(media) == [name]
+    assert _stored(hass_storage)["media_content_id"] == first
+
+
+@pytest.mark.parametrize("wanted", ["upstairs", "aod-home"])
+async def test_a_floor_with_no_room_takes_a_picture(
+    hass: HomeAssistant, plan: Any, wanted: str
+) -> None:
+    call, http, _, media = plan
+    if wanted == "upstairs":
+        wanted = fr.async_get(hass).async_create("Upstairs", level=1).floor_id
+    else:
+        # The one room is on no floor: take it off first, so there's no home floor.
+        room = (await call())["result"]["building"]["floors"][0]["rooms"][0]["id"]
+        assert (await call("/delete_room", room_id=room))["success"]
+    status, _ = await _upload(http, wanted, PNG)
+    assert status == 200
+    floors = (await call())["result"]["building"]["floors"]
+    made = next(f for f in floors if f["id"] == wanted)
+    assert made["rooms"] == []
+    assert made["plan_image"]["owned"] is True
+    # Taking the picture off leaves nothing to keep the floor for.
+    assert (await call("/remove_image", floor_id=wanted))["result"]["deleted"]
+    floors = (await call())["result"]["building"]["floors"]
+    assert wanted not in [f["id"] for f in floors]
+    assert _files(media) == []
+
+
+async def test_the_public_document_has_no_picture(plan: Any) -> None:
+    call, http, floor, _ = plan
+    assert (await _upload(http, floor, PNG))[0] == 200
+    document = (await call("/get"))["result"]
+    text = json.dumps(document)
+    assert "plan_image" not in text
+    assert "media-source" not in text
+
+
+async def test_a_half_written_picture_is_removed(plan: Any) -> None:
+    _, http, floor, media = plan
+    real = Path.open
+
+    def opener(self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        handle = real(self, mode, *args, **kwargs)
+        if mode == "xb":
+            write = handle.write
+
+            def full(data: bytes) -> int:
+                write(data[:10])
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            handle.write = full
+        return handle
+
+    with patch.object(Path, "open", opener):
+        assert (await _upload(http, floor, PNG))[0] == 500
+    assert _files(media) == []
+
+
+async def test_a_client_that_goes_away_leaves_no_orphan(plan: Any) -> None:
+    call, http, floor, media = plan
+    started, release = threading.Event(), threading.Event()
+    real = Path.mkdir
+
+    def slow(self: Path, *args: Any, **kwargs: Any) -> None:
+        if self.name == "floor_plans":
+            started.set()
+            release.wait(5)
+        real(self, *args, **kwargs)
+
+    with patch.object(Path, "mkdir", slow):
+        task = asyncio.create_task(_upload(http, floor, PNG))
+        async with asyncio.timeout(5):
+            while not started.is_set():
+                await asyncio.sleep(0.01)
+        task.cancel()
+        await asyncio.sleep(0.2)
+        release.set()
+        await asyncio.sleep(0.5)
+    image = (await call())["result"]["building"]["floors"][0].get("plan_image")
+    # Whichever way it ends, file and plan agree.
+    assert _files(media) == (
+        [image["media_content_id"].rsplit("/", 1)[1]] if image else []
+    )
+
+
+async def test_values_are_refused_or_taken_as_they_are_meant(plan: Any) -> None:
+    call, http, floor, _ = plan
+    assert (await _upload(http, floor, PNG))[0] == 200
+    reply = await call("/set_image", floor_id=floor, rotation=3600090)
+    assert reply["result"]["plan_image"]["rotation"] == 90.0
+    for field in ("x", "z", "scale", "rotation", "opacity"):
+        reply = await call("/set_image", floor_id=floor, **{field: True})
+        assert not reply["success"], field
+
+
+async def test_an_upload_is_refused_before_it_has_all_arrived(plan: Any) -> None:
+    _, http, floor, media = plan
+    never = asyncio.Event()
+
+    async def endless() -> Any:
+        yield PNG
+        await never.wait()
+
+    with patch(f"{MODULE}.MAX_IMAGE_BYTES", 32):
+        async with asyncio.timeout(5):
+            reply = await http.post(
+                f"/api/{DOMAIN}/floor_plan/image",
+                params={"floor_id": floor, **PLACE},
+                data=endless(),
+            )
+    assert reply.status == 413
+    never.set()
+    assert _files(media) == []
+
+
+def test_only_a_plain_file_inside_the_media_folder_is_deleted(tmp_path: Path) -> None:
+    base = tmp_path / "media"
+    folder = base / "area_occupancy/floor_plans"
+    folder.mkdir(parents=True)
+    (folder / "kept.png").write_bytes(PNG)
+    (folder / "link.png").symlink_to(folder / "kept.png")
+    assert _unlink(base, "link.png") is False
+    assert (folder / "link.png").is_symlink()
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "theirs.png").write_bytes(PNG)
+    (folder / "kept.png").unlink()
+    (folder / "link.png").unlink()
+    folder.rmdir()
+    folder.symlink_to(outside)
+    assert _unlink(base, "theirs.png") is False
+    assert (outside / "theirs.png").exists()
+
+
+async def test_changes_to_the_plan_take_turns(hass: HomeAssistant, plan: Any) -> None:
+    order: list[str] = []
+
+    async def change(name: str, wait: float) -> None:
+        async with plan_change(hass):
+            order.append(f"{name} in")
+            await asyncio.sleep(wait)
+            order.append(f"{name} out")
+
+    await asyncio.gather(change("a", 0.05), change("b", 0))
+    assert order == ["a in", "a out", "b in", "b out"]
+
+
+async def test_uploading_needs_signing_in(plan: Any, hass_client_no_auth: Any) -> None:
+    _, _, floor, media = plan
+    anonymous = await hass_client_no_auth()
+    assert (await _upload(anonymous, floor, PNG))[0] == 401
+    assert _files(media) == []
+
+
+async def test_nothing_is_taken_while_not_loaded(
+    hass: HomeAssistant, plan: Any
+) -> None:
+    _, http, floor, media = plan
+    hass.data.pop(DOMAIN)
+    assert (await _upload(http, floor, PNG))[0] == 503
+    assert _files(media) == []
+
+
+async def test_the_cap_itself_is_allowed_and_local_is_preferred(
+    hass: HomeAssistant, plan: Any, tmp_path: Path
+) -> None:
+    _, http, floor, media = plan
+    hass.config.media_dirs = {"recordings": str(tmp_path / "rec"), "local": str(media)}
+    with patch(f"{MODULE}.MAX_IMAGE_BYTES", len(PNG)):
+        status, body = await _upload(http, floor, PNG)
+    assert status == 200
+    assert body["plan_image"]["media_content_id"].startswith(
+        "media-source://media_source/local/"
+    )
+
+
+async def test_the_view_is_registered_once(hass: HomeAssistant, plan: Any) -> None:
+    with (
+        patch.object(hass.http, "register_view", Mock()) as register,
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    register.assert_not_called()
+
+
+async def test_nothing_is_deleted_while_home_assistant_stops(
+    hass: HomeAssistant, plan: Any
+) -> None:
+    call, http, floor, media = plan
+    assert (await _upload(http, floor, PNG))[0] == 200
+    running = hass.state
+    hass.set_state(CoreState.stopping)
+    try:
+        # The plan is only written as HA finishes: until then the file stays.
+        reply = await call("/remove_image", floor_id=floor)
+        assert reply["error"]["code"] == "save_failed"
+        assert len(_files(media)) == 1
+    finally:
+        hass.set_state(running)

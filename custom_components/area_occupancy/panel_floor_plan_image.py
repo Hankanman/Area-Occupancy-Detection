@@ -10,6 +10,7 @@ AOD can tell which files are its to delete.
 
 from __future__ import annotations
 
+import asyncio
 from http import HTTPStatus
 import logging
 from pathlib import Path
@@ -28,6 +29,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import VolDictType
 
 from .const import DOMAIN
+from .data.floor_plan import drop_if_empty
 from .data.plan_image import (
     IMAGE_FOLDER,
     IMAGE_KEY,
@@ -42,7 +44,13 @@ from .data.plan_image import (
     owned_file,
     pictures_in,
 )
-from .panel_floor_plan import finite, neonplan_is_source, plan_change, save_building
+from .panel_floor_plan import (
+    NUMBER,
+    neonplan_is_source,
+    picture_floor,
+    plan_change,
+    save_pictures,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -51,9 +59,10 @@ _LOGGER = logging.getLogger(__name__)
 
 _NEONPLAN: Final = "The floor plan comes from NeonPlan 3D"
 _NO_PICTURE: Final = "That floor has no picture"
+_NOT_SAVED: Final = "Couldn't save the floor plan; nothing was changed"
 
-_COORD = vol.All(vol.Coerce(float), finite, vol.Range(min=-1000, max=1000))
-_SCALE = vol.All(vol.Coerce(float), finite, vol.Range(min=MIN_SCALE, max=MAX_SCALE))
+_COORD = vol.All(NUMBER, vol.Range(min=-1000, max=1000))
+_SCALE = vol.All(NUMBER, vol.Range(min=MIN_SCALE, max=MAX_SCALE))
 _PLACE: Final = vol.Schema(
     {
         vol.Required("floor_id"): str,
@@ -76,8 +85,15 @@ def _write(base: Path, name: str, data: bytes) -> None:
     if not _inside(base, folder):
         raise ValueError("The picture folder leads outside the media folder")
     folder.mkdir(parents=True, exist_ok=True)
-    with (folder / name).open("xb") as file:
-        _ = file.write(data)
+    path = folder / name
+    file = path.open("xb")
+    try:
+        # Closing flushes, so a full disk can show there too.
+        with file:
+            _ = file.write(data)
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def _unlink(base: Path, name: str) -> bool:
@@ -155,40 +171,65 @@ class FloorPlanImageView(HomeAssistantView):
                 "Home Assistant has no media folder (media_dirs)", HTTPStatus.CONFLICT
             )
 
-        name = f"plan-{uuid4().hex}.{extension}"
-        async with plan_change(hass) as building:
-            floor = find_floor(building, place["floor_id"])
-            if floor is None:
-                return self.json_message("No such floor", HTTPStatus.NOT_FOUND)
-            before: dict[str, Any] = floor.get(IMAGE_KEY, {})
-            image = clean_image(
-                {
-                    "media_content_id": media_id(dir_id, name),
-                    "x": place["x"],
-                    "z": place["z"],
-                    "scale": place["scale"],
-                    "opacity": before.get("opacity"),
-                }
+        # Shielded: a client that goes away now mustn't leave a file that
+        # the plan doesn't name, or the old one behind.
+        status, body = await asyncio.shield(
+            hass.async_create_task(
+                _keep_picture(hass, place, bytes(data), dir_id, extension)
             )
-            try:
-                await hass.async_add_executor_job(
-                    _write, Path(dirs[dir_id]), name, bytes(data)
-                )
-            except (OSError, ValueError) as err:
-                _LOGGER.warning("Could not save a floor plan picture: %s", err)
-                return self.json_message(
-                    f"Couldn't write to the media folder: {err}",
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                )
-            floor[IMAGE_KEY] = image
-            try:
-                await save_building(hass, building)
-            except Exception:
-                _ = await hass.async_add_executor_job(_unlink, Path(dirs[dir_id]), name)
-                raise
-            if before:
-                _ = await _delete_unused(hass, building, before["media_content_id"])
-        return self.json({IMAGE_KEY: image})
+        )
+        if status is not HTTPStatus.OK:
+            return self.json_message(body, status)
+        return self.json({IMAGE_KEY: body})
+
+
+async def _keep_picture(
+    hass: HomeAssistant,
+    place: Mapping[str, Any],
+    data: bytes,
+    dir_id: str,
+    extension: str,
+) -> tuple[HTTPStatus, Any]:
+    """Write a picture, put it on its floor and delete the one it replaces.
+
+    Returns the status, with the picture as kept or what went wrong.
+    """
+    name = f"plan-{uuid4().hex}.{extension}"
+    base = Path(hass.config.media_dirs[dir_id])
+    async with plan_change(hass) as building:
+        floor = picture_floor(hass, building, place["floor_id"])
+        if floor is None:
+            return HTTPStatus.NOT_FOUND, "No such floor"
+        before: dict[str, Any] = floor.get(IMAGE_KEY, {})
+        image = clean_image(
+            {
+                "media_content_id": media_id(dir_id, name),
+                "x": place["x"],
+                "z": place["z"],
+                "scale": place["scale"],
+                "opacity": before.get("opacity"),
+            }
+        )
+        try:
+            await hass.async_add_executor_job(_write, base, name, data)
+        except (OSError, ValueError) as err:
+            _LOGGER.warning("Could not save a floor plan picture: %s", err)
+            return (
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                f"Couldn't write to the media folder: {err}",
+            )
+        floor[IMAGE_KEY] = image
+        saved = False
+        try:
+            saved = await save_pictures(hass, building)
+        finally:
+            if not saved:
+                _ = await hass.async_add_executor_job(_unlink, base, name)
+        if not saved:
+            return HTTPStatus.INTERNAL_SERVER_ERROR, _NOT_SAVED
+        if before:
+            _ = await _delete_unused(hass, building, before["media_content_id"])
+    return HTTPStatus.OK, image
 
 
 _SET_SCHEMA: VolDictType = {
@@ -198,10 +239,9 @@ _SET_SCHEMA: VolDictType = {
     vol.Optional("x"): _COORD,
     vol.Optional("z"): _COORD,
     vol.Optional("scale"): _SCALE,
-    vol.Optional("rotation"): vol.All(vol.Coerce(float), finite),
-    vol.Optional("opacity"): vol.All(
-        vol.Coerce(float), finite, vol.Range(min=MIN_OPACITY, max=1)
-    ),
+    # Any number of turns, kept as the angle it comes to.
+    vol.Optional("rotation"): vol.All(NUMBER, lambda degrees: degrees % 360),
+    vol.Optional("opacity"): vol.All(NUMBER, vol.Range(min=MIN_OPACITY, max=1)),
     vol.Optional("hidden"): bool,
 }
 
@@ -220,12 +260,16 @@ async def ws_floor_plan_set_image(
         return
     fields = {k: v for k, v in msg.items() if k not in ("id", "type", "floor_id")}
     image = None
+    saved = True
     async with plan_change(hass) as building:
         floor = find_floor(building, msg["floor_id"])
         if floor is not None and IMAGE_KEY in floor:
             image = clean_image({**floor[IMAGE_KEY], **fields})
             floor[IMAGE_KEY] = image
-            await save_building(hass, building)
+            saved = await save_pictures(hass, building)
+    if not saved:
+        connection.send_error(msg["id"], "save_failed", _NOT_SAVED)
+        return
     if image is None:
         connection.send_error(msg["id"], "not_found", _NO_PICTURE)
         return
@@ -255,12 +299,20 @@ async def ws_floor_plan_remove_image(
         return
     image = None
     deleted = False
+    saved = True
     async with plan_change(hass) as building:
         floor = find_floor(building, msg["floor_id"])
         if floor is not None and IMAGE_KEY in floor:
             image = floor.pop(IMAGE_KEY)
-            await save_building(hass, building)
-            deleted = await _delete_unused(hass, building, image["media_content_id"])
+            drop_if_empty(building, floor)
+            saved = await save_pictures(hass, building)
+            if saved:
+                deleted = await _delete_unused(
+                    hass, building, image["media_content_id"]
+                )
+    if not saved:
+        connection.send_error(msg["id"], "save_failed", _NOT_SAVED)
+        return
     if image is None:
         connection.send_error(msg["id"], "not_found", _NO_PICTURE)
         return

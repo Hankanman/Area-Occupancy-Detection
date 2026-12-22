@@ -413,6 +413,12 @@ def _keep_floor(floor: dict[str, Any]) -> bool:
     )
 
 
+def drop_if_empty(building: dict[str, Any], floor: dict[str, Any]) -> None:
+    """Take a floor off the plan once it holds nothing."""
+    if not _keep_floor(floor):
+        building["floors"].remove(floor)
+
+
 def _is_home_floor(floor: dict[str, Any]) -> bool:
     """AOD's floor for areas on no HA floor (suffixed if its id was taken)."""
     return floor["ha_floor"] is None and bool(
@@ -565,10 +571,10 @@ def find_room(
     )
 
 
-def _named_floor(
+def named_floor(
     plan: dict[str, Any], floor_id: str, context: PlanContext
 ) -> dict[str, Any] | None:
-    """The floor a new room was put on, by the plan's floor id or HA's."""
+    """The floor of this id, the plan's or HA's, added to the plan if need be."""
     for key in ("id", "ha_floor"):
         for floor in plan["floors"]:
             if floor[key] == floor_id:
@@ -625,7 +631,7 @@ def set_outline(
         floor = (
             _floor_to_use(plan, context.floor_for(area_id or ""))
             if floor_id is None
-            else _named_floor(plan, floor_id, context)
+            else named_floor(plan, floor_id, context)
         )
         if floor is None:
             return clean_building(building), "No such floor"

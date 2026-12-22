@@ -22,7 +22,7 @@ from homeassistant.components import websocket_api
 
 # Typed upstream with probatio's ``All`` left generic (see panel.py).
 from homeassistant.components.websocket_api import websocket_command  # pyright: ignore[reportUnknownVariableType]
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
     config_validation as cv,
@@ -47,12 +47,13 @@ from .data.floor_plan import (
     find_room,
     for_page,
     migrate_v1,
+    named_floor,
     rects_of,
     remove_room,
     set_outline,
 )
 from .data.neonplan import NEONPLAN_STORE_KEY, NeonPlanRead, parse_neonplan
-from .data.plan_image import with_pictures
+from .data.plan_image import pictures_by_floor, with_pictures
 from .data.plan_links import (
     DISMISSED_KEY,
     SUGGESTION_KEY,
@@ -142,9 +143,26 @@ async def plan_change(hass: HomeAssistant) -> AsyncGenerator[dict[str, Any]]:
         yield await _load_building(hass)
 
 
-async def save_building(hass: HomeAssistant, building: dict[str, Any]) -> None:
-    """Keep AOD's plan (inside ``plan_change``)."""
-    await _floor_plan_store(hass).async_save(building)
+async def save_pictures(hass: HomeAssistant, building: dict[str, Any]) -> bool:
+    """Keep AOD's plan (inside ``plan_change``); False if disk didn't get it.
+
+    HA's Store logs a write that fails and returns as if it hadn't, so the
+    pictures are read back before any file is let go.
+    """
+    store = _floor_plan_store(hass)
+    await store.async_save(building)
+    if hass.state is CoreState.stopping:
+        return False  # held for the last write, not on disk yet
+    return pictures_by_floor(await store.async_load() or {}) == pictures_by_floor(
+        building
+    )
+
+
+def picture_floor(
+    hass: HomeAssistant, building: dict[str, Any], floor_id: str
+) -> dict[str, Any] | None:
+    """The floor a picture goes under: one with no room yet is added."""
+    return named_floor(building, floor_id, _plan_context(hass))
 
 
 # NeonPlan 3D's plan, when it has one, is the plan's source (#965): read
@@ -735,9 +753,9 @@ def _not_bool(value: object) -> object:
     return value
 
 
-_NUMBER = vol.All(_not_bool, vol.Coerce(float), finite)
+NUMBER = vol.All(_not_bool, vol.Coerce(float), finite)
 # Set, or forgotten with null.
-_OPTIONAL_NUMBER = vol.Any(None, _NUMBER)
+_OPTIONAL_NUMBER = vol.Any(None, NUMBER)
 
 _FLOOR_PLAN_PLACEMENT_SCHEMA: VolDictType = {
     vol.Required("type"): f"{DOMAIN}/floor_plan/save_placement",
@@ -750,8 +768,8 @@ _FLOOR_PLAN_PLACEMENT_SCHEMA: VolDictType = {
         vol.Optional("entity_id"): vol.Any(None, cv.entity_id),
         vol.Optional("floor_id"): _ID,
         # Metres: x right, z down the plan, y above the floor.
-        vol.Optional("x"): _NUMBER,
-        vol.Optional("z"): _NUMBER,
+        vol.Optional("x"): NUMBER,
+        vol.Optional("z"): NUMBER,
         vol.Optional("y"): _OPTIONAL_NUMBER,
         # Heading (degrees clockwise, 0 down the plan), field of view, range.
         vol.Optional("rotation"): _OPTIONAL_NUMBER,
