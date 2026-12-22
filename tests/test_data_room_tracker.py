@@ -22,7 +22,11 @@ PIR = "binary_sensor.room_motion_1"
 
 
 def _steps(
-    on: list[list[int]], edge: list[int], neighbour: list[int] | None = None
+    on: list[list[int]],
+    edge: list[int],
+    neighbour: list[int] | None = None,
+    known: list[list[int]] | None = None,
+    neighbour_known: list[int] | None = None,
 ) -> rt.Steps:
     total = len(edge)
     return rt.Steps(
@@ -31,6 +35,10 @@ def _steps(
         neighbour=np.array(neighbour or [0] * total, dtype=np.int8),
         night=np.zeros(total, dtype=np.int8),
         observed=np.ones(total, dtype=np.int8),
+        known=None if known is None else np.array(known, dtype=bool),
+        neighbour_known=(
+            None if neighbour_known is None else np.array(neighbour_known, dtype=bool)
+        ),
     )
 
 
@@ -193,6 +201,17 @@ class TestEmptyLabels:
         labels = rt.empty_labels(_steps([pir], edge), [0], sleeping=False)
         assert labels[phantom] == 1
         assert labels[arrival] == -1
+
+    def test_an_unreadable_channel_does_not_make_a_quiet_label(self) -> None:
+        quiet = round(5 * 3600 / STEP)
+        total = quiet + 20
+        pir = [1] * 10 + [0] * quiet + [1] * 10
+        known = [[1] * total]
+        known[0][10 + quiet // 2] = 0
+        labels = rt.empty_labels(
+            _steps([pir], [0] * total, known=known), [0], sleeping=False
+        )
+        assert not (labels == 1).any()
 
 
 class TestBehaviour:
@@ -399,6 +418,26 @@ class TestHistory:
         assert steps.edge.tolist() == [0, 0, 0, 1]
         assert steps.neighbour.tolist() == [0, 0, 0, 1]
 
+    def test_readability_round_trips_and_legacy_records_are_readable(self) -> None:
+        history = rt.History()
+        history.append(
+            rt._record([False], False, False, [False], False),  # noqa: SLF001
+            T0,
+        )
+        restored = rt.History.from_dict(history.to_dict())
+        steps = restored.steps(1, None, None)
+        assert steps.known is not None
+        assert not steps.known[0, 0]
+        assert steps.neighbour_known is not None
+        assert not steps.neighbour_known[0]
+
+        legacy = rt.History(start=T0, runs=[[rt._record([False], False, False), 1]])  # noqa: SLF001
+        legacy_steps = legacy.steps(1, None, None)
+        assert legacy_steps.known is not None
+        assert legacy_steps.known[0, 0]
+        assert legacy_steps.neighbour_known is not None
+        assert legacy_steps.neighbour_known[0]
+
     def test_only_the_last_fortnight_is_kept(self) -> None:
         history = rt.History()
         limit = round(rt.HISTORY_DAYS * 86400 / STEP)
@@ -414,6 +453,72 @@ class TestHistory:
 
 
 class TestTracker:
+    def test_unreadable_channel_is_not_recorded_as_off(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
+        tracker.observe(
+            T0,
+            channel_on={PIR: None},
+            doors_open=False,
+            neighbour_present={},
+            night=False,
+            observed=True,
+        )
+        steps = tracker.state.history.steps(1, None, None)
+        assert steps.observed[-1]
+        assert steps.known is not None and not steps.known[0, -1]
+
+    def test_unknown_neighbour_baseline_is_not_an_onset(self) -> None:
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
+        for index, neighbour in enumerate((None, True)):
+            tracker.observe(
+                T0 + timedelta(seconds=index * STEP),
+                channel_on={PIR: False},
+                doors_open=False,
+                neighbour_present={"Hall": neighbour},
+                night=False,
+            )
+        steps = tracker.state.history.steps(1, None, None)
+        assert steps.edge.tolist() == [0, 0]
+        assert steps.neighbour_known is not None
+        assert steps.neighbour_known.tolist() == [False, True]
+
+    def test_fit_does_not_assign_unknown_predecessor_to_off_cell(self) -> None:
+        params = rt.TrackerParams(rt.initial_transitions(), [rt.initial_emissions()])
+        steps = _steps([[0, 1]], [0, 0], known=[[0, 1]])
+        emissions = rt._emission_matrix(params, steps)  # noqa: SLF001
+        assert np.allclose(emissions, 1.0)
+
+        fitted, _ = rt.fit(
+            params,
+            steps,
+            None,
+            iterations=1,
+            emission_prior=100,
+        )
+        assert np.array_equal(fitted.emissions[0], params.emissions[0])
+
+    def test_backfill_keeps_missing_channel_readings_unknown(self) -> None:
+        inputs = RoomInputs(
+            channels=[PIR],
+            kinds=[rt.KIND_PIR],
+            group=rt.GROUP_OTHER,
+            channel_on={PIR: Series()},
+            motion=[Series.from_changes([(T0, False)])],
+        )
+        tracker = replay(
+            inputs,
+            T0,
+            T0,
+            doors_open=lambda _: False,
+            sleep_start=None,
+            sleep_end=None,
+        )
+        steps = tracker.state.history.steps(1, None, None)
+        assert steps.observed[-1]
+        assert steps.known is not None and not steps.known[0, -1]
+
     def test_new_channels_start_the_room_over(self) -> None:
         room = Room()
         room.quiet(5)

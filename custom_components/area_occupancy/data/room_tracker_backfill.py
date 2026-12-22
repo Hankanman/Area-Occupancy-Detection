@@ -8,8 +8,7 @@ replaying them through the same :meth:`RoomTracker.observe` the coordinator
 calls on each tick.
 
 The replay sees raw states only: a sensor AOD flagged as stuck on counted as
-off live, but reads as active here. Media players that are unavailable read
-as off, as they do live.
+off live, but reads as active here. Unreadable channel states remain unknown.
 
 :func:`replay` is pure (no Home Assistant) and runs in an executor; the
 coordinator reads the recorder and turns each state into the values it
@@ -219,17 +218,21 @@ def replay(
             if doors
             else False
         )
-        present = {
-            name: any(cursor.advance(now) is True for cursor in cursors)
-            for name, cursors in neighbours.items()
-        }
+        present = {}
+        for name, cursors in neighbours.items():
+            readings = [cursor.advance(now) for cursor in cursors]
+            present[name] = (
+                True
+                if any(value is True for value in readings)
+                else False
+                if readings and all(value is False for value in readings)
+                else None
+            )
         readable = [cursor.advance(now) is not None for cursor in motion]
         observed = not motion or any(readable)
         tracker.observe(
             now,
-            channel_on={
-                entity_id: value is True for entity_id, value in values.items()
-            },
+            channel_on=values,
             doors_open=open_now,
             neighbour_present=present,
             night=is_night(now, sleep_start, sleep_end),

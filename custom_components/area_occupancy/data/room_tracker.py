@@ -35,6 +35,7 @@ Each room is a small hidden-state model, stepped every ``STEP_SECONDS``:
 
 The belief over the four states is updated causally (forward filtering) at
 every step; P(occupied) is ``P(ACTIVE) + P(STILL)``.
+An unavailable channel is unknown, not off.
 
 Where the numbers come from
 ---------------------------
@@ -368,8 +369,11 @@ class Steps:
         edge: ``(T,)`` a door of the room opened, or an adjacent room's
             sensors came on, at this step.
         neighbour: ``(T,)`` some adjacent room's sensors are on.
+        neighbour_known: ``(T,)`` the adjacent-room activity could be read.
         night: ``(T,)`` the step is in the sleep window.
         observed: ``(T,)`` the step was seen (not a break in the history).
+        known: ``(channels, T)`` whether each channel could be read. ``None``
+            means every observed channel is readable (legacy/test steps).
     """
 
     on: np.ndarray
@@ -377,6 +381,8 @@ class Steps:
     neighbour: np.ndarray
     night: np.ndarray
     observed: np.ndarray
+    neighbour_known: np.ndarray | None = None
+    known: np.ndarray | None = None
 
     @property
     def length(self) -> int:
@@ -384,13 +390,16 @@ class Steps:
         return int(self.edge.shape[0])
 
 
-def signal_at(on: np.ndarray, edge: np.ndarray) -> bool:
+def signal_at(
+    on: np.ndarray, edge: np.ndarray, fully_known: np.ndarray | None = None
+) -> bool:
     """The (gated) signal at the last step of a short window.
 
     Args:
         on: ``(channels, W)`` the channels over the last ``W`` steps, most
             recent last (``W`` up to ``SIGNAL_WINDOW_STEPS``).
         edge: ``(W,)`` the edges over the same steps.
+        fully_known: ``(W,)`` whether every channel was readable at each step.
 
     Returns:
         Whether someone could have come in or gone out just now: an edge in
@@ -411,7 +420,11 @@ def signal_at(on: np.ndarray, edge: np.ndarray) -> bool:
         return False
     for q in range(max(width - 1 - _ONSET_AFTER_STEPS, 1), width):
         went_quiet = bool((on[:, q - 1] & ~on[:, q]).any())
-        if went_quiet and edge[max(q - _ONSET_BACK_STEPS, 0) :].any():
+        if (
+            went_quiet
+            and (fully_known is None or fully_known[q])
+            and edge[max(q - _ONSET_BACK_STEPS, 0) :].any()
+        ):
             return True
     return False
 
@@ -421,6 +434,12 @@ def signal_series(steps: Steps) -> np.ndarray:
     on = steps.on.astype(bool)
     edge = steps.edge.astype(bool)
     observed = steps.observed.astype(bool)
+    known = (
+        np.ones(on.shape, dtype=bool)
+        if steps.known is None
+        else steps.known.astype(bool)
+    )
+    fully_known = np.asarray(known.all(axis=0), dtype=bool)
     out = np.zeros(steps.length, dtype=np.int8)
     for t in range(steps.length):
         # A step nobody saw coasts on the quiet transitions, as live does
@@ -428,7 +447,7 @@ def signal_series(steps: Steps) -> np.ndarray:
         if not observed[t]:
             continue
         lo = max(t + 1 - SIGNAL_WINDOW_STEPS, 0)
-        out[t] = signal_at(on[:, lo : t + 1], edge[lo : t + 1])
+        out[t] = signal_at(on[:, lo : t + 1], edge[lo : t + 1], fully_known[lo : t + 1])
     return out
 
 
@@ -467,6 +486,17 @@ def empty_labels(steps: Steps, pir: list[int], *, sleeping: bool) -> np.ndarray:
     labels = np.full(total, -1, dtype=np.int8)
     edge = steps.edge.astype(bool)
     observed = steps.observed.astype(bool)
+    known = (
+        np.ones(steps.on.shape, dtype=bool)
+        if steps.known is None
+        else steps.known.astype(bool)
+    )
+    fully_known = np.asarray(known.all(axis=0), dtype=bool)
+    neighbour_known = (
+        np.ones(total, dtype=bool)
+        if steps.neighbour_known is None
+        else steps.neighbour_known.astype(bool)
+    )
     back = _ONSET_BACK_STEPS
     after = _ONSET_AFTER_STEPS
 
@@ -475,7 +505,12 @@ def empty_labels(steps: Steps, pir: list[int], *, sleeping: bool) -> np.ndarray:
 
     def seen(lo: int, hi: int) -> bool:
         """Whether every step in ``[lo, hi)`` was observed (no restart)."""
-        return bool(observed[max(lo, 0) : max(hi, 0)].all())
+        start, end = max(lo, 0), max(hi, 0)
+        return bool(
+            observed[start:end].all()
+            and fully_known[start:end].all()
+            and neighbour_known[start:end].all()
+        )
 
     # 1. Between two visits.
     pir_on = np.asarray(
@@ -517,13 +552,13 @@ def empty_labels(steps: Steps, pir: list[int], *, sleeping: bool) -> np.ndarray:
     way_in = edge | steps.neighbour.astype(bool)
     hours = QUIET_EMPTY_HOURS_SLEEPING if sleeping else QUIET_EMPTY_HOURS
     quiet_steps = round(hours * 3600 / STEP_SECONDS)
-    for start, end in _runs(~any_on & steps.observed.astype(bool)):
+    for start, end in _runs(~any_on & observed & fully_known & neighbour_known):
         if end - start < quiet_steps or start == 0 or end >= total:
             continue
         labels[start + _QUIET_MARGIN_STEPS : end - _QUIET_MARGIN_STEPS] = 1
         k = end
         # The carry stops at a restart: anyone could have come in unseen.
-        while k < total and observed[k]:
+        while k < total and observed[k] and fully_known[k] and neighbour_known[k]:
             if (
                 any_on[k]
                 and not any_on[k - 1]
@@ -556,7 +591,11 @@ def presence_off_ignored(on: np.ndarray, kinds: list[str] | None) -> np.ndarray:
     return np.asarray(on[pir].astype(bool).any(axis=0), dtype=bool)
 
 
-def off_beside_held_ignored(on: np.ndarray, kinds: list[str] | None) -> np.ndarray:
+def off_beside_held_ignored(
+    on: np.ndarray,
+    kinds: list[str] | None,
+    known: np.ndarray | None = None,
+) -> np.ndarray:
     """``(channels, T)`` where a PIR or presence channel's "off" counts for nothing.
 
     Where another channel has stayed on (on at this step and the one
@@ -578,7 +617,13 @@ def off_beside_held_ignored(on: np.ndarray, kinds: list[str] | None) -> np.ndarr
         return out
     current = on.astype(bool)
     previous = np.concatenate((np.zeros((channels, 1), dtype=bool), current[:, :-1]), 1)
-    held = current & previous
+    readable = (
+        np.ones(current.shape, dtype=bool) if known is None else known.astype(bool)
+    )
+    previous_readable = np.concatenate(
+        (np.zeros((channels, 1), dtype=bool), readable[:, :-1]), 1
+    )
+    held = current & previous & readable & previous_readable
     held_count = held.sum(axis=0)
     for c, kind in enumerate(kinds[:channels]):
         if kind in (KIND_PIR, KIND_PRESENCE):
@@ -607,12 +652,16 @@ def _emission_matrix(
     flags = partial or [False] * len(params.emissions)
     kind_of = kinds or [""] * len(params.emissions)
     quiet_off = presence_off_ignored(steps.on, kinds)
-    still_off = off_beside_held_ignored(steps.on, kinds)
+    still_off = off_beside_held_ignored(steps.on, kinds, steps.known)
     for c, (table, on, part, kind) in enumerate(
         zip(params.emissions, steps.on, flags, kind_of, strict=True)
     ):
         on = on.astype(int)
         prev = np.concatenate(([0], on[:-1]))
+        seen = steps.observed.astype(bool)
+        readable = seen if steps.known is None else seen & steps.known[c].astype(bool)
+        previous_readable = np.concatenate(([True], readable[:-1]))
+        usable = readable & previous_readable
         for state in range(STATES):
             p = table[state][night, prev]
             off = np.full_like(p, 1.0) if part else 1.0 - p
@@ -620,8 +669,8 @@ def _emission_matrix(
                 off = np.where(quiet_off | still_off[c], 1.0, off)
             elif kind == KIND_PIR:
                 off = np.where(still_off[c], 1.0, off)
-            log_l[:, state] += np.log(np.where(on == 1, p, off))
-    log_l[~steps.observed.astype(bool)] = 0.0
+            likelihood = np.where(on == 1, p, off)
+            log_l[:, state] += np.log(np.where(usable, likelihood, 1.0))
     log_l -= log_l.max(axis=1, keepdims=True)
     return np.exp(log_l)
 
@@ -780,11 +829,18 @@ def fit(
             on = on.astype(int)
             prev = np.concatenate(([0], on[:-1]))
             observed = steps.observed.astype(bool)
+            readable = (
+                observed
+                if steps.known is None
+                else observed & steps.known[c].astype(bool)
+            )
+            previous_readable = np.concatenate(([True], readable[:-1]))
+            usable = readable & previous_readable
             table = result.emissions[c]
             for state in range(STATES):
                 for n in (0, 1):
                     for pv in (0, 1):
-                        sel = observed & (night == n) & (prev == pv)
+                        sel = usable & (night == n) & (prev == pv)
                         w = smoothed[sel, state]
                         hits = float((w * on[sel]).sum())
                         weight = float(w.sum())
@@ -934,25 +990,40 @@ def occupied_probability(belief: np.ndarray) -> np.ndarray:
 
 def _rising(
     doors_open: bool,
-    neighbour_present: dict[str, bool],
+    neighbour_present: dict[str, bool | None],
     doors_before: bool,
-    neighbours_before: dict[str, bool],
+    neighbours_before: dict[str, bool | None],
 ) -> bool:
     """An edge: a door opened, or a neighbour's sensors came on."""
     return (doors_open and not doors_before) or any(
-        present and not neighbours_before.get(name, False)
+        present is True and neighbours_before.get(name) is False
         for name, present in neighbour_present.items()
     )
 
 
-def _record(on: list[bool], edge: bool, neighbour: bool) -> int:
-    """Pack one step: channel bits, then the edge and neighbour bits."""
+def _record(
+    on: list[bool],
+    edge: bool,
+    neighbour: bool,
+    known: list[bool] | None = None,
+    neighbour_known: bool | None = None,
+) -> int:
+    """Pack one step's channels, edge and neighbour activity."""
     mask = 0
     for index, value in enumerate(on):
         if value:
             mask |= 1 << index
     channels = len(on)
-    return mask | (int(edge) << channels) | (int(neighbour) << (channels + 1))
+    record = mask | (int(edge) << channels) | (int(neighbour) << (channels + 1))
+    if known is not None:
+        # The marker lets legacy records without this mask decode as readable.
+        record |= 1 << (channels + 2)
+        record |= sum(
+            int(readable) << (channels + 3 + index)
+            for index, readable in enumerate(known)
+        )
+        record |= int(neighbour_known is True) << (2 * channels + 3)
+    return record
 
 
 def on_step_grid(at: datetime) -> datetime:
@@ -1054,7 +1125,7 @@ class History:
     ) -> Steps:
         """Unpack into :class:`Steps`."""
         total = self.length
-        records = np.empty(total, dtype=np.int64)
+        records = np.empty(total, dtype=object if channels > 29 else np.int64)
         position = 0
         for record, count in self.runs:
             records[position : position + count] = record
@@ -1066,6 +1137,18 @@ class History:
         ).reshape(channels, total)
         edge = ((clean >> channels) & 1).astype(np.int8)
         neighbour = ((clean >> (channels + 1)) & 1).astype(np.int8)
+        has_known_mask = ((clean >> (channels + 2)) & 1).astype(bool)
+        neighbour_known = ~has_known_mask | (
+            ((clean >> (2 * channels + 3)) & 1).astype(bool)
+        )
+        known = np.array(
+            [
+                ~has_known_mask | (((clean >> (channels + 3 + c)) & 1).astype(bool))
+                for c in range(channels)
+            ],
+            dtype=bool,
+        ).reshape(channels, total)
+        known &= observed
         night = np.zeros(total, dtype=np.int8)
         if self.start is not None and total:
             # The sleep window by minute of the day, local time. Once a
@@ -1084,8 +1167,10 @@ class History:
             on=on,
             edge=edge,
             neighbour=neighbour,
+            neighbour_known=neighbour_known & observed,
             night=night,
             observed=observed.astype(np.int8),
+            known=known,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -1523,7 +1608,7 @@ def _finite(params: TrackerParams) -> bool:
 
 
 def long_silences(steps: Steps, *, sleeping: bool) -> np.ndarray:
-    """``(T,)`` bool: inside a long silence of every channel.
+    """``(T,)`` bool: inside a long silence of every readable channel.
 
     Silences of ``QUIET_EMPTY_HOURS`` or more, trimmed by
     ``_QUIET_MARGIN_STEPS`` at each end. In a sleeping room a silence that
@@ -1539,10 +1624,16 @@ def long_silences(steps: Steps, *, sleeping: bool) -> np.ndarray:
     any_on = np.asarray(
         steps.on.any(axis=0) if steps.on.shape[0] else np.zeros(total), dtype=bool
     )
+    known = (
+        np.ones(steps.on.shape, dtype=bool)
+        if steps.known is None
+        else steps.known.astype(bool)
+    )
+    fully_known = known.all(axis=0)
     night = steps.night.astype(bool)
     short = round(QUIET_EMPTY_HOURS * 3600 / STEP_SECONDS)
     long = round(QUIET_EMPTY_HOURS_SLEEPING * 3600 / STEP_SECONDS)
-    for start, end in _runs(~any_on & steps.observed.astype(bool)):
+    for start, end in _runs(~any_on & steps.observed.astype(bool) & fully_known):
         if start == 0:
             continue
         needed = long if sleeping and night[start:end].any() else short
@@ -1572,7 +1663,9 @@ class RoomTracker:
         """Initialise from saved state, or empty."""
         self.state: TrackerState = state or TrackerState()
         self._belief: list[float] = list(self.state.belief or INITIAL_BELIEF)
-        self._window: deque[tuple[list[bool], bool]] = deque(maxlen=SIGNAL_WINDOW_STEPS)
+        self._window: deque[tuple[list[bool], bool, list[bool]]] = deque(
+            maxlen=SIGNAL_WINDOW_STEPS
+        )
         self._doors_open: bool = False
         self._has_doors: bool = True
         #: Seen, quiet steps in a row before the current one, and the count
@@ -1580,13 +1673,13 @@ class RoomTracker:
         #: breaks the run: an outage isn't quiet (#777).
         self._quiet_run: int = 0
         self._quiet_before: int = 0
-        self._neighbours: dict[str, bool] = {}
+        self._neighbours: dict[str, bool | None] = {}
         self._defaults: TrackerParams | None = None
         #: Bumped when the channels change, so a fit of the old room is refused.
         self._generation: int = 0
         #: The step in progress: the belief and inputs before it, and whether
         #: it has an edge. None when there's no step to redo.
-        self._before: tuple[list[float], bool, dict[str, bool]] | None = None
+        self._before: tuple[list[float], bool, dict[str, bool | None]] | None = None
         self._edge: bool = False
         #: The step in progress's channel bits, so a later look in the same
         #: step keeps a PIR that was on earlier in it (#841).
@@ -1701,9 +1794,9 @@ class RoomTracker:
         self,
         now: datetime,
         *,
-        channel_on: dict[str, bool],
+        channel_on: dict[str, bool | None],
         doors_open: bool | None,
-        neighbour_present: dict[str, bool],
+        neighbour_present: dict[str, bool | None],
         night: bool,
         observed: bool = True,
         has_doors: bool = True,
@@ -1723,7 +1816,7 @@ class RoomTracker:
 
         Args:
             now: When.
-            channel_on: Each channel's state.
+            channel_on: Each channel's state: on, off, or None when unreadable.
             doors_open: Whether a door of the room reads open; None when no
                 door can be read, which keeps the last known state (an
                 unreadable door coming back open is not an opening).
@@ -1745,9 +1838,10 @@ class RoomTracker:
         if doors_open is None:
             doors_open = self._doors_open
         history = self.state.history
-        on = [
-            bool(channel_on.get(entity_id, False)) for entity_id in self.state.channels
+        known = [
+            channel_on.get(entity_id) is not None for entity_id in self.state.channels
         ]
+        on = [channel_on.get(entity_id) is True for entity_id in self.state.channels]
         resumed = False
         if not history.runs:
             history.start = None
@@ -1761,7 +1855,13 @@ class RoomTracker:
                 # readable one stands (unseen, not quiet).
                 if observed and slot == last and self._before is not None:
                     self._revise(
-                        on, doors_open, neighbour_present, night, has_doors, masked
+                        on,
+                        doors_open,
+                        neighbour_present,
+                        night,
+                        has_doors,
+                        masked,
+                        known,
                     )
                 return
             missing = slot - last - 1
@@ -1799,15 +1899,36 @@ class RoomTracker:
         # A held-off channel means the room wasn't quiet: a later look in
         # this step mustn't count an onset from the quiet before it.
         self._quiet_before = 0 if masked else self._quiet_run
-        self._quiet_run = 0 if any(on) or masked else self._quiet_run + 1
+        motion_known = all(
+            readable or kind == KIND_MEDIA
+            for readable, kind in zip(known, self.state.kinds, strict=True)
+        )
+        self._quiet_run = (
+            0 if any(on) or not motion_known or masked else self._quiet_run + 1
+        )
         self._before = (list(self._belief), self._doors_open, dict(self._neighbours))
         self._step_on = list(on)
         self._edge = edge
         self._doors_open = doors_open
         self._neighbours = dict(neighbour_present)
-        history.append(_record(on, edge, any(neighbour_present.values())), now)
-        self._window.append((on, edge))
-        self._step(on, night)
+        neighbour_values = list(neighbour_present.values())
+        neighbour_known = (
+            not neighbour_values
+            or any(value is True for value in neighbour_values)
+            or all(value is False for value in neighbour_values)
+        )
+        history.append(
+            _record(
+                on,
+                edge,
+                any(value is True for value in neighbour_values),
+                known,
+                neighbour_known,
+            ),
+            now,
+        )
+        self._window.append((on, edge, known))
+        self._step(on, night, known)
 
     def _skip(self, count: int, now: datetime, night: bool) -> None:
         """Record ``count`` unseen steps ending now, and carry the belief on."""
@@ -1830,10 +1951,11 @@ class RoomTracker:
         self,
         on: list[bool],
         doors_open: bool,
-        neighbour_present: dict[str, bool],
+        neighbour_present: dict[str, bool | None],
         night: bool,
         has_doors: bool = True,
         masked: bool = False,
+        known: list[bool] | None = None,
     ) -> None:
         """Redo the step in progress with a later look.
 
@@ -1844,6 +1966,8 @@ class RoomTracker:
         """
         if self._before is None:
             return
+        if known is None:
+            known = [True] * len(on)
         self._last_look = list(on)
         on = held_pir(on, self._step_on, self.state.kinds)
         self._step_on = list(on)
@@ -1859,15 +1983,33 @@ class RoomTracker:
             # reading on again as one.
             self._quiet_before = 0
         self._has_doors = has_doors
-        self._quiet_run = 0 if any(on) or masked else self._quiet_before + 1
+        motion_known = all(
+            readable or kind == KIND_MEDIA
+            for readable, kind in zip(known, self.state.kinds, strict=True)
+        )
+        self._quiet_run = (
+            0 if any(on) or not motion_known or masked else self._quiet_before + 1
+        )
         self._doors_open = doors_open
         self._neighbours = dict(neighbour_present)
-        self.state.history.replace_last(
-            _record(on, self._edge, any(neighbour_present.values()))
+        neighbour_values = list(neighbour_present.values())
+        neighbour_known = (
+            not neighbour_values
+            or any(value is True for value in neighbour_values)
+            or all(value is False for value in neighbour_values)
         )
-        self._window[-1] = (on, self._edge)
+        self.state.history.replace_last(
+            _record(
+                on,
+                self._edge,
+                any(value is True for value in neighbour_values),
+                known,
+                neighbour_known,
+            )
+        )
+        self._window[-1] = (on, self._edge, known)
         self._belief = list(belief)
-        self._step(on, night)
+        self._step(on, night, known)
 
     def _coast(self, missing: int, night: bool) -> None:
         """Carry the belief across ``missing`` unseen steps (no evidence)."""
@@ -1875,8 +2017,9 @@ class RoomTracker:
             return
         self._quiet_run = 0  # unseen steps aren't quiet
         silent = [False] * len(self.state.channels)
+        unknown = [False] * len(self.state.channels)
         for _ in range(min(missing, SIGNAL_WINDOW_STEPS)):
-            self._window.append((silent, False))
+            self._window.append((silent, False, unknown))
         m = self.params.transitions[int(night)]
         belief = self._belief
         for _ in range(min(missing, _COAST_MAX_STEPS)):
@@ -1890,20 +2033,29 @@ class RoomTracker:
         # What is saved must follow the belief across an unseen stretch too.
         self.state.belief = self._belief
 
-    def _step(self, on: list[bool], night: bool) -> None:
+    def _step(self, on: list[bool], night: bool, known: list[bool]) -> None:
         params = self.params
         width = len(self._window)
         window_on = np.array([w[0] for w in self._window], dtype=bool).T.reshape(
             len(on), width
         )
         window_edge = np.array([w[1] for w in self._window], dtype=bool)
-        signal = signal_at(window_on, window_edge)
+        window_known = np.array([w[2] for w in self._window], dtype=bool).T.reshape(
+            len(on), width
+        )
+        window_fully_known = np.asarray(window_known.all(axis=0), dtype=bool)
+        signal = signal_at(window_on, window_edge, window_fully_known)
         key = int(signal) * 2 + int(night)
         m = params.transitions[key]
         v = [
             sum(self._belief[i] * m[i][j] for i in range(STATES)) for j in range(STATES)
         ]
-        prev = self._window[-2][0] if width > 1 else [False] * len(on)
+        if width > 1:
+            prev = self._window[-2][0]
+            prev_known = self._window[-2][2]
+        else:
+            prev = [False] * len(on)
+            prev_known = [self.state.history.length == 1] * len(on)
         partial = self.partial
         kinds = self.state.kinds
         # A PIR on silences a presence channel's "off" (#798), as in the fit.
@@ -1913,6 +2065,8 @@ class RoomTracker:
         # Channels held on (on now and at the step before), as in the fit (#850).
         held = [bool(value and was) for value, was in zip(on, prev, strict=False)]
         for c, value in enumerate(on):
+            if not known[c] or not prev_known[c]:
+                continue
             if not value and partial[c]:
                 continue  # a bed sensor off says nothing about the room (#767)
             if not value and pir_on and c < len(kinds) and kinds[c] == KIND_PRESENCE:

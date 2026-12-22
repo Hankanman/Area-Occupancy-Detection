@@ -207,30 +207,33 @@ def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
     )
 
 
-def _channel_on(entity: Any) -> bool:
+def _channel_on(entity: Any) -> bool | None:
     """A room tracker channel's raw state: in one of its configured active states.
 
-    Raw, without the motion timeout, as the defaults were fitted. A media
-    player counts in any state configured active (playing and paused by
-    default), as it did in the weighted sum. A sensor flagged stuck active
-    is off: a repair, not evidence.
+    Raw, without the motion timeout, as the defaults were fitted. An
+    unreadable entity stays unknown; a sensor flagged stuck active is off.
     """
     if getattr(entity, "is_stuck", False) is True:
         return False
-    return entity.evidence is True
+    return entity.evidence
 
 
 #: Recorded states that read as unreadable, as ``Entity.state`` treats them.
 _UNREADABLE_STATES = frozenset({STATE_UNKNOWN, STATE_UNAVAILABLE, "", "NaN", "nan"})
 
 
-def _raw_activity(area: Area) -> bool:
-    """Whether any of an area's tracker channels is on (a neighbour's view)."""
-    return any(
+def _raw_activity(area: Area) -> bool | None:
+    """Neighbour activity: on, off only if all channels read off, else unknown."""
+    readings = [
         _channel_on(entity)
         for entity in area.entities.entities.values()
         if entity.type.input_type in (InputType.MOTION, InputType.MEDIA)
-    )
+    ]
+    if any(reading is True for reading in readings):
+        return True
+    if readings and all(reading is False for reading in readings):
+        return False
+    return None
 
 
 # Presence types whose "active" state is a standing condition (a door left open,
@@ -1898,9 +1901,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Motion that can't be read is unseen, not quiet. Media players are
         # often unavailable when off, so they don't count here.
         motion = [e for e in entities if e.type.input_type == InputType.MOTION]
-        observed = not motion or any(
-            e.state not in (None, "unknown", "unavailable") for e in motion
-        )
+        observed = not motion or any(e.evidence is not None for e in motion)
         # While the household reads away, a media player left playing is not
         # someone in the room (#831): it reads off, as it does when it stops.
         # The room isn't seen quiet, though, so the player reading on again

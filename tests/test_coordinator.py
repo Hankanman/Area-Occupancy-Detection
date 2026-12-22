@@ -19,6 +19,7 @@ from custom_components.area_occupancy.const import (
 from custom_components.area_occupancy.coordinator import (
     AreaOccupancyCoordinator,
     _area_is_fading,
+    _raw_activity,
 )
 from custom_components.area_occupancy.data.config import Sensors
 from custom_components.area_occupancy.data.door_hold import DoorHold
@@ -2126,6 +2127,31 @@ class TestDoorReading:
         from custom_components.area_occupancy.coordinator import _door_reading  # noqa: PLC0415
 
         assert _door_reading(Mock(state=state) if state else None) is expected
+
+
+class TestRoomTrackerNeighbourReadings:
+    @pytest.mark.parametrize(
+        ("readings", "expected"),
+        [
+            ([None], None),
+            ([False, None], None),
+            ([True, None], True),
+            ([False, False], False),
+        ],
+    )
+    def test_unreadable_neighbour_is_not_inactive(
+        self, readings: list[bool | None], expected: bool | None
+    ) -> None:
+        area = Mock()
+        area.entities.entities = {
+            str(index): Mock(
+                type=Mock(input_type=InputType.MOTION),
+                evidence=reading,
+                is_stuck=False,
+            )
+            for index, reading in enumerate(readings)
+        }
+        assert _raw_activity(area) is expected
 
 
 class TestTimersSurviveErrors:
