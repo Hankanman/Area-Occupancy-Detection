@@ -207,8 +207,11 @@ nothing for says so in a line (`emptySection`).
   range and help in the row of its other controls (`inSection`), with "Accept
   all 11" and Now shown only away from now.
 - A strip's name sits over the graph on a card-coloured plate, so it is kept
-  short: the room's name is dropped from it (`stripName`) and it is cut with an
-  ellipsis; the key and the tooltip have the whole name.
+  short: the room's name is dropped from it (`stripName`), except where that
+  would make two names in a room read alike. A long one is cut at the start
+  first, keeping the word that tells it from the others and any closing number
+  (`stripLabel`), with `dir="auto"` so right to left doesn't swap the parts.
+  The key and the tooltip have the whole name.
 - Links in: the Overview's "Moments to check" scrolls to "Was this right?";
   Health opens Sensors for sensor problems, Room tracker for tracker ones.
 - Touch: tabs and links are 44px high on `(pointer: coarse)`; the tabs' hover

@@ -199,10 +199,13 @@ export const areaViewCss = `
   text-overflow: ellipsis;
   line-height: 1.2;
 }
-/* A long name loses its middle, not the end that tells two apart */
-.area-section .strip-name:has(.strip-head) { display: inline-flex; }
-.strip-head { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.strip-tail { flex: none; white-space: pre; }
+/* A long name loses its middle, not what tells two apart (stripLabel): the
+   start gives way first, down to a little of it, then the ending */
+.area-section .strip-name:has(.strip-tail) { display: inline-flex; }
+.strip-head, .strip-tail { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.strip-head { flex: 0 1000 auto; min-width: 2.5em; }
+.strip-tail { flex: 0 1 auto; min-width: 0; }
+.strip-end { flex: none; white-space: pre; }
 .area-section .tooltip { max-width: 360px; }
 @container section (max-width: 559px) {
   .driver:has(.sensor-figures) { grid-template-rows: auto auto; }

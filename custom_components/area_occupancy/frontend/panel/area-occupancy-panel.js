@@ -1254,6 +1254,17 @@ class AreaOccupancyPanel extends HTMLElement {
     for (const type of ["wheel", "pointerdown", "keydown"]) {
       this._content.addEventListener(type, () => (this._toPrompts = 0), { passive: true });
     }
+    // So do focus moving, and the section scrolled by anything but us (a
+    // screen reader, a scrollbar): scroll events don't bubble, hence capture.
+    this._content.addEventListener("focusin", () => (this._toPrompts = 0));
+    this._content.addEventListener(
+      "scroll",
+      (event) => {
+        const at = event.target.matches?.(".area-section") ? event.target.scrollTop : null;
+        if (at !== null && Math.abs(at - this._revealedAt) > 1) this._toPrompts = 0;
+      },
+      { capture: true, passive: true }
+    );
     this._content.addEventListener("click", (event) => this._onClick(event));
     // On the whole page, ahead of the tabs: a click there closes a help too.
     this.shadowRoot.addEventListener?.("click", (event) => this._closeHelp(event), true);
@@ -1425,6 +1436,7 @@ class AreaOccupancyPanel extends HTMLElement {
   _showTab(name) {
     if (!name || name === this._tab) return;
     this._tab = name;
+    this._toPrompts = 0; // moved on; the Overview's link asks again after this
     for (const tab of this._pageTabs.querySelectorAll("ha-tab-group-tab")) {
       tab.toggleAttribute("active", tab.getAttribute("panel") === name);
     }
@@ -1464,7 +1476,10 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
-        if (this._toPrompts) this._content.querySelector(".area-section .prompts")?.scrollIntoView({ block: "nearest" });
+        const prompts = this._toPrompts && this._content.querySelector(".area-section .prompts");
+        if (!prompts) return;
+        prompts.scrollIntoView({ block: "nearest" });
+        this._revealedAt = prompts.closest(".area-section")?.scrollTop;
       })
     );
   }
@@ -1585,6 +1600,10 @@ class AreaOccupancyPanel extends HTMLElement {
       requestAnimationFrame(() => {
         if (this.shadowRoot.activeElement) return; // focus moved on meanwhile
         let target = content.querySelector(focused);
+        // Accept all goes with the suggestions: the keyboard goes next door.
+        if (focused.startsWith("[data-tag-accept-all") && (!target || target.disabled)) {
+          target = content.querySelector("[data-tag-new]");
+        }
         // A control the redraw disabled (› or Now on reaching the live
         // window) can't take focus: keep it in the same group instead.
         if (target?.disabled) {
@@ -3891,8 +3910,10 @@ class AreaOccupancyPanel extends HTMLElement {
       this._detail = null;
       this._prompts.open = true;
       this._section = "timeline";
-      this._toPrompts = Date.now() + PROMPTS_REVEAL_MS;
       this._showTab("area");
+      this._revealedAt = undefined;
+      this._toPrompts = Date.now() + PROMPTS_REVEAL_MS;
+      this._revealPrompts();
       return;
     }
     const tabLink = event.target.closest("[data-tab]");

@@ -27,6 +27,17 @@ const panelDir = "../../custom_components/area_occupancy/frontend/panel/";
 await import(`${panelDir}area-occupancy-panel.js`);
 const { SECTIONS, areaViewCss, fitArea, sectionFromKey, updateArea } = await import(`${panelDir}area-view.js`);
 const { stripName, timelineHtml } = await import(`${panelDir}timeline.js`);
+
+/** A room's strips as drawn: each name's parts, "|" between them. */
+function strips(names, areaName = "Living Room") {
+  const series = names.map((name, index) => ({ sensor: { entity_id: `binary_sensor.s${index}`, name, input_type: "motion" }, index, segments: [], pts: [], colour: "red" }));
+  const model = { start: 0, end: 1, range: { label: "24 h", tick: 1 }, probability: [], tags: [], suggestions: [], gaps: [], series };
+  const { body } = timelineHtml(model, { rangeKey: "24h", hidden: new Set(), areaName });
+  return [...body.matchAll(/class="strip-name" dir="auto">(.*?)<\/span><\/div>|class="strip-name" dir="auto">([^<]*)<\/span>/g)].map((m) =>
+    m[2] ?? `${m[1]}</span>`.replace(/<\/span><span class="strip-\w+">/g, "|").replace(/<\/?span[^>]*>/g, "")
+  );
+}
+
 const Panel = defined.get("area-occupancy-panel");
 
 const overview = (area_name) => ({
@@ -67,6 +78,7 @@ function panel(extra = {}) {
     _renderContent() {},
     _fetchTimeline() {},
     _fetchArea() {},
+    _content: { querySelector: () => null },
     ...extra,
   });
 }
@@ -196,8 +208,11 @@ function wired(extra = {}) {
   const focused = [];
   const content = {
     ...node(),
-    addEventListener: (type, fn) => (listeners[type] ??= []).push(fn),
-    querySelector: (selector) => ({ focus: () => focused.push(selector) }),
+    addEventListener: (type, fn, options) => {
+      (listeners[type] ??= []).push(fn);
+      (listeners[`${type} options`] ??= []).push(options);
+    },
+    querySelector: (selector) => ({ focus: () => focused.push(selector), scrollIntoView() {}, closest: () => null }),
   };
   const previous = globalThis.document;
   globalThis.document = { createElement: node };
@@ -206,7 +221,7 @@ function wired(extra = {}) {
   globalThis.document = previous;
   p._content = content;
   const fire = (type, event) => listeners[type].forEach((fn) => fn({ type, preventDefault() {}, ...event }));
-  return { p, fire, focused };
+  return { p, fire, focused, listeners };
 }
 
 test("arrows on a section tab select and focus the next, mirrored right to left", () => {
@@ -471,22 +486,107 @@ test("a link from Health opens the section that shows the problem", () => {
   assert.equal(p._section, "week");
 });
 
-test("the Overview's link scrolls the prompts into view until the user acts", () => {
-  const p = panel({ _prompts: {}, _showTab() {} });
-  click(p, "[data-check-area]", { checkArea: "Hall" });
+/** A section holding the prompts, noting each scroll to them. */
+function prompted() {
   const scrolled = [];
-  p._content = { querySelector: (s) => (s === ".area-section .prompts" ? { scrollIntoView: (o) => scrolled.push(o) } : null) };
-  p._revealPrompts();
+  const section = { scrollTop: 0 };
+  const prompts = {
+    scrollIntoView(options) {
+      scrolled.push(options);
+      section.scrollTop = 300;
+    },
+    closest: () => section,
+  };
+  return { scrolled, content: { querySelector: (s) => (s === ".area-section .prompts" ? prompts : null) } };
+}
+
+test("the Overview's link scrolls the prompts into view, and again as the graph arrives", () => {
+  const { scrolled, content } = prompted();
+  const p = panel({ _prompts: {}, _showTab() {}, _content: content });
+  click(p, "[data-check-area]", { checkArea: "Hall" });
   nextFrames();
   assert.deepEqual(scrolled, [{ block: "nearest" }]);
-  p._toPrompts = 0; // as any wheel, press or key does
+  assert.equal(p._revealedAt, 300);
+  p._revealPrompts(); // as each redraw does
+  nextFrames();
+  assert.equal(scrolled.length, 2);
+  p._toPrompts = 0;
   p._revealPrompts();
   nextFrames();
-  assert.equal(scrolled.length, 1);
+  assert.equal(scrolled.length, 2);
   p._toPrompts = Date.now() - 1;
   p._revealPrompts();
   nextFrames();
-  assert.equal(scrolled.length, 1);
+  assert.equal(scrolled.length, 2);
+});
+
+test("every redraw asks for the prompts while the link's time lasts", () => {
+  let asked = 0;
+  const { p } = redrawing({ _revealPrompts: () => asked++ });
+  p._toPrompts = Date.now() + 1000;
+  p._renderContent();
+  p._renderContent();
+  assert.equal(asked, 2);
+  nextFrames();
+});
+
+test("moving to another tab ends the scroll to the prompts, and the link still starts it", () => {
+  const { content } = prompted();
+  const p = panel({
+    _prompts: {},
+    _content: content,
+    _pageTabs: { querySelectorAll: () => [] },
+    _fetchHome() {},
+    _fetchInsight() {},
+    _fetchPromptSummary() {},
+    _fetchPlan() {},
+  });
+  delete p._showTab;
+  p._tab = "overview";
+  click(p, "[data-check-area]", { checkArea: "Hall" });
+  assert.equal(p._tab, "area");
+  assert.ok(p._toPrompts > 0);
+  nextFrames();
+  p._showTab("accuracy");
+  assert.equal(p._toPrompts, 0);
+});
+
+test("focus moving, or a scroll that isn't ours, ends the scroll to the prompts", () => {
+  const { p, fire, listeners } = wired({ _focusSeries() {} });
+  assert.equal(listeners["scroll options"][0]?.capture, true, "scroll events don't bubble");
+  const scroll = (scrollTop, matches = true) => fire("scroll", { target: { scrollTop, matches: () => matches } });
+  p._toPrompts = 1;
+  p._revealedAt = undefined;
+  scroll(0);
+  assert.equal(p._toPrompts, 1, "nothing of ours to compare with yet");
+  p._revealedAt = 300;
+  scroll(300);
+  scroll(40, false); // the column, or a list inside
+  assert.equal(p._toPrompts, 1);
+  scroll(0);
+  assert.equal(p._toPrompts, 0);
+  p._toPrompts = 1;
+  fire("focusin", { target: {} });
+  assert.equal(p._toPrompts, 0);
+});
+
+test("Accept all going leaves the keyboard on Tag a period", () => {
+  for (const gone of [null, { disabled: true, closest: () => null }]) {
+    const focused = [];
+    const tag = { focus: () => focused.push("tag") };
+    const { p, content } = redrawing({ _focusedControl: () => '[data-tag-accept-all=""]' });
+    content.querySelector = (s) => (s === "[data-tag-new]" ? tag : s.startsWith("[data-tag-accept-all") ? gone : null);
+    p._renderContent();
+    nextFrames();
+    assert.deepEqual(focused, ["tag"]);
+  }
+});
+
+test("the frame keeps its sizes: safe area, one scroller, two columns, short screens", () => {
+  assert.match(areaViewCss, /height: calc\(var\(--area-height, 100vh\) - var\(--safe-area-inset-bottom, 0px\)\);/);
+  assert.match(areaViewCss, /\.area-section \{[^}]*min-height: 0;[^}]*overflow-y: auto;/);
+  assert.match(areaViewCss, /@container area \(min-width: 720px\) \{\s*\.area-layout \{ grid-template-columns: clamp\(/);
+  assert.match(areaViewCss, /@media \(min-height: 560px\) \{\s*@container area \(min-width: 720px\) \{\s*\.area-layout \{[^}]*height:/);
 });
 
 test("Accept all is short on the Area tab, and says what of to a screen reader", () => {
@@ -503,15 +603,11 @@ test("a strip's name drops the room's, wherever it is", () => {
   assert.equal(stripName("Hall", "Hall"), "Hall");
   assert.equal(stripName("Media (TV) on", "(TV)"), "Media on");
   assert.equal(stripName("Kitchen occupancy", ""), "Kitchen occupancy");
-  // On the graph, short; in the key, as the key always had it.
-  const sensor = { entity_id: "binary_sensor.m", name: "Multisensor 1 Living Room Motion 1", input_type: "motion" };
-  const model = { start: 0, end: 1, range: { label: "24 h", tick: 1 }, probability: [], tags: [], suggestions: [], gaps: [], series: [{ sensor, index: 0, segments: [], pts: [], colour: "red" }] };
-  const { body } = timelineHtml(model, { rangeKey: "24h", hidden: new Set(), areaName: "Living Room" });
-  // The end is kept apart, so that it survives the cut.
-  assert.match(body, /class="strip-name"><span class="strip-head">Multisensor 1<\/span><span class="strip-tail"> Motion 1<\/span></);
-  assert.match(areaViewCss, /\.strip-tail \{[^}]*flex: none/);
-  assert.match(body, /title="Multisensor 1 Living Room Motion 1"/);
   assert.match(areaViewCss, /\.strip-name \{[^}]*max-width:[^}]*text-overflow: ellipsis/);
+  assert.match(areaViewCss, /\.strip-head \{ flex: 0 1000 auto; min-width: 2\.5em; \}/);
+  assert.match(areaViewCss, /\.strip-tail \{ flex: 0 1 auto; min-width: 0; \}/);
+  assert.match(areaViewCss, /\.strip-head, \.strip-tail \{[^}]*text-overflow: ellipsis/);
+  assert.match(areaViewCss, /\.strip-end \{ flex: none;/);
 });
 
 test("a redraw finds the focused tab, section, link or button again", () => {
@@ -563,4 +659,26 @@ test("a fresh page opens on the timeline", () => {
     Panel.prototype.attachShadow = attachShadow;
     Panel.prototype._renderFrame = _renderFrame;
   }
+});
+
+test("a room's strips can be told apart", () => {
+  assert.deepEqual(strips(["Aqara FP2 presence zone 1 motion sensor", "Aqara FP2 presence zone 2 motion sensor"]), [
+    "Aqara FP2 presence zone| 1 motion sensor",
+    "Aqara FP2 presence zone| 2 motion sensor",
+  ]);
+  // Where dropping the room's name makes two alike, it stays on that one.
+  assert.deepEqual(strips(["Motion", "Living Room Motion", "Living Room Door"]), ["Motion", "Living| Room Motion", "Door"]);
+  // A closing number is never cut, and the word that differs starts the ending.
+  assert.deepEqual(strips(["Belegungsmelder 1", "Belegungsmelder 2"]), ["Belegungsmelder| 1", "Belegungsmelder| 2"]);
+  assert.deepEqual(strips(["Wardrobe door left contact", "Wardrobe door right contact"]), ["Wardrobe door| left contact", "Wardrobe door| right contact"]);
+  // A very short start isn't worth cutting: "Big" stays with the rest.
+  assert.deepEqual(strips(["Big contact sensor", "Old contact sensor"]), ["Big contact sensor", "Old contact sensor"]);
+  assert.deepEqual(strips(["TV motion sensor"]), ["TV motion sensor"]);
+  // Differing only at the start: whole, so the start is what survives a cut.
+  assert.deepEqual(strips(["Left side contact sensor", "Right side contact sensor"]), ["Left side contact sensor", "Right side contact sensor"]);
+});
+
+test("every part of a strip's name is escaped", () => {
+  const [drawn] = strips(["<head> words <b> <i> <x>"]);
+  assert.equal(drawn, "&lt;head&gt; words &lt;b&gt;| &lt;i&gt;| &lt;x&gt;");
 });

@@ -437,11 +437,12 @@ function bandsHtml(series, model, slot, slots) {
 /** Faint rules between the strips, and each strip's name at its start. */
 function stripsHtml(bandSeries, areaName) {
   const slots = bandSeries.length;
+  const names = stripNames(bandSeries.map((s) => s.sensor.name), areaName);
   return bandSeries
     .map((s, slot) => {
       const top = (slot / slots) * 100;
       return `<div class="strip" data-series="${s.index}" style="inset-block-start: ${top.toFixed(3)}%; height: ${(100 / slots).toFixed(3)}%">
-        <span class="strip-name">${stripLabel(stripName(s.sensor.name, areaName))}</span></div>`;
+        <span class="strip-name" dir="auto">${stripLabel(names[slot], names)}</span></div>`;
     })
     .join("");
 }
@@ -534,13 +535,39 @@ export function stripName(name, areaName) {
   return text.replace(new RegExp(`(^|\\s+)${room}(?=\\s|$)`, "gi"), "").trim() || text;
 }
 
+/** A room's strip names, the room's name kept where two would read the same. */
+function stripNames(names, areaName) {
+  const short = names.map((name) => stripName(name, areaName));
+  const lower = short.map((text) => text.toLowerCase());
+  return short.map((text, i) =>
+    lower.indexOf(lower[i]) === lower.lastIndexOf(lower[i]) ? text : String(names[i] ?? "")
+  );
+}
+
 /**
- * A long name in two parts, so that a cut one keeps its last two words:
- * "Multisensor 1 Mmwave 1" and "… Motion 1" must not both read "Multisensor 1 …".
+ * A name in parts, so that cutting it keeps what tells it from the `others`.
+ * The start is cut first; the ending begins no later than the word that
+ * differs ("… zone 1 motion sensor") and is cut after it; a closing number
+ * or letter is never cut.
  */
-function stripLabel(name) {
-  const [, head, tail] = /^(.+?)(\s+\S+\s+\S+)$/.exec(name) ?? [];
-  return head ? `<span class="strip-head">${escape(head)}</span><span class="strip-tail">${escape(tail)}</span>` : escape(name);
+function stripLabel(name, others) {
+  const words = name.split(/\s+/);
+  let kept = 2;
+  for (const other of others) {
+    const theirs = other.toLowerCase().split(/\s+/);
+    let same = 0;
+    while (same < words.length && words.at(-1 - same).toLowerCase() === theirs.at(-1 - same)) same++;
+    if (same < words.length) kept = Math.max(kept, same + 1);
+  }
+  let head = words.slice(0, -kept).join(" ");
+  // Too short to be worth cutting.
+  if (head.length < 5) head = "";
+  let tail = head ? ` ${words.slice(-kept).join(" ")}` : name;
+  const [, rest, end] = /^(.*\S)(\s+\S{1,3})$/.exec(tail) ?? [];
+  if (end) tail = rest;
+  if (!head && !end) return escape(name);
+  const part = (cls, text) => (text ? `<span class="strip-${cls}">${escape(text)}</span>` : "");
+  return part("head", head) + part("tail", tail) + part("end", end);
 }
 
 const swatch = (series) =>
