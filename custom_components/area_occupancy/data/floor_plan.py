@@ -31,6 +31,7 @@ import math
 import re
 from typing import Any, Final, cast
 
+from .plan_image import IMAGE_KEY, clean_image
 from .plan_openings import carry_openings
 from .plan_placements import carry_placements
 from .plan_shapes import outline_problem
@@ -164,6 +165,12 @@ def _floor(raw: object) -> dict[str, Any] | None:
     # when saved, and reading skips one it can't place.
     for key in ("openings", "placements"):
         floor[key] = floor[key] if isinstance(floor.get(key), list) else []
+    # The picture under the floor (#941). Left out of _FLOOR_KEYS, so a
+    # floor with one is kept when its last room goes.
+    if IMAGE_KEY in floor:
+        image = clean_image(floor.pop(IMAGE_KEY))
+        if image is not None:
+            floor[IMAGE_KEY] = image
     return floor
 
 
@@ -406,6 +413,12 @@ def _keep_floor(floor: dict[str, Any]) -> bool:
     )
 
 
+def drop_if_empty(building: dict[str, Any], floor: dict[str, Any]) -> None:
+    """Take a floor off the plan once it holds nothing."""
+    if not _keep_floor(floor):
+        building["floors"].remove(floor)
+
+
 def _is_home_floor(floor: dict[str, Any]) -> bool:
     """AOD's floor for areas on no HA floor (suffixed if its id was taken)."""
     return floor["ha_floor"] is None and bool(
@@ -558,10 +571,10 @@ def find_room(
     )
 
 
-def _named_floor(
+def named_floor(
     plan: dict[str, Any], floor_id: str, context: PlanContext
 ) -> dict[str, Any] | None:
-    """The floor a new room was put on, by the plan's floor id or HA's."""
+    """The floor of this id, the plan's or HA's, added to the plan if need be."""
     for key in ("id", "ha_floor"):
         for floor in plan["floors"]:
             if floor[key] == floor_id:
@@ -618,7 +631,7 @@ def set_outline(
         floor = (
             _floor_to_use(plan, context.floor_for(area_id or ""))
             if floor_id is None
-            else _named_floor(plan, floor_id, context)
+            else named_floor(plan, floor_id, context)
         )
         if floor is None:
             return clean_building(building), "No such floor"
