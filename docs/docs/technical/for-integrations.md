@@ -14,7 +14,7 @@ AOD has one config entry. Each area has a device, and so do All Areas and each f
 | All Areas | `("area_occupancy", "all_areas")` | `all_areas` |
 | Floor | `("area_occupancy", "floor_<floor_id>")` | `floor_<floor_id>` |
 
-An entity's unique ID is `<config entry id>_<device key>_<suffix>`.
+An entity's unique ID is `<config entry id>_<device key>_<suffix>`, and [it won't change](#unique-ids).
 
 ## The entities worth reading
 
@@ -84,10 +84,21 @@ Never feed anything derived from AOD back into AOD as an input. AOD can't recogn
 
 ## Breaking changes
 
+### Unique IDs
+
+You can store and rely on the unique IDs of AOD's entities. An update won't change the ID of an entity that already exists: not its pattern, its device key or its suffix.
+
+- **Renaming is safe.** Renaming an area, a floor or an entity, or changing Home Assistant's language, leaves its unique ID alone.
+- **Starting again isn't.** Removing AOD and adding it again makes a new config entry, so every ID is new. An area or floor that is deleted and made again can get a new ID too.
+- **An entity can still go.** A later version may drop an entity, and the release notes will say so. Its unique ID won't be reused for something else.
+
+### Everything else
+
 | Surface | Promise |
 | --- | --- |
+| Unique IDs | Kept, as above |
 | [Floor Plan API](floor-plan-api.md#versioning) | Versioned by `schema_version` |
-| Entity IDs, unique IDs, `translation_key`s, attributes, units and ranges | Not promised |
+| Entity IDs, `translation_key`s, attributes, units and ranges | Not promised |
 | Other actions' fields and responses | Not promised |
 | Update timing and recorder use | Not promised |
 

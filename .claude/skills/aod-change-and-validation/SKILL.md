@@ -208,6 +208,13 @@ delete+re-add is equivalent to a fresh install for entity-registry purposes —
 verify against the registry's actual restore behavior (or this test) before
 describing re-add semantics in a PR body.
 
+**Unique IDs are a public promise (Seb, 2026-12-22, #923)**: the pattern,
+device key and suffix of an existing entity's `unique_id` never change
+(`docs/docs/technical/for-integrations.md`). They are built from the `NAME_*`
+constants, so rewording one of those changes an ID.
+`tests/test_area_devices.py::test_unique_ids_are_a_promise` writes them all
+out: a new entity adds a line, and no line is ever edited.
+
 ### Law 3 — CONFIG SURFACE IS SACRED
 
 **Rule**: prefer purpose-based smart defaults over adding a new user-facing
