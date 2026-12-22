@@ -223,6 +223,52 @@ const daysBefore = (iso, back) => {
 };
 
 /**
+ * A card header's help: what is useful to know, but not every time. A native
+ * disclosure, so keyboard and touch both open it, and `open` keeps it open
+ * across refreshes. `inner` is our own HTML.
+ */
+const helpHtml = (key, about, inner, open) =>
+  `<details class="help" data-key="help-${key}"${open?.has(`help-${key}`) ? " open" : ""}>
+    <summary aria-label="About ${about}" title="About ${about}"><ha-icon icon="mdi:help-circle-outline"></ha-icon></summary>
+    <div class="help-text">${inner}</div>
+  </details>`;
+
+/** A card header with help at its end; `extra` sits before the help. */
+const headerHtml = (title, help, extra = "") =>
+  `<div class="card-header"><h2 class="card-title">${escape(title)}</h2><span class="header-end">${extra}${help}</span></div>`;
+
+// Why a sensor's likelihoods weren't learned, in plain words (the codes are
+// db/correlation.py's and data/likelihood_statistics.py's).
+const ANALYSIS_REASONS = {
+  no_occupied_intervals: "no occupied time recorded yet",
+  no_occupied_time: "no occupied time recorded yet",
+  no_occupancy_data: "no occupied time recorded yet",
+  no_unoccupied_time: "no empty time recorded yet",
+  no_sensor_data: "no history for this sensor",
+  no_state_changes: "its reading never changed",
+  no_active_intervals: "never seen on",
+  no_active_during_occupied: "never on while the room was occupied",
+  no_occupied_samples: "no readings while occupied",
+  no_unoccupied_samples: "no readings while empty",
+  insufficient_data: "not enough readings yet",
+  too_few_samples: "not enough readings yet",
+  too_few_samples_after_filtering: "not enough readings yet",
+  zero_samples_after_filtering: "not enough readings yet",
+};
+
+/** What is known about a sensor's learning, from its `analysis_error`. */
+const learnedText = (sensor) => {
+  const error = sensor.analysis_error;
+  // It ran and found no link: a result, not a failure to learn (#843).
+  if (error === "no_correlation") return "doesn't follow occupancy";
+  if (error && error !== "analyzed") {
+    const why = ANALYSIS_REASONS[error];
+    return why ? `not learned: ${why}` : "not learned yet";
+  }
+  return sensor.likelihood_source === "statistics" ? "learned from your history" : "learned";
+};
+
+/**
  * The levels an area decides by: on its room tracker, switch-on and clear
  * (it holds its last state between them); on decay, the one threshold.
  */
@@ -422,10 +468,13 @@ class AreaOccupancyPanel extends HTMLElement {
     // A tablet woken up shows the plan as it is now.
     this._onVisible = () => document.visibilityState === "visible" && this._refreshPlan();
     globalThis.document?.addEventListener?.("visibilitychange", this._onVisible);
+    this._onEscape = (event) => this._escapeHelp(event);
+    globalThis.addEventListener?.("keydown", this._onEscape);
   }
 
   disconnectedCallback() {
     globalThis.document?.removeEventListener?.("visibilitychange", this._onVisible);
+    globalThis.removeEventListener?.("keydown", this._onEscape);
     const unsubscribe = this._unsubscribe;
     this._unsubscribe = null;
     if (unsubscribe) {
@@ -1185,6 +1234,20 @@ class AreaOccupancyPanel extends HTMLElement {
       this._showTab(event.detail?.name)
     );
     this._content.addEventListener("click", (event) => this._onClick(event));
+    // On the whole page, ahead of the tabs: a click there closes a help too.
+    this.shadowRoot.addEventListener?.("click", (event) => this._closeHelp(event), true);
+    // So does focus moving on from inside it. Its own text takes no focus
+    // (and may hand it to what holds the help), and a redraw moves it nowhere.
+    this.shadowRoot.addEventListener?.("focusout", (event) => {
+      const help = event.target.closest?.("details.help[open]");
+      const to = event.relatedTarget;
+      if (help && to && !help.contains(to) && !to.contains?.(help)) this._shutHelp(help);
+    });
+    // Tab past the last control leaves for nowhere, which says nothing above.
+    this.shadowRoot.addEventListener?.("keydown", (event) => {
+      const help = event.key === "Tab" && event.target.closest?.("details.help[open]");
+      if (help) setTimeout(() => help.contains(this.shadowRoot.activeElement) || this._shutHelp(help));
+    });
     // Remember what is open: HA's expansion panels say so with
     // expanded-changed; <details> with toggle, which doesn't bubble.
     const remember = (key, open) => {
@@ -1476,9 +1539,14 @@ class AreaOccupancyPanel extends HTMLElement {
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
       }
     }
-    // A details fold's summary: found again by its fold's stable key.
-    const fold = el.matches("summary") ? el.parentElement?.closest("details[data-key]") : null;
-    if (fold) return `details[data-key="${CSS.escape(fold.dataset.key)}"] > summary`;
+    // A details fold's summary, or a link inside one: found again by the
+    // fold's stable key.
+    const link = el.matches("a[href]");
+    const fold = link || el.matches("summary") ? el.parentElement?.closest("details[data-key]") : null;
+    if (fold) {
+      const what = link ? ` a[href="${CSS.escape(el.getAttribute("href"))}"]` : " > summary";
+      return `details[data-key="${CSS.escape(fold.dataset.key)}"]${what}`;
+    }
     return null;
   }
 
@@ -1539,15 +1607,14 @@ class AreaOccupancyPanel extends HTMLElement {
         title: "Home timeline",
         threshold: null,
         probabilityLabel: "Home",
-        description:
-          "When each room was occupied, one strip per room. The line is the likeliest room's chance. Hover to read a moment.",
-        help: "Select a room in the key to show or hide it. \"Each room's probability\" adds a line per room in its colour, on the same 0–100% scale. Double-click the graph to zoom in there.",
+        helpKey: "home-timeline",
+        help: "One strip per room, shaded while it was occupied; the line is the likeliest room's chance. Select a key entry to show or hide it. Double-click the graph to zoom in.",
       });
     } else {
       const error = this._home.error;
       timeline = `
         <ha-card class="span-all timeline-card">
-          <h1 class="card-header"><span>Home timeline</span></h1>
+          <h2 class="card-header"><span>Home timeline</span></h2>
           <div class="card-content">${
             error
               ? `<ha-alert alert-type="error" title="Could not load the home">${escape(error)}</ha-alert>`
@@ -1560,8 +1627,7 @@ class AreaOccupancyPanel extends HTMLElement {
     return `
       <div class="cards home-summary">${this._homeSummary(areas)}</div>
       <section class="section">
-        <h2 class="section-title">Areas</h2>
-        <p class="section-intro">Select an area for its sensors, history and settings.</p>
+        <h2 class="visually-hidden">Areas</h2>
         <div class="tiles">${areas.map((area) => this._areaTile(area)).join("")}</div>
       </section>
       <section class="section">
@@ -1702,7 +1768,10 @@ class AreaOccupancyPanel extends HTMLElement {
         .join(", ") + (otherSensors ? ` and ${otherSensors} more` : "");
     const why = occupied && drivers.length
       ? `${fading ? "Fading: " : "From "}${escape(kinds)}`
-      : `Usually ${percent(area.prior)}% occupied at this time`;
+      : // Only an hour AOD has really learned; the line stays, so tiles align.
+        area.prior_learned
+        ? `Usually ${percent(area.prior)}% occupied at this time`
+        : "&nbsp;";
     return `
       <ha-card class="area-tile${occupied ? " occupied" : ""}" data-area="${escape(area.area_name)}" role="button" tabindex="0"
         aria-label="${escape(area.area_name)}: ${occupied ? "occupied" : "clear"}, ${probability}%">
@@ -1773,16 +1842,19 @@ class AreaOccupancyPanel extends HTMLElement {
     const more = all.length - shown.length;
     const drivers = all.length
       ? `<ul class="drivers">${shown.map((d) => this._driverRow(d, area.area_name)).join("")}</ul>${
-          more > 0 ? `<p class="caption">And ${more} more counting; every sensor is listed under Sensors.</p>` : ""
+          more > 0 ? `<p class="caption">+ ${more} more under Sensors</p>` : ""
         }`
-      : `<p class="caption">Nothing is reporting presence right now.</p>`;
+      : `<p class="caption">Nothing is reporting presence.</p>`;
+    // On the area's own tab the room tabs already name it: heard, not shown.
     const header = linkToDetail
-      ? `<h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h1>`
-      : `<h1 class="card-header">${escape(area.area_name)}</h1>`;
+      ? `<h2 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>`
+      : "";
+    const hiddenTitle = linkToDetail ? "" : `<h1 class="visually-hidden">${escape(area.area_name)}</h1>`;
     return `
       <ha-card class="${extraClass}">
         ${header}
         <div class="card-content">
+          ${hiddenTitle}
           <div class="summary">
             <div class="probability-value">${probability}<span class="unit">%</span></div>
             <span>${held}${holding}${status}</span>
@@ -1798,7 +1870,11 @@ class AreaOccupancyPanel extends HTMLElement {
           </div>
           <div class="meter-scale">${scale}</div>
           <div class="method">${method}</div>
-          <p class="caption" title="The learned baseline: how often this area has been occupied at this hour of this day">Usually ${percent(area.prior)}% occupied at this time of week.</p>
+          ${
+            area.prior_learned
+              ? `<p class="caption" title="The learned baseline: how often this area has been occupied at this hour of this day">Usually ${percent(area.prior)}% occupied at this time of week.</p>`
+              : ""
+          }
           ${drivers}
         </div>
         ${
@@ -1880,9 +1956,9 @@ class AreaOccupancyPanel extends HTMLElement {
       threshold = null,
       clear = null,
       title = "Timeline",
-      description = "The occupancy probability and every sensor that feeds it, in one graph. Each on/off sensor has its own strip, shaded while it was active as AOD reads it; hover to read a moment.",
       probabilityLabel,
-      help,
+      helpKey = "timeline",
+      help = "Each on/off sensor has a strip, shaded while it was active. Select a key entry to show or hide it; numeric sensors are each on their own scale (with 30% room above and below). Double-click the graph to zoom in. Drag across it, or use Tag a period, to record what really happened: accuracy is then also checked against you, which catches someone sitting still.",
     } = options;
     const state = this._timeline;
     const current = state.key === this._timelineKey(source);
@@ -1915,7 +1991,6 @@ class AreaOccupancyPanel extends HTMLElement {
         ? tagRowHtml(this._tags.list, this._timelineModel.start, this._timelineModel.end, drawnEnd, this._tags.suggestions)
         : "",
       under: taggable && this._timelineModel ? this._neighbourRows() : "",
-      ...(help ? { help } : {}),
     });
     let content = body;
     if (!this._timelineModel) {
@@ -1937,15 +2012,14 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     return `
       <ha-card class="span-all timeline-card">
-        <h1 class="card-header"><span>${escape(title)}</span>${picker}</h1>
+        ${headerHtml(title, helpHtml(helpKey, "the timeline", help, this._open), picker)}
         <div class="card-content">
-          <p class="secondary">${escape(description)}</p>
           <div class="timeline-controls">${nav}${
             taggable
               ? `<ha-button appearance="plain" size="small" class="tag-button" data-tag-new><ha-icon slot="start" icon="mdi:tag-plus-outline"></ha-icon>Tag a period</ha-button>${
                   this._tags.suggestions.length
                     ? `<ha-button appearance="plain" size="small" data-tag-accept-all${this._acceptingAll ? " disabled" : ""}
-                        title="The dashed tags under the graph are AOD's own suggestions, from what it detected. Accepting them all marks them as right; correct any that aren't first."><ha-icon slot="start" icon="mdi:check-all"></ha-icon>${this._tags.suggestions.length === 1 ? "Accept the suggested tag" : `Accept all ${this._tags.suggestions.length} suggested tags`}</ha-button>`
+                        title="Marks every dashed suggestion as right: correct any wrong ones first"><ha-icon slot="start" icon="mdi:check-all"></ha-icon>${this._tags.suggestions.length === 1 ? "Accept the suggested tag" : `Accept all ${this._tags.suggestions.length} suggested tags`}</ha-button>`
                     : ""
                 }`
               : ""
@@ -1995,7 +2069,6 @@ class AreaOccupancyPanel extends HTMLElement {
           Was this right? <span class="secondary">${p.list.length} to check</span>
         </button>
         ${p.open ? `
-          <p class="secondary">Moments from the last day AOD is least sure of. Yes marks one checked; correcting it teaches AOD what it got wrong.</p>
           ${notices}
           <ul class="prompt-list">${rows}</ul>` : ""}
       </div>`;
@@ -2245,7 +2318,7 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     return `
       <ha-card>
-        <h1 class="card-header">Behaviour</h1>
+        <h2 class="card-header">Behaviour</h2>
         <div class="card-content">
           <dl class="facts">
             ${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}
@@ -2273,22 +2346,21 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!t) {
       return `
         <ha-card class="span-all">
-          <h1 class="card-header">Room tracker</h1>
+          <h2 class="card-header">Room tracker</h2>
           <div class="card-content">
-            <p class="secondary">The room tracker hasn't started for this area yet: it needs motion sensors or media players, and starts on the next update.</p>
+            <p class="secondary">Not started yet: it starts on the next update.</p>
             ${outcome}
           </div>
           <div class="card-actions">${button}</div>
         </ha-card>`;
     }
-    let status;
-    if (live.method === "tracker") {
-      status = `<ha-alert alert-type="success" title="Deciding this area">The room tracker has replaced decay here. It learns how the room is used: how long visits last, how people arrive and leave, and which sensor readings to trust.</ha-alert>`;
-    } else if (t.engaged) {
-      status = `<ha-alert alert-type="info" title="Ready, but not in use">Decay is turned off for this area, so it keeps the original engine.</ha-alert>`;
-    } else if (String(t.reason).startsWith("collecting")) {
-      status = `<ha-alert alert-type="info" title="Learning this room: ${escape(historyText(t))}">The room tracker learns how this room is used and takes over once it has seen a week of it. Learn from past history can get it there today, from what Home Assistant has already recorded.</ha-alert>`;
-    } else {
+    // Nothing to say while it decides the area, as it should.
+    let status = "";
+    if (live.method !== "tracker" && t.engaged) {
+      status = `<ha-alert alert-type="info" title="Ready, but not in use">Decay is turned off for this area.</ha-alert>`;
+    } else if (live.method !== "tracker" && String(t.reason).startsWith("collecting")) {
+      status = `<ha-alert alert-type="info" title="Learning this room: ${escape(historyText(t))}">It takes over after a week; Learn from past history can do that today.</ha-alert>`;
+    } else if (live.method !== "tracker") {
       status = `<ha-alert alert-type="warning" title="Not in use">${escape(t.reason)}</ha-alert>`;
     }
 
@@ -2305,7 +2377,8 @@ class AreaOccupancyPanel extends HTMLElement {
       ["Last fit", t.fitted_at ? escape(agoText(t.fitted_at)) : "Not yet"],
       ["Stuck-on check", escape(stuck)],
       ["Levels", `On at ${percent(t.on_threshold)}%, clears below ${percent(t.clear_threshold)}%`],
-      ["Learned levels", escape(learned.on == null ? learned.reason || "Not learned" : `on ${percent(learned.on)}%, clear ${percent(learned.clear)}%`)],
+      // A reason may carry an issue number: that's for us, not the reader.
+      ["Learned levels", escape(learned.on == null ? String(learned.reason || "Not learned").replace(/ \(#\d+\)/, "") : `on ${percent(learned.on)}%, clear ${percent(learned.clear)}%`)],
     ];
 
     // How sure it is of each state now.
@@ -2319,7 +2392,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const beliefRows = states
       .map(
         ([key, label, icon]) => `
-        <li class="driver${key === "active" || key === "still" ? " active" : ""}">
+        <li class="driver${(key === "active" || key === "still") && Number(belief[key]) >= 0.5 ? " active" : ""}">
           <ha-icon class="driver-icon" icon="${icon}"></ha-icon>
           <div class="driver-text"><div class="driver-name">${label}</div>
             <div class="driver-type">${percent(belief[key])}%</div></div>
@@ -2342,7 +2415,7 @@ class AreaOccupancyPanel extends HTMLElement {
         return `
           <li class="driver" data-entity="${escape(entityId)}">
             ${this._icon({ entity_id: entityId, input_type: kind === "media" ? "media" : "motion" })}
-            <div class="driver-text"><div class="driver-name">${escape(names[entityId] || entityId)}</div>
+            <div class="driver-text"><div class="driver-name" title="${escape(names[entityId] || entityId)}">${escape(shortName(names[entityId] || entityId, detail.area_name))}</div>
               <div class="driver-type">${escape(KINDS[kind] || kind)}${coverage ? ` · ${escape(coverage)}` : ""}</div></div>
           </li>`;
       })
@@ -2350,7 +2423,7 @@ class AreaOccupancyPanel extends HTMLElement {
 
     return `
       <ha-card class="span-all">
-        <h1 class="card-header">Room tracker</h1>
+        ${headerHtml("Room tracker", helpHtml("tracker", "the room tracker", "It learns how this room is used (how long visits last, how people arrive and leave, which readings to trust) and then replaces decay. An occupied room stays occupied until the probability falls below the clear level. A presence sensor covering part of the room counts when it's on, but its \"off\" doesn't mean the room is empty.", this._open))}
         <div class="card-content">
           ${status}
           ${outcome}
@@ -2358,12 +2431,11 @@ class AreaOccupancyPanel extends HTMLElement {
             <div>
               <h3 class="subheader">Now</h3>
               <ul class="drivers">${beliefRows}</ul>
-              <p class="caption">Occupied is "moving" plus "still": ${percent(t.probability)}%. Below the switch-on level the room keeps its last state until it falls under the clear level.</p>
+              <p class="caption">Occupied ("moving" plus "still"): ${percent(t.probability)}%</p>
             </div>
             <div>
               <h3 class="subheader">Sensors it reads</h3>
               <ul class="drivers">${channelRows}</ul>
-              <p class="caption">A presence sensor that covers part of the room, such as a bed sensor, counts when it's on, but its "off" doesn't mean the room is empty.</p>
             </div>
           </div>
           <ha-expansion-panel outlined header="How it's doing" data-key="tracker-facts"${this._open.has("tracker-facts") ? " expanded" : ""}>
@@ -2379,7 +2451,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const state = this._backfillState;
     if (state.area !== areaId) return "";
     if (state.lost) {
-      return `<ha-alert alert-type="info" title="Connection dropped">The connection to Home Assistant dropped while the backfill ran. It may still be running in Home Assistant, and this card updates when the connection is back.</ha-alert>`;
+      return `<ha-alert alert-type="info" title="Connection dropped">The backfill may still be running; this card updates when the connection is back.</ha-alert>`;
     }
     if (state.error) {
       return `<ha-alert alert-type="error" title="Backfill failed">${escape(state.error)}</ha-alert>`;
@@ -2438,9 +2510,8 @@ class AreaOccupancyPanel extends HTMLElement {
       .join("");
     return `
       <ha-card class="span-all">
-        <h1 class="card-header">All details</h1>
+        <h2 class="card-header">All details</h2>
         <div class="card-content details">
-          <p class="secondary">Everything AOD knows about this area, as in its diagnostics download. Open a section to look inside.</p>
           ${panels}
         </div>
       </ha-card>`;
@@ -2479,9 +2550,8 @@ class AreaOccupancyPanel extends HTMLElement {
     }).join("");
     return `
       <ha-card class="span-all">
-        <h1 class="card-header">Typical week</h1>
+        ${headerHtml("Typical week", helpHtml("week", "the typical week", "How likely the area is to be occupied at each hour of the week, from what AOD has learned. The outlined cell is now.", this._open))}
         <div class="card-content">
-          <p class="secondary">How likely the area is to be occupied at each hour of the week, from what it has learned. The outlined cell is now.</p>
           <div class="heatmap" role="img" aria-label="Typical week" style="grid-template-columns: auto repeat(${perDay}, minmax(0, 1fr))">
             <div></div>${hourLabels}${rows}
           </div>
@@ -2495,18 +2565,17 @@ class AreaOccupancyPanel extends HTMLElement {
 
   _sensorsCard(detail) {
     const sensors = detail.sensors || [];
-    const rows = sensors.map((sensor) => this._sensorRow(sensor)).join("");
+    const rows = sensors.map((sensor) => this._sensorRow(sensor, detail.area_name)).join("");
     return `
       <ha-card class="span-all">
-        <h1 class="card-header">Sensors</h1>
+        ${headerHtml("Sensors", helpHtml("sensors", "the sensors", "What each sensor reads now, and what AOD has learned about it: how often it is on when the area is occupied and when it is empty, or its typical value in each. Motion and sleep sensors are what the others learn from.", this._open))}
         <div class="card-content">
-          <p class="secondary">What each sensor reads now, and what AOD has learned about it: how often it is on when the area is occupied and when it is empty, or its typical value in each.</p>
           ${rows ? `<ul class="drivers sensor-columns">${rows}</ul>` : `<p class="caption">No sensors.</p>`}
         </div>
       </ha-card>`;
   }
 
-  _sensorRow(sensor) {
+  _sensorRow(sensor, areaName = "") {
     const state = !sensor.available
       ? "unavailable"
       : sensor.active
@@ -2529,13 +2598,7 @@ class AreaOccupancyPanel extends HTMLElement {
     // so they keep their fixed figures by design.
     const groundTruth = ["motion", "sleep"].includes(sensor.input_type);
     // Plain words (#824); the technical source is in the row's tooltip.
-    const learned = groundTruth
-      ? "what AOD learns from"
-      : sensor.analysis_error
-        ? `not learned yet (${escape(String(sensor.analysis_error).replace(/_/g, " "))})`
-        : sensor.likelihood_source === "statistics"
-          ? "learned from your history"
-          : "learned";
+    const learned = groundTruth ? "what AOD learns from" : learnedText(sensor);
     const tip = groundTruth
       ? "Motion and sleep sensors are the ground truth the other sensors learn from, so their figures are fixed"
       : `Learned from: ${sensor.likelihood_source || "none"}. Weight is how much this sensor counts against the others (0 to 1).`;
@@ -2552,7 +2615,7 @@ class AreaOccupancyPanel extends HTMLElement {
       <li class="${classes.join(" ")}" data-entity="${escape(sensor.entity_id)}">
         ${this._icon(sensor)}
         <div class="driver-text">
-          <div class="driver-name">${escape(sensor.name)}</div>
+          <div class="driver-name" title="${escape(sensor.name)}">${escape(shortName(sensor.name, areaName))}</div>
           <div class="driver-type" title="${escape(tip)}">${escape(typeLabel(sensor.input_type))} · ${state} · ${weight} · ${learned}</div>
         </div>
         <div class="sensor-figures">${figures}</div>
@@ -2567,23 +2630,23 @@ class AreaOccupancyPanel extends HTMLElement {
     const data = this._insights.accuracy.data;
     return `
       <section class="section">
-        <h2 class="section-title">Accuracy</h2>
-        <p class="section-intro">How often each area's occupied state agreed with its motion and sleep sensors over the last month. Those sensors can miss someone sitting still, so for a truer score tag a period on an area's timeline with what really happened: it is then also "checked by you".</p>
+        <h1 class="visually-hidden">Accuracy</h1>
         ${this._staleNotice("accuracy")}
         ${this._thresholdNotice()}
+        <p class="caption">Scored against motion and sleep sensors, which can miss someone sitting still. Tag a period on an area's timeline to check it yourself.</p>
         <div class="cards">${(data.areas || []).map((a) => this._accuracyCard(a, data.today)).join("")}</div>
       </section>`;
   }
 
   _accuracyCard(area, today) {
     const month = area.last_month || {};
-    const header = `<h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h1>`;
+    const header = `<h2 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>`;
     if (!month.days) {
       return `
         <ha-card>
           ${header}
           <div class="card-content">
-            <p class="caption">No accuracy yet. AOD scores each hour against the area's motion and sleep sensors, so the first figures appear once it has been running a while.</p>
+            <p class="caption">No accuracy yet: it appears once AOD has run for a while.</p>
             ${this._checkedByYou(area)}
           </div>
         </ha-card>`;
@@ -2611,7 +2674,7 @@ class AreaOccupancyPanel extends HTMLElement {
           <div class="figures">
             <div class="figure">
               <div class="value">${rate(month.agreement)}</div>
-              <div class="label" title="The days scored within the last month, not necessarily in a row">Agreed with its motion sensors, on ${days} scored day${days === 1 ? "" : "s"} this month</div>
+              <div class="label" title="Against its motion and sleep sensors, which can miss someone sitting still. The days scored within the last month, not necessarily in a row.">Agreed with its motion sensors, on ${days} scored day${days === 1 ? "" : "s"} this month</div>
             </div>
             <div class="figure"${unrated(month.false_on_rate, "empty")}>
               <div class="value">${rate(month.false_on_rate)}</div>
@@ -2635,7 +2698,7 @@ class AreaOccupancyPanel extends HTMLElement {
    */
   _checkedByYou(area) {
     const c = area.checked_by_you;
-    // No tags: said once in the tab's intro, not on every card (#824).
+    // Never tagged: the tab's one line says how, not every card (#824).
     if (!c) return "";
     const mins = (seconds) => {
       const m = (Number(seconds) || 0) / 60;
@@ -2647,10 +2710,10 @@ class AreaOccupancyPanel extends HTMLElement {
     // Accepted suggestions only repeat what AOD said, so they sit apart (#788).
     const a = c.accepted;
     const accepted = a && Number(a.tags) > 0
-      ? `<p class="caption checked-by-you">Also ${Number(a.tags)} accepted suggestion${Number(a.tags) === 1 ? "" : "s"}${Number(a.checked_seconds) > 0 ? `, ${escape(mins(a.checked_seconds))}` : ""}: not counted above, since accepting only confirms what AOD said.</p>`
+      ? `<p class="caption checked-by-you">Also ${Number(a.tags)} accepted suggestion${Number(a.tags) === 1 ? "" : "s"}${Number(a.checked_seconds) > 0 ? `, ${escape(mins(a.checked_seconds))}` : ""}, not counted above.</p>`
       : "";
     if (tags === 0) {
-      return `<p class="caption checked-by-you">Checked by you: no tags of your own or corrected in the last month.</p>${accepted}`;
+      return `<p class="caption checked-by-you">Checked by you: none of your own tags in the last month.</p>${accepted}`;
     }
     return `
       <div class="checked-by-you">
@@ -3178,14 +3241,16 @@ class AreaOccupancyPanel extends HTMLElement {
     if (state.saveError) ask += `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>`;
     return `
       <div class="section">
-        <ha-card class="plan-card" tabindex="-1">
+        <ha-card class="plan-card" tabindex="-1" role="region" aria-label="Floor plan">
           <div class="card-content">
+            <h1 class="visually-hidden">Floor plan</h1>
             <aod-floor-plan>
               <div class="plan-actions" slot="actions">${buttons.join("")}</div>
               <div slot="ask">${ask}
-                ${noNeighbours ? `<ha-alert alert-type="info">No area has neighbours set, so the rooms stand apart. Set them in each area's options under Adjacent Areas.</ha-alert>` : ""}
+                ${noNeighbours ? `<ha-alert alert-type="info">No neighbours set, so rooms stand apart: add them in each area's Adjacent Areas.</ha-alert>` : ""}
               </div>
               ${fromNeon ? `<p class="secondary" slot="side">To change the plan, edit it in NeonPlan 3D.</p>` : ""}
+              ${state.outlines ? `<p class="secondary" slot="side">Changes save for everyone at once, with no undo.</p>` : ""}
               ${admin && (state.outlines || (fromNeon && state.data.location_held)) ? `<div data-osm-slot slot="side"></div>` : ""}
               ${state.devices ? DEVICES_SLOT : ""}
               <div slot="side">${admin ? this._renderPlanSuggestions() : ""}</div>
@@ -3215,7 +3280,7 @@ class AreaOccupancyPanel extends HTMLElement {
           s.kind === "add"
             ? `${name(a)} and ${name(b)}: a door joins them on the plan, but they aren't set as neighbours.`
             : `${name(a)} and ${name(b)} are set as neighbours, but no door joins them on the plan.
-               <span class="secondary">If there is a door or an opening between them, add it${fromNeon ? " in NeonPlan 3D" : " to the plan"}.</span>`;
+               <span class="secondary">If a door or opening joins them, add it${fromNeon ? " in NeonPlan 3D" : " to the plan"} instead.</span>`;
         return `
           <div class="plan-suggestion">
             <ha-icon icon="${s.kind === "add" ? "mdi:door-open" : "mdi:wall"}"></ha-icon>
@@ -3231,7 +3296,6 @@ class AreaOccupancyPanel extends HTMLElement {
       <ha-card class="plan-suggestions" tabindex="-1">
         <div class="card-header">Doors and neighbours</div>
         <div class="card-content">
-          <p class="secondary">Where the doors on the plan and the areas' neighbours disagree. Neighbours are set in each area's settings; nothing changes until you choose.</p>
           ${state.suggestError ? `<ha-alert alert-type="warning" title="Couldn't make that change">${escape(state.suggestError)}</ha-alert>` : ""}
           ${rows}
         </div>
@@ -3319,20 +3383,19 @@ class AreaOccupancyPanel extends HTMLElement {
     const withIssues = areas.filter((a) => (a.issues || []).length);
     let status;
     if (!data.enabled) {
-      status = `<ha-alert alert-type="info" title="Health checks are off">Turn on sensor health monitoring in the integration's options to be told about stuck, missing or silent sensors.</ha-alert>`;
+      status = `<ha-alert alert-type="info" title="Health checks are off">Turn on sensor health monitoring in the integration's options.</ha-alert>`;
     } else if (!withIssues.length && !areas.some((a) => Number.isFinite(Date.parse(a.last_check)))) {
       // Nothing found because nothing has looked yet, not because all is well.
-      status = `<ha-alert alert-type="info" title="Not checked yet">The sensors and learning are checked with the hourly analysis; the first check hasn't run since Home Assistant started.</ha-alert>`;
+      status = `<ha-alert alert-type="info" title="Not checked yet">The first check runs with the next hourly analysis.</ha-alert>`;
     } else if (!withIssues.length) {
-      status = `<ha-alert alert-type="success" title="No problems found">Every sensor is reporting and learning is running.</ha-alert>`;
+      status = `<ha-alert alert-type="success">No problems found.</ha-alert>`;
     } else {
       status = "";
     }
     status = this._thresholdNotice() + status;
     return `
       <section class="section">
-        <h2 class="section-title">Health</h2>
-        <p class="section-intro">Sensors that look stuck, missing or silent, and problems with learning. These are the same issues Home Assistant lists under <a href="/config/repairs" data-navigate>Repairs</a>.</p>
+        <h1 class="visually-hidden">Health</h1>
         ${this._staleNotice("health")}
         <div class="cards">
           ${status}
@@ -3346,7 +3409,7 @@ class AreaOccupancyPanel extends HTMLElement {
   _healthCard(area) {
     return `
       <ha-card>
-        <h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h1>
+        <h2 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>
         <div class="card-content">
           <ul class="drivers">${area.issues.map((issue) => this._issueRow(issue, area)).join("")}</ul>
         </div>
@@ -3396,7 +3459,7 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!problems.length) return "";
     return `
       <ha-card class="span-all">
-        <h1 class="card-header">Room tracker</h1>
+        <h2 class="card-header">Room tracker</h2>
         <div class="card-content">
           <ul class="drivers">${problems
             .map(
@@ -3437,9 +3500,8 @@ class AreaOccupancyPanel extends HTMLElement {
       .join("");
     return `
       <ha-card class="span-all">
-        <h1 class="card-header">Learning</h1>
+        ${headerHtml("Learning", helpHtml("learning", "learning", "Sensors learned counts those that have learned how they behave when the area is occupied and when it's empty; motion and sleep sensors are what they learn from, so they aren't counted. The issues on this tab are also listed under <a href=\"/config/repairs\" data-navigate>Repairs</a>.", this._open))}
         <div class="card-content">
-          <p class="secondary">How far each area has got learning: how many of its sensors have learned how they behave when it's occupied and when it's empty (motion and sleep sensors are what it learns from, so they aren't counted), and how many days its routine has.</p>
           <div class="table-scroll"><table class="data-table">
             <thead><tr><th>Area</th><th>Sensors learned</th><th>Routine</th><th class="wide">Last checked</th></tr></thead>
             <tbody>${rows}</tbody>
@@ -3480,6 +3542,45 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   // --- Interaction ---
+
+  /** A click outside an open help closes it. */
+  _closeHelp(event) {
+    const path = event.composedPath?.() ?? [];
+    for (const help of this._openHelps()) {
+      if (!path.includes(help)) this._shutHelp(help);
+    }
+  }
+
+  _openHelps() {
+    return [...(this._content?.querySelectorAll?.("details.help[open]") ?? [])];
+  }
+
+  _shutHelp(help) {
+    help.open = false;
+    // Forgotten now: a redraw may come before `toggle` fires.
+    this._open.delete(help.dataset.key);
+  }
+
+  /**
+   * Escape closes any open help, unless a dialog is up or something else took
+   * the key: a drag stops it on the way here, the rest prevent its default,
+   * some only after this hears it, so look once it has been round them all.
+   */
+  _escapeHelp(event) {
+    if (event.key !== "Escape" || this._sheet?.isConnected || this._tagEditor?.isConnected) return;
+    // From the panel, or with the focus nowhere; never from HA's own dialogs.
+    const from = event.composedPath();
+    const nowhere = from[0] === globalThis.document?.body;
+    if (!nowhere && !from.includes(this)) return;
+    const focus = this.shadowRoot.activeElement;
+    setTimeout(() => {
+      if (event.defaultPrevented) return;
+      for (const help of this._openHelps()) {
+        if (!focus || help.contains(focus)) help.querySelector("summary").focus();
+        this._shutHelp(help);
+      }
+    });
+  }
 
   _onClick(event) {
     // A neighbour suggestion's button on the floor plan (#934).

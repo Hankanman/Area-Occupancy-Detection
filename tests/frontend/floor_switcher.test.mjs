@@ -447,14 +447,14 @@ test("an opening picked downstairs of the picked room keeps its bar on its own f
   const { el, bar } = card();
   Object.assign(el, { _plan: { building }, _floor: "g", _outlineRoom: "bedroom", _opening: "door" });
   hideElsewhere(el);
-  assert.equal(bar.style.visibility, "");
+  assert.equal(bar.style.display, "");
   // Just added, named by the server but not yet in the plan: the draft says where.
   Object.assign(el, { _opening: "new", _openingDraft: { id: "new", room_id: "kitchen" } });
   hideElsewhere(el);
-  assert.equal(bar.style.visibility, "");
+  assert.equal(bar.style.display, "");
   el._floor = "u";
   hideElsewhere(el);
-  assert.equal(bar.style.visibility, "hidden");
+  assert.equal(bar.style.display, "none");
 });
 
 test("Escape closes the picture controls of a floor with no rooms, which are in view", () => {

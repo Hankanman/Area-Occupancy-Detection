@@ -34,7 +34,7 @@ class AreaOccupancyPanel extends HTMLElement {
 | --- | --- |
 | `hostStyle` | `:host` background, text colour, body font, size and line height |
 | `appBarStyle` | tabs inside the app bar's sub-row, the way Developer tools styles them |
-| `layoutStyle` | `.content`, `.cards`, `.section`, `.section-title`, `.section-intro`, narrow variant |
+| `layoutStyle` | `.content`, `.cards`, `.section`, `.card-header`, `details.help`, `.visually-hidden`, narrow variant |
 | `occupancyStyle` | `.meter`, `.summary`, `.probability-value`, `ha-label.status`, `.drivers`, `.secondary`, `.caption`, `.empty`, `.loading` |
 | `fallbackStyle` | a plain look for HA elements while (or if) they are not defined |
 | `panelStyles` | all five, in cascade order |
@@ -121,8 +121,7 @@ the gap in the companion app. Register the panel with
   </ha-tab-group>
   <div class="content">
     <section class="section">
-      <h2 class="section-title">Areas</h2>
-      <p class="section-intro">How likely each area is to be occupied right now.</p>
+      <h2 class="visually-hidden">Areas</h2>
       <div class="cards">
         <ha-card>…</ha-card>
         <ha-card class="span-all">…</ha-card>   <!-- full-width card -->
@@ -145,10 +144,29 @@ the gap in the companion app. Register the panel with
 - `.content` uses the full width of the page: 16px below the app bar (HA's
   settings pages use 28px, which read as dead space under our tabs), 20px
   each side, 28px at the foot. On the Area tab the room tabs come first
-  and are pulled up flush under the page tabs, as a second row. Intros, `.secondary` and `.caption` paragraphs in a card
-  stay at 80ch so prose doesn't run across a wide screen. `.cards` is a grid that fits as many
-  320px-minimum columns as there is room for; `.span-all` makes a card full
-  width.
+  and are pulled up flush under the page tabs, as a second row. `.cards` is a
+  grid that fits as many 320px-minimum columns as there is room for;
+  `.span-all` makes a card full width.
+
+### Words
+
+- **No title that repeats a tab** (the page's, or the room's on the Area tab).
+  Keep it for screen readers: a `.visually-hidden` heading inside the card's
+  content (not before it: HA pads `.card-content` differently when it isn't
+  first).
+- **No description by default.** Keep one, one line long, only where a user
+  would go wrong or lose data without it. Text uses its card's width.
+- **Useful but not needed every time** goes behind the card header's help:
+  `<div class="card-header"><h1 class="card-title">…</h1><span
+  class="header-end"><details class="help" data-key="help-…">…</details></span></div>`
+  (`helpHtml` and `headerHtml` in the panel). A native disclosure, so keyboard
+  and touch both open it; `data-key` keeps it open across refreshes; Escape or
+  a click outside closes it.
+
+### Card headers
+
+One compact header on every card: `--ha-font-size-xl` text, `--ha-space-3`
+above, `--ha-space-2` below, the content following straight on.
 
 ### Narrow mode
 
@@ -158,8 +176,6 @@ the host (see the code above) and on `ha-top-app-bar-fixed`. The CSS then:
 
 - tightens `.content` to 16px top and bottom, 8px each side (cards nearly
   edge to edge, as on HA's mobile dashboards) and the grid gap to 8px;
-- indents `.section-title` and `.section-intro` by 8px to line up with card
-  content;
 - shrinks the drivers' evidence meters to 40px.
 
 The grid drops to one column on its own; that doesn't depend on `narrow`.

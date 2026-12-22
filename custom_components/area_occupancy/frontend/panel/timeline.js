@@ -569,7 +569,6 @@ export function timelineHtml(
     // and captions sit between the graph and these rows, so the key stays by
     // the graph however many there are.
     under = "",
-    help = "Select a sensor in the key to show or hide it. Numeric sensors each have their own scale: their range over this window with 30% room above and below, so small drift stays small and real jumps stand out. Hover for their values; double-click the graph to zoom in there.",
   }
 ) {
   const picker = `
@@ -643,7 +642,7 @@ export function timelineHtml(
         .filter((pts) => pts.length)
         .map((pts) => pts[0].t);
       if (!firsts.length) {
-        return `<p class="caption">No history was recorded for this period. Home Assistant keeps 10 days unless its recorder is set to keep more.</p>`;
+        return `<p class="caption">No history for this period (Home Assistant keeps 10 days by default).</p>`;
       }
       // A new install (#824): history covering only the last sliver of the
       // window reads as an empty graph, so say why and when it begins.
@@ -651,11 +650,10 @@ export function timelineHtml(
       const span = model.end - model.start;
       if (first - model.start > span * 0.75) {
         const when = new Intl.DateTimeFormat(navigator.language || "en", { hour: "2-digit", minute: "2-digit" }).format(first);
-        return `<p class="caption history-note">History starts at ${escape(when)}, when AOD began recording, so the graph fills in from the right as it goes. A shorter range shows it larger.</p>`;
+        return `<p class="caption history-note">History starts at ${escape(when)}, when AOD began recording.</p>`;
       }
       return "";
-    })()}
-    <p class="caption">${escape(help)}</p>`;
+    })()}`;
   const body = `
     <div class="timeline">
       <div class="y-axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
@@ -736,13 +734,7 @@ export const timelineCss = `
 .timeline-card {
   ${seriesVars}
 }
-.timeline-card .card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ha-space-2, 8px);
-  flex-wrap: wrap;
-}
+.timeline-card .card-header { flex-wrap: wrap; }
 .range-picker {
   display: inline-flex;
   border: 1px solid var(--divider-color, #0000001f);
@@ -928,7 +920,7 @@ export const timelineCss = `
 
 /* Above any further rows, the key is a row of the chart's own grid */
 .timeline-key { grid-column: 1 / -1; min-width: 0; }
-.timeline-key > p { max-width: 80ch; user-select: text; } /* as outside the grid */
+.timeline-key > p { user-select: text; } /* as outside the grid */
 
 /* Key: swatches beside text in the text colour, never coloured text */
 .series-legend {

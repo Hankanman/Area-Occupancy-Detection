@@ -78,15 +78,13 @@ ha-tab-group-tab > a {
 // pages use 28px, which reads as dead space under the tabs), 20px each side.
 // Cards sit in a grid that adds a column for every 320px it can fit and drops
 // to one column when a card would be narrower than that, as HA's dashboards
-// do; prose stays at a readable measure.
+// do. Text uses its card's width.
 export const layoutCss = `
 .content {
   /* The whole width the screen gives: the card grid adds columns as it grows */
   margin: 0 auto;
   padding: var(--ha-space-4, 16px) 20px 28px;
 }
-/* Prose keeps a readable measure however wide the page gets */
-.section-intro, .card-content > p.secondary, .card-content > p.caption { max-width: 80ch; }
 :host([narrow]) .content { padding: var(--ha-space-4, 16px) var(--ha-space-2, 8px); }
 
 .cards {
@@ -106,7 +104,68 @@ export const layoutCss = `
 }
 :host([narrow]) .cards { gap: var(--ha-space-2, 8px); }
 
-.section + .section { margin-top: var(--ha-space-8, 32px); }
+.section + .section { margin-top: var(--ha-space-4, 16px); }
+
+/* One compact header on every card (HA's own is 24px text in a tall box),
+   the content following straight on */
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ha-space-2, 8px);
+  margin: 0;
+  padding: var(--ha-space-3, 12px) var(--ha-space-4, 16px) var(--ha-space-2, 8px);
+  font-size: var(--ha-font-size-xl, 20px);
+  line-height: var(--ha-line-height-condensed, 1.2);
+}
+.card-header + .card-content { margin-top: 0; padding-top: 0; }
+.card-title { margin: 0; font: inherit; min-width: 0; }
+.header-end { display: flex; align-items: center; gap: var(--ha-space-2, 8px); margin-inline-start: auto; }
+
+/* A header's help: a small "?" that opens its text over what follows. The
+   negative margin keeps the header as tall as one without it. */
+details.help { position: relative; margin-block: calc(-1 * var(--ha-space-1, 4px)); }
+details.help > summary {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  list-style: none;
+  cursor: pointer;
+  color: var(--secondary-text-color, #5e5e5e);
+}
+details.help > summary::-webkit-details-marker { display: none; }
+details.help > summary:focus-visible { outline: 2px solid var(--primary-color, #009ac7); }
+details.help ha-icon { --mdc-icon-size: 20px; }
+.help-text {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 100%;
+  z-index: 4;
+  width: max-content;
+  max-width: min(360px, 80vw);
+  padding: var(--ha-space-3, 12px);
+  background: var(--card-background-color, #fff);
+  color: var(--primary-text-color, #141414);
+  border: 1px solid var(--divider-color, #0000001f);
+  border-radius: var(--ha-border-radius-md, 8px);
+  box-shadow: 0 2px 8px rgb(0 0 0 / .15);
+  font-size: var(--ha-font-size-m, 14px);
+  line-height: var(--ha-line-height-normal, 1.6);
+  letter-spacing: normal;
+}
+
+/* Heard by screen readers, not shown: a title the tabs already say */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 /* The floor plan's right-hand place (#1023): the page's own parts of it. */
 ha-card.plan-card > .card-content { padding: var(--ha-space-3, 12px) var(--ha-space-4, 16px); }
@@ -130,19 +189,7 @@ ha-card.plan-suggestions { display: block; }
 .plan-suggestion-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: none; }
 /* The overview's home timeline, above the areas */
 .home-timeline { margin-block-end: var(--ha-space-6, 24px); }
-:host([narrow]) .section + .section { margin-top: var(--ha-space-6, 24px); }
-.section-title {
-  margin: 0 0 var(--ha-space-1, 4px);
-  font-size: var(--ha-font-size-xl, 20px);
-  font-weight: var(--ha-font-weight-normal, 400);
-  line-height: var(--ha-line-height-condensed, 1.2);
-}
-.section-intro {
-  margin: 0 0 var(--ha-space-4, 16px);
-  color: var(--secondary-text-color, #5e5e5e);
-}
-:host([narrow]) .section-title,
-:host([narrow]) .section-intro { padding: 0 var(--ha-space-2, 8px); }
+:host([narrow]) .section + .section { margin-top: var(--ha-space-2, 8px); }
 `;
 
 export const occupancyCss = `
@@ -431,15 +478,9 @@ ha-card:not(:defined) {
   box-shadow: var(--ha-card-box-shadow, none);
   color: var(--primary-text-color, #141414);
 }
-ha-card:not(:defined) > .card-header {
-  margin: 0;
-  padding: var(--ha-space-5, 20px) var(--ha-space-4, 16px) var(--ha-space-6, 24px);
-  font-size: var(--ha-card-header-font-size, var(--ha-font-size-2xl, 24px));
-  font-weight: var(--ha-font-weight-normal, 400);
-  line-height: var(--ha-line-height-condensed, 1.2);
-}
+ha-card:not(:defined) > .card-header { font-weight: var(--ha-font-weight-normal, 400); }
 ha-card:not(:defined) > .card-content { padding: var(--ha-space-4, 16px); }
-ha-card:not(:defined) > .card-header + .card-content { margin-top: calc(var(--ha-space-2, 8px) * -1); padding-top: 0; }
+ha-card:not(:defined) > .card-header + .card-content { padding-top: 0; }
 ha-card:not(:defined) > .card-actions {
   padding: var(--ha-space-2, 8px);
   border-top: 1px solid var(--divider-color, #e8e8e8);

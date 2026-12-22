@@ -90,7 +90,9 @@ HA version moves.
 2. **Narrow:** HA sets `narrow` at ≤870px. Reflect it as an attribute on the
    host *and* on `ha-top-app-bar-fixed`.
 3. **Cards:** light-DOM `.card-header`, `.card-content`, `.card-actions`
-   inside `ha-card`; don't restyle `.card-header`.
+   inside `ha-card`; `.card-header` is restyled once, compact, in `styles.js`
+   (#1023): don't restyle it elsewhere. No titles that repeat a tab, and no
+   descriptions by default (STYLE_GUIDE.md, "Words").
 4. **Objects are properties, never attributes:** `el.stateObj`, `el.hass`,
    `el.datetime`. Set them again whenever HA hands the panel a new `hass`.
    `ha-state-icon` takes `stateObj` (no `hass`).
