@@ -8,33 +8,59 @@ export const GRID = 0.05;
 export const FINE = 0.01;
 /** How close a wall comes to another room's wall line before it lines up with it. */
 export const ALIGN = 0.1;
+/** How far past the end of a house wall it still counts as alongside. */
+const BESIDE = 0.5;
 
 const EPS = 1e-6;
 
 const mm = (v) => Math.round(v * 1000) / 1000 + 0;
 
 /**
- * The smallest shift within ALIGN that puts one of `values` on one of `lines`
- * (rooms' walls) or of `guide` (the house outline's), or null. The nearer
- * wins; a guide line must be strictly nearer, so a tie goes to the room's.
+ * The smallest shift within ALIGN that puts a spot's value on one of its
+ * lines, or null: each spot is [value, lines, margin], and a later one's line
+ * must be nearer by its margin to win.
  */
-function alignment(values, lines, guide) {
+function alignment(spots) {
   let best = null;
-  for (const [list, margin] of [[lines, 0], [guide, EPS]]) {
-    for (const value of values) {
-      for (const line of list) {
-        const gap = line - value;
-        if (Math.abs(gap) <= ALIGN + EPS && (best === null || Math.abs(gap) < Math.abs(best) - margin)) best = gap;
-      }
+  for (const [value, lines, margin = 0] of spots) {
+    for (const line of lines) {
+      const gap = line - value;
+      if (Math.abs(gap) <= ALIGN + EPS && (best === null || Math.abs(gap) < Math.abs(best) - margin)) best = gap;
     }
   }
   return best;
 }
 
-/** A coordinate snapped: onto a wall line within ALIGN (see alignment), else to the grid. */
-export function snapTo(value, lines = [], grid = GRID, guide = []) {
-  const gap = alignment([value], lines, guide);
+/**
+ * A coordinate snapped: onto a wall line within ALIGN, else to the grid. The
+ * nearer of `lines` (rooms') and `house` (the outline's, see houseLines) wins,
+ * a tie going to the room's.
+ */
+export function snapTo(value, lines = [], grid = GRID, house = []) {
+  const gap = alignment([
+    [value, lines],
+    [value, house, EPS],
+  ]);
   return mm(gap === null ? Math.round(value / grid) * grid : value + gap);
+}
+
+/**
+ * The house outline's lines along `axis` (0: x, 1: z) where it really is, for
+ * something running from `lo` to `hi` the other way. A level or upright wall
+ * (or within ALIGN of it) counts alongside its own length; a slanted one gives
+ * only its end corners, and only from right by them.
+ */
+export function houseLines(house, axis, lo, hi = lo) {
+  const other = 1 - axis;
+  const beside = (from, to, by) => lo <= to + by + EPS && hi >= from - by - EPS;
+  return house.flatMap((a, i) => {
+    const b = at(house, i + 1);
+    const off = Math.abs(a[axis] - b[axis]);
+    if (off <= ALIGN + EPS && off < Math.abs(a[other] - b[other])) {
+      return beside(Math.min(a[other], b[other]), Math.max(a[other], b[other]), BESIDE) ? [a[axis], b[axis]] : [];
+    }
+    return [a, b].filter((c) => beside(c[other], c[other], ALIGN)).map((c) => c[axis]);
+  });
 }
 
 /** Every x and every z the other rooms' corners sit on, to line walls up with. */
@@ -229,15 +255,22 @@ export function newRoom(rooms, size = 3) {
 
 /**
  * The whole room moved by [x, z]. Each way, a wall coming within ALIGN of one
- * of the other rooms' lines, or of the `guide`'s, goes onto it (see alignment);
- * otherwise the room's near edge keeps to the grid. `free`: no lining up, a
- * finer grid.
+ * of the other rooms' lines, or of the `house` outline where it runs alongside,
+ * goes onto it; otherwise the room's near edge keeps to the grid. `free`: no
+ * lining up, a finer grid.
  */
-export function moveRoom(points, by, lines, free = false, guide = { xs: [], zs: [] }) {
+export function moveRoom(points, by, lines, free = false, house = []) {
   const shift = [0, 1].map((axis) => {
+    const other = 1 - axis;
     const own = [...new Set(points.map((p) => p[axis]))];
-    const side = axis ? "zs" : "xs";
-    const best = free ? null : alignment(own.map((v) => v + by[axis]), lines[side], guide[side]);
+    // Each wall square to this axis, with how far it runs; else its corner.
+    const walls = points.map((p, i) => {
+      const q = at(points, i + 1);
+      const ends = same(p[axis], q[axis]) ? [p[other], q[other]] : [p[other]];
+      return [p[axis] + by[axis], houseLines(house, axis, Math.min(...ends) + by[other], Math.max(...ends) + by[other]), EPS];
+    });
+    const rooms = own.map((v) => [v + by[axis], axis ? lines.zs : lines.xs]);
+    const best = free ? null : alignment([...rooms, ...walls]);
     if (best !== null) return by[axis] + best;
     const edge = Math.min(...own);
     const grid = free ? FINE : GRID;

@@ -11,7 +11,7 @@ globalThis.CustomEvent ??= class {
 };
 const PANEL = "../../custom_components/area_occupancy/frontend/panel";
 const { outlineLayer } = await import(`${PANEL}/floor-plan-outline.js`);
-const { squared, traceLayer } = await import(`${PANEL}/floor-plan-trace.js`);
+const { slanted, traceLayer } = await import(`${PANEL}/floor-plan-trace.js`);
 const { moveRoom, snapTo } = await import(`${PANEL}/outline-edit.js`);
 
 const box = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
@@ -19,9 +19,9 @@ const box = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
 const HOUSE = box(-0.5, -0.5, 9, 4.2);
 
 /** Two floors, 72 px a metre from the plan's corner, shown `zoom` times as big. */
-function element({ outline = HOUSE, rooms = [], zoom = 1 } = {}) {
+function element({ outline = HOUSE, rooms = [], zoom = 1, bare = false } = {}) {
   const listeners = {};
-  const floor = (id) => ({ id, openings: [], rooms: [{ id: "a", area_id: "a", points: box(0, 0, 3, 3) }, ...rooms] });
+  const floor = (id) => ({ id, openings: [], rooms: bare ? [] : [{ id: "a", area_id: "a", points: box(0, 0, 3, 3) }, ...rooms] });
   const el = {
     sent: [],
     listeners,
@@ -139,9 +139,8 @@ test("the nearer of a room's wall and the outline wins, and a tie goes to the ro
 });
 
 test("a tie goes to the room's wall whichever side of the moved room meets it", () => {
-  const none = { xs: [], zs: [] };
   // The near edge is 0.05 from the outline, the far one 0.05 from a room.
-  const moved = moveRoom(box(0, 0, 3, 3), [0, 1], { ...none, zs: [3.95] }, false, { ...none, zs: [1.05] });
+  const moved = moveRoom(box(0, 0, 3, 3), [0, 1], { xs: [], zs: [3.95] }, false, box(-1, 1.05, 9, 9));
   assert.equal(moved[0][1], 0.95);
   assert.equal(snapTo(4.15, [4.1], 0.05, [4.2]), 4.1);
 });
@@ -174,13 +173,95 @@ test("zoomed in, the outline is reached from as near as a room's wall is", () =>
   assert.deepEqual(draw(zoomed(), [[8.93, 4.14]]), [[9, 4.2]]);
 });
 
-test("closing doesn't slide the last corner off the outline", () => {
-  const points = [[8.7, 1], [6, 1], [6, 3], [9, 3]];
-  assert.deepEqual(squared(points)[3], [8.7, 3]);
-  assert.deepEqual(squared(points, false, [], { xs: [9], zs: [] })[3], [9, 3]);
-  // And the drawing passes the outline along.
+// The house's walls x = 9 and z = 4.2 end at z -0.5..4.2 and x -0.5..9: out
+// here, well past both, they are nobody's business.
+test("a far corner of the outline pulls nothing", () => {
+  assert.deepEqual(draw(element(), [[8.93, 6.04]]), [[8.95, 6.05]]);
+  assert.deepEqual(cornerTo(element(), [8.93, 6.04])[2], [8.95, 6.05]);
+  assert.deepEqual(draw(element(), [[9.83, 4.14]]), [[9.85, 4.15]]);
+  // A room, and a wall, that are clear of the wall's end.
+  const low = { rooms: [] };
+  const house = box(5, -0.5, 9, 4.2);
+  assert.deepEqual(moveDown(element({ ...low, outline: house }), 4.14), box(0, 1.15, 3, 4.15));
+  assert.deepEqual(wallDown(element({ ...low, outline: house }), 4.14), box(0, 0, 3, 4.15));
+});
+
+test("a wall running alongside the outline's lines up, though no corner is near", () => {
+  // Only the last half metre of the room's wall is beside the house's.
+  const house = box(3.4, -0.5, 9, 4.2);
+  assert.deepEqual(moveDown(element({ outline: house }), 4.14), box(0, 1.2, 3, 4.2));
+  assert.deepEqual(wallDown(element({ outline: house }), 4.14), box(0, 0, 3, 4.2));
+  // A wall a few centimetres off level still counts along its length.
+  const rough = [[-0.5, -0.5], [9, -0.5], [9, 4.26], [-0.5, 4.2]];
+  assert.deepEqual(wallDown(element({ outline: rough }), 4.14), box(0, 0, 3, 4.2));
+});
+
+test("a slanted wall's corner pulls only from right by it", () => {
+  const turned = () => element({ outline: TURNED });
+  assert.deepEqual(draw(turned(), [[7.93, 6.07]]), [[8, 6]]);
+  // In line with the corner at [8, 6] one way only.
+  assert.deepEqual(draw(turned(), [[7.93, 6.37]]), [[7.95, 6.35]]);
+  assert.deepEqual(cornerTo(turned(), [7.93, 6.37])[2], [7.95, 6.35]);
+  assert.deepEqual(draw(turned(), [[8.34, 6.07]]), [[8.35, 6.05]]);
+  // A moved room's wall passing the corner takes it; one short of it doesn't.
+  const none = { xs: [], zs: [] };
+  assert.equal(moveRoom(box(5, 5, 7.93, 7), [0, 0], none, false, TURNED)[1][0], 8);
+  assert.equal(moveRoom(box(5, 2, 7.93, 4), [0, 0], none, false, TURNED)[1][0], 7.93);
+});
+
+test("the room being drawn stays square, though the outline is nearer", () => {
+  const el = element({ outline: box(1.12, -0.5, 9, 4.2) });
+  assert.deepEqual(draw(el, [[1, 1], [3, 1], [3, 3], [1.07, 3]]), [[1, 1], [3, 1], [3, 3], [1, 3]]);
+});
+
+test("closing squares up as it always has, on the outline or off it", () => {
   const el = element();
-  draw(el, points);
-  traceLayer.click(el, pointer(el, points[0], { '[data-trace="surface"]': {} }, { timeStamp: 9000 }));
-  assert.deepEqual([el._trace.closed, el._trace.points[3]], [true, [9, 3]]);
+  draw(el, [[8.7, 1], [6, 1], [6, 3], [9, 3]]);
+  traceLayer.click(el, pointer(el, [8.7, 1], { '[data-trace="surface"]': {} }, { timeStamp: 9000 }));
+  assert.deepEqual([el._trace.closed, el._trace.points[3]], [true, [8.7, 3]]);
+});
+
+/** Seeded, so a failure can be run again. */
+function random(seed) {
+  let s = seed;
+  return () => {
+    s = (s * 48271) % 2147483647;
+    return s / 2147483647;
+  };
+}
+
+/** A 12 m by 9 m house of 40 corners, each up to 10 cm out, turned `degrees`. */
+function noisy(degrees = 0) {
+  const next = random(7);
+  const side = (from, to) => Array.from({ length: 10 }, (_, i) => from.map((v, axis) => v + ((to[axis] - v) * i) / 10));
+  const c = box(0, 0, 12, 9);
+  const [cos, sin] = [Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180)];
+  return c.flatMap((p, i) => side(p, c[(i + 1) % 4])).map(([x, z]) => {
+    const [u, v] = [x + (next() - 0.5) * 0.2, z + (next() - 0.5) * 0.2];
+    return [Math.round((u * cos - v * sin) * 1000) / 1000, Math.round((u * sin + v * cos) * 1000) / 1000];
+  });
+}
+
+test("hand-drawn rectangles close square on a noisy outline as often as without one", () => {
+  for (const degrees of [0, 3, 30]) {
+    const next = random(11 + degrees);
+    const house = noisy(degrees);
+    // Drawn on an empty floor, and closed by pressing the first corner again.
+    const skew = (outline, presses) => {
+      const el = element({ outline, bare: true });
+      draw(el, [...presses, presses[0]]);
+      assert.equal(el._trace.closed, true);
+      return slanted(el._trace.points);
+    };
+    let [with_, without] = [0, 0];
+    for (let n = 0; n < 2000; n += 1) {
+      const a = house[Math.floor(next() * house.length)];
+      const [w, h] = [1 + next() * 4, 1 + next() * 4];
+      // Each press up to 15 cm from where it was meant.
+      const presses = box(a[0], a[1], a[0] + w, a[1] + h).map((p) => p.map((v) => v + (next() - 0.5) * 0.3));
+      with_ += skew(house, presses);
+      without += skew(null, presses);
+    }
+    assert.ok(with_ <= without, `${degrees}°: ${with_} slanted with the outline, ${without} without`);
+  }
 });
