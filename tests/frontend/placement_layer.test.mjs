@@ -249,8 +249,9 @@ test("what's gone or disabled says so, and only the user's heading is drawn", ()
   // With no name left, what it was.
   const lost = element({ _plan: { placements: [{ ...PIR, name: null, kind: null, orphaned: true, entity_id: "sensor.old" }] } });
   assert.match(layer.html(lost, view), /aria-label="sensor.old, Unknown kind: no longer/);
-  // Read-only: something to see, not to press.
-  assert.match(layer.html(element({ devices: false }), view), /<span class="device" role="img"/);
+  // In the plain view a button to use it (#937); while rooms are edited, neither.
+  assert.match(layer.html(element({ devices: false }), view), /<button class="device" type="button"/);
+  assert.match(layer.html(element({ devices: false, _outlines: true }), view), /<span class="device" role="img"/);
 });
 
 test("a finger on an icon drags it, except when it says where a held device goes", async () => {

@@ -7,6 +7,7 @@ const { DRAWN_LAYERS, drawnEvent, drawnStates } = await import("../../custom_com
 const { openingsLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-openings.js");
 const { openingEditLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-opening-edit.js");
 const { placementsLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-placements.js");
+const { liveLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-live.js");
 const { outlineLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-outline.js");
 const { roomEditLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-rooms.js");
 const { resketchLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-resketch.js");
@@ -27,8 +28,8 @@ test("openings are drawn over the rooms, the editors over them, devices on top",
   assert.equal(DRAWN_LAYERS.indexOf(openingsLayer), 4);
   // The room and floor controls take their own keys before the shape editor,
   // a picture being placed takes its presses before any of them, and devices
-  // are offered theirs first of all.
-  assert.deepEqual(DRAWN_LAYERS.slice(-6), [outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer]);
+  // are offered theirs first of all. Using them (#937) is over placing them.
+  assert.deepEqual(DRAWN_LAYERS.slice(-7), [outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer]);
 });
 
 test("an event goes to the top layer first and stops at the one that takes it", () => {

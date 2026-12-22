@@ -41,6 +41,7 @@ from custom_components.area_occupancy.panel import (
     ws_overview,
 )
 from custom_components.area_occupancy.panel_floor_plan import (
+    _floor_plan_store,
     _saved_measured,
     _saved_rooms,
     floor_plan,
@@ -209,6 +210,12 @@ async def test_overview_subscription_sends_now_and_on_refresh(
     second = await client.receive_json()
     assert second["type"] == "event"
     assert second["event"]["areas"]
+
+    # A saved floor plan is told at once (#937).
+    assert second["event"]["plan_revision"] == 0
+    await _floor_plan_store(hass).async_save({"floors": []})
+    third = await client.receive_json(timeout=5)
+    assert third["event"]["plan_revision"] == 1
 
 
 async def test_overview_without_the_integration_is_an_error(

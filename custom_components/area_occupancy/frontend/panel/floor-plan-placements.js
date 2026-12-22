@@ -50,8 +50,10 @@ function marker(el, placement, px) {
   const classes = ["device", placement.estimated ? "estimated" : "", problem ? "gone" : "", el.devices && el.picked === placement.id ? "selected" : ""].filter(Boolean).join(" ");
   // A heading is drawn only when somebody said it: 0 faces down the plan.
   const facing = typeof placement.rotation === "number" ? `<i class="facing" style="rotate:${Number(placement.rotation)}deg"></i>` : "";
-  const tag = el.devices ? "button" : "span";
-  return `<${tag} class="${classes}" ${el.devices ? `type="button" aria-pressed="${el.picked === placement.id}"` : `role="img"`}
+  // A button to place it, or to use it (floor-plan-live.js); only a reminder
+  // while rooms are edited.
+  const tag = el._outlines && !el.devices ? "span" : "button";
+  return `<${tag} class="${classes}" ${el.devices ? `type="button" aria-pressed="${el.picked === placement.id}"` : tag === "button" ? `type="button"` : `role="img"`}
       data-device="${escape(placement.id)}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px" aria-label="${escape(label)}" title="${escape(label)}">
       ${facing}<ha-icon class="device-icon" icon="${icon}"></ha-icon></${tag}>`;
 }

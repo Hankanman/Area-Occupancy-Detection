@@ -4,6 +4,34 @@ The Occupancy page's **Floor plan** tab can show where your devices are: motion 
 
 A device that has been removed from Home Assistant shows as a question mark, and a disabled one as an unplugged plug. Neither is taken off the plan until you do it.
 
+## Using devices
+
+Outside **Edit plan** and **Place devices**, each icon shows its device's live state in Home Assistant's state colours: a light takes its own colour, motion pulses, an unavailable device is faded and an environment sensor shows its reading. Anyone who can open the page can use them, on a NeonPlan plan too; Home Assistant decides what each user may do, and says so when it refuses.
+
+**Tap** an icon (or press Enter) for the device's default action. A tap switches something only when Home Assistant's registry leaves no doubt what it is; otherwise it opens details or the dialog, and you switch it from there. The first row that fits decides:
+
+| The device | A tap |
+|---|---|
+| Removed or disabled, or with nothing to show | Opens the dialog |
+| Has anything other than lights, switches, fans, humidifiers, toggle helpers, media players, sensors, buttons, numbers, selects, events, updates, texts, times, dates, trackers, images, scenes, remotes and notifiers: a lock, cover, valve, alarm panel, siren, vacuum, thermostat, water heater, camera or anything else, even disabled or hidden | Opens details |
+| Has a binary sensor for a garage door, door, opening, window, lock, gas, smoke, carbon monoxide, moisture, safety, heat or running, on it or on the device it is connected through, even disabled or hidden | Opens details |
+| Is of a sensing kind: motion, presence, door, window, camera or environment | Opens details |
+| Has a light that is its main feature (Home Assistant gives that entity no name of its own), and you haven't chosen another **Kind** | Toggles that light, whatever is beside it |
+| Has a light together with a switch, fan, humidifier or media player (an indicator may be either), and you haven't chosen its **Kind** | Opens the dialog |
+| Has such a mix, and you chose Light or Media | Toggles the light, or plays or pauses the player. Any other Kind opens the dialog |
+| Has two or more equal switches, lights, fans or players (a two-gang switch) | Opens the dialog |
+| A light, switch, fan, humidifier or toggle helper (`input_boolean`) | Turns it on or off |
+| A media player that can play or pause | Plays or pauses |
+| Anything else, or unavailable | Opens details |
+
+Configuration and diagnostic entities, and hidden and disabled ones, are never what a tap switches, so a smart plug with power sensors toggles the plug. With more than one kind of thing to switch (and no light), a media player comes before a fan, then a humidifier, then a switch. A single entity placed on the plan follows the same rules, and one hidden in Home Assistant only opens details.
+
+**What AOD can't tell apart:** a relay that Home Assistant shows only as an ordinary switch, with no lock, cover or contact sensor beside it, **will toggle** on a tap, whatever is wired to it: an oven, a heater, a valve, a siren or a garage door. If that matters, use Home Assistant's **Change device type of a switch** helper to make it a lock, cover, valve or siren, which a tap never works.
+
+An open page takes another admin's change to the plan within seconds, and fetches it again when you come back to it.
+
+**Hold** an icon (touch and hold, or press and hold the mouse), right-click it, or press **Shift+Enter** or the menu key, to open all of the device's entities beside it, with their states. Switches, lights, fans and media players can be worked there; select a row for anything else. Configuration and diagnostic entities are listed separately. Escape, a press outside, tabbing past either end or scrolling its icon out of sight closes it. A press that drifts, scrolls or lasts half a second is never a tap.
+
 ## Placing devices
 
 An admin can choose **Place devices** under the plan. A list of the devices not yet on it appears beside the plan (below it on a phone), grouped by area and then by kind, with a search box and a kind filter. Areas with a room on the plan come first.

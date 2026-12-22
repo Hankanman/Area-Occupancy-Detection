@@ -415,9 +415,13 @@ class AreaOccupancyPanel extends HTMLElement {
 
   connectedCallback() {
     this._subscribe();
+    // A tablet woken up shows the plan as it is now.
+    this._onVisible = () => document.visibilityState === "visible" && this._refreshPlan();
+    globalThis.document?.addEventListener?.("visibilitychange", this._onVisible);
   }
 
   disconnectedCallback() {
+    globalThis.document?.removeEventListener?.("visibilitychange", this._onVisible);
     const unsubscribe = this._unsubscribe;
     this._unsubscribe = null;
     if (unsubscribe) {
@@ -455,6 +459,11 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   _onOverview(data) {
+    // Saved since the plan was fetched (by anyone), or due anyway.
+    const plan = this._plan;
+    const saved = plan.savedAs !== undefined && data.plan_revision !== plan.savedAs;
+    plan.savedAs = data.plan_revision;
+    if (saved || plan.stale || Date.now() - plan.fetchedAt >= INSIGHT_REFRESH_MS) this._refreshPlan();
     this._data = data;
     this._error = data.error || null;
     const names = (data.areas || []).map((a) => a.area_name);
@@ -1372,7 +1381,7 @@ class AreaOccupancyPanel extends HTMLElement {
     // should change waits until nothing is being dragged or typed.
     const sameFrame = this._plan.frameKey === this._planFrameKey();
     const editingPlan = this._plan.outlines || this._plan.devices;
-    if (current && (current.plan === this._plan.data || (editingPlan && this._plan.data && (sameFrame || current.busy)))) {
+    if (current && this._plan.data && (current.plan === this._plan.data || sameFrame || (editingPlan && current.busy))) {
       current.areas = this._data?.areas ?? [];
       if (current.plan !== this._plan.data) current.plan = this._plan.data;
       if (this._plan.outlines) this._plan.selection = current.selection;
@@ -2699,6 +2708,27 @@ class AreaOccupancyPanel extends HTMLElement {
     return this._content?.querySelector("aod-floor-plan") ?? null;
   }
 
+  /**
+   * The plan again, quietly: another admin's change reaches an open page
+   * (#937). Never under a drag, something being typed or a room editor;
+   * then it waits for the next overview.
+   */
+  _refreshPlan() {
+    const state = this._plan;
+    if (this._tab !== "plan" || !state.data) return;
+    state.stale = Boolean(state.loading || state.saving || this._planBusy());
+    if (state.stale) return;
+    state.quiet = true;
+    this._fetchPlan();
+  }
+
+  _planBusy() {
+    const { outlines, editing, tray } = this._plan;
+    const field = tray?.shadowRoot?.activeElement;
+    const typed = field?.defaultValue !== undefined && field.value !== field.defaultValue;
+    return Boolean(outlines || editing || typed || tray?._dragging || this._planElement()?.busy);
+  }
+
   /** Rooms, floors, neighbours and the saved layout (when the tab opens). */
   /** The plan fetched (again, after one in flight): settles once it's in. */
   _fetchPlan() {
@@ -2718,6 +2748,11 @@ class AreaOccupancyPanel extends HTMLElement {
   async _fetchPlanOnce() {
     const state = this._plan;
     state.loading = true;
+    state.fetchedAt = Date.now();
+    // A quiet fetch changes the page only if the plan has.
+    const quiet = state.quiet;
+    state.quiet = false;
+    let unchanged = false;
     // An edit made while this is in flight is newer than its reply.
     const revision = state.revision ?? 0;
     try {
@@ -2728,7 +2763,11 @@ class AreaOccupancyPanel extends HTMLElement {
       // A reply older than an edit, or than a save still in flight, is
       // dropped and fetched again once the saves settle: it may hold news
       // the edit didn't (NeonPlan's plan now being the one drawn, say).
-      if (!state.data || (!state.saving && (state.revision ?? 0) === revision)) {
+      if (quiet && state.data && (this._planBusy() || JSON.stringify(data) === JSON.stringify(state.data))) {
+        // Begun on meanwhile: left for the next overview.
+        state.stale = this._planBusy();
+        unchanged = !state.error;
+      } else if (!state.data || (!state.saving && (state.revision ?? 0) === revision)) {
         // A room just reshaped may have left a door leading nowhere.
         if (state.reshaped && state.data) data.notice = partedDoors(state.data, data);
         state.reshaped = false;
@@ -2744,7 +2783,9 @@ class AreaOccupancyPanel extends HTMLElement {
       }
       state.error = null;
     } catch (err) {
-      state.error = errorText(err);
+      // Unasked for, its failure is no news: the next one tries again.
+      if (quiet && state.data) unchanged = true;
+      else state.error = errorText(err);
     } finally {
       state.loading = false;
     }
@@ -2754,7 +2795,7 @@ class AreaOccupancyPanel extends HTMLElement {
       await this._fetchPlanOnce();
       return;
     }
-    if (this._tab === "plan") this._renderContent();
+    if (this._tab === "plan" && !unchanged) this._renderContent();
   }
 
   /**

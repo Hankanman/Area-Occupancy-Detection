@@ -73,6 +73,7 @@ from .const import (
     FRONTEND_DIR,
     FRONTEND_URL_BASE,
     SIGNAL_LOADED,
+    SIGNAL_PLAN_SAVED,
 )
 from .data.activity import ActivityId
 from .data.entity_type import AnalysisStatus
@@ -106,7 +107,7 @@ from .data.tags import (
 from .diagnostics import area_snapshot
 from .floor_plan_api import ws_floor_plan_get
 from .panel_discover import ws_area_create, ws_discover
-from .panel_floor_plan import FLOOR_PLAN_COMMANDS
+from .panel_floor_plan import FLOOR_PLAN_COMMANDS, plan_revision
 from .panel_floor_plan_image import IMAGE_COMMANDS, FloorPlanImageView
 from .panel_house import ws_house, ws_house_save
 from .panel_setup import ws_area_setup, ws_area_setup_save
@@ -728,7 +729,7 @@ def ws_overview(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Subscribe to the overview: one now, then one on every refresh."""
+    """Subscribe to the overview: one now, then one on every refresh or plan save."""
     coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
@@ -744,6 +745,8 @@ def ws_overview(
         except Exception as err:  # noqa: BLE001 - the page must not take the socket down
             _LOGGER.debug("Overview failed: %s", err)
             payload = {"areas": [], "error": str(err)}
+        # A new number tells the page its floor plan is out of date.
+        payload["plan_revision"] = plan_revision(hass)
         connection.send_message(websocket_api.event_message(msg["id"], payload))
 
     detach: Callable[[], None] = current.async_add_listener(_send)
@@ -760,10 +763,12 @@ def ws_overview(
         _send()
 
     stop_following = async_dispatcher_connect(hass, SIGNAL_LOADED, _follow_reload)
+    stop_plan = async_dispatcher_connect(hass, SIGNAL_PLAN_SAVED, _send)
 
     @callback
     def _unsubscribe() -> None:
         stop_following()
+        stop_plan()
         detach()
 
     connection.subscriptions[msg["id"]] = _unsubscribe

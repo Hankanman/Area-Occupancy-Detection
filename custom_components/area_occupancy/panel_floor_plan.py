@@ -28,6 +28,7 @@ from homeassistant.helpers import (
     config_validation as cv,
     floor_registry as fr,
 )
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import STORAGE_DIR, Store
 from homeassistant.helpers.typing import VolDictType
 
@@ -36,6 +37,7 @@ from .const import (
     DOMAIN,
     FLOOR_PLAN_STORE_KEY,
     FLOOR_PLAN_STORE_VERSION,
+    SIGNAL_PLAN_SAVED,
 )
 from .data.floor_plan import (
     MAX_ROOM_POINTS,
@@ -85,6 +87,7 @@ if TYPE_CHECKING:
     from .coordinator import AreaOccupancyCoordinator
 
 _FLOOR_PLAN_DATA: Final = f"{DOMAIN}_floor_plan_store"
+_FLOOR_PLAN_REVISION: Final = f"{DOMAIN}_floor_plan_revision"
 # The page's rectangles are in centimetres, as they would be measured: up to
 # 200 m, generous, but a bound on what a client can store.
 _PLAN_LIMIT_CM: Final = 20000
@@ -113,6 +116,17 @@ class _FloorPlanStore(Store[dict[str, Any]]):
         if old_major_version == 1:
             return migrate_v1(old_data, _plan_context(self.hass))
         return clean_building(old_data)
+
+    @override
+    async def async_save(self, data: dict[str, Any]) -> None:
+        await super().async_save(data)
+        self.hass.data[_FLOOR_PLAN_REVISION] = plan_revision(self.hass) + 1
+        async_dispatcher_send(self.hass, SIGNAL_PLAN_SAVED)
+
+
+def plan_revision(hass: HomeAssistant) -> int:
+    """How often the plan has been saved since Home Assistant started."""
+    return hass.data.get(_FLOOR_PLAN_REVISION, 0)
 
 
 def _floor_plan_store(hass: HomeAssistant) -> Store[dict[str, Any]]:
