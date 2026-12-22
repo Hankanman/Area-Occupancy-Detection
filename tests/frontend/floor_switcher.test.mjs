@@ -16,6 +16,7 @@ globalThis.requestAnimationFrame ??= (run) => setImmediate(run);
 const { STORE, chooseFloor, fitScale, floorKey, floorsUpdate, hideElsewhere, houseMiddle, placeView, showFloor, viewScrolled } = await import(`${PANEL}/floor-plan-floors.js`);
 const { renderDrawn } = await import(`${PANEL}/floor-plan-drawn.js`);
 const { traceLayer } = await import(`${PANEL}/floor-plan-trace.js`);
+const { focusedHandle } = await import(`${PANEL}/floor-plan-outline.js`);
 const { renderSketch } = await import(`${PANEL}/floor-plan-sketch.js`);
 const { outlineLayer } = await import(`${PANEL}/floor-plan-outline.js`);
 const { openingEditLayer } = await import(`${PANEL}/floor-plan-opening-edit.js`);
@@ -358,7 +359,7 @@ test("a key acts only on what's on the floor shown", () => {
   for (const [what, [layer, state, read, press = "Escape"]] of Object.entries(cases)) {
     const make = (shown) =>
       Object.assign(fakeCard({ plan: { source: "aod", areas: [], floors: [], neighbours: {}, placements: [], building } }), {
-        _outlines: true, _floor: shown, _renderDrawn() {}, ...structuredClone(state),
+        _outlines: true, _floor: shown, _floors: [{ id: "g" }, { id: "u" }], _renderDrawn() {}, ...structuredClone(state),
       });
     const away = make("u");
     const before = structuredClone(read(away));
@@ -402,4 +403,70 @@ test("every floor lies in one place, so a flip moves nothing", () => {
   assert.doesNotMatch(html, /floor-head/);
   // The notice is in the row of controls, beside the floor's name.
   assert.match(html, /<div class="floor-title" data-floor-panel="u">First(?:(?!<\/div>)[\s\S])*You're drawing a room on Ground\./);
+});
+
+test("the home floor's tab counts areas on no floor, its id suffixed or not", () => {
+  const areas = [...AREAS, { area_id: "porch", area_name: "porch", neighbours: [], floor_id: null }];
+  for (const id of ["aod-home", "aod-home-1"]) {
+    const floors = [
+      BUILDING.floors[0],
+      { id, ha_floor: null, elevation: 0, name: "Home", rooms: [room("hut", square(8, 0))], openings: [] },
+      // Another tool's floor, linked to nothing: not the home floor.
+      { id: "annex", ha_floor: null, elevation: 5, name: "Annex", rooms: [room("loftbed", square(0, 0))], openings: [] },
+    ];
+    const el = fakeCard({ plan: { source: "aod", areas, floors: [], neighbours: {}, placements: [], building: { floors } } });
+    renderDrawn(el);
+    const has = (floorId) => el._floors.find((f) => f.id === floorId).areas.includes("porch");
+    assert.deepEqual([has(id), has("annex"), has("g")], [true, false, false], id);
+  }
+});
+
+test("a suffixed home floor never opens first", () => {
+  const home = floor("aod-home-1", null, { ha: null, name: "Aaa" });
+  assert.equal(chooseFloor([floor("z", null), home], null, []), "z");
+});
+
+test("focus on a floor's button comes back to that floor's", () => {
+  const focused = (dataset) => focusedHandle({ shadowRoot: { activeElement: { dataset, classList: { contains: () => false }, closest: () => null } } });
+  assert.equal(focused({ trace: "start", floorId: "g" }), '[data-trace="start"][data-floor-id="g"]');
+  assert.equal(focused({ trace: "show", floorId: "u" }), '[data-trace="show"][data-floor-id="u"]');
+  // The drawing's own bar is on one floor only.
+  assert.equal(focused({ trace: "back" }), '[data-trace="back"]');
+  const { el } = card();
+  Object.assign(el, { _trace: { floor: "g", points: square(0, 0), rooms: [] } });
+  assert.match(traceLayer.title(el, { id: "u" }), /data-trace="show" data-floor-id="u"/);
+});
+
+test("an opening picked downstairs of the picked room keeps its bar on its own floor", () => {
+  const building = {
+    floors: [
+      { id: "u", rooms: [{ id: "bedroom" }], openings: [] },
+      { id: "g", rooms: [{ id: "kitchen" }], openings: [{ id: "door", room_id: "kitchen" }] },
+    ],
+  };
+  const { el, bar } = card();
+  Object.assign(el, { _plan: { building }, _floor: "g", _outlineRoom: "bedroom", _opening: "door" });
+  hideElsewhere(el);
+  assert.equal(bar.style.visibility, "");
+  // Just added, named by the server but not yet in the plan: the draft says where.
+  Object.assign(el, { _opening: "new", _openingDraft: { id: "new", room_id: "kitchen" } });
+  hideElsewhere(el);
+  assert.equal(bar.style.visibility, "");
+  el._floor = "u";
+  hideElsewhere(el);
+  assert.equal(bar.style.visibility, "hidden");
+});
+
+test("Escape closes the picture controls of a floor with no rooms, which are in view", () => {
+  const make = (open) => ({
+    _floors: [floor("g", 0), floor("u", 1)], _floor: "g", _outlines: true, _pic: { open }, _renderDrawn() {},
+  });
+  const inside = { key: "Escape", preventDefault() {}, target: { closest: (s) => (s.includes("picture-panel") ? {} : null) } };
+  const bare = make("cellar");
+  pictureEditLayer.key(bare, inside);
+  assert.deepEqual(bare._pic, {});
+  assert.equal(bare._focusAfter, '[data-pic-action="toggle"][data-floor-id="cellar"]');
+  const hidden = make("u");
+  pictureEditLayer.key(hidden, inside);
+  assert.equal(hidden._pic.open, "u");
 });

@@ -404,8 +404,10 @@ class AodDeviceTray extends HTMLElement {
       (!p.kind_default && p.kind && !Object.hasOwn(KINDS, p.kind) ? option(p.kind, info.label, p.kind) : "");
     // One floor shows at a time, so another is chosen here rather than
     // dragged to.
-    // Only floors the plan shows: nothing is moved out of sight.
+    // Only floors the plan shows, so nothing is moved out of sight, and the
+    // one the device is on, shown or not.
     const floors = drawnFloors(this.data.building, this.data.areas, this.data.floors).filter((f) => shownPlain(f) || f.id === p.floor_id);
+    if (floor && !floors.some((f) => f.id === floor.id)) floors.push({ id: floor.id, name: this.data.floors?.find((f) => f.floor_id === floor.ha_floor)?.name || floor.name });
     const onFloor = floors.length > 1
       ? `<label>Floor<select name="floor_id" data-device="${escape(p.id)}">${floors.map((f) => option(f.id, f.name || "Unnamed floor", p.floor_id)).join("")}</select></label>`
       : "";

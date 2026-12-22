@@ -557,7 +557,7 @@ export const traceLayer = {
     if (el._trace && !here) {
       const name = el._floors?.find((f) => f.id === el._trace.floor)?.name || "another floor";
       const notice = `<span class="trace-elsewhere">You're drawing a room on ${escape(name)}.
-        <button type="button" class="floor-action" data-trace="show">Show it</button></span>`;
+        <button type="button" class="floor-action" data-trace="show" data-floor-id="${escape(floor.id)}">Show it</button></span>`;
       // With no corner yet there's nothing to lose: a drawing can start here.
       // While one is being saved, the button shows as out of use.
       if (el._trace.points.length && !waiting(el)) return notice;

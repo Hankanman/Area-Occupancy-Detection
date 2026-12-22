@@ -49,7 +49,11 @@ export function focusedHandle(el) {
   const field = node.closest?.(".room-controls, .add-rooms") && node.getAttribute("name");
   if (field) return `[name="${CSS.escape(field)}"]`;
   if (node.dataset?.trace === "surface") return '[data-trace="surface"]';
-  if (node.dataset?.trace) return `[data-trace="${node.dataset.trace}"]`;
+  if (node.dataset?.trace) {
+    // Every floor's title has these: its own, or another floor would be shown.
+    const { trace, floorId } = node.dataset;
+    return `[data-trace="${trace}"]${floorId ? `[data-floor-id="${CSS.escape(floorId)}"]` : ""}`;
+  }
   if (node.dataset?.resketch) return `[data-resketch="${node.dataset.resketch}"][data-floor-id="${CSS.escape(node.dataset.floorId)}"]`;
   if (node.dataset?.roomId) return `.room[data-room-id="${CSS.escape(node.dataset.roomId)}"]`;
   if (node.dataset?.addRoom !== undefined) return `[data-add-room="${CSS.escape(node.dataset.addRoom)}"]`;

@@ -15,6 +15,7 @@ import { floorControls, resketchLayer } from "./floor-plan-resketch.js";
 import { addSection, roomControls, roomEditLayer } from "./floor-plan-rooms.js";
 import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
 import { traceLayer } from "./floor-plan-trace.js";
+import { HOME_FLOOR } from "./room-edit.js";
 import { bounds, drawnFloors, notOnPlan, pathOf, shownPlain, wallThickness } from "./plan-geometry.js";
 
 /** The boxes whose typing a redraw must keep. */
@@ -96,7 +97,8 @@ export function renderDrawn(el) {
       level: floor.level,
       areas: [
         ...floor.rooms.map((r) => r.area_id).filter(Boolean),
-        ...missing.filter((a) => floor.ha && a.floor_id === floor.ha).map((a) => a.area_id),
+        // Areas on no Home Assistant floor belong to AOD's own home floor.
+        ...missing.filter((a) => (floor.ha ? a.floor_id === floor.ha : !a.floor_id && HOME_FLOOR.test(floor.id))).map((a) => a.area_id),
       ],
     }))
   );

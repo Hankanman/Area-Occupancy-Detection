@@ -690,3 +690,12 @@ test("placing or moving a device to another floor shows it, and a move is said",
   p.changes[1].kept({});
   assert.deepEqual([shown, p._plan.say], [["u", "u"], "Hall PIR moved to Upstairs."]);
 });
+
+test("the Floor choice shows where the device is, even on a floor the plan doesn't draw", () => {
+  const floors = [...TWO_FLOORS.building.floors.slice(0, 2), { id: "x", name: "Cellar", elevation: -2.5, rooms: [] }];
+  const el = tray({ data: { ...TWO_FLOORS, building: { floors } } });
+  const html = el._deviceParts({ ...PIR, floor_id: "x" }).map(([, part]) => part).join("");
+  assert.match(html, /<option value="x" selected>Cellar<\/option>/);
+  // It isn't offered to a device that isn't there.
+  assert.doesNotMatch(el._deviceParts(PIR).map(([, part]) => part).join(""), /Cellar/);
+});
