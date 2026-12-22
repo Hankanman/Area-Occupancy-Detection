@@ -464,14 +464,14 @@
                     "decay_enabled": "Verval in de tijd inschakelen",
                     "decay_half_life": "Halfwaardetijd verval",
                     "min_prior_override": "Minimale prior forceren",
-                    "exclude_from_all_areas": "Uitsluiten van \"Alle ruimtes\""
+                    "exclude_from_all_areas": "Uitsluiten van All Areas"
                 },
                 "data_description": {
                     "threshold": "De waarschijnlijkheidsdrempel waarboven de ruimte als bezet geldt.",
                     "decay_enabled": "Of de bezettingswaarschijnlijkheid in de loop van de tijd vervalt.",
                     "decay_half_life": "Tijdsduur waarin de bezettingswaarschijnlijkheid halveert. Zet op 0 om de standaardwaarde van de functie te gebruiken, of vul een waarde tussen 10 seconden en 1 uur in om die te overschrijven.",
                     "min_prior_override": "De minimale prior-waarschijnlijkheid die wordt gebruikt, ongeacht de geleerde patronen. Zet op 0,0 om uit te schakelen (standaard).",
-                    "exclude_from_all_areas": "Als dit is ingeschakeld, telt deze ruimte niet mee in de verzamelsensoren \"Alle ruimtes\". Handig voor garages, opritten en buitenruimtes."
+                    "exclude_from_all_areas": "Als dit is ingeschakeld, telt deze ruimte niet mee in de verzamelsensoren van All Areas. Handig voor garages, opritten en buitenruimtes."
                 },
                 "sections": {
                     "wasp_in_box": {
@@ -990,14 +990,14 @@
                     "decay_enabled": "Verval in de tijd inschakelen",
                     "decay_half_life": "Halfwaardetijd verval",
                     "min_prior_override": "Minimale prior forceren",
-                    "exclude_from_all_areas": "Uitsluiten van \"Alle ruimtes\""
+                    "exclude_from_all_areas": "Uitsluiten van All Areas"
                 },
                 "data_description": {
                     "threshold": "De waarschijnlijkheidsdrempel waarboven de ruimte als bezet geldt.",
                     "decay_enabled": "Of de bezettingswaarschijnlijkheid in de loop van de tijd vervalt.",
                     "decay_half_life": "Tijdsduur waarin de bezettingswaarschijnlijkheid halveert. Zet op 0 om de standaardwaarde van de functie te gebruiken, of vul een waarde tussen 10 seconden en 1 uur in om die te overschrijven.",
                     "min_prior_override": "De minimale prior-waarschijnlijkheid die wordt gebruikt, ongeacht de geleerde patronen. Zet op 0,0 om uit te schakelen (standaard).",
-                    "exclude_from_all_areas": "Als dit is ingeschakeld, telt deze ruimte niet mee in de verzamelsensoren \"Alle ruimtes\". Handig voor garages, opritten en buitenruimtes."
+                    "exclude_from_all_areas": "Als dit is ingeschakeld, telt deze ruimte niet mee in de verzamelsensoren van All Areas. Handig voor garages, opritten en buitenruimtes."
                 },
                 "sections": {
                     "wasp_in_box": {
@@ -1041,8 +1041,8 @@
                     "away_mode_entity": "Entiteit voor afwezigheidsmodus"
                 },
                 "data_description": {
-                    "sleep_start": "Het tijdstip waarop je slaapschema begint. Ruimtes met de functie 'Slapen' gebruiken in deze periode hun ingestelde halfwaardetijd van het verval.",
-                    "sleep_end": "Het tijdstip waarop je slaapschema eindigt. Ruimtes met de functie 'Slapen' gedragen zich buiten de slaaptijden als 'Ontspannen'-ruimtes.",
+                    "sleep_start": "Het tijdstip waarop je slaapschema begint. Ruimtes met de functie 'Bedroom' gebruiken in deze periode hun ingestelde halfwaardetijd van het verval.",
+                    "sleep_end": "Het tijdstip waarop je slaapschema eindigt. Ruimtes met de functie 'Bedroom' gedragen zich buiten de slaaptijden als ruimtes met de functie 'Media Room'.",
                     "health_enabled": "Als dit is ingeschakeld, maakt de integratie Home Assistant-reparatiemeldingen aan voor sensoren die vastzitten, onbeschikbaar zijn of nooit zijn geactiveerd, en voor trage of mislukte analyserondes. Schakel uit om alle reparatiemeldingen van deze integratie te onderdrukken; eerder aangemaakte meldingen worden bij de volgende analyseronde gewist.",
                     "sensor_precision": "Lagere waarden verminderen het aantal schrijfacties van diagnostische sensoren naar de recorder-database aanzienlijk. 0 wordt aanbevolen, tenzij je een resolutie van minder dan een procent nodig hebt.",
                     "away_mode_entity": "Optioneel. Een booleaanse entiteit (input_boolean, binary_sensor of switch) die aan staat zolang het huishouden weg is, zoals een schakelaar voor vakantiemodus. Zolang die aan staat, wordt de afwezige tijd niet meegenomen in het leren en worden de meldingen voor sensoren die vastzitten op inactief of nooit zijn geactiveerd gepauzeerd. Als je er een instelt, wordt die voor meldingen gebruikt in plaats van persoons- en apparaattracking. Laat leeg om persoonstracking alleen voor meldingen te gebruiken."
@@ -1662,14 +1662,14 @@
                         "decay_enabled": "Verval in de tijd inschakelen",
                         "decay_half_life": "Halfwaardetijd verval",
                         "min_prior_override": "Minimale prior forceren",
-                        "exclude_from_all_areas": "Uitsluiten van \"Alle ruimtes\""
+                        "exclude_from_all_areas": "Uitsluiten van All Areas"
                     },
                     "data_description": {
                         "threshold": "De waarschijnlijkheidsdrempel waarboven de ruimte als bezet geldt.",
                         "decay_enabled": "Of de bezettingswaarschijnlijkheid in de loop van de tijd vervalt.",
                         "decay_half_life": "Tijdsduur waarin de bezettingswaarschijnlijkheid halveert. Zet op 0 om de standaardwaarde van de functie te gebruiken, of vul een waarde tussen 10 seconden en 1 uur in om die te overschrijven.",
                         "min_prior_override": "De minimale prior-waarschijnlijkheid die wordt gebruikt, ongeacht de geleerde patronen. Zet op 0,0 om uit te schakelen (standaard).",
-                        "exclude_from_all_areas": "Als dit is ingeschakeld, telt deze ruimte niet mee in de verzamelsensoren \"Alle ruimtes\". Handig voor garages, opritten en buitenruimtes."
+                        "exclude_from_all_areas": "Als dit is ingeschakeld, telt deze ruimte niet mee in de verzamelsensoren van All Areas. Handig voor garages, opritten en buitenruimtes."
                     },
                     "sections": {
                         "wasp_in_box": {
