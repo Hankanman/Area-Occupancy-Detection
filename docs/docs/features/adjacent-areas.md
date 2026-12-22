@@ -90,6 +90,23 @@ Not every room is a rectangle. An admin can choose **Edit plan** to give a room 
 
 Each change is checked and saved for everyone straight away. One that would make walls cross, or overlap another room, is refused with the reason, and the room goes back as it was.
 
+#### Tracing a picture of your plan
+
+If you have a plan of your home (an estate agent's drawing, a scan, a photo of a sketch or a screenshot), put it under a floor and draw the rooms over it. In **Edit plan**, choose **Picture** beside the floor's name, then pick a PNG, JPEG or WebP file. **A PDF can't be used as it is:** take a screenshot of the page and choose that. SVG isn't accepted, as it can hold scripts.
+
+1. **Set scale:** press the two ends of a wall you have measured, on the picture, and type its length. Drag either point to adjust it. The longer the wall, the more accurate the result.
+2. **Straighten:** press two points along a wall that should be straight, then **Make level** or **Make upright**. You can also type the rotation in degrees.
+3. **Move** the picture by dragging it until it sits where you want it.
+4. Drag, shape and add rooms over it. The rooms let the picture show through.
+
+**Opacity** fades the picture, **Hide** takes it out of view without removing it, **Replace** swaps the file and **Remove…** takes it off the plan, asking first. With the keyboard: on the picture, Enter adds a point; the arrow keys move a point or the picture, more finely with **Shift**; Escape steps back.
+
+A photo taken at an angle won't scale evenly: AOD can't yet straighten one by its corners, so photograph the plan square on, or use a scan.
+
+**Where the picture goes.** Your browser shrinks it to at most 4096 pixels a side and saves it afresh, which also drops what a photo records about itself, such as where it was taken. Home Assistant keeps it in its local media library, under `area_occupancy/floor_plans/`. It can only be fetched by someone signed in, but **every signed-in user can browse the media library**, the picture included. Only administrators see it on the floor plan. Removing or replacing it deletes the file; a file you put in that folder yourself is never deleted. Home Assistant backups include it only if you back up media.
+
+While a picture is showing, administrators see the plan drawn as it is rather than the sketch. Pictures are for AOD's own plan, not one from NeonPlan 3D.
+
 #### Gardens, garages and rooms without sensors
 
 The plan can hold more than the areas Area Occupancy tracks. While editing, **Add to the plan** under it offers:

@@ -15,7 +15,10 @@ const { pictureEditLayer: edit, pictureLayer } = await import(`${PANEL}/floor-pl
 const { drawnFloors, isDrawn } = await import(`${PANEL}/plan-geometry.js`);
 const { corners, rotatedTo, scaledTo, startingPlace, straightened, toPicture, toPlan } = geometry;
 
-const near = (a, b, tolerance = 1e-9) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) <= tolerance, `${a} != ${b}`));
+const near = (a, b, tolerance = 1e-9) => {
+  assert.equal(a.length, b.length);
+  a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) <= tolerance, `${a} != ${b}`));
+};
 const PICTURE = { x: 2, z: 1, scale: 0.01, rotation: 0 };
 
 test("a picture's pixels and the plan's metres go both ways, turned or not", () => {
@@ -147,9 +150,116 @@ test("a saved room keeps its press: the picture's layers leave the rest alone", 
   assert.equal(edit.below(el, { id: "g" }), "");
 });
 
-test("the frame takes in the whole picture only while its controls are open", () => {
-  assert.deepEqual(edit.points(element({}), { id: "g", rooms: [room] }), []);
+test("the frame takes in the whole picture while the plan is edited", () => {
+  const floor = { id: "g", rooms: [room] };
+  const viewing = element({});
+  viewing._outlines = false;
+  assert.deepEqual(edit.points(viewing, floor), []);
   // With no rooms, something must frame the floor, loaded or not.
-  assert.equal(edit.points(element({}), { id: "g", rooms: [] }).length, 2);
+  assert.equal(edit.points(viewing, { id: "g", rooms: [] }).length, 2);
+  // Edited, but its size not known yet: nothing to take in until it is.
+  assert.deepEqual(edit.points(element({}), floor), []);
   assert.equal(pictureLayer.svg(element({ draft: { floor: "g", changes: { hidden: true } } }), { floor: { id: "g" }, origin: {} }), "");
+});
+
+/** An element whose picture's address and size are known. */
+async function loadedElement(pic = {}) {
+  globalThis.Image = class {
+    naturalWidth = 1000;
+    naturalHeight = 500;
+    set src(_url) {
+      this.onload();
+    }
+  };
+  const el = element(pic);
+  el._hass.callWS = async (message) => (message.type === "media_source/resolve_media" ? { url: "/x" } : el.sent.push(message));
+  el.shadowRoot.querySelectorAll = () => [];
+  pictureLayer.states(el);
+  await new Promise((done) => setTimeout(done));
+  return el;
+}
+
+test("the frame takes in all of a loaded picture, but only while editing", async () => {
+  const el = await loadedElement();
+  const floor = { id: "g", rooms: [room] };
+  near(edit.points(el, floor).flat(), [2, 1, 12, 1, 12, 6, 2, 6]);
+  el._outlines = false;
+  assert.deepEqual(edit.points(el, floor), []);
+});
+
+test("a typed length may use a comma, and must be a possible one", async () => {
+  const el = await loadedElement({ open: "g", mode: "scale" });
+  const type = (value) => {
+    Object.assign(el._pic, { mode: "scale", points: [[0, 0], [500, 0]] });
+    el.shadowRoot.querySelector = () => ({ value });
+    edit.click(el, press({ "[data-pic-action]": node({ picAction: "apply", floorId: "g" }) }, 0, 0));
+  };
+  type("0.05");
+  type("2000");
+  assert.deepEqual(el.sent, []);
+  assert.match(el._note, /0\.1 m to 1000 m/);
+  type("6,5");
+  assert.equal(el.sent[0].scale, 0.013);
+});
+
+/** Choose a file, and give back what the upload did. */
+async function choose(file) {
+  const el = element({ open: "g" });
+  const posted = [];
+  let outcome;
+  el.dispatchEvent = (e) => (outcome = e.detail.send());
+  el._hass.fetchWithAuth = async (url, init) => (posted.push({ url, init }), { ok: true });
+  const input = { name: "picture-file", dataset: { floorId: "g" }, files: [file] };
+  edit.change(el, press({ ".picture-panel input": input }, 0, 0));
+  const error = await outcome.then(
+    () => null,
+    (e) => e.message
+  );
+  return { posted, error };
+}
+
+test("a PDF is refused with what to do instead, and nothing is sent", async () => {
+  const { posted, error } = await choose({ type: "application/pdf" });
+  assert.match(error, /screenshot/);
+  assert.deepEqual(posted, []);
+  assert.match((await choose({ type: "image/svg+xml" })).error, /PNG, JPEG and WebP/);
+});
+
+test("a large photo is shrunk before it's sent", async () => {
+  const canvas = { getContext: () => ({ fillRect() {}, drawImage() {} }), toBlob: (done) => done({ size: 1 }) };
+  globalThis.createImageBitmap = async () => ({ width: 8000, height: 6000 });
+  globalThis.document = { createElement: () => canvas };
+  const { posted, error } = await choose({ type: "image/jpeg" });
+  delete globalThis.document;
+  assert.equal(error, null);
+  assert.deepEqual([canvas.width, canvas.height], [4096, 3072]);
+  assert.match(posted[0].url, /floor_id=g&x=0&z=0&scale=0\.0009765625$/);
+});
+
+test("a finger on what's dragged doesn't scroll the page", async () => {
+  const listeners = {};
+  globalThis.HTMLElement ??= class {
+    attachShadow() {
+      this.shadowRoot = { addEventListener: (type, fn) => (listeners[type] = fn), querySelector: () => null, querySelectorAll: () => [] };
+      return this.shadowRoot;
+    }
+    addEventListener() {}
+  };
+  globalThis.CSSStyleSheet ??= class {
+    replaceSync() {}
+  };
+  const defined = new Map();
+  globalThis.customElements ??= { get: (n) => defined.get(n), define: (n, c) => defined.set(n, c), whenDefined: () => new Promise(() => {}) };
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+  };
+  await import(`${PANEL}/floor-plan.js`);
+  const el = new (defined.get("aod-floor-plan"))();
+  el._outlines = true;
+  const held = (handle) => {
+    let stopped = false;
+    listeners.touchstart({ target: { closest: (s) => (s.split(", ").includes(handle) ? {} : null) }, preventDefault: () => (stopped = true) });
+    return stopped;
+  };
+  assert.deepEqual([held(".o-picture.moving"), held(".o-point"), held(".o-picture.picking")], [true, true, false]);
 });

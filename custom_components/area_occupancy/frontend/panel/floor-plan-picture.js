@@ -195,7 +195,7 @@ export function controls(el, floor) {
     let act = "";
     if (points.length === 2) {
       act = scaling
-        ? `<label>Length (m)<input name="picture-length" type="number" inputmode="decimal" min="0.1" max="1000" step="0.01" ${key(id, "length")}></label>${button(id, "apply", "Set scale", false)}`
+        ? `<label>Length (m)<input name="picture-length" type="text" inputmode="decimal" autocomplete="off" ${key(id, "length")}></label>${button(id, "apply", "Set scale", false)}`
         : `${button(id, "level", "Make level", false)}${button(id, "upright", "Make upright", false)}`;
     }
     return make(scaling ? "Set the scale" : "Straighten", next, `${act}${button(id, "cancel", "Cancel")}`);
@@ -208,7 +208,7 @@ export function controls(el, floor) {
   const tools =
     size && !picture.hidden
       ? `${button(id, "scale", "Set scale", false)}${button(id, "straighten", "Straighten")}${button(id, "move", "Move")}
-      <label>Rotation (°)<input name="picture-rotation" type="number" inputmode="decimal" step="0.1" value="${Number(picture.rotation.toFixed(2))}" ${key(id, "rotation")}></label>
+      <label>Rotation (°)<input name="picture-rotation" type="text" inputmode="decimal" autocomplete="off" value="${Number(picture.rotation.toFixed(2))}" ${key(id, "rotation")}></label>
       <label>Opacity<input name="picture-opacity" type="range" min="0.05" max="1" step="0.05" value="${picture.opacity}" ${key(id, "opacity")}></label>`
       : "";
   return make(
@@ -254,7 +254,8 @@ function refuse(el, note, focus) {
 function applyScale(el) {
   const floorId = el._pic.open;
   const [a, b] = el._pic.points || [];
-  const raw = String(el.shadowRoot.querySelector('input[name="picture-length"]')?.value ?? "").replace(",", ".");
+  const input = el.shadowRoot.querySelector('input[name="picture-length"]');
+  const raw = String(input?.value ?? "").replace(",", ".");
   const length = raw.trim() ? Number(raw) : NaN;
   if (!(length >= 0.1 && length <= 1000)) return refuse(el, "A length goes from 0.1 m to 1000 m.", "length");
   const scaled = a && b ? scaledTo(pictureOf(el, floorId), a, b, length) : null;
@@ -263,6 +264,8 @@ function applyScale(el) {
   }
   el._pic.mode = null;
   el._pic.points = [];
+  // Used up: a redraw keeps what's still being typed, and focus with it.
+  if (input) input.value = "";
   save(el, floorId, lying(scaled), "scale");
 }
 
@@ -390,7 +393,12 @@ function onChange(el, event) {
   } else if (input.name === "picture-rotation") {
     const size = sizeOf(picture);
     const degrees = Number(String(input.value).replace(",", "."));
-    if (!size || input.value === "" || !Number.isFinite(degrees)) return true;
+    if (!size) return true;
+    if (!input.value.trim() || !Number.isFinite(degrees)) {
+      input.value = input.defaultValue;
+      refuse(el, "Type the rotation in degrees.", "rotation");
+      return true;
+    }
     // About its middle, so it turns where it is.
     save(el, floorId, lying(rotatedTo(picture, degrees, [size.width / 2, size.height / 2])), "rotation");
   }
@@ -503,12 +511,13 @@ const whileEditing = (handler) => (el, event) => editable(el) && handler(el, eve
 export const pictureEditLayer = {
   /**
    * What the floor's frame must take in besides its rooms: the whole picture
-   * while its controls are open, or when there are no rooms to frame.
+   * while the plan is edited, so all of it can be traced, or when there are
+   * no rooms to frame. Outside the editor it is cut off at the rooms.
    */
   points(el, floor) {
     const picture = pictureOf(el, floor.id);
     const bare = !floor.rooms.length;
-    if (!bare && !(openOn(el, floor.id) && picture && !picture.hidden)) return [];
+    if (!bare && !(editable(el) && picture && !picture.hidden)) return [];
     const size = sizeOf(picture);
     if (size) return corners(picture, size.width, size.height);
     return bare && picture ? [[picture.x, picture.z], [picture.x + 5, picture.z + 5]] : [];

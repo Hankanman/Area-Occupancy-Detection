@@ -238,8 +238,13 @@ svg.drawn { display: block; overflow: visible; }
 .legend .k-untracked { background: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
 /* A picture of the real plan under the floor (#941): the rooms let it show. */
 svg.picture { pointer-events: none; }
-.with-picture .room path { fill-opacity: 0.4; }
-.with-picture .walls path { stroke-opacity: 0.35; }
+.with-picture .room path { fill-opacity: 0.15; }
+/* Someone there still shows, through a picture. */
+.with-picture .room:is(.s-active, .s-still, .s-occupied) path { fill-opacity: 0.45; }
+.with-picture .walls path { stroke-opacity: 0.25; }
+/* Names stay readable over whatever is drawn under them. */
+.with-picture .room text { paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 4px; }
+.picture-panel .what { flex-direction: column; align-items: flex-start; gap: 2px; }
 .picture-edit .o-picture { fill: transparent; stroke: var(--primary-color); stroke-width: 1.5; stroke-dasharray: 6 4; }
 .picture-edit .o-picture.picking { cursor: crosshair; }
 .picture-edit .o-picture.moving { cursor: move; touch-action: none; fill: color-mix(in srgb, var(--primary-color) 8%, transparent); }
