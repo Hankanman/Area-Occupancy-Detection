@@ -108,11 +108,13 @@ export function renderDrawn(el) {
   // Per floor, what goes in the row of controls and in the right-hand place.
   let tools = "";
   let beside = "";
-  const html = floors.map((floor) => {
+  const html = floors.map((floor, index) => {
     const origin = el._frames[floor.id];
     const { width, height } = origin;
     const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
-    const view = { floor, px, origin, wall, editing };
+    // Listed top first, so the floor under this one is the next with walls.
+    const under = editing ? floors.slice(index + 1).find((lower) => lower.rooms.some((r) => !r.outdoor)) : null;
+    const view = { floor, under, px, origin, wall, editing };
     el._views.push(view);
     // The re-sketch question goes beside the plan, its button staying put.
     const asked = editing && el._resketch === floor.id;
@@ -319,11 +321,25 @@ const roomsLayer = {
 };
 
 /**
+ * The walls of the floor below, to line this one's up with (#940): thin dashed
+ * lines while shapes are edited. Only a picture: never named, coloured,
+ * focused or pressed. Over the rooms, as their fill would hide a wall that's
+ * slightly out, which is the one to see.
+ */
+const belowLayer = {
+  svg(el, { under, origin }) {
+    if (!under) return "";
+    const walls = under.rooms.filter((r) => !r.outdoor).map((r) => pathOf(r.points, origin, PX_PER_M));
+    return `<path class="floor-below" d="${walls.join(" ")}" aria-hidden="true"></path>`;
+  },
+};
+
+/**
  * The drawn plan's layers, bottom first: each draws its own SVG in every
  * floor, and takes events from the top down. A layer is an object with any of:
  *
  * - `svg(el, view)`: its markup for one floor, normally one `<g>` with a class
- *   of its own. `view` is {floor (from drawnFloors), px ([x, z] metres to
+ *   of its own. `view` is {floor (from drawnFloors), under (the floor below it, while edited), px ([x, z] metres to
  *   pixels), origin, wall (thickness, metres), editing}.
  * - `html(el, view)`: markup over the SVG, for what isn't drawn in it.
  * - `points(el, floor)`: places ([x, z] metres) the floor's frame must take
@@ -345,7 +361,7 @@ const roomsLayer = {
  * using them in the plain view (#937) is the layer over that. A room being
  * drawn (#942) is last, to take each press.
  */
-export const DRAWN_LAYERS = [pictureLayer, osmLayer, groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, osmMoveLayer, traceLayer];
+export const DRAWN_LAYERS = [pictureLayer, osmLayer, groundLayer, wallsLayer, roomsLayer, belowLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, osmMoveLayer, traceLayer];
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {
