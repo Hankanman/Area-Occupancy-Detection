@@ -212,8 +212,10 @@ ha-card.area-tile.occupied {
   grid-auto-rows: minmax(0, 1fr);
   padding-block-end: 1px; /* the plot's bottom rule */
 }
-.strip-toggles .plot, :host([narrow]) .strip-toggles .plot { height: max(var(--floor), calc(var(--strips) * var(--row))); }
-.lanes, .line-area { position: absolute; inset: 0; pointer-events: none; }
+/* A row is never lower than its name, or the names would outgrow the plot */
+.strip-toggles .plot, :host([narrow]) .strip-toggles .plot {
+  height: max(var(--floor), calc(var(--strips) * max(var(--row), var(--ha-font-size-s, 12px) * 1.3 + 5px)));
+}
 /* Names end at the labels, so no gap opens between them and the plot */
 .strip-slot { display: flex; justify-content: flex-end; min-width: 0; min-height: 0; }
 .strip-toggle {
@@ -239,7 +241,10 @@ ha-card.area-tile.occupied {
   font-weight: var(--ha-font-weight-medium, 500);
   line-height: 1.3;
 }
-.room-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.room-text { display: flex; min-width: 0; white-space: nowrap; }
+.name-head, .name-tail { overflow: hidden; text-overflow: ellipsis; }
+.name-head { flex: 0 1000 auto; min-width: 1.2em; }
+.name-tail { flex: 0 1 auto; min-width: 0; }
 .strip-toggle ha-icon { --mdc-icon-size: 14px; }
 .strip-toggle[aria-pressed="false"] .room-name {
   color: var(--secondary-text-color, #5e5e5e);
@@ -249,28 +254,17 @@ ha-card.area-tile.occupied {
 .strip-toggle:focus-visible .room-name { outline: 2px solid var(--primary-color, #009ac7); }
 @media (hover: hover) { .strip-toggle:hover .room-name { border-color: var(--secondary-text-color, #5e5e5e); } }
 @media (pointer: coarse) {
-  .timeline.strip-toggles { --row: 45px; }
+  /* Not 44px: a dozen rooms would fill the screen (#1023) */
+  .timeline.strip-toggles { --row: 30px; }
   .home-timeline .series-toggle { min-height: 44px; }
   /* Already tall, so the rows need no more room, and no tag row above */
   .home-timeline .series-legend { row-gap: var(--ha-space-1, 4px); margin-block: var(--ha-space-3, 12px) 0; }
 }
-/* A phone has no width to spare for a column: the lines get their own height
-   at the top, and below them each room has a full-width row for its name, which
-   is its button, over its band. The button stops where the band starts */
+/* On a phone the same column, narrower, so a home of many rooms stays short */
 @container (max-width: 500px) {
-  .timeline.strip-toggles { --lines: 160px; --name: 32px; --row: 48px; grid-template-columns: auto minmax(0, 1fr); }
-  .strip-toggles .strip-names {
-    grid-column: 2; grid-row: 1; align-self: end; z-index: 1;
-    height: calc(var(--strips) * var(--row)); margin-block-end: 1px; padding: 0; pointer-events: none;
-  }
-  .strip-toggles .y-axis { grid-column: 1; grid-row: 1; margin-block-end: calc(var(--strips) * var(--row) - 0.6em); }
-  .strip-toggles .plot, :host([narrow]) .strip-toggles .plot { grid-column: 2; grid-row: 1; height: calc(var(--lines) + var(--strips) * var(--row)); }
-  .strip-toggles .line-area { inset-block-end: calc(var(--strips) * var(--row) + 4px); }
-  .strip-toggles .lanes { inset-block-start: var(--lines); }
-  .strip-toggles .band { border-block-start: var(--name) solid transparent; background-clip: padding-box; }
-  .strip-toggles .strip-slot { display: block; }
-  .strip-toggles .strip-toggle { justify-content: flex-start; width: 100%; max-width: none; height: var(--name); pointer-events: auto; }
-  .strip-toggles .names-gutter { display: none; }
+  .timeline.strip-toggles { --row: 26px; }
+  .strip-toggles .strip-toggle { max-width: min(8.5em, 28cqw); font-size: var(--ha-font-size-s, 12px); }
+  .strip-toggles .room-name { gap: 4px; padding-inline: 2px 4px; }
 }
 `;
 

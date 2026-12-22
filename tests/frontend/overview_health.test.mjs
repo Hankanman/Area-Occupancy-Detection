@@ -23,6 +23,7 @@ await import(`${dir}area-occupancy-panel.js`);
 const Panel = defined.get("area-occupancy-panel");
 const { fitTiles, overviewCss, overviewStyle } = await import(`${dir}overview.js`);
 const { healthStyle } = await import(`${dir}health.js`);
+const { tooltipStart } = await import(`${dir}timeline.js`);
 
 const HOSTILE = `<img src=x onerror="alert(1)">`;
 
@@ -109,8 +110,8 @@ test("a tile holds the same parts occupied or clear, with no blank line", () => 
 });
 
 /** A panel on the Overview with a home of two rooms and its history held. */
-function homePanel() {
-  const rooms = ["Study", HOSTILE].map((name, i) => ({
+function homePanel(first = "Study", second = HOSTILE) {
+  const rooms = [first, second].map((name, i) => ({
     area_name: name,
     occupancy_entity_id: `binary_sensor.room_${i}`,
     probability_entity_id: `sensor.room_${i}`,
@@ -186,13 +187,13 @@ test("the rooms' names have a column of their own, leaving the plot's data clear
   assert.equal((html.slice(names, plot).match(/<button/g) || []).length, 2);
   assert.doesNotMatch(html.slice(plot, axis), /<button|room-name|strip-name|Study</);
   // Two empty cells before the time labels keep them under the plot.
-  assert.match(html, /<div><\/div><div class="names-gutter"><\/div>\s*<div class="time-axis">/);
+  assert.match(html, /<div><\/div><div><\/div>\s*<div class="time-axis">/);
   assert.match(overviewCss, /\.timeline\.strip-toggles \{[^}]*grid-template-columns: auto auto minmax\(0, 1fr\)/);
   // A chart without toggles, as on the Area tab, keeps its names on the strips.
   p._seriesChoices = {};
   const plain = p._timelineCard(p._timelineSource(), {});
   assert.match(plain, /class="strip-name"[^>]*>Study</);
-  assert.doesNotMatch(plain, /strip-names|class="lanes"/);
+  assert.doesNotMatch(plain, /strip-names/);
 });
 
 test("a hidden room's probability line goes with it", () => {
@@ -305,19 +306,47 @@ test("every tile row is one height, whatever its rooms are doing", () => {
   assert.match(rule(overviewCss, "\n.tile-about"), /[^-]height: calc\(var\(--ha-font-size-m[^;]*var\(--ha-font-size-s[^;]*;\s*overflow: hidden/);
 });
 
-test("on a narrow timeline each name's row is its button, and ends where the band starts", () => {
+test("a home of many rooms keeps a short timeline on a phone and by touch", () => {
   const phone = overviewCss.slice(overviewCss.indexOf("@container (max-width: 500px) {"));
   assert.ok(phone.startsWith("@container"), "the 500px query");
-  assert.match(phone, /--name: 32px; --row: 48px/);
-  assert.match(rule(phone, ".strip-toggles .strip-toggle"), /width: 100%;.*height: var\(--name\);/);
-  assert.match(rule(phone, ".strip-toggles .band"), /border-block-start: var\(--name\) solid transparent/);
-  assert.match(rule(phone, ".strip-toggles .strip-slot"), /display: block/);
-  assert.match(rule(phone, ".strip-toggles .lanes"), /inset-block-start: var\(--lines\)/);
+  assert.match(phone, /--row: 26px/);
+  assert.match(phone, /\.strip-toggle \{ max-width: min\(8\.5em, 28cqw\);/);
+  assert.match(overviewCss, /@media \(pointer: coarse\) \{[^@]*--row: 30px/);
+  // Later, so it wins on a phone's touch screen.
+  assert.ok(overviewCss.indexOf("--row: 26px") > overviewCss.indexOf("--row: 30px"));
+  assert.match(rule(overviewCss, "\n.strip-toggles .plot, :host([narrow]) .strip-toggles .plot"), /height: max\(var\(--floor\), calc\(var\(--strips\) \* max\(var\(--row\), var\(--ha-font-size-s, 12px\) \* 1\.3 \+ 5px\)\)\)/);
+  assert.doesNotMatch(phone, /height: calc/, "the graph has no height of its own on top");
 });
 
 test("a long room name is cut rather than widening the page", () => {
   assert.match(rule(overviewCss, "\n.strip-toggles .strip-names"), /grid-template-columns: minmax\(0, 1fr\);\s*min-width: 0/);
-  assert.match(rule(overviewCss, "\n.room-text"), /text-overflow: ellipsis/);
+  assert.match(rule(overviewCss, "\n.name-head, .name-tail"), /text-overflow: ellipsis/);
+  assert.match(rule(overviewCss, "\n.name-head"), /flex: 0 1000 auto/);
+});
+
+test("a name is cut in the words it shares with another room, else at its end", () => {
+  const p = homePanel();
+  const html = p.card();
+  assert.match(html, /<span class="room-text" dir="auto"><span class="name-tail">Study<\/span><\/span>/, "one word: no parts");
+  assert.match(homePanel("Master Bedroom").card(), /dir="auto"><span class="name-tail">Master Bedroom<\/span>/);
+  const alike = homePanel("Master Bedroom", "master Bathroom").card();
+  assert.match(alike, /<span class="name-head">Master<\/span>&nbsp;<span class="name-tail">Bedroom<\/span>/);
+  assert.match(alike, /<span class="name-head">master<\/span>&nbsp;<span class="name-tail">Bathroom<\/span>/);
+  const middle = homePanel("Kids Front Bedroom", "Kids Back Bedroom").card();
+  assert.match(middle, /name-head">Kids<\/span>&nbsp;<span class="name-tail">Front Bedroom</);
+  assert.match(homePanel("Bedroom", "Bedroom 2").card(), /dir="auto"><span class="name-tail">Bedroom<[^]*name-head">Bedroom<\/span>&nbsp;<span class="name-tail">2</);
+  assert.doesNotMatch(homePanel("<b>x</b> One", "<b>x</b> Two").card(), /<b>/);
+});
+
+test("the tooltip stands beside the cursor, and never off the chart", () => {
+  assert.equal(tooltipStart(10, 1000, 50, 160), 112);
+  assert.equal(tooltipStart(80, 1000, 50, 160), 628);
+  assert.equal(tooltipStart(54, 340, 10, 160), 340 * 0.54 - 172, "only the side before has room");
+  assert.equal(tooltipStart(56, 400, 0, 160), 400 * 0.56 - 172);
+  assert.equal(tooltipStart(56, 280, 0, 100), 280 * 0.56 - 112);
+  assert.equal(tooltipStart(56, 500, 0, 200), 500 * 0.56 - 212);
+  assert.equal(tooltipStart(20, 200, 30, 190), 10, "room on neither side: ends with the plot");
+  assert.equal(tooltipStart(56, 200, 30, 230), -30, "or starts with the chart");
 });
 
 test("a name's button and its strip share a series number, so pointing picks it out", () => {
