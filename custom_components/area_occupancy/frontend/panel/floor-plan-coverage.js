@@ -1,9 +1,10 @@
 // What motion sensors, presence sensors and cameras on the drawn plan can see
-// (#938): their cones (plan-sight.js has the geometry), lit while the sensor
-// is active, and the handles that turn and size the picked one's. The cones are
+// (#938): their cones (plan-sight.js has the geometry), edged boldly while the
+// sensor is active, and the handles that turn and size the picked one's. The cones are
 // only a picture: nothing here touches occupancy.
 
 import { metres, dragging } from "./floor-plan-outline.js";
+import { isActive } from "./live-devices.js";
 import { PX_PER_M, ask, drafts, escape, findPlacement, placementsOn } from "./floor-plan-shared.js";
 import { LIMITS, describe, mainEntity, mm } from "./placement-edit.js";
 import { pathOf } from "./plan-geometry.js";
@@ -68,13 +69,32 @@ const storedFloor = (el, id) => (el._plan?.building?.floors || []).find((f) => f
 const conePath = ({ placement, points }, origin) =>
   `<path class="cone${assumed(placement) ? " assumed" : ""}" data-for="${escape(placement.id)}" d="${pathOf(points, origin, PX_PER_M)}"></path>`;
 
-/** A floor's cones, under the icons. Nothing of them takes a press. */
-export function conesSvg(el, { floor, origin, wall, editing }) {
+/**
+ * A mask that leaves each room's name and figures bare, so no cone is drawn
+ * behind them. Sized by the letters, roughly: what the room layer writes.
+ */
+function labelMask(id, { floor, px, origin }) {
+  const hole = (x, y, width, height) =>
+    `<rect fill="#000" x="${(x - width / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${width.toFixed(1)}" height="${height}" rx="4"></rect>`;
+  const holes = floor.rooms.map((room) => {
+    const [x, y] = px(room.label);
+    // The figures' line, as the room layer has it: only a tracked room that isn't small.
+    const detail = Boolean(room.area) && room.size >= 2.5;
+    return hole(x, detail ? y - 16 : y - 9, String(room.name).length * 8 + 8, 18) + (detail ? hole(x, y + 4, 112, 16) : "");
+  });
+  return `<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="${origin.width}" height="${origin.height}">
+      <rect fill="#fff" width="${origin.width}" height="${origin.height}"></rect>${holes.join("")}</mask>`;
+}
+
+/** A floor's cones, under the icons and clear of the names. Nothing of them takes a press. */
+export function conesSvg(el, view) {
+  const { floor, origin, wall, editing } = view;
   const stored = storedFloor(el, floor.id);
   if (!el.coverage || editing || !stored) return "";
   const cones = conesOf(stored, wall, placementsOn(el, floor.id));
   // An <svg> of its own, which clips a long range to the floor's frame.
-  return `<svg class="coverage" width="${origin.width}" height="${origin.height}" aria-hidden="true">${cones.map((c) => conePath(c, origin)).join("")}</svg>`;
+  const mask = `cone-mask-${String(floor.id).replace(/[^\w-]/g, "_")}`;
+  return `<svg class="coverage" width="${origin.width}" height="${origin.height}" aria-hidden="true">${labelMask(mask, view)}<g class="cones" mask="url(#${mask})">${cones.map((c) => conePath(c, origin)).join("")}</g></svg>`;
 }
 
 // --- Live state ---
@@ -84,12 +104,13 @@ export function activity(hass, placement) {
   // A camera's motion sensor says more than whether it's recording.
   const motion = placement.kind === "camera" && !placement.entity_id ? mainEntity(hass, { ...placement, kind: "motion" }) : null;
   const id = motion ?? mainEntity(hass, placement);
-  const state = id ? hass.states[id]?.state : undefined;
-  if (state === undefined || state === "unavailable" || state === "unknown") return "unknown";
-  return state === "on" || state === "recording" ? "active" : "idle";
+  const state = id ? hass.states[id] : undefined;
+  if (!state || state.state === "unavailable" || state.state === "unknown") return "unknown";
+  // Active as the device's icon has it.
+  return isActive({ ...state, entity_id: id }) ? "active" : "idle";
 }
 
-/** Light the cones of active sensors: classes only, nothing is worked out. */
+/** Mark the cones of active sensors: classes only, nothing is worked out. */
 export function coneStates(el) {
   if (!el._hass || !el.coverage) return;
   const nodes = el.shadowRoot.querySelectorAll(".cone[data-for]");
@@ -109,7 +130,8 @@ export function coverageLegend(el) {
   const list = el.coverage ? (el._plan?.placements || []).filter(sighted) : [];
   if (!list.length) return "";
   const unsaid = list.some((p) => !said(p) && !full(p));
-  return `<span><i class="k-cone"></i>What a sensor can see, lit while it's active</span>
+  return `<span><i class="k-cone"></i>What a sensor can see</span>
+        <span><i class="k-cone active"></i>Sensor active</span>
         <span><i class="k-cone assumed"></i>Field of view or range assumed</span>
         ${unsaid ? `<span>No cone: heading not said</span>` : ""}`;
 }
@@ -193,7 +215,7 @@ function preview(el, id) {
   const origin = el._frames[p.floor_id];
   const floor = storedFloor(el, p.floor_id);
   const plan = el.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(p.floor_id)}"]`);
-  const layer = plan?.querySelector("svg.coverage");
+  const layer = plan?.querySelector("svg.coverage g.cones");
   if (layer && floor) {
     const [cone] = conesOf(floor, el._wall, [p]);
     const node = layer.querySelector(`.cone[data-for="${CSS.escape(id)}"]`);

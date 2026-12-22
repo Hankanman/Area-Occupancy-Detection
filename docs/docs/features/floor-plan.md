@@ -75,7 +75,7 @@ Devices are placed on Area Occupancy's own plan only. A plan drawn in NeonPlan 3
 
 The plan can show what motion sensors, presence sensors and cameras can see: a cone from each, stopped by walls. **Show coverage** (under the plan) turns it on and off. It starts on while you're placing devices and off otherwise, and your choice lasts until you leave the page.
 
-- A cone lights up while its sensor is on (a camera: its motion sensor, or else while it records). One whose sensor is unavailable or unknown is drawn as a grey outline.
+- While its sensor is on, a cone's edge is thick, and pulses unless you've asked for less motion (a camera: its motion sensor, or else while it records or streams). The fill stays faint, so the room's own colour still says whether someone is there. One whose sensor is unavailable or unknown is drawn as a grey outline.
 - A device with no heading has no cone, as nobody has said which way it faces. One that sees all round (360°) needs none.
 - A dashed edge means the field of view or range is assumed, until you say yours.
 - The plan is taken as flat: a wall of any height blocks. A door counts as open whether or not it's shut, and a window lets only a camera see through. In a plan from NeonPlan 3D, its free-standing walls block too (they aren't drawn here).

@@ -295,15 +295,19 @@ svg.picture { pointer-events: none; }
 /* While rooms are edited they're only a reminder, and out of the way. */
 .device.pending { opacity: 0.5; }
 .devices.faded .device { opacity: 0.35; pointer-events: none; }
-/* What a sensor can see (#938): only a picture, so nothing of it takes a press. */
+/* What a sensor can see (#938): only a picture, so nothing of it takes a press.
+   Barely filled: the room's colour says who's there, and must still read. An
+   active sensor is its edge, thick and pulsing. */
 .coverage { pointer-events: none; }
-.cone { fill: var(--primary-color); fill-opacity: 0.12; stroke: var(--primary-color); stroke-opacity: 0.6; stroke-width: 1.5;
-  stroke-linejoin: round; transition: fill-opacity 0.3s ease; }
+.cone { fill: var(--primary-color); fill-opacity: 0.06; stroke: var(--primary-color); stroke-opacity: 0.6; stroke-width: 1.25;
+  stroke-linejoin: round; }
 .cone.assumed { stroke-dasharray: 6 4; }
-.cone.active { fill-opacity: 0.4; stroke-opacity: 1; stroke-width: 2.5; }
-/* Unavailable or unknown: neither lit nor quiet. */
+.cone.active { stroke-opacity: 1; stroke-width: 4; animation: cone-pulse 1.6s ease-in-out infinite; }
+@keyframes cone-pulse { 50% { stroke-opacity: 0.4; } }
+/* Unavailable or unknown: neither. */
 .cone.unknown { fill-opacity: 0; stroke: var(--secondary-text-color); stroke-opacity: 0.5; }
-.legend .k-cone { background: color-mix(in srgb, var(--primary-color) 14%, transparent); border-color: var(--primary-color); }
+.legend .k-cone { background: color-mix(in srgb, var(--primary-color) 6%, transparent); border-color: color-mix(in srgb, var(--primary-color) 60%, transparent); }
+.legend .k-cone.active { border: 3px solid var(--primary-color); }
 .legend .k-cone.assumed { border-style: dashed; }
 .cone-handle { position: absolute; z-index: 3; translate: -50% -50%; display: flex; align-items: center; justify-content: center;
   width: calc(28px * var(--unzoom, 1)); height: calc(28px * var(--unzoom, 1)); box-sizing: border-box; border-radius: 50%;
@@ -313,7 +317,8 @@ svg.picture { pointer-events: none; }
 .cone-handle.unsaid { border-style: dashed; }
 .cone-handle:focus-visible { outline: calc(2px * var(--unzoom, 1)) solid var(--primary-color); outline-offset: calc(2px * var(--unzoom, 1)); }
 @media (prefers-reduced-motion: reduce) {
-  .room path, .cone { transition: none; }
+  .room path { transition: none; }
+  .cone.active { animation: none; }
   .tile { transition: none; }
   .pulse { display: none; }
 }

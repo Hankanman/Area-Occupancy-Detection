@@ -7,11 +7,14 @@ globalThis.CSS ??= { escape: (s) => String(s) };
 const panel = "../../custom_components/area_occupancy/frontend/panel";
 const cones = await import(`${panel}/floor-plan-coverage.js`);
 const { placementsLayer: layer, focusedDevice } = await import(`${panel}/floor-plan-placements.js`);
+const { liveLayer } = await import(`${panel}/floor-plan-live.js`);
+const { DRAWN_LAYERS } = await import(`${panel}/floor-plan-drawn.js`);
 
 const floor = () => ({ id: "g", rooms: [{ id: "r", points: [[0, 0], [4, 0], [4, 4], [0, 4]] }], openings: [] });
 const PIR = { id: "p1", floor_id: "g", x: 2, z: 1, kind: "motion", name: "Hall PIR", rotation: 0, fov: 90, reach: 2, fov_default: false, reach_default: false };
 const ORIGIN = { x: -1, z: -1, width: 432, height: 432 };
-const view = { floor: { id: "g" }, origin: ORIGIN, wall: 0.24, editing: false };
+const ROOM = { id: "r", name: "Hall", label: [2, 2], area: {}, size: 16 };
+const view = { floor: { id: "g", rooms: [ROOM] }, px: ([x, z]) => [(x + 1) * 72, (z + 1) * 72], origin: ORIGIN, wall: 0.24, editing: false };
 
 /** A plan element holding these placements, with cones shown while placing. */
 const element = (placements = [PIR], more = {}) => {
@@ -261,4 +264,45 @@ test("focus comes back to the handle, and pressing one doesn't put the device do
   assert.equal(focusedDevice(el), '.cone-handle[data-for="p1"][data-handle="fov"]');
   assert.equal(layer.click(el, event(handleNode("fov"))), true);
   assert.deepEqual(asked(el), []);
+});
+
+test("no cone is drawn behind a room's name or figures", () => {
+  const html = cones.conesSvg(element(), view);
+  const holes = [...html.matchAll(/<rect fill="#000" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="(\d+)"/g)].map((m) => m.slice(1).map(Number));
+  // The name, centred on the room's label (216, 216), and the figures under it.
+  assert.deepEqual(holes, [[196, 200, 40, 18], [160, 220, 112, 16]]);
+  assert.match(html, /<g class="cones" mask="url\(#cone-mask-g\)">/);
+  const small = cones.conesSvg(element(), { ...view, floor: { id: "g", rooms: [{ ...ROOM, size: 2 }] } });
+  assert.equal(small.match(/fill="#000"/g).length, 1);
+});
+
+test("handles only while placing, taps only in the plain view: neither takes the other's press", () => {
+  assert.equal(DRAWN_LAYERS.indexOf(liveLayer), DRAWN_LAYERS.indexOf(layer) + 1);
+  const icon = { dataset: { device: "p1" } };
+  icon.closest = (selector) => (selector === "button.device" ? icon : null);
+  const tapped = [];
+  const view_ = element([{ ...PIR, entity_id: "binary_sensor.pir" }], {
+    devices: false,
+    picked: "p1",
+    _hass: { states: { "binary_sensor.pir": { state: "on", attributes: {} } } },
+    dispatchEvent: (e) => tapped.push(e.type),
+  });
+  // Plain view, cones shown: the icon's tap is the device's, and there's no handle.
+  assert.equal(cones.handlesHtml(view_, "g"), "");
+  assert.equal(layer.pointerdown(view_, event(handleNode("fov"))), false);
+  assert.equal(layer.click(view_, event(icon)), false);
+  assert.equal(layer.key(view_, event(handleNode("fov"), { key: "ArrowUp" })), false);
+  assert.equal(liveLayer.click(view_, event(icon)), true);
+  assert.deepEqual(tapped, ["hass-more-info"]);
+  // Placing: the layer above lets a handle's presses through to it.
+  const placing = element([PIR], { picked: "p1" });
+  for (const type of ["pointerdown", "click", "contextmenu", "key"]) {
+    assert.equal(liveLayer[type](placing, event(handleNode("fov"), { key: "Enter" })), false, type);
+    assert.equal(liveLayer[type](placing, event(icon, { key: "Enter" })), false, type);
+  }
+});
+
+test("a camera that streams is active, as its icon is", () => {
+  const hass = { states: { "camera.c": { state: "streaming", attributes: {} } } };
+  assert.equal(cones.activity(hass, { ...PIR, kind: "camera", entity_id: "camera.c" }), "active");
 });
