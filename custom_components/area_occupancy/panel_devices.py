@@ -429,16 +429,18 @@ def _main_light(registry: Registry, device_id: str) -> str | None:
 
 
 def placements_view(
-    hass: HomeAssistant, building: Mapping[str, Any], *, neonplan: bool = False
+    hass: HomeAssistant, building: Mapping[str, Any], *, source: str = "aod"
 ) -> list[dict[str, Any]]:
     """Every placement as the page and the context model read it.
 
     ``area_id`` is the area of the room it is in and ``ha_area_id`` the
     one Home Assistant gives the device; either is None when unknown.
     ``fov`` and ``reach`` are the user's, or else assumed for the kind and
-    marked. A heading is never assumed. NeonPlan writes a ``rotation`` of 0
-    for one nobody turned, so there that is unknown too.
+    marked. A heading is never assumed. NeonPlan and NextFloor write a
+    ``rotation`` of 0 for one nobody turned, so in their plans (``source``)
+    that is unknown too.
     """
+    external = source != "aod"
     registry = Registry(hass)
     view: list[dict[str, Any]] = []
     repeats: dict[str, int] = {}
@@ -486,23 +488,25 @@ def placements_view(
             rotation = number(item.get("rotation"))
             if rotation is not None:
                 rotation = round(rotation % 360.0, 3) % 360.0
-            if neonplan and rotation == 0:
+            if external and rotation == 0:
                 rotation = None
-            room = rooms.get(room_at(outlines, x, z) or "")
+            # NextFloor's "outside": not of the room it happens to be over.
+            outside = item.get("outside") is True
+            room = None if outside else rooms.get(room_at(outlines, x, z) or "")
             ha_area = entry.area_id if entry else None
             if ha_area is None and device is not None:
                 ha_area = dr.async_get_effective_area_id(hass, device)
             placement_id = text(item.get("id"))
-            if placement_id is None and neonplan:
-                # NeonPlan's have none: the floor and entity name one, and a
+            if placement_id is None and external:
+                # Another tool's have none: the floor and entity name one, and a
                 # repeat is numbered. Never written back.
-                base = f"neonplan:{floor.get('id')}:{stored_entity or ''}"
+                base = f"{source}:{floor.get('id')}:{stored_entity or ''}"
                 repeats[base] = repeats.get(base, 0) + 1
                 placement_id = base if repeats[base] == 1 else f"{base}#{repeats[base]}"
-            # AOD's own plan only: NeonPlan's holds no such choice.
+            # AOD's own plan only: another tool's holds no such choice.
             tap, tap_lost = (
                 (None, False)
-                if neonplan
+                if external
                 else _tap_of(registry, item, device_id, entity_id)
             )
             view.append(

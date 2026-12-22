@@ -187,7 +187,8 @@ test("a re-sketch of the floor, a room gone or NeonPlan ends it; an edit doesn't
   assert.equal(ended(closed(), plan), "");
   plan.building.floors[0].rooms.pop();
   assert.match(ended(closed(), plan), /removed/);
-  assert.match(ended(closed(), { ...PLAN(), source: "neonplan" }), /NeonPlan/);
+  assert.match(ended(closed(), { ...PLAN(), source: "neonplan" }), /^NeonPlan 3D now draws/);
+  assert.match(ended(closed(), { ...PLAN(), source: "nextfloor" }), /^NextFloor now draws/);
   assert.match(ended(closed(), { ...plan, building: { floors: [] } }), /removed/);
   const el = element(closed());
   assert.equal(traceLayer.click(el, on({ '[data-resketch="go"]': { dataset: { floorId: "g" } } })), false);

@@ -332,6 +332,8 @@ Pitfalls:
 
 **Adds:** your own floor plan on AOD's Occupancy page. **Direction:** [NeonPlan 3D](https://github.com/Mastershort/neonplan3d) to AOD, read-only.
 
-There is nothing to set up in AOD. Draw your home in NeonPlan, give each room its Home Assistant area, and open the page's [Floor plan tab](../features/floor-plan.md). AOD draws the plan as it is now and colours the rooms of your areas by who's in them. It never changes the plan.
+[NextFloor](https://github.com/therealMRBK/NextFloor), a NeonPlan fork, works the same way; with a plan in each, NeonPlan's is shown.
+
+There is nothing to set up in AOD. Draw your home in NeonPlan or NextFloor, give each room its Home Assistant area, and open the page's [Floor plan tab](../features/floor-plan.md). AOD draws the plan as it is now and colours the rooms of your areas by who's in them. It never changes the plan.
 
 The plan doesn't change any probability. The tab may suggest making two rooms neighbours from their doors, and nothing happens until you choose to.

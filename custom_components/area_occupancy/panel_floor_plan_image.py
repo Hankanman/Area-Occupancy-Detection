@@ -46,7 +46,7 @@ from .data.plan_image import (
 )
 from .panel_floor_plan import (
     NUMBER,
-    neonplan_is_source,
+    external_refusal,
     picture_floor,
     plan_change,
     save_pictures,
@@ -57,7 +57,6 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-_NEONPLAN: Final = "The floor plan comes from NeonPlan 3D"
 _NO_PICTURE: Final = "That floor has no picture"
 _REPLACED: Final = "Someone else has replaced this picture. Try again on the new one."
 _NOT_SAVED: Final = "Couldn't save the floor plan; nothing was changed"
@@ -143,8 +142,8 @@ class FloorPlanImageView(HomeAssistantView):
             return self.json_message(
                 "Area Occupancy is not loaded", HTTPStatus.SERVICE_UNAVAILABLE
             )
-        if await neonplan_is_source(hass):
-            return self.json_message(_NEONPLAN, HTTPStatus.CONFLICT)
+        if refusal := await external_refusal(hass):
+            return self.json_message(refusal, HTTPStatus.CONFLICT)
         try:
             place = cast("Mapping[str, Any]", _PLACE(dict(request.query)))
         except vol.Invalid as err:
@@ -266,8 +265,8 @@ async def ws_floor_plan_set_image(
     msg: dict[str, Any],
 ) -> None:
     """Move, scale, turn, fade or hide a floor's picture."""
-    if await neonplan_is_source(hass):
-        connection.send_error(msg["id"], "read_only", _NEONPLAN)
+    if refusal := await external_refusal(hass):
+        connection.send_error(msg["id"], "read_only", refusal)
         return
     fields = {
         k: v
@@ -313,8 +312,8 @@ async def ws_floor_plan_remove_image(
 
     The reply's ``deleted`` says whether the file went.
     """
-    if await neonplan_is_source(hass):
-        connection.send_error(msg["id"], "read_only", _NEONPLAN)
+    if refusal := await external_refusal(hass):
+        connection.send_error(msg["id"], "read_only", refusal)
         return
     image = None
     deleted = False

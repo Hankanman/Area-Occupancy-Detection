@@ -17,7 +17,7 @@ import { addSection, roomControls, roomEditLayer } from "./floor-plan-rooms.js";
 import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
 import { traceLayer } from "./floor-plan-trace.js";
 import { HOME_FLOOR } from "./room-edit.js";
-import { bounds, drawnFloors, notOnPlan, pathOf, shownPlain, wallThickness } from "./plan-geometry.js";
+import { bounds, drawnBy, drawnFloors, notOnPlan, pathOf, shownPlain, wallThickness } from "./plan-geometry.js";
 
 /** The boxes whose typing a redraw must keep. */
 const TYPED = ["length", "opening-width", "room-name", "add-name", "picture-length", "picture-rotation", "trace-name"];
@@ -172,7 +172,7 @@ export function renderDrawn(el) {
         ${assumedLegend(floors, wall)}
         ${coverageLegend(el)}
         ${outlineLegend(plan.building)}
-        <span class="scale">${plan.source === "neonplan" ? "From NeonPlan 3D, to scale" : "To scale"}</span>
+        <span class="scale">${drawnBy(plan) ? `From ${drawnBy(plan)}, to scale` : "To scale"}</span>
       </div>`;
   paint(el, {
     bar: tools,

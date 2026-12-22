@@ -31,7 +31,7 @@ const plan = await hass.callWS({ type: "area_occupancy/floor_plan/get" });
 
 Any signed-in user can read the plan.
 
-The plan is AOD's own, or [NeonPlan 3D's](floor-plan-format.md#where-the-plan-comes-from) when it has one; `source` says which. Ask again to see changes. While NeonPlan is the source, `revision` changes when the plan is edited there.
+The plan is AOD's own, or [NeonPlan 3D's or NextFloor's](floor-plan-format.md#where-the-plan-comes-from) while that tool is set up and has one; `source` says which. Ask again to see changes. While another tool is the source, `revision` changes when the plan is edited there.
 
 ## When there is nothing to give
 
@@ -47,7 +47,7 @@ The plan is AOD's own, or [NeonPlan 3D's](floor-plan-format.md#where-the-plan-co
 - One frame for the whole home: **x** runs right, **z** runs down the plan, **y** is up. Floors stack on the same x and z.
 - Angles are clockwise on the plan. A `rotation` of 0 faces down the plan (+z), 90 faces left. A compass bearing is `rotation + 180 − north`.
 - **`null` means unknown, or that there is none.** It is never filled in with a guess. The tables say which fields can be `null`.
-- **Open lists** can gain values within a version: `openings[].type` and `style`, `stairs[].shape`, `placements[].kind` and `radios`, `source`, `geo_status` and `neonplan_problem`. Accept values you don't know.
+- **Open lists** can gain values within a version: `openings[].type` and `style`, `stairs[].shape`, `placements[].kind` and `radios`, `source`, `geo_status`, `neonplan_problem` and `nextfloor_problem`. Accept values you don't know.
 - **A field ending `_assumed`** says whether the value beside it is a default rather than something anyone set.
 - Ids are strings to compare, not to parse.
 
@@ -56,9 +56,10 @@ The plan is AOD's own, or [NeonPlan 3D's](floor-plan-format.md#where-the-plan-co
 | Field | Meaning |
 |---|---|
 | `schema_version` | `2`, this document's own version. See [Versioning](#versioning). |
-| `source` | `"aod"`, `"neonplan"` or `"none"`. |
-| `revision` | NeonPlan's revision number, or `null`. |
-| `neonplan_problem` | Why a NeonPlan file that is there isn't the source: `"malformed"`, `"unknown_version"` or `"empty"`. Otherwise `null`. |
+| `source` | `"aod"`, `"neonplan"`, `"nextfloor"` or `"none"`. |
+| `revision` | The other tool's revision number, or `null`. |
+| `neonplan_problem` | Why the file of a set-up NeonPlan 3D isn't the source: `"malformed"`, `"unknown_version"` or `"empty"`. Otherwise `null`. |
+| `nextfloor_problem` | The same for NextFloor. |
 | `units` | `{"length": "m", "area": "m2", "angle": "degrees"}` |
 | `axes` | A sentence each for `x`, `z`, `y`, `rotation` and `north`, so the document explains itself. |
 | `north` | Where north points, clockwise from the top of the plan. `null` without a plan. |

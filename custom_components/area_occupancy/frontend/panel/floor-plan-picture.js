@@ -12,6 +12,7 @@
 import { isShown } from "./floor-plan-floors.js";
 import { dragging, keptFloors, metres, nextSave } from "./floor-plan-outline.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
+import { drawnBy } from "./plan-geometry.js";
 import { corners, rotatedTo, scaledTo, startingPlace, straightened, toPicture, toPlan } from "./picture-geometry.js";
 import { floorChoices, planFloor } from "./room-edit.js";
 
@@ -71,7 +72,7 @@ function pictureOf(el, floorId) {
 
 const sizeOf = (picture) => (loaded.get(picture?.media_content_id)?.width ? loaded.get(picture.media_content_id) : null);
 
-const editable = (el) => el._outlines && el._plan?.source !== "neonplan";
+const editable = (el) => el._outlines && !drawnBy(el._plan);
 const openOn = (el, floorId) => editable(el) && el._pic?.open === floorId;
 
 /** The image element of each floor, kept across redraws so it isn't reloaded. */

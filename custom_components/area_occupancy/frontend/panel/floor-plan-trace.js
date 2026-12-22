@@ -14,7 +14,7 @@ import { keptFloors, metres, nextSave } from "./floor-plan-outline.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
 import { goToFloor, isShown, showFloor } from "./floor-plan-floors.js";
 import { FINE, GRID, overlaps, snapTo, wallLines } from "./outline-edit.js";
-import { bounds, contains, edgeDistance, notOnPlan } from "./plan-geometry.js";
+import { bounds, contains, drawnBy, edgeDistance, notOnPlan } from "./plan-geometry.js";
 import { planFloor } from "./room-edit.js";
 
 /** A press this close to a corner (screen pixels) is that corner. */
@@ -174,7 +174,7 @@ export function tracedRoom(trace, plan) {
 
 /** Why a drawing can't go on with the plan as it now is; "" if it can. */
 export function ended(trace, plan) {
-  if (plan.source === "neonplan") return "NeonPlan 3D now draws the plan, so the room you were drawing was dropped.";
+  if (drawnBy(plan)) return `${drawnBy(plan)} now draws the plan, so the room you were drawing was dropped.`;
   const floor = planFloor(plan.building, trace.floor);
   const ids = new Set((floor?.rooms || []).map((r) => r.id));
   if ((!floor && trace.rooms.length) || trace.rooms.some((id) => !ids.has(id))) {
@@ -191,7 +191,7 @@ export function stop(el, note = "") {
   else if (floor) el._focusAfter = `[data-trace="start"][data-floor-id="${CSS.escape(floor)}"]`;
 }
 
-const editable = (el) => Boolean(el._outlines) && el._plan?.source !== "neonplan";
+const editable = (el) => Boolean(el._outlines) && !drawnBy(el._plan);
 const on = (el, floorId) => (el._trace?.floor === floorId ? el._trace : null);
 /** Sent, with no answer and no new plan since: nothing else may be done to it. */
 const waiting = (el) => Boolean(el._trace?.sent) && (el._trace.sent === el._plan || el._trace.sent === "lost");

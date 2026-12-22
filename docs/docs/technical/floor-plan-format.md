@@ -16,12 +16,16 @@ AOD's own plan is kept in `.storage/area_occupancy.floor_plan`, Store version 2.
 
 ## Where the plan comes from
 
-When NeonPlan 3D holds a plan on the same Home Assistant, **that plan is AOD's floor plan**, live and read-only. AOD reads `.storage/neonplan3d.building` directly and never writes to it, so there's no copy to fall out of date. Edit the plan in NeonPlan, and the Occupancy page shows the change the next time it loads the plan.
+When NeonPlan 3D, or its fork [NextFloor](https://github.com/therealMRBK/NextFloor), is set up on the same Home Assistant and holds a plan, **that plan is AOD's floor plan**, live and read-only. AOD reads `.storage/neonplan3d.building` or `.storage/nextfloor.building` directly and never writes to it, so there's no copy to fall out of date. Edit the plan there, and the Occupancy page shows the change the next time it loads the plan.
 
-- NeonPlan's plan is used when its file has versions AOD knows (Store version 1, any minor version; building version 1) and at least one room.
-- Otherwise AOD uses its own plan. The page is told why when NeonPlan's file exists but can't be used (`malformed`, `unknown_version` or `empty`).
-- While NeonPlan is the source, AOD's own editor doesn't save: the plan is edited in NeonPlan.
-- Both plans go through the same cleaning, so a damaged room is dropped rather than failing the page, and the home's location is never sent to it.
+- A tool is set up when its integration has a config entry you haven't disabled. One that is still starting, or failing and retrying, counts. A file left behind by a removed integration doesn't.
+- Its plan is used when the file has versions AOD knows (Store version 1, any minor version; building version 1) and at least one room.
+- With a usable plan in each, NeonPlan's is used.
+- Otherwise AOD uses its own plan. The page is told why when a set-up tool's file exists but can't be used (`malformed`, `unknown_version` or `empty`).
+- While another tool's plan is the source, AOD's own editor doesn't save: the plan is edited in that tool. AOD's own plan is kept as it was.
+- All of them go through the same cleaning, so a damaged room is dropped rather than failing the page, and the home's location is never sent to it.
+
+NextFloor's plan differs in a few places. It has no `contact_invert`, so any left in the file is ignored. A layer with no room (all the trees, say) isn't shown as a floor. A device marked *outside* belongs to no room. Its staircase keeps its shape in `stair.shape`. A wall split into parts with a thickness each doesn't matter to AOD, which doesn't use wall thicknesses per wall.
 
 ## Conventions
 

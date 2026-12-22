@@ -16,7 +16,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.area_occupancy import panel_floor_plan
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.neonplan import NEONPLAN_STORE_KEY
+from custom_components.area_occupancy.data.external_plan import NEONPLAN
 from custom_components.area_occupancy.data.plan_document import plan_document
 from custom_components.area_occupancy.data.plan_placements import set_placement
 from custom_components.area_occupancy.panel import async_register_panel
@@ -267,7 +267,7 @@ async def test_reading_placements(hass: HomeAssistant) -> None:
     assert (c["orphaned"], c["kind"], c["name"], c["fov"]) == (True, None, None, None)
     assert (d["orphaned"], d["kind"], d["radios"]) == (True, "thread", ["thread"])
     # NeonPlan writes 0 for a heading nobody set.
-    assert placements_view(hass, plan, neonplan=True)[1]["rotation"] is None
+    assert placements_view(hass, plan, source="neonplan")[1]["rotation"] is None
     # An orphan can still be moved; its target isn't checked again.
     assert (
         resolve_target(hass, {"id": "c", "x": 2}, plan["floors"][0]["placements"][2])[1]
@@ -424,11 +424,13 @@ async def test_device_commands(
         assert reply["error"]["code"] == "unauthorized"
 
     # While NeonPlan's plan is the source, AOD's isn't changed.
-    from tests.test_data_neonplan import neonplan_store  # noqa: PLC0415
+    from tests.test_data_external_plan import neonplan_store, set_up  # noqa: PLC0415
+
+    set_up(hass)
 
     storage = tmp_path / ".storage"
     storage.mkdir(exist_ok=True)
-    neon_file = storage / NEONPLAN_STORE_KEY
+    neon_file = storage / NEONPLAN.store_key
     neon = neonplan_store()
     neon["data"]["building"]["floors"][0]["placements"] = [
         {"entity_id": "light.a", "x": 1, "z": 1, "y": None, "rotation": 0}
@@ -831,7 +833,7 @@ def test_a_tap_follows_a_rename_and_never_falls_back_to_automatic(
 
     assert told() == (relay.entity_id, False)
     # NeonPlan's plan holds no choice, and the public document gets none.
-    assert told(neonplan=True) == (None, False)
+    assert told(source="neonplan") == (None, False)
     view = placements_view(hass, _plan(placement))
     building = {"floors": [], "settings": {}}
     assert "tap" not in json.dumps(
@@ -974,7 +976,7 @@ def test_neonplans_placements_get_ids_on_read(hass: HomeAssistant) -> None:
     )
     before = json.dumps(plan)
 
-    view = placements_view(hass, plan, neonplan=True)
+    view = placements_view(hass, plan, source="neonplan")
 
     assert [p["id"] for p in view] == [
         "neonplan:ground:light.a",

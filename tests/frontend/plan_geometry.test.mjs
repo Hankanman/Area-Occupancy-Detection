@@ -132,6 +132,7 @@ test("the stored plan is drawn when the sketch can't hold it", () => {
   assert.equal(isDrawn({ ...own, building: undefined }), false);
   // NeonPlan's plan, a room on no area, or one the editor doesn't hold.
   assert.equal(isDrawn({ ...own, source: "neonplan" }), true);
+  assert.equal(isDrawn({ ...own, source: "nextfloor" }), true);
   assert.equal(isDrawn({ ...own, building: { floors: [{ rooms: [rect, { id: "s", area_id: null, points: SQUARE }] }] } }), true);
   assert.equal(isDrawn({ ...own, rooms: {} }), true);
   // A room of an area AOD doesn't track: the sketch would hide it.
