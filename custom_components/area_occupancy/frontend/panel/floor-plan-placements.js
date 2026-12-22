@@ -4,7 +4,8 @@
 // with the arrow keys, and a device held from the tray (el.holding) goes where
 // the plan is pressed. Changes are asked of the page as "plan-device" events.
 
-import { escape, PX_PER_M } from "./floor-plan-shared.js";
+import { coneKey, conePointerDown, coneStates, conesSvg, drawHandles, handleSelector, handlesHtml } from "./floor-plan-coverage.js";
+import { PX_PER_M, ask, drafts, escape, findPlacement as find, placementsOn } from "./floor-plan-shared.js";
 import { dragging, metres } from "./floor-plan-outline.js";
 import { describe, kindInfo, mainEntity, mm } from "./placement-edit.js";
 
@@ -16,30 +17,10 @@ export const deviceSelector = (id) => `.device[data-device="${CSS.escape(id)}"]`
 
 /** The focused device's selector, to focus its replacement after a redraw. */
 export function focusedDevice(el) {
-  const id = el.shadowRoot.activeElement?.dataset?.device;
+  const { device: id, for: cone, handle } = el.shadowRoot.activeElement?.dataset ?? {};
+  if (handle !== undefined) return handleSelector(cone, handle);
   return id === undefined ? null : deviceSelector(id);
 }
-
-/** Positions moved but not yet fetched back: they die with the plan they're of. */
-function drafts(el) {
-  if (el._drafts?.plan !== el._plan) el._drafts = { plan: el._plan, at: new Map() };
-  return el._drafts.at;
-}
-
-/** The floor's placements, where they're drawn now. */
-function placementsOn(el, floorId) {
-  const moved = drafts(el);
-  return (el._plan?.placements || [])
-    .map((p) => ({ ...p, ...moved.get(p.id) }))
-    .filter((p) => p.floor_id === floorId);
-}
-
-const find = (el, id) => {
-  const stored = (el._plan?.placements || []).find((p) => p.id === id);
-  return stored ? { ...stored, ...drafts(el).get(id) } : null;
-};
-
-const ask = (el, detail) => el.dispatchEvent(new CustomEvent("plan-device", { detail, bubbles: true, composed: true }));
 
 function marker(el, placement, px) {
   const [x, y] = px([placement.x, placement.z]);
@@ -109,12 +90,13 @@ export function pickDevice(el, id) {
     node.classList.toggle("selected", on);
     node.setAttribute("aria-pressed", String(on));
   }
+  drawHandles(el);
   ask(el, { do: "pick", id });
 }
 
 /** Draw the device where it now is, and ask the page to keep it. */
 function move(el, placement, to) {
-  drafts(el).set(placement.id, { ...to, estimated: false });
+  drafts(el).set(placement.id, { ...drafts(el).get(placement.id), ...to, estimated: false });
   el._focusAfter = deviceSelector(placement.id);
   el._renderDrawn();
   ask(el, { do: "save", placement: { id: placement.id, ...to } });
@@ -150,6 +132,8 @@ function onPointerDown(el, event) {
     move: (e) => {
       moved = true;
       node.classList.add("dragging");
+      // They belong to where it was.
+      for (const handles of el.shadowRoot.querySelectorAll(".cone-handles")) handles.innerHTML = "";
       const at = start && planPoint(el, e.clientX, e.clientY);
       // Off every floor it goes back where it was: removing is a button.
       if (!at) {
@@ -177,6 +161,8 @@ function onPointerDown(el, event) {
 
 function onClick(el, event) {
   if (!el.devices) return false;
+  // A handle's press is its own: it mustn't put the device down.
+  if (event.target.closest?.(".cone-handle")) return true;
   if (el.holding) {
     const at = event.target.closest?.(".plan") && planPoint(el, event.clientX, event.clientY);
     // A key has no place to give: the tray's "Place in" is for those.
@@ -224,18 +210,21 @@ function onKey(el, event) {
 }
 
 export const placementsLayer = {
-  // Coverage cones (#938) are to be drawn here, under the icons.
-  svg: () => "",
+  /** Coverage cones (#938), under the icons. */
+  svg: conesSvg,
   /** Where the floor's devices are, so its frame holds those outside every room. */
   points: (el, floor) => placementsOn(el, floor.id).map((p) => [p.x, p.z]),
   html(el, { floor, px }) {
     return `<div class="devices${el.devices ? " placing" : ""}${el._outlines ? " faded" : ""}">${placementsOn(el, floor.id)
       .map((p) => marker(el, p, px))
       .concat((el.devices ? (el.placing ?? []) : []).map((entry) => ghost(entry, el, floor.id, px)))
-      .join("")}</div>`;
+      .join("")}${el.devices ? `<div class="cone-handles" data-floor="${escape(floor.id)}">${handlesHtml(el, floor.id)}</div>` : ""}</div>`;
   },
-  states: updateIcons,
+  states(el) {
+    updateIcons(el);
+    coneStates(el);
+  },
   click: onClick,
-  key: onKey,
-  pointerdown: onPointerDown,
+  key: (el, event) => (el.devices && coneKey(el, event)) || onKey(el, event),
+  pointerdown: (el, event) => (el.devices && conePointerDown(el, event)) || onPointerDown(el, event),
 };

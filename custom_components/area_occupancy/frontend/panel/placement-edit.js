@@ -22,6 +22,9 @@ export const KINDS = {
   other: { label: "Other", icon: "mdi:devices" },
 };
 
+/** The lowest and highest of a device's numbers, in the bar and on the plan. */
+export const LIMITS = { y: [0, 20], rotation: [0, 360], fov: [10, 360], reach: [0.5, 50] };
+
 /** A kind the page doesn't know (the list is open) reads as itself. */
 export const kindInfo = (kind) =>
   (Object.hasOwn(KINDS, kind ?? "") ? KINDS[kind] : null) ?? { label: kind ? String(kind).replace(/_/g, " ") : "Unknown kind", icon: KINDS.other.icon };

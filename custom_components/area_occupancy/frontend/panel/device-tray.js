@@ -6,10 +6,11 @@
 // plan either. It outlives the card's redraws, keeping the search and filter.
 
 import { escape } from "./floor-plan-shared.js";
+import { coverageOn } from "./floor-plan-coverage.js";
 import { dragging } from "./floor-plan-outline.js";
 import { deviceSelector, planPoint } from "./floor-plan-placements.js";
 import { tapParts } from "./tap-choice.js";
-import { KINDS, MAX_AUTO, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, parseNumber, planRooms, roomSpots, untouchedGuess, usualHeight } from "./placement-edit.js";
+import { KINDS, LIMITS, MAX_AUTO, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, parseNumber, planRooms, roomSpots, untouchedGuess, usualHeight } from "./placement-edit.js";
 import { sheet } from "./styles.js";
 
 const UNPLACED = "area_occupancy/floor_plan/list_unplaced";
@@ -18,12 +19,12 @@ const DELETE = "area_occupancy/floor_plan/delete_placement";
 const SAVE_MANY = "area_occupancy/floor_plan/save_placements";
 const REMOVE_GUESSES = "area_occupancy/floor_plan/remove_guesses";
 
-/** The bar's numbers: field, label, lowest, highest. */
+/** The bar's numbers: field and label. */
 const FIELDS = {
-  y: ["Height (m)", 0, 20],
-  rotation: ["Heading (°)", 0, 360],
-  fov: ["Field of view (°)", 10, 360],
-  reach: ["Range (m)", 0.5, 50],
+  y: "Height (m)",
+  rotation: "Heading (°)",
+  fov: "Field of view (°)",
+  reach: "Range (m)",
 };
 
 const HINT = `<p class="hint">Drag a device from the list onto the plan, or select it and then press the plan. Select one on the plan to change it; drag it, or use the arrow keys, to move it.</p>`;
@@ -374,7 +375,7 @@ class AodDeviceTray extends HTMLElement {
     const room = (floor?.rooms || []).find((r) => r.id === p.room_id);
     const where = room ? `In ${this.areaName(room.area_id) || room.name || "a room"}` : "Not inside one room";
     const usual = usualHeight(p.kind, floor);
-    const number = (field, value, placeholder) => `<label>${FIELDS[field][0]}<input name="${field}" type="text" inputmode="decimal" autocomplete="off"
+    const number = (field, value, placeholder) => `<label>${FIELDS[field]}<input name="${field}" type="text" inputmode="decimal" autocomplete="off"
           value="${typeof value === "number" ? Number(value) : ""}" placeholder="${escape(placeholder)}" data-device="${escape(p.id)}"></label>`;
     // What the user didn't say shows only as a placeholder, never as a value.
     const assumed = (value, marked) => (marked ? [null, `${value}, assumed`] : [value, "not said"]);
@@ -415,8 +416,8 @@ class AodDeviceTray extends HTMLElement {
       this._ask({ do: "save", placement: { id, [name]: field.value || null } });
       return;
     }
-    const [label, min, max] = FIELDS[name];
-    const what = label.replace(/ \(.*/, "");
+    const [min, max] = LIMITS[name];
+    const what = FIELDS[name].replace(/ \(.*/, "");
     let value = parseNumber(field.value);
     if (name === "rotation" && typeof value === "number") value = ((value % 360) + 360) % 360;
     if (value === undefined || (value !== null && !(value >= min && value <= max))) {
@@ -540,6 +541,15 @@ class AodDeviceTray extends HTMLElement {
     });
   }
 
+  /**
+   * A handle being dragged on the plan: its box follows. Set as the box's own
+   * value, so a refresh doesn't take it for typing and leave it.
+   */
+  preview(id, field, value) {
+    const input = this.shadowRoot.querySelector(`input[name="${field}"][data-device="${CSS.escape(id)}"]`);
+    if (input) input.value = input.defaultValue = value === null ? "" : String(value);
+  }
+
   /** Fields whose save was refused: draw them again, though the plan is the same. */
   forget(fields) {
     for (const name of fields) {
@@ -580,6 +590,7 @@ export function planState(state, plan) {
   plan.devices = Boolean(state.devices);
   plan.picked = state.devices ? (state.picked ?? null) : null;
   plan.holding = state.devices ? (state.holding ?? null) : null;
+  plan.coverage = coverageOn(state);
   plan.placing = state.devices ? (state.placing ?? []) : [];
   plan.style.cursor = plan.holding ? "crosshair" : "";
 }
@@ -698,6 +709,11 @@ const named = (item) => (item ? item.name || kindInfo(item.kind).label : "The de
 /** What the plan or the column asks for. */
 export function onPlanDevice(page, detail) {
   const state = page._plan;
+  // Only the box follows a drag: nothing is saved, and the note stays.
+  if (detail.do === "preview") {
+    state.tray?.preview(detail.id, detail.field, detail.value);
+    return;
+  }
   state.note = "";
   const placed = (id) => (state.data?.placements || []).find((p) => p.id === id);
   const change = (message, kept, failed) =>

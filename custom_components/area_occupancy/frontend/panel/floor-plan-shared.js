@@ -49,3 +49,27 @@ export function roomState(live) {
   }
   return live.occupied ? { key: "occupied", label: "Occupied" } : { key: "clear", label: "Clear" };
 }
+
+// --- Placed devices (#936), for the layer that draws them and their cones ---
+
+/** Changes not yet fetched back: they die with the plan they're of. */
+export function drafts(el) {
+  if (el._drafts?.plan !== el._plan) el._drafts = { plan: el._plan, at: new Map() };
+  return el._drafts.at;
+}
+
+/** The floor's placements, as they're drawn now. */
+export function placementsOn(el, floorId) {
+  const moved = drafts(el);
+  return (el._plan?.placements || [])
+    .map((p) => ({ ...p, ...moved.get(p.id) }))
+    .filter((p) => p.floor_id === floorId);
+}
+
+export const findPlacement = (el, id) => {
+  const stored = (el._plan?.placements || []).find((p) => p.id === id);
+  return stored ? { ...stored, ...drafts(el).get(id) } : null;
+};
+
+/** Ask the page for a change to a device. */
+export const ask = (el, detail) => el.dispatchEvent(new CustomEvent("plan-device", { detail, bubbles: true, composed: true }));

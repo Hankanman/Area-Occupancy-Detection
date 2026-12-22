@@ -254,6 +254,28 @@ def _picked(items: list[Any], keys: tuple[str, ...]) -> list[dict[str, Any]]:
     return [p for p in (_pick(i, keys) for i in items) if p is not None]
 
 
+def _page_walls(raw: object) -> list[dict[str, Any]]:
+    """NeonPlan's free-standing walls, which block what a sensor sees (#938).
+
+    Their ids (openings name them) and ends only, and only ends that are points.
+    """
+    out: list[dict[str, Any]] = []
+    for item in cast("list[object]", raw) if isinstance(raw, list) else []:
+        wall = _pick(item, ("id",))
+        if wall is None:
+            continue
+        source = cast("dict[str, object]", item)
+        for end in ("a", "b"):
+            point = source.get(end)
+            if isinstance(point, list) and len(cast("list[object]", point)) == 2:
+                x, z = (_coord(v) for v in cast("list[object]", point))
+                if x is not None and z is not None:
+                    wall[end] = [x, z]
+        if "a" in wall and "b" in wall:
+            out.append(wall)
+    return out
+
+
 def for_page(building: dict[str, Any]) -> dict[str, Any]:
     """A cleaned plan as the page gets it: an allowlist, never the home's location.
 
@@ -265,6 +287,8 @@ def for_page(building: dict[str, Any]) -> dict[str, Any]:
         page = _pick(floor, _PAGE_FLOOR) or {}
         page["rooms"] = _picked(floor.get("rooms", []), _PAGE_ROOM)
         page["openings"] = _picked(floor.get("openings", []), _PAGE_OPENING)
+        if walls := _page_walls(floor.get("walls")):
+            page["walls"] = walls
         floors.append(page)
     return {"version": building.get("version"), "floors": floors, "settings": settings}
 

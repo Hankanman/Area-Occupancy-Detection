@@ -42,7 +42,7 @@ const MIN_SCALE = 0.55;
 const ROW_SCALE = 0.7;
 
 /** What a finger drags in the editor, rather than scrolling the page. */
-const DRAG_HANDLES = ".o-opening, .o-wall, .o-corner, .o-point, .o-picture.moving, .room.selected[data-room-id], .device";
+const DRAG_HANDLES = ".o-opening, .o-wall, .o-corner, .o-point, .o-picture.moving, .room.selected[data-room-id], .device, .cone-handle";
 
 class AodFloorPlan extends HTMLElement {
   constructor() {
