@@ -8,14 +8,15 @@ The entity IDs below are examples. Yours depend on your area, device and profile
 | --- | --- | --- |
 | [Frigate](#frigate) | Into AOD | Camera person detection |
 | [mmWave sensors](#mmwave-presence-sensors) | Into AOD | Notices people sitting still |
+| [Bermuda](#bermuda) | Into AOD | A phone or tag's room as extra evidence |
 | [Sleep as Android](#sleep-as-android), [Eight Sleep](#eight-sleep) | Into AOD | Sleep presence |
 | [Adaptive Lighting](#adaptive-lighting) | Uses AOD | Sleep lighting, no adapting in empty rooms |
 | [Alarmo](#alarmo) | Uses AOD | Arm or remind when the house is empty |
 | [Versatile Thermostat, Better Thermostat](#thermostats) | Uses AOD | Heat the rooms that are in use |
 | [Scheduler](#scheduler) | Uses AOD | Schedules that skip empty rooms |
+| [Magic Areas](#magic-areas) | Uses AOD | Lights, climate and media that follow AOD's answer |
+| [Presence Simulation](#presence-simulation) | Alongside AOD | An empty house that looks lived in |
 | [NeonPlan 3D](#neonplan-3d) | Into AOD's page | Your floor plan with live occupancy |
-
-Pages for Bermuda, Presence Simulation and Magic Areas are planned.
 
 Sensors are added under **Settings** > **Devices & services** > **Area Occupancy Detection** > **Configure** > **Manage Areas**. Sleep sensors go under **Manage People** instead.
 
@@ -73,6 +74,25 @@ Pitfalls:
 - Add one presence entity for what one radar sees. The moving, still and combined entities are the same detection.
 - If it picks up things outside the room, limit its range in the device's own settings.
 - With a zoned sensor, add each zone to the area it covers, not every zone to one area.
+
+### Bermuda
+
+**Adds:** which room a phone, watch or tag is in, as extra evidence that somebody is there. **Direction:** [Bermuda](https://github.com/agittins/bermuda) to AOD.
+
+Bermuda gives each device you track an **Area** sensor, whose state is the name of the room the device is nearest to. For each room it can be in:
+
+1. In that area's **Custom Sensors**, add the device's Area sensor (something like `sensor.alex_phone_area`) to **Custom Binary Sensors**.
+2. Under **Custom Binary Active States**, enter the room's name exactly as Bermuda shows it, such as `Office`, and remove `on`. If the room has other custom sensors that report `on`, keep it.
+
+AOD then counts the phone as a sign of somebody in the Office while it's there, and as a weak sign against while it's in another room. When Bermuda can't place the phone, the sensor is unknown and AOD ignores it.
+
+Pitfalls:
+
+- **A phone isn't a person.** It stays on the desk when its owner leaves. That's why it goes under custom sensors, which have a lower weight (0.40) than motion sensors, and don't teach AOD your habits. Don't make it a motion sensor.
+- Track what people carry. A tag on keys, a pet or a suitcase says nothing about whether somebody is in the room.
+- Bermuda can flip between neighbouring rooms. If a room keeps gaining and losing probability, lower **Custom Binary Weight** there.
+- If you rename a room in Home Assistant, change the active state too.
+- Add the Area sensor only, not the distance or nearest scanner sensors as well: they are the same detection.
 
 ### Sleep as Android
 
@@ -265,6 +285,45 @@ Pitfalls:
 
 - A condition is [checked when the time arrives](https://github.com/nielsfaber/scheduler-card#conditions). If the room is empty at 08:00, the action is skipped. The component's [`track_conditions`](https://github.com/nielsfaber/scheduler-component#timeslot) option runs it once the condition becomes true.
 - To pick the sensor in the Scheduler card's condition editor, you may first have to [list its states in the card's settings](https://github.com/nielsfaber/scheduler-card#conditions).
+
+### Magic Areas
+
+**Adds:** lights, climate and media that act on AOD's answer. **Direction:** AOD to [Magic Areas](https://github.com/jseidl/magic-areas).
+
+AOD decides whether the room is in use, and Magic Areas decides what to do about it. Magic Areas marks an area occupied when **any** of its presence sensors is on, so AOD has to replace the room's sensors there, not join them.
+
+In the area's Magic Areas options:
+
+1. Make sure it has AOD's occupancy sensor (something like `binary_sensor.office_occupancy_status`). Magic Areas finds it by itself if AOD's device is in the Home Assistant area. If it isn't, add the sensor to **Include entities**.
+2. Add the room's own motion, occupancy and presence sensors to **Exclude entities**. Magic Areas then ignores them completely; AOD still uses them.
+3. If AOD uses the room's media players, take `media_player` out of **Platforms to be used for presence sensing**.
+4. Set **Clear timeout** to `0`. AOD already holds the room after movement stops, and a timeout adds to that hold.
+5. For bedrooms, choose AOD's [sleeping sensor](../features/sleep-presence.md) as the **Sleep state entity**.
+
+Pitfalls:
+
+- **Never add a Magic Areas presence sensor to AOD.** It turns on when AOD's does, which is a [feedback loop](#feedback-loops).
+- Don't put AOD's sensor under **Keep-only entities**. Those only count once the room is already occupied, so it could never turn the room on.
+- From AOD 2027.1.1, a device that has no area is put in the area it stands for, so Magic Areas may start counting AOD's sensor beside your raw ones after the upgrade. Follow step 2, or exclude AOD's sensor there.
+
+### Presence Simulation
+
+**Adds:** lights that go on and off while you're away. **Direction:** alongside AOD.
+
+There are two ways to do it:
+
+| | [Presence Simulation](https://github.com/slashback100/presence_simulation) | [AOD's blueprint](https://github.com/Hankanman/Area-Occupancy-Detection/blob/main/blueprints/README.md#presence-simulation-empty-house-lights) (from 2027.1.1) |
+| --- | --- | --- |
+| What it plays | What your devices did a set number of days ago | The weekly pattern AOD has learned for each room |
+| Controls | Lights, covers, media players and anything that turns on and off | Lights |
+| Needs | Recorder history for at least that many days | About two weeks of learning |
+
+With either, tell AOD you're away so the simulation doesn't count as time you were home. Choose an entity that is on while you're away as AOD's [**Away Mode Entity**](configuration.md). An `input_boolean` holiday switch that also starts the simulation works well. While it's on, that time is left out of what AOD learns about each room's habits.
+
+Pitfalls:
+
+- Without it, a **media player** that the simulation plays is learned as time in the room. Lights aren't, unless they set off a motion sensor.
+- A simulated light that is also one of the room's **Appliances** raises that room's probability, so the room may read as occupied while you're away. Don't let heating or an alarm depend on that room alone.
 
 ## NeonPlan 3D
 
