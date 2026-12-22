@@ -338,8 +338,8 @@ def for_page(building: dict[str, Any]) -> dict[str, Any]:
         "floors": floors,
         "settings": settings,
     }
-    if (outline := _pick(building.get(OSM_OUTLINE_KEY), _PAGE_OUTLINE)) is not None:
-        page[OSM_OUTLINE_KEY] = outline_for_page(outline)
+    if isinstance(outline := building.get(OSM_OUTLINE_KEY), dict):
+        page[OSM_OUTLINE_KEY] = outline_for_page(cast("dict[str, Any]", outline))
     return page
 
 

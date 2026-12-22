@@ -12,7 +12,7 @@ import asyncio
 from dataclasses import asdict
 import json
 import secrets
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import aiohttp
 import probatio as vol
@@ -150,12 +150,12 @@ def _buildings(body: bytes, lat: float, lon: float) -> list[Candidate]:
         raise LookupFailed(
             "unreadable_reply", "The map server's reply couldn't be read"
         )
-    found = candidates(footprints, lat, lon)
-    if found:
-        return found
-    # Overpass reports running out of time or memory in a 200 reply.
-    if isinstance(reply, dict) and "remark" in reply and not footprints:
+    # Overpass reports running out of time or memory in a 200 reply, after
+    # whatever it had found: the house may be among what is missing.
+    if "remark" in cast("dict[str, object]", reply):
         raise LookupFailed("server_busy", "The map server is busy: try again later")
+    if found := candidates(footprints, lat, lon):
+        return found
     raise LookupFailed("nothing_found", "OpenStreetMap has no building there")
 
 
@@ -278,6 +278,8 @@ async def ws_osm_accept(
     async with plan_change(hass) as plan:
         building = set_outline_from(plan, found[index])
         await save_plan(hass, building)
+    # Nothing more needs the other buildings, their numbers or their anchors.
+    _ = hass.data.pop(_LOOKUP, None)
     connection.send_result(
         msg["id"],
         {"outline": outline_for_page(building[OSM_OUTLINE_KEY])},

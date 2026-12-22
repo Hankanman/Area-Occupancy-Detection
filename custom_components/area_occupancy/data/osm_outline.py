@@ -6,7 +6,7 @@ See docs/docs/technical/floor-plan-format.md.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from typing import Any, Final, cast
 
@@ -28,11 +28,12 @@ from .osm_geometry import (
     square_north,
     turn,
 )
-from .plan_shapes import outline_problem
+from .plan_shapes import MIN_EDGE, outline_problem
 
 SEARCH_RADIUS: Final = 50
-# A corner this close to the straight wall without it says nothing.
-SIMPLIFY_TOLERANCE: Final = 0.05
+# A corner this close to the straight wall without it says nothing. No less
+# than the shortest wall a plan holds, or a small step drops the whole house.
+SIMPLIFY_TOLERANCE: Final = MIN_EDGE
 MAX_CANDIDATES: Final = 20
 _MIN_AREA: Final = 10.0
 _MAX_AREA: Final = 5000.0
@@ -119,6 +120,21 @@ def _path(geometry: object) -> _Path | None:
     return path if len(path) >= 2 else None
 
 
+def _loops(chain: _Path) -> list[_Path]:
+    """A closed chain's simple rings: rings that touch at a node come apart."""
+    loops: list[_Path] = []
+    walked: _Path = []
+    for place in chain:
+        if place not in walked:
+            walked.append(place)
+            continue
+        at = walked.index(place)
+        if len(walked) - at >= 3:
+            loops.append(walked[at:])
+        del walked[at + 1 :]
+    return loops
+
+
 def _rings(parts: list[_Path]) -> list[_Path]:
     """The closed rings the parts make, in whatever order and direction."""
     rings: list[_Path] = []
@@ -133,8 +149,8 @@ def _rings(parts: list[_Path]) -> list[_Path]:
                     break
             else:
                 break
-        if chain[0] == chain[-1] and 4 <= len(chain) <= _MAX_NODES:
-            rings.append(chain[:-1])
+        if chain[0] == chain[-1] and len(chain) <= _MAX_NODES:
+            rings.extend(_loops(chain))
     return rings
 
 
@@ -160,8 +176,8 @@ def parse_reply(reply: object) -> list[Footprint] | None:
         holes = False
         if element.get("type") == "way":
             path = _path(element.get("geometry"))
-            # A way has to close by itself.
-            if path is not None and path[0] == path[-1]:
+            # It has to close by itself: ``_rings`` drops one that doesn't.
+            if path is not None:
                 parts.append(path)
         elif element.get("type") == "relation":
             for item in _list(element.get("members"), _MAX_MEMBERS):
@@ -240,24 +256,38 @@ def candidates(footprints: list[Footprint], lat: float, lon: float) -> list[Cand
         distance = distance_from_origin(world)
         if distance <= _MAX_DISTANCE:
             near.append((not contains_origin(world), distance, index, footprint, world))
-    found: list[Candidate] = []
+    # By outline: one building is often both a way and a relation.
+    found: dict[frozenset[tuple[float, ...]], Candidate] = {}
     for *_, footprint, world in sorted(near, key=lambda item: item[:3]):
-        if (candidate := _candidate(footprint, frame, world)) is not None:
-            found.append(candidate)
-            if len(found) == MAX_CANDIDATES:
-                break
-    return found
+        if (candidate := _candidate(footprint, frame, world)) is None:
+            continue
+        outline = frozenset(tuple(point) for point in candidate.map_points)
+        if (same := found.get(outline)) is not None:
+            found[outline] = replace(
+                same,
+                house_number=same.house_number or candidate.house_number,
+                name=same.name or candidate.name,
+                holes_dropped=same.holes_dropped or candidate.holes_dropped,
+            )
+        elif len(found) < MAX_CANDIDATES:
+            found[outline] = candidate
+    return list(found.values())
 
 
 def set_outline_from(building: dict[str, Any], candidate: Candidate) -> dict[str, Any]:
     """The plan with this building's outline, north and anchor. No room moves."""
     plan = clean_building(building)
+    before = plan["settings"]["north"]
+    # Replacing an outline: keep what was there before the first one.
+    if (old := plan.get(OSM_OUTLINE_KEY)) is not None and old.get("north") == before:
+        before = old.get("north_before", 0.0)
     plan[OSM_OUTLINE_KEY] = {
         "points": candidate.points,
         "source": OSM_SOURCE,
         "starting_point": True,
         # ``settings.north`` is 0 when nobody set it; here it is really known.
         "north": candidate.north,
+        "north_before": before,
         "squared": candidate.squared,
         "holes_dropped": candidate.holes_dropped,
     }
@@ -274,6 +304,6 @@ def remove_outline_from(building: dict[str, Any]) -> dict[str, Any] | None:
         return None
     # A north changed since is someone's own and stays.
     if plan["settings"]["north"] == outline.get("north"):
-        plan["settings"]["north"] = 0.0
+        plan["settings"]["north"] = outline.get("north_before", 0.0)
     plan.pop("geo", None)
-    return plan
+    return clean_building(plan)

@@ -15,6 +15,7 @@ import pytest
 
 from custom_components.area_occupancy.data import osm_outline
 from custom_components.area_occupancy.data.floor_plan import (
+    MAX_ROOM_POINTS,
     OSM_ATTRIBUTION,
     clean_building,
     empty_building,
@@ -22,6 +23,8 @@ from custom_components.area_occupancy.data.floor_plan import (
 )
 from custom_components.area_occupancy.data.osm_geometry import (
     Frame,
+    area,
+    contains_origin,
     simplify,
     square_north,
     turn,
@@ -306,10 +309,137 @@ def test_candidates_nearest_first_with_the_one_around_the_point_first() -> None:
     assert found[1].distance_m == pytest.approx(2)
 
 
+def _comb(teeth: int) -> list[tuple[float, float]]:
+    """A simple outline with four corners a tooth, all of them real."""
+    ring: list[tuple[float, float]] = [(0.0, 0.0), (teeth * 1.0, 0.0)]
+    for i in reversed(range(teeth)):
+        ring += [(i + 0.5, 10.0), (i + 0.5, 11.0), (i + 0.0, 11.0), (i + 0.0, 10.0)]
+    return ring
+
+
+def test_no_more_corners_than_a_plan_holds() -> None:
+    assert len(_find([_way(_comb(40))])[0].points) <= MAX_ROOM_POINTS
+    assert len(simplify(_comb(60), 0.1)) > MAX_ROOM_POINTS
+    assert _find([_way(_comb(60))]) == []
+
+
+@pytest.mark.parametrize(
+    "ring",
+    [
+        # A step of 7 cm and a corner cut by 6 cm: both shorter than a wall.
+        [(0, 0), (5, 0), (5, 0.07), (10, 0.07), (10, 8), (0, 8)],
+        [(0, 0), (10, 0), (10, 7.96), (9.96, 8), (0, 8)],
+    ],
+)
+def test_a_small_step_or_chamfer_does_not_lose_the_house(
+    ring: list[tuple[float, float]],
+) -> None:
+    (found,) = _find([_way([(e - 5, n - 4) for e, n in ring])])
+    assert len(found.points) == 4
+
+
+def test_a_building_mapped_twice_is_listed_once() -> None:
+    way = _way(_box(8, 6), tags={"addr:housenumber": "4"})
+    ring = way["geometry"]
+    relation = {
+        "type": "relation",
+        "tags": {"building": "yes", "name": "Sea House"},
+        "members": [
+            {"type": "way", "role": "outer", "geometry": ring[2:] + ring[1:3]},
+            {"type": "way", "role": "inner", "geometry": ring},
+        ],
+    }
+    (found,) = _find([way, relation])
+    assert (found.house_number, found.name) == ("4", "Sea House")
+    assert found.holes_dropped
+
+
+def test_rings_that_touch_at_a_node_come_apart() -> None:
+    # Two squares sharing one corner, in halves and out of order.
+    a, b, c, d = _places([(0, 0), (-6, 0), (-6, -6), (0, -6)])
+    e, f, g = _places([(6, 0), (6, 6), (0, 6)])
+    members = [
+        {"type": "way", "role": "outer", "geometry": part}
+        for part in ([b, a, e], [f, g, a], [b, c, d], [e, f], [d, a])
+    ]
+    relation = {"type": "relation", "tags": {"building": "yes"}, "members": members}
+    assert [len(c.points) for c in _find([relation])] == [4, 4]
+
+
+def test_a_list_over_its_limit_is_dropped_not_cut() -> None:
+    geometry = _places([*_box(6, 6), _box(6, 6)[0]])
+    # Cut at the limit, each of these would still read as the building.
+    long_way = {
+        "type": "way",
+        "tags": {"building": "yes"},
+        "geometry": [*geometry, *[geometry[0]] * 500],
+    }
+    member = {"type": "way", "role": "outer", "geometry": geometry}
+    many_members = {
+        "type": "relation",
+        "tags": {"building": "yes"},
+        "members": [member, *[{"type": "node"}] * 100],
+    }
+    assert parse_reply({"elements": [long_way, many_members]}) == []
+
+
+def test_an_unclosed_way_is_refused() -> None:
+    way = _way(_box(6, 6))
+    way["geometry"] = way["geometry"][:-1]
+    assert parse_reply({"elements": [way]}) == []
+
+
+@pytest.mark.parametrize(
+    ("ring", "inside"),
+    [
+        (_box(4, 4), True),
+        (_box(4, 4, east=10), False),
+        (_box(4, 4, east=-10), False),
+        (_box(4, 4, north=10), False),
+        # A U opening upwards, the point in its mouth.
+        (
+            [(-3, -3), (3, -3), (3, 3), (2, 3), (2, -2), (-2, -2), (-2, 3), (-3, 3)],
+            False,
+        ),
+    ],
+)
+def test_contains_origin(ring: list[tuple[float, float]], inside: bool) -> None:
+    assert contains_origin(ring) is inside
+
+
+def test_remove_puts_north_back() -> None:
+    before = clean_building({"settings": {"north": 123.0}})
+    (first,) = _find([_way(_bearing(_box(6, 12), 30))])
+    (second,) = _find([_way(_bearing(_box(6, 12), 10))])
+    plan = set_outline_from(set_outline_from(before, first), second)
+    removed = remove_outline_from(plan)
+    assert removed is not None
+    assert removed["settings"]["north"] == 123.0
+
+
+def test_the_page_gets_only_the_outlines_allowed_keys() -> None:
+    (found,) = _find([_way(_box(6, 12))])
+    plan = set_outline_from(empty_building(), found)
+    plan["osm_outline"]["anchor"] = [1, 2]
+    assert set(for_page(plan)["osm_outline"]) == {
+        "points",
+        "source",
+        "starting_point",
+        "north",
+        "squared",
+        "holes_dropped",
+        "attribution",
+        "attribution_url",
+    }
+
+
 def test_unusable_shapes_are_left_out() -> None:
     unclosed = _way(_box(6, 6))
     unclosed["geometry"] = unclosed["geometry"][:-1]
-    bow = _way([(0, 0), (8, 8), (8, 0), (0, 6)])
+    # Lopsided, so its area is well over the smallest kept.
+    crossed = [(0.0, 0.0), (20.0, 10.0), (20.0, 0.0), (0.0, 4.0)]
+    assert area(crossed) > 50
+    bow = _way(crossed)
     not_a_building = _way(_box(6, 6))
     not_a_building["tags"] = {"building": "no"}
     assert (
@@ -320,6 +450,7 @@ def test_unusable_shapes_are_left_out() -> None:
                 not_a_building,
                 _way(_box(2, 2)),
                 _way(_box(150, 150)),
+                _way(_comb(60)),
                 _way(_box(6, 6, east=900)),
             ]
         )

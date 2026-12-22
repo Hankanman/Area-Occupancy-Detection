@@ -186,6 +186,8 @@ async def test_a_picked_point_and_server(send: Any, aioclient_mock: Any) -> None
         ({"latitude": 1.0}, "invalid_point"),
         ({"latitude": "1", "longitude": 2}, "invalid_point"),
         ({"latitude": 91, "longitude": 2}, "invalid_point"),
+        ({"latitude": 1, "longitude": 181}, "invalid_point"),
+        ({"latitude": 1, "longitude": -181}, "invalid_point"),
     ],
 )
 async def test_bad_input_sends_nothing(
@@ -216,9 +218,15 @@ async def test_no_home_location(
         ({"text": "<html>"}, "unreadable_reply"),
         ({"text": "[" * 100_000}, "unreadable_reply"),
         ({"json": {"no": "elements"}}, "unreadable_reply"),
-        ({"content": b" " * (MAX_REPLY_BYTES + 1)}, "unreadable_reply"),
+        # Valid JSON, so only its size can refuse it.
+        (
+            {"json": {"elements": [], "pad": "x" * MAX_REPLY_BYTES}},
+            "unreadable_reply",
+        ),
         ({"json": {"elements": []}}, "nothing_found"),
         ({"json": {"elements": [], "remark": "runtime error"}}, "server_busy"),
+        # Buildings or not, a remark means some are missing.
+        ({"json": {**_reply(), "remark": "runtime error"}}, "server_busy"),
     ],
 )
 async def test_failures_are_plain_and_not_retried(
@@ -257,3 +265,46 @@ async def test_a_stale_choice_is_refused(send: Any, aioclient_mock: Any) -> None
         {"lookup_id": lookup_id, "candidate_id": 1},
     ):
         assert (await send(accept, **more))["error"]["code"] == "not_found"
+    # -1 would be the last of the list.
+    reply = await send(accept, lookup_id=lookup_id, candidate_id=-1)
+    assert reply["error"]["code"] == "invalid_format"
+    # A second lookup replaces the first.
+    newer = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
+    reply = await send(accept, lookup_id=lookup_id, candidate_id=0)
+    assert reply["error"]["code"] == "not_found"
+    assert (await send(accept, lookup_id=newer, candidate_id=0))["success"]
+    # Once accepted, nothing is held.
+    reply = await send(accept, lookup_id=newer, candidate_id=0)
+    assert reply["error"]["code"] == "not_found"
+
+
+async def test_remove_works_under_neonplan_and_forgets_the_lookup(
+    send: Any, aioclient_mock: Any
+) -> None:
+    aioclient_mock.post(DEFAULT_SERVER, json=_reply())
+    accept = f"{DOMAIN}/floor_plan/osm_accept"
+    lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
+    assert (await send(accept, lookup_id=lookup_id, candidate_id=0))["success"]
+    lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
+    with patch(
+        "custom_components.area_occupancy.panel_floor_plan._neonplan",
+        AsyncMock(return_value=NeonPlanRead({"floors": []})),
+    ):
+        assert (await send(f"{DOMAIN}/floor_plan/osm_remove"))["success"]
+    building = (await send(f"{DOMAIN}/floor_plan"))["result"]["building"]
+    assert "osm_outline" not in building
+    reply = await send(accept, lookup_id=lookup_id, candidate_id=0)
+    assert reply["error"]["code"] == "not_found"
+
+
+async def test_redirects_are_not_followed(send: Any) -> None:
+    session = Mock()
+    session.post.side_effect = aiohttp.ClientError
+    with patch(
+        "custom_components.area_occupancy.panel_osm.async_get_clientsession",
+        return_value=session,
+    ):
+        assert (await send(LOOKUP, consent=True))["error"]["code"] == "cannot_connect"
+    session.post.assert_called_once()
+    assert session.post.call_args.kwargs["allow_redirects"] is False
+    assert session.post.call_args.kwargs["timeout"].total == 30

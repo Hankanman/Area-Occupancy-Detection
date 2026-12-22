@@ -261,9 +261,9 @@ An administrator can ask AOD to find the house on [OpenStreetMap](https://www.op
 | `squared` | The walls have one clear direction, and `north` turns them square to the page, by no more than 45 degrees either way. Without one (a round building) the outline is drawn north up. |
 | `holes_dropped` | The building has courtyards, which aren't kept. |
 
-- Every corner of OpenStreetMap's outline is within 5 cm of the kept wall: only corners on a straight wall and tiny jogs are dropped.
+- Every corner of OpenStreetMap's outline is within 10 cm of the kept wall: only corners on a straight wall and tiny jogs are dropped.
 - Buildings under 10 m² or over 5,000 m², unclosed or self-crossing ones, and ones with a wall under 10 cm are left out.
-- Accepting an outline sets `osm_outline`, `settings.north` and `geo`. No room, opening or placement moves. Removing it takes all three off again, but leaves a `north` changed since.
+- Accepting an outline sets `osm_outline`, `settings.north` and `geo`. No room, opening or placement moves. Removing it takes the outline and `geo` off again and puts `north` back to what it was before (kept as `north_before` in the outline), unless it has been changed since.
 - The outline is attributed wherever it is sent: **© OpenStreetMap contributors**, with [its licence](https://www.openstreetmap.org/copyright). Anything that draws it must show both. OpenStreetMap data is under the [Open Database Licence](https://opendatacommons.org/licenses/odbl/).
 - It isn't part of the [Floor Plan API](floor-plan-api.md) document. Like any plan there, `geo` is given only once the plan has a floor.
 - While NeonPlan's plan is the one drawn, nothing can be looked up or accepted, and nothing is sent. An outline AOD kept before can still be removed.
@@ -277,9 +277,9 @@ Nothing is sent unless an administrator says yes to that lookup. It never runs o
 | **What is sent** | A location (Home Assistant's home location, or a point you pick) and a request for the buildings within 50 m of it. The server also sees your internet address and which version of AOD is asking. No name, address or account. |
 | **To whom** | One public Overpass server, over HTTPS: `overpass.private.coffee` unless you give another. Its operator has their own privacy and logging practices. |
 | **When** | Once, each time you ask. |
-| **What is kept** | Only if you accept a building: its outline, north and the anchor, in AOD's plan file in Home Assistant (and so in its backups). The other buildings, their house numbers and names are held in memory until the next lookup or restart. |
+| **What is kept** | Only if you accept a building: its outline, north and the anchor, in AOD's plan file in Home Assistant (and so in its backups). The other buildings, their house numbers and names are held in memory until you accept one, remove the outline, look again or restart. |
 
-AOD never writes the location, the server's reply or the anchor to its logs or diagnostics. Home Assistant's own debug logging of `websocket_api`, if you turn it on, records every command from the page, including a point you pick.
+AOD never writes the location, the server's reply or the anchor to its logs or diagnostics. Home Assistant's own debug logging of `websocket_api`, if you turn it on, records every command from the page and every reply to it: a point you pick, and the house numbers and names of nearby buildings.
 
 ## Version 1
 
