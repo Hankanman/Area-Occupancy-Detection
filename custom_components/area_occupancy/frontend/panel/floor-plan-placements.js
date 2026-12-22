@@ -6,6 +6,7 @@
 
 import { coneKey, conePointerDown, coneStates, conesSvg, drawHandles, handleSelector, handlesHtml } from "./floor-plan-coverage.js";
 import { PX_PER_M, ask, drafts, escape, findPlacement as find, placementsOn } from "./floor-plan-shared.js";
+import { isShown } from "./floor-plan-floors.js";
 import { dragging, metres } from "./floor-plan-outline.js";
 import { describe, kindInfo, mainEntity, mm } from "./placement-edit.js";
 
@@ -72,6 +73,8 @@ export function planPoint(el, clientX, clientY) {
   const hit = el.shadowRoot.elementFromPoint?.(clientX, clientY);
   if (hit !== undefined && !hit?.closest?.(".plan")) return null;
   for (const plan of el.shadowRoot.querySelectorAll(".plan")) {
+    // The other floors lie in the same place, unseen.
+    if (!isShown(el, plan.dataset.floor)) continue;
     // What shows of it: a plan wider than the card scrolls.
     const [box, seen] = [plan.getBoundingClientRect(), plan.parentElement.getBoundingClientRect()];
     if (clientX < Math.max(box.left, seen.left) || clientX > Math.min(box.right, seen.right)) continue;
