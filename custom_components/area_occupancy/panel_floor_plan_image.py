@@ -59,6 +59,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _NEONPLAN: Final = "The floor plan comes from NeonPlan 3D"
 _NO_PICTURE: Final = "That floor has no picture"
+_REPLACED: Final = "Someone else has replaced this picture. Try again on the new one."
 _NOT_SAVED: Final = "Couldn't save the floor plan; nothing was changed"
 
 _COORD = vol.All(NUMBER, vol.Range(min=-1000, max=1000))
@@ -232,6 +233,14 @@ async def _keep_picture(
     return HTTPStatus.OK, image
 
 
+def _replaced(floor: dict[str, Any] | None, msg: Mapping[str, Any]) -> bool:
+    """Whether the floor's picture is no longer the one a change was made on."""
+    wanted = msg.get("media_content_id")
+    if wanted is None or floor is None or IMAGE_KEY not in floor:
+        return False
+    return floor[IMAGE_KEY]["media_content_id"] != wanted
+
+
 _SET_SCHEMA: VolDictType = {
     vol.Required("type"): f"{DOMAIN}/floor_plan/set_image",
     vol.Required("floor_id"): str,
@@ -243,6 +252,8 @@ _SET_SCHEMA: VolDictType = {
     vol.Optional("rotation"): vol.All(NUMBER, lambda degrees: degrees % 360),
     vol.Optional("opacity"): vol.All(NUMBER, vol.Range(min=MIN_OPACITY, max=1)),
     vol.Optional("hidden"): bool,
+    # The picture the change was made on: refused if it's been replaced.
+    vol.Optional("media_content_id"): str,
 }
 
 
@@ -258,11 +269,18 @@ async def ws_floor_plan_set_image(
     if await neonplan_is_source(hass):
         connection.send_error(msg["id"], "read_only", _NEONPLAN)
         return
-    fields = {k: v for k, v in msg.items() if k not in ("id", "type", "floor_id")}
+    fields = {
+        k: v
+        for k, v in msg.items()
+        if k not in ("id", "type", "floor_id", "media_content_id")
+    }
     image = None
     saved = True
     async with plan_change(hass) as building:
         floor = find_floor(building, msg["floor_id"])
+        if _replaced(floor, msg):
+            connection.send_error(msg["id"], "replaced", _REPLACED)
+            return
         if floor is not None and IMAGE_KEY in floor:
             image = clean_image({**floor[IMAGE_KEY], **fields})
             floor[IMAGE_KEY] = image
@@ -279,6 +297,7 @@ async def ws_floor_plan_set_image(
 _REMOVE_SCHEMA: VolDictType = {
     vol.Required("type"): f"{DOMAIN}/floor_plan/remove_image",
     vol.Required("floor_id"): str,
+    vol.Optional("media_content_id"): str,
 }
 
 
@@ -302,6 +321,9 @@ async def ws_floor_plan_remove_image(
     saved = True
     async with plan_change(hass) as building:
         floor = find_floor(building, msg["floor_id"])
+        if _replaced(floor, msg):
+            connection.send_error(msg["id"], "replaced", _REPLACED)
+            return
         if floor is not None and IMAGE_KEY in floor:
             image = floor.pop(IMAGE_KEY)
             drop_if_empty(building, floor)

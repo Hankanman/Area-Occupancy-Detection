@@ -148,7 +148,7 @@ class AodFloorPlan extends HTMLElement {
       // A plan fetched again holds what was saved: draw from it.
       this._outlinePoints = null;
       this._openingDraft = null;
-      this._pic = { ...this._pic, draft: null, busy: false };
+      this._pic = { ...this._pic, draft: null };
       // What the change did that its maker may not have meant, said once.
       if (plan?.notice) {
         // After a refusal's reason, if one is showing, not instead of it.
@@ -255,7 +255,7 @@ class AodFloorPlan extends HTMLElement {
         }
       }
       this._outlinePoints = this._openingDraft = null;
-      this._pic = { ...this._pic, draft: null, busy: false };
+      this._pic = { ...this._pic, draft: null };
     }
     this._note = message;
     if (this._plan) this._render();

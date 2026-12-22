@@ -112,6 +112,7 @@ The file is in the media library, so **any signed-in user can find and fetch it 
 
 - `POST /api/area_occupancy/floor_plan/image?floor_id=…&x=…&z=…&scale=…`, with the file's bytes as the body: PNG, JPEG or WebP, judged by its first bytes (the server doesn't decode it), at most 10 MB. `floor_id` is a floor of the plan, a Home Assistant floor or `aod-home`; one with no room yet is added. It is written under a random name and put on the floor, and the picture it replaces is deleted. AOD uses this rather than Home Assistant's media upload, which takes the client's word for a file's type and writes over a file of the same name.
 - `area_occupancy/floor_plan/set_image` with `floor_id` and any of `x`, `z`, `scale`, `rotation`, `opacity`, `hidden`.
+- Both commands take the `media_content_id` the change was made on, and answer `replaced` if the floor's picture is no longer that one.
 - `area_occupancy/floor_plan/remove_image` with `floor_id`. The reply's `deleted` says whether the file went: only one AOD uploaded, that no other floor uses.
 
 No file is deleted until the plan without it is on disk: if the save fails, the upload answers 500 and the commands `save_failed`, and nothing changes.

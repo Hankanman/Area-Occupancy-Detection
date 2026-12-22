@@ -5,8 +5,9 @@
 //
 // The editor's state is el._pic: `open` (the floor whose controls show),
 // `mode` ("move", "scale" or "straighten"), `points` picked on the picture (in
-// its pixels), `asking` (before removing), `draft` (changes on their way) and
-// `busy` (uploading).
+// its pixels), `of` (the picture they were picked on), `asking` (before
+// removing), `draft` (changes on their way), `next` (focus owed once an upload
+// shows) and `scaled` (the floor whose scale was just set).
 
 import { dragging, keptFloors, metres, nextSave } from "./floor-plan-outline.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
@@ -18,6 +19,8 @@ const DOMAIN = "area_occupancy";
 // quick to draw.
 const MAX_SIDE = 4096;
 const MAX_BYTES = 10 * 1024 * 1024;
+// A scale making a picture wider or deeper than this is a slip.
+const MAX_METRES = 500;
 const TYPES = ["image/png", "image/jpeg", "image/webp"];
 
 /**
@@ -25,6 +28,8 @@ const TYPES = ["image/png", "image/jpeg", "image/webp"];
  * good for a day, so it's asked for again well before; a failure sooner.
  */
 const loaded = new Map();
+/** Floors with an upload on its way: the element and its controls can be replaced meanwhile. */
+const uploading = new Set();
 const FRESH_MS = 20 * 3600 * 1000;
 const RETRY_MS = 30000;
 
@@ -123,7 +128,7 @@ function handles(el, floorId, px) {
   const picture = pictureOf(el, floorId);
   const size = sizeOf(picture);
   const { mode, points = [] } = el._pic ?? {};
-  if (!openOn(el, floorId) || !mode || !size || picture.hidden) return "";
+  if (!openOn(el, floorId) || !mode || !size || picture.hidden || uploading.has(floorId)) return "";
   const shape = corners(picture, size.width, size.height)
     .map((p) => px(p).join(","))
     .join(" ");
@@ -137,8 +142,9 @@ function handles(el, floorId, px) {
       ${marks.length === 2 ? `<line class="o-span" x1="${marks[0][0]}" y1="${marks[0][1]}" x2="${marks[1][0]}" y2="${marks[1][1]}"></line>` : ""}
       ${marks
         .map(
-          ([x, y], i) => `<circle class="o-point" data-point="${i}" cx="${x}" cy="${y}" r="9" tabindex="0" role="button"
-          aria-label="Point ${i + 1}. Arrow keys move it, Shift for finer steps." ${key(floorId, `point-${i}`)}></circle>
+          ([x, y], i) => `<g class="o-point" data-point="${i}" tabindex="0" role="button"
+          aria-label="Point ${i + 1}. Arrow keys move it, Shift for finer steps." ${key(floorId, `point-${i}`)}>
+          <circle class="o-grab" cx="${x}" cy="${y}" r="1"></circle><circle class="o-dot" cx="${x}" cy="${y}" r="9"></circle></g>
         <text class="o-name" x="${x}" y="${y - 16}">${"AB"[i]}</text>`
         )
         .join("")}
@@ -152,19 +158,21 @@ const fileInput = (floorId, label) =>
   `<label>${label}<input type="file" name="picture-file" accept="${TYPES.join(",")}" ${key(floorId, "file")}></label>`;
 
 const panel = (floorId, floorName, title, hint, rest) =>
-  `<div class="editor picture-panel" role="group" aria-label="${escape(`Picture under ${floorName || "the plan"}`)}" data-floor-id="${escape(floorId)}">
+  `<div class="editor picture-panel" role="group" tabindex="-1" aria-label="${escape(`Picture under ${floorName || "the plan"}`)}" ${key(floorId, "panel")}>
       <div class="what">${title}<span class="hint">${hint}</span></div>${rest}</div>`;
 
 /** The open floor's controls, under its plan. */
 export function controls(el, floor) {
   if (!openOn(el, floor.id)) return "";
   const id = floor.id;
-  const { mode, points = [], asking, busy } = el._pic ?? {};
   const picture = pictureOf(el, id);
+  // Replaced by someone else: what was picked belongs to the old one.
+  if (el._pic.of && picture && el._pic.of !== picture.media_content_id) Object.assign(el._pic, { of: null, mode: null, points: [] });
+  const { mode, points = [], asking } = el._pic;
   // A refusal is said here too: the note over the plan can be out of sight.
   const refused = el._note ? `<div class="picture-note">${escape(el._note)}</div>` : "";
   const make = (title, hint, rest) => panel(id, floor.name, title, hint, `${rest}${refused}`);
-  if (busy) return make("Picture", "Uploading…", "");
+  if (uploading.has(id)) return make("Picture", "Uploading…", "");
   if (!picture) {
     return make(
       "Picture of your plan",
@@ -216,7 +224,7 @@ export function controls(el, floor) {
       : "";
   return make(
     "Picture",
-    hint,
+    el._pic.scaled === id && size ? "Scale set. Next, choose Move and line its walls up with your rooms." : hint,
     `${tools}<label class="check"><input name="picture-hidden" type="checkbox"${picture.hidden ? " checked" : ""} ${key(id, "hidden")}>Hide</label>
       ${fileInput(id, "Replace")}${button(id, "ask", "Remove…")}${button(id, "toggle", "Close")}`
   );
@@ -264,12 +272,15 @@ const send = (el, run) => {
   el.dispatchEvent(new CustomEvent("picture-change", { detail: { send: run, seq: nextSave(el) }, bubbles: true, composed: true }));
 };
 
-/** Draw the picture as changed, and ask the page to keep it. */
-function save(el, floorId, changes, focus) {
+/**
+ * Draw the picture as changed, and ask the page to keep it. It names the
+ * picture it was made on, so one replaced meanwhile isn't changed.
+ */
+function save(el, floorId, changes, focus, of = pictureOf(el, floorId)?.media_content_id) {
   const before = el._pic?.draft?.floor === floorId ? el._pic.draft.changes : {};
   el._pic.draft = { floor: floorId, changes: { ...before, ...changes } };
   const hass = el._hass;
-  send(el, () => hass.callWS({ type: `${DOMAIN}/floor_plan/set_image`, floor_id: floorId, ...changes }));
+  send(el, () => hass.callWS({ type: `${DOMAIN}/floor_plan/set_image`, floor_id: floorId, media_content_id: of, ...changes }));
   redraw(el, focus);
 }
 
@@ -284,6 +295,27 @@ function refuse(el, note, focus) {
   redraw(el, focus);
 }
 
+/** Whether a pointer is down somewhere on the page. */
+let pressed = false;
+for (const [type, down] of [["pointerdown", true], ["pointerup", false], ["pointercancel", false]]) {
+  globalThis.addEventListener?.(type, () => (pressed = down), true);
+}
+
+/**
+ * Run after the click or Tab that left a box has done its work: redrawing
+ * on the way would replace what it was aimed at.
+ */
+function afterPress(run) {
+  if (!pressed) return void setTimeout(run);
+  const done = () => {
+    globalThis.removeEventListener("pointerup", done, true);
+    globalThis.removeEventListener("pointercancel", done, true);
+    setTimeout(run);
+  };
+  globalThis.addEventListener("pointerup", done, true);
+  globalThis.addEventListener("pointercancel", done, true);
+}
+
 /** The typed length, between the two points. */
 function applyScale(el) {
   const floorId = el._pic.open;
@@ -292,15 +324,19 @@ function applyScale(el) {
   const raw = String(input?.value ?? "").replace(",", ".");
   const length = raw.trim() ? Number(raw) : NaN;
   if (!(length >= 0.1 && length <= 1000)) return refuse(el, "A length goes from 0.1 m to 1000 m.", "length");
-  const scaled = a && b ? scaledTo(pictureOf(el, floorId), a, b, length) : null;
-  if (!scaled || scaled.scale > 1 || scaled.scale < 1e-5 || Math.abs(scaled.x) > 1000 || Math.abs(scaled.z) > 1000) {
-    return refuse(el, "Those two points can't be that far apart. Pick them further from each other.", "length");
+  const picture = pictureOf(el, floorId);
+  const size = sizeOf(picture);
+  const scaled = a && b ? scaledTo(picture, a, b, length) : null;
+  const vast = scaled && size && Math.max(size.width, size.height) * scaled.scale > MAX_METRES;
+  if (!scaled || vast || scaled.scale > 1 || scaled.scale < 1e-5 || Math.abs(scaled.x) > 1000 || Math.abs(scaled.z) > 1000) {
+    return refuse(el, "Those points are too close together for that length. Pick them further apart.", "length");
   }
   el._pic.mode = null;
   el._pic.points = [];
   // Used up: a redraw keeps what's still being typed, and focus with it.
   if (input) input.value = "";
-  save(el, floorId, lying(scaled), "scale");
+  el._pic.scaled = floorId;
+  save(el, floorId, lying(scaled), "move", el._pic.of);
 }
 
 function applyStraighten(el, upright) {
@@ -310,7 +346,7 @@ function applyStraighten(el, upright) {
   const turned = straightened(pictureOf(el, floorId), a, b, upright);
   el._pic.mode = null;
   el._pic.points = [];
-  save(el, floorId, lying(turned), "straighten");
+  save(el, floorId, lying(turned), "straighten", el._pic.of);
 }
 
 /**
@@ -339,26 +375,43 @@ async function prepare(file) {
   let blob = await encode(file.type);
   if (blob && blob.size > MAX_BYTES) blob = await encode("image/jpeg");
   if (!blob || blob.size > MAX_BYTES) throw new Error("That picture is too big, even shrunk.");
-  return { blob, width: canvas.width };
+  return { blob, width: canvas.width, height: canvas.height };
 }
 
 async function upload(el, floorId, file) {
   const floor = keptFloors(el).find((f) => f.id === floorId);
   const points = (floor?.rooms || []).flatMap((r) => r.points);
   const hass = el._hass;
-  el._pic.busy = true;
-  el._pic.mode = null;
-  el._pic.points = [];
-  send(el, async () => {
-    const { blob, width } = await prepare(file);
-    const query = new URLSearchParams({ floor_id: floorId, ...startingPlace(points, width) });
-    const reply = await hass.fetchWithAuth(`/api/${DOMAIN}/floor_plan/image?${query}`, { method: "POST", body: blob });
+  uploading.add(floorId);
+  Object.assign(el._pic, { of: null, mode: null, points: [], scaled: null });
+  const run = async () => {
+    const { blob, width, height } = await prepare(file);
+    const query = new URLSearchParams({ floor_id: floorId, ...startingPlace(points, Math.max(width, height)) });
+    let reply;
+    try {
+      reply = await hass.fetchWithAuth(`/api/${DOMAIN}/floor_plan/image?${query}`, { method: "POST", body: blob });
+    } catch {
+      throw new Error("Couldn't reach Home Assistant, so the picture wasn't uploaded. Check your connection and try again.");
+    }
     if (!reply.ok) {
       const body = await reply.json().catch(() => ({}));
       throw new Error(body.message || `The upload failed (${reply.status}).`);
     }
-  });
-  redraw(el);
+  };
+  send(el, () =>
+    run().then(
+      () => {
+        uploading.delete(floorId);
+        el._pic.next = floorId;
+      },
+      (error) => {
+        uploading.delete(floorId);
+        el._focusAfter = selector(floorId, "file");
+        throw error;
+      }
+    )
+  );
+  redraw(el, "panel");
 }
 
 /** A point at a place on the plan, the first two there are. */
@@ -389,7 +442,7 @@ function onClick(el, event) {
     el._focusAfter = `[data-pic-action="toggle"][data-floor-id="${CSS.escape(floorId)}"]`;
     el._renderDrawn();
   } else if (action === "scale" || action === "straighten" || action === "move") {
-    Object.assign(el._pic, { mode: action, points: [] });
+    Object.assign(el._pic, { mode: action, points: [], of: picture?.media_content_id, scaled: null });
     el._outlineRoom = el._outlineCorner = el._outlineWall = el._opening = null;
     el._note = "";
     redraw(el, "picture");
@@ -406,7 +459,7 @@ function onClick(el, event) {
   } else if (action === "remove" && picture) {
     el._pic.asking = false;
     const hass = el._hass;
-    send(el, () => hass.callWS({ type: `${DOMAIN}/floor_plan/remove_image`, floor_id: floorId }));
+    send(el, () => hass.callWS({ type: `${DOMAIN}/floor_plan/remove_image`, floor_id: floorId, media_content_id: picture.media_content_id }));
     redraw(el, "toggle");
   }
   return true;
@@ -426,15 +479,16 @@ function onChange(el, event) {
     save(el, floorId, { hidden: input.checked }, "hidden");
   } else if (input.name === "picture-rotation") {
     const size = sizeOf(picture);
-    const degrees = Number(String(input.value).replace(",", "."));
+    const typed = input.value.trim();
+    const degrees = Number(typed.replace(",", "."));
     if (!size) return true;
-    if (!input.value.trim() || !Number.isFinite(degrees)) {
-      input.value = input.defaultValue;
-      refuse(el, "Type the rotation in degrees.", "rotation");
-      return true;
-    }
-    // About its middle, so it turns where it is.
-    save(el, floorId, lying(rotatedTo(picture, degrees, [size.width / 2, size.height / 2])), "rotation");
+    // Read: a redraw on the way mustn't keep it as still being typed.
+    input.value = input.defaultValue;
+    afterPress(() => {
+      if (!typed || !Number.isFinite(degrees)) return refuse(el, "Type the rotation in degrees.");
+      // About its middle, so it turns where it is.
+      save(el, floorId, lying(rotatedTo(picture, degrees, [size.width / 2, size.height / 2])), null, picture.media_content_id);
+    });
   }
   return true;
 }
@@ -446,8 +500,12 @@ function onKey(el, event) {
   if (event.key === "Escape" && el._pic?.open && (inside || el._pic.mode)) {
     event.preventDefault();
     const was = el._pic.asking ? "ask" : el._pic.mode;
+    const floorId = el._pic.open;
     if (was) Object.assign(el._pic, { mode: null, points: [], asking: false });
-    else el._pic = {};
+    else {
+      el._pic = {};
+      el._focusAfter = `[data-pic-action="toggle"][data-floor-id="${CSS.escape(floorId)}"]`;
+    }
     el._note = "";
     if (was) redraw(el, was);
     else el._renderDrawn();
@@ -555,6 +613,21 @@ export const pictureEditLayer = {
     const size = sizeOf(picture);
     if (size) return corners(picture, size.width, size.height);
     return bare && picture ? [[picture.x, picture.z], [picture.x + 5, picture.z + 5]] : [];
+  },
+  /** Where focus goes next: after an upload, on to setting the scale. */
+  focus(el) {
+    const floorId = el._pic?.next;
+    if (!floorId) return null;
+    const active = el.shadowRoot.activeElement;
+    // Moved elsewhere meanwhile: leave it there.
+    const stayed = !active || active.dataset?.pic === "panel";
+    if (stayed && openOn(el, floorId)) {
+      if (!sizeOf(pictureOf(el, floorId))) return null;
+      el._pic.next = null;
+      return selector(floorId, "scale");
+    }
+    el._pic.next = null;
+    return null;
   },
   svg: (el, { floor, px, editing }) => (editing ? handles(el, floor.id, px) : ""),
   title(el, floor) {

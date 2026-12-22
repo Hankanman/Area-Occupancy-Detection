@@ -119,7 +119,7 @@ test("dragging the picture moves only what's held, and saves once let go", () =>
   assert.equal(el.drawn, 0);
   assert.match(moving.attributes.transform, /translate\(72 144\)/);
   el.listeners.pointerup(press({}, 172, 244));
-  assert.deepEqual(el.sent, [{ type: "area_occupancy/floor_plan/set_image", floor_id: "g", x: 3, z: 3, scale: 0.01, rotation: 0 }]);
+  assert.deepEqual(el.sent, [{ type: "area_occupancy/floor_plan/set_image", floor_id: "g", media_content_id: STORED.media_content_id, x: 3, z: 3, scale: 0.01, rotation: 0 }]);
   assert.deepEqual(el._pic.draft.changes.x, 3);
 });
 
@@ -298,4 +298,255 @@ test("a refusal shows among the picture's own controls", () => {
   const el = element({ open: "g" });
   el._note = "Couldn't save <that>";
   assert.match(edit.below(el, { id: "g" }), /class="picture-note">Couldn&#39;t save &lt;that&gt;<|class="picture-note">Couldn't save &lt;that&gt;</);
+});
+
+// --- What the review's breakages showed was unproved (#941) ---
+
+/** Let a deferred save run. */
+const settled = () => new Promise((done) => setTimeout(done, 5));
+
+test("a floor's name is escaped wherever it is written", () => {
+  const el = element({ open: "g" });
+  assert.match(edit.below(el, { id: "g", name: "<img>" }), /aria-label="Picture under &lt;img&gt;"/);
+  el._plan = { source: "aod", areas: [], floors: [], building: { floors: [] } };
+  el._hass.floors = { up: { floor_id: "up", name: "<b>Up" } };
+  const chips = edit.foot(el, []);
+  assert.match(chips, /<span>&lt;b&gt;Up<\/span>/);
+  assert.ok(!chips.includes("<b>"));
+});
+
+test("NeonPlan's plan takes no picture and no edits to one", () => {
+  const el = element({ open: "g" });
+  el._plan.source = "neonplan";
+  assert.equal(edit.title(el, { id: "g" }), "");
+  assert.equal(edit.below(el, { id: "g" }), "");
+  assert.equal(edit.foot(el, []), "");
+  assert.equal(edit.click(el, press({ "[data-pic-action]": node({ picAction: "remove", floorId: "g" }) }, 0, 0)), false);
+  assert.deepEqual(el.sent, []);
+});
+
+test("straightening and turning keep the middle where it is", () => {
+  const [a, b] = [[100, 100], [500, 140]];
+  const middle = [300, 120];
+  near(toPlan(straightened(PICTURE, a, b), middle), toPlan(PICTURE, middle), 1e-9);
+});
+
+test("a typed rotation turns the picture about its middle, after the click that left the box", async () => {
+  const el = await loadedElement({ open: "g" });
+  const input = { name: "picture-rotation", value: "10", defaultValue: "0", dataset: { floorId: "g" } };
+  edit.change(el, press({ ".picture-panel input": input }, 0, 0));
+  // Nothing is redrawn while the box is being left.
+  assert.deepEqual([el.drawn, el.sent.length, input.value], [1 - 1, 0, "0"]);
+  await settled();
+  const [sent] = el.sent;
+  near(toPlan(sent, [500, 250]), toPlan(PICTURE, [500, 250]), 2e-3);
+  input.value = "round";
+  edit.change(el, press({ ".picture-panel input": input }, 0, 0));
+  await settled();
+  assert.equal(el.sent.length, 1);
+  assert.match(el._note, /degrees/);
+});
+
+test("a scale that would make the picture absurd is refused", async () => {
+  const el = await loadedElement({ open: "g", mode: "scale" });
+  el.shadowRoot.querySelector = () => ({ value: "300" });
+  const apply = () => edit.click(el, press({ "[data-pic-action]": node({ picAction: "apply", floorId: "g" }) }, 0, 0));
+  // 1000 px wide at 0.6 m each: 600 m.
+  el._pic.points = [[0, 0], [500, 0]];
+  apply();
+  assert.deepEqual(el.sent, []);
+  assert.equal(el._note, "Those points are too close together for that length. Pick them further apart.");
+  el._pic.points = [[0, 0], [1, 0]];
+  apply();
+  assert.deepEqual(el.sent, []);
+});
+
+test("a new picture's longer side fits the floor, however tall", () => {
+  assert.equal(startingPlace([[0, 0], [8, 6]], 6000).scale, 8 / 6000);
+  assert.equal(startingPlace([], 5).scale, 1);
+});
+
+test("a tall file is placed by its height", async () => {
+  const canvas = { getContext: () => ({ fillRect() {}, drawImage() {} }), toBlob: (done) => done({ size: 1 }) };
+  globalThis.createImageBitmap = async () => ({ width: 8, height: 4000 });
+  globalThis.document = { createElement: () => canvas };
+  const { posted } = await choose({ type: "image/png" });
+  delete globalThis.document;
+  // The floor's rooms are 4 m wide; the file 4000 px tall.
+  assert.match(posted[0].url, /scale=0\.001$/);
+});
+
+test("a photo is turned as it says and drawn over white", async () => {
+  const done = [];
+  const context = {
+    set fillStyle(value) {
+      done.push(["style", value]);
+    },
+    fillRect: (...args) => done.push(["fill", ...args]),
+    drawImage: () => done.push(["draw"]),
+  };
+  const canvas = { getContext: () => context, toBlob: (give) => give({ size: 1 }) };
+  let options;
+  globalThis.createImageBitmap = async (_file, given) => ((options = given), { width: 40, height: 30 });
+  globalThis.document = { createElement: () => canvas };
+  await choose({ type: "image/jpeg" });
+  delete globalThis.document;
+  assert.deepEqual(options, { imageOrientation: "from-image" });
+  assert.deepEqual(done, [["style", "#fff"], ["fill", 0, 0, 40, 30], ["draw"]]);
+});
+
+/** Choose a file with the server, or the network, answering as given. */
+function uploading(el, fetch) {
+  const canvas = { getContext: () => ({ fillRect() {}, drawImage() {} }), toBlob: (done) => done({ size: 1 }) };
+  globalThis.createImageBitmap = async () => ({ width: 40, height: 30 });
+  globalThis.document = { createElement: () => canvas };
+  let outcome;
+  el.dispatchEvent = (e) => (outcome = e.detail.send());
+  el._hass.fetchWithAuth = fetch;
+  const input = { name: "picture-file", dataset: { floorId: "g" }, files: [{ type: "image/png" }] };
+  edit.change(el, press({ ".picture-panel input": input }, 0, 0));
+  return outcome.then(
+    () => null,
+    (e) => e.message
+  );
+}
+
+test("an upload stays on its way though the controls are closed, until it settles", async () => {
+  const el = element({ open: "g" });
+  let answer;
+  const result = uploading(el, () => new Promise((done) => (answer = done)));
+  const again = element({ open: "g" });
+  assert.match(edit.below(again, { id: "g" }), /Uploading…/);
+  await settled();
+  answer({ ok: false, status: 409, json: async () => ({ message: "No room for it" }) });
+  assert.equal(await result, "No room for it");
+  delete globalThis.document;
+  assert.doesNotMatch(edit.below(again, { id: "g" }), /Uploading…/);
+  assert.match(el._focusAfter, /data-pic="file"/);
+});
+
+test("a lost connection is said in plain words", async () => {
+  const message = await uploading(element({ open: "g" }), async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  delete globalThis.document;
+  assert.match(message, /Couldn't reach Home Assistant/);
+});
+
+test("after an upload, focus goes on to setting the scale", async () => {
+  const el = await loadedElement({ open: "g" });
+  el.shadowRoot.activeElement = { dataset: { pic: "panel" } };
+  assert.equal(await uploading(el, async () => ({ ok: true })), null);
+  delete globalThis.document;
+  assert.match(edit.focus(el), /data-pic="scale"/);
+  assert.equal(edit.focus(el), null);
+  // Not if the user has gone elsewhere meanwhile.
+  el._pic.next = "g";
+  el.shadowRoot.activeElement = { dataset: {} };
+  assert.equal(edit.focus(el), null);
+});
+
+test("Escape that closes the controls goes back to the Picture button", () => {
+  const el = element({ open: "g" });
+  const event = { key: "Escape", preventDefault() {}, target: { closest: (s) => (s.includes("picture-panel") ? {} : null) } };
+  assert.equal(edit.key(el, event), true);
+  assert.equal(el._focusAfter, '[data-pic-action="toggle"][data-floor-id="g"]');
+});
+
+test("a point is dragged to where it's let go, and its grab scales with the zoom", async () => {
+  const el = await loadedElement({ open: "g", mode: "scale", points: [[0, 0], [500, 0]] });
+  const point = node({ point: "0" });
+  edit.pointerdown(el, press({ ".o-point": point }, 144, 72));
+  el.listeners.pointermove(press({}, 216, 72));
+  el.listeners.pointerup(press({}, 216, 72));
+  near(el._pic.points[0], [100, 0], 1e-6);
+  const svg = edit.svg(el, { floor: { id: "g" }, px: (p) => p, editing: true });
+  assert.equal(svg.match(/class="o-grab"/g).length, 2);
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL(`${PANEL}/floor-plan-styles.js`, import.meta.url), "utf8");
+  assert.match(css, /\.o-grab \{[^}]*stroke-width: var\(--handle-width/);
+});
+
+test("points picked on a picture go when someone else replaces it", () => {
+  const el = element({ open: "g", mode: "scale", points: [[1, 1]], of: "media-source://media_source/local/old.png" });
+  edit.below(el, { id: "g" });
+  assert.deepEqual([el._pic.mode, el._pic.points], [null, []]);
+});
+
+test("a viewer isn't shown an empty floor whose picture is hidden", async () => {
+  const { renderDrawn } = await import(`${PANEL}/floor-plan-drawn.js`);
+  const el = element({});
+  el._plan = { source: "aod", areas: [], floors: [], building: { floors: [{ id: "g", name: "Attic", rooms: [], plan_image: { ...STORED, hidden: true } }] } };
+  el._outlines = false;
+  el._live = new Map();
+  el._fit = () => {};
+  el.shadowRoot.querySelectorAll = () => [];
+  el.shadowRoot.querySelector = () => null;
+  renderDrawn(el);
+  assert.ok(!el.shadowRoot.innerHTML.includes("Attic"));
+});
+
+test("a signed address is asked for again before it runs out", async () => {
+  const el = await loadedElement();
+  let asked = 0;
+  el._hass.callWS = async () => ((asked += 1), { url: "/y" });
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 3600 * 1000;
+    pictureLayer.states(el);
+    assert.equal(asked, 0);
+    Date.now = () => now() + 21 * 3600 * 1000;
+    pictureLayer.states(el);
+    await settled();
+    assert.equal(asked, 1);
+  } finally {
+    Date.now = now;
+  }
+});
+
+/** The floor plan element, and the page's class, over a stand-in DOM. */
+async function elements() {
+  const defined = new Map();
+  globalThis.HTMLElement ??= class {
+    attachShadow() {
+      this.shadowRoot = { addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], innerHTML: "" };
+      return this.shadowRoot;
+    }
+    addEventListener() {}
+    toggleAttribute() {}
+  };
+  globalThis.HTMLElement.prototype.toggleAttribute ??= () => {};
+  globalThis.CSSStyleSheet ??= class {
+    replaceSync() {}
+  };
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+  };
+  globalThis.window ??= globalThis;
+  globalThis.window.customCards ??= [];
+  const registry = (globalThis.customElements ??= { get: (n) => defined.get(n), define: (n, c) => defined.set(n, c), whenDefined: () => new Promise(() => {}) });
+  await import(`${PANEL}/floor-plan.js`);
+  await import(`${PANEL}/area-occupancy-panel.js`);
+  return { Plan: registry.get("aod-floor-plan"), Page: registry.get("area-occupancy-panel") };
+}
+
+test("the page hands a new plan Home Assistant before it draws", async () => {
+  const { Plan, Page } = await elements();
+  const plan = new Plan();
+  plan._fit = () => {};
+  const data = { source: "aod", areas: [], floors: [], rooms: {}, building: { floors: [] } };
+  const page = { _hass: { floors: { up: { floor_id: "up", name: "Upstairs" } }, states: {} }, _data: null, _plan: { outlines: true, data } };
+  Page.prototype._fillPlan.call(page, plan, null);
+  assert.match(plan.shadowRoot.innerHTML, /data-floor-id="up"/);
+});
+
+test("the picture's controls go with the selection, and a refusal drops what was pending", async () => {
+  const { Plan } = await elements();
+  const [from, to] = [new Plan(), new Plan()];
+  from._pic = { open: "g", mode: "move" };
+  to.selection = from.selection;
+  assert.deepEqual(to._pic, { open: "g", mode: "move" });
+  to._pic.draft = { floor: "g", changes: { x: 9 } };
+  to.outlineRefused("No", to._saveSeq);
+  assert.equal(to._pic.draft, null);
 });

@@ -59,16 +59,17 @@ export function straightened(picture, a, b, upright = false) {
 }
 
 /**
- * Where a new picture starts: over the floor's rooms, as wide as they are, or
- * 10 m wide with none to go by. Its real size is set from a measured wall.
+ * Where a new picture starts: over the floor's rooms, its longer side
+ * (`long`, in pixels) as long as they are wide, or 10 m with none to go by.
+ * Its real size is set from a measured wall.
  */
-export function startingPlace(points, width) {
+export function startingPlace(points, long) {
   const xs = points.map((p) => p[0]);
   const zs = points.map((p) => p[1]);
   const wide = points.length ? Math.max(...xs) - Math.min(...xs) : 10;
   return {
     x: points.length ? Math.min(...xs) : 0,
     z: points.length ? Math.min(...zs) : 0,
-    scale: Math.min(1, Math.max(1e-5, wide / width)),
+    scale: Math.min(1, Math.max(1e-5, wide / long)),
   };
 }

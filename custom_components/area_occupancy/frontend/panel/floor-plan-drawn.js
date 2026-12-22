@@ -31,7 +31,8 @@ export function renderDrawn(el) {
       ? { name: typing.name, value: typing.value, wall: el._outlineWall, opening: el._opening, room: el._outlineRoom }
       : null;
   // `_owed`: focus sent somewhere that couldn't take it yet.
-  const focusAfter = typed ? null : el._focusAfter ?? (editing ? (focusedHandle(el) ?? el._owed) : null);
+  const due = editing ? DRAWN_LAYERS.map((layer) => layer.focus?.(el)).find(Boolean) : null;
+  const focusAfter = typed ? null : due ?? el._focusAfter ?? (editing ? (focusedHandle(el) ?? el._owed) : null);
   el._focusAfter = null;
   // The room and the opening being edited, as they're being drawn.
   const shaped = el._outlinePoints
@@ -77,7 +78,7 @@ export function renderDrawn(el) {
           ${title}
           <div class="scroller">
             <div class="plan" data-floor="${escape(floor.id)}" data-width="${width}" style="width:${width}px; height:${height}px">
-              <svg class="drawn${floor.picture && !floor.picture.hidden ? " with-picture" : ""}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+              <svg class="drawn${floor.picture && !floor.picture.hidden ? ` with-picture${el._pic?.open === floor.id ? " tracing" : ""}` : ""}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
                 <defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
                   <rect width="7" height="7" fill="var(--card-background-color, #fff)"></rect>
                   <line class="hatch-lines" x1="0" y1="0" x2="0" y2="7"></line></pattern></defs>
@@ -263,6 +264,7 @@ const roomsLayer = {
  * - `title(el, floor)` and `below(el, floor)`: controls beside the floor's
  *   name and under its plan.
  * - `foot(el, floors)`: controls under all the floors drawn, while editing.
+ * - `focus(el)`: a selector for what should have focus now, or null.
  * - `update(el)`: the live areas (el._live) changed, or the plan was redrawn.
  * - `states(el)`: Home Assistant's states (el._hass) changed, or a redraw.
  * - `click`, `change`, `input`, `key` and `pointerdown`, each `(el, event)`: true when

@@ -1394,14 +1394,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._syncAreaPicker(!notice && this._tab === "area");
     requestAnimationFrame(() => requestAnimationFrame(() => (content.style.minHeight = "")));
     const plan = this._planElement();
-    if (plan) {
-      // Areas first: a plan given its rooms then notes no movement.
-      plan.areas = this._data?.areas ?? [];
-      plan.outlines = Boolean(this._plan.outlines);
-      plan.selection = selection;
-      plan.plan = this._plan.data;
-      plan.editing = this._plan.editing;
-    }
+    if (plan) this._fillPlan(plan, selection);
     this._updateLiveProperties();
     // The timeline's SVG mirrors in a right-to-left layout (see timelineCss).
     // Read from the content, which is always rendered: a chart inside a
@@ -3242,6 +3235,18 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   /** Set the object properties HA's elements read (never attributes). */
+  /** Hand a new floor plan element everything it draws from. */
+  _fillPlan(plan, selection) {
+    // Home Assistant first: the editor lists its floors as it draws.
+    if (this._hass) plan.hass = this._hass;
+    // Areas next: a plan given its rooms then notes no movement.
+    plan.areas = this._data?.areas ?? [];
+    plan.outlines = Boolean(this._plan.outlines);
+    plan.selection = selection;
+    plan.plan = this._plan.data;
+    plan.editing = this._plan.editing;
+  }
+
   _updateLiveProperties() {
     if (!this._hass || !this._content) return;
     const plan = this._planElement();
