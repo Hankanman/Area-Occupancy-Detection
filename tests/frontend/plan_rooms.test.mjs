@@ -96,7 +96,10 @@ test("the ground layer draws outdoor rooms; walls and the house leave them out",
   const [ground, walls, rooms] = DRAWN_LAYERS.slice(2, 5).map((layer) => layer.svg(el, view));
   assert.match(ground, /untracked outdoor[\s\S]*Lawn/);
   assert.doesNotMatch(rooms, /Lawn/);
-  assert.equal(walls.match(/<path/g).length, floor.rooms.length - 1);
+  const indoors = { ...floor, rooms: floor.rooms.filter((r) => !r.outdoor) };
+  assert.ok(indoors.rooms.length < floor.rooms.length);
+  assert.equal(walls, DRAWN_LAYERS[3].svg(el, { ...view, floor: indoors }));
+  assert.match(walls, /<path /);
   // Not edited: an untracked room can't be picked or opened, and says nothing.
   assert.doesNotMatch(ground + rooms, /data-room-id/);
   const hall = rooms.slice(rooms.indexOf('aria-label="Hallway"'));

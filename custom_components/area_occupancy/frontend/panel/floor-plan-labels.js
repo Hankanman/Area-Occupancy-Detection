@@ -202,5 +202,29 @@ export function layoutTiles(el) {
     for (const node of [mark, pct]) if (node && name && name.scrollWidth > name.clientWidth) node.hidden = true;
     // Cut to nothing that can be read: the colour says it, the label stays.
     if (tight(el) && name && name.scrollWidth > name.clientWidth && (name.clientWidth < 3 * 9 * (Number(tile.closest(".plan")?.style.getPropertyValue("--unzoom")) || 1) || tile.scrollHeight > tile.clientHeight + 2)) name.hidden = true;
+    fitStairs(tile);
   }
+}
+
+/**
+ * The line naming what's up or down the stairs, never cut in a word (#1013):
+ * one line, else wrapped, else the first name and how many more, else the
+ * icon alone. Its title and the tile's description keep every name.
+ */
+function fitStairs(tile) {
+  const line = tile.querySelector(".stairs");
+  const text = line?.querySelector("span");
+  if (!text) return;
+  const { full, first, more } = text.dataset;
+  for (const words of Number(more) ? [full, `${first} +${more}`] : [full]) {
+    text.textContent = words;
+    line.classList.remove("wrap");
+    if (text.scrollWidth <= text.clientWidth) return;
+    // A second line only where the tile has the height for it.
+    const most = Math.max(tile.scrollHeight, tile.clientHeight + 2);
+    line.classList.add("wrap");
+    if (text.scrollWidth <= text.clientWidth && tile.scrollHeight <= most) return;
+  }
+  line.classList.remove("wrap");
+  text.textContent = "";
 }

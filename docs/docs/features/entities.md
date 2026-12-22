@@ -109,7 +109,7 @@ These entities provide insight into the internal calculations and are useful for
         *   `evidence`: Comma-separated list of active entity names.
         *   `no_evidence`: Comma-separated list of inactive entity names.
         *   `total`: Total number of entities.
-        *   `details`: Detailed information for each entity including probabilities and decay status.
+        *   `details`: Detailed information for each entity including probabilities and decay status. `decay_factor` is in steps of 0.1, so the list only changes when something worth showing does; the Decay sensor has the current level.
 
 *   **`sensor.<area_name>_sensor_health` (Sensor Health)**
     *   **State:** Number of current health issues (0 = all sensors healthy)

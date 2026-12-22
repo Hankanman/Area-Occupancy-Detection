@@ -122,7 +122,7 @@ export function renderSketch(el) {
         const room = b.height - 62;
         const stairsLine = elsewhere.length && room >= 16;
         const stairs = stairsLine
-          ? `<div class="stairs" title="${stairsTitle}"><ha-icon icon="mdi:stairs"></ha-icon>${escape(upDown)}</div>`
+          ? `<div class="stairs" title="${stairsTitle}"><ha-icon icon="mdi:stairs"></ha-icon><span dir="auto" data-full="${escape(upDown)}" data-first="${escape(nameOf.get(elsewhere[0]))}" data-more="${elsewhere.length - 1}">${escape(upDown)}</span></div>`
           : "";
         const stairsIcon =
           elsewhere.length && !stairsLine ? `<ha-icon class="stairs-icon" icon="mdi:stairs" title="${stairsTitle}"></ha-icon>` : "";
@@ -134,7 +134,7 @@ export function renderSketch(el) {
             : `<div class="size">${isMeasured ? `<ha-icon icon="mdi:ruler" title="Measured"></ha-icon>${rect.w.toFixed(2)} × ${rect.h.toFixed(2)} m` : `${rect.w.toFixed(1)} × ${rect.h.toFixed(1)} m`}</div>`;
         return `
           <div class="tile${el._selected === r.area_id ? " selected" : ""}" tabindex="0" role="button" data-area-id="${escape(r.area_id)}" data-area-name="${escape(r.area_name)}" data-kind="${kindOf.get(r.area_id)}"${b.width < SLIM_PX ? " data-slim" : ""}
-            aria-roledescription="${el._editing ? "movable room" : "room"}"
+            aria-roledescription="${el._editing ? "movable room" : "room"}"${elsewhere.length ? ` aria-description="${stairsTitle}"` : ""}
             style="inset-inline-start:${b.left}px; inset-block-start:${b.top}px; width:${b.width}px; height:${b.height}px">
             <div class="top"><ha-icon icon="${escape(r.icon || "mdi:texture-box")}"></ha-icon><span class="name">${escape(r.area_name)}</span>${stairsIcon}<span class="pct"></span></div>
             <div class="state"></div>

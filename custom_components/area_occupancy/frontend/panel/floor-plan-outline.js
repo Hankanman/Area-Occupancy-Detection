@@ -3,11 +3,13 @@
 // outline-edit.js; the element holds the state (el._outline*).
 
 import { isShown } from "./floor-plan-floors.js";
+import { shownOutline } from "./floor-plan-osm.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
 import {
   FINE,
   GRID,
   deleteCorner,
+  houseLines,
   insertCorner,
   isRectangle,
   lShape,
@@ -221,6 +223,9 @@ export function middleInFrame(el, floorId, points, by) {
   });
 }
 
+/** The house outline where it is drawn, to line up with; [] without one. */
+export const houseOf = (el) => shownOutline(el) ?? [];
+
 /** Other rooms' wall lines on the floor being edited, to line up with. */
 function otherLines(el, target) {
   return wallLines(target.floor.rooms.filter((r) => r.id !== target.room.id).map((r) => r.points));
@@ -244,6 +249,7 @@ function roomPointer(el, event) {
   const from = room.points;
   const others = floor.rooms.filter((r) => r.id !== id).map((r) => r.points);
   const lines = wallLines(others);
+  const house = houseOf(el);
   let moved = false;
   dragging(el, event, {
     move(e) {
@@ -254,7 +260,7 @@ function roomPointer(el, event) {
         moved = true;
         select(el, id);
       }
-      el._outlinePoints = moveRoom(from, by, lines, e.shiftKey);
+      el._outlinePoints = moveRoom(from, by, lines, e.shiftKey, house);
       el._outlineBad = others.some((points) => overlaps(el._outlinePoints, points));
       el._renderDrawn();
     },
@@ -367,6 +373,7 @@ function outlinePointer(el, event) {
   if (!start) return;
   const from = target.points.map((p) => [...p]);
   const lines = otherLines(el, target);
+  const outline = houseOf(el);
   // Where reaches overlap, the corner nearest the press, not the one drawn last.
   const away = ([x, z]) => Math.hypot(x - start[0], z - start[1]);
   const i = corner ? from.reduce((best, p, n) => (away(p) < away(from[best]) ? n : best), 0) : Number(wallLine.dataset.wall);
@@ -397,17 +404,21 @@ function outlinePointer(el, event) {
     const at = inFrame(el, e, floorId);
     if (!at) return;
     const grid = e.shiftKey ? FINE : GRID;
+    // Shift ignores the outline, as it does when a room is moved or drawn.
+    const house = e.shiftKey ? [] : outline;
     let points;
     if (corner) {
-      const to = [snapTo(at[0], lines.xs, grid), snapTo(at[1], lines.zs, grid)];
+      const to = [snapTo(at[0], lines.xs, grid, houseLines(house, 0, at[1])), snapTo(at[1], lines.zs, grid, houseLines(house, 1, at[0]))];
       points = moveCorner(from, i, to, e.shiftKey);
     } else {
       const [a, b] = [from[i], from[(i + 1) % from.length]];
       const level = Math.abs(a[1] - b[1]) < 1e-6;
       const upright = Math.abs(a[0] - b[0]) < 1e-6;
       let by;
-      if (level) by = snapTo(a[1] + at[1] - start[1], lines.zs, grid) - a[1];
-      else if (upright) by = snapTo(a[0] + at[0] - start[0], lines.xs, grid) - a[0];
+      // Alongside the house's walls by the whole length of this one.
+      const beside = (axis) => houseLines(house, axis, Math.min(a[1 - axis], b[1 - axis]), Math.max(a[1 - axis], b[1 - axis]));
+      if (level) by = snapTo(a[1] + at[1] - start[1], lines.zs, grid, beside(1)) - a[1];
+      else if (upright) by = snapTo(a[0] + at[0] - start[0], lines.xs, grid, beside(0)) - a[0];
       else {
         const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
         const [nx, nz] = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
