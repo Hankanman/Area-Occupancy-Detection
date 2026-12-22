@@ -174,9 +174,13 @@ def _doors(
         by_id = {r["id"]: r for r in rooms}
         for opening in dicts(floor.get("openings")):
             # A door in a free-standing wall belongs to no room edge.
-            if opening.get("type") not in _WALKABLE or opening.get("wall"):
+            # A damaged file can hold a list where a word belongs.
+            kind, room_id = opening.get("type"), opening.get("room_id")
+            if not isinstance(kind, str) or not isinstance(room_id, str):
                 continue
-            room = by_id.get(opening.get("room_id"))
+            if kind not in _WALKABLE or opening.get("wall"):
+                continue
+            room = by_id.get(room_id)
             if room is None:
                 continue
             # Indoor rooms first: a NeonPlan garden can lie under the whole

@@ -321,6 +321,14 @@ def test_a_hallway_drawn_in_pieces_is_one_space(joined_by: str) -> None:
     assert _asked(rooms, doors, neighbours) == expected
 
 
+@pytest.mark.parametrize("key", ["type", "room_id"])
+@pytest.mark.parametrize("value", [["door"], {"a": 1}, None, 3])
+def test_a_damaged_opening_is_passed_over(key: str, value: object) -> None:
+    damaged = {**door("bad", "r_lounge", 3, 1.5), key: value}
+    links = door_links(plan(ground=(GROUND_ROOMS, [damaged, KITCHEN_HALL])))
+    assert [link.openings for link in links] == [("d1",)]
+
+
 def test_only_aod_areas_are_suggested() -> None:
     # A door into a room whose area isn't an AOD area.
     building = plan(ground=(GROUND_ROOMS, [door("d1", "r_kitchen", 1, 1.5)]))
