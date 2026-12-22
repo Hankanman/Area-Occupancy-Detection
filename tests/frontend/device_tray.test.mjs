@@ -83,11 +83,11 @@ test("what isn't a number, or is out of range, is refused with why and nothing s
   const el = tray({ render() {} });
   for (const typed of ["--3", "1e", "3e0", "1.5.2", "2 m", "0x10", "Infinity", "1."]) {
     const node = change(el, "y", typed);
-    assert.equal(el.note, "Height takes a number, such as 1.5. It hasn't been changed.", typed);
+    assert.equal(el.refused, "Height takes a number, such as 1.5. It hasn't been changed.", typed);
     assert.equal(node.value, typed);
   }
   change(el, "fov", "5");
-  assert.equal(el.note, "Field of view goes from 10 to 360.");
+  assert.equal(el.refused, "Field of view goes from 10 to 360.");
   change(el, "y", "21");
   change(el, "y", "-1");
   change(el, "reach", "51");
@@ -192,7 +192,7 @@ test("names are escaped everywhere they are drawn", () => {
 test("what's on the plan, or on its way there, is off the list even if the list is older", () => {
   const unplaced = [{ device_id: "d1" }, { device_id: "d9" }, { device_id: "d8" }, { device_id: "d7" }];
   const data = { ...DATA, placements: [PIR, { id: "p2", device_id: "d7", entity_id: "light.one" }] };
-  const el = tray({ data, unplaced, pending: [{ device: { device_id: "d8" } }] });
+  const el = tray({ data, unplaced, placing: [{ device: { device_id: "d8" } }] });
   // One entity of a device placed leaves the device to place.
   assert.deepEqual(el.available().map((d) => d.device_id), ["d9", "d7"]);
 });
@@ -218,7 +218,7 @@ test("no free spot in the room is said, and nothing sent", () => {
   data.placements = Array.from({ length: 4 }, () => ({ floor_id: "g", x: 0.001, z: 0 })).concat({ floor_id: "g", x: 0, z: 0 });
   el.putInRoom("r");
   assert.deepEqual(el.sent, []);
-  assert.match(el.note, /no free spot/);
+  assert.match(el.refused, /no free spot/);
 });
 
 const row = (id) => ({ dataset: { device: id }, classList: { contains: (c) => c === "row" } });
@@ -312,20 +312,20 @@ test("a device put down shows as on its way until the plan has it, or it is refu
   const at = { floor_id: "g", x: 1, z: 2 };
   onPlanDevice(p, { do: "place", device: LAMP, at });
   assert.deepEqual(p.changes[0].message, { type: "area_occupancy/floor_plan/save_placement", placement: { device_id: "d9", ...at } });
-  assert.equal(p._plan.pending.length, 1);
+  assert.equal(p._plan.placing.length, 1);
   assert.equal(p._plan.holding, null);
   assert.equal(p._plan.tray.focused, 1);
   p.changes[0].kept({ placement: { id: "new" } });
   assert.deepEqual([p._plan.picked, p._plan.focus, p._plan.say], ["new", "new", "Lamp placed."]);
   syncDevices(p);
-  assert.equal(p._plan.pending.length, 1);
+  assert.equal(p._plan.placing.length, 1);
   p._plan.data = { ...DATA, placements: [PIR, { id: "new", device_id: "d9" }] };
   syncDevices(p);
-  assert.equal(p._plan.pending.length, 0);
+  assert.equal(p._plan.placing.length, 0);
 
   onPlanDevice(p, { do: "place", device: LAMP, at });
   p.changes[1].refused("That device is disabled");
-  assert.deepEqual([p._plan.pending.length, p._plan.note], [0, "That device is disabled"]);
+  assert.deepEqual([p._plan.placing.length, p._plan.note], [0, "That device is disabled"]);
 });
 
 test("the list is fetched once for each plan, and an old reply is dropped", async () => {
@@ -397,10 +397,45 @@ test("focus held before the card is replaced goes back to the same controls", ()
 });
 
 test("the plan is told what is picked, held and on its way only while placing", () => {
-  const state = { devices: true, picked: "p1", holding: LAMP, pending: [1] };
+  const state = { devices: true, picked: "p1", holding: LAMP, placing: [1] };
   const plan = { style: {} };
   planState(state, plan);
-  assert.deepEqual([plan.devices, plan.picked, plan.holding, plan.pending, plan.style.cursor], [true, "p1", LAMP, [1], "crosshair"]);
+  assert.deepEqual([plan.devices, plan.picked, plan.holding, plan.placing, plan.style.cursor], [true, "p1", LAMP, [1], "crosshair"]);
   planState({ ...state, devices: false }, plan);
-  assert.deepEqual([plan.devices, plan.picked, plan.holding, plan.pending, plan.style.cursor], [false, null, null, [], ""]);
+  assert.deepEqual([plan.devices, plan.picked, plan.holding, plan.placing, plan.style.cursor], [false, null, null, [], ""]);
+});
+
+test("what's on its way to the plan leaves the page's own fetch alone", () => {
+  // The page keeps its plan request in flight as `pending`.
+  const fetch = Promise.resolve();
+  const p = page({ pending: fetch });
+  onPlanDevice(p, { do: "place", device: LAMP, at: { floor_id: "g", x: 1, z: 2 } });
+  assert.equal(p._plan.pending, fetch);
+  const plan = { style: {} };
+  planState(p._plan, plan);
+  assert.ok(Array.isArray(plan.placing) && plan.placing.length === 1);
+});
+
+test("a refusal stays through a refresh, and goes with the next change or device", () => {
+  const el = tray({ _renderList() {} });
+  const slots = bar(el);
+  el._renderPanel();
+  change(el, "y", "1e");
+  el.note = ""; // what each refresh hands over
+  el._renderPanel();
+  assert.match(slots.get("note").innerHTML, /takes a number/);
+  change(el, "y", "2");
+  el._renderPanel();
+  assert.equal(slots.get("note").innerHTML.includes("warn"), false);
+  change(el, "y", "1e");
+  el.picked = null;
+  el._renderPanel();
+  assert.equal(el.refused, "");
+});
+
+test("a note is read out once, not at every refresh", () => {
+  const p = page({ note: "That device is disabled" });
+  syncDevices(p);
+  syncDevices(p);
+  assert.deepEqual(p._plan.tray.said, ["That device is disabled"]);
 });

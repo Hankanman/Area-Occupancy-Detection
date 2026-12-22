@@ -160,7 +160,7 @@ class AodDeviceTray extends HTMLElement {
    * plan, or than a save on its way, so what's on either is left out.
    */
   available() {
-    const gone = new Set((this.pending ?? []).map((entry) => entry.device.device_id));
+    const gone = new Set((this.placing ?? []).map((entry) => entry.device.device_id));
     for (const p of this.data?.placements || []) if (!p.entity_id) gone.add(p.device_id);
     return (this.unplaced || []).filter((d) => !gone.has(d.device_id));
   }
@@ -283,9 +283,13 @@ class AodDeviceTray extends HTMLElement {
     const root = this.shadowRoot;
     const panel = root.querySelector(".panel");
     const placement = this.holding ? null : this._placement();
-    const note = this.note ? `<p class="warn">${escape(this.note)}</p>` : "";
-    const parts = [["note", note], ...(placement ? this._deviceParts(placement) : [["hint", HINT]])];
     const key = placement?.id ?? "";
+    // A refusal of the column's own stays until the next change or another
+    // device: the page's note comes and goes with each refresh.
+    if (this._key !== key) this.refused = "";
+    const said = this.refused || this.note;
+    const note = said ? `<p class="warn">${escape(said)}</p>` : "";
+    const parts = [["note", note], ...(placement ? this._deviceParts(placement) : [["hint", HINT]])];
     if (this._key !== key) {
       const focused = panel.contains?.(root.activeElement);
       this._key = key;
@@ -357,11 +361,12 @@ class AodDeviceTray extends HTMLElement {
     let value = parseNumber(field.value);
     if (name === "rotation" && typeof value === "number") value = ((value % 360) + 360) % 360;
     if (value === undefined || (value !== null && !(value >= min && value <= max))) {
-      this.note = value === undefined ? `${what} takes a number, such as 1.5. It hasn't been changed.` : `${what} goes from ${min} to ${max}.`;
-      this.say(this.note);
+      this.refused = value === undefined ? `${what} takes a number, such as 1.5. It hasn't been changed.` : `${what} goes from ${min} to ${max}.`;
+      this.say(this.refused);
       this.render();
       return;
     }
+    this.refused = "";
     // Saved, so a refresh may draw over it again.
     field.value = field.defaultValue = value === null ? "" : String(value);
     this._ask({ do: "save", placement: { id, [name]: value } });
@@ -399,8 +404,8 @@ class AodDeviceTray extends HTMLElement {
       this._ask({ do: "place", device: this.holding, at: { floor_id: room.floor_id, x: spot[0], z: spot[1] } });
       return;
     }
-    this.note = "There is no free spot left in that room. Press the plan where the device is instead.";
-    this.say(this.note);
+    this.refused = "There is no free spot left in that room. Press the plan where the device is instead.";
+    this.say(this.refused);
     this.render();
   }
 
@@ -492,7 +497,7 @@ export function planState(state, plan) {
   plan.devices = Boolean(state.devices);
   plan.picked = state.devices ? (state.picked ?? null) : null;
   plan.holding = state.devices ? (state.holding ?? null) : null;
-  plan.pending = state.devices ? (state.pending ?? []) : [];
+  plan.placing = state.devices ? (state.placing ?? []) : [];
   plan.style.cursor = plan.holding ? "crosshair" : "";
 }
 
@@ -555,7 +560,7 @@ export function syncDevices(page) {
   }
   const placements = state.data.placements || [];
   // On the plan now: no longer on its way.
-  state.pending = (state.pending ?? []).filter((entry) => !placements.some((p) => p.id === entry.id));
+  state.placing = (state.placing ?? []).filter((entry) => !placements.some((p) => p.id === entry.id));
   // Gone from the plan, or placed elsewhere: nothing left to have picked.
   if (state.picked && !state.saving && !state.loading && !placements.some((p) => p.id === state.picked)) state.picked = null;
   tray.areaName = (id) => page._hass.areas?.[id]?.name ?? state.data.areas.find((a) => a.area_id === id)?.area_name ?? "";
@@ -567,10 +572,12 @@ export function syncDevices(page) {
   const plan = slot.previousElementSibling;
   if (plan) tray.toggleAttribute("below", slot.offsetTop > plan.offsetTop);
   const note = state.note ?? "";
-  Object.assign(tray, { data: state.data, unplaced: state.unplaced ?? null, pending: state.pending, picked: state.picked ?? null, holding: state.holding ?? null, note });
+  Object.assign(tray, { data: state.data, unplaced: state.unplaced ?? null, placing: state.placing, picked: state.picked ?? null, holding: state.holding ?? null, note });
   tray.render();
+  // Once each: a refresh mustn't read the same note out again.
   if (state.say) tray.say(state.say);
-  else if (note) tray.say(note);
+  else if (note && note !== state.saidNote) tray.say(note);
+  state.saidNote = note;
   state.say = "";
   restoreFocus(page);
 }
@@ -635,7 +642,7 @@ export function onPlanDevice(page, detail) {
   } else if (action === "place") {
     const entry = { device: detail.device, at: detail.at };
     state.holding = null;
-    (state.pending ??= []).push(entry);
+    (state.placing ??= []).push(entry);
     // Parked in the search box until the plan shows it.
     state.tray?.focusSearch();
     refresh(page);
@@ -647,7 +654,7 @@ export function onPlanDevice(page, detail) {
         const plan = page._planElement();
         if (plan) planState(state, plan);
       },
-      () => (state.pending = state.pending.filter((one) => one !== entry))
+      () => (state.placing = state.placing.filter((one) => one !== entry))
     );
   } else if (action === "save") {
     syncDevices(page);

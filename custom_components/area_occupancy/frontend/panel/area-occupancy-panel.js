@@ -2817,7 +2817,7 @@ class AreaOccupancyPanel extends HTMLElement {
     state[mode] = !state[mode];
     state.editing = false;
     state.selection = state.picked = state.holding = state.unplacedFor = state.unplaced = state.focus = null;
-    state.pending = [];
+    state.placing = [];
     state.note = "";
     if (state[mode] && state.data && !state.data.drawn) {
       const rooms = this._planElement()?.rooms;

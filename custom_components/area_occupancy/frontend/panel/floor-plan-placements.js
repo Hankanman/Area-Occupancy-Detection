@@ -224,7 +224,7 @@ export const placementsLayer = {
   html(el, { floor, px }) {
     return `<div class="devices${el.devices ? " placing" : ""}${el._outlines ? " faded" : ""}">${placementsOn(el, floor.id)
       .map((p) => marker(el, p, px))
-      .concat((el.devices ? (el.pending ?? []) : []).map((entry) => ghost(entry, el, floor.id, px)))
+      .concat((el.devices ? (el.placing ?? []) : []).map((entry) => ghost(entry, el, floor.id, px)))
       .join("")}</div>`;
   },
   states: updateIcons,

@@ -86,9 +86,9 @@ test("the first device placed says once why the plan is now drawn", async () => 
 });
 
 test("going into or out of placing forgets what was picked and on its way", async () => {
-  const state = { data: DATA, devices: true, picked: "p", holding: {}, pending: [1], unplaced: [1], focus: "p" };
+  const state = { data: DATA, devices: true, picked: "p", holding: {}, placing: [1], unplaced: [1], focus: "p" };
   const panel = page(state);
   panel._renderPlanFrame = () => {};
   await panel._toggleOutlines("devices");
-  assert.deepEqual([state.devices, state.picked, state.holding, state.pending, state.unplaced, state.focus], [false, null, null, [], null, null]);
+  assert.deepEqual([state.devices, state.picked, state.holding, state.placing, state.unplaced, state.focus], [false, null, null, [], null, null]);
 });

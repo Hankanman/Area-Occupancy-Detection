@@ -152,8 +152,8 @@ test("the icon is focused before the bar is asked to change", () => {
 
 test("a device on its way is drawn faded until the plan has it", () => {
   const view = { floor: { id: "g" }, px: ([x, z]) => [x * 72, z * 72] };
-  const pending = [{ id: "new", device: { kind: "light" }, at: { floor_id: "g", x: 1, z: 2 } }];
-  const el = element({ pending });
+  const placing = [{ id: "new", device: { kind: "light" }, at: { floor_id: "g", x: 1, z: 2 } }];
+  const el = element({ placing });
   assert.match(layer.html(el, view), /class="device pending" style="left:72.0px;top:144.0px"/);
   el._plan = { placements: [{ ...PIR, id: "new" }] };
   assert.doesNotMatch(layer.html(el, view), /pending/);
