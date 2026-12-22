@@ -190,17 +190,27 @@ Details), chosen by a row of tabs (`role="tablist"`, arrows, Home and End).
 The section chosen stays across rooms and refreshes, and one a room has
 nothing for says so in a line (`emptySection`).
 
-- **The page doesn't scroll.** `fitArea` gives the frame the height left under
-  the app bar (`--area-height`), and `.area-section` is the one scroller. The
-  column scrolls only where the screen is too short for it, with its links
-  held at the foot. `keepScroll` carries both over a redraw.
+- **The page doesn't scroll** where the screen is 560px tall or more: `fitArea`
+  gives the frame the height left under the app bar (`--area-height`), and
+  `.area-section` is the one scroller, the column only where the screen is too
+  short for it. Shorter (a phone on its side), the page scrolls.
+- **A redraw never replaces a scroller.** `updateArea` keeps the frame, the
+  column and the section, and puts the new cards in their `.area-fill`, which
+  holds its height until they have rendered. A replaced or emptied scroller
+  loses its place, flickers and drops a touch scroll. A change of room or
+  section starts at the top.
 - **Too narrow for two columns** (a panel under about 760px, by container
   query, so a docked sidebar counts) it stacks and the page scrolls; the tabs
   wrap.
-- A section's tab is its title: its card heading is only heard. The timeline
-  puts its range and help in the row of its other controls (`inSection`), and
-  its strip names sit on a card-coloured plate so the probability line can't
-  run through them.
+- A section's tab is its title: its card heading is only heard, and its help
+  sits at the end of the tabs' row (`_sectionHelp`). The timeline puts its
+  range and help in the row of its other controls (`inSection`), with "Accept
+  all 11" and Now shown only away from now.
+- A strip's name sits over the graph on a card-coloured plate, so it is kept
+  short: the room's name is dropped from it (`stripName`) and it is cut with an
+  ellipsis; the key and the tooltip have the whole name.
+- Links in: the Overview's "Moments to check" scrolls to "Was this right?";
+  Health opens Sensors for sensor problems, Room tracker for tracker ones.
 - Touch: tabs and links are 44px high on `(pointer: coarse)`; the tabs' hover
   style only under `(hover: hover)`.
 - Its CSS is `areaViewCss` in `area-view.js`, adopted after the other sheets.

@@ -27,10 +27,12 @@ export const emptySection = (title, text) =>
   `<ha-card><div class="card-content"><h2 class="visually-hidden">${escape(title)}</h2><p class="secondary">${escape(text)}</p></div></ha-card>`;
 
 /**
- * The frame: `side` and `content` are our own HTML. `room` with the section
- * names what is on show, so a redraw keeps its scroll but a change doesn't.
+ * The frame: `side`, `content` and `help` are our own HTML. `room`, and with
+ * the section `room` again, name what each scroller shows, so a redraw keeps
+ * its place but a change starts at the top. A redraw keeps the frame and only
+ * replaces what is in the `.area-fill`s (`updateArea`).
  */
-export function areaLayoutHtml({ room, side, section, content }) {
+export function areaLayoutHtml({ room, side, section, content, help = "" }) {
   const tabs = SECTIONS.map(
     ([key, label]) =>
       `<button type="button" role="tab" id="area-tab-${key}" data-section="${key}" aria-controls="area-section" aria-selected="${key === section}" tabindex="${key === section ? 0 : -1}">${label}</button>`
@@ -38,14 +40,55 @@ export function areaLayoutHtml({ room, side, section, content }) {
   return `
     <div class="area-box">
       <div class="area-layout">
-        <div class="area-side">${side}</div>
+        <div class="area-side" data-shows="${escape(room)}"><div class="area-fill">${side}</div></div>
         <div class="area-main">
-          <div class="area-tabs" role="tablist" aria-label="Show">${tabs}</div>
+          <div class="area-head">
+            <div class="area-tabs" role="tablist" aria-label="Show">${tabs}</div>
+            <span class="area-help">${help}</span>
+          </div>
           <div class="area-section" id="area-section" role="tabpanel" aria-labelledby="area-tab-${section}" tabindex="0"
-            data-shows="${escape(`${section}/${room}`)}">${content}</div>
+            data-shows="${escape(`${section}/${room}`)}"><div class="area-fill">${content}</div></div>
         </div>
       </div>
     </div>`;
+}
+
+/**
+ * Put what a redraw changed into a scroller, leaving the scroller itself: a
+ * replaced one loses its place, paints a frame at the top and drops a touch
+ * scroll under way. The fill holds its height until the new cards have
+ * rendered, or the browser would pull the place back to what there is.
+ */
+function fill(scroller, shows, html) {
+  const box = scroller.firstElementChild;
+  const same = scroller.dataset.shows === shows;
+  box.style.minHeight = same ? `${box.offsetHeight}px` : "";
+  box.innerHTML = html;
+  scroller.dataset.shows = shows;
+  if (!same) scroller.scrollTop = 0;
+  // Only the latest redraw lets go: an earlier one's frames may come first.
+  const held = (box.held = (box.held ?? 0) + 1);
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (box.held === held) box.style.minHeight = "";
+    })
+  );
+}
+
+/** Redraw the frame already in `root`, in place. */
+export function updateArea(root, { room, side, section, content, help = "" }) {
+  const panel = root.querySelector(".area-section");
+  for (const tab of root.querySelectorAll(".area-tabs [role=tab]")) {
+    const on = tab.dataset.section === section;
+    tab.setAttribute("aria-selected", String(on));
+    tab.setAttribute("tabindex", on ? "0" : "-1");
+  }
+  panel.setAttribute("aria-labelledby", `area-tab-${section}`);
+  // Left alone while it reads the same, so an open help isn't redrawn.
+  const slot = root.querySelector(".area-help");
+  if (slot.shown !== help) slot.innerHTML = slot.shown = help;
+  fill(root.querySelector(".area-side"), room, side);
+  fill(panel, `${section}/${room}`, content);
 }
 
 /** The section an arrow, Home or End key moves to from `current`, else null. */
@@ -55,28 +98,6 @@ export function sectionFromKey(key, current, rtl = false) {
   const step = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 }[key];
   if (step) return keys[(at + step + keys.length) % keys.length];
   return key === "Home" ? keys[0] : key === "End" ? keys.at(-1) : null;
-}
-
-/**
- * Note where the column and the section are scrolled, before a redraw
- * replaces them; the returned function puts them back.
- */
-export function keepScroll(root) {
-  const read = (selector) => root.querySelector?.(selector);
-  const section = read(".area-section");
-  const was = section && { shows: section.dataset.shows, top: section.scrollTop, side: read(".area-side")?.scrollTop };
-  return () => {
-    if (!was) return;
-    const restore = () => {
-      const now = read(".area-section");
-      if (now && now.dataset.shows === was.shows) now.scrollTop = was.top;
-      const side = read(".area-side");
-      if (side) side.scrollTop = was.side;
-    };
-    restore();
-    // A new ha-card lays out its slot a frame or two later.
-    requestAnimationFrame(() => requestAnimationFrame(restore));
-  };
 }
 
 /**
@@ -99,21 +120,25 @@ export const areaViewCss = `
 .area-box { container: area / inline-size; }
 .area-layout { display: grid; gap: var(--ha-space-3, 12px); }
 .area-side, .area-main { display: flex; flex-direction: column; min-width: 0; }
-.area-side { gap: var(--ha-space-2, 8px); }
+.area-side > .area-fill { display: flex; flex-direction: column; gap: var(--ha-space-2, 8px); }
 .area-links { display: flex; flex-wrap: wrap; gap: var(--ha-space-1, 4px); }
 
-/* They wrap on a phone, rather than hide one off the edge */
-.area-tabs {
+/* The tabs, and at their end the section's help: a place kept for it in every
+   section, so the row is the same height and width in all of them */
+.area-head {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   flex: none;
   border-block-end: 1px solid var(--divider-color, #0000001f);
   margin-block-end: var(--ha-space-2, 8px);
 }
+.area-help { flex: 0 0 32px; margin-inline-start: auto; }
+/* They wrap on a phone, rather than hide one off the edge */
+.area-tabs { display: flex; flex-wrap: wrap; min-width: 0; }
 .area-tabs button {
   flex: none;
   min-height: 36px;
-  padding: 0 var(--ha-space-3, 12px);
+  padding: 0 8px;
   font: inherit;
   color: var(--secondary-text-color, #5e5e5e);
   background: none;
@@ -123,8 +148,8 @@ export const areaViewCss = `
 }
 .area-tabs button[aria-selected="true"] {
   color: var(--primary-color, #009ac7);
+  /* Colour and the line only: a bolder word would move the tabs after it */
   border-block-end-color: currentColor;
-  font-weight: var(--ha-font-weight-medium, 500);
 }
 .area-tabs button:focus-visible, .area-section:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: -2px; }
 @media (hover: hover) {
@@ -148,22 +173,37 @@ export const areaViewCss = `
 
 /* The section names itself in its tab: its heading is only heard */
 .area-section { container: section / inline-size; min-width: 0; }
-.area-section .card-title, .area-section ha-card > h2.card-header {
+.area-section ha-card > h2.card-header {
   position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
-.area-section ha-card > .card-header { padding-block: var(--ha-space-2, 8px) 0; }
 .area-section ha-card > .card-content:first-child { padding-block-start: var(--ha-space-3, 12px); }
 .area-section .header-end { flex-wrap: wrap; justify-content: flex-end; }
 /* The timeline's range and help share the row of its other controls */
 .area-section .timeline-controls { justify-content: flex-start; }
 .area-section .timeline-controls .header-end { margin-inline-start: auto; }
+/* One auto margin only: two would share the space, and move as the count changes */
+.area-section .timeline-controls .tag-button { margin-inline-start: 0; }
+/* Only worth showing away from now; its place is kept, so nothing moves */
+.area-section .now-button:disabled { visibility: hidden; }
+/* Room for a date, so paging back doesn't shift the arrow being pressed */
+.area-section .window-label { min-width: 9em; justify-content: center; }
 /* A card-coloured plate, so the probability line never runs through a name */
 .area-section .strip-name {
   margin-inline-start: 2px;
-  padding: 1px var(--ha-space-1, 4px);
+  padding-inline: var(--ha-space-1, 4px);
   border-radius: var(--ha-border-radius-sm, 4px);
-  background: color-mix(in srgb, var(--card-background-color, #fff) 88%, transparent);
+  background: color-mix(in srgb, var(--card-background-color, #fff) 80%, transparent);
+  /* Little of the graph's start under a name: the key and tooltip have it all */
+  max-width: clamp(8em, 22%, 10em);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
 }
+/* A long name loses its middle, not the end that tells two apart */
+.area-section .strip-name:has(.strip-head) { display: inline-flex; }
+.strip-head { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.strip-tail { flex: none; white-space: pre; }
+.area-section .tooltip { max-width: 360px; }
 @container section (max-width: 559px) {
   .driver:has(.sensor-figures) { grid-template-rows: auto auto; }
   .driver .sensor-figures {
@@ -173,10 +213,16 @@ export const areaViewCss = `
   .driver:has(.sensor-figures) .driver-type { white-space: normal; }
 }
 
-/* Two columns (a panel about 760px wide or more): nothing outgrows the screen */
+/* Two columns (a panel about 760px wide or more) */
+@container area (min-width: 720px) {
+  .area-layout { grid-template-columns: clamp(280px, 30cqi, 380px) minmax(0, 1fr); }
+}
+
+/* On a screen tall enough, nothing outgrows it. Shorter (a phone on its side),
+   a section would be a slot: the page scrolls instead */
+@media (min-height: 560px) {
 @container area (min-width: 720px) {
   .area-layout {
-    grid-template-columns: clamp(280px, 30cqi, 380px) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     height: calc(var(--area-height, 100vh) - var(--safe-area-inset-bottom, 0px));
   }
@@ -189,6 +235,7 @@ export const areaViewCss = `
   .area-section { flex: 1; min-height: 0; overflow-y: auto; }
   /* The graph takes what the controls, tags and key leave */
   :host .area-section .timeline .plot { height: clamp(200px, calc(var(--area-height, 700px) - 340px), 460px); }
+}
 }
 `;
 

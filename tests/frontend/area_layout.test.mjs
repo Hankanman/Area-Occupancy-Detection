@@ -25,7 +25,8 @@ globalThis.CSS ??= { escape: (s) => String(s) };
 
 const panelDir = "../../custom_components/area_occupancy/frontend/panel/";
 await import(`${panelDir}area-occupancy-panel.js`);
-const { SECTIONS, areaViewCss, fitArea, keepScroll, sectionFromKey } = await import(`${panelDir}area-view.js`);
+const { SECTIONS, areaViewCss, fitArea, sectionFromKey, updateArea } = await import(`${panelDir}area-view.js`);
+const { stripName, timelineHtml } = await import(`${panelDir}timeline.js`);
 const Panel = defined.get("area-occupancy-panel");
 
 const overview = (area_name) => ({
@@ -149,7 +150,7 @@ test("headings run from the room to its cards, and the tab is the section's titl
   // The overview's timeline keeps its header.
   const home = panel()._timelineCard({ name: "@home", detail: { sensors: [] } }, { title: "Home timeline" });
   assert.match(home, /<h2 class="card-title">Home timeline<\/h2>/);
-  assert.match(areaViewCss, /\.area-section \.card-title, \.area-section ha-card > h2\.card-header \{[^}]*clip-path/);
+  assert.match(areaViewCss, /\.area-section ha-card > h2\.card-header \{[^}]*clip-path/);
 });
 
 test("room names and errors are escaped", () => {
@@ -178,10 +179,10 @@ test("arrows, Home and End move between sections", () => {
   assert.equal(sectionFromKey("Tab", "week"), null);
 });
 
-test("an arrow on a section tab selects the next and focuses it", () => {
+/** The panel's own listeners, wired to a stand-in page. */
+function wired(extra = {}) {
   const listeners = {};
   const node = () => ({
-    listeners,
     dataset: {},
     style: {},
     classList: { add() {}, remove() {}, toggle() {} },
@@ -200,73 +201,193 @@ test("an arrow on a section tab selects the next and focuses it", () => {
   };
   const previous = globalThis.document;
   globalThis.document = { createElement: node };
-  const p = panel({ shadowRoot: { ...node(), querySelector: (s) => (s === ".content" ? content : node()) } });
+  const p = panel({ shadowRoot: { ...node(), querySelector: (s) => (s === ".content" ? content : node()) }, ...extra });
   p._renderFrame();
   globalThis.document = previous;
   p._content = content;
-  let prevented = 0;
-  const tab = { dataset: { section: "timeline" } };
-  for (const fn of listeners.keydown) {
-    fn({ key: "ArrowRight", target: { closest: (s) => (s === "[role=tab][data-section]" ? tab : null) }, preventDefault: () => prevented++ });
+  const fire = (type, event) => listeners[type].forEach((fn) => fn({ type, preventDefault() {}, ...event }));
+  return { p, fire, focused };
+}
+
+test("arrows on a section tab select and focus the next, mirrored right to left", () => {
+  for (const [direction, expected] of [["ltr", "sensors"], ["rtl", "details"]]) {
+    const { p, fire, focused } = wired();
+    const previous = globalThis.getComputedStyle;
+    globalThis.getComputedStyle = () => ({ direction });
+    let prevented = 0;
+    const tab = { dataset: { section: "timeline" } };
+    fire("keydown", { key: "ArrowRight", target: { closest: (s) => (s === "[role=tab][data-section]" ? tab : null) }, preventDefault: () => prevented++ });
+    globalThis.getComputedStyle = previous;
+    assert.equal(p._section, expected);
+    assert.deepEqual(focused, [`[data-section="${expected}"]`]);
+    assert.equal(prevented, 1);
   }
-  assert.equal(p._section, "sensors");
-  assert.deepEqual(focused, ['[data-section="sensors"]']);
-  assert.equal(prevented, 1);
 });
 
-/** A stand-in body: setting innerHTML replaces the section and column, unscrolled. */
-function scrolling() {
-  let section;
-  let side;
-  const draw = (shows) => {
-    section = { dataset: { shows }, scrollTop: 0 };
-    side = { scrollTop: 0 };
+test("a wheel, press or key ends the scroll to the prompts", () => {
+  for (const type of ["wheel", "pointerdown", "keydown"]) {
+    const { p, fire } = wired({ _timelineSource: () => null });
+    p._toPrompts = 1;
+    fire(type, { key: "a", target: { closest: () => null } });
+    assert.equal(p._toPrompts, 0, type);
+  }
+  // Enter on the link itself still asks for them.
+  const { p, fire } = wired({ _prompts: {}, _showTab() {} });
+  const link = { dataset: { checkArea: "Hall" } };
+  fire("keydown", { key: "Enter", target: { closest: (s) => (s === "[data-check-area]" ? link : null) } });
+  assert.ok(p._toPrompts > 0);
+});
+
+/**
+ * A frame already on the page. Each scroller's fill is as tall as its content
+ * or its held height, and anything that shortens it clamps the scroll, as a
+ * browser does when it lays out.
+ */
+function frame() {
+  const attributed = (extra) => ({
+    attributes: {},
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+    },
+    ...extra,
+  });
+  const scroller = (shows) => {
+    const box = {
+      style: { minHeight: "" },
+      content: 500,
+      writes: 0,
+      get offsetHeight() {
+        return Math.max(this.content, parseFloat(this.style.minHeight) || 0);
+      },
+      set innerHTML(html) {
+        this.html = html;
+        this.writes++;
+        this.content = 0; // the new cards haven't rendered
+      },
+    };
+    return attributed({ dataset: { shows }, firstElementChild: box, scrollTop: 0 });
+  };
+  const side = scroller("Study");
+  const section = scroller("sensors/Study");
+  const tabs = SECTIONS.map(([key]) => attributed({ dataset: { section: key } }));
+  const help = {
+    writes: 0,
+    set innerHTML(html) {
+      this.html = html;
+      this.writes++;
+    },
   };
   return {
-    draw,
-    querySelector: (selector) => ({ ".area-section": section, ".area-side": side })[selector] ?? null,
-    get section() {
-      return section;
-    },
-    get side() {
-      return side;
-    },
+    side,
+    section,
+    tabs,
+    help,
+    querySelector: (s) => ({ ".area-side": side, ".area-section": section, ".area-help": help })[s] ?? null,
+    querySelectorAll: () => tabs,
   };
 }
 
-test("a redraw keeps the scroll, a change of room or section doesn't", () => {
-  for (const [next, kept] of [["sensors/Study", 90], ["sensors/Hall", 0], ["details/Study", 0]]) {
-    const body = scrolling();
-    body.draw("sensors/Study");
-    body.section.scrollTop = 90;
-    body.side.scrollTop = 7;
-    const restore = keepScroll(body);
-    body.draw(next);
-    restore();
-    assert.equal(body.section.scrollTop, kept, next);
-    assert.equal(body.side.scrollTop, 7);
-    // Cards lay out late, which can clamp the scroll: put back again then.
-    body.section.scrollTop = 0;
+const parts = (extra = {}) => ({ room: "Study", section: "sensors", side: "a", content: "b", help: "?", ...extra });
+
+test("a redraw keeps the scrollers, holding their height until the cards are in", () => {
+  const f = frame();
+  const { side, section } = f;
+  section.scrollTop = 90;
+  side.scrollTop = 7;
+  updateArea(f, parts());
+  assert.equal(f.querySelector(".area-section"), section);
+  assert.equal(section.firstElementChild.html, "b");
+  assert.equal(side.firstElementChild.html, "a");
+  assert.equal(section.firstElementChild.style.minHeight, "500px");
+  assert.equal(side.firstElementChild.style.minHeight, "500px");
+  assert.deepEqual([section.scrollTop, side.scrollTop], [90, 7]);
+  section.firstElementChild.content = 500;
+  nextFrames();
+  assert.equal(section.firstElementChild.style.minHeight, "");
+});
+
+test("two redraws close together don't let go of the height early", () => {
+  const f = frame();
+  const box = f.section.firstElementChild;
+  updateArea(f, parts());
+  const first = frames.splice(0);
+  updateArea(f, parts({ content: "c" }));
+  assert.equal(box.style.minHeight, "500px", "the second holds what the first held");
+  const second = frames.splice(0);
+  // Both of the first redraw's frames pass; the second's cards are not in yet.
+  first.forEach((fn) => fn());
+  nextFrames();
+  assert.equal(box.style.minHeight, "500px");
+  second.forEach((fn) => fn());
+  nextFrames();
+  assert.equal(box.style.minHeight, "");
+});
+
+test("a change of room or section starts at the top, without the old height", () => {
+  for (const [next, side, section] of [
+    [{ room: "Hall" }, 0, 0],
+    [{ section: "details" }, 7, 0],
+  ]) {
+    const f = frame();
+    f.section.scrollTop = 90;
+    f.side.scrollTop = 7;
+    updateArea(f, parts(next));
+    assert.deepEqual([f.side.scrollTop, f.section.scrollTop], [side, section]);
+    assert.equal(f.section.firstElementChild.style.minHeight, "");
     nextFrames();
-    assert.equal(body.section.scrollTop, kept, next);
   }
 });
 
-test("the panel's redraw keeps the section's scroll", () => {
-  const body = scrolling();
-  body.draw("sensors/Study");
-  body.section.scrollTop = 120;
-  const content = { style: {}, offsetHeight: 0, querySelector: () => null, querySelectorAll: () => [] };
+test("the tabs stay, with the selected one the only Tab stop and naming the panel", () => {
+  const f = frame();
+  updateArea(f, parts({ section: "week" }));
+  for (const tab of f.tabs) {
+    const on = tab.dataset.section === "week";
+    assert.deepEqual(tab.attributes, { "aria-selected": String(on), tabindex: on ? "0" : "-1" });
+  }
+  assert.equal(f.section.attributes["aria-labelledby"], "area-tab-week");
+  nextFrames();
+  // And the same in a frame drawn from scratch.
+  const { html } = shown(panel({ _section: "week" }));
+  assert.match(html, /role="tabpanel" aria-labelledby="area-tab-week"/);
+  assert.equal(html.match(/tabindex="0"[^>]*>Typical week</g)?.length, 1);
+  assert.equal(html.match(/role="tab"[^>]*tabindex="-1"/g).length, SECTIONS.length - 1);
+});
+
+test("the help is only redrawn when it changes", () => {
+  const f = frame();
+  updateArea(f, parts());
+  updateArea(f, parts());
+  updateArea(f, parts({ help: "!" }));
+  assert.equal(f.help.writes, 2);
+  nextFrames();
+});
+
+test("each section's help is at the end of the tabs, not in a row of its own", () => {
+  for (const [section, key] of [["sensors", "help-sensors"], ["week", "help-week"], ["tracker", "help-tracker"]]) {
+    const p = panel({ _section: section, _detail: detailOf("Study", { tracker_detail: { channels: {} } }) });
+    const { html, section: content } = shown(p);
+    assert.match(html.slice(html.indexOf('class="area-help"'), html.indexOf('class="area-section"')), new RegExp(key));
+    assert.doesNotMatch(content, /card-header|details class="help"/);
+    p._open.add(key);
+    assert.match(p._renderArea(), new RegExp(`data-key="${key}" open`));
+  }
+  for (const section of ["timeline", "details", "tracker"]) {
+    assert.match(shown(panel({ _section: section })).html, /<span class="area-help"><\/span>/, section);
+  }
+});
+
+/** The panel redrawing itself over a stand-in page. */
+function redrawing(extra = {}) {
+  const f = frame();
+  const fitted = [];
+  const content = { style: {}, offsetHeight: 0, querySelector: () => (fitted.push(1), null), querySelectorAll: () => [] };
   const p = panel({
     _section: "sensors",
     _plan: {},
     _content: content,
-    _body: {
-      querySelector: (s) => body.querySelector(s),
-      set innerHTML(html) {
-        body.draw(html.match(/data-shows="([^"]*)"/)[1]);
-      },
-    },
+    _body: f,
+    _pageTabs: {},
     _renderNotice: () => null,
     _syncAreaPicker() {},
     _planElement: () => null,
@@ -276,11 +397,121 @@ test("the panel's redraw keeps the section's scroll", () => {
     _applyDrag() {},
     _focusSeries() {},
     shadowRoot: {},
+    ...extra,
   });
   delete p._renderContent;
+  return { p, f, content, fitted };
+}
+
+test("the panel's redraw goes into the frame there is", () => {
+  const { p, f } = redrawing();
+  f.section.scrollTop = 120;
   p._renderContent();
-  assert.equal(body.section.scrollTop, 120);
+  assert.match(f.section.firstElementChild.html, /No sensors\./);
+  assert.match(f.side.firstElementChild.html, /Behaviour/);
+  assert.equal(f.section.scrollTop, 120);
+  assert.equal(f.html, undefined, "the frame itself wasn't replaced");
   nextFrames();
+});
+
+test("the frame is fitted to the screen after a render, and again once laid out", () => {
+  const { p, fitted } = redrawing();
+  p._renderContent();
+  assert.equal(fitted.length, 1);
+  nextFrames();
+  assert.equal(fitted.length, 2);
+});
+
+test("a resize refits the frame, only while the panel is shown", () => {
+  const heard = new Map();
+  globalThis.addEventListener = (type, fn) => heard.set(type, fn);
+  globalThis.removeEventListener = (type, fn) => heard.get(type) === fn && heard.delete(type);
+  let asked = 0;
+  const p = panel({ _subscribe() {}, _content: { querySelector: () => (asked++, null) } });
+  p.connectedCallback();
+  heard.get("resize")();
+  assert.equal(asked, 1);
+  p._tab = "overview";
+  heard.get("resize")();
+  assert.equal(asked, 1);
+  p.disconnectedCallback();
+  assert.ok(!heard.has("resize"));
+});
+
+test("going back to the timeline fetches its history and drops the old reading", () => {
+  let fetched = 0;
+  const p = panel({ _section: "week", _hoverAt: 5, _fetchTimeline: () => fetched++ });
+  click(p, "[data-section]", { section: "sensors" });
+  assert.equal(fetched, 0);
+  assert.equal(p._hoverAt, null);
+  p._hoverAt = 5;
+  click(p, "[data-section]", { section: "timeline" });
+  assert.equal(fetched, 1);
+  assert.equal(p._hoverAt, null);
+});
+
+test("a link from Health opens the section that shows the problem", () => {
+  const health = { data: { areas: [
+    { area_name: "Hall", issues: [{ entity_id: "binary_sensor.hall" }] },
+    { area_name: "Study", issues: [{ issue_type: "insufficient_priors" }] },
+  ] } };
+  const follow = (tagName, area, section = "week") => {
+    const p = panel({ _tab: "health", _section: section, _insights: { health }, _showTab() {} });
+    const link = { tagName, dataset: { area } };
+    p._onClick({ type: "click", preventDefault() {}, target: { closest: (s) => (s === "[data-area]" ? link : null) } });
+    assert.equal(p._areaName, area);
+    return p._section;
+  };
+  assert.equal(follow("H2", "Hall"), "sensors");
+  assert.equal(follow("LI", "Hall"), "tracker");
+  assert.equal(follow("H2", "Study"), "week", "no sensor to show: the section stays");
+  // Elsewhere a room's link leaves the section alone.
+  const p = panel({ _tab: "overview", _section: "week", _showTab() {} });
+  click(p, "[data-area]", { area: "Hall" });
+  assert.equal(p._section, "week");
+});
+
+test("the Overview's link scrolls the prompts into view until the user acts", () => {
+  const p = panel({ _prompts: {}, _showTab() {} });
+  click(p, "[data-check-area]", { checkArea: "Hall" });
+  const scrolled = [];
+  p._content = { querySelector: (s) => (s === ".area-section .prompts" ? { scrollIntoView: (o) => scrolled.push(o) } : null) };
+  p._revealPrompts();
+  nextFrames();
+  assert.deepEqual(scrolled, [{ block: "nearest" }]);
+  p._toPrompts = 0; // as any wheel, press or key does
+  p._revealPrompts();
+  nextFrames();
+  assert.equal(scrolled.length, 1);
+  p._toPrompts = Date.now() - 1;
+  p._revealPrompts();
+  nextFrames();
+  assert.equal(scrolled.length, 1);
+});
+
+test("Accept all is short on the Area tab, and says what of to a screen reader", () => {
+  const p = panel({ _tags: { list: [], suggestions: [{}, {}, {}], error: null } });
+  assert.match(shown(p).section, />Accept all 3<span class="visually-hidden"> suggested tags<\/span></);
+  assert.match(areaViewCss, /\.now-button:disabled \{ visibility: hidden; \}/);
+  assert.match(areaViewCss, /\.timeline-controls \.tag-button \{ margin-inline-start: 0; \}/);
+});
+
+test("a strip's name drops the room's, wherever it is", () => {
+  assert.equal(stripName("Multisensor 1 Living Room Motion 1", "Living Room"), "Multisensor 1 Motion 1");
+  assert.equal(stripName("Living Room Door", "Living Room"), "Door");
+  assert.equal(stripName("Halloween lamp", "Hall"), "Halloween lamp");
+  assert.equal(stripName("Hall", "Hall"), "Hall");
+  assert.equal(stripName("Media (TV) on", "(TV)"), "Media on");
+  assert.equal(stripName("Kitchen occupancy", ""), "Kitchen occupancy");
+  // On the graph, short; in the key, as the key always had it.
+  const sensor = { entity_id: "binary_sensor.m", name: "Multisensor 1 Living Room Motion 1", input_type: "motion" };
+  const model = { start: 0, end: 1, range: { label: "24 h", tick: 1 }, probability: [], tags: [], suggestions: [], gaps: [], series: [{ sensor, index: 0, segments: [], pts: [], colour: "red" }] };
+  const { body } = timelineHtml(model, { rangeKey: "24h", hidden: new Set(), areaName: "Living Room" });
+  // The end is kept apart, so that it survives the cut.
+  assert.match(body, /class="strip-name"><span class="strip-head">Multisensor 1<\/span><span class="strip-tail"> Motion 1<\/span></);
+  assert.match(areaViewCss, /\.strip-tail \{[^}]*flex: none/);
+  assert.match(body, /title="Multisensor 1 Living Room Motion 1"/);
+  assert.match(areaViewCss, /\.strip-name \{[^}]*max-width:[^}]*text-overflow: ellipsis/);
 });
 
 test("a redraw finds the focused tab, section, link or button again", () => {
@@ -296,6 +527,8 @@ test("a redraw finds the focused tab, section, link or button again", () => {
   assert.equal(find(element({ "data-settings": "" })), '[data-settings=""]');
   assert.equal(find(element({ "data-setup": "" })), '[data-setup=""]');
   assert.equal(find(element({ "data-backfill": "study" })), '[data-backfill="study"]');
+  assert.equal(find(element({ "data-tag-new": "" })), '[data-tag-new=""]');
+  assert.equal(find(element({ "data-tag-accept-all": "" })), '[data-tag-accept-all=""]');
   assert.equal(find(element({}, [".area-section"])), ".area-section");
 });
 

@@ -441,7 +441,7 @@ function stripsHtml(bandSeries, areaName) {
     .map((s, slot) => {
       const top = (slot / slots) * 100;
       return `<div class="strip" data-series="${s.index}" style="inset-block-start: ${top.toFixed(3)}%; height: ${(100 / slots).toFixed(3)}%">
-        <span class="strip-name">${escape(shortName(s.sensor.name, areaName))}</span></div>`;
+        <span class="strip-name">${stripLabel(stripName(s.sensor.name, areaName))}</span></div>`;
     })
     .join("");
 }
@@ -521,6 +521,26 @@ export function shortName(name, areaName) {
   return areaName && text.toLowerCase().startsWith(prefix) && text.length > prefix.length
     ? text.slice(prefix.length)
     : text;
+}
+
+/**
+ * A strip's name, which sits over the graph: the room's name goes wherever it
+ * is in the sensor's ("Multisensor 1 Living Room Motion 1").
+ */
+export function stripName(name, areaName) {
+  const text = String(name ?? "");
+  if (!areaName) return text;
+  const room = areaName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`(^|\\s+)${room}(?=\\s|$)`, "gi"), "").trim() || text;
+}
+
+/**
+ * A long name in two parts, so that a cut one keeps its last two words:
+ * "Multisensor 1 Mmwave 1" and "… Motion 1" must not both read "Multisensor 1 …".
+ */
+function stripLabel(name) {
+  const [, head, tail] = /^(.+?)(\s+\S+\s+\S+)$/.exec(name) ?? [];
+  return head ? `<span class="strip-head">${escape(head)}</span><span class="strip-tail">${escape(tail)}</span>` : escape(name);
 }
 
 const swatch = (series) =>
