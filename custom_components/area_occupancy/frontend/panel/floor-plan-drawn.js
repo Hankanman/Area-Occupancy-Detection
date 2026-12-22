@@ -232,6 +232,11 @@ export function drawnEvent(el, type, event) {
     el._cancelDrag();
     return true;
   }
+  // No key does anything to what's being dragged (Escape is dragging()'s).
+  if (type === "key" && el._cancelDrag) {
+    event.preventDefault();
+    return true;
+  }
   for (let i = DRAWN_LAYERS.length - 1; i >= 0; i -= 1) {
     if (DRAWN_LAYERS[i][type]?.(el, event)) return true;
   }

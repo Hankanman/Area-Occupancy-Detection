@@ -202,3 +202,35 @@ test("by touch, only the selected room is dragged: the rest still scroll", () =>
   layer.pointerdown(el, at("a", 100, 100, { pointerType: "touch" }));
   assert.ok(el.listeners.pointermove);
 });
+
+test("a wall's length just typed keeps the room measured when it's moved", () => {
+  const el = element();
+  el._outlineRoom = "a";
+  el._kept = new Map([["a", { points: square(0, 0), measured: true, seq: 1 }]]);
+  layer.pointerdown(el, at("a", 100, 100));
+  el.listeners.pointermove(at("a", 100, 172));
+  el.listeners.pointerup(up);
+  assert.equal(el.sent[0].measured, true);
+  assert.equal(outlineTarget(el).room.measured, true);
+});
+
+test("dragged back to where it was, a room is drawn as the plan has it by then", () => {
+  const el = element();
+  el._kept = new Map([["a", { points: square(0, 4), measured: false, seq: 1 }]]);
+  layer.pointerdown(el, at("a", 100, 400));
+  el.listeners.pointermove(at("a", 100, 472));
+  el._kept.clear(); // that save was refused meanwhile
+  el.listeners.pointermove(at("a", 100, 400));
+  el.listeners.pointerup(up);
+  assert.deepEqual([el.sent, el._outlinePoints, outlineTarget(el).points], [[], null, square(0, 0)]);
+});
+
+test("no layer hears a key mid-drag, a door's included", () => {
+  const el = element();
+  layer.pointerdown(el, at("a", 100, 100));
+  let held = 0;
+  const door = { closest: (s) => (s === ".o-opening" ? { dataset: { opening: "d" } } : null) };
+  assert.equal(drawnEvent(el, "key", { key: "Delete", preventDefault: () => (held += 1), target: door }), true);
+  assert.deepEqual([held, el.sent, el._dragging], [1, [], true]);
+  el.listeners.pointercancel(up);
+});

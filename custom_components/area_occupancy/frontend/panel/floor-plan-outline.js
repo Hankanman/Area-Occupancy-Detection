@@ -66,16 +66,17 @@ export function focusedHandle(el) {
 
 /**
  * The plan's floors as the user has them: the plan last fetched, with the
- * rooms changed since (el._kept: id -> {points, seq}), whose saves are still
+ * rooms changed since (el._kept: id -> {points, measured, seq}), whose saves are still
  * on their way. Another room may be dragged before they're back.
  */
 export function keptFloors(el) {
   const floors = el._plan?.building?.floors || [];
   if (!el._kept?.size) return floors;
-  return floors.map((f) => ({
-    ...f,
-    rooms: (f.rooms || []).map((r) => (el._kept.has(r.id) ? { ...r, points: el._kept.get(r.id).points } : r)),
-  }));
+  const changed = (r) => {
+    const { seq, ...changes } = el._kept.get(r.id) ?? {};
+    return { ...r, ...changes };
+  };
+  return floors.map((f) => ({ ...f, rooms: (f.rooms || []).map(changed) }));
 }
 
 /** The room being edited, as last kept, with its corners as drawn now. */
@@ -151,7 +152,8 @@ function saveOutline(el, points, { measured, focus, areaId, note = "" } = {}) {
   const area = areaId ?? target?.room.area_id;
   if (!area) return;
   const seq = nextSave(el);
-  if (target) (el._kept ??= new Map()).set(target.room.id, { points, seq });
+  const kept = measured ?? target?.room.measured === true;
+  if (target) (el._kept ??= new Map()).set(target.room.id, { points, measured: kept, seq });
   else el._selectAfter = area;
   el._outlinePoints = null;
   el._note = note;
@@ -159,7 +161,7 @@ function saveOutline(el, points, { measured, focus, areaId, note = "" } = {}) {
   el._renderDrawn();
   el.dispatchEvent(
     new CustomEvent("outline-save", {
-      detail: { area_id: area, points, measured: measured ?? target?.room.measured === true, seq },
+      detail: { area_id: area, points, measured: kept, seq },
       bubbles: true,
       composed: true,
     })
@@ -251,6 +253,8 @@ function roomPointer(el, event) {
       }
       const focus = `.room[data-room-id="${CSS.escape(id)}"]`;
       if (JSON.stringify(el._outlinePoints) === JSON.stringify(from)) {
+        // Back where it was, as the plan has it by now.
+        el._outlinePoints = null;
         el._focusAfter = focus;
         el._renderDrawn();
       } else saveOutline(el, el._outlinePoints, { focus, note: el._note }); // one said mid-drag stays
