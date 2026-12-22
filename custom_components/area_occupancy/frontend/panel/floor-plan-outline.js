@@ -88,6 +88,9 @@ export function outlineTarget(el) {
   return null;
 }
 
+/** A corner as seen, or the reach round it. */
+const CORNER = ".o-corner, .o-reach[data-corner]";
+
 /** The selected room's walls (wide grab lines, with lengths) and corners. */
 function outlineHandles(el, floor, px) {
   const target = outlineTarget(el);
@@ -108,13 +111,18 @@ function outlineHandles(el, floor, px) {
   const corners = points
     .map((p, i) => {
       const [x, y] = px(p);
-      // The second circle is a finger's reach round the one seen.
       return `<circle class="o-corner${i === el._outlineCorner ? " selected" : ""}" data-corner="${i}" cx="${x}" cy="${y}" r="7"
-          tabindex="0" role="button" aria-label="Corner ${i + 1} of ${n}"></circle>
-          <circle class="o-corner o-reach" data-corner="${i}" cx="${x}" cy="${y}" r="7" aria-hidden="true"></circle>`;
+          tabindex="0" role="button" aria-label="Corner ${i + 1} of ${n}"></circle>`;
     })
     .join("");
-  return `<g class="outline-edit">${walls}${corners}</g>`;
+  // A finger's reach round each, all under every corner that's seen.
+  const reaches = points
+    .map((p, i) => {
+      const [x, y] = px(p);
+      return `<circle class="o-reach" data-corner="${i}" cx="${x}" cy="${y}" r="7" aria-hidden="true"></circle>`;
+    })
+    .join("");
+  return `<g class="outline-edit">${walls}${reaches}${corners}</g>`;
 }
 
 /** What can be done to the selected room, or how to start. */
@@ -345,7 +353,7 @@ export function dragging(el, event, { move, drop, cancel }) {
 
 /** Pick, then drag, a corner or a wall of the selected room, or the room. */
 function outlinePointer(el, event) {
-  const corner = event.target.closest?.(".o-corner");
+  const corner = event.target.closest?.(CORNER);
   const wallLine = event.target.closest?.(".o-wall");
   const target = outlineTarget(el);
   if (!corner && !wallLine) {
@@ -359,7 +367,9 @@ function outlinePointer(el, event) {
   if (!start) return;
   const from = target.points.map((p) => [...p]);
   const lines = otherLines(el, target);
-  const i = Number((corner ?? wallLine).dataset[corner ? "corner" : "wall"]);
+  // Where reaches overlap, the corner nearest the press, not the one drawn last.
+  const away = ([x, z]) => Math.hypot(x - start[0], z - start[1]);
+  const i = corner ? from.reduce((best, p, n) => (away(p) < away(from[best]) ? n : best), 0) : Number(wallLine.dataset.wall);
   // A second press on the same handle soon after: a double-click. (The
   // first press redraws the handles, so the browser's dblclick never comes.)
   const key = `${corner ? "corner" : "wall"}:${i}`;

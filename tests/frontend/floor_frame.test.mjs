@@ -380,3 +380,128 @@ test("fitting the plan lays its labels out", () => {
   el._fit();
   assert.ok(name.at.x > 0);
 });
+
+// --- The second review ---
+
+test("hidden text can't lengthen the page: what holds it is positioned", () => {
+  assert.match(planCss, /(^|\n)\.side, \.floors, \.floor-tabs \{ position: relative; \}/);
+});
+
+/** The selected kitchen's handles, as drawn while editing. */
+const handles = () => drawn({ _outlines: true, _outlineRoom: "kitchen" }).html.match(/<g class="outline-edit">[\s\S]*?<\/g>/)[0];
+
+test("every corner's reach lies under every corner that's seen", () => {
+  const html = handles();
+  assert.equal(html.match(/class="o-reach"/g).length, 4);
+  assert.ok(html.lastIndexOf('class="o-reach"') < html.indexOf('class="o-corner'));
+});
+
+test("where reaches overlap, the corner nearest the press is picked", async () => {
+  const { outlineLayer } = await import(`${PANEL}/floor-plan-outline.js`);
+  const points = square(0, 0, 0.2, 3);
+  const el = {
+    _outlines: true, _plan: { source: "aod", building: { floors: [{ id: "g", rooms: [room("kitchen", points)], openings: [] }] } },
+    _floors: [{ id: "g" }], _outlineRoom: "kitchen", _frames: { g: { x: 0, z: 0, width: 72, height: 216 } },
+    addEventListener() {}, removeEventListener() {}, setPointerCapture() {}, releasePointerCapture() {},
+  };
+  const plan = { dataset: { floor: "g", scale: "1" }, getBoundingClientRect: () => ({ left: 0, top: 0, right: 72, bottom: 216, width: 72, height: 216 }) };
+  el.shadowRoot = { querySelector: () => plan, querySelectorAll: () => [] };
+  // Corner 2's reach is on top, but the press is nearest corner 1 (14px along).
+  const reach = { dataset: { corner: "2" }, closest: (s) => (s.includes(".o-reach") ? reach : s === ".plan" ? plan : null) };
+  el._renderDrawn = () => {};
+  outlineLayer.pointerdown(el, { target: reach, button: 0, clientX: 2, clientY: 4, pointerId: 1, timeStamp: 5000, preventDefault() {} });
+  assert.equal(el._lastPress.key, "corner:0");
+  outlineLayer.pointerdown(el, { target: reach, button: 0, clientX: 14, clientY: 4, pointerId: 1, timeStamp: 9000, preventDefault() {} });
+  assert.equal(el._lastPress.key, "corner:1");
+});
+
+test("a name still covered is drawn again above the icons, in its room's look", () => {
+  const top = { innerHTML: "" };
+  const mine = icon("a", 30, 22);
+  const tiny = labelled_room("WC", 0, 0, 0.84, 0.6);
+  const group = roomGroup("WC");
+  group.getAttribute = () => "room s-active";
+  const plan = { dataset: { scale: "1" }, querySelectorAll: (s) => (s === ".device" ? [mine] : [group]), querySelector: () => top };
+  layoutLabels({ _views: [{ floor: { id: "g", rooms: [tiny] }, origin: { x: 0, z: 0 } }], shadowRoot: { querySelector: () => plan } });
+  assert.match(top.innerHTML, /^<g class="s-active"><text x="30[^"]*" y="[\d.]+" style="font-size:14px">WC<\/text><\/g>$/);
+  // Clear of the icon, it needs no second drawing.
+  mine.style.left = "500px";
+  layoutLabels({ _views: [{ floor: { id: "g", rooms: [tiny] }, origin: { x: 0, z: 0 } }], shadowRoot: { querySelector: () => plan } });
+  assert.equal(top.innerHTML, "");
+});
+
+test("a reading is as wide as it looks: a name beside its icon is still covered", () => {
+  const top = { innerHTML: "" };
+  // The icon is clear above; its reading reaches along the name's end.
+  const reading = icon("a", 38, -1, true);
+  const group = roomGroup("WC");
+  const plan = { dataset: { scale: "1" }, querySelectorAll: (s) => (s === ".device" ? [reading] : [group]), querySelector: () => top };
+  layoutLabels({ devices: true, _views: [{ floor: { id: "g", rooms: [labelled_room("WC", 0, 0, 0.31, 0.6)] }, origin: { x: 0, z: 0 } }], shadowRoot: { querySelector: () => plan } });
+  assert.match(top.innerHTML, />WC</);
+});
+
+test("the names above take no press, and come after the icons", () => {
+  assert.match(planCss, /svg\.names \{[^}]*pointer-events: none/);
+  const floor = { ...BUILDING.floors[0], placements: [{ id: "p", kind: "motion", device_id: "d", x: 1, z: 1, floor_id: "g" }] };
+  const data = { source: "aod", neighbours: {}, floors: FLOORS, areas: AREAS, building: { floors: [floor] } };
+  const { html } = drawn({ _plan: { ...data, placements: [{ ...floor.placements[0] }] } });
+  assert.ok(html.indexOf('class="names"') > html.indexOf('<div class="devices'));
+});
+
+test("a row with no buttons in it goes, on any screen", () => {
+  assert.match(planCss, /(^|\n):host\(\[nobar\]\) \.bar \{ display: none; \}/);
+  const set = (source, button, floorAction = null) => {
+    const el = new Plan();
+    let nobar;
+    el.toggleAttribute = (name, on) => name === "nobar" && (nobar = on);
+    el._plan = { source };
+    el.querySelector = () => button && { toggleAttribute() {} };
+    el.shadowRoot.querySelector = (s) => (s.startsWith(".bar") ? floorAction : null);
+    el.shadowRoot.querySelectorAll = (s) => (s === ".plan" ? [{ dataset: { width: 600, height: 400 }, style: { setProperty() {} } }] : []);
+    el.clientWidth = 1000;
+    el._fit();
+    return nobar;
+  };
+  assert.equal(set("neonplan", null), true);
+  assert.equal(set("neonplan", {}), false);
+  assert.equal(set("neonplan", null, {}), false);
+  assert.equal(set("aod", null), true);
+});
+
+test("the sketch keeps the drawn plan's margin round it", async () => {
+  const { renderSketch } = await import(`${PANEL}/floor-plan-sketch.js`);
+  const data = {
+    source: "sketch", neighbours: {}, placements: [], floors: FLOORS, areas: AREAS, building: { floors: [] },
+    sketch: true,
+  };
+  const el = {
+    _plan: data, _frames: {}, _origin: {}, _walls: {}, _rects: {}, _live: new Map(), _saveSeq: 0, _fit() {}, _update() {},
+    _hass: { states: {}, user: { is_admin: true } },
+    shadowRoot: { activeElement: null, contains: () => false, querySelector: () => null, querySelectorAll: () => [] },
+  };
+  renderSketch(el);
+  const rects = Object.values(el._rects);
+  const span = (from, size) => Math.max(...rects.map((r) => r[from] + r[size])) - Math.min(...rects.map((r) => r[from]));
+  const [, w, h] = el.shadowRoot.innerHTML.match(/data-width="([\d.]+)" data-height="([\d.]+)"/);
+  assert.ok(Math.abs(w / 72 - (span("x", "w") + 2 * MARGIN)) < 0.02, `${w / 72} m wide`);
+  assert.ok(Math.abs(h / 72 - (span("y", "h") + 2 * MARGIN)) < 0.02, `${h / 72} m high`);
+});
+
+test("the frame doesn't follow the outline while it is being moved", () => {
+  const outline = { points: square(0, 0, 4, 3), source: "osm", latitude: 0, longitude: 0 };
+  const building = { ...BUILDING, osm_outline: outline };
+  const still = drawn({ _outlines: true }, building).el._frame;
+  const away = square(20, 0, 4, 3);
+  const moved = drawn({ _outlines: true, _osmMove: true, _osmDraft: away }, building);
+  assert.match(moved.html, /osm-moving/);
+  assert.deepEqual(moved.el._frame, still);
+});
+
+test("the new room's name keeps its caret through redraws", () => {
+  const set = [];
+  const field = { name: "add-name", value: "Snug", defaultValue: "Snug", selectionStart: 2, selectionEnd: 2 };
+  const input = { focus() {}, setSelectionRange: (...at) => set.push(at) };
+  const shadowRoot = { activeElement: field, contains: () => false, querySelector: (s) => (s === 'input[name="add-name"]' ? input : null), querySelectorAll: () => [] };
+  drawn({ _outlines: true, _addName: "Snug", shadowRoot });
+  assert.deepEqual(set, [[2, 2]]);
+});

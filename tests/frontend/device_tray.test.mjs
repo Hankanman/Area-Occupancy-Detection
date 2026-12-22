@@ -717,3 +717,17 @@ test("the column beside the plan has one scroller, the hint above the list", () 
   assert.doesNotMatch(css, /(^|\n)\.(list|tray|panel) \{[^}]*overflow-y: auto/);
   assert.match(css, /\.panel \{[^}]*order: -1/);
 });
+
+test("a CO2 sensor's row has CO2's icon, not the thermometer", () => {
+  const el = tray();
+  el.hass = {
+    entities: { "sensor.c": { entity_id: "sensor.c", device_id: "c" }, "sensor.t": { entity_id: "sensor.t", device_id: "t" } },
+    states: { "sensor.c": { attributes: { device_class: "carbon_dioxide" } }, "sensor.t": { attributes: { device_class: "temperature" } } },
+  };
+  assert.equal(el._rowIcon({ device_id: "c", kind: "environment" }), "mdi:molecule-co2");
+  assert.equal(el._rowIcon({ device_id: "t", kind: "environment" }), "mdi:thermometer");
+});
+
+test("the hidden kind headings stay inside the list", () => {
+  assert.match(css, /(^|\n)\.list \{ position: relative; \}/);
+});

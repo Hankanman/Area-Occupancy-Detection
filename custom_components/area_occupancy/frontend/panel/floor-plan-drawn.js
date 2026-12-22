@@ -42,9 +42,11 @@ export function renderDrawn(el) {
   // Redrawing replaces the handles: focus goes back to the same one. A
   // length, width or name being typed is kept too.
   const typing = editing ? el.shadowRoot.activeElement : null;
+  // The new room's name is redrawn with what was typed, so it looks unchanged
+  // the second time: its caret is kept all the same.
   const typed =
-    typing && TYPED.includes(typing.name) && typing.value !== typing.defaultValue
-      ? { name: typing.name, value: typing.value, wall: el._outlineWall, opening: el._opening, room: el._outlineRoom }
+    typing && TYPED.includes(typing.name) && (typing.value !== typing.defaultValue || (typing.name === "add-name" && !el._focusAfter))
+      ? { name: typing.name, value: typing.value, caret: [typing.selectionStart, typing.selectionEnd], wall: el._outlineWall, opening: el._opening, room: el._outlineRoom }
       : null;
   // `_owed`: focus sent somewhere that couldn't take it yet. Devices keep it
   // in the plain view too, where they're buttons (#937).
@@ -141,6 +143,7 @@ export function renderDrawn(el) {
               </svg>
               <svg class="links pulses" width="${width}" height="${height}" aria-hidden="true"></svg>
               ${DRAWN_LAYERS.map((layer) => layer.html?.(el, view) ?? "").join("")}
+              <svg class="names" width="${width}" height="${height}" aria-hidden="true"></svg>
             </div>
           </div>
         </section>`;
@@ -195,6 +198,7 @@ export function renderDrawn(el) {
     if (input) {
       input.value = typed.value;
       input.focus({ preventScroll: true });
+      if (typed.caret[0] !== null && typed.caret[0] !== undefined) input.setSelectionRange?.(...typed.caret);
     }
   }
 }

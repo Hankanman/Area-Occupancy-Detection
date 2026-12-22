@@ -32,7 +32,7 @@ const MAX_CORNERS = 200;
 /** A device this near a wall counts as in the room (metres). */
 const ON_WALL = 0.05;
 /** What's on the plan that no key or press reaches while a room is drawn. */
-const UNDER = ".room, .o-wall, .o-corner, .o-opening";
+const UNDER = ".room, .o-wall, .o-corner, .o-reach, .o-opening";
 
 const mm = (v) => Math.round(v * 1000) / 1000 + 0;
 const equal = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;

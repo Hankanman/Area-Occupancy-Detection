@@ -3,11 +3,12 @@
 // figure 12px): the figure goes first, then the name is shortened. Only what
 // is drawn moves, never a stored position: the label moves to the nearest
 // place in its room that no icon covers. Where there is none (a tiny room) the
-// name wins, and the icons over it go to a free place in their own room, if
-// there is one, except while devices are placed, when an icon is where the
-// device is.
+// name wins: the icons over it go to a free place in their own room, if there
+// is one (except while devices are placed, when an icon is where the device
+// is), and a name still covered is drawn again above them, with a halo of the
+// room's colour.
 
-import { PX_PER_M } from "./floor-plan-shared.js";
+import { escape, PX_PER_M } from "./floor-plan-shared.js";
 
 /** An icon's radius on screen (px), with a little air round it. */
 const ICON = 18;
@@ -80,7 +81,7 @@ export function layoutLabels(el) {
       plan.dataset.scale,
       Boolean(el.devices),
       devices.map((node) => [node.dataset.device, node.style.left, node.style.top, Boolean(node.querySelector(".badge"))]),
-      groups.map((group) => group.querySelector(".detail")?.textContent),
+      groups.map((group) => [group.querySelector(".detail")?.textContent, group.getAttribute?.("class")]),
     ]);
     if (plan._laid === laid) continue;
     plan._laid = laid;
@@ -90,14 +91,19 @@ export function layoutLabels(el) {
       node.style.marginBlockStart = node.style.marginInlineStart = "";
       const [x, y] = [parseFloat(node.style.left), parseFloat(node.style.top)];
       const icon = { node, x, y, r: ICON * unzoom };
-      // A reading hangs under its icon, and covers a name just as well.
-      return node.querySelector(".badge") ? [icon, { node, x, y: y + 24 * unzoom, r: 12 * unzoom }] : [icon];
+      // A reading hangs under its icon, wider than it, and covers a name just
+      // as well: three circles along it.
+      const reading = [-14, 0, 14].map((dx) => ({ node, x: x + dx * unzoom, y: y + 24 * unzoom, r: 10 * unzoom }));
+      return node.querySelector(".badge") ? [icon, ...reading] : [icon];
     });
+    let above = "";
     for (const group of groups) {
       const room = floor.rooms.find((r) => r.id === group.dataset.room);
       const name = group.querySelector(".name");
-      if (room && name) label(el, group, room, room.points.map(px), px(room.label), unzoom, icons);
+      if (room && name) above += label(el, group, room, room.points.map(px), px(room.label), unzoom, icons);
     }
+    const names = plan.querySelector?.("svg.names");
+    if (names) names.innerHTML = above;
   }
 }
 
@@ -143,12 +149,18 @@ function label(el, group, room, points, [lx, ly], unzoom, icons) {
     if (!el.devices) clearOff(points, { at, w: box.w, h: box.h }, icons, step);
   }
   const [x, y] = at;
+  const baseline = y - box.h / 2 + 13 * size;
   name.setAttribute("x", x);
-  name.setAttribute("y", y - box.h / 2 + 13 * size);
-  if (!detail) return;
-  detail.style.display = box === both ? "" : "none";
-  detail.setAttribute("x", x);
-  detail.setAttribute("y", y + box.h / 2 - 3 * size);
+  name.setAttribute("y", baseline);
+  if (detail) {
+    detail.style.display = box === both ? "" : "none";
+    detail.setAttribute("x", x);
+    detail.setAttribute("y", y + box.h / 2 - 3 * size);
+  }
+  if (!icons.some((icon) => hits(at, box.w, box.h, icon))) return "";
+  // Not "room", so nothing takes it for one.
+  const look = (group.getAttribute?.("class") ?? "").split(" ").filter((c) => c !== "room").join(" ");
+  return `<g class="${escape(look)}"><text x="${x}" y="${baseline}" style="font-size:${14 * size}px">${escape(name.textContent)}</text></g>`;
 }
 
 /** This room's icons off its label, each to a free place in the room. */

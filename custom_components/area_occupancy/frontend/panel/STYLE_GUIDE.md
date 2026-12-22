@@ -350,7 +350,12 @@ but a change to the plan itself:
   state, then shorten the name (`floor-plan-labels.js`).
 - Icons keep off a room's name: the label moves first, then drops its figure;
   only then are icons drawn aside, to a free place in their own room, never
-  while placing. No stored position changes.
+  while placing. No stored position changes. A name still covered is drawn
+  again in `svg.names`, above the icons, taking no pointer events.
+- Anything that scrolls is positioned (`.side`, `.floors`, the tray's
+  `.list`): visually hidden text is `absolute`, and without that it escapes
+  the scroller and lengthens the page.
+- A row of controls with nothing in it is collapsed (`nobar`).
 - Hover looks go under `@media (hover: hover)`. Under `(pointer: coarse)`,
   buttons, device icons, corners and doors get 44px to press (`::after`, or
   an unseen `.o-reach` shape), looking no different with a mouse.

@@ -45,7 +45,7 @@ export const MOVE_WINDOW_MS = 120000;
 const PULSE_MS = 1600;
 
 /** What a finger drags in the editor, rather than scrolling the page. */
-const DRAG_HANDLES = ".osm-hit, .osm-moving, .o-opening, .o-wall, .o-corner, .o-point, .o-picture.moving, .room.selected[data-room-id], .device, .cone-handle";
+const DRAG_HANDLES = ".osm-hit, .osm-moving, .o-opening, .o-wall, .o-corner, .o-reach, .o-point, .o-picture.moving, .room.selected[data-room-id], .device, .cone-handle";
 
 class AodFloorPlan extends HTMLElement {
   constructor() {
@@ -95,6 +95,8 @@ class AodFloorPlan extends HTMLElement {
     this.shadowRoot.addEventListener("scroll", (e) => viewScrolled(this, e), true);
     // What the page slots into the frame is its own: none of it is the plan's.
     const own = (type, handle) => this.shadowRoot.addEventListener(type, (e) => slotted(this, e) || handle(e));
+    // The page's buttons may come after the plan was fitted.
+    own("slotchange", () => this._fit());
     own("click", (e) => this._onClick(e));
     own("change", (e) => this._onChange(e));
     own("input", (e) => this._onInput(e));
@@ -152,8 +154,11 @@ class AodFloorPlan extends HTMLElement {
     // Every floor has the same frame, so one size serves them all.
     const plans = [...this.shadowRoot.querySelectorAll(".plan")];
     if (!plans.length) return;
-    // NeonPlan's plan has no buttons: stacked, its row would only be a gap.
-    this.toggleAttribute?.("nobar", this._plan?.source === "neonplan");
+    // No buttons at all (a NeonPlan plan, mostly): their row goes. NeonPlan's
+    // has no floor's name or actions either: stacked, its row needs no height.
+    const controls = this.querySelector?.('[slot="actions"] ha-button') ?? this.shadowRoot.querySelector(".bar button, .bar .floor-title");
+    this.toggleAttribute?.("nobar", !controls);
+    this.toggleAttribute?.("slim", this._plan?.source === "neonplan");
     const size = [Number(plans[0].dataset.width), Number(plans[0].dataset.height)];
     const room = space?.clientWidth || width;
     // Mid-drag the size stays: the plan mustn't change under the pointer.

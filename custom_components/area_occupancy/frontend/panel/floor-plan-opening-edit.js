@@ -176,7 +176,7 @@ function onPointerDown(el, event) {
   const node = event.target.closest?.(".o-opening");
   if (!node) {
     // A press on the shape editor's own handles: it takes over.
-    if (event.target.closest?.(".o-corner, .o-wall")) letGo(el);
+    if (event.target.closest?.(".o-corner, .o-reach[data-corner], .o-wall")) letGo(el);
     return false;
   }
   if (event.button !== 0) return true;
@@ -292,7 +292,7 @@ function onKey(el, event) {
       return true;
     }
     const picks = event.key === "Enter" || event.key === " ";
-    if ((picks && event.target.closest?.(".room")) || ((picks || event.key.startsWith("Arrow")) && event.target.closest?.(".o-wall, .o-corner"))) letGo(el);
+    if ((picks && event.target.closest?.(".room")) || ((picks || event.key.startsWith("Arrow")) && event.target.closest?.(".o-wall, .o-corner, .o-reach[data-corner]"))) letGo(el);
     return false;
   }
   const id = node.dataset.opening;

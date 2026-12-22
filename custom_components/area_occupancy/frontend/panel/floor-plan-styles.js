@@ -14,6 +14,8 @@ export const planStyle = sheet(`
 .bar { flex: none; display: flex; align-items: center; gap: var(--ha-space-4, 16px); height: 40px; overflow: auto hidden; white-space: nowrap; }
 ::slotted([slot="actions"]) { display: flex; align-items: center; gap: var(--ha-space-1, 4px); flex: none; }
 .work { flex: 1; min-height: 0; display: flex; gap: var(--ha-space-4, 16px); }
+/* What scrolls is positioned, so hidden text in it can't lengthen the page. */
+.side, .floors, .floor-tabs { position: relative; }
 .side { flex: none; width: clamp(280px, 26%, 360px); min-height: 0; overflow: hidden auto; display: flex; flex-direction: column;
   gap: var(--ha-space-3, 12px); padding-inline-start: var(--ha-space-4, 16px); border-inline-start: 1px solid var(--divider-color);
   box-sizing: border-box; }
@@ -27,7 +29,8 @@ export const planStyle = sheet(`
 :host([stacked]) { height: auto; min-height: 0; }
 /* Room for two rows of buttons is kept, and more taken if it takes more. */
 :host([stacked]) .bar { height: auto; min-height: 88px; flex-wrap: wrap; align-content: center; row-gap: 4px; overflow: visible; white-space: normal; }
-:host([stacked][nobar]) .bar { height: auto; min-height: 0; }
+:host([stacked][slim]) .bar { height: auto; min-height: 0; }
+:host([nobar]) .bar { display: none; }
 :host([stacked]) .work { flex-direction: column; }
 /* The picked thing's controls stay at the foot of the screen, as the device
    placing bar does, while the plan is pressed. */
@@ -223,7 +226,7 @@ svg.handles { z-index: 2; }
   .editor input:not([type="checkbox"]), .editor select, .offplan input, .offplan select { min-height: 44px; }
   .editor label.check { min-height: 44px; }
   .o-reach { display: inline; }
-  .outline-edit circle.o-reach { r: calc(22px * var(--unzoom, 1)); fill: transparent; stroke: none; }
+  .outline-edit circle.o-reach { r: calc(22px * var(--unzoom, 1)); fill: transparent; stroke: none; cursor: grab; touch-action: none; }
   .opening-edit polygon.o-reach { fill: transparent; stroke: transparent; stroke-width: calc(32px * var(--unzoom, 1)); }
 }
 .legend { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-4, 16px); font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
@@ -252,6 +255,15 @@ svg.drawn { display: block; overflow: visible; }
 .room text { font-family: inherit; fill: var(--primary-text-color); text-anchor: middle; pointer-events: none; }
 .room .name { font-size: calc(14px * var(--text, 1)); font-weight: 500; }
 .room .detail { font-size: calc(12px * var(--text, 1)); fill: var(--secondary-text-color); }
+/* Names no icon could be moved off, above the icons: presses go through. */
+svg.names { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.names text { font-family: inherit; font-weight: 500; text-anchor: middle; fill: var(--primary-text-color); paint-order: stroke;
+  stroke: var(--card-background-color, #fff); stroke-width: calc(5px * var(--unzoom, 1)); stroke-linejoin: round; }
+.names .untracked text { font-weight: normal; fill: var(--secondary-text-color);
+  stroke: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
+.names .outdoor text { stroke: color-mix(in srgb, var(--green-color, #4caf50) 13%, var(--card-background-color, #fff)); }
+.names .s-active text { stroke: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff)); }
+.names .s-still text, .names .s-occupied text { stroke: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff)); }
 /* Doors and windows. */
 .opening .cut { fill: var(--card-background-color, #fff); }
 .opening .leaf { stroke: var(--secondary-text-color); stroke-width: 2; stroke-linecap: round; }

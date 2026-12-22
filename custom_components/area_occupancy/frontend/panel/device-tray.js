@@ -12,7 +12,7 @@ import { dragging } from "./floor-plan-outline.js";
 import { drawnFloors, shownPlain } from "./plan-geometry.js";
 import { deviceSelector, planPoint } from "./floor-plan-placements.js";
 import { tapParts } from "./tap-choice.js";
-import { KINDS, LIMITS, MAX_AUTO, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, parseNumber, planRooms, roomSpots, untouchedGuess, usualHeight } from "./placement-edit.js";
+import { KINDS, LIMITS, MAX_AUTO, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, mainEntity, parseNumber, planRooms, roomSpots, untouchedGuess, usualHeight } from "./placement-edit.js";
 import { sheet } from "./styles.js";
 
 const UNPLACED = "area_occupancy/floor_plan/list_unplaced";
@@ -62,6 +62,9 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .ask { flex-basis: 100%; }
 .ask span { display: block; }
 [aria-disabled="true"] { opacity: 0.5; cursor: progress; }
+/* Holds the hidden headings: without it they escape whatever scrolls the list
+   and lengthen the page. */
+.list { position: relative; }
 h4 { margin: var(--ha-space-3, 12px) 0 var(--ha-space-1, 4px); font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); }
 /* A row's icon says its kind: the heading is for screen readers, and the room
    it would take is for devices. */
@@ -290,13 +293,19 @@ class AodDeviceTray extends HTMLElement {
     this._markHolding();
   }
 
+  /** The kind's icon, but CO2 as the plan shows it, not a thermometer. */
+  _rowIcon(d) {
+    const main = d.kind === "environment" ? mainEntity(this.hass, { device_id: d.device_id, kind: d.kind }) : null;
+    return this.hass?.states?.[main]?.attributes?.device_class === "carbon_dioxide" ? "mdi:molecule-co2" : kindInfo(d.kind).icon;
+  }
+
   _listHtml(shown, rooms) {
     const row = (d) => {
       const sub = [d.manufacturer, d.model].filter(Boolean).join(" ") + (d.placed_entities?.length ? " · partly placed" : "");
       const name = d.name || kindInfo(d.kind).label;
       return `<li>
           <button type="button" class="row" data-device="${escape(d.device_id)}" aria-pressed="false">
-            <ha-icon icon="${kindInfo(d.kind).icon}"></ha-icon><span>${escape(name)}<small>${escape(sub)}</small></span></button>
+            <ha-icon icon="${this._rowIcon(d)}"></ha-icon><span>${escape(name)}<small>${escape(sub)}</small></span></button>
           <span class="grip" data-device="${escape(d.device_id)}" title="Drag onto the plan"><ha-icon icon="mdi:drag"></ha-icon></span></li>`;
     };
     return groupDevices(shown, this.areaName, (id) => rooms.has(id))
