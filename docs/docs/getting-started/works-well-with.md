@@ -84,7 +84,7 @@ Bermuda gives each device you track an **Area** sensor, whose state is the name 
 1. In that area's **Custom Sensors**, add the device's Area sensor (something like `sensor.alex_phone_area`) to **Custom Binary Sensors**.
 2. Under **Custom Binary Active States**, enter the room's name exactly as Bermuda shows it, such as `Office`, and remove `on`. If the room has other custom sensors that report `on`, keep it.
 
-AOD then counts the phone as a sign of somebody in the Office while it's there. In another room, or when Bermuda can't place it, the phone adds nothing: it's never evidence that the Office is empty.
+AOD then counts the phone as a sign of somebody in the Office while it's there. Once it moves to another room, or Bermuda can't place it, that sign fades over the next few minutes and then adds nothing: a phone elsewhere is never evidence that the Office is empty.
 
 Pitfalls:
 
@@ -296,7 +296,7 @@ In the area's Magic Areas options:
 
 1. Make sure it has AOD's occupancy sensor (something like `binary_sensor.office_occupancy_status`). Magic Areas finds it by itself if AOD's device is in the Home Assistant area. If it isn't, add the sensor to **Include entities to this area**.
 2. Add the room's own motion, occupancy and presence sensors to **Exclude entities from being analyzed**, and take them out of **Include entities to this area** if they're there. Magic Areas then ignores them completely; AOD still uses them.
-3. If AOD uses the room's media players, take `media_player` out of **Platforms to be used for presence sensing**.
+3. Take `media_player` out of **Platforms to be used for presence sensing**. Otherwise a playing media player marks the area occupied by itself, whatever AOD says. If you want media to count, add the player to AOD instead.
 4. Set **Clear timeout** to `0`. AOD already holds the room after movement stops, and a timeout adds to that hold.
 5. For bedrooms, choose AOD's [sleeping sensor](../features/sleep-presence.md) as the **Sleep state entity**.
 
@@ -318,7 +318,7 @@ There are two ways to do it:
 | Controls | Lights, covers, media players and anything that turns on and off | Lights |
 | Needs | Recorder history for at least that many days | About two weeks of learning |
 
-With either, tell AOD you're away so the simulation doesn't count as time you were home. Choose an entity that is on while you're away as AOD's [**Away Mode Entity**](configuration.md). An `input_boolean` holiday switch that also starts the simulation works well. While it's on, that time is left out of what AOD learns about each room's habits.
+With either, tell AOD you're away so the simulation doesn't count as time you were home. Choose an entity that is on while you're away as AOD's [**Away Mode Entity**](configuration.md). An `input_boolean` holiday switch that also starts the simulation works well. While it's on, that time is left out of what AOD learns about when each room is used. AOD still learns from it how far to trust each sensor and how people move between rooms.
 
 Pitfalls:
 
