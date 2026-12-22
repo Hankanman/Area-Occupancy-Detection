@@ -150,7 +150,8 @@ the gap in the companion app. Register the panel with
 
 ### Words
 
-- **No title that repeats a tab** (the page's, or the room's on the Area tab).
+- **No title that repeats a tab** (the page's, or the room's or section's on
+  the Area tab).
   Keep it for screen readers: a `.visually-hidden` heading inside the card's
   content (not before it: HA pads `.card-content` differently when it isn't
   first).
@@ -179,6 +180,32 @@ the host (see the code above) and on `ha-top-app-bar-fixed`. The CSS then:
 - shrinks the drivers' evidence meters to 40px.
 
 The grid drops to one column on its own; that doesn't depend on `narrow`.
+
+### The Area tab
+
+`area-view.js` draws it (`areaLayoutHtml`): a column with the room's state,
+behaviour and the Settings and Sensors and rooms links, and beside it one
+section at a time (Timeline, the default; Sensors; Typical week; Room tracker;
+Details), chosen by a row of tabs (`role="tablist"`, arrows, Home and End).
+The section chosen stays across rooms and refreshes, and one a room has
+nothing for says so in a line (`emptySection`).
+
+- **The page doesn't scroll.** `fitArea` gives the frame the height left under
+  the app bar (`--area-height`), and `.area-section` is the one scroller. The
+  column scrolls only where the screen is too short for it, with its links
+  held at the foot. `keepScroll` carries both over a redraw.
+- **Too narrow for two columns** (a panel under about 760px, by container
+  query, so a docked sidebar counts) it stacks and the page scrolls; the tabs
+  wrap.
+- A section's tab is its title: its card heading is only heard. The timeline
+  puts its range and help in the row of its other controls (`inSection`), and
+  its strip names sit on a card-coloured plate so the probability line can't
+  run through them.
+- Touch: tabs and links are 44px high on `(pointer: coarse)`; the tabs' hover
+  style only under `(hover: hover)`.
+- Its CSS is `areaViewCss` in `area-view.js`, adopted after the other sheets.
+- The typical week's colours run from 0% to 100% in every room, never
+  stretched to one room's own range.
 
 ## Overview contents
 
@@ -247,7 +274,7 @@ a 4px, 64px `.meter` (40px when narrow); inactive rows show it in
 
 ### Area timeline
 
-`timeline.js` draws the card at the top of the Area tab: **one graph** on a
+`timeline.js` draws the Area tab's Timeline section: **one graph** on a
 0–100% axis. The probability is the bold `--primary-color` line (the
 theme's accent; a card-coloured halo keeps it readable over the bands)
 above the dashed threshold.

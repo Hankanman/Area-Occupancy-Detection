@@ -14,11 +14,12 @@
  *             (floor-plan.js; `area_occupancy/floor_plan`, fetched when
  *             shown). Admins can arrange the rooms
  *             (`area_occupancy/floor_plan/save`).
- *   Area     one area in detail (`area_occupancy/area`): its typical week,
- *             each sensor's learned figures, decay and neighbours, its room
- *             tracker (#743: state, coverage, stuck-on check, backfill) and
- *             every diagnostics field in collapsed sections. Fetched
- *             when shown, then again on overview updates, at most every
+ *   Area      one area in detail (`area_occupancy/area`): its state, why and
+ *             behaviour in a column, and one section at a time beside it
+ *             (area-view.js): timeline, sensors, typical week, room tracker
+ *             (#743: state, coverage, stuck-on check, backfill) and every
+ *             diagnostics field in collapsed sections. Fetched when shown,
+ *             then again on overview updates, at most every
  *             AREA_REFRESH_MS.
  *   Accuracy  each area's last month against the ground truth, and its
  *             wrong minutes per day (`area_occupancy/accuracy`).
@@ -29,6 +30,14 @@
  */
 
 import { panelStyles } from "./styles.js";
+import {
+  areaLayoutHtml,
+  areaViewStyle,
+  emptySection,
+  fitArea,
+  keepScroll,
+  sectionFromKey,
+} from "./area-view.js";
 import {
   DEFAULT_RANGE,
   RANGES,
@@ -374,6 +383,7 @@ class AreaOccupancyPanel extends HTMLElement {
       timelineStyle,
       tagsStyle,
       neighbourStyle,
+      areaViewStyle,
       ...panelStyles.slice(-1),
     ];
     this._hass = null;
@@ -384,6 +394,8 @@ class AreaOccupancyPanel extends HTMLElement {
     this._unsubscribe = null;
     this._subscribing = false;
     this._areaName = null;
+    // Which of the Area tab's sections is on show, whatever the room (#1023).
+    this._section = "timeline";
     this._detail = null;
     this._detailError = null;
     this._detailFetchedAt = 0;
@@ -470,11 +482,14 @@ class AreaOccupancyPanel extends HTMLElement {
     globalThis.document?.addEventListener?.("visibilitychange", this._onVisible);
     this._onEscape = (event) => this._escapeHelp(event);
     globalThis.addEventListener?.("keydown", this._onEscape);
+    this._onResize = () => this._tab === "area" && fitArea(this._pageTabs, this._content);
+    globalThis.addEventListener?.("resize", this._onResize);
   }
 
   disconnectedCallback() {
     globalThis.document?.removeEventListener?.("visibilitychange", this._onVisible);
     globalThis.removeEventListener?.("keydown", this._onEscape);
+    globalThis.removeEventListener?.("resize", this._onResize);
     const unsubscribe = this._unsubscribe;
     this._unsubscribe = null;
     if (unsubscribe) {
@@ -1352,6 +1367,17 @@ class AreaOccupancyPanel extends HTMLElement {
     this._content.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") this._onClick(event);
     });
+    // The Area tab's section tabs: arrows, Home and End move and select.
+    this._content.addEventListener("keydown", (event) => {
+      const tab = event.target.closest?.("[role=tab][data-section]");
+      if (!tab) return;
+      const rtl = getComputedStyle(tab).direction === "rtl";
+      const section = sectionFromKey(event.key, tab.dataset.section, rtl);
+      if (!section) return;
+      event.preventDefault();
+      this._showSection(section);
+      this._content.querySelector(`[data-section="${section}"]`)?.focus();
+    });
     // The floor plan: a room opens its area; a moved room is saved.
     this._content.addEventListener("area-select", (event) => {
       const name = event.detail?.area_name;
@@ -1408,6 +1434,15 @@ class AreaOccupancyPanel extends HTMLElement {
     if (name in INSIGHTS) this._fetchInsight(name, true);
     // Each tab's timeline has its own history; fetch it if it is ready to.
     if (name === "overview" || name === "area") this._fetchTimeline();
+  }
+
+  _showSection(section) {
+    if (section === this._section) return;
+    this._section = section;
+    this._hoverAt = null;
+    this._renderContent();
+    // Its history may be older than the graph would take on its own.
+    if (section === "timeline") this._fetchTimeline();
   }
 
   _selectArea(name) {
@@ -1484,12 +1519,19 @@ class AreaOccupancyPanel extends HTMLElement {
     // The outline editor's selection, carried to the element that replaces it.
     const selection = this._plan.outlines ? (this._planElement()?.selection ?? this._plan.selection) : null;
     if (this._plan.outlines && this._planElement()) this._plan.selection = selection;
+    const restoreScroll = keepScroll(this._body);
     // New cards lay out a frame later, so the page is briefly short and the
     // scroll would jump to the top (#800): hold its height until they have.
     content.style.minHeight = `${content.offsetHeight}px`;
     this._body.innerHTML = notice ?? render();
     this._syncAreaPicker(!notice && this._tab === "area");
-    requestAnimationFrame(() => requestAnimationFrame(() => (content.style.minHeight = "")));
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      content.style.minHeight = "";
+      // The room tabs have their height by now.
+      if (this._tab === "area") fitArea(this._pageTabs, content);
+    }));
+    if (this._tab === "area") fitArea(this._pageTabs, content);
+    restoreScroll();
     const plan = this._planElement();
     if (plan) this._fillPlan(plan, selection);
     syncDevices(this);
@@ -1538,6 +1580,10 @@ class AreaOccupancyPanel extends HTMLElement {
         const value = el.getAttribute(attr);
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
       }
+    }
+    if (el.matches?.(".area-section")) return ".area-section";
+    for (const attr of ["data-section", "data-settings", "data-setup", "data-backfill"]) {
+      if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
     }
     // A details fold's summary, or a link inside one: found again by the
     // fold's stable key.
@@ -1877,11 +1923,6 @@ class AreaOccupancyPanel extends HTMLElement {
           }
           ${drivers}
         </div>
-        ${
-          !linkToDetail && this._detail?.settings && this._hass?.user?.is_admin
-            ? `<div class="card-actions"><ha-button appearance="plain" data-settings>Settings</ha-button><ha-button appearance="plain" data-setup>Sensors and rooms</ha-button></div>`
-            : ""
-        }
       </ha-card>`;
   }
 
@@ -1921,34 +1962,55 @@ class AreaOccupancyPanel extends HTMLElement {
 
   // --- Area tab ---
 
+  /**
+   * The room's state, why and behaviour in a column that stays put, and one
+   * section beside it (#1023). The frame is drawn while the room loads, so
+   * nothing moves when it lands.
+   */
   _renderArea() {
-    const areas = this._data.areas;
     const detail = this._detail?.area_name === this._areaName ? this._detail : null;
+    // The live figures come from the overview, which updates more often.
+    const live = this._data.areas.find((a) => a.area_name === this._areaName) || detail;
+    return areaLayoutHtml({
+      room: this._areaName,
+      section: this._section,
+      side: `${live ? this._areaCard(live, false) : ""}${
+        detail ? `${this._behaviourCard(detail, live)}${this._areaLinks(detail)}` : ""
+      }`,
+      content: this._sectionHtml(detail, live),
+    });
+  }
+
+  /** The room's own settings, for admins. */
+  _areaLinks(detail) {
+    return detail.settings && this._hass?.user?.is_admin
+      ? `<div class="area-links"><ha-button appearance="plain" data-settings="">Settings</ha-button><ha-button appearance="plain" data-setup="">Sensors and rooms</ha-button></div>`
+      : "";
+  }
+
+  /** The section on show. */
+  _sectionHtml(detail, live) {
     if (!detail) {
-      const body = this._detailError
+      return this._detailError
         ? `<ha-alert alert-type="error" title="Could not load ${escape(this._areaName)}">${escape(this._detailError)}</ha-alert>`
         : `<div class="loading"><ha-spinner size="medium"></ha-spinner><span>Loading…</span></div>`;
-      return body;
     }
-    // The live figures come from the overview, which updates more often.
-    const live = areas.find((a) => a.area_name === detail.area_name) || detail;
-    return `
-      <div class="cards">
-        <div class="span-all card-row">
-          ${this._areaCard(live, false)}
-          ${this._behaviourCard(detail, live)}
-        </div>
-        ${this._timelineCard({ name: detail.area_name, detail }, levels(live))}
-        ${this._sensorsCard(detail)}
-        ${this._weekCard(detail)}
-        ${this._trackerCard(detail, live)}
-        ${this._detailsCard(detail)}
-      </div>`;
+    const sections = {
+      sensors: () => this._sensorsCard(detail),
+      week: () => this._weekCard(detail),
+      tracker: () => this._trackerCard(detail, live),
+      details: () => this._detailsCard(detail),
+    };
+    return (
+      sections[this._section]?.() ??
+      this._timelineCard({ name: detail.area_name, detail }, { ...levels(live), inSection: true })
+    );
   }
 
   /**
    * The timeline card for a source (see _timelineSource), with options:
-   * threshold (null for none), title, description, probabilityLabel, help.
+   * threshold (null for none), title, description, probabilityLabel, help,
+   * inSection (on the Area tab, where the section's tab is its title).
    */
   _timelineCard(source, options = {}) {
     const { detail } = source;
@@ -1958,6 +2020,7 @@ class AreaOccupancyPanel extends HTMLElement {
       title = "Timeline",
       probabilityLabel,
       helpKey = "timeline",
+      inSection = false,
       help = "Each on/off sensor has a strip, shaded while it was active. Select a key entry to show or hide it; numeric sensors are each on their own scale (with 30% room above and below). Double-click the graph to zoom in. Drag across it, or use Tag a period, to record what really happened: accuracy is then also checked against you, which catches someone sitting still.",
     } = options;
     const state = this._timeline;
@@ -2010,10 +2073,12 @@ class AreaOccupancyPanel extends HTMLElement {
           The latest refresh failed: ${escape(state.error)}
         </ha-alert>${content}`;
     }
+    const about = helpHtml(helpKey, "the timeline", help, this._open);
     return `
       <ha-card class="span-all timeline-card">
-        ${headerHtml(title, helpHtml(helpKey, "the timeline", help, this._open), picker)}
+        ${inSection ? "" : headerHtml(title, about, picker)}
         <div class="card-content">
+          ${inSection ? `<h2 class="visually-hidden">${escape(title)}</h2>` : ""}
           <div class="timeline-controls">${nav}${
             taggable
               ? `<ha-button appearance="plain" size="small" class="tag-button" data-tag-new><ha-icon slot="start" icon="mdi:tag-plus-outline"></ha-icon>Tag a period</ha-button>${
@@ -2023,7 +2088,7 @@ class AreaOccupancyPanel extends HTMLElement {
                     : ""
                 }`
               : ""
-          }</div>
+          }${inSection ? `<span class="header-end">${picker}${about}</span>` : ""}</div>
           ${taggable && this._tags.error ? `<ha-alert alert-type="warning">Could not load the tags: ${escape(this._tags.error)}</ha-alert>` : ""}
           ${content}
           ${taggable ? this._promptsCard(detail) : ""}
@@ -2470,7 +2535,7 @@ class AreaOccupancyPanel extends HTMLElement {
    */
   _detailsCard(detail) {
     const details = detail.details;
-    if (!details) return "";
+    if (!details) return emptySection("All details", "No details for this room.");
     const TITLES = {
       area: "Area",
       prior: "Baseline (prior)",
@@ -2522,10 +2587,6 @@ class AreaOccupancyPanel extends HTMLElement {
     const slots = weekly.slots || {};
     const points = weekly.data_points || {};
     const perDay = Math.max(1, Math.round(1440 / (Number(weekly.slot_minutes) || 60)));
-    const values = Object.values(slots).map(Number).filter(Number.isFinite);
-    const lo = values.length ? Math.min(...values) : 0;
-    const hi = values.length ? Math.max(...values) : 1;
-    const span = hi - lo || 1;
     const hourLabels = Array.from({ length: perDay }, (_, i) => {
       const hour = Math.floor((i * 24) / perDay);
       const label = (i * 24) % perDay === 0 && hour % 3 === 0 ? String(hour).padStart(2, "0") : "";
@@ -2543,21 +2604,22 @@ class AreaOccupancyPanel extends HTMLElement {
         const classes = ["cell"];
         if (!weeks) classes.push("unlearned");
         if (key === weekly.current_slot) classes.push("now");
-        const v = Number.isFinite(value) ? (value - lo) / span : 0;
+        // One scale for every room, so a small range looks small.
+        const v = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
         return `<div class="${classes.join(" ")}" style="--v: ${v.toFixed(3)}" title="${escape(title)}"></div>`;
       }).join("");
       return `<div class="day">${escape(day)}</div>${cells}`;
     }).join("");
     return `
       <ha-card class="span-all">
-        ${headerHtml("Typical week", helpHtml("week", "the typical week", "How likely the area is to be occupied at each hour of the week, from what AOD has learned. The outlined cell is now.", this._open))}
+        ${headerHtml("Typical week", helpHtml("week", "the typical week", "How likely the area is to be occupied at each hour of the week, from what AOD has learned. The colours run from 0% to 100% in every room. The outlined cell is now.", this._open))}
         <div class="card-content">
           <div class="heatmap" role="img" aria-label="Typical week" style="grid-template-columns: auto repeat(${perDay}, minmax(0, 1fr))">
             <div></div>${hourLabels}${rows}
           </div>
           <div class="heatmap-legend">
-            <span>${percent(lo)}%</span><span class="ramp"></span><span>${percent(hi)}%</span>
-            <span>· empty outline: not learned yet</span>
+            <span>0%</span><span class="ramp"></span><span>100%</span>
+            <span>occupied · empty outline: not learned yet</span>
           </div>
         </div>
       </ha-card>`;
@@ -3614,6 +3676,12 @@ class AreaOccupancyPanel extends HTMLElement {
       if (event.type === "click") this._openSettings();
       return;
     }
+    const sectionTab = event.target.closest("[data-section]");
+    if (sectionTab) {
+      // Enter and Space arrive as clicks on a button.
+      if (event.type === "click") this._showSection(sectionTab.dataset.section);
+      return;
+    }
     if (event.target.closest("[data-prompts-toggle]")) {
       if (event.type !== "click") return;
       this._prompts.open = !this._prompts.open;
@@ -3765,6 +3833,7 @@ class AreaOccupancyPanel extends HTMLElement {
       this._areaName = checkLink.dataset.checkArea;
       this._detail = null;
       this._prompts.open = true;
+      this._section = "timeline";
       this._showTab("area");
       return;
     }
