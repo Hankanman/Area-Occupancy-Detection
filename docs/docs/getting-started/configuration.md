@@ -93,7 +93,7 @@ Configure how occupancy is detected and reported:
 | Enable Time Decay           | Toggle whether to enable the [Probability Decay](../features/decay.md) feature                                                              | Enabled          |
 | Decay Half-Life             | How long it takes for probability to reduce by half after activity stops (duration picker)                                                  | Based on purpose |
 | Minimum Prior Override      | The minimum prior probability to use, overriding learned patterns. Set to 0 to disable.                                                    | 0 (disabled)     |
-| Exclude from All Areas      | When enabled, this area won’t contribute to the [All Areas](../features/entities.md#all-areas-aggregation-device) or floor aggregate sensors. Useful for garages, driveways, and outdoor areas. | Disabled |
+| Exclude from All Areas      | When enabled, this area won’t contribute to the [All Areas](../features/entities.md#all-areas-aggregation-device) sensors. It still counts towards its floor. Useful for garages, driveways, and outdoor areas. | Disabled |
 
 This step also includes the [Wasp in Box](../features/wasp-in-box.md) configuration section for single-entry rooms.
 

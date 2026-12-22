@@ -300,7 +300,7 @@ Each floor device creates the same set of entities as the All Areas device, scop
     *   **Entity Category:** `diagnostic`
 
 !!! note
-    Floor aggregation respects the **Exclude from All Areas** toggle — excluded areas are also excluded from their floor's aggregation.
+    **Exclude from All Areas** only affects All Areas: an excluded area still counts towards its own floor.
 
 ### Example Use Cases
 
