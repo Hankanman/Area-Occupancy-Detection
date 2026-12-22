@@ -3,6 +3,7 @@
 import { coverageLegend } from "./floor-plan-coverage.js";
 import { liveLayer } from "./floor-plan-live.js";
 import { guideFloors, osmLayer, outlineLegend } from "./floor-plan-osm.js";
+import { moveBar, moving, osmMoveLayer } from "./floor-plan-osm-move.js";
 import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-plan-opening-edit.js";
 import { openingsLayer } from "./floor-plan-openings.js";
 import { focusedDevice, placementsLayer } from "./floor-plan-placements.js";
@@ -28,6 +29,7 @@ const EDIT_MARGIN = 1.5;
 export function renderDrawn(el) {
   const plan = el._plan;
   const editing = el._outlines;
+  el._osmMove = moving(el);
   // Redrawing replaces the handles: focus goes back to the same one. A
   // length, width or name being typed is kept too.
   const typing = editing ? el.shadowRoot.activeElement : null;
@@ -88,7 +90,7 @@ export function renderDrawn(el) {
         <section class="floor">
           ${title}
           <div class="scroller">
-            <div class="plan" data-floor="${escape(floor.id)}" data-width="${width}" style="width:${width}px; height:${height}px">
+            <div class="plan${el._osmMove ? " osm-moving" : ""}" data-floor="${escape(floor.id)}" data-width="${width}" style="width:${width}px; height:${height}px">
               <svg class="drawn${floor.picture && !floor.picture.hidden ? ` with-picture${el._pic?.open === floor.id ? " tracing" : ""}` : ""}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
                 <defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
                   <rect width="7" height="7" fill="var(--card-background-color, #fff)"></rect>
@@ -117,7 +119,7 @@ export function renderDrawn(el) {
   // The bar above the plan stays as it is mid-drag, for the same reason:
   // another height would move the plan, and that would read as a drag.
   if (!el._dragging) {
-    el._bar = editing ? `<div class="note" role="status">${escape(el._note || "")}</div>${openingBar(el) || outlineBar(el, addButtons(), roomControls(el))}` : "";
+    el._bar = editing ? `<div class="note" role="status">${escape(el._note || "")}</div>${moveBar(el) || openingBar(el) || outlineBar(el, addButtons(), roomControls(el))}` : "";
   }
   el.shadowRoot.innerHTML = `
       ${el._bar ?? ""}
@@ -292,7 +294,7 @@ const roomsLayer = {
  * using them in the plain view (#937) is the layer over that. A room being
  * drawn (#942) is last, to take each press.
  */
-export const DRAWN_LAYERS = [pictureLayer, osmLayer, groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, traceLayer];
+export const DRAWN_LAYERS = [pictureLayer, osmLayer, groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, osmMoveLayer, traceLayer];
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {

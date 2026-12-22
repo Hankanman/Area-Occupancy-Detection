@@ -79,7 +79,7 @@ globalThis.window = globalThis;
 window.customCards = [];
 
 const panelDir = "../../custom_components/area_occupancy/frontend/panel";
-const { AodOsmOutline, FACTORY_HOME, NOT_FOUND, consent, guideBase, guideFloors, homeOf, osmLayer, mountOutline, outlineLegend, problem } =
+const { AodOsmOutline, FACTORY_HOME, NOT_FOUND, consent, guideFloors, homeOf, osmLayer, mountOutline, outlineLegend, problem } =
   await import(`${panelDir}/floor-plan-osm.js`);
 const { TileMap, project, unproject, tilesInView } = await import(`${panelDir}/tile-map.js`);
 const { toDegrees, toUnits } = await import(`${panelDir}/tile-buildings.js`);
@@ -551,7 +551,7 @@ test("an outline is a guide on the drawn plan, rooms or none, with its credit", 
   assert.deepEqual(osmLayer.points({ _plan: { building } }, { id: "aod-osm" }), box(8, 6));
 });
 
-test("the guide is on the lowest floor with rooms, and the one being edited", () => {
+test("the guide is on every floor, at the same place, plain or edited", () => {
   const room = (id, outdoor) => ({ id, name: id, outdoor, points: [[1, 1], [3, 1], [3, 3], [1, 3]] });
   const floors = [
     { id: "up", elevation: 2.5, rooms: [room("u")], openings: [] },
@@ -573,14 +573,13 @@ test("the guide is on the lowest floor with rooms, and the one being edited", ()
     return { guided: sections.map((s) => s.includes("osm-guide")), frames: el._frames };
   };
   const plain = draw(false, null);
-  assert.deepEqual(plain.guided, [false, true, false]);
-  // Upstairs is framed on its own rooms; the ground floor takes the outline.
-  assert.ok(plain.frames.up.width < plain.frames.ground.width);
+  assert.deepEqual(plain.guided, [true, true, true]);
+  // Every floor is framed to take it.
+  assert.ok(plain.frames.up.width >= 8 * 72);
   const picked = draw(true, "u");
-  assert.deepEqual(picked.guided, [true, true, false]);
+  assert.deepEqual(picked.guided, [true, true, true]);
   // Picking a room doesn't reframe its floor.
   assert.equal(picked.frames.up.width, draw(true, null).frames.up.width);
-  assert.equal(guideBase({ floors: [] }), "aod-osm");
 });
 
 test("an outline's extra width doesn't stack the floors", () => {
@@ -727,14 +726,6 @@ test("a redraw of the card keeps the map; leaving during a save lets it finish",
   assert.match(made.html(), /still loading/);
 });
 
-test("the guide shows on the floor a room is being drawn on", () => {
-  const outline = { settings: {}, floors: [{ id: "g", elevation: 0, rooms: [{ id: "r", points: box(3, 3) }] }], osm_outline: { points: box(8, 6) } };
-  const svg = (trace, id) => osmLayer.svg({ _plan: { building: outline }, _trace: trace }, { floor: { id, rooms: [] }, origin: { x: 0, z: 0 } });
-  assert.match(svg({ floor: "up" }, "up"), /osm-guide/);
-  assert.equal(svg({ floor: "up" }, "loft"), "");
-  assert.equal(svg(null, "up"), "");
-});
-
 test("remove is asked about first, and sends only when confirmed", async () => {
   const { el, press, html } = element();
   el.outline = { points: box(8, 6) };
@@ -875,4 +866,58 @@ test("the guide takes no presses, is hidden from readers, and the panel keeps it
   assert.match(el.shadowRoot.innerHTML, /:host \{[^}]*margin-block-start/);
   press("open");
   assert.match(el.shadowRoot.body.innerHTML, /Agree and show the map/);
+});
+
+test("moving the outline is offered beside removing it", () => {
+  serve();
+  const { el, html, press } = element();
+  el.outline = { points: box(8, 6) };
+  assert.match(html(), /data-osm="move">Move the outline<\/ha-button><ha-button[^>]*data-osm="remove"/);
+  const sent = [];
+  el.dispatchEvent = (event) => sent.push(event.type);
+  press("move");
+  assert.deepEqual(sent, ["osm-move"]);
+  el.removeOnly = true;
+  assert.doesNotMatch(html(), /data-osm="move"/);
+});
+
+test("moves go one at a time, and a refused or lost one shows what's stored", async () => {
+  const Panel = defined.get("area-occupancy-panel");
+  const calls = [];
+  const listeners = [];
+  const said = [];
+  let fetched = 0;
+  const panel = Object.assign(Object.create(Panel.prototype), {
+    _plan: {},
+    _hass: {
+      callWS: (message) => new Promise((resolve, reject) => calls.push({ message, resolve, reject })),
+      connection: { addEventListener: (type, fn) => listeners.push([type, fn]), removeEventListener: () => listeners.pop() },
+    },
+    _planElement: () => ({ outlineRefused: (text, seq) => said.push([seq, text]) }),
+    _fetchPlan: () => (fetched += 1),
+  });
+  const first = panel._moveOsmOutline({ seq: 1, points: box(8, 6), dx: 1, dz: 0, turns: 0 });
+  const second = panel._moveOsmOutline({ seq: 2, points: box(8, 6), dx: 0, dz: 1, turns: 0 });
+  await settle();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].message, { type: "area_occupancy/floor_plan/osm_move", points: box(8, 6), dx: 1, dz: 0, turns: 0 });
+  calls[0].reject({ code: "conflict", message: "The outline has changed since" });
+  await first;
+  await settle();
+  // Not until the last is in; then the server's own plan.
+  assert.deepEqual([calls.length, fetched], [2, 0]);
+  assert.deepEqual(said, [[1, "The outline has changed since"]]);
+  calls[1].resolve({});
+  await second;
+  assert.equal(fetched, 1);
+  assert.equal(listeners.length, 0);
+  // The reply lost with the connection: asked again once it's back.
+  const lost = panel._moveOsmOutline({ seq: 3, points: box(8, 6), dx: 1, dz: 0, turns: 0 });
+  await settle();
+  calls[2].reject({ error: { code: 3 } });
+  await lost;
+  assert.equal(listeners.length, 1);
+  const before = fetched;
+  listeners[0][1]();
+  assert.deepEqual([fetched, listeners.length], [before + 1, 0]);
 });

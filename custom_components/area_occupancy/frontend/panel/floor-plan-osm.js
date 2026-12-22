@@ -63,34 +63,24 @@ export function guideFloors(floors, building) {
   return [{ id: GUIDE_FLOOR, name: "", icon: null, openings: [], rooms: [] }];
 }
 
-/**
- * The floor the outline belongs to: the lowest with a room indoors, as the
- * server centres it there; without one, the lowest with anything to draw.
- */
-export function guideBase(building) {
-  const floors = [...(building?.floors ?? [])].sort((a, b) => (a.elevation ?? 0) - (b.elevation ?? 0));
-  const floor =
-    floors.find((f) => (f.rooms ?? []).some((r) => !r.outdoor)) ??
-    floors.find((f) => f.rooms?.length || (f.plan_image && !f.plan_image.hidden));
-  return floor?.id ?? GUIDE_FLOOR;
-}
+/** The outline as drawn: moved already, while a move is being kept. */
+export const shownOutline = (el) => el._osmDraft ?? outlineOf(el._plan?.building);
 
 /**
- * A quiet guide under the rooms, over any picture: on the lowest floor, and
- * on the one being edited. Only the first is framed for it, so picking a
- * room moves nothing.
+ * A quiet guide under the rooms, over any picture, at the same place on every
+ * floor. While shapes are edited its line can be dragged, wherever nothing
+ * else is on top of it (floor-plan-osm-move.js).
  */
 export const osmLayer = {
-  points(el, floor) {
-    const building = el._plan.building;
-    return floor.id === guideBase(building) ? (outlineOf(building) ?? []) : [];
+  points(el) {
+    return shownOutline(el) ?? [];
   },
   svg(el, { floor, origin, editing }) {
-    const points = outlineOf(el._plan.building);
-    const drawing = el._trace?.floor === floor.id;
-    const edited = drawing || (editing && (floor.id === el._pic?.open || floor.rooms.some((r) => r.id === el._outlineRoom)));
-    if (!points || !(edited || floor.id === guideBase(el._plan.building))) return "";
-    return `<path class="osm-guide" d="${pathOf(points, origin, PX_PER_M)}" aria-hidden="true"></path>`;
+    const points = shownOutline(el);
+    if (!points) return "";
+    const d = pathOf(points, origin, PX_PER_M);
+    const grab = editing && !el._osmMove && !el._trace && el._pic?.open !== floor.id;
+    return `${grab ? `<path class="osm-hit" d="${d}" aria-hidden="true"></path>` : ""}<path class="osm-guide" d="${d}" aria-hidden="true"></path>`;
   },
 };
 
@@ -239,7 +229,7 @@ export class AodOsmOutline extends Base {
       body.innerHTML = `<div class="actions">
           ${this._only
             ? `<span>Area Occupancy still holds your home's position, from a house outline on its own plan.</span>${remove}`
-            : `<ha-button appearance="plain" data-osm="open">Use my house's outline</ha-button>${this._outline ? remove : ""}`}
+            : `<ha-button appearance="plain" data-osm="open">Use my house's outline</ha-button>${this._outline ? `<ha-button appearance="plain" data-osm="move">Move the outline</ha-button>${remove}` : ""}`}
         </div>${alert}`;
     } else if (this._view === "consent") {
       body.innerHTML = `${consent()}${alert}`;
@@ -436,6 +426,7 @@ export class AodOsmOutline extends Base {
     const action = event.target.closest?.("[data-osm]")?.dataset.osm;
     if (action === "open") this._open();
     else if (action === "close") this._close();
+    else if (action === "move") this.dispatchEvent(new CustomEvent("osm-move", { bubbles: true, composed: true }));
     else if (action === "agree") this._agree();
     else if (action === "remove") this._confirm(true);
     else if (action === "keep") this._confirm(false);

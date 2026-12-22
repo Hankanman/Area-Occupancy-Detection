@@ -65,6 +65,7 @@ const FLOOR_PLAN = "area_occupancy/floor_plan";
 const FLOOR_PLAN_SAVE = "area_occupancy/floor_plan/save";
 const FLOOR_PLAN_DISMISS = "area_occupancy/floor_plan/dismiss_suggestion";
 const FLOOR_PLAN_OUTLINE = "area_occupancy/floor_plan/save_outline";
+const FLOOR_PLAN_OSM_MOVE = "area_occupancy/floor_plan/osm_move";
 const FLOOR_PLAN_OPENING = "area_occupancy/floor_plan/save_opening";
 const FLOOR_PLAN_DELETE_OPENING = "area_occupancy/floor_plan/delete_opening";
 const FLOOR_PLAN_DELETE_ROOM = "area_occupancy/floor_plan/delete_room";
@@ -1305,6 +1306,8 @@ class AreaOccupancyPanel extends HTMLElement {
     this._content.addEventListener("room-delete", (event) => this._deleteRoom(event.detail ?? {}));
     this._content.addEventListener("floor-resketch", (event) => this._resketchFloor(event.detail ?? {}));
     this._content.addEventListener("plan-device", (event) => onPlanDevice(this, event.detail ?? {}));
+    this._content.addEventListener("osm-move", () => this._planElement()?.moveOutline());
+    this._content.addEventListener("outline-move", (event) => this._moveOsmOutline(event.detail ?? {}));
     this._content.addEventListener("osm-changed", () => {
       this._plan.revision = (this._plan.revision ?? 0) + 1;
       this._fetchPlan();
@@ -2958,6 +2961,29 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!more) return;
     await this._fetchPlan();
     this._planElement()?.askAgain(floorId, seq);
+  }
+
+  /**
+   * Keep a move of the house outline (#948). One at a time: each says what it
+   * moved from, which is what the one before it left.
+   */
+  _moveOsmOutline({ seq, ...move }) {
+    const before = this._osmMoving ?? Promise.resolve();
+    const send = () => {
+      this._osmMoving = before.catch(() => {}).then(() => this._hass.callWS({ type: FLOOR_PLAN_OSM_MOVE, ...move }));
+      return this._osmMoving;
+    };
+    return this._changePlan(send, seq, undefined, (_, err) => {
+      // The fetch that follows may find no connection: ask again when there is one.
+      if (connectionLost(err)) {
+        const { connection } = this._hass;
+        const ready = () => {
+          connection.removeEventListener("ready", ready);
+          this._fetchPlan();
+        };
+        connection.addEventListener("ready", ready);
+      }
+    });
   }
 
   /** Place a door or window, or keep a change to one; the server checks it. */

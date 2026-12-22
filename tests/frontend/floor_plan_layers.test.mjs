@@ -14,6 +14,7 @@ const { roomEditLayer } = await import("../../custom_components/area_occupancy/f
 const { resketchLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-resketch.js");
 const { pictureEditLayer, pictureLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-picture.js");
 const { osmLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-osm.js");
+const { osmMoveLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-osm-move.js");
 
 /** A target whose closest() finds `match` for the one selector given. */
 const on = (selector, match) => ({ closest: (s) => (s === selector ? match : null) });
@@ -33,7 +34,8 @@ test("openings are drawn over the rooms, the editors over them, devices on top",
   // a picture being placed takes its presses before any of them, and devices
   // are offered theirs first of all. Using them (#937) is over placing them,
   // and a room being drawn (#942) is over both.
-  assert.deepEqual(DRAWN_LAYERS.slice(-8, -1), [outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer]);
+  // Moving the house outline (#948) takes every press on the plan while on.
+  assert.deepEqual(DRAWN_LAYERS.slice(-9, -1), [outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, osmMoveLayer]);
   assert.equal(DRAWN_LAYERS.at(-1), traceLayer);
 });
 

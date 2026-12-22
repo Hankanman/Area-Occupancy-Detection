@@ -78,7 +78,14 @@ AOD reads NeonPlan's plan and **never changes it**. Change it in NeonPlan, and t
 4. The building at your home position is outlined. If it isn't your house, click the right one on the map. With the keyboard: arrows move, plus and minus zoom, and Enter picks the building at the centre.
 5. Press **Use this outline**.
 
-No room moves. **Remove the outline** takes it off again.
+The outline shows on every floor, in the same place. It's centred on your rooms at first, so line it up:
+
+- In **Edit plan**, drag its dashed line. Its walls line up with the walls of the rooms on that floor; hold **Shift** to move it freely. **Escape** during a drag puts it back.
+- If rooms cover the line, press **Move the outline**: now a drag anywhere on the plan moves it. The arrow keys move it 5 cm, or 1 cm with **Shift**.
+- If it's a quarter turn out from how you drew your rooms, press **Turn** there.
+- Press **Done moving**, or Escape.
+
+Only the outline moves, never your rooms, doors or devices. **Remove the outline** takes it off again.
 
 - **New homes are often not on the map yet.** Draw your rooms without it, or trace them from a [picture](#2-a-picture-of-your-plan).
 - A terrace or a block may be drawn on the map as one building, and then the outline is the whole of it.

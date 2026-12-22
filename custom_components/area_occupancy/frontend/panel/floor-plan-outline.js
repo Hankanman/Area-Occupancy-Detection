@@ -196,7 +196,7 @@ function inFrame(el, event, floorId) {
  * How far a room may go: its middle stays inside the floor's frame, whichever
  * end it's held by, so it's never lost from sight.
  */
-function middleInFrame(el, floorId, points, by) {
+export function middleInFrame(el, floorId, points, by) {
   const frame = el._frames[floorId];
   return ["x", "z"].map((side, axis) => {
     const own = points.map((p) => p[axis]);
