@@ -12,8 +12,9 @@ globalThis.CustomEvent ??= class {
 const PANEL = "../../custom_components/area_occupancy/frontend/panel";
 const { outlineLayer } = await import(`${PANEL}/floor-plan-outline.js`);
 const { slanted, traceLayer } = await import(`${PANEL}/floor-plan-trace.js`);
-const { moveRoom, snapTo } = await import(`${PANEL}/outline-edit.js`);
+const { houseLines, moveRoom, snapTo } = await import(`${PANEL}/outline-edit.js`);
 
+const mm = (v) => Math.round(v * 1000) / 1000;
 const box = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
 /** Walls at x -0.5 and 9, z -0.5 and 4.2: none on the grid's or a room's. */
 const HOUSE = box(-0.5, -0.5, 9, 4.2);
@@ -191,9 +192,49 @@ test("a wall running alongside the outline's lines up, though no corner is near"
   const house = box(3.4, -0.5, 9, 4.2);
   assert.deepEqual(moveDown(element({ outline: house }), 4.14), box(0, 1.2, 3, 4.2));
   assert.deepEqual(wallDown(element({ outline: house }), 4.14), box(0, 0, 3, 4.2));
-  // A wall a few centimetres off level still counts along its length.
-  const rough = [[-0.5, -0.5], [9, -0.5], [9, 4.26], [-0.5, 4.2]];
-  assert.deepEqual(wallDown(element({ outline: rough }), 4.14), box(0, 0, 3, 4.2));
+});
+
+/** A house whose 12 m bottom wall leans `degrees`, from z = 5 at x = 0. */
+const leaning = (degrees) => [[0, -3], [12, -3], [12, 5 + 12 * Math.tan((degrees * Math.PI) / 180)], [0, 5]];
+/** Where that wall is at `x`, to the centimetre. */
+const wallAt = (degrees, x) => Math.round((5 + x * Math.tan((degrees * Math.PI) / 180)) * 100) / 100;
+const nothing = { xs: [], zs: [] };
+
+test("a long wall a little off level is caught all along, where it is beside the room", () => {
+  for (const degrees of [0.48, 1.9, -1.9]) {
+    const house = leaning(degrees);
+    for (const x of [0.3, 5, 9.7]) {
+      const on = wallAt(degrees, x + 1);
+      // A room 2 m wide, its bottom edge let go 6 cm short: level, on the wall.
+      const moved = moveRoom(box(x, 1, x + 2, on - 0.06), [0, 0], nothing, false, house);
+      assert.deepEqual(moved, box(x, mm(1.06), x + 2, on), `${degrees} deg moved at ${x}`);
+      assert.equal(snapTo(on - 0.06, [], 0.05, houseLines(house, 1, x, x + 2)), on, `${degrees} deg wall at ${x}`);
+      assert.equal(snapTo(wallAt(degrees, x) - 0.06, [], 0.05, houseLines(house, 1, x)), wallAt(degrees, x), `${degrees} deg corner at ${x}`);
+    }
+  }
+});
+
+test("a wall leaning more than 2 degrees is slanted: nothing along it", () => {
+  for (const degrees of [2.1, -2.1]) {
+    for (const x of [0.6, 6, 11.4]) // Only the level wall at the top answers.
+      assert.deepEqual(houseLines(leaning(degrees), 1, x), [-3], `${degrees} deg at ${x}`);
+  }
+});
+
+test("a room slid along a leaning wall follows it one way, level, and comes back where it was", () => {
+  const el = element({ outline: leaning(1.9), bare: true });
+  const from = box(1, 1, 3, 5.1);
+  const slide = (dx) => moveRoom(from, [dx, 0], nothing, false, el._plan.building.osm_outline.points);
+  let last = slide(0);
+  for (let step = 1; step <= 400; step += 1) {
+    const now = slide(step / 100);
+    assert.equal(now[2][1], now[3][1], "level");
+    assert.ok(now[2][1] >= last[2][1] && now[2][1] - last[2][1] <= 0.0101, `at ${step} cm: ${last[2][1]} to ${now[2][1]}`);
+    // A millimetre of shake doesn't shake the room's edge back.
+    assert.ok(slide(step / 100 + 0.001)[2][1] >= now[2][1]);
+    last = now;
+  }
+  assert.ok(last[2][1] > slide(0)[2][1], "it follows the wall");
 });
 
 test("a slanted wall's corner pulls only from right by it", () => {
