@@ -137,7 +137,11 @@ async def test_follows_the_chance_after_a_wait(house: House) -> None:
     """Nothing at once; then on and off as the learned chance says."""
     await house.minutes()
     assert house.lights() == ["off", "off"]
-    await house.minutes(20)
+    # The first decision comes at a random minute; count from when it does.
+    for _ in range(20):
+        await house.minutes()
+        if house.lights() == ["on", "on"]:
+            break
     assert house.lights() == ["on", "on"]
     assert house.mask() == "11"
 
