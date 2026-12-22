@@ -4,11 +4,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 globalThis.CSS ??= { escape: (s) => String(s) };
+globalThis.CSSStyleSheet ??= class {
+  replaceSync() {}
+};
+globalThis.HTMLElement ??= class {};
+globalThis.customElements ??= { get: () => undefined, define() {} };
 const panel = "../../custom_components/area_occupancy/frontend/panel";
 const cones = await import(`${panel}/floor-plan-coverage.js`);
 const { placementsLayer: layer, focusedDevice } = await import(`${panel}/floor-plan-placements.js`);
 const { liveLayer } = await import(`${panel}/floor-plan-live.js`);
 const { DRAWN_LAYERS } = await import(`${panel}/floor-plan-drawn.js`);
+const { onPlanDevice } = await import(`${panel}/device-tray.js`);
+const { drafts, findPlacement } = await import(`${panel}/floor-plan-shared.js`);
 
 const floor = () => ({ id: "g", rooms: [{ id: "r", points: [[0, 0], [4, 0], [4, 4], [0, 4]] }], openings: [] });
 const PIR = { id: "p1", floor_id: "g", x: 2, z: 1, kind: "motion", name: "Hall PIR", rotation: 0, fov: 90, reach: 2, fov_default: false, reach_default: false };
@@ -226,7 +233,8 @@ test("cancelled (Escape, a second finger), the drag saves nothing and the box go
   el._cancelDrag();
   assert.deepEqual(saves(el), []);
   assert.deepEqual(asked(el).at(-1), { do: "preview", id: "p1", field: "fov", value: null });
-  assert.equal(el._drafts.at.has("p1"), false);
+  assert.equal(el._drag, null);
+  assert.equal(findPlacement(el, "p1").fov, 90);
 
   let escape = null;
   globalThis.addEventListener = (type, fn) => (escape = fn);
@@ -305,4 +313,112 @@ test("handles only while placing, taps only in the plain view: neither takes the
 test("a camera that streams is active, as its icon is", () => {
   const hass = { states: { "camera.c": { state: "streaming", attributes: {} } } };
   assert.equal(cones.activity(hass, { ...PIR, kind: "camera", entity_id: "camera.c" }), "active");
+});
+
+/** The page's side of a plan element's saves, each held until it's answered. */
+const pageFor = (el) => {
+  const saves = [];
+  const page = {
+    _plan: { data: el._plan, devices: true },
+    _planElement: () => el,
+    _changePlan: (message, seq, kept, refused) => saves.push({ message, kept, refused }),
+  };
+  el.dispatchEvent = (e) => {
+    el.sent.push([e.type, e.detail]);
+    if (e.detail.do === "save") onPlanDevice(page, e.detail);
+  };
+  el.style = {};
+  return { saves, page };
+};
+
+test("a save refused during a second drag: cancelling shows what's stored, not the refused value", () => {
+  const el = element([PIR], { picked: "p1", plan: planNode() });
+  const { saves: held } = pageFor(el);
+  el._dragging = false;
+  cones.coneKey(el, event(handleNode("rotation"), { key: "ArrowRight" }));
+  assert.equal(findPlacement(el, "p1").rotation, 5);
+  cones.conePointerDown(el, event(handleNode("reach"), screen(2, 3)));
+  el.listeners.pointermove(screen(2, 3.5));
+  held[0].refused("No.");
+  el._cancelDrag();
+  assert.equal(findPlacement(el, "p1").rotation, 0);
+  assert.equal(findPlacement(el, "p1").reach, 2);
+});
+
+test("a refusal leaves the saves still on their way drawn", () => {
+  const el = element([PIR], { picked: "p1", plan: planNode() });
+  const { saves: held } = pageFor(el);
+  cones.coneKey(el, event(handleNode("rotation"), { key: "ArrowRight" }));
+  cones.coneKey(el, event(handleNode("fov"), { key: "ArrowUp" }));
+  held[0].refused("No.");
+  const now = findPlacement(el, "p1");
+  assert.deepEqual([now.rotation, now.fov, now.fov_default], [0, 95, false]);
+});
+
+test("changed by somebody else mid-drag: cancelling puts the box to what's stored now", () => {
+  const { el } = drag("reach", [2, 3.5]);
+  el._plan = { ...el._plan, placements: [{ ...PIR, reach: 4 }] };
+  el._cancelDrag();
+  assert.deepEqual(asked(el).at(-1), { do: "preview", id: "p1", field: "reach", value: 4 });
+  assert.equal(findPlacement(el, "p1").reach, 4);
+});
+
+test("removed by somebody else mid-drag: it ends quietly, with nothing saved", () => {
+  for (const finish of ["move", "drop"]) {
+    const { el } = drag("reach", [2, 3.5]);
+    el._plan = { ...el._plan, placements: [] };
+    if (finish === "move") {
+      el.listeners.pointermove(screen(2, 4));
+      assert.equal(el._dragging, false);
+    } else el.listeners.pointerup(up);
+    assert.deepEqual(saves(el), []);
+    assert.equal(el._drag, null);
+  }
+});
+
+test("no two handles, nor a handle and the icon, share a grab, wherever the sensor is", () => {
+  // Every edge, corner and the middle of the frame, at full size and zoomed out.
+  const places = [-1, 0, 2, 4, 5];
+  let checked = 0;
+  for (const unzoom of [1, 1 / 0.55]) {
+    for (const x of places) for (const z of places) {
+      for (const rotation of [0, 45, 90, 135, 180, 225, 270, 315]) {
+        for (const [fov, reach] of [[10, 0.5], [110, 7], [360, 50]]) {
+          const p = { ...PIR, x, z, rotation, fov, reach };
+          const spots = cones.handlePlaces(p, ORIGIN, unzoom);
+          assert.equal(spots.length, 3);
+          const all = [{ x: (x + 1) * 72, y: (z + 1) * 72, r: 16 }, ...spots.map((s) => ({ ...s, r: 14 }))];
+          for (let i = 0; i < all.length; i += 1) {
+            for (let j = i + 1; j < all.length; j += 1) {
+              const gap = Math.hypot(all[i].x - all[j].x, all[i].y - all[j].y) / unzoom;
+              assert.ok(gap >= all[i].r + 14, `${[x, z, rotation, fov, reach, unzoom]}: ${gap.toFixed(1)} px`);
+            }
+          }
+          for (const s of spots) assert.ok(s.x >= 16 * unzoom - 1e-6 && s.x <= 432 - 16 * unzoom + 1e-6 && s.y >= 16 * unzoom - 1e-6 && s.y <= 432 - 16 * unzoom + 1e-6);
+          checked += 1;
+        }
+      }
+    }
+  }
+  assert.equal(checked, 1200);
+});
+
+test("a heading turns by how far the pointer goes round, so a moved handle doesn't jump", () => {
+  // Grabbed off the heading (which is down), and moved a quarter turn round.
+  assert.equal(cones.draggedValue(PIR, "rotation", [3, 2], [1, 2]), 90);
+  assert.equal(cones.draggedValue(PIR, "rotation", [3, 1], [2, 2]), 90);
+});
+
+test("Home and End go to the lowest and highest, the heading excepted", () => {
+  const press = (field, key) => {
+    const el = element();
+    cones.coneKey(el, event(handleNode(field), { key }));
+    return saves(el)[0];
+  };
+  assert.deepEqual(press("fov", "Home"), { id: "p1", fov: 10 });
+  assert.deepEqual(press("fov", "End"), { id: "p1", fov: 360 });
+  assert.deepEqual(press("reach", "Home"), { id: "p1", reach: 0.5 });
+  assert.deepEqual(press("reach", "End"), { id: "p1", reach: 50 });
+  assert.equal(press("rotation", "Home"), undefined);
+  assert.equal(press("rotation", "End"), undefined);
 });

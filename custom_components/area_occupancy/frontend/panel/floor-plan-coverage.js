@@ -172,14 +172,61 @@ export function handleSpots(p, origin) {
   return [turn, { field: "fov", angle: p.rotation + Math.min(p.fov, 360) / 2, far: reach * 0.6 }, { field: "reach", angle: p.rotation, far: reach }];
 }
 
-/** Where a handle goes: at least a fixed way out on screen, and on the plan. */
-function place(p, { field, angle, far }, origin) {
-  const radians = ((angle + 90) * Math.PI) / 180;
-  const out = `max(${far.toFixed(1)}px, ${HANDLES[field].away}px * var(--unzoom, 1))`;
-  const along = (from, part, size) =>
-    `clamp(16px * var(--unzoom, 1), ${from.toFixed(1)}px + ${part.toFixed(4)} * ${out}, ${size.toFixed(1)}px - 16px * var(--unzoom, 1))`;
-  const left = along((p.x - origin.x) * PX_PER_M, Math.cos(radians), origin.width);
-  return `left:${left};top:${along((p.z - origin.z) * PX_PER_M, Math.sin(radians), origin.height)}`;
+// Screen pixels: the icon's and a handle's radius, what is kept between two,
+// and how near the frame's edge a handle's middle may come.
+const ICON = 16;
+const GRAB = 14;
+const APART = 1;
+const EDGE = 16;
+
+/**
+ * Where a floor's picked device has its handles, in plan pixels: {field, x, y}.
+ * Each is a fixed way out on screen at least, on the frame, and clear of the
+ * others and of the icon, so every one can be grabbed. `unzoom` is plan pixels
+ * to a screen pixel.
+ */
+export function handlePlaces(p, origin, unzoom = 1) {
+  const centre = [(p.x - origin.x) * PX_PER_M, (p.z - origin.z) * PX_PER_M];
+  const inside = (v, size) => Math.min(size - EDGE * unzoom, Math.max(EDGE * unzoom, v));
+  const at = (from, angle, far) => [
+    inside(from[0] + Math.cos(angle) * far, origin.width),
+    inside(from[1] + Math.sin(angle) * far, origin.height),
+  ];
+  const taken = [{ spot: centre, radius: ICON }];
+  const free = (spot) => taken.every((t) => Math.hypot(spot[0] - t.spot[0], spot[1] - t.spot[1]) >= (t.radius + GRAB + APART) * unzoom);
+  // The heading's first: it keeps its place, and the others make way.
+  return handleSpots(p, origin).map(({ field, angle, far }) => {
+    const wanted = at(centre, ((angle + 90) * Math.PI) / 180, Math.max(far, HANDLES[field].away * unzoom));
+    let spot = wanted;
+    // Rings round where it would be, nearest first, until one is free.
+    for (let ring = 1; !free(spot) && ring <= 24; ring += 1) {
+      for (let k = 0; k < 24 && !free(spot); k += 1) spot = at(wanted, (k * Math.PI) / 12, ring * 5 * unzoom);
+    }
+    taken.push({ spot, radius: GRAB });
+    return { field, x: spot[0], y: spot[1] };
+  });
+}
+
+const planOf = (el, floorId) => el.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(floorId)}"]`);
+const unzoomOf = (el, floorId) => 1 / (Number(planOf(el, floorId)?.dataset?.scale) || 1);
+const styleOf = ({ x, y }) => `left:${x.toFixed(1)}px;top:${y.toFixed(1)}px`;
+
+/** The picked device, while it has handles on this floor. */
+function handled(el, floorId) {
+  const p = el.devices && el.coverage && !el.holding && el.picked ? findPlacement(el, el.picked) : null;
+  return p && p.floor_id === floorId && el._frames?.[floorId] ? p : null;
+}
+
+/** Lay the handles out again, in place: after a drag's step, or a new zoom. */
+export function layoutHandles(el) {
+  for (const box of el.shadowRoot.querySelectorAll(".cone-handles")) {
+    const floorId = box.dataset.floor;
+    const p = handled(el, floorId);
+    if (!p) continue;
+    for (const place of handlePlaces(p, el._frames[floorId], unzoomOf(el, floorId))) {
+      box.querySelector(`[data-handle="${place.field}"]`)?.setAttribute("style", styleOf(place));
+    }
+  }
 }
 
 const valueText = (p, field) =>
@@ -187,10 +234,9 @@ const valueText = (p, field) =>
 
 /** The handles on a floor: the picked device's, while placing with cones shown. */
 export function handlesHtml(el, floorId) {
-  const origin = el._frames?.[floorId];
-  const p = el.devices && el.coverage && !el.holding && el.picked ? findPlacement(el, el.picked) : null;
-  if (!origin || !p || p.floor_id !== floorId) return "";
-  return handleSpots(p, origin)
+  const p = handled(el, floorId);
+  if (!p) return "";
+  return handlePlaces(p, el._frames[floorId], unzoomOf(el, floorId))
     .map((spot) => {
       const { field } = spot;
       const info = HANDLES[field];
@@ -199,7 +245,7 @@ export function handlesHtml(el, floorId) {
       const now = typeof p[field] === "number" ? ` aria-valuenow="${Number(p[field])}"` : "";
       return `<div class="cone-handle${field === "rotation" && !said(p) ? " unsaid" : ""}" role="slider" tabindex="0" data-for="${escape(p.id)}" data-handle="${field}"
           aria-label="${escape(label)}" title="${escape(label)}" aria-valuemin="${min}" aria-valuemax="${max}"${now} aria-valuetext="${escape(valueText(p, field))}"
-          style="${place(p, spot, origin)}"><ha-icon icon="${info.icon}"></ha-icon></div>`;
+          style="${styleOf(spot)}"><ha-icon icon="${info.icon}"></ha-icon></div>`;
     })
     .join("");
 }
@@ -214,7 +260,7 @@ function preview(el, id) {
   const p = findPlacement(el, id);
   const origin = el._frames[p.floor_id];
   const floor = storedFloor(el, p.floor_id);
-  const plan = el.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(p.floor_id)}"]`);
+  const plan = planOf(el, p.floor_id);
   const layer = plan?.querySelector("svg.coverage g.cones");
   if (layer && floor) {
     const [cone] = conesOf(floor, el._wall, [p]);
@@ -227,12 +273,12 @@ function preview(el, id) {
     // Sized by hand now: no longer drawn as assumed.
     node?.classList.toggle("assumed", assumed(p));
   }
-  for (const spot of handleSpots(p, origin)) {
-    const node = plan?.querySelector(handleSelector(id, spot.field));
+  layoutHandles(el);
+  for (const { field } of handleSpots(p, origin)) {
+    const node = plan?.querySelector(handleSelector(id, field));
     if (!node) continue;
-    node.setAttribute("style", place(p, spot, origin));
-    node.setAttribute("aria-valuetext", valueText(p, spot.field));
-    if (typeof p[spot.field] === "number") node.setAttribute("aria-valuenow", String(p[spot.field]));
+    node.setAttribute("aria-valuetext", valueText(p, field));
+    if (typeof p[field] === "number") node.setAttribute("aria-valuenow", String(p[field]));
   }
 }
 
@@ -251,12 +297,15 @@ const between = (a, b) => ((((a - b) % 360) + 540) % 360) - 180;
 const away = (p, at) => Math.hypot(at[0] - p.x, at[1] - p.z);
 
 /**
- * What a handle dragged from `from` to `to` (metres) says, or undefined. The
- * heading follows the pointer; the others change by how far it has moved, so
- * that a handle held off its true place doesn't jump.
+ * What a handle dragged from `from` to `to` (metres) says, or undefined. Each
+ * changes by how far the pointer has moved, so that a handle held off its true
+ * place doesn't jump; with no heading yet, the heading is where the pointer is.
  */
 export function draggedValue(p, field, from, to) {
-  if (field === "rotation") return away(p, to) < 0.05 ? undefined : limited(field, towards(p, to));
+  if (field === "rotation") {
+    if (away(p, to) < 0.05) return undefined;
+    return limited(field, said(p) ? p.rotation + between(towards(p, to), towards(p, from)) : towards(p, to));
+  }
   if (field === "reach") return limited(field, p.reach + away(p, to) - away(p, from));
   const half = (at) => Math.abs(between(towards(p, at), p.rotation ?? 0));
   return limited(field, p.fov + 2 * (half(to) - half(from)));
@@ -272,27 +321,36 @@ export function conePointerDown(el, event) {
   const from = p && metres(el, event, p.floor_id);
   if (!from) return true;
   node.focus({ preventScroll: true });
-  const before = drafts(el).get(id);
   let value;
+  // Let go of the drag: what shows is what's stored and on its way, as it is
+  // now, which may not be what it was when the drag began.
   const restore = () => {
-    if (before) drafts(el).set(id, before);
-    else drafts(el).delete(id);
+    el._drag = null;
+    const now = findPlacement(el, id);
     // What was never said, or only assumed, goes back to an empty box.
-    ask(el, { do: "preview", id, field, value: p[`${field}_default`] ? null : (p[field] ?? null) });
+    if (now) ask(el, { do: "preview", id, field, value: now[`${field}_default`] ? null : (now[field] ?? null) });
   };
   dragging(el, event, {
     move: (e) => {
+      // Removed by somebody else meanwhile: the drag just ends.
+      if (!findPlacement(el, id)) {
+        el._cancelDrag();
+        return;
+      }
       const at = metres(el, e, p.floor_id);
       const next = at ? draggedValue(p, field, from, at) : undefined;
       if (next === undefined) return;
       value = next;
-      drafts(el).set(id, { ...before, ...changes(field, value) });
+      el._drag = { id, changes: changes(field, value) };
       preview(el, id);
       ask(el, { do: "preview", id, field, value });
     },
     drop: () => {
-      if (value !== undefined && value !== p[field]) commit(el, id, field, value);
-      else if (value !== undefined) {
+      if (value === undefined) return;
+      el._drag = null;
+      const now = findPlacement(el, id);
+      if (now && value !== now[field]) commit(el, id, field, value);
+      else {
         restore();
         el._renderDrawn();
       }
@@ -316,10 +374,13 @@ export function coneKey(el, event) {
     el.shadowRoot.querySelector(`.device[data-device="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
     return true;
   }
-  if (!p || !Object.hasOwn(ARROWS, event.key)) return true;
+  // A heading goes round, so it has no lowest or highest.
+  const end = field === "rotation" ? undefined : { Home: 0, End: 1 }[event.key];
+  if (!p || (end === undefined && !Object.hasOwn(ARROWS, event.key))) return true;
   event.preventDefault();
   const step = event.shiftKey ? HANDLES[field].fine : HANDLES[field].step;
-  const value = typeof p[field] === "number" ? limited(field, p[field] + ARROWS[event.key] * step) : POINTS[event.key];
+  const value =
+    end !== undefined ? LIMITS[field][end] : typeof p[field] === "number" ? limited(field, p[field] + ARROWS[event.key] * step) : POINTS[event.key];
   if (value !== p[field]) commit(el, id, field, value);
   return true;
 }

@@ -5,7 +5,7 @@
 // width, with the bar first), never above, so nothing it shows can move the
 // plan either. It outlives the card's redraws, keeping the search and filter.
 
-import { escape } from "./floor-plan-shared.js";
+import { escape, redraft } from "./floor-plan-shared.js";
 import { coverageOn } from "./floor-plan-coverage.js";
 import { dragging } from "./floor-plan-outline.js";
 import { deviceSelector, planPoint } from "./floor-plan-placements.js";
@@ -721,7 +721,8 @@ export function onPlanDevice(page, detail) {
       state.note = error;
       failed?.();
       const plan = page._planElement();
-      if (plan) plan._drafts = null; // back where the server has it
+      // Back where the server has it, but for saves still on their way.
+      if (plan) redraft(plan, state.pending ?? []);
       refresh(page);
       return true;
     });
@@ -770,10 +771,18 @@ export function onPlanDevice(page, detail) {
     syncDevices(page);
     const moved = "x" in detail.placement;
     const name = named(placed(detail.placement.id));
+    const pending = (state.pending ??= new Set());
+    pending.add(detail.placement);
     change(
       { type: SAVE, placement: detail.placement },
-      () => moved && (state.say = `${name} moved.`),
-      () => state.tray?.forget(Object.keys(detail.placement))
+      () => {
+        pending.delete(detail.placement);
+        if (moved) state.say = `${name} moved.`;
+      },
+      () => {
+        pending.delete(detail.placement);
+        state.tray?.forget(Object.keys(detail.placement));
+      }
     );
   } else if (action === "delete" && detail.id) {
     const name = named(placed(detail.id));

@@ -22,6 +22,7 @@
 // floor-plan-styles.js and floor-plan-shared.js serve them all.
 
 import { toSaved } from "./floor-layout.js";
+import { layoutHandles } from "./floor-plan-coverage.js";
 import { drawnEvent, drawnStates, drawnUpdate, renderDrawn } from "./floor-plan-drawn.js";
 import { focusedHandle } from "./floor-plan-outline.js";
 import { ROW_GAP_PX, centre, roomState } from "./floor-plan-shared.js";
@@ -145,6 +146,8 @@ class AodFloorPlan extends HTMLElement {
       // And a device's icon stays one size.
       plan.style.setProperty("--unzoom", String(1 / scale));
     }
+    // The cones' handles keep apart in screen pixels, so the zoom moves them.
+    layoutHandles(this);
   }
 
   /** The floor_plan command's result: floors, areas, saved rooms. */
@@ -371,6 +374,8 @@ class AodFloorPlan extends HTMLElement {
   /** Home Assistant, for the door and window sensors' states. */
   set hass(hass) {
     this._hass = hass;
+    // For what needs more contrast on a dark theme, which CSS can't ask.
+    this.toggleAttribute?.("dark", Boolean(hass?.themes?.darkMode));
     if (this._drawn) drawnStates(this);
   }
 

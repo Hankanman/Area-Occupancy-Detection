@@ -80,7 +80,7 @@ The plan can show what motion sensors, presence sensors and cameras can see: a c
 - A dashed edge means the field of view or range is assumed, until you say yours.
 - The plan is taken as flat: a wall of any height blocks. A door counts as open whether or not it's shut, and a window lets only a camera see through. In a plan from NeonPlan 3D, its free-standing walls block too (they aren't drawn here).
 
-While placing, select a device to turn it and size its cone on the plan: drag the round handles for heading, field of view (on the cone's edge) and range, or focus one and use the arrow keys (5° or 25 cm; with **Shift**, 1° or 5 cm). A device with no heading has a heading handle alone: drag it, or press the arrow that points the way the sensor faces. **Escape** cancels a drag.
+While placing, select a device to turn it and size its cone on the plan: drag the round handles for heading, field of view (on the cone's edge) and range, or focus one and use the arrow keys (5° or 25 cm; with **Shift**, 1° or 5 cm; **Home** and **End** give the narrowest and widest, or shortest and longest). A device with no heading has a heading handle alone: drag it, or press the arrow that points the way the sensor faces. **Escape** cancels a drag.
 
 **Cones don't affect occupancy in any way.** They are a picture to help you check where your sensors point; no probability uses them.
 

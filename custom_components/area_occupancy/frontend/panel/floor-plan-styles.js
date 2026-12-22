@@ -302,6 +302,11 @@ svg.picture { pointer-events: none; }
 .cone { fill: none; stroke: var(--primary-color); stroke-opacity: 0.6; stroke-width: 1.25;
   stroke-linejoin: round; }
 .cone.assumed { stroke-dasharray: 6 4; }
+/* A thin edge all but goes on a dark room: lighter and solid there. */
+:host([dark]) .cone { stroke: color-mix(in srgb, var(--primary-color) 75%, var(--primary-text-color)); stroke-opacity: 0.85; stroke-width: 1.5; }
+:host([dark]) .cone.active { stroke: var(--primary-color); stroke-opacity: 1; stroke-width: 3.5; }
+:host([dark]) .cone.unknown { stroke: var(--secondary-text-color); stroke-opacity: 0.7; }
+:host([dark]) .legend .k-cone:not(.active) { border-color: color-mix(in srgb, var(--primary-color) 75%, var(--primary-text-color)); }
 .cone.active { stroke-opacity: 1; stroke-width: 3.5; animation: cone-pulse 1.6s ease-in-out infinite; }
 @keyframes cone-pulse { 50% { stroke-opacity: 0.4; } }
 /* Unavailable or unknown: neither. */

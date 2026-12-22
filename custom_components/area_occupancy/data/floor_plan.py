@@ -44,6 +44,8 @@ DEFAULT_FLOOR_HEIGHT: Final = 2.5
 # Lengths beyond a kilometre from the origin are no home's.
 MAX_COORD: Final = 1000.0
 MAX_ROOM_POINTS: Final = 200
+# Free-standing walls sent to the page: far more than a home has.
+MAX_PAGE_WALLS: Final = 1000
 # The floor of the areas on no Home Assistant floor. HA slugifies floor
 # ids with underscores, so a hyphen keeps this one from meeting a floor
 # the user named "Home".
@@ -257,23 +259,31 @@ def _picked(items: list[Any], keys: tuple[str, ...]) -> list[dict[str, Any]]:
 def _page_walls(raw: object) -> list[dict[str, Any]]:
     """NeonPlan's free-standing walls, which block what a sensor sees (#938).
 
-    Their ids (openings name them) and ends only, and only ends that are points.
+    Their ids (openings name them) and ends only: ends that are points on the
+    plan, and no more walls than a drawing can use.
     """
     out: list[dict[str, Any]] = []
     for item in cast("list[object]", raw) if isinstance(raw, list) else []:
-        wall = _pick(item, ("id",))
-        if wall is None:
+        if not isinstance(item, dict):
             continue
         source = cast("dict[str, object]", item)
-        for end in ("a", "b"):
-            point = source.get(end)
-            if isinstance(point, list) and len(cast("list[object]", point)) == 2:
-                x, z = (_coord(v) for v in cast("list[object]", point))
-                if x is not None and z is not None:
-                    wall[end] = [x, z]
-        if "a" in wall and "b" in wall:
-            out.append(wall)
+        ends = [_wall_end(source.get(end)) for end in ("a", "b")]
+        if ends[0] is None or ends[1] is None:
+            continue
+        # One without a usable id still blocks: no opening can name it.
+        ident = source.get("id")
+        named = {"id": ident} if isinstance(ident, str) and ident else {}
+        out.append({**named, "a": ends[0], "b": ends[1]})
+        if len(out) == MAX_PAGE_WALLS:
+            break
     return out
+
+
+def _wall_end(raw: object) -> list[float] | None:
+    if not isinstance(raw, list) or len(cast("list[object]", raw)) != 2:
+        return None
+    x, z = (_coord(v) for v in cast("list[object]", raw))
+    return None if x is None or z is None else [x, z]
 
 
 def for_page(building: dict[str, Any]) -> dict[str, Any]:

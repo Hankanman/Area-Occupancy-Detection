@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from custom_components.area_occupancy.data.floor_plan import for_page
+from custom_components.area_occupancy.data.floor_plan import MAX_PAGE_WALLS, for_page
 from custom_components.area_occupancy.data.neonplan import (
     NEONPLAN_STORE_KEY,
     parse_neonplan,
@@ -240,6 +240,9 @@ def test_the_page_gets_free_standing_walls_for_sensor_coverage() -> None:
         {"id": "w_2", "a": [0, "x"], "b": [1, 1]},
         {"id": "w_3", "a": [10**400, 0], "b": [1, 1]},
         {"id": "w_4", "a": [0, 0]},
+        {"id": 7, "a": [3, 3], "b": [4, 3]},
+        {"id": {"secret": 1}, "a": [3, 4], "b": [4, 4]},
+        {"id": "w_5", "a": [0, 0], "b": [5000, 0]},
         "not a wall",
     ]
     floor["wall_heights"] = {"r_0a1b2c3d": [1.0]}
@@ -249,6 +252,25 @@ def test_the_page_gets_free_standing_walls_for_sensor_coverage() -> None:
 
     ground = for_page(read.building)["floors"][0]
 
-    assert ground["walls"] == [{"id": "w_1", "a": [0.0, 1.0], "b": [2.0, 1.0]}]
+    assert ground["walls"] == [
+        {"id": "w_1", "a": [0.0, 1.0], "b": [2.0, 1.0]},
+        {"a": [3.0, 3.0], "b": [4.0, 3.0]},
+        {"a": [3.0, 4.0], "b": [4.0, 4.0]},
+    ]
     assert "wall_heights" not in ground
     assert read.building == before
+
+
+def test_the_page_is_sent_no_more_walls_than_a_drawing_can_use() -> None:
+    store = neonplan_store()
+    floor = store["data"]["building"]["floors"][0]
+    floor["walls"] = [
+        {"id": f"w_{i}", "a": [0, i / 100], "b": [1, i / 100]}
+        for i in range(MAX_PAGE_WALLS + 5)
+    ]
+    read = parse_neonplan(store)
+    assert read.building is not None
+
+    walls = for_page(read.building)["floors"][0]["walls"]
+
+    assert len(walls) == MAX_PAGE_WALLS
