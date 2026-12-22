@@ -78,6 +78,10 @@ GROUND_ROOMS = [
     {"id": "r_pantry", "name": "Pantry", "area_id": None, "points": rect(0, 3.1, 4, 5)},
 ]
 
+# A den (no area) under the lounge, and the door to it.
+DEN = {"id": "r_den", "name": "Den", "area_id": None, "points": rect(6.1, 3.1, 10, 5)}
+DEN_DOOR = door("d_den", "r_lounge", 2, 1.5)
+
 
 def test_a_door_joins_the_rooms_either_side_of_its_wall() -> None:
     building = plan(
@@ -136,9 +140,8 @@ def test_the_far_room_must_be_within_a_wall() -> None:
 def test_suggestions_where_the_doors_and_the_neighbours_disagree() -> None:
     building = plan(
         ground=(
-            GROUND_ROOMS,
-            # The lounge's own door leads outside.
-            [door("d1", "r_kitchen", 1, 1.5), door("d2", "r_lounge", 1, 1.5)],
+            [*GROUND_ROOMS, DEN],
+            [door("d1", "r_kitchen", 1, 1.5), DEN_DOOR],
         ),
         first=(
             [
@@ -189,19 +192,62 @@ def test_no_question_while_the_doors_are_still_being_drawn() -> None:
     # One press on "Not neighbours" changes the areas' settings, so the first
     # door drawn mustn't put every other pair on the floor in doubt.
     neighbours = {"kitchen": ["hall"], "hall": ["kitchen", "lounge"], "lounge": []}
-    first = [door("d1", "r_kitchen", 1, 1.5)]
-    assert neighbour_suggestions(plan(ground=(GROUND_ROOMS, first)), neighbours) == []
-    # A window isn't a door, nor does it finish the floor.
-    window = door("w1", "r_lounge", 1, 1.5, type="window")
-    assert (
-        neighbour_suggestions(plan(ground=(GROUND_ROOMS, [*first, window])), neighbours)
-        == []
-    )
-    # Every room has its door now, so the missing one is worth asking about.
-    done = plan(ground=(GROUND_ROOMS, [*first, door("d2", "r_lounge", 1, 1.5)]))
-    assert [s["key"] for s in neighbour_suggestions(done, neighbours)] == [
-        "no_door:hall|lounge"
+    first = door("d1", "r_kitchen", 1, 1.5)
+
+    def asked(*openings: dict[str, Any], **floors: Any) -> list[str]:
+        building = plan(ground=([*GROUND_ROOMS, DEN], [*openings]), **floors)
+        return [s["key"] for s in neighbour_suggestions(building, neighbours)]
+
+    assert asked(first) == []
+    # Nor do a window, a front door or a garage door finish a room: each is
+    # often drawn before the doors inside.
+    for kind in ("window", "door", "garage"):
+        assert asked(first, door("out", "r_lounge", 1, 1.5, type=kind)) == []
+    # A door in the lounge's room upstairs says nothing about this floor.
+    upstairs = [
+        {**GROUND_ROOMS[2], "id": "u_lounge"},
+        {**DEN, "id": "u_den"},
     ]
+    assert asked(first, first=(upstairs, [{**DEN_DOOR, "room_id": "u_lounge"}])) == []
+    # Every room has a door inside now, so the missing one is worth asking about.
+    assert asked(first, DEN_DOOR) == ["no_door:hall|lounge"]
+
+
+def test_a_garden_without_a_door_keeps_no_question_back() -> None:
+    garden = {
+        "id": "r_garden",
+        "name": "Garden",
+        "area_id": "garden",
+        "outdoor": True,
+        "points": rect(0, 6, 10, 9),
+    }
+    building = plan(
+        ground=(
+            [*GROUND_ROOMS, DEN, garden],
+            [door("d1", "r_kitchen", 1, 1.5), DEN_DOOR],
+        )
+    )
+    neighbours = {"kitchen": ["garden"], "hall": ["lounge"], "lounge": [], "garden": []}
+    assert "no_door:hall|lounge" in [
+        s["key"] for s in neighbour_suggestions(building, neighbours)
+    ]
+
+
+def test_rooms_joined_through_an_untracked_landing_are_not_questioned() -> None:
+    # The hall isn't an AOD area: kitchen and lounge meet there, and people
+    # walk between them, so they're rightly neighbours.
+    rooms = [
+        *GROUND_ROOMS,
+        {"id": "r_bath", "area_id": "bath", "points": rect(10.1, 0, 12, 3)},
+    ]
+    doors = [
+        door("d1", "r_kitchen", 1, 1.5),
+        door("d2", "r_lounge", 3, 1.5),
+        door("d3", "r_lounge", 1, 1.5),
+    ]
+    neighbours = {"kitchen": ["lounge", "bath"], "lounge": ["bath"], "bath": []}
+    suggestions = neighbour_suggestions(plan(ground=(rooms, doors)), neighbours)
+    assert [s["key"] for s in suggestions] == ["no_door:bath|kitchen"]
 
 
 def test_only_aod_areas_are_suggested() -> None:

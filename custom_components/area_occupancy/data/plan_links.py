@@ -164,8 +164,8 @@ def room_beyond(
 
 def _doors(
     building: Mapping[str, Any],
-) -> Iterator[tuple[str, Mapping[str, Any], str | None, str | None]]:
-    """Each door people walk through: its floor, and the areas either side."""
+) -> Iterator[tuple[str, Mapping[str, Any], Mapping[str, Any], Mapping[str, Any]]]:
+    """Each door between two rooms: its floor, itself, and the rooms."""
     reach = wall_reach(building)
     for floor in dicts(building.get("floors")):
         rooms: list[Mapping[str, Any]] = [
@@ -184,12 +184,8 @@ def _doors(
             other = room_beyond(
                 opening, room, [r for r in rooms if r is not room], reach
             )
-            yield (
-                floor["id"],
-                opening,
-                room.get("area_id"),
-                other.get("area_id") if other else None,
-            )
+            if other is not None:
+                yield floor["id"], opening, room, other
 
 
 def door_links(building: Mapping[str, Any]) -> list[Link]:
@@ -199,7 +195,8 @@ def door_links(building: Mapping[str, Any]) -> list[Link]:
     doors between two rooms of one area, join nothing here.
     """
     found: dict[tuple[str, str, str], list[str]] = {}
-    for floor, opening, a, b in _doors(building):
+    for floor, opening, room, other in _doors(building):
+        a, b = room.get("area_id"), other.get("area_id")
         if not a or not b or a == b:
             continue
         first, second = sorted((a, b))
@@ -279,10 +276,11 @@ def neighbour_suggestions(
     - ``no_door``: two neighbours both on one floor of the plan, where that
       floor has doors joining areas, and no door joins them: a door missing
       from the plan, or a neighbour that isn't one. Asked only once every
-      area there with a neighbour on that floor has a door of some kind:
-      until then the doors are still being drawn, and their absence says
-      nothing. Neighbours on different floors (by the stairs) are never
-      questioned.
+      area indoors there with a neighbour on that floor has a door into
+      another room on it: until then the doors are still being drawn, and
+      their absence says nothing. Never asked of two areas with doors into
+      the same room that isn't an AOD area (a landing), nor of neighbours
+      on different floors (by the stairs).
 
     ``skip`` holds dismissed suggestions' keys. An area with rooms on two
     floors is placed on the first (in the plan's floor order), which can
@@ -314,24 +312,42 @@ def neighbour_suggestions(
                 }
             )
     floor_of: dict[str, str] = {}
+    outdoor: set[str] = set()
     for floor in dicts(building.get("floors")):
         for room in dicts(floor.get("rooms")):
             area: object = room.get("area_id")
             if isinstance(area, str) and area in known:
                 _ = floor_of.setdefault(area, str(floor["id"]))
+                if room.get("outdoor"):
+                    outdoor.add(area)
     joined = {link.floor for link in links}
-    with_door = {area for _, _, *areas in _doors(building) for area in areas if area}
+    with_door: set[tuple[str, str]] = set()
+    # The areas with a door into each room that isn't an AOD area.
+    around: dict[tuple[str, str], set[str]] = {}
+    for floor, _, one, two in _doors(building):
+        for room, other in ((one, two), (two, one)):
+            area = room.get("area_id")
+            if not isinstance(area, str) or area not in known:
+                continue
+            with_door.add((area, floor))
+            if other.get("area_id") not in known:
+                around.setdefault((floor, other["id"]), set()).add(area)
     together = [
         (a, b)
         for a, b in sorted(configured)
         if a in floor_of and floor_of[a] == floor_of.get(b)
     ]
     unfinished = {
-        floor_of[area] for pair in together for area in pair if area not in with_door
+        floor_of[area]
+        for pair in together
+        for area in pair
+        if area not in outdoor and (area, floor_of[area]) not in with_door
     }
     for a, b in together:
         floor = floor_of[a]
         if (a, b) in linked or floor not in joined or floor in unfinished:
+            continue
+        if any({a, b} <= areas for areas in around.values()):
             continue
         key = suggestion_key("no_door", a, b)
         if key not in skip:

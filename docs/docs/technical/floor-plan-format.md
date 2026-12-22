@@ -227,12 +227,12 @@ A device's radios are listed apart from its kind, as it can have several:
 
 The plan's doors say which areas people can walk between. A door or garage door on a room's edge (NeonPlan's doorless passage counts as a door) joins that room to the room just beyond the wall. The two areas count as neighbours on the plan when both are AOD areas and the far room is within the outside wall's thickness. Windows join nothing, and nor does a wall with no opening, however long it is. Where rooms lie over each other (a NeonPlan garden under the house), an indoor room is preferred.
 
-Only direct doors count. A door from an AOD area into a room AOD doesn't track (a hallway, say) joins nothing, so two AOD areas on either side of that hallway aren't suggested as neighbours. A floor whose doors all lead to such rooms has no doors between AOD areas, so raises no questions. Where a floor does have one, two configured neighbours that only connect through the hallway are offered as **No door**, which can be dismissed.
+Only direct doors count. A door from an AOD area into a room AOD doesn't track (a hallway, say) joins nothing, so two AOD areas on either side of that hallway aren't suggested as neighbours. A floor whose doors all lead to such rooms has no doors between AOD areas, so raises no questions. Two configured neighbours with doors into the same untracked hallway are never questioned: people do walk between them.
 
 AOD compares these with each area's configured neighbours and offers the differences as suggestions:
 
 - **Add:** a door joins two areas that aren't neighbours.
-- **No door:** two neighbours sit on one floor of the plan, and no door joins them. The plan may be missing a door, or they may not really be neighbours. Neighbours on different floors are never questioned, as stairs aren't drawn as doors. A floor with no doors drawn raises no questions either.
+- **No door:** two neighbours sit on one floor of the plan, and no door joins them. The plan may be missing a door, or they may not really be neighbours. Neighbours on different floors are never questioned, as stairs aren't drawn as doors. It is asked only once some door on the floor joins two areas, and every indoor area there with a neighbour on that floor has a door into another room on it. Until then the doors are still being drawn. Doors to the outside and windows don't count.
 
 Nothing changes until you choose to apply a suggestion, which saves through the area's own settings and keeps neighbours mutual. A dismissed suggestion is remembered in AOD's own plan file, under `dismissed_neighbours`, and isn't offered again. This holds even while NeonPlan's plan is the one drawn.
 
