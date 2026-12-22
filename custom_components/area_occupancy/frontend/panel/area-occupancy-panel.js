@@ -29,6 +29,7 @@
  */
 
 import { panelStyles } from "./styles.js";
+import { accuracyHtml, accuracyStyle, toggleRow } from "./accuracy.js";
 import {
   DEFAULT_RANGE,
   RANGES,
@@ -98,8 +99,6 @@ const RANGE_STORAGE_KEY = "area-occupancy-timeline-range";
 const SERIES_STORAGE_KEY = "area-occupancy-timeline-series";
 const INSIGHTS = { accuracy: "area_occupancy/accuracy", health: "area_occupancy/health" };
 const INSIGHT_REFRESH_MS = 60000;
-const CHART_DAYS = 30;
-
 // Short names for the health checks (data/health.py HealthIssueType).
 const ISSUE_LABELS = {
   stuck_active: "Stuck on",
@@ -184,22 +183,6 @@ const number = (value) => {
   return Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(1);
 };
 
-/** A rate as a whole percentage, or a dash when there is none. */
-const rate = (value) =>
-  value === null || value === undefined || !Number.isFinite(Number(value))
-    ? "–"
-    : `${percent(value)}<span class="unit">%</span>`;
-
-const minutesText = (minutes) => {
-  const raw = Number(minutes) || 0;
-  // Seconds of error shouldn't read as none.
-  if (raw > 0 && raw < 0.5) return "under 1 min";
-  const m = Math.round(raw);
-  if (m < 60) return `${m} min`;
-  const h = Math.floor(m / 60);
-  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
-};
-
 const hoursText = (hours) => {
   const h = Number(hours) || 0;
   if (h < 1) return `${Math.max(1, Math.round(h * 60))} min`;
@@ -213,13 +196,6 @@ const agoText = (iso) => {
   const minutes = Math.round((Date.now() - then) / 60000);
   if (minutes < 1) return "just now";
   return `${hoursText(minutes / 60)} ago`;
-};
-
-/** The ISO date `back` days before `iso` (both plain dates). */
-const daysBefore = (iso, back) => {
-  const d = new Date(`${iso}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - back);
-  return d.toISOString().slice(0, 10);
 };
 
 /**
@@ -358,13 +334,6 @@ const valueHtml = (value, depth, path = "", open = new Set()) => {
     .join("")}</dl>`;
 };
 
-const shortDate = (iso) =>
-  new Intl.DateTimeFormat(navigator.language || "en", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  }).format(new Date(`${iso}T00:00:00Z`));
-
 class AreaOccupancyPanel extends HTMLElement {
   constructor() {
     super();
@@ -372,6 +341,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this.attachShadow({ mode: "open" }).adoptedStyleSheets = [
       ...panelStyles.slice(0, -1),
       timelineStyle,
+      accuracyStyle,
       tagsStyle,
       neighbourStyle,
       ...panelStyles.slice(-1),
@@ -1533,7 +1503,7 @@ class AreaOccupancyPanel extends HTMLElement {
     // The question redrawn as its count changed: back to the safe answer, or
     // with nothing left to lose, and so no question, to its button.
     if (el.closest?.(".plan-ask")) return '[data-plan-action="auto-keep"], [data-plan-action="auto"]';
-    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-check-area", "data-prompts-toggle", "data-neighbour-area"]) {
+    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-acc-toggle", "data-check-area", "data-prompts-toggle", "data-neighbour-area"]) {
       if (el.hasAttribute(attr)) {
         const value = el.getAttribute(attr);
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
@@ -2627,164 +2597,13 @@ class AreaOccupancyPanel extends HTMLElement {
   _renderAccuracy() {
     const notice = this._insightNotice("accuracy", "Could not load accuracy");
     if (notice) return notice;
-    const data = this._insights.accuracy.data;
     return `
       <section class="section">
         <h1 class="visually-hidden">Accuracy</h1>
         ${this._staleNotice("accuracy")}
         ${this._thresholdNotice()}
-        <p class="caption">Scored against motion and sleep sensors, which can miss someone sitting still. Tag a period on an area's timeline to check it yourself.</p>
-        <div class="cards">${(data.areas || []).map((a) => this._accuracyCard(a, data.today)).join("")}</div>
+        ${accuracyHtml(this._insights.accuracy.data, this._open, (id, value) => this._thresholdButton(id, value))}
       </section>`;
-  }
-
-  _accuracyCard(area, today) {
-    const month = area.last_month || {};
-    const header = `<h2 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>`;
-    if (!month.days) {
-      return `
-        <ha-card>
-          ${header}
-          <div class="card-content">
-            <p class="caption">No accuracy yet: it appears once AOD has run for a while.</p>
-            ${this._checkedByYou(area)}
-          </div>
-        </ha-card>`;
-    }
-    const suggested = month.suggested_threshold;
-    const threshold = percent(area.threshold);
-    // A note, not a headline: the figures above are the evidence. Offered
-    // only when it would have done strictly better (#824 review): a tie
-    // resolves to the lowest candidate, which would be a "fix" for nothing.
-    // Older backends send no suggestion_improves: keep them as they were.
-    const improves = month.suggestion_improves ?? true;
-    const suggestion =
-      suggested === null || suggested === undefined || percent(suggested) === threshold || !improves
-        ? ""
-        : `<div class="suggestion"><p class="caption">A threshold of ${percent(suggested)}% would have fitted this month better than its ${threshold}%.</p>${this._thresholdButton(area.area_id, suggested)}</div>`;
-    const days = Number(month.days);
-    const unrated = (value, what) =>
-      value === null || value === undefined
-        ? ` title="Needs an hour of ${what} time before it is rated"`
-        : "";
-    return `
-      <ha-card>
-        ${header}
-        <div class="card-content">
-          <div class="figures">
-            <div class="figure">
-              <div class="value">${rate(month.agreement)}</div>
-              <div class="label" title="Against its motion and sleep sensors, which can miss someone sitting still. The days scored within the last month, not necessarily in a row.">Agreed with its motion sensors, on ${days} scored day${days === 1 ? "" : "s"} this month</div>
-            </div>
-            <div class="figure"${unrated(month.false_on_rate, "empty")}>
-              <div class="value">${rate(month.false_on_rate)}</div>
-              <div class="label"><span class="swatch false-on"></span>Of the time it was empty, shown occupied</div>
-            </div>
-            <div class="figure"${unrated(month.false_off_rate, "occupied")}>
-              <div class="value">${rate(month.false_off_rate)}</div>
-              <div class="label"><span class="swatch false-off"></span>Of the time someone was there, shown clear</div>
-            </div>
-          </div>
-          ${suggestion}
-          ${this._checkedByYou(area)}
-          ${this._dayChart(area, today)}
-        </div>
-      </ha-card>`;
-  }
-
-  /**
-   * The area scored against the household's own tags (#773): the figure the
-   * sensors can't give, since it sees what they miss.
-   */
-  _checkedByYou(area) {
-    const c = area.checked_by_you;
-    // Never tagged: the tab's one line says how, not every card (#824).
-    if (!c) return "";
-    const mins = (seconds) => {
-      const m = (Number(seconds) || 0) / 60;
-      return m >= 90 ? `${(m / 60).toFixed(1)} h` : m > 0 && m < 1 ? "under 1 min" : `${Math.round(m)} min`;
-    };
-    const tags = Number(c.tags);
-    const periods = Number(c.checked_seconds) > 0;
-    const moments = Number(c.moments) > 0 ? ` · ${c.moments_agreed} of ${c.moments} moment${c.moments === 1 ? "" : "s"} right` : "";
-    // Accepted suggestions only repeat what AOD said, so they sit apart (#788).
-    const a = c.accepted;
-    const accepted = a && Number(a.tags) > 0
-      ? `<p class="caption checked-by-you">Also ${Number(a.tags)} accepted suggestion${Number(a.tags) === 1 ? "" : "s"}${Number(a.checked_seconds) > 0 ? `, ${escape(mins(a.checked_seconds))}` : ""}, not counted above.</p>`
-      : "";
-    if (tags === 0) {
-      return `<p class="caption checked-by-you">Checked by you: none of your own tags in the last month.</p>${accepted}`;
-    }
-    return `
-      <div class="checked-by-you">
-        <div class="figures">
-          <div class="figure">
-            <div class="value">${periods ? rate(c.agreement) : "–"}</div>
-            <div class="label">Right, checked by you: ${tags} tag${tags === 1 ? "" : "s"}${periods ? `, ${escape(mins(c.checked_seconds))}` : ""}${escape(moments)}</div>
-          </div>
-          <div class="figure">
-            <div class="value">${escape(mins(c.false_on_seconds))}</div>
-            <div class="label"><span class="swatch false-on"></span>Occupied when you said clear</div>
-          </div>
-          <div class="figure">
-            <div class="value">${escape(mins(c.false_off_seconds))}</div>
-            <div class="label"><span class="swatch false-off"></span>Clear when you said occupied</div>
-          </div>
-        </div>
-      </div>${accepted}`;
-  }
-
-  /** Wrong minutes per day over the last CHART_DAYS days, oldest first. */
-  _dayChart(area, today) {
-    const byDate = new Map((area.days || []).map((d) => [d.date, d]));
-    const dates = Array.from({ length: CHART_DAYS }, (_, i) =>
-      daysBefore(today, CHART_DAYS - 1 - i)
-    );
-    // Days arrive in exact seconds; shown in minutes.
-    const minutesOf = (seconds) => (Number(seconds) || 0) / 60;
-    const wrong = (d) =>
-      minutesOf(d?.false_on_seconds) + minutesOf(d?.false_off_seconds);
-    // The axis top, rounded up to a tidy label: 10 min steps, then half hours.
-    const most = Math.max(10, ...dates.map((date) => wrong(byDate.get(date))));
-    const step = most <= 60 ? 10 : 30;
-    const top = Math.ceil(most / step) * step;
-    // A segment's height; any error at all stays visible, at least 1px.
-    const segment = (minutes) =>
-      minutes > 0 ? `max(1px, ${((minutes / top) * 100).toFixed(2)}%)` : "0";
-    const bars = dates
-      .map((date) => {
-        const day = byDate.get(date);
-        if (!day || !Number(day.scored_seconds)) {
-          return `<div class="bar unscored" title="${escape(shortDate(date))} · no data"></div>`;
-        }
-        // Label, segment and tick all from the same exact seconds, so any
-        // error at all shows: "under 1 min" and at least a pixel of bar.
-        const on = minutesOf(day.false_on_seconds);
-        const off = minutesOf(day.false_off_seconds);
-        if (day.right_all_day) {
-          return `<div class="bar right" title="${escape(shortDate(date))} · right all day"><div></div></div>`;
-        }
-        const title = `${shortDate(date)} · occupied while empty ${minutesText(on)} · clear while someone was there ${minutesText(off)}`;
-        return `
-          <div class="bar" title="${escape(title)}">
-            <div class="false-off" style="height: ${segment(off)}"></div>
-            <div class="false-on" style="height: ${segment(on)}"></div>
-          </div>`;
-      })
-      .join("");
-    const month = area.last_month || {};
-    return `
-      <div class="day-chart" role="img" aria-label="Wrong minutes per day">
-        <div class="y-axis"><span>${escape(minutesText(top))}</span><span>0</span></div>
-        <div class="day-bars">${bars}</div>
-        <div class="x-axis"><span>${escape(shortDate(dates[0]))}</span><span>Today</span></div>
-      </div>
-      <div class="chart-legend">
-        <span><span class="swatch false-on"></span>Occupied while empty: ${escape(minutesText(minutesOf(month.false_on_seconds)))}</span>
-        <span><span class="swatch false-off"></span>Clear while someone was there: ${escape(minutesText(minutesOf(month.false_off_seconds)))}</span>
-        <span><span class="swatch right"></span>Right all day</span>
-        <span><span class="swatch unscored"></span>No data</span>
-      </div>`;
   }
 
   // --- Health tab ---
@@ -3785,6 +3604,12 @@ class AreaOccupancyPanel extends HTMLElement {
       this._selectArea(neighbourRoom.dataset.neighbourArea);
       // The button goes with the old room: keep the keyboard on the new one's tab.
       this._areaPicker?.querySelector("ha-tab-group-tab[active]")?.focus();
+      return;
+    }
+    const unfold = event.target.closest("[data-acc-toggle]");
+    if (unfold) {
+      // A button, so Enter and Space arrive as clicks.
+      if (event.type === "click") toggleRow(unfold, this._open);
       return;
     }
     const areaLink = event.target.closest("[data-area]");

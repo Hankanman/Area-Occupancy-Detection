@@ -705,78 +705,11 @@ a.figure { color: inherit; text-decoration: none; border-radius: var(--ha-border
 /* The three read alike; a link says so on hover and focus (#824) */
 a.figure:hover .label, a.figure:focus-visible .label { text-decoration: underline; color: var(--primary-color, #009ac7); }
 a.figure:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 4px; }
-.suggestion { display: flex; align-items: center; gap: var(--ha-space-3, 12px); margin-block-end: var(--ha-space-3, 12px); }
-.suggestion .caption { margin: 0; flex: 1; }
 .issue-fix { margin-block-start: var(--ha-space-2, 8px); }
 .history-note { margin-block-start: var(--ha-space-2, 8px); }
 :host([narrow]) .summary-figures { gap: var(--ha-space-2, 8px); }
 :host([narrow]) .summary-figures .value { font-size: var(--ha-font-size-xl, 20px); }
 :host([narrow]) .summary-figures .label { font-size: var(--ha-font-size-s, 12px); }
-.swatch {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  margin-inline-end: 4px;
-  vertical-align: baseline;
-}
-.swatch.false-on, .day-bars .false-on { background: ${FALSE_ON}; }
-.swatch.false-off, .day-bars .false-off { background: ${FALSE_OFF}; }
-
-/* Wrong minutes per day: one stacked column a day, oldest on the left */
-.day-chart {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 0 var(--ha-space-2, 8px);
-  font-size: var(--ha-font-size-s, 12px);
-  color: var(--secondary-text-color, #5e5e5e);
-  font-variant-numeric: tabular-nums;
-}
-.day-chart .y-axis {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  text-align: end;
-  height: 96px;
-}
-.day-bars {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 2px;
-  align-items: end;
-  height: 96px;
-  border-block-end: 1px solid var(--divider-color, #0000001f);
-}
-.day-bars .bar {
-  display: flex;
-  flex-direction: column-reverse;
-  height: 100%;
-}
-.day-bars .bar > div { min-height: 0; }
-.day-bars .bar > .false-off { border-radius: 0; }
-.day-bars .bar > :last-child { border-start-start-radius: 2px; border-start-end-radius: 2px; }
-.day-bars .bar.unscored, .swatch.unscored { background: repeating-linear-gradient(
-  135deg, transparent 0 3px, var(--divider-color, #0000001f) 3px 4px); }
-.swatch.unscored { box-shadow: inset 0 0 0 1px var(--divider-color, #0000001f); }
-/* A day with nothing wrong: a short tick on the baseline */
-.day-bars .bar.right > div, .swatch.right { background: var(--success-color, #43a047); }
-.day-bars .bar.right > div { height: 3px; }
-.day-chart .x-axis {
-  grid-column: 2;
-  display: flex;
-  justify-content: space-between;
-  margin-block-start: var(--ha-space-1, 4px);
-}
-.chart-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ha-space-1, 4px) var(--ha-space-4, 16px);
-  margin-block-start: var(--ha-space-3, 12px);
-  font-size: var(--ha-font-size-s, 12px);
-  color: var(--secondary-text-color, #5e5e5e);
-}
-
 /* Health: issue rows reuse .drivers; the details wrap under the name */
 .issue-details {
   font-size: var(--ha-font-size-s, 12px);
