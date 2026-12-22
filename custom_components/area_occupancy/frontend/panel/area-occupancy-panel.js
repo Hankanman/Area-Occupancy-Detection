@@ -2882,11 +2882,12 @@ class AreaOccupancyPanel extends HTMLElement {
    * Keep one room, new or changed: save_outline's own fields (room_id, or
    * what a new one is of). The server checks it first.
    */
-  async _saveOutline({ seq, ...room }) {
+  async _saveOutline({ seq, traced, ...room }) {
     if (!Array.isArray(room.points)) return;
     this._plan.reshaped = true;
     await this._changePlan({ type: FLOOR_PLAN_OUTLINE, ...room, measured: Boolean(room.measured) }, seq, (reply) => {
-      if (!room.room_id) this._planElement()?.roomSaved(reply.room_id, seq);
+      // A drawn room is done with once it's kept, a redrawn one too (#942).
+      if (traced || !room.room_id) this._planElement()?.roomSaved(reply.room_id, seq);
     });
   }
 

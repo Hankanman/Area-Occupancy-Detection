@@ -109,6 +109,14 @@ A photo taken at an angle won't scale evenly: AOD can't yet straighten one by it
 
 While a picture is showing, administrators see the plan drawn as it is rather than the sketch. Pictures are for AOD's own plan, not one from NeonPlan 3D.
 
+#### Drawing a room by its corners
+
+While the plan is edited, **Draw a room** beside a floor's name lets you trace a room, over a picture or without one. Press each corner in turn: a line follows the pointer and shows the wall's length. Walls stay square to the one before, and corners line up with walls and corners already there; hold **Shift** for any angle. Press the first corner, double-click or press Enter to finish. **Backspace** takes back the last corner and **Escape** stops.
+
+Then say what it is: an area that has no room yet, or a name for a room without an area. An area whose room on that floor is still the automatic sketch's can be picked too; the outline you drew replaces it, and its doors and windows move with its walls. If the outline overlaps another room, or can't be kept for another reason, your corners stay and the page says why.
+
+By touch, each tap is a corner and swiping still scrolls. With the keyboard, move the crosshair with the arrow keys (finer with Shift) and press Enter to place a corner; Enter again on the last corner, or on the first, finishes.
+
 #### Gardens, garages and rooms without sensors
 
 The plan can hold more than the areas Area Occupancy tracks. While editing, **Add to the plan** under it offers:

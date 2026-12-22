@@ -10,10 +10,11 @@ import { pictureEditLayer, pictureLayer } from "./floor-plan-picture.js";
 import { floorControls, resketchLayer } from "./floor-plan-resketch.js";
 import { addSection, roomControls, roomEditLayer } from "./floor-plan-rooms.js";
 import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
+import { traceLayer } from "./floor-plan-trace.js";
 import { bounds, drawnFloors, notOnPlan, pathOf, wallThickness } from "./plan-geometry.js";
 
 /** The boxes whose typing a redraw must keep. */
-const TYPED = ["length", "opening-width", "room-name", "add-name", "picture-length", "picture-rotation"];
+const TYPED = ["length", "opening-width", "room-name", "add-name", "picture-length", "picture-rotation", "trace-name"];
 
 /** Space round each floor while it's edited, to drag a room into (metres). */
 const EDIT_MARGIN = 1.5;
@@ -276,16 +277,17 @@ const roomsLayer = {
  * - `focus(el)`: a selector for what should have focus now, or null.
  * - `update(el)`: the live areas (el._live) changed, or the plan was redrawn.
  * - `states(el)`: Home Assistant's states (el._hass) changed, or a redraw.
- * - `click`, `change`, `input`, `key` and `pointerdown`, each `(el, event)`: true when
+ * - `click`, `change`, `input`, `key`, `move` and `pointerdown`, each `(el, event)`: true when
  *   the event was its own, which stops the layers below (and, for a click,
  *   the room's area being opened) from seeing it.
  *
  * The editors stay on top: while they are on, the shape editor takes every key
  * and press the door and window editor above it leaves. Devices (#936) are
  * above them all, as their events are only theirs while devices are placed;
- * using them in the plain view (#937) is the layer over that.
+ * using them in the plain view (#937) is the layer over that. A room being
+ * drawn (#942) is last, to take each press.
  */
-export const DRAWN_LAYERS = [pictureLayer, groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer];
+export const DRAWN_LAYERS = [pictureLayer, groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, traceLayer];
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {
