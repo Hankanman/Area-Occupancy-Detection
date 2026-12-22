@@ -501,8 +501,8 @@ class TagEditor extends HTMLElement {
       ? ` AOD was ${Math.round(suggestion.confidence * 100)}% sure of the activity.` : "";
     const title = editing ? "Edit tag" : suggestion ? "Suggested tag" : "Tag a period";
     const intro = suggestion
-      ? `What AOD detected in ${escape(this._areaName)}.${escape(sure)} Accept it if it's right, or change it first.`
-      : `What really happened in ${escape(this._areaName)}. Tags are kept to check AOD against; they never change its occupancy.`;
+      ? `Detected in ${escape(this._areaName)}.${escape(sure)}`
+      : `${escape(this._areaName)}. Tags never change its occupancy.`;
     const saveLabel = suggestion ? (this._corrected() ? "Save correction" : "Accept") : "Save";
     const offered = this._activities.filter((a) => this._showAll || a.suggested || d.activities.includes(a.id));
     const hiddenCount = this._activities.length - offered.length;

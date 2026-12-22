@@ -178,13 +178,13 @@ test("the sensor key sits under the graph, ahead of the strips, on its grid", ()
   const { body } = timelineHtml(model, { threshold: 0.5, rangeKey: "24h", hidden: new Set(), under: "<i>strips</i>" });
   const at = (text) => body.indexOf(text);
   assert.ok(at("series-legend") < at("<i>strips</i>"), "key before strips");
-  assert.ok(at('class="caption"') < at("<i>strips</i>"), "help before strips");
+  assert.ok(at('class="caption"') < at("<i>strips</i>"), "captions before strips");
   // Still one grid: the strips come before the chart's closing tag.
   const opened = body.slice(0, at("<i>strips</i>"));
   assert.equal((opened.match(/<div/g).length) - (opened.match(/<\/div>/g).length), 1);
   // Without strips the key stays outside the chart, as on the home timeline.
   const plain = timelineHtml(model, { threshold: 0.5, rangeKey: "24h", hidden: new Set() }).body;
   assert.ok(!plain.includes("timeline-key"));
-  // Inside the grid the captions keep their reading width.
-  assert.match(timelineCss, /\.timeline-key > p \{[^}]*max-width: 80ch/);
+  // Inside the grid the captions can still be selected, as outside it.
+  assert.match(timelineCss, /\.timeline-key > p \{[^}]*user-select: text/);
 });

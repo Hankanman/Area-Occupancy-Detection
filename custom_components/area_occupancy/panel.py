@@ -299,6 +299,8 @@ def area_overview(hass: HomeAssistant, area: Area) -> dict[str, Any]:
         "threshold": round(area.threshold(), 4),
         "occupied": area.tick_occupied(),
         "prior": round(area.area_prior(), 4),
+        # The page only says what's usual for an hour it has really learned.
+        "prior_learned": area.prior.current_slot_learned,
         "decay": round(area.decay(), 4),
         "held": bool(hold is not None and hold.held),
         "occupancy_entity_id": area.occupancy_entity_id,

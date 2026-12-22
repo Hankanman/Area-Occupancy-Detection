@@ -245,6 +245,12 @@ class Prior:
         )
 
     @property
+    def current_slot_learned(self) -> bool:
+        """Whether this weekday and hour has any learned data behind it."""
+        points = self._cached_time_prior_points
+        return bool(points and points.get((self.day_of_week, self.time_slot), 0))
+
+    @property
     def day_of_week(self) -> int:
         """Return the current day of week (0=Monday, 6=Sunday)."""
         return to_local(dt_util.utcnow()).weekday()
