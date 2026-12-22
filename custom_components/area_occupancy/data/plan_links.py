@@ -17,7 +17,7 @@ Store so it isn't offered again.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 import math
 import re
@@ -162,14 +162,11 @@ def room_beyond(
     )
 
 
-def door_links(building: Mapping[str, Any]) -> list[Link]:
-    """Every pair of AOD-relevant areas a floor's doors join.
-
-    ``building`` is a cleaned plan (clean_building). Rooms of no area, and
-    doors between two rooms of one area, join nothing here.
-    """
+def _doors(
+    building: Mapping[str, Any],
+) -> Iterator[tuple[str, Mapping[str, Any], str | None, str | None]]:
+    """Each door people walk through: its floor, and the areas either side."""
     reach = wall_reach(building)
-    found: dict[tuple[str, str, str], list[str]] = {}
     for floor in dicts(building.get("floors")):
         rooms: list[Mapping[str, Any]] = [
             r for r in dicts(floor.get("rooms")) if len(r.get("points") or []) >= 3
@@ -182,20 +179,34 @@ def door_links(building: Mapping[str, Any]) -> list[Link]:
             room = by_id.get(opening.get("room_id"))
             if room is None:
                 continue
-            others = [r for r in rooms if r is not room]
             # Indoor rooms first: a NeonPlan garden can lie under the whole
             # house, and would otherwise be what every door leads to.
-            other = _beyond(
-                opening, room, [r for r in others if not r.get("outdoor")], reach
-            ) or _beyond(opening, room, [r for r in others if r.get("outdoor")], reach)
-            a, b = room.get("area_id"), other.get("area_id") if other else None
-            if not a or not b or a == b:
-                continue
-            first, second = sorted((a, b))
-            oid = opening.get("id")
-            found.setdefault((first, second, floor["id"]), []).append(
-                oid if isinstance(oid, str) else ""
+            other = room_beyond(
+                opening, room, [r for r in rooms if r is not room], reach
             )
+            yield (
+                floor["id"],
+                opening,
+                room.get("area_id"),
+                other.get("area_id") if other else None,
+            )
+
+
+def door_links(building: Mapping[str, Any]) -> list[Link]:
+    """Every pair of AOD-relevant areas a floor's doors join.
+
+    ``building`` is a cleaned plan (clean_building). Rooms of no area, and
+    doors between two rooms of one area, join nothing here.
+    """
+    found: dict[tuple[str, str, str], list[str]] = {}
+    for floor, opening, a, b in _doors(building):
+        if not a or not b or a == b:
+            continue
+        first, second = sorted((a, b))
+        oid = opening.get("id")
+        found.setdefault((first, second, floor), []).append(
+            oid if isinstance(oid, str) else ""
+        )
     return [
         Link((a, b), floor, tuple(sorted(o for o in ids if o)))
         for (a, b, floor), ids in sorted(found.items())
@@ -267,8 +278,11 @@ def neighbour_suggestions(
     - ``add``: a door joins two areas that aren't neighbours.
     - ``no_door``: two neighbours both on one floor of the plan, where that
       floor has doors joining areas, and no door joins them: a door missing
-      from the plan, or a neighbour that isn't one. Neighbours on different
-      floors (by the stairs) are never questioned.
+      from the plan, or a neighbour that isn't one. Asked only once every
+      area there with a neighbour on that floor has a door of some kind:
+      until then the doors are still being drawn, and their absence says
+      nothing. Neighbours on different floors (by the stairs) are never
+      questioned.
 
     ``skip`` holds dismissed suggestions' keys. An area with rooms on two
     floors is placed on the first (in the plan's floor order), which can
@@ -305,12 +319,19 @@ def neighbour_suggestions(
             area: object = room.get("area_id")
             if isinstance(area, str) and area in known:
                 _ = floor_of.setdefault(area, str(floor["id"]))
-    with_doors = {link.floor for link in links}
-    for a, b in sorted(configured):
-        if (a, b) in linked:
-            continue
-        floor = floor_of.get(a)
-        if floor is None or floor != floor_of.get(b) or floor not in with_doors:
+    joined = {link.floor for link in links}
+    with_door = {area for _, _, *areas in _doors(building) for area in areas if area}
+    together = [
+        (a, b)
+        for a, b in sorted(configured)
+        if a in floor_of and floor_of[a] == floor_of.get(b)
+    ]
+    unfinished = {
+        floor_of[area] for pair in together for area in pair if area not in with_door
+    }
+    for a, b in together:
+        floor = floor_of[a]
+        if (a, b) in linked or floor not in joined or floor in unfinished:
             continue
         key = suggestion_key("no_door", a, b)
         if key not in skip:

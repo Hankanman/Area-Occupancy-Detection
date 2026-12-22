@@ -135,7 +135,11 @@ def test_the_far_room_must_be_within_a_wall() -> None:
 
 def test_suggestions_where_the_doors_and_the_neighbours_disagree() -> None:
     building = plan(
-        ground=(GROUND_ROOMS, [door("d1", "r_kitchen", 1, 1.5)]),
+        ground=(
+            GROUND_ROOMS,
+            # The lounge's own door leads outside.
+            [door("d1", "r_kitchen", 1, 1.5), door("d2", "r_lounge", 1, 1.5)],
+        ),
         first=(
             [
                 {
@@ -179,6 +183,25 @@ def test_no_question_without_doors_on_the_floor() -> None:
     assert (
         neighbour_suggestions(building, {"hall": ["lounge"], "lounge": ["hall"]}) == []
     )
+
+
+def test_no_question_while_the_doors_are_still_being_drawn() -> None:
+    # One press on "Not neighbours" changes the areas' settings, so the first
+    # door drawn mustn't put every other pair on the floor in doubt.
+    neighbours = {"kitchen": ["hall"], "hall": ["kitchen", "lounge"], "lounge": []}
+    first = [door("d1", "r_kitchen", 1, 1.5)]
+    assert neighbour_suggestions(plan(ground=(GROUND_ROOMS, first)), neighbours) == []
+    # A window isn't a door, nor does it finish the floor.
+    window = door("w1", "r_lounge", 1, 1.5, type="window")
+    assert (
+        neighbour_suggestions(plan(ground=(GROUND_ROOMS, [*first, window])), neighbours)
+        == []
+    )
+    # Every room has its door now, so the missing one is worth asking about.
+    done = plan(ground=(GROUND_ROOMS, [*first, door("d2", "r_lounge", 1, 1.5)]))
+    assert [s["key"] for s in neighbour_suggestions(done, neighbours)] == [
+        "no_door:hall|lounge"
+    ]
 
 
 def test_only_aod_areas_are_suggested() -> None:
