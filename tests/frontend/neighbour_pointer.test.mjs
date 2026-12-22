@@ -8,6 +8,7 @@ globalThis.CSSStyleSheet ??= class {
 };
 globalThis.HTMLElement ??= class {};
 const defined = new Map();
+globalThis.getComputedStyle ??= () => ({ direction: "ltr" });
 globalThis.customElements = {
   get: (name) => defined.get(name),
   define: (name, type) => defined.set(name, type),
@@ -52,7 +53,9 @@ function page() {
     chart.cursors = [element(), element()];
     chart.querySelectorAll = (selector) =>
       ({ ".tag-selection": chart.selections, ".cursor": chart.cursors })[selector] ?? [];
-    chart.querySelector = (selector) => (selector === ".tooltip" ? { style: {} } : null);
+    chart.querySelector = (selector) => (selector === ".tooltip" ? chart.tooltip : chart);
+    chart.tooltip = { style: {}, offsetWidth: 200 };
+    chart.getBoundingClientRect = () => ({ left: 0, right: 1000, width: 1000 });
     return chart;
   };
   let chart = newChart();

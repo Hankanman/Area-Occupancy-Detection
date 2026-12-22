@@ -478,7 +478,8 @@ slot, with a dashed outline and an eye-off icon, so it comes back where it
 went. Strips are at least 22px high, 30px on `(pointer: coarse)` and 26px on a
 phone (a container under 500px), so a home of many rooms makes a taller plot.
 That is under 44px on purpose: at 44px a dozen rooms filled the screen. On a
-phone the column is also narrower, and long names end in an ellipsis. The
+phone the column is also narrower, and a long name is cut before its last word
+("M… Bedroom"), which is mostly what tells rooms apart. The
 plot's width is still the time axis, so hover, drag and zoom read it as before,
 in either direction.
 

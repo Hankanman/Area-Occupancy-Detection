@@ -207,7 +207,7 @@ export const areaViewCss = `
 .strip-head { flex: 0 1000 auto; min-width: 2.5em; }
 .strip-tail { flex: 0 1 auto; min-width: 0; }
 .strip-end { flex: none; white-space: pre; }
-.area-section .tooltip { max-width: 360px; }
+.area-section .tooltip { max-width: min(360px, 100vw - 64px); }
 @container section (max-width: 559px) {
   .driver:has(.sensor-figures) { grid-template-rows: auto auto; }
   .driver .sensor-figures {

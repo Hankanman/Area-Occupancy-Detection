@@ -452,6 +452,22 @@ function stripsHtml(bandSeries, areaName, named = true) {
 }
 
 /**
+ * A name in two parts, so one too long for its place loses its start: rooms are
+ * mostly told apart by the last word ("Master Bedroom", "Master Bathroom").
+ */
+function nameHtml(name) {
+  const [, head, tail] = /^(.*\S)\s+(\S+)$/.exec(name.trim()) || [null, "", name];
+  return `<span class="room-text" dir="auto">${head ? `<span class="name-head">${escape(head)}</span>&nbsp;` : ""}<span class="name-tail">${escape(tail)}</span></span>`;
+}
+
+/** Where the tooltip starts, in the plot's pixels: beside the cursor, and never off the chart. */
+export function tooltipStart(x, plot, before, tip) {
+  const at = (x / 100) * plot;
+  const beside = x < 55 ? at + 12 : at - 12 - tip;
+  return Math.max(-before, Math.min(plot - tip, beside));
+}
+
+/**
  * The names of the strips as a column outside the plot, one slot a strip, each
  * a button that shows or hides its own series.
  */
@@ -462,7 +478,7 @@ function stripNamesHtml(bandSeries, areaName, hidden) {
       const mark = on ? swatch(s) : `<ha-icon icon="mdi:eye-off-outline"></ha-icon>`;
       return `<div class="strip-slot"><button type="button" class="strip-toggle" data-series-toggle="${escape(s.sensor.entity_id)}"
         data-series-index="${s.index}" aria-pressed="${on}" title="${on ? "Hide" : "Show"} ${escape(s.sensor.name)}">
-        <span class="room-name">${mark}<span class="room-text">${escape(shortName(s.sensor.name, areaName))}</span></span></button></div>`;
+        <span class="room-name">${mark}${nameHtml(shortName(s.sensor.name, areaName))}</span></button></div>`;
     })
     .join("");
   return `<div class="strip-names" role="group" aria-label="Rooms shown">${slots}</div>`;
@@ -982,7 +998,7 @@ export const timelineCss = `
 }
 .tooltip {
   position: absolute; inset-block-start: var(--ha-space-2, 8px); display: none; pointer-events: none;
-  z-index: 2; min-width: 160px; max-width: 260px;
+  z-index: 2; box-sizing: border-box; width: max-content; min-width: 160px; max-width: 260px;
   padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
   background: var(--card-background-color, #fff);
   color: var(--primary-text-color, #141414);

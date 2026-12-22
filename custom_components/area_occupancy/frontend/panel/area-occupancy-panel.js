@@ -53,6 +53,7 @@ import {
   timelineHtml,
   timelineStyle,
   tooltipHtml,
+  tooltipStart,
   windowStart,
   zoomInRange,
 } from "./timeline.js";
@@ -2425,9 +2426,9 @@ class AreaOccupancyPanel extends HTMLElement {
       hass: this._hass,
       ...this._timelineOptions,
     });
-    // Beside the cursor, on whichever side has room.
-    tooltip.style.insetInlineStart = x < 55 ? `calc(${x}% + 12px)` : "auto";
-    tooltip.style.insetInlineEnd = x < 55 ? "auto" : `calc(${100 - x}% + 12px)`;
+    const [plot, whole] = [chart.querySelector(".plot"), chart].map((el) => el.getBoundingClientRect());
+    const before = getComputedStyle(chart).direction === "rtl" ? whole.right - plot.right : plot.left - whole.left;
+    tooltip.style.insetInlineStart = `${tooltipStart(x, plot.width, before, tooltip.offsetWidth)}px`;
   }
 
   _onPointer(event) {
