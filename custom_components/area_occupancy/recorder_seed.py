@@ -1,0 +1,504 @@
+"""Seeding statistics and Stores from the recorder's history (#500, #721).
+
+A series that has never been counted (a new install, an area or sensor added
+later, a purged area) starts from the history the recorder still has: its
+state changes are read directly and counted with the arithmetic the old
+database used, so a seed equals what the database would have given. The
+upgrade from the old database is :mod:`.database_seed`, which shares the
+counting below.
+
+Each area's occupancy sensors (motion, media, sleep) are read once and kept
+as spans while an analysis needs them. The learnable sensors are read one at
+a time and folded into hours at once, so memory holds one sensor's history,
+not the house's.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+import logging
+import math
+from typing import TYPE_CHECKING, Any, cast, final
+
+from homeassistant.const import (
+    COMPRESSED_STATE_LAST_UPDATED,
+    COMPRESSED_STATE_STATE,
+    STATE_ON,
+)
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    DEFAULT_LOOKBACK_DAYS,
+    HA_RECORDER_DAYS,
+    MAX_INTERVAL_SECONDS,
+    MIN_INTERVAL_SECONDS,
+    OBSERVED_GAP_TOLERANCE_SECONDS,
+    RETENTION_RAW_NUMERIC_SAMPLES_DAYS,
+)
+from .data.entity_type import InputType
+from .data.ground_truth import extend_pulses, pulse_like_sensors
+from .data.health import stuck_active_threshold
+from .data.intervals import (
+    Row,
+    Span,
+    coalesce_state_rows,
+    entity_active_states,
+    intersect_intervals,
+    is_active_state,
+    is_timestamp_in_prepared_intervals,
+    is_valid_state,
+    merge_overlapping_intervals,
+    merge_with_tolerance,
+    observed_coverage,
+    prepare_occupied_intervals,
+    resolve_active_states,
+    subtract_intervals,
+)
+from .data.likelihood_statistics import BinaryHour, NumericHour, SensorHours
+from .data.occupancy_statistics import (
+    HourlyTotals,
+    HourTotals,
+    hour_start,
+    hourly_totals,
+    seconds_per_hour,
+)
+from .data.transition_shadow import Counts, TransitionShadow, TransitionShadowState
+from .time_utils import ensure_utc_datetime
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
+    from .coordinator import AreaOccupancyCoordinator
+
+_LOGGER = logging.getLogger(__name__)
+
+PriorSeed = tuple[HourlyTotals, HourTotals]
+SensorSeed = tuple[dict[datetime, SensorHours], SensorHours]
+
+# What tells occupancy; everything else is only learned from.
+GROUND_TRUTH_TYPES = (InputType.MOTION, InputType.MEDIA, InputType.SLEEP)
+
+
+# --- Counting spans into hours (shared with the upgrade) ---
+
+
+def _completed(hours: HourlyTotals, now: datetime) -> PriorSeed:
+    """The completed hours, and the hour in progress."""
+    current_hour = hour_start(now)
+    current = hours.pop(current_hour, HourTotals(0.0, 0.0))
+    return {h: v for h, v in hours.items() if h < current_hour}, current
+
+
+def prior_hours(
+    occupied: Sequence[Span],
+    observed: Sequence[Span],
+    away: Sequence[Span],
+    start: datetime,
+    now: datetime,
+) -> PriorSeed:
+    """The prior's hours from an area's spans, away time left out.
+
+    Returns:
+        The completed hours, and the hour in progress.
+    """
+    coverage, occupied_in_coverage = observed_coverage(
+        list(observed), list(occupied), start, now, away
+    )
+    return _completed(hourly_totals(occupied_in_coverage, coverage), now)
+
+
+def zone_hours(
+    member_occupied: Sequence[Sequence[Span]],
+    member_observed: Sequence[Sequence[Span]],
+    away: Sequence[Span],
+    start: datetime,
+    now: datetime,
+) -> PriorSeed:
+    """A zone's prior hours, as the old zone prior counted them (#557).
+
+    The zone is occupied whenever any member room is (the union of their
+    occupied spans), and watched only while every member is (the
+    intersection of their observed spans), plus any occupied time; away
+    time is left out of both. This is ``compute_zone_priors``' arithmetic,
+    turned into hours.
+
+    Returns:
+        The completed hours, and the hour in progress.
+    """
+    begin = ensure_utc_datetime(start)
+    end = ensure_utc_datetime(now)
+    union = merge_overlapping_intervals(
+        [
+            (max(ensure_utc_datetime(a), begin), min(ensure_utc_datetime(b), end))
+            for spans in member_occupied
+            for a, b in spans
+            if ensure_utc_datetime(b) > begin and ensure_utc_datetime(a) < end
+        ]
+    )
+    shared: list[Span] = [(begin, end)]
+    for spans in member_observed:
+        shared = intersect_intervals(shared, merge_overlapping_intervals(list(spans)))
+    coverage, occupied = observed_coverage(shared, union, begin, end, away)
+    return _completed(hourly_totals(occupied, coverage), now)
+
+
+def sensor_hours(
+    occupied: Sequence[Span],
+    binary: Iterable[tuple[str, tuple[Sequence[Span], Sequence[Span]]]],
+    numeric: Iterable[tuple[str, Iterable[tuple[datetime, float]]]],
+    now: datetime,
+) -> SensorSeed:
+    """Sensor hours from an area's history.
+
+    Binary sensors are split by overlap with the occupied spans; a numeric
+    sample goes to the class of the instant it was taken (end exclusive).
+    Each sensor is consumed before the next is asked for, so ``binary`` and
+    ``numeric`` can read as they go.
+
+    Args:
+        occupied: The area's occupied spans.
+        binary: Entity id, and its active spans and spans with any state.
+        numeric: Entity id and its samples.
+        now: End of the history.
+
+    Returns:
+        The completed hours, and the hour in progress.
+    """
+    busy_spans = merge_with_tolerance(list(occupied), timedelta(0))
+    occupied_hours = seconds_per_hour(busy_spans)
+    binary_hours: dict[datetime, dict[str, BinaryHour]] = {}
+    for entity_id, (active_spans, reported) in binary:
+        active = merge_with_tolerance(list(active_spans), timedelta(0))
+        idle_spans = subtract_intervals(active, busy_spans)
+        busy = seconds_per_hour(subtract_intervals(active, idle_spans))
+        idle = seconds_per_hour(idle_spans)
+        seen = seconds_per_hour(merge_with_tolerance(list(reported), timedelta(0)))
+        for hour in set(busy) | set(idle) | set(seen):
+            binary_hours.setdefault(hour, {})[entity_id] = BinaryHour(
+                busy.get(hour, 0.0), idle.get(hour, 0.0), seen.get(hour, 0.0)
+            )
+    starts, ends = prepare_occupied_intervals(list(occupied))
+    numeric_hours: dict[datetime, dict[str, list[float]]] = {}
+    for entity_id, samples in numeric:
+        for at, value in samples:
+            row = numeric_hours.setdefault(hour_start(at), {}).setdefault(
+                entity_id, [0.0] * 6
+            )
+            offset = 0 if is_timestamp_in_prepared_intervals(at, starts, ends) else 3
+            row[offset] += 1
+            row[offset + 1] += value
+            row[offset + 2] += value * value
+    hours = {
+        hour: SensorHours(
+            occupied=occupied_hours.get(hour, 0.0),
+            binary=binary_hours.get(hour, {}),
+            numeric={
+                k: NumericHour(*v) for k, v in numeric_hours.get(hour, {}).items()
+            },
+        )
+        for hour in set(occupied_hours) | set(binary_hours) | set(numeric_hours)
+    }
+    current_hour = hour_start(now)
+    current = hours.pop(current_hour, SensorHours(0.0, {}, {}))
+    return {h: v for h, v in hours.items() if h < current_hour}, current
+
+
+# --- Recorded states into spans ---
+
+
+def state_rows(
+    states: Sequence[tuple[datetime, str]],
+    end: datetime,
+    active_states: frozenset[str] | set[str],
+) -> list[Row]:
+    """One sensor's recorded states as ``(state, start, end)`` rows.
+
+    Each state runs to the next one, the last to ``end``. Time without a
+    usable state (unavailable, unknown) is left out, as is a blink of under
+    ``MIN_INTERVAL_SECONDS`` in an inactive state; an active stretch counts
+    for at most ``MAX_INTERVAL_SECONDS``.
+    """
+    cap = timedelta(seconds=MAX_INTERVAL_SECONDS)
+    shortest = timedelta(seconds=MIN_INTERVAL_SECONDS)
+    rows: list[Row] = []
+    for index, (at, state) in enumerate(states):
+        until = states[index + 1][0] if index + 1 < len(states) else end
+        if is_active_state(state, active_states):
+            # Capped before merging too: a state repeated after the cap (a
+            # restart records it again) is fresh evidence.
+            rows.append((state, at, min(until, at + cap)))
+        elif is_valid_state(state) and until - at >= shortest:
+            rows.append((state, at, until))
+    return coalesce_state_rows(rows, active_states)
+
+
+def numeric_samples(
+    states: Iterable[tuple[datetime, str]], start: datetime
+) -> Iterator[tuple[datetime, float]]:
+    """The usable samples from ``start`` on, one per instant."""
+    previous: datetime | None = None
+    for at, state in states:
+        try:
+            value = float(state)
+        except TypeError, ValueError:
+            continue
+        if at < start or at == previous or not math.isfinite(value):
+            continue
+        previous = at
+        yield at, value
+
+
+def transition_counts(
+    occupied: Mapping[str, Sequence[Span]],
+    adjacency: dict[str, set[str]],
+    now: datetime,
+) -> Counts:
+    """Replay the areas' occupied spans through the live transition learner."""
+    changes: dict[datetime, dict[str, bool]] = {}
+    for area_name, spans in occupied.items():
+        for start, end in spans:
+            changes.setdefault(start, {})[area_name] = True
+            changes.setdefault(end, {})[area_name] = False
+    # Anchored at now, so nothing decays: the first counts are taken whole.
+    learner = TransitionShadow(TransitionShadowState(last_decay=now))
+    labels = dict.fromkeys(occupied, False)
+    for at in sorted(changes):
+        labels |= changes[at]
+        learner.observe(now=at, labels=labels, adjacency=adjacency)
+    return learner.state.counts
+
+
+# --- Reading the recorder ---
+
+
+def _read_states(
+    hass: HomeAssistant,
+    entity_id: str,
+    start: datetime,
+    end: datetime,
+    *,
+    state_at_start: bool,
+) -> list[tuple[datetime, str]]:
+    """One entity's recorded states, oldest first (recorder's executor)."""
+    # Lazy import: recorder history is only needed while seeding.
+    from homeassistant.components.recorder.history import get_significant_states  # noqa: PLC0415
+
+    # Not ``minimal_response``: it drops a state repeated after a restart.
+    found = get_significant_states(
+        hass,
+        start,
+        end,
+        [entity_id],
+        include_start_time_state=state_at_start,
+        no_attributes=True,
+        compressed_state_format=True,
+    )
+    return [
+        (
+            dt_util.utc_from_timestamp(row[COMPRESSED_STATE_LAST_UPDATED]),
+            row[COMPRESSED_STATE_STATE],
+        )
+        for row in cast("list[dict[str, Any]]", found.get(entity_id, []))
+    ]
+
+
+@dataclass(frozen=True)
+class AreaHistory:
+    """What an area's occupancy sensors recorded, up to ``end``."""
+
+    end: datetime
+    occupied: list[Span]
+    observed: list[Span]
+    # Media players are learned from too, so their rows are kept.
+    media: dict[str, list[Row]]
+
+
+@final
+class RecorderSeed:
+    """Computes seeds from the recorder's history.
+
+    One is made for the analyses that need it and dropped after each. All
+    the work, reads and counting, runs in the recorder's executor. A read
+    that fails keeps nothing, so the next try starts over.
+    """
+
+    def __init__(self, coordinator: AreaOccupancyCoordinator) -> None:
+        """Start with nothing read."""
+        self._coordinator = coordinator
+        self._areas: dict[str, AreaHistory] = {}
+
+    async def _async_run[**P, T](
+        self, target: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+    ) -> T:
+        from homeassistant.helpers.recorder import get_instance  # noqa: PLC0415
+
+        return await get_instance(self._coordinator.hass).async_add_executor_job(
+            lambda: target(*args, **kwargs)
+        )
+
+    async def async_prior(self, area_name: str, now: datetime) -> PriorSeed:
+        """An area's prior hours."""
+        return await self._async_run(self._prior, area_name, now)
+
+    async def async_zone(self, area_names: Sequence[str], now: datetime) -> PriorSeed:
+        """A zone's prior hours, from its member areas."""
+        return await self._async_run(self._zone, area_names, now)
+
+    async def async_sensors(
+        self,
+        area_name: str,
+        binary: Mapping[str, Sequence[str]],
+        numeric: Sequence[str],
+        now: datetime,
+    ) -> SensorSeed:
+        """The hours of an area's learnable sensors, only those named."""
+        return await self._async_run(self._sensors, area_name, binary, numeric, now)
+
+    async def async_transitions(self) -> Counts | None:
+        """The area-to-area transition counts, current to now."""
+        return await self._async_run(self._transitions, dt_util.utcnow())
+
+    async def async_close(self) -> None:
+        """Forget what was read."""
+        self._areas = {}
+
+    # Everything below runs in the recorder's executor.
+
+    def _rows(self, entity_id: str, end: datetime) -> list[Row]:
+        states = _read_states(
+            self._coordinator.hass,
+            entity_id,
+            end - timedelta(days=HA_RECORDER_DAYS),
+            end,
+            state_at_start=True,
+        )
+        active = entity_active_states(self._coordinator).get(entity_id) or {STATE_ON}
+        return state_rows(states, end, active)
+
+    def _area(self, area_name: str, now: datetime) -> AreaHistory:
+        """Read the area's occupancy sensors, once per analysis."""
+        if (known := self._areas.get(area_name)) is not None:
+            return known
+        area = self._coordinator.areas[area_name]
+        kinds = {
+            entity_id: entity.type.input_type
+            for entity_id, entity in list(area.entities.entities.items())
+            if entity.type.input_type in GROUND_TRUTH_TYPES
+        }
+        _LOGGER.info(
+            "Reading recorder history to seed area %s from %d occupancy sensor(s): %s",
+            area_name,
+            len(kinds),
+            sorted(kinds),
+        )
+        rows = {entity_id: self._rows(entity_id, now) for entity_id in kinds}
+        motion: dict[str, list[Span]] = {}
+        present: list[Span] = []
+        for entity_id, kind in kinds.items():
+            occupied_states = (
+                {STATE_ON}
+                if kind is InputType.MOTION
+                else resolve_active_states(area.config.sensor_states, kind)
+            )
+            # Longer than this and the health check calls the sensor stuck,
+            # so the rest is no evidence of anyone.
+            limit = stuck_active_threshold(kind, area.purpose.purpose)
+            spans = [
+                (start, end if limit is None else min(end, start + limit))
+                for state, start, end in rows[entity_id]
+                if state in occupied_states
+            ]
+            if kind is InputType.MOTION:
+                motion[entity_id] = spans
+            else:
+                present += spans
+        # The live labeller's call on which sensors are PIR-like, so both
+        # apply the motion timeout alike; the rule itself for the others.
+        pulse = self._coordinator.pulse_classification(area_name)
+        pulse_ids = {entity_id for entity_id, is_pulse in pulse.items() if is_pulse}
+        pulse_ids |= pulse_like_sensors(
+            {
+                entity_id: [(end - start).total_seconds() for start, end in spans]
+                for entity_id, spans in motion.items()
+                if entity_id not in pulse
+            }
+        )
+        timeout = timedelta(seconds=area.config.sensors.motion_timeout)
+        history = AreaHistory(
+            end=now,
+            occupied=[
+                (start, min(end, now))
+                for start, end in merge_overlapping_intervals(
+                    present + extend_pulses(motion, pulse_ids, timeout)
+                )
+            ],
+            # Watched while any motion sensor had a state (#574).
+            observed=merge_with_tolerance(
+                [
+                    (start, end)
+                    for entity_id in motion
+                    for _state, start, end in rows[entity_id]
+                ],
+                timedelta(seconds=OBSERVED_GAP_TOLERANCE_SECONDS),
+            ),
+            media={e: r for e, r in rows.items() if kinds[e] is InputType.MEDIA},
+        )
+        self._areas[area_name] = history
+        return history
+
+    def _prior(self, area_name: str, now: datetime) -> PriorSeed:
+        area = self._area(area_name, now)
+        start = hour_start(now - timedelta(days=DEFAULT_LOOKBACK_DAYS))
+        away = self._coordinator.away_spans
+        return prior_hours(area.occupied, area.observed, away, start, now)
+
+    def _zone(self, area_names: Sequence[str], now: datetime) -> PriorSeed:
+        areas = [self._area(name, now) for name in area_names]
+        return zone_hours(
+            [area.occupied for area in areas],
+            [area.observed for area in areas],
+            self._coordinator.away_spans,
+            hour_start(now - timedelta(days=DEFAULT_LOOKBACK_DAYS)),
+            now,
+        )
+
+    def _sensors(
+        self,
+        area_name: str,
+        binary: Mapping[str, Sequence[str]],
+        numeric: Sequence[str],
+        now: datetime,
+    ) -> SensorSeed:
+        area = self._area(area_name, now)
+        # The occupancy sensors may have been read a little earlier; stop
+        # where they do, or the time since would count as empty.
+        end = area.end
+
+        def binary_spans() -> Iterator[tuple[str, tuple[list[Span], list[Span]]]]:
+            for entity_id, active_states in binary.items():
+                rows = area.media.get(entity_id)
+                if rows is None:
+                    rows = self._rows(entity_id, end)
+                active = [
+                    (start, end)
+                    for state, start, end in rows
+                    if is_active_state(state, active_states)
+                ]
+                yield entity_id, (active, [(start, end) for _, start, end in rows])
+
+        def samples() -> Iterator[tuple[str, Iterator[tuple[datetime, float]]]]:
+            start = end - timedelta(days=RETENTION_RAW_NUMERIC_SAMPLES_DAYS)
+            for entity_id in numeric:
+                states = _read_states(
+                    self._coordinator.hass, entity_id, start, end, state_at_start=False
+                )
+                yield entity_id, numeric_samples(states, start)
+
+        return sensor_hours(area.occupied, binary_spans(), samples(), now)
+
+    def _transitions(self, now: datetime) -> Counts:
+        adjacency = self._coordinator.adjacency_index()
+        occupied = {name: self._area(name, now).occupied for name in sorted(adjacency)}
+        return transition_counts(occupied, adjacency, now)

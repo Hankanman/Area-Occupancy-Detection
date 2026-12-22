@@ -18,10 +18,7 @@ from custom_components.area_occupancy.data.sensor_statistics import (
     LearnableSensors,
     likelihoods_from_hours,
 )
-from custom_components.area_occupancy.database_seed import (
-    read_sensor_history,
-    sensor_hours,
-)
+from custom_components.area_occupancy.database_seed import read_sensor_history
 from custom_components.area_occupancy.db.correlation import (
     analyze_binary_likelihoods,
     analyze_correlation,
@@ -30,6 +27,7 @@ from custom_components.area_occupancy.db.utils import (
     merge_with_tolerance,
     subtract_intervals,
 )
+from custom_components.area_occupancy.recorder_seed import sensor_hours
 
 NOW = utc(2026, 11, 29, 14, 37)
 Spans = list[tuple[datetime, datetime]]
@@ -129,7 +127,9 @@ def test_seeded_likelihoods_equal_the_databases(
 
     sensors = LearnableSensors(binary={DOOR: ["on"]}, numeric=[CO2])
     history = read_sensor_history(db, area_name, sensors.binary, sensors.numeric, NOW)
-    hours, current = sensor_hours(history, NOW)
+    hours, current = sensor_hours(
+        history.occupied, history.binary.items(), history.numeric.items(), NOW
+    )
     mine = likelihoods_from_hours(hours, current, sensors, NOW)
 
     assert mine[DOOR]["analysis_error"] is None

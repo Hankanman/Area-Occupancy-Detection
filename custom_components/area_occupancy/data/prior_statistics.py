@@ -6,10 +6,9 @@ every tick. Completed hours go to Home Assistant's long-term statistics
 window back to compute the prior (:func:`priors_from_hours`).
 
 Statistics start from a seed: the first analysis asks the caller's seed for
-the history so far (computed in a throwaway database by
-:mod:`..database_seed`, from a copy of the old database on the upgrade or
-from the recorder otherwise), so the prior read from statistics equals the
-database's at that moment, and live accumulation carries on from there.
+the history so far (from the recorder, :mod:`..recorder_seed`, or on the
+upgrade from a copy of the old database, :mod:`..database_seed`), and live
+accumulation carries on from there.
 This module never reads a database itself.
 
 Until an area's statistics are ready (the running sums read back from the
