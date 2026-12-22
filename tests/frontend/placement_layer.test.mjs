@@ -105,14 +105,6 @@ test("a drag saves where the device was dropped, held where it was taken", () =>
   assert.deepEqual(asked(el).at(-1), { do: "save", placement: { id: "p1", floor_id: "g", x: 2, z: 2 } });
 });
 
-test("dragged onto another floor's plan, the save names that floor", () => {
-  const el = element();
-  press(el, marker(el));
-  el.listeners.pointermove(at(144, 472));
-  el.listeners.pointerup(up);
-  assert.deepEqual(asked(el).at(-1).placement, { id: "p1", floor_id: "up", x: 2, z: 1 });
-});
-
 test("a drag let go off every plan puts the device back and saves nothing", () => {
   const el = element();
   const node = marker(el);
@@ -131,6 +123,14 @@ test("over something that covers the plan is off it", () => {
   el.shadowRoot.elementFromPoint = (x) => (x > 100 ? { closest: () => null } : { closest: () => el.plans[0] });
   assert.equal(planPoint(el, 152, 144), null);
   assert.equal(planPoint(el, 72, 72).floor_id, "g");
+});
+
+test("a place is on the floor shown, not on a hidden one lying in the same place", () => {
+  const el = element({ _floor: "up" });
+  // Hidden first in the page, and scrolled elsewhere.
+  el.plans[0].getBoundingClientRect = () => ({ left: 40, right: 328, top: 400, bottom: 688, width: 288 });
+  const { floor_id, x, z } = planPoint(el, 72, 472);
+  assert.deepEqual({ floor_id, x, z }, { floor_id: "up", x: 1, z: 1 });
 });
 
 test("a drag cancelled saves nothing", () => {

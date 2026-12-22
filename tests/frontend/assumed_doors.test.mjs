@@ -123,7 +123,7 @@ test("the sketch draws no door where a person has settled one", () => {
       _walls: {},
       _fit() {},
       _update() {},
-      shadowRoot: {},
+      shadowRoot: { querySelector: () => null, querySelectorAll: () => [] },
     };
     renderSketch(el);
     return el.shadowRoot.innerHTML.match(/<line class="door"/g)?.length ?? 0;

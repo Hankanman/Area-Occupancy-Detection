@@ -2,6 +2,7 @@
 // sketch. The sums at the top have no DOM; the rest is the button in the
 // floor's title and its question, a layer of the drawn plan (DRAWN_LAYERS).
 
+import { isShown } from "./floor-plan-floors.js";
 import { layoutHome, savedDoors, toSaved } from "./floor-layout.js";
 import { nextSave } from "./floor-plan-outline.js";
 import { GAP, PX_PER_M, escape } from "./floor-plan-shared.js";
@@ -210,7 +211,7 @@ export const resketchLayer = {
   },
   key(el, event) {
     if (!el._outlines || el._cancelDrag) return false;
-    if (event.key === "Escape" && el._resketch) {
+    if (event.key === "Escape" && el._resketch && isShown(el, el._resketch)) {
       event.preventDefault();
       ask(el, el._resketch, false);
       return true;

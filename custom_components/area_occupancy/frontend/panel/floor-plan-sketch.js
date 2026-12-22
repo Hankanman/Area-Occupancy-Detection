@@ -3,6 +3,7 @@
 // element holds the state (el._layouts, el._selected, ...).
 
 import { GAP, PX_PER_M, box, centre, escape, roomState } from "./floor-plan-shared.js";
+import { floorView, floorsUpdate, focusedTab, hideElsewhere, houseMiddle } from "./floor-plan-floors.js";
 import {
   DOOR_WIDTH,
   MIN_ROOM_SIDE,
@@ -31,7 +32,7 @@ const edgePoint = (a, to, origin) => {
   return [from[0] + dx * t, from[1] + dy * t];
 };
 
-/** The sketch: rooms to scale where floor-layout.js puts them, one plan per floor. */
+/** The sketch: rooms to scale where floor-layout.js puts them, one floor shown at a time. */
 export function renderSketch(el) {
   const plan = el._plan;
   const floors = floorsOf(el._plan);
@@ -42,24 +43,36 @@ export function renderSketch(el) {
   for (const f of floors) for (const r of f.rooms) el._floorOf.set(r.area_id, f.floor_id);
   el._rects = {};
   for (const rects of layouts.values()) Object.assign(el._rects, rects);
-  // Every floor shares the left edge, so stacked floors line up; each
-  // starts at its own top, and side by side drops by its lead (how far its
-  // top is below the highest floor's) so the houses share rows.
+  // Every floor has the same frame, so flipping keeps stairs and outer walls
+  // where they are.
   const all = Object.values(el._rects);
   const left = all.length ? Math.min(...all.map((r) => r.x)) : 0;
   const top = all.length ? Math.min(...all.map((r) => r.y)) : 0;
+  const width = all.length ? (Math.max(...all.map((r) => r.x + r.w)) - left) * PX_PER_M : 0;
+  const height = all.length ? (Math.max(...all.map((r) => r.y + r.h)) - top) * PX_PER_M : 0;
+  const indoors = floors.flatMap((f) => {
+    const kind = kinds(f.rooms);
+    return f.rooms.filter((r) => kind.get(r.area_id) !== "outdoor" && el._rects[r.area_id]).map((r) => el._rects[r.area_id]);
+  });
+  const middle = houseMiddle((indoors.length ? indoors : all).map((r) => ({ minX: r.x, maxX: r.x + r.w, minZ: r.y, maxZ: r.y + r.h })));
+  el._house = middle === null ? null : (middle - left) * PX_PER_M;
+  const view = floorView(
+    el,
+    floors.map((f) => ({
+      id: f.floor_id,
+      ha: f.floor_id === NO_FLOOR ? null : f.floor_id,
+      name: f.name,
+      icon: f.icon,
+      level: f.level,
+      areas: f.rooms.map((r) => r.area_id),
+    }))
+  );
+  const tab = focusedTab(el);
 
   const html = floors.map((floor) => {
     const rects = layouts.get(floor.floor_id) || {};
-    const list = Object.values(rects);
-    // Stacked, floors share the left edge so they line up; side by side
-    // nothing lines up across, so each starts at its own rooms (#824): a
-    // lone loft room no longer sits in a house-wide empty frame.
-    const ownLeft = list.length ? Math.min(...list.map((r) => r.x)) : left;
-    const origin = { x: el._row ? ownLeft : left, y: Math.min(...list.map((r) => r.y)) };
+    const origin = { x: left, y: top };
     el._origin[floor.floor_id] = origin;
-    const width = (Math.max(...list.map((r) => r.x + r.w)) - origin.x) * PX_PER_M;
-    const height = (Math.max(...list.map((r) => r.y + r.h)) - origin.y) * PX_PER_M;
     const kindOf = kinds(floor.rooms);
     const floorIds = new Set(floor.rooms.map((r) => r.area_id));
     const ids = floor.rooms.map((r) => r.area_id);
@@ -141,19 +154,22 @@ export function renderSketch(el) {
         return `<line class="handle ${w.vertical ? "v" : "h"}" data-wall="${i}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"></line>`;
       })
       .join("");
-    const title = floor.name
+    // Only looked at, its tab has named it already.
+    const title = floor.name && (floors.length < 2 || el._editing)
       ? `<div class="floor-title">${floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${escape(floor.name)}</div>`
       : "";
     return `
-        <section class="floor">
-          ${title}
+        <section class="floor" ${view.section(floor.floor_id)}>
+          <div class="floor-head">${title}</div>
+          <div class="floor-body">
           <div class="scroller">
-            <div class="plan" data-floor="${escape(floor.floor_id)}" data-width="${width}" style="width:${width}px; height:${height}px; --lead:${(origin.y - top) * PX_PER_M}">
+            <div class="plan" data-floor="${escape(floor.floor_id)}" data-width="${width}" data-height="${height}" style="width:${width}px; height:${height}px">
               <svg class="links" width="${width}" height="${height}" aria-hidden="true">${lines.join("")}</svg>
               ${tiles}
               ${handles ? `<svg class="links handles" width="${width}" height="${height}" aria-hidden="true">${handles}</svg>` : ""}
               <svg class="links pulses" width="${width}" height="${height}" aria-hidden="true"></svg>
             </div>
+          </div>
           </div>
         </section>`;
   });
@@ -170,7 +186,7 @@ export function renderSketch(el) {
   el.shadowRoot.innerHTML = `
       <div class="note" role="status">${escape(el._note || "")}</div>
       ${editorForm(el, nameOf, measuredSet)}
-      <div class="floors">${html.join("")}</div>
+      <div class="floor-view">${view.tabs}<div class="floors">${html.join("")}</div></div>
       <div class="legend">
         <span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Someone moving</span>
         <span><i class="tile s-still" style="position:static;width:14px;height:10px;padding:0"></i>Someone still, or occupied</span>
@@ -185,10 +201,13 @@ export function renderSketch(el) {
       </div>`;
   el._fit();
   el._update();
+  hideElsewhere(el);
+  if (tab) el.shadowRoot.querySelector(tab)?.focus({ preventScroll: true });
 }
 
 /** Colours, labels and bars from the live data, without redrawing. */
 export function updateSketch(el) {
+  floorsUpdate(el);
   for (const tile of el.shadowRoot.querySelectorAll(".tile[data-area-id]")) {
     const live = el._live.get(tile.dataset.areaId);
     const state = roomState(live);
