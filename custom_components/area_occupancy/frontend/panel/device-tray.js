@@ -54,6 +54,8 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .filters { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); }
 .filters input { flex: 1 1 8em; min-width: 0; }
 .auto { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); }
+.ask { flex-basis: 100%; }
+.ask span { display: block; }
 [aria-disabled="true"] { opacity: 0.5; cursor: progress; }
 .list { overflow-y: auto; flex: 1; min-height: 0; overscroll-behavior: contain; }
 h4 { margin: var(--ha-space-3, 12px) 0 var(--ha-space-1, 4px); font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); }
@@ -109,7 +111,10 @@ class AodDeviceTray extends HTMLElement {
         <div class="filters"><input type="search" placeholder="Search" aria-label="Search devices">
           <select aria-label="Kind"></select></div>
         <div class="auto"><button type="button" class="primary" name="auto" hidden></button>
-          <button type="button" name="guesses" hidden></button><p class="hint" hidden></p></div>
+          <button type="button" name="guesses" hidden></button><p class="hint" hidden></p>
+          <div class="ask" role="alertdialog" aria-label="Remove guesses?" aria-describedby="ask-says" hidden>
+            <span id="ask-says"></span><button type="button" name="guesses-go">Remove</button>
+            <button type="button" name="guesses-keep">Keep</button></div></div>
         <div class="list"></div></div>
       <div class="panel box"></div>`;
     this.filter = { search: "", kind: "" };
@@ -188,6 +193,7 @@ class AodDeviceTray extends HTMLElement {
   /**
    * "Auto-place" and "Remove guesses". The buttons are kept and changed in
    * place, so the focus stays on one; a busy one is only marked disabled.
+   * While removing is asked about, the question stands where they were.
    */
   _renderAuto() {
     const root = this.shadowRoot;
@@ -201,15 +207,23 @@ class AodDeviceTray extends HTMLElement {
       node.hidden = !visible;
       node.setAttribute?.("aria-disabled", String(Boolean(this.busy)));
     };
-    const focused = [auto, guesses].find((node) => node === root.activeElement);
+    const ask = root.querySelector(".auto .ask");
+    if (!count) this.asking = false;
+    const focused = [auto, guesses].find((node) => node === root.activeElement) ?? (ask?.contains(root.activeElement) ? ask : null);
     set(auto, this.busy ? "Working…" : eligible > MAX_AUTO ? `Auto-place ${MAX_AUTO} of ${devices(eligible)}` : `Auto-place ${devices(eligible)}`, eligible || this.busy);
     set(guesses, `Remove ${count} guess${count === 1 ? "" : "es"}`, count);
     const left = shown.length - eligible;
     const hint = root.querySelector(".auto p");
     hint.hidden = !eligible;
+    if (ask) ask.hidden = !this.asking;
+    if (this.asking) {
+      auto.hidden = guesses.hidden = hint.hidden = true;
+      const one = count === 1;
+      ask.querySelector("span").textContent = `Remove ${count} guess${one ? "" : "es"}? ${one ? "That device comes" : "Those devices come"} off the plan and back to the list. Devices you've placed, changed or marked as right stay. This can't be undone.`;
+    }
     hint.textContent = `Into their rooms, spread out, and marked as guesses.${left ? ` ${devices(left)} shown ${left === 1 ? "has" : "have"} no room to go in, or ${left === 1 ? "is" : "are"} partly placed.` : ""}`;
     // Hiding the focused one would drop the focus on the page.
-    if (focused?.hidden) {
+    if (!this.asking && focused?.hidden) {
       const other = [auto, guesses].find((node) => !node.hidden);
       if (other) other.focus({ preventScroll: true });
       else this.focusSearch();
@@ -444,13 +458,31 @@ class AodDeviceTray extends HTMLElement {
     const name = button.getAttribute("name");
     if (button.getAttribute("aria-disabled") === "true") return;
     if (name === "auto") this._autoPlace();
-    else if (name === "guesses") this._ask({ do: "remove-guesses" });
+    else if (name === "guesses") this._askGuesses(true);
+    else if (name === "guesses-keep") this._askGuesses(false);
+    else if (name === "guesses-go") this._removeGuesses();
     else if (name === "confirm") this._ask({ do: "save", placement: { id: this.picked, estimated: false } });
     else if (name === "cancel") this._ask({ do: "hold", device: null });
     else if (name === "close") this._ask({ do: "close" });
     else if (name === "remove") this._ask({ do: "delete", id: this.picked });
     else if (name === "usual") this._ask({ do: "save", placement: { id: this.picked, y: Number(button.dataset.height) } });
     else if (name === "put") this.putInRoom(this.shadowRoot.querySelector('select[name="room"]')?.value);
+  }
+
+  /** The safe answer has the focus, and what asked gets it back. */
+  _askGuesses(asking) {
+    this.asking = asking;
+    this.render();
+    this.shadowRoot.querySelector(`.auto [name="${asking ? "guesses-keep" : "guesses"}"]`)?.focus({ preventScroll: true });
+  }
+
+  _removeGuesses() {
+    this.asking = false;
+    this._ask({ do: "remove-guesses" });
+    this.render();
+    const auto = this.shadowRoot.querySelector('.auto [name="auto"]');
+    if (auto && !auto.hidden) auto.focus({ preventScroll: true });
+    else this.focusSearch();
   }
 
   _choose(device) {
@@ -475,6 +507,11 @@ class AodDeviceTray extends HTMLElement {
   }
 
   _onKey(event) {
+    if (event.key === "Escape" && this.asking) {
+      event.preventDefault();
+      this._askGuesses(false);
+      return;
+    }
     if (event.key !== "Escape" || this.holding || !this.picked || !event.target.closest(".panel")) return;
     event.preventDefault();
     this._ask({ do: "close" });

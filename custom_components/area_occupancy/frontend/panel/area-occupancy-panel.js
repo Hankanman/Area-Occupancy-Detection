@@ -1296,9 +1296,17 @@ class AreaOccupancyPanel extends HTMLElement {
       this._selectArea(name);
       this._showTab("area");
     });
-    this._content.addEventListener("rooms-changed", (event) =>
-      this._savePlan(event.detail?.rooms ?? {}, event.detail?.measured ?? [])
-    );
+    this._content.addEventListener("rooms-changed", (event) => {
+      this._savePlan(event.detail?.rooms ?? {}, event.detail?.measured ?? []);
+      // A room moved under the question: it counts again, in place.
+      const says = this._plan.asking && this._content.querySelector("#plan-ask-says");
+      if (says) says.textContent = this._arrangeQuestion(this._arrangeLosses());
+    });
+    this._content.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !this._plan.asking || this._tab !== "plan" || event.defaultPrevented) return;
+      event.preventDefault();
+      this._askArrange(false);
+    });
     this._content.addEventListener("picture-change", (event) => this._changePlan(event.detail.send, event.detail.seq));
     this._content.addEventListener("outline-save", (event) => this._saveOutline(event.detail ?? {}));
     this._content.addEventListener("opening-save", (event) => this._saveOpening(event.detail ?? {}));
@@ -2869,7 +2877,8 @@ class AreaOccupancyPanel extends HTMLElement {
   async _toggleOutlines(mode = "outlines") {
     const state = this._plan;
     state[mode] = !state[mode];
-    state.editing = false;
+    state.editing = state.asking = false;
+    if (state.tray) state.tray.asking = false;
     state.selection = state.picked = state.holding = state.unplacedFor = state.unplaced = state.focus = null;
     state.placing = [];
     state.note = "";
@@ -3044,7 +3053,48 @@ class AreaOccupancyPanel extends HTMLElement {
     const state = this._plan;
     const data = state.data;
     if (!data) return "";
-    return JSON.stringify([data.source, data.drawn, Boolean(data.location_held), !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, data.neighbour_suggestions ?? []]);
+    return JSON.stringify([data.source, data.drawn, Boolean(data.location_held), !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, data.neighbour_suggestions ?? [], state.asking && this._arrangeLosses()]);
+  }
+
+  /**
+   * What Auto arrange would forget, in words: "" when there is nothing, as
+   * on a sketch nobody has arranged or measured.
+   */
+  _arrangeLosses() {
+    const data = this._plan.data;
+    const rooms = Object.keys(data?.rooms ?? {}).length;
+    const measured = data?.measured?.length ?? 0;
+    const n = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+    return [measured ? n(measured, "measurement") : "", rooms ? `the saved place${rooms === 1 ? "" : "s"} of ${n(rooms, "room")}` : ""]
+      .filter(Boolean)
+      .join(" and ");
+  }
+
+  _arrangeQuestion(losses) {
+    return `Sketch the whole plan again? You'll lose ${losses}. Your areas, their floors and neighbours stay as they are. This can't be undone.`;
+  }
+
+  /** Ask about Auto arrange, or stop asking: the safe answer has the focus. */
+  _askArrange(asking) {
+    this._plan.asking = asking;
+    this._renderPlanFrame();
+    this._focusPlanAction(asking ? "auto-keep" : "auto");
+  }
+
+  _focusPlanAction(action) {
+    const focus = () => this._content?.querySelector(`[data-plan-action="${action}"]`)?.focus();
+    // A card's slot renders a frame or two after it is made.
+    if (globalThis.requestAnimationFrame) requestAnimationFrame(() => requestAnimationFrame(focus));
+    else focus();
+  }
+
+  /** The automatic layout is what an unarranged plan shows: forget the saved rooms. */
+  _autoArrange() {
+    this._plan.editing = this._plan.asking = false;
+    this._savePlan({}).then(() => {
+      this._renderPlanFrame();
+      this._focusPlanAction("auto");
+    });
   }
 
   _renderPlan() {
@@ -3100,7 +3150,17 @@ class AreaOccupancyPanel extends HTMLElement {
             title="What motion sensors, presence sensors and cameras can see">${coverageOn(state) ? "Hide" : "Show"} coverage</ha-button>`
       );
     }
-    const actions = buttons.length ? `<div class="card-actions">${buttons.join("")}</div>` : "";
+    // Nothing left to lose, or no sketch any more: nothing to ask about.
+    const losses = state.asking && admin && !drawn && !state.outlines && !state.devices ? this._arrangeLosses() : "";
+    state.asking = Boolean(losses);
+    let actions = buttons.length ? `<div class="card-actions">${buttons.join("")}</div>` : "";
+    if (losses) {
+      actions = `<div class="card-actions plan-ask" role="alertdialog" aria-label="Sketch the plan again?" aria-describedby="plan-ask-says">
+          <span id="plan-ask-says">${escape(this._arrangeQuestion(losses))}</span>
+          <ha-button appearance="plain" data-plan-action="auto-go">Auto arrange</ha-button>
+          <ha-button appearance="plain" data-plan-action="auto-keep">Keep</ha-button>
+        </div>`;
+    }
     return `
       <div class="section">
         <ha-card class="plan-card" tabindex="-1">
@@ -3515,10 +3575,12 @@ class AreaOccupancyPanel extends HTMLElement {
         this._plan.editing = !this._plan.editing;
         this._renderPlanFrame();
       } else if (planAction.dataset.planAction === "auto") {
-        // The automatic layout is what an unarranged plan shows: forget the
-        // saved rooms.
-        this._plan.editing = false;
-        this._savePlan({}).then(() => this._renderPlanFrame());
+        if (this._arrangeLosses()) this._askArrange(true);
+        else this._autoArrange();
+      } else if (planAction.dataset.planAction === "auto-go") {
+        this._autoArrange();
+      } else if (planAction.dataset.planAction === "auto-keep") {
+        this._askArrange(false);
       } else if (planAction.dataset.planAction === "outlines") {
         this._toggleOutlines();
       } else if (planAction.dataset.planAction === "sketch") {
