@@ -23,7 +23,11 @@ from custom_components.area_occupancy.data.external_plan import (
 )
 from custom_components.area_occupancy.floor_plan_api import async_floor_plan
 from custom_components.area_occupancy.panel import async_register_panel
-from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_IGNORE,
+    ConfigEntryDisabler,
+    ConfigEntryState,
+)
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.setup import async_setup_component
 from tests.test_data_external_plan import neonplan_store, set_up
@@ -170,10 +174,12 @@ async def test_a_file_left_behind_is_not_the_plan(
     storage: Path,
     tool: Tool,
 ) -> None:
-    """No config entry, or a disabled one: AOD's own plan, and it can be drawn."""
+    """No config entry, or an ignored or disabled one: AOD's own plan, and it can be drawn."""
     _write(storage, tool, neonplan_store())
     assert await _source(send) == "aod"
     assert (await _outline(send, coordinator))["success"]
+    set_up(hass, tool, source=SOURCE_IGNORE)
+    assert await _source(send) == "aod"
     set_up(hass, tool, disabled_by=ConfigEntryDisabler.USER)
     result = (await send())["result"]
     assert result["source"] == "aod"
@@ -272,6 +278,35 @@ async def test_a_nextfloor_plan_and_its_differences(
     assert [s["shape"] for s in document["stairs"]] == ["spiral"]
     assert document["placements"][0]["id"] == "nextfloor:eg:light.lamp"
     assert (document["neonplan_problem"], document["nextfloor_problem"]) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("layer", "height"),
+    [
+        # It names the ground floor's Home Assistant floor, a metre up.
+        ({"ha_floor": "ground", "elevation": 1}, 3),
+        # It names none, and lies at the ground floor's height.
+        ({"elevation": 0}, 2),
+        # No clear floor: left out, never guessed.
+        ({"elevation": 5.7}, None),
+        ({"ha_floor": "attic", "elevation": 0}, None),
+        ({}, None),
+    ],
+)
+def test_a_layers_devices_go_to_the_floor_it_sits_on(
+    layer: dict[str, Any], height: float | None
+) -> None:
+    store = nextfloor_store()
+    ground, trees = store["data"]["building"]["floors"]
+    ground["ha_floor"] = "ground"
+    del trees["name"]
+    trees.update(layer)
+    trees["placements"] = [{"entity_id": "light.porch", "x": 1, "z": 1, "y": 2}]
+    read = parse_plan(store, NEXTFLOOR)
+    assert read.building
+    (floor,) = read.building["floors"]
+    porch = [p for p in floor["placements"] if p["entity_id"] == "light.porch"]
+    assert [p["y"] for p in porch] == ([] if height is None else [height])
 
 
 def test_neonplan_keeps_what_only_it_has() -> None:

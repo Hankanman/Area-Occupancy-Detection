@@ -129,6 +129,57 @@ def _without_inverts(floor: dict[str, Any]) -> dict[str, Any]:
     return {**floor, "openings": openings}
 
 
+def _floor_under(
+    layer: dict[str, Any], floors: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """The one floor a layer sits on, or None where that isn't clear.
+
+    The one of the same Home Assistant floor; for a layer that names none,
+    the one at the same elevation.
+    """
+    if layer["ha_floor"]:
+        same = [f for f in floors if f["ha_floor"] == layer["ha_floor"]]
+    elif layer.get("elevation_assumed"):
+        same = []
+    else:
+        same = [
+            f
+            for f in floors
+            if f["elevation"] == layer["elevation"] and not f.get("elevation_assumed")
+        ]
+    return same[0] if len(same) == 1 else None
+
+
+def _raised(item: object, rise: float) -> object:
+    """A placement moved to a floor ``rise`` metres below the one it was on."""
+    if isinstance(item, dict):
+        placed = cast("dict[str, object]", item)
+        if isinstance(y := placed.get("y"), int | float):
+            return {**placed, "y": round(y + rise, 3)}
+    return cast("object", item)
+
+
+def _without_layers(floors: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The floors, less NextFloor's layers that have no room.
+
+    A layer (the trees, the decoration) isn't a storey, so it would be an
+    empty floor on the page. Its devices go to the floor it sits on; where
+    that isn't clear they are left out rather than guessed.
+    """
+    kept = [f for f in floors if f["rooms"] or f.get("layer") is not True]
+    storeys = [f for f in kept if f["rooms"] and f.get("layer") is not True]
+    for layer in floors:
+        if layer["rooms"] or layer.get("layer") is not True:
+            continue
+        if (under := _floor_under(layer, storeys)) is not None:
+            rise = layer["elevation"] - under["elevation"]
+            under["placements"] = [
+                *under["placements"],
+                *(_raised(item, rise) for item in layer["placements"]),
+            ]
+    return kept
+
+
 def parse_plan(raw: object, tool: Tool) -> PlanRead:
     """A tool's Store file, already parsed from JSON, as a plan.
 
@@ -159,9 +210,7 @@ def parse_plan(raw: object, tool: Tool) -> PlanRead:
     if not any(floor["rooms"] for floor in cleaned["floors"]):
         return PlanRead(None, reason="empty")
     floors = [_with_outdoor_rooms(floor) for floor in cleaned["floors"]]
-    # NextFloor's layers (the trees, say) aren't storeys: one with no room
-    # would be an empty floor on the page.
-    floors = [f for f in floors if f["rooms"] or f.get("layer") is not True]
+    floors = _without_layers(floors)
     if not tool.inverts_contacts:
         floors = [_without_inverts(floor) for floor in floors]
     return PlanRead(

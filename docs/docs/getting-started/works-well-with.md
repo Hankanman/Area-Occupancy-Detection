@@ -16,7 +16,7 @@ The entity IDs below are examples. Yours depend on your area, device and profile
 | [Scheduler](#scheduler) | Uses AOD | Schedules that skip empty rooms |
 | [Magic Areas](#magic-areas) | Uses AOD | Lights, climate and media that follow AOD's answer |
 | [Presence Simulation](#presence-simulation) | Alongside AOD | An empty house that looks lived in |
-| [NeonPlan 3D](#neonplan-3d) | Into AOD's page | Your floor plan with live occupancy |
+| [NeonPlan 3D](#neonplan-3d) or NextFloor | Into AOD's page | Your floor plan with live occupancy |
 
 Sensors are added under **Settings** > **Devices & services** > **Area Occupancy Detection** > **Configure** > **Manage Areas**. Sleep sensors go under **Manage People** instead.
 

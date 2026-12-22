@@ -78,6 +78,8 @@ Read [what's private](#whats-private) before you upload one. While a picture is 
 
 If you have drawn your home in [NeonPlan 3D](https://github.com/Mastershort/neonplan3d) or [NextFloor](https://github.com/therealMRBK/NextFloor) on the same Home Assistant, and given its rooms their areas, there is nothing to set up. The tab draws that plan as it is: rooms, walls, doors, windows and the devices you placed there, to scale.
 
+A NextFloor *layer* without rooms (all the trees, say) isn't shown as a floor. Its devices appear on the floor with the same Home Assistant floor or, if the layer names none, the same elevation. Where no single floor matches, they are left out: give the layer that floor in NextFloor.
+
 AOD reads that plan and **never changes it**. Change it where you drew it, and the tab shows the change the next time you open it. While it is shown there is no **Edit plan** or **Place devices**. If both have a plan, NeonPlan's is shown.
 
 The other tool's plan is used only while its integration is set up and not disabled. Remove or disable NeonPlan or NextFloor and the tab goes back to AOD's own plan (or the sketch), which you can edit, even though the other tool's saved file is still there. Add it again and its plan is shown again; the one you drew in AOD is kept. Nothing is copied from one to the other.
@@ -211,7 +213,7 @@ A plan you were already drawing before this gains no assumed doors.
 Where the doors on the plan disagree with the neighbours set in your areas, an administrator sees a **Doors and neighbours** card beside the plan:
 
 - **A door joins two areas that aren't neighbours.** **Make neighbours** sets them as neighbours, on both sides.
-- **Two neighbours on the same floor have no door between them.** Usually the plan is missing a door or an opening: add it (in NeonPlan, if that's your plan) and the suggestion goes. If they really aren't neighbours, **Not neighbours** clears it on both sides.
+- **Two neighbours on the same floor have no door between them.** Usually the plan is missing a door or an opening: add it (in NeonPlan or NextFloor, if that's your plan) and the suggestion goes. If they really aren't neighbours, **Not neighbours** clears it on both sides.
 
 A missing door is only asked about once every indoor area on that floor with a neighbour there has a door into an indoor room outside that area, so a plan you're still drawing isn't questioned. A door, an opening or a garage door counts, but an [assumed door](#assumed-doors) doesn't. Doors to the outside and windows don't, even where the garden is drawn as a room. There is also nothing to ask until at least one door on the floor joins two of your AOD areas.
 
@@ -319,7 +321,7 @@ Home Assistant still decides what each user may do. It says so when it refuses. 
 | Thick | The sensor is detecting now (it pulses unless you ask for less motion) |
 | Grey | The sensor is unavailable or unknown |
 
-A device with **no heading has no cone**, as nobody has said which way it faces (one that sees all round, 360°, needs none). Walls block the view, whatever their height. A door counts as open even when it is shut, and only a camera sees through a window. On a NeonPlan plan, its free-standing walls block too (they aren't drawn here).
+A device with **no heading has no cone**, as nobody has said which way it faces (one that sees all round, 360°, needs none). Walls block the view, whatever their height. A door counts as open even when it is shut, and only a camera sees through a window. On a NeonPlan or NextFloor plan, its free-standing walls block too (they aren't drawn here).
 
 **Coverage is a picture only. It doesn't affect occupancy in any way.** It helps you check where your sensors point.
 
