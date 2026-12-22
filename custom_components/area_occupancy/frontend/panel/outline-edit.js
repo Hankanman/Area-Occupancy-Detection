@@ -215,3 +215,71 @@ export function newRoom(rooms, size = 3) {
     [x, z + size],
   ].map(([px, pz]) => [mm(px), mm(pz)]);
 }
+
+/**
+ * The whole room moved by [x, z]. Each way, a wall coming within ALIGN of one
+ * of the other rooms' lines goes onto it (the nearest, if several); otherwise
+ * the room's near edge keeps to the grid. `free`: no lining up, a finer grid.
+ */
+export function moveRoom(points, by, lines, free = false) {
+  const shift = [0, 1].map((axis) => {
+    const own = [...new Set(points.map((p) => p[axis]))];
+    let best = null;
+    if (!free) {
+      for (const from of own) {
+        for (const line of axis ? lines.zs : lines.xs) {
+          const gap = line - (from + by[axis]);
+          if (Math.abs(gap) <= ALIGN + EPS && (best === null || Math.abs(gap) < Math.abs(best))) best = gap;
+        }
+      }
+    }
+    if (best !== null) return by[axis] + best;
+    const edge = Math.min(...own);
+    const grid = free ? FINE : GRID;
+    // Not moved this way: stays, even off the grid.
+    return Math.abs(by[axis]) < grid / 2 ? 0 : Math.round((edge + by[axis]) / grid) * grid - edge;
+  });
+  return points.map(([x, z]) => [mm(x + shift[0]), mm(z + shift[1])]);
+}
+
+/** Is [x, z] inside the outline, and not within a millimetre or so of its edge? */
+function inside(points, [x, z]) {
+  let odd = false;
+  for (let i = 0; i < points.length; i += 1) {
+    const [ax, az] = points[i];
+    const [bx, bz] = at(points, i + 1);
+    const len = Math.hypot(bx - ax, bz - az) || 1;
+    const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / (len * len)));
+    if (Math.hypot(x - ax - t * (bx - ax), z - az - t * (bz - az)) < 0.001) return false;
+    if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) odd = !odd;
+  }
+  return odd;
+}
+
+/**
+ * Whether two rooms overlap: a hint while one is dragged. Touching walls
+ * don't count. The server's exact check has the last word.
+ */
+export function overlaps(a, b) {
+  const side = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const tiny = 1e-3;
+  for (let i = 0; i < a.length; i += 1) {
+    const [p, q] = [a[i], at(a, i + 1)];
+    for (let j = 0; j < b.length; j += 1) {
+      const [r, s] = [b[j], at(b, j + 1)];
+      const [d1, d2, d3, d4] = [side(p, q, r), side(p, q, s), side(r, s, p), side(r, s, q)];
+      if (Math.min(Math.abs(d1), Math.abs(d2), Math.abs(d3), Math.abs(d4)) > tiny && d1 > 0 !== d2 > 0 && d3 > 0 !== d4 > 0) return true;
+    }
+  }
+  // No walls crossing: one may hold the other, or they may line up exactly.
+  // Points along each outline, a little inside it (3 mm), tell.
+  const probes = (points) => {
+    const sign = Math.sign(points.reduce((sum, p, i) => sum + p[0] * at(points, i + 1)[1] - at(points, i + 1)[0] * p[1], 0));
+    return points.map((p, i) => {
+      const q = at(points, i + 1);
+      const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+      return [(p[0] + q[0]) / 2 - (sign * (q[1] - p[1]) * 0.003) / len, (p[1] + q[1]) / 2 + (sign * (q[0] - p[0]) * 0.003) / len];
+    });
+  };
+  return probes(a).some((p) => inside(b, p)) || probes(b).some((p) => inside(a, p));
+}

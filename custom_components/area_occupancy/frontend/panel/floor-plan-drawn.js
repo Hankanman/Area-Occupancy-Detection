@@ -2,9 +2,12 @@
 
 import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-plan-opening-edit.js";
 import { openingsLayer } from "./floor-plan-openings.js";
-import { firstRooms, focusedHandle, outlineBar, outlineLayer } from "./floor-plan-outline.js";
+import { firstRooms, focusedHandle, keptFloors, outlineBar, outlineLayer } from "./floor-plan-outline.js";
 import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
 import { drawnFloors, notOnPlan, pathOf, planBounds, wallThickness } from "./plan-geometry.js";
+
+/** Space round each floor while it's edited, to drag a room into (metres). */
+const EDIT_MARGIN = 1.5;
 
 /**
  * The stored plan as it is (#970): each floor's rooms as their own
@@ -24,17 +27,13 @@ export function renderDrawn(el) {
   const focusAfter = typed ? null : el._focusAfter ?? (editing ? focusedHandle(el) : null);
   el._focusAfter = null;
   // The room and the opening being edited, as they're being drawn.
-  const shaped =
-    editing && el._outlinePoints
-      ? {
-          ...plan.building,
-          floors: plan.building.floors.map((f) => ({
-            ...f,
-            rooms: f.rooms.map((r) => (r.id === el._outlineRoom ? { ...r, points: el._outlinePoints } : r)),
-          })),
-        }
-      : plan.building;
-  const building = editing ? { ...shaped, floors: withDraft(el, shaped.floors) } : shaped;
+  const shaped = el._outlinePoints
+    ? keptFloors(el).map((f) => ({
+        ...f,
+        rooms: f.rooms.map((r) => (r.id === el._outlineRoom ? { ...r, points: el._outlinePoints } : r)),
+      }))
+    : keptFloors(el);
+  const building = editing ? { ...plan.building, floors: withDraft(el, shaped) } : plan.building;
   const floors = drawnFloors(building, plan.areas, plan.floors);
   const editable = editing ? new Set([...firstRooms(plan).values()].map((r) => r.id)) : new Set();
   // The outside walls, drawn outward from the outlines, and the room they
@@ -50,7 +49,7 @@ export function renderDrawn(el) {
     // rooms would slide the plan about under the pointer.
     if (!el._dragging || !el._frames[floor.id]) {
       const own = planBounds([floor]);
-      const margin = Math.max(wall, ...DRAWN_LAYERS.map((layer) => layer.margin?.(floor, wall) ?? 0));
+      const margin = Math.max(wall, ...DRAWN_LAYERS.map((layer) => layer.margin?.(floor, wall) ?? 0)) + (editing ? EDIT_MARGIN : 0);
       el._frames[floor.id] = {
         x: own.minX - margin,
         z: own.minZ - margin,
@@ -148,7 +147,7 @@ function updateRooms(el) {
     const isRoom = node.classList.contains("room");
     const holding = live?.method === "tracker" && live?.tracker?.holding;
     const selected = isRoom && el._outlines && node.dataset.roomId === el._outlineRoom;
-    node.setAttribute("class", `${isRoom ? "room" : "chip"} s-${state.key}${holding ? " holding" : ""}${selected ? " selected" : ""}`);
+    node.setAttribute("class", `${isRoom ? "room" : "chip"} s-${state.key}${holding ? " holding" : ""}${selected ? ` selected${el._outlineBad ? " bad" : ""}` : ""}`);
     const pct = live ? `${Math.round(Number(live.probability ?? 0) * 100)}%` : "";
     const detail = node.querySelector(isRoom ? ".detail" : ".pct");
     if (detail) detail.textContent = isRoom ? [state.label, pct].filter(Boolean).join(" · ") : pct;
@@ -168,7 +167,10 @@ const wallsLayer = {
 /** The rooms themselves, and their live state. */
 const roomsLayer = {
   svg(el, { floor, px, origin, editing, editable }) {
-    return floor.rooms
+    // One being dragged goes on top, so it can be seen over another.
+    const dragged = (room) => Boolean(editing && el._dragging && room.id === el._outlineRoom);
+    return [...floor.rooms]
+      .sort((a, b) => dragged(a) - dragged(b))
       .map((room) => {
         const [lx, ly] = px(room.label);
         const tracked = Boolean(room.area);
@@ -184,7 +186,7 @@ const roomsLayer = {
         // A small room (a WC) shows its name alone.
         const detail = tracked && room.size >= 2.5 ? `<text class="detail" x="${lx}" y="${ly + 16}"></text>` : "";
         return `
-            <g class="room${tracked ? "" : " untracked"}${editing && room.id === el._outlineRoom ? " selected" : ""}"${attrs}>
+            <g class="room${tracked ? "" : " untracked"}${editing && room.id === el._outlineRoom ? ` selected${el._outlineBad ? " bad" : ""}` : ""}"${attrs}>
               <title>${escape(room.name)}${tracked ? "" : " (not tracked by Area Occupancy)"}</title>
               <path d="${pathOf(room.points, origin, PX_PER_M)}"></path>
               <text class="name" x="${lx}" y="${detail ? ly - 2 : ly + 5}">${escape(room.name)}</text>
@@ -224,6 +226,17 @@ export const DRAWN_LAYERS = [wallsLayer, roomsLayer, openingsLayer, outlineLayer
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {
+  // Another finger down mid-drag: a pinch, not a drag. It goes back.
+  if (type === "pointerdown" && el._cancelDrag) {
+    event.preventDefault();
+    el._cancelDrag();
+    return true;
+  }
+  // No key does anything to what's being dragged (Escape is dragging()'s).
+  if (type === "key" && el._cancelDrag) {
+    event.preventDefault();
+    return true;
+  }
   for (let i = DRAWN_LAYERS.length - 1; i >= 0; i -= 1) {
     if (DRAWN_LAYERS[i][type]?.(el, event)) return true;
   }

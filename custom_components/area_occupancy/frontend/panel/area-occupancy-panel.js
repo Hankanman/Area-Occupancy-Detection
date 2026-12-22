@@ -2915,7 +2915,7 @@ class AreaOccupancyPanel extends HTMLElement {
               kind until you measure them. Select a room for its details.`
               }
             </p>
-            ${state.outlines ? `<ha-alert alert-type="info">Select a room, then drag its corners and walls. Walls stay square unless you hold Shift, and line up with the rooms next to them. Each change is checked and saved for everyone; one that would cross a wall or overlap another room is refused, with the reason. Select a wall to put a door or window on it, and link a door to its sensor to see it open and shut here.</ha-alert>` : ""}
+            ${state.outlines ? `<ha-alert alert-type="info">Drag a room to move it. Select it to drag its corners and walls. They stay square unless you hold Shift, and line up with the rooms next to them. Each change is checked and saved for everyone; one that would cross a wall or overlap another room is refused, with the reason. Select a wall to put a door or window on it, and link a door to its sensor to see it open and shut here.</ha-alert>` : ""}
             ${state.editing ? `<ha-alert alert-type="info">Drag a wall to resize the rooms either side of it. Select a room to type in its measured width and depth; a measured room keeps its size. Drag a room onto another, or focus it and use the arrow keys, to swap the two. Changes that would part neighbours are refused. The plan is saved for everyone.</ha-alert>` : ""}
             ${state.saveError ? `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
             ${noNeighbours ? `<ha-alert alert-type="info">No area has neighbours set, so the rooms stand apart. Set them in each area's options under Adjacent Areas.</ha-alert>` : ""}

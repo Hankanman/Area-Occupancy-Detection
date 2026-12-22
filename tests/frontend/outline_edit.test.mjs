@@ -9,7 +9,9 @@ import {
   lShape,
   moveCorner,
   moveOutlineWall,
+  moveRoom,
   newRoom,
+  overlaps,
   setWallLength,
   snapTo,
   wallLengths,
@@ -194,4 +196,40 @@ test("a new room goes just right of the floor's rooms", () => {
     [4.5, 3],
   ]);
   assert.deepEqual(newRoom([])[0], [0, 0]);
+});
+
+const shifted = (points, dx, dz) => points.map(([x, z]) => [x + dx, z + dz]);
+
+test("a dragged room lines its walls up with the rooms around it", () => {
+  const lines = { xs: [10], zs: [0, 3] };
+  // Its right wall comes within 10 cm of x = 10, its top is 4 cm off z = 0.
+  assert.deepEqual(moveRoom(RECT, [5.93, 0.04], lines), shifted(RECT, 6, 0));
+  // Shift: exactly where it's put, to the centimetre.
+  assert.deepEqual(moveRoom(RECT, [5.93, 0.04], lines, true), [[5.93, 0.04], [9.93, 0.04], [9.93, 3.04], [5.93, 3.04]]);
+  // Nothing near: its near edge goes to the grid.
+  assert.deepEqual(moveRoom(RECT, [1.234, 1.52], { xs: [], zs: [] })[0], [1.25, 1.5]);
+});
+
+test("a room moved one way keeps its odd place the other way", () => {
+  const odd = shifted(RECT, 0.013, 0.027);
+  assert.deepEqual(moveRoom(odd, [1, 0.004], { xs: [], zs: [] })[0], [1, 0.027]);
+});
+
+test("rooms overlap only when one is inside the other's walls", () => {
+  assert.equal(overlaps(RECT, shifted(RECT, 4, 0)), false); // side by side
+  assert.equal(overlaps(RECT, shifted(RECT, 4, 1)), false); // sharing part of a wall
+  assert.equal(overlaps(RECT, shifted(RECT, 4, 3)), false); // corner to corner
+  assert.equal(overlaps(RECT, shifted(RECT, 3.9, 0)), true); // level, slightly in
+  assert.equal(overlaps(RECT, shifted(RECT, 2, 1)), true); // corners across
+  assert.equal(overlaps(RECT, shifted(RECT, 3.99, 0)), true); // a centimetre in, level: Shift's step
+  assert.equal(overlaps(RECT, shifted(RECT, 3.9995, 0)), false); // a rounding error isn't one
+  assert.equal(overlaps(RECT, RECT), true);
+  assert.equal(overlaps(RECT, [...RECT].reverse()), true); // whichever way round it's listed
+  const small = [[1, 1], [2, 1], [2, 2], [1, 2]];
+  assert.equal(overlaps(RECT, small), true);
+  assert.equal(overlaps(small, RECT), true);
+  // In the notch of an L, not in the L.
+  const ell = [[0, 0], [4, 0], [4, 1], [1, 1], [1, 3], [0, 3]];
+  assert.equal(overlaps(ell, [[1, 1], [4, 1], [4, 3], [1, 3]]), false);
+  assert.equal(overlaps(ell, [[0.9, 1], [4, 1], [4, 3], [0.9, 3]]), true);
 });
