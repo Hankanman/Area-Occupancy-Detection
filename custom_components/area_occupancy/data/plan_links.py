@@ -369,12 +369,14 @@ def neighbour_suggestions(
                 }
             )
     floor_of: dict[str, str] = {}
+    floors_of: dict[str, set[str]] = {}
     indoor: set[tuple[str, str]] = set()
     for floor in dicts(building.get("floors")):
         for room in dicts(floor.get("rooms")):
             area: object = room.get("area_id")
             if isinstance(area, str) and area in known:
                 _ = floor_of.setdefault(area, str(floor["id"]))
+                floors_of.setdefault(area, set()).add(str(floor["id"]))
                 if not room.get("outdoor"):
                     indoor.add((area, str(floor["id"])))
     joined = {link.floor for link in links}
@@ -384,11 +386,12 @@ def neighbour_suggestions(
         for a, b in sorted(configured)
         if a in floor_of and floor_of[a] == floor_of.get(b)
     ]
+    # On every floor an area has a room, not only its first.
     unfinished = {
-        floor_of[area]
-        for pair in together
-        for area in pair
-        if (area, floor_of[area]) in indoor - inside
+        floor
+        for a, b in configured
+        for floor in floors_of.get(a, set()) & floors_of.get(b, set())
+        if {(a, floor), (b, floor)} & (indoor - inside)
     }
     for a, b in together:
         floor = floor_of[a]

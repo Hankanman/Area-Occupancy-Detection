@@ -293,6 +293,24 @@ def test_an_areas_terrace_does_not_finish_its_room() -> None:
     assert _asked([terrace, *GROUND_ROOMS], [KITCHEN_HALL], TRIO) == []
 
 
+def test_an_area_with_a_room_upstairs_too_is_waited_for_downstairs() -> None:
+    # The study's first room is upstairs; downstairs it has no door yet.
+    up = {"id": "u_study", "area_id": "study", "points": rect(0, 0, 4, 3)}
+    down = {"id": "r_study", "area_id": "study", "points": rect(0, 5.1, 4, 8)}
+    neighbours = {**TRIO, "study": ["kitchen"]}
+
+    def asked(study: dict[str, Any], *more: dict[str, Any]) -> list[str]:
+        building = plan(
+            first=([up], []),
+            ground=([*GROUND_ROOMS, DEN, study], [KITCHEN_HALL, DEN_DOOR, *more]),
+        )
+        return [s["key"] for s in neighbour_suggestions(building, neighbours)]
+
+    assert asked(down) == []
+    # With its door to the pantry it's done, and the missing ones are asked.
+    assert "no_door:hall|lounge" in asked(down, door("d9", "r_study", 0, 2))
+
+
 def test_a_door_within_one_area_does_not_finish_it() -> None:
     rooms = [*GROUND_ROOMS, {**DEN, "area_id": "lounge"}]
     assert _asked(rooms, [KITCHEN_HALL, DEN_DOOR], TRIO) == []
