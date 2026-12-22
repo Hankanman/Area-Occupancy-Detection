@@ -227,9 +227,16 @@ def move_outline_in(
     k = cast("int", turns)
     sx, sz = round(x * 1000), round(z * 1000)
     xs, zs = [p[0] for p in old], [p[1] for p in old]
-    cx, cz = (min(xs) + max(xs)) // 2, (min(zs) + max(zs)) // 2
-    moved = [_turned(px - cx, pz - cz, k) for px, pz in old]
-    points = [[(px + cx + sx) / 1000, (pz + cz + sz) / 1000] for px, pz in moved]
+    # Twice the middle, so half a millimetre is exact. With one odd side the
+    # turned corners fall between millimetres: the way they round depends on
+    # which side it is, so the next turn undoes it and turns never creep.
+    mx, mz = min(xs) + max(xs), min(zs) + max(zs)
+    half = (-1 if mx % 2 else 1) if k % 2 and (mx + mz) % 2 else 0
+    moved = [_turned(2 * px - mx, 2 * pz - mz, k) for px, pz in old]
+    points = [
+        [((px + mx + half) // 2 + sx) / 1000, ((pz + mz + half) // 2 + sz) / 1000]
+        for px, pz in moved
+    ]
     if any(abs(v) > MAX_COORD for point in points for v in point):
         raise MoveError("invalid_outline", "That is off the edge of the plan")
     north = outline.get("north")
@@ -238,9 +245,10 @@ def move_outline_in(
     if (geo := plan.get("geo")) is not None:
         # Where the middle of the outline is on Earth, and the origin from
         # there: measured from the house, so a long move bends nothing.
-        ((east, north_of),) = turn([(cx / 1000, cz / 1000)], north)
+        ((east, north_of),) = turn([(mx / 2000, mz / 2000)], north)
         middle = Frame(geo["lat"], geo["lon"]).to_degrees(east, north_of)
-        ((east, north_of),) = turn([((cx + sx) / 1000, (cz + sz) / 1000)], turned_north)
+        landed = ((mx + half) / 2000 + sx / 1000, (mz + half) / 2000 + sz / 1000)
+        ((east, north_of),) = turn([landed], turned_north)
         lat, lon = Frame(*middle).to_degrees(-east, -north_of)
         # Flat ground there isn't quite flat ground here: close the gap.
         for _ in range(2):

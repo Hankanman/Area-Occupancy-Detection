@@ -219,26 +219,32 @@ def test_a_moved_and_turned_corner_stays_where_it_is_on_earth(
         )
 
 
-def test_a_quarter_turn_is_about_the_middle_and_four_put_it_back() -> None:
-    found = outline_from_corners(
-        LAT, LON, [[0, 0], [8, 0], [8, 5.001], [0, 5.001]], False
-    )
+@pytest.mark.parametrize(("w", "d"), [(8, 5.001), (8.001, 5), (8.001, 5.001), (8, 5)])
+def test_a_quarter_turn_is_about_the_middle_and_turns_never_creep(
+    w: float, d: float
+) -> None:
+    found = outline_from_corners(LAT, LON, [[0, 0], [w, 0], [w, d], [0, d]], False)
     assert found is not None
     plan = set_outline_from(clean_building({}), found)
     was = plan["osm_outline"]["points"]
     once = move_outline_in(plan, was, 0, 0, 1)["osm_outline"]["points"]
     xs, zs = [p[0] for p in once], [p[1] for p in once]
-    assert max(xs) - min(xs) == pytest.approx(5.001)
-    assert max(zs) - min(zs) == pytest.approx(8)
-    assert (max(xs) + min(xs)) / 2 == pytest.approx(4, abs=0.002)
+    assert max(xs) - min(xs) == pytest.approx(d)
+    assert max(zs) - min(zs) == pytest.approx(w)
+    assert (max(xs) + min(xs)) / 2 == pytest.approx(
+        (max(p[0] for p in was) + min(p[0] for p in was)) / 2, abs=0.0011
+    )
     # Clockwise on the page: the top left corner goes to the top right.
     at = was.index(min(was))
     assert once[at] == [max(xs), min(zs)]
-    for _ in range(4):
+    for _ in range(40):
         plan = move_outline_in(plan, plan["osm_outline"]["points"], 0, 0, 1)
-    # An odd millimetre in a width: the middle rounds, by no more than that.
-    for point, place in zip(plan["osm_outline"]["points"], was, strict=True):
-        assert point == pytest.approx(place, abs=0.003)
+    assert plan["osm_outline"]["points"] == was
+    # Two at once is the same as one and one.
+    twice = move_outline_in(plan, was, 0, 0, 2)["osm_outline"]["points"]
+    for _ in range(2):
+        plan = move_outline_in(plan, plan["osm_outline"]["points"], 0, 0, 1)
+    assert plan["osm_outline"]["points"] == twice
 
 
 def test_remove_after_a_turn_restores_the_north_before() -> None:
