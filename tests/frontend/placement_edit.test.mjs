@@ -187,7 +187,7 @@ test("auto-place takes a thousand at most", () => {
 test("a place in a room keeps off its name while there's room elsewhere", () => {
   const box = (points, spot) => {
     const [x, z] = labelPoint(points);
-    return Math.abs(spot[0] - x) < 1 && Math.abs(spot[1] - z) < 0.8;
+    return Math.abs(spot[0] - x) < 0.85 && Math.abs(spot[1] - z) < 0.5;
   };
   for (const points of [SQUARE, L_SHAPE]) {
     for (const count of [1, 5, 12]) {
@@ -196,6 +196,9 @@ test("a place in a room keeps off its name while there's room elsewhere", () => 
       for (const spot of spots) assert.equal(box(points, spot), false, `${spot} hides the name`);
     }
   }
+  // A hall too small to hold them all off its name uses its middle too.
+  const hall = [[0, 0], [1.4, 0], [1.4, 3.3], [0, 3.3]];
+  assert.ok(roomSpots(hall, [], 18).some((spot) => box(hall, spot)));
   // A room that's all name still takes them.
   assert.equal(roomSpots([[0, 0], [1.5, 0], [1.5, 1], [0, 1]], [], 3).length, 3);
 });

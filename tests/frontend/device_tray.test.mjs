@@ -553,3 +553,16 @@ test("a refused auto-place can be tried again", () => {
   assert.equal(p._plan.auto, null);
   assert.equal(p._plan.tray.busy, false);
 });
+
+test("after a redraw, focus on a button that has gone moves to the next one", () => {
+  const gone = { isConnected: true, hidden: true, focus: () => assert.fail("a hidden button takes no focus") };
+  const p = page({ trayFocus: gone });
+  let focused = 0;
+  p._plan.tray.shadowRoot.found.set(".auto button:not([hidden])", { focus: () => (focused += 1) });
+  syncDevices(p);
+  assert.equal(focused, 1);
+  p._plan.tray.shadowRoot.found.clear();
+  p._plan.trayFocus = gone;
+  syncDevices(p);
+  assert.equal(p._plan.tray.focused, 1);
+});

@@ -601,7 +601,13 @@ function restoreFocus(page) {
   state.trayFocus = null;
   if (id) state.focus = null;
   soon(() => {
-    if (trayFocus?.isConnected) trayFocus.focus({ preventScroll: true });
+    // Its button may have gone meanwhile (auto-place with nothing left).
+    if (trayFocus?.isConnected && !trayFocus.hidden) trayFocus.focus({ preventScroll: true });
+    else if (trayFocus) {
+      const other = state.tray?.shadowRoot.querySelector(".auto button:not([hidden])");
+      if (other) other.focus({ preventScroll: true });
+      else state.tray?.focusSearch();
+    }
     if (!id) return;
     // Only from where it was parked: never taken from something else in use.
     const at = state.tray?.shadowRoot.activeElement;

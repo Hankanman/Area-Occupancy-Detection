@@ -180,7 +180,10 @@ function candidates(points, count) {
 }
 
 /** Half the width and depth, in metres, kept clear round a room's name. */
-const LABEL = [1, 0.8];
+const LABEL = [0.85, 0.5];
+
+/** The floor, in square metres, a device's icon wants to itself. */
+const ICON_AREA = 0.3;
 
 /**
  * `count` places inside a room's outline, spread out: each as far as can be
@@ -199,8 +202,10 @@ export function freeSpots(points, taken, count, keepName = false) {
     }
     return found;
   };
-  // Off the room's name while there's room elsewhere; else anywhere.
-  let spots = keepName ? spaced(all.filter((s) => Math.abs(s[0] - middle[0]) >= LABEL[0] || Math.abs(s[1] - middle[1]) >= LABEL[1])) : [];
+  // Off the room's name while there's room elsewhere for the icons; else
+  // anywhere, rather than pile them up at the ends.
+  const roomy = polygonArea(points) - 4 * LABEL[0] * LABEL[1] >= count * ICON_AREA;
+  let spots = keepName && roomy ? spaced(all.filter((s) => Math.abs(s[0] - middle[0]) >= LABEL[0] || Math.abs(s[1] - middle[1]) >= LABEL[1])) : [];
   if (spots.length < count) {
     // The room's middle is a candidate too: an empty room's first goes there.
     spots = [...spaced(all), middle];
