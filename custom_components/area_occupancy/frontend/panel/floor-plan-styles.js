@@ -7,6 +7,16 @@ const OCCUPIED = `var(--state-binary_sensor-occupancy-on-color, var(--state-bina
 
 export const planStyle = sheet(`
 :host { display: block; }
+.drawn .osm-guide { fill: none; stroke: var(--secondary-text-color); stroke-width: 2px; stroke-dasharray: 8 5; opacity: 0.6; pointer-events: none; }
+.drawn .osm-hit { fill: none; stroke: transparent; stroke-width: calc(12px * var(--unzoom, 1)); pointer-events: stroke; cursor: move; }
+@media (pointer: coarse) { .drawn .osm-hit { stroke-width: calc(28px * var(--unzoom, 1)); } }
+.drawn .osm-hit:hover + .osm-guide, .osm-moving .osm-guide { stroke: var(--primary-color); opacity: 1; }
+.editor.moving .what, .editor.moving .what .hint { display: block; }
+.plan.osm-moving { touch-action: none; }
+.plan.osm-moving, .plan.osm-moving * { cursor: move !important; }
+.osm-north { display: inline-flex; align-items: center; gap: 4px; }
+.osm-north svg { fill: currentColor; }
+.osm-credit { color: var(--primary-color); }
 .note:empty { display: none; }
 .note { margin-block-end: var(--ha-space-3, 12px); padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
   border-radius: var(--ha-border-radius-md, 8px); font-size: var(--ha-font-size-s, 12px);

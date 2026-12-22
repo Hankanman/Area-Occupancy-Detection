@@ -141,6 +141,8 @@ export function isDrawn(plan) {
   if ((plan.building.floors || []).some((f) => f.plan_image && !f.plan_image.hidden)) return true;
   // The sketch draws no devices: one placed needs the drawn view (#936).
   if (plan.placements?.length) return true;
+  // The house's outline (#948): the sketch has nowhere to show it.
+  if (plan.building.osm_outline) return true;
   const held = plan.rooms || {};
   const aod = new Set((plan.areas || []).map((a) => a.area_id));
   const seen = new Set();

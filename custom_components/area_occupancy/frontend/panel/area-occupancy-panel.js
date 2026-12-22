@@ -52,6 +52,7 @@ import "./floor-plan.js";
 import { lost, unsaved } from "./floor-plan-trace.js";
 import { coverageOn, sighted, toggleCoverage } from "./floor-plan-coverage.js";
 import { devicesLayout, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
+import { mountOutline } from "./floor-plan-osm.js";
 import { partedDoors } from "./opening-edit.js";
 import { isDrawn } from "./plan-geometry.js";
 import "./config.js";
@@ -64,6 +65,7 @@ const FLOOR_PLAN = "area_occupancy/floor_plan";
 const FLOOR_PLAN_SAVE = "area_occupancy/floor_plan/save";
 const FLOOR_PLAN_DISMISS = "area_occupancy/floor_plan/dismiss_suggestion";
 const FLOOR_PLAN_OUTLINE = "area_occupancy/floor_plan/save_outline";
+const FLOOR_PLAN_OSM_MOVE = "area_occupancy/floor_plan/osm_move";
 const FLOOR_PLAN_OPENING = "area_occupancy/floor_plan/save_opening";
 const FLOOR_PLAN_DELETE_OPENING = "area_occupancy/floor_plan/delete_opening";
 const FLOOR_PLAN_DELETE_ROOM = "area_occupancy/floor_plan/delete_room";
@@ -1304,6 +1306,12 @@ class AreaOccupancyPanel extends HTMLElement {
     this._content.addEventListener("room-delete", (event) => this._deleteRoom(event.detail ?? {}));
     this._content.addEventListener("floor-resketch", (event) => this._resketchFloor(event.detail ?? {}));
     this._content.addEventListener("plan-device", (event) => onPlanDevice(this, event.detail ?? {}));
+    this._content.addEventListener("osm-move", () => this._planElement()?.moveOutline());
+    this._content.addEventListener("outline-move", (event) => this._moveOsmOutline(event.detail ?? {}));
+    this._content.addEventListener("osm-changed", () => {
+      this._plan.revision = (this._plan.revision ?? 0) + 1;
+      this._fetchPlan();
+    });
     this._content.addEventListener("wa-tab-show", (event) => {
       if (!event.target.classList.contains("area-picker")) return;
       this._selectArea(event.detail?.name);
@@ -1389,6 +1397,7 @@ class AreaOccupancyPanel extends HTMLElement {
       if (current.plan !== this._plan.data) current.plan = this._plan.data;
       if (this._plan.outlines) this._plan.selection = current.selection;
       syncDevices(this);
+      mountOutline(this);
       return;
     }
     const render = {
@@ -1413,6 +1422,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const plan = this._planElement();
     if (plan) this._fillPlan(plan, selection);
     syncDevices(this);
+    if (this._tab === "plan") mountOutline(this);
     this._updateLiveProperties();
     // The timeline's SVG mirrors in a right-to-left layout (see timelineCss).
     // Read from the content, which is always rendered: a chart inside a
@@ -2863,6 +2873,8 @@ class AreaOccupancyPanel extends HTMLElement {
     state.selection = state.picked = state.holding = state.unplacedFor = state.unplaced = state.focus = null;
     state.placing = [];
     state.note = "";
+    // Done closes the outline's panel: the next lookup is asked for anew.
+    this._osm = null;
     if (state[mode] && state.data && !state.data.drawn) {
       const rooms = this._planElement()?.rooms;
       if (rooms && Object.keys(rooms).length) {
@@ -2951,6 +2963,29 @@ class AreaOccupancyPanel extends HTMLElement {
     this._planElement()?.askAgain(floorId, seq);
   }
 
+  /**
+   * Keep a move of the house outline (#948). One at a time: each says what it
+   * moved from, which is what the one before it left.
+   */
+  _moveOsmOutline({ seq, ...move }) {
+    const before = this._osmMoving ?? Promise.resolve();
+    const send = () => {
+      this._osmMoving = before.catch(() => {}).then(() => this._hass.callWS({ type: FLOOR_PLAN_OSM_MOVE, ...move }));
+      return this._osmMoving;
+    };
+    return this._changePlan(send, seq, undefined, (_, err) => {
+      // The fetch that follows may find no connection: ask again when there is one.
+      if (connectionLost(err)) {
+        const { connection } = this._hass;
+        const ready = () => {
+          connection.removeEventListener("ready", ready);
+          this._fetchPlan();
+        };
+        connection.addEventListener("ready", ready);
+      }
+    });
+  }
+
   /** Place a door or window, or keep a change to one; the server checks it. */
   async _saveOpening({ opening, seq }) {
     if (!opening) return;
@@ -3009,7 +3044,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const state = this._plan;
     const data = state.data;
     if (!data) return "";
-    return JSON.stringify([data.source, data.drawn, !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, data.neighbour_suggestions ?? []]);
+    return JSON.stringify([data.source, data.drawn, Boolean(data.location_held), !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, data.neighbour_suggestions ?? []]);
   }
 
   _renderPlan() {
@@ -3088,6 +3123,7 @@ class AreaOccupancyPanel extends HTMLElement {
             ${state.editing ? `<ha-alert alert-type="info">Drag a wall to resize the rooms either side of it. Select a room to type in its measured width and depth; a measured room keeps its size. Drag a room onto another, or focus it and use the arrow keys, to swap the two. Changes that would part neighbours are refused. The plan is saved for everyone.</ha-alert>` : ""}
             ${state.saveError ? `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
             ${noNeighbours ? `<ha-alert alert-type="info">No area has neighbours set, so the rooms stand apart. Set them in each area's options under Adjacent Areas.</ha-alert>` : ""}
+            ${admin && (state.outlines || (fromNeon && state.data.location_held)) ? "<div data-osm-slot></div>" : ""}
             ${state.devices ? devicesLayout("<aod-floor-plan></aod-floor-plan>") : "<aod-floor-plan></aod-floor-plan>"}
           </div>
           ${actions}

@@ -13,6 +13,8 @@ const { outlineLayer } = await import("../../custom_components/area_occupancy/fr
 const { roomEditLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-rooms.js");
 const { resketchLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-resketch.js");
 const { pictureEditLayer, pictureLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-picture.js");
+const { osmLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-osm.js");
+const { osmMoveLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-osm-move.js");
 
 /** A target whose closest() finds `match` for the one selector given. */
 const on = (selector, match) => ({ closest: (s) => (s === selector ? match : null) });
@@ -24,14 +26,16 @@ const element = (more = {}) => {
 };
 
 test("openings are drawn over the rooms, the editors over them, devices on top", () => {
-  // The floor's picture, open ground, walls, rooms, then what's on the walls.
+  // The floor's picture, the house's outline, open ground, walls, rooms, then what's on the walls.
   assert.equal(DRAWN_LAYERS.indexOf(pictureLayer), 0);
-  assert.equal(DRAWN_LAYERS.indexOf(openingsLayer), 4);
+  assert.equal(DRAWN_LAYERS.indexOf(osmLayer), 1);
+  assert.equal(DRAWN_LAYERS.indexOf(openingsLayer), 5);
   // The room and floor controls take their own keys before the shape editor,
   // a picture being placed takes its presses before any of them, and devices
   // are offered theirs first of all. Using them (#937) is over placing them,
   // and a room being drawn (#942) is over both.
-  assert.deepEqual(DRAWN_LAYERS.slice(-8, -1), [outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer]);
+  // Moving the house outline (#948) takes every press on the plan while on.
+  assert.deepEqual(DRAWN_LAYERS.slice(-9, -1), [outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, osmMoveLayer]);
   assert.equal(DRAWN_LAYERS.at(-1), traceLayer);
 });
 

@@ -25,7 +25,9 @@ import { toSaved } from "./floor-layout.js";
 import { layoutHandles } from "./floor-plan-coverage.js";
 import { ended, kept, recheck, stop } from "./floor-plan-trace.js";
 import { drawnEvent, drawnStates, drawnUpdate, renderDrawn } from "./floor-plan-drawn.js";
+import { outlineOf } from "./floor-plan-osm.js";
 import { focusedHandle } from "./floor-plan-outline.js";
+import { startMoving } from "./floor-plan-osm-move.js";
 import { ROW_GAP_PX, centre, roomState } from "./floor-plan-shared.js";
 import { renderSketch, sketchClick, sketchKey, sketchPointerDown, updateSketch } from "./floor-plan-sketch.js";
 import { liveStyle } from "./floor-plan-live-styles.js";
@@ -44,7 +46,7 @@ const MIN_SCALE = 0.55;
 const ROW_SCALE = 0.7;
 
 /** What a finger drags in the editor, rather than scrolling the page. */
-const DRAG_HANDLES = ".o-opening, .o-wall, .o-corner, .o-point, .o-picture.moving, .room.selected[data-room-id], .device, .cone-handle";
+const DRAG_HANDLES = ".osm-hit, .osm-moving, .o-opening, .o-wall, .o-corner, .o-point, .o-picture.moving, .room.selected[data-room-id], .device, .cone-handle";
 
 class AodFloorPlan extends HTMLElement {
   constructor() {
@@ -82,6 +84,9 @@ class AodFloorPlan extends HTMLElement {
     this._addFloor = this._areaFloor = null;
     this._pic = {}; // the picture controls' state (floor-plan-picture.js)
     this._trace = null; // the room being drawn (floor-plan-trace.js)
+    this._osmMove = false; // "Move the outline" is on
+    this._osmDraft = null; // the outline as moved, until the plan holds it
+    this._osmBefore = null; // the same, from before the drag under way
     this._frames = {}; // floor id -> where the drawn floor starts, in metres
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
@@ -131,7 +136,10 @@ class AodFloorPlan extends HTMLElement {
     const rowScale = Math.min(1, (width - gaps) / widths.reduce((sum, w) => sum + w, 0));
     // While shapes are edited they stay side by side for longer: a room
     // dropped a little wider mustn't send every floor somewhere else.
-    const row = plans.length > 1 && rowScale >= (this._outlines && this._row ? MIN_SCALE : ROW_SCALE);
+    // A house outline makes its floor wider than its rooms: that mustn't
+    // stack the floors either.
+    const longer = (this._outlines && this._row) || Boolean(outlineOf(this._plan?.building));
+    const row = plans.length > 1 && rowScale >= (longer ? MIN_SCALE : ROW_SCALE);
     // Side by side, each floor is drawn from its own left edge (see
     // floor-plan-sketch.js), so draw again when that changes. Trimmed floors
     // are never wider than shared-edge ones, so this settles in one more pass.
@@ -160,7 +168,7 @@ class AodFloorPlan extends HTMLElement {
     if (plan !== this._plan && !this._dragging) {
       // A plan fetched again holds what was saved: draw from it.
       this._outlinePoints = null;
-      this._openingDraft = null;
+      this._openingDraft = this._osmDraft = null;
       this._pic = { ...this._pic, draft: null };
       // What the change did that its maker may not have meant, said once.
       if (plan?.notice) {
@@ -204,7 +212,8 @@ class AodFloorPlan extends HTMLElement {
     this._outlineCorner = this._outlineWall = null;
     this._opening = this._openingDraft = null;
     this._pic = {};
-    this._trace = null;
+    this._trace = this._osmDraft = null;
+    this._osmMove = false;
     this._note = "";
     if (this._plan) this._render();
   }
@@ -238,6 +247,7 @@ class AodFloorPlan extends HTMLElement {
       seq: this._saveSeq,
       pic: this._pic,
       trace: this._trace,
+      moving: this._osmMove,
     };
   }
 
@@ -257,6 +267,7 @@ class AodFloorPlan extends HTMLElement {
     this._saveSeq = value.seq;
     this._pic = value.pic ?? {};
     this._trace = value.trace ?? null;
+    this._osmMove = Boolean(value.moving);
   }
 
   /**
@@ -277,6 +288,8 @@ class AodFloorPlan extends HTMLElement {
     if (moved !== undefined) this._kept.delete(moved);
     if (!latest && !partial && moved === undefined) return;
     this._addingTo = null;
+    // A drag of the outline must not go back to a move that was refused.
+    if (latest) this._osmBefore = null;
     // Mid-drag, or after a later change, what's drawn is newer: only say why.
     if (latest && !this._dragging) {
       if (this._opening === "") {
@@ -288,11 +301,16 @@ class AodFloorPlan extends HTMLElement {
           this._focusAfter = `.o-wall[data-wall="${edge}"]`;
         }
       }
-      this._outlinePoints = this._openingDraft = null;
+      this._outlinePoints = this._openingDraft = this._osmDraft = null;
       this._pic = { ...this._pic, draft: null };
     }
     this._note = message;
     if (this._plan) this._render();
+  }
+
+  /** "Move the outline" (#948), from the card's own controls. */
+  moveOutline() {
+    startMoving(this);
   }
 
   /** More would be lost than the question said: ask again, of the plan now. */
