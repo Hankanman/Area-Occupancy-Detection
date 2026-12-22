@@ -4,7 +4,7 @@
 // and in the browser's top layer, so no card can clip it.
 
 import { callEntity, moreInfo, refusal } from "./live-actions.js";
-import { actionFor, deviceEntries, domainOf, stateText, TAP_ACTIONS } from "./live-devices.js";
+import { actionFor, deviceEntries, domainOf, isDisabled, stateText, TAP_ACTIONS } from "./live-devices.js";
 import { escape } from "./floor-plan-shared.js";
 import { describe, kindInfo } from "./placement-edit.js";
 
@@ -40,6 +40,7 @@ button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 
 .state { font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
 ha-switch { flex: none; margin-inline-end: var(--ha-space-2, 8px); }
 [hidden] { display: none; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 ha-alert { display: block; margin-block-start: var(--ha-space-2, 8px); }
 `;
 
@@ -53,20 +54,26 @@ let open = null;
  */
 export function beside(anchor, size, view) {
   const clamp = (v, max) => Math.max(GAP, Math.min(v, max - GAP));
+  // Wherever the icon is, the box stays in the window.
+  const inside = (spot) => ({
+    ...spot,
+    left: clamp(spot.left, view.width - size.width),
+    top: clamp(spot.top, view.height - Math.min(size.height, spot.maxHeight)),
+  });
   const across = clamp(anchor.top - GAP, view.height - size.height);
   const along = clamp((anchor.left + anchor.right - size.width) / 2, view.width - size.width);
   const fit = view.height - 2 * GAP;
   if (size.height <= fit) {
-    if (anchor.right + GAP + size.width <= view.width - GAP) return { left: anchor.right + GAP, top: across, maxHeight: fit };
-    if (anchor.left - GAP - size.width >= GAP) return { left: anchor.left - GAP - size.width, top: across, maxHeight: fit };
+    if (anchor.right + GAP + size.width <= view.width - GAP) return inside({ left: anchor.right + GAP, top: across, maxHeight: fit });
+    if (anchor.left - GAP - size.width >= GAP) return inside({ left: anchor.left - GAP - size.width, top: across, maxHeight: fit });
   }
   const below = view.height - anchor.bottom - 2 * GAP;
   const above = anchor.top - 2 * GAP;
   const under = below >= size.height || below >= above;
   const space = under ? below : above;
-  if (space < Math.min(SMALLEST, size.height)) return { left: along, top: clamp(across, view.height - Math.min(size.height, fit)), maxHeight: fit };
+  if (space < Math.min(SMALLEST, size.height)) return inside({ left: along, top: across, maxHeight: fit });
   const height = Math.min(size.height, space);
-  return { left: along, top: under ? anchor.bottom + GAP : anchor.top - GAP - height, maxHeight: space };
+  return inside({ left: along, top: under ? anchor.bottom + GAP : anchor.top - GAP - height, maxHeight: space });
 }
 
 /** An entity's name without its device's, which heads the dialog. */
@@ -79,10 +86,11 @@ function shortName(hass, entry, deviceName) {
 export function dialogModel(hass, placement) {
   const { name } = describe(placement);
   const gone = placement.orphaned || (placement.device_id && hass.devices && !hass.devices[placement.device_id]);
-  const entries = gone || placement.disabled ? [] : deviceEntries(hass, placement);
+  const disabled = isDisabled(hass, placement);
+  const entries = gone || disabled ? [] : deviceEntries(hass, placement);
   const message = gone
     ? "This device is no longer in Home Assistant."
-    : placement.disabled
+    : disabled
       ? "This device is disabled in Home Assistant."
       : entries.length
         ? ""
@@ -113,7 +121,7 @@ function control(row) {
   if (!action) return "";
   const id = escape(row.id);
   return action === "toggle"
-    ? `<ha-switch data-toggle="${id}" aria-label="${escape(row.name)}"></ha-switch>`
+    ? `<ha-switch data-toggle="${id}"><span class="sr">${escape(row.name)}</span></ha-switch>`
     : `<button type="button" class="play" data-play="${id}" aria-label="Play or pause ${escape(row.name)}"><ha-icon icon="mdi:play-pause"></ha-icon></button>`;
 }
 
@@ -138,6 +146,16 @@ export function dialogHtml(model) {
 const anchorOf = (el, id) => el.shadowRoot.querySelector(`.device[data-device="${CSS.escape(id)}"]`);
 const placementOf = (el, id) => (el._plan?.placements || []).find((p) => p.id === id);
 
+/** The dialog's controls in the order Tab takes them. */
+const CONTROLS = "button:not([hidden]), ha-switch:not([hidden])";
+const MARKS = ["data-close", "data-toggle", "data-play", "data-info"];
+
+/** A selector for the control, to find it again after a redraw. */
+function selectorFor(control) {
+  const mark = MARKS.find((m) => control?.hasAttribute?.(m));
+  return mark ? `[${mark}="${CSS.escape(control.getAttribute(mark))}"]` : null;
+}
+
 /** Bring the rows up to date, redrawing only when the entities listed change. */
 function update(dialog) {
   const { el, id, root } = dialog;
@@ -146,13 +164,13 @@ function update(dialog) {
   if (!placement) return closeDialog(el);
   const model = dialogModel(hass, placement);
   const signature = JSON.stringify(model);
+  const active = root.activeElement;
+  const focused = selectorFor(active);
   if (signature !== dialog.signature) {
-    const focused = root.activeElement?.closest?.("li")?.dataset.entity;
     root.innerHTML = dialogHtml(model);
     dialog.signature = signature;
     dialog.shown = new Map();
     dialog.placed = null;
-    if (focused !== undefined) root.querySelector(`li[data-entity="${CSS.escape(focused)}"] button`)?.focus();
   }
   for (const row of root.querySelectorAll("li[data-entity]")) {
     const state = hass.states[row.dataset.entity];
@@ -170,6 +188,29 @@ function update(dialog) {
     const play = row.querySelector("[data-play]");
     if (play) play.hidden = !usable;
   }
+  // Redrawn or hidden, the focused control is kept, or Close takes its place.
+  if (focused && (root.activeElement !== active || active.hidden)) {
+    const again = root.querySelector(focused);
+    focusWhenDrawn(again && !again.hidden ? again : root.querySelector("[data-close]"));
+  }
+}
+
+/** Focus a control; a new ha-switch has no input to take it until it has drawn. */
+function focusWhenDrawn(control) {
+  const focus = () => control.isConnected !== false && control.focus({ preventScroll: true });
+  if (control?.updateComplete) control.updateComplete.then(focus);
+  else if (control) focus();
+}
+
+/** Tab past either end leaves the dialog: back to its icon. */
+function onKey(dialog, event) {
+  // A key held down doesn't work a control over and over.
+  if (event.repeat && (event.key === "Enter" || event.key === " ")) return event.preventDefault();
+  if (event.key !== "Tab") return;
+  const controls = [...dialog.root.querySelectorAll(CONTROLS)];
+  if (dialog.root.activeElement !== controls.at(event.shiftKey ? 0 : -1)) return;
+  event.preventDefault();
+  closeDialog(dialog.el, true);
 }
 
 /** Ask for a row's control, and say why if Home Assistant won't. */
@@ -197,9 +238,22 @@ function onClick(dialog, event) {
   }
 }
 
+/** Close once the icon is scrolled or clipped out of sight. */
+function watch(dialog, node) {
+  if (node === dialog.watched || !globalThis.IntersectionObserver) return;
+  dialog.watched = node;
+  dialog.seen?.disconnect();
+  dialog.seen = new IntersectionObserver((entries) => {
+    if (open === dialog && node.isConnected && !entries.at(-1).isIntersecting) closeDialog(dialog.el);
+  });
+  dialog.seen.observe(node);
+}
+
 function place(dialog) {
-  const anchor = anchorOf(dialog.el, dialog.id)?.getBoundingClientRect();
-  if (!anchor) return;
+  const node = anchorOf(dialog.el, dialog.id);
+  if (!node) return;
+  watch(dialog, node);
+  const anchor = node.getBoundingClientRect();
   const view = { width: globalThis.innerWidth, height: globalThis.innerHeight };
   const at = `${anchor.left} ${anchor.top} ${view.width} ${view.height}`;
   if (at === dialog.placed) return;
@@ -213,7 +267,9 @@ function place(dialog) {
 
 /** Stop the click that follows a press that only closed the dialog. */
 function swallowClick() {
+  let later;
   const done = () => {
+    clearTimeout(later);
     document.removeEventListener("click", click, true);
     document.removeEventListener("pointerdown", done, true);
   };
@@ -226,7 +282,7 @@ function swallowClick() {
   };
   document.addEventListener("click", click, true);
   // Added during a press, this hears only the next one.
-  setTimeout(() => document.addEventListener("pointerdown", done, true));
+  later = setTimeout(() => document.addEventListener("pointerdown", done, true));
 }
 
 export function openDialog(el, id) {
@@ -243,6 +299,13 @@ export function openDialog(el, id) {
   root.adoptedStyleSheets = [sheet];
   const dialog = { el, id, host, root, signature: "", shown: new Map(), placed: null };
   root.addEventListener("click", (e) => onClick(dialog, e));
+  root.addEventListener("keydown", (e) => onKey(dialog, e));
+  // Focus taken elsewhere takes the dialog with it. Not into its own plan: after
+  // a touch hold the browser focuses the icon pressed, seen from here as `el`.
+  host.addEventListener("focusout", (e) => {
+    const to = e.relatedTarget;
+    if (open === dialog && to && to !== host && to !== el) closeDialog(el);
+  });
   root.addEventListener("change", (e) => {
     const toggle = e.target.closest?.("[data-toggle]");
     if (toggle) act(dialog, toggle.dataset.toggle, toggle.checked ? "turn_on" : "turn_off");
@@ -263,6 +326,7 @@ export function openDialog(el, id) {
   document.addEventListener("pointerdown", outside, true);
   document.addEventListener("keydown", key, true);
   dialog.dispose = () => {
+    dialog.seen?.disconnect();
     document.removeEventListener("pointerdown", outside, true);
     document.removeEventListener("keydown", key, true);
   };

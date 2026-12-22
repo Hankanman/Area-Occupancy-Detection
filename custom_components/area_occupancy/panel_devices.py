@@ -287,6 +287,29 @@ def resolve_target(
     return fields, None
 
 
+def _made_of(registry: Registry, device_id: str) -> list[list[str | None]]:
+    """Every entity of a device as [domain, device class, category].
+
+    Disabled ones too: the page never gets those, and a tap must not switch
+    something beside a disabled lock or cover. The switch that switch_as_x
+    hides behind its own entity is left out: that entity says what it is.
+    """
+    entries = er.async_entries_for_device(
+        registry.entities, device_id, include_disabled_entities=True
+    )
+    wrapped = any(e.platform == "switch_as_x" for e in entries)
+    found = {
+        (e.domain, e.device_class or e.original_device_class, e.entity_category)
+        for e in entries
+        if not (
+            wrapped
+            and e.domain == "switch"
+            and e.hidden_by is er.RegistryEntryHider.INTEGRATION
+        )
+    }
+    return sorted(([*part] for part in found), key=str)
+
+
 def placements_view(
     hass: HomeAssistant, building: Mapping[str, Any], *, neonplan: bool = False
 ) -> list[dict[str, Any]]:
@@ -380,6 +403,7 @@ def placements_view(
                     "reach": reach if own_reach is None else own_reach,
                     "reach_default": own_reach is None and reach is not None,
                     "estimated": item.get("estimated") is True,
+                    "made_of": _made_of(registry, device.id) if device else [],
                     "orphaned": orphaned,
                     "disabled": bool(
                         (entry and entry.disabled_by) or (device and device.disabled_by)

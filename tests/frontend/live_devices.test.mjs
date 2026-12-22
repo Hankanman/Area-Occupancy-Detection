@@ -35,19 +35,26 @@ const TABLE = [
   ["a light with identify", "light", ["light.lamp", identify], run("light.lamp")],
   ["a switch beside config and diagnostic ones", "other", ["switch.relay", config, diagnostic], run("switch.relay")],
   ["only a config switch", "other", [config, "sensor.power"], "info sensor.power"],
-  ["a hidden switch beside the light", "light", ["light.lamp", ["switch.spare", { hidden: true }]], run("light.lamp")],
+  ["a hidden switch beside the light", "light", ["light.lamp", ["switch.spare", { hidden: true }]], "dialog"],
+  ["a hidden spare beside the switch", "other", ["switch.main", ["switch.spare", { hidden: true }]], run("switch.main")],
   ["a two-gang switch", "other", ["switch.left", "switch.right"], "dialog"],
   ["two lights", "light", ["light.a", "light.b"], "dialog"],
   ["a fan", "other", ["fan.desk"], run("fan.desk")],
   ["an input_boolean", "other", ["input_boolean.guest"], run("input_boolean.guest")],
   ["a humidifier", "other", ["humidifier.dry"], run("humidifier.dry")],
-  ["a fan with its lamp, as a light", "light", ["fan.ceiling", "light.ceiling"], run("light.ceiling")],
-  ["a purifier's fan over its light", "other", ["light.ring", "fan.purifier"], run("fan.purifier")],
-  ["a speaker with a status light", "media", ["light.ring", speaker()], run("media_player.speaker", "media_play_pause")],
+  ["a fan with its lamp", "light", ["fan.ceiling", "light.ceiling"], "dialog"],
+  ["a socket with a status LED", "light", ["switch.socket", "light.led"], "dialog"],
+  ["a socket with its LED as config", "other", ["switch.socket", ["light.led", { entity_category: "config" }]], run("switch.socket")],
+  ["a purifier with a display light", "other", ["light.display", "fan.purifier"], "dialog"],
+  ["a lamp with a config switch", "light", ["light.lamp", config], run("light.lamp")],
+  ["a lamp with an effect switch", "light", ["light.lamp", "switch.effect"], "dialog"],
+  ["a speaker with a status light", "media", ["light.ring", speaker()], "dialog"],
+  ["a television with a power switch", "media", ["switch.power", speaker()], run("media_player.speaker", "media_play_pause")],
   ["a player that can't pause", "media", [speaker(128)], "info media_player.speaker"],
   ["a lock", "other", ["lock.front"], "info lock.front"],
   ["a lock with an auto-lock switch", "other", ["switch.auto_lock", "lock.front"], "info lock.front"],
   ["a garage door with its lamp", "other", ["light.opener", "cover.garage"], "info cover.garage"],
+  ["a garage relay with no cover", "other", ["switch.opener", ["binary_sensor.door", {}, "off", { device_class: "garage_door" }]], "info switch.opener"],
   ["a blind", "other", ["cover.blind"], "info cover.blind"],
   ["an alarm panel", "other", ["alarm_control_panel.house"], "info alarm_control_panel.house"],
   ["a valve", "other", ["valve.water"], "info valve.water"],
@@ -76,7 +83,8 @@ test("only these domains ever act on a tap", () => {
 
 test("a placed entity is what's meant, whatever else the device has", () => {
   const hass = home("switch.left", "switch.right", "lock.front");
-  assert.equal(said(tapAction(hass, placed("other", { entity_id: "switch.right" }))), run("switch.right"));
+  assert.equal(said(tapAction(hass, placed("other", { entity_id: "switch.right" }))), "info switch.right", "on a lock's device");
+  assert.equal(said(tapAction(home("switch.left", "switch.right"), placed("other", { entity_id: "switch.right" }))), run("switch.right"));
   assert.equal(said(tapAction(hass, placed("other", { entity_id: "lock.front" }))), "info lock.front");
   assert.equal(said(tapAction(hass, placed("other", { entity_id: "switch.gone" }))), "dialog");
 });
@@ -117,4 +125,83 @@ test("an icon's look: active, a light's colour, motion, unavailable, a reading",
   const reading = ["sensor.t", {}, "21.4", { device_class: "temperature", unit_of_measurement: "°C" }];
   assert.equal(face("environment", reading).badge, "21.4 °C");
   assert.equal(face("other", reading).badge, "");
+});
+
+/**
+ * Every domain Home Assistant has (its platforms, checked against this list by
+ * tests/test_panel_devices.py, and its helpers), and one it doesn't have yet.
+ */
+const DOMAINS = (
+  "ai_task air_quality alarm_control_panel assist_satellite binary_sensor button calendar camera climate conversation " +
+  "cover date datetime device_tracker event fan geo_location humidifier image image_processing infrared lawn_mower " +
+  "light lock media_player notify number radio_frequency remote scene select sensor siren stt switch text time " +
+  "timer_list todo tts update vacuum valve wake_word water_heater weather " +
+  "automation counter group input_boolean input_button input_datetime input_number input_select input_text person " +
+  "schedule script sun timer zone brand_new_domain"
+).split(" ");
+/** The domains a switch may share a device with and still be switched. */
+const HARMLESS = "sensor binary_sensor button number select event update text time date datetime device_tracker image scene remote notify";
+
+test("a switch is only switched beside what is known to be harmless", () => {
+  const allowed = new Set([...HARMLESS.split(" "), "switch", ...Object.keys(TAP_ACTIONS)]);
+  for (const domain of DOMAINS) {
+    const id = `${domain}.other`;
+    for (const entry of [{}, { hidden: true }, { entity_category: "config" }, { entity_category: "diagnostic" }]) {
+      const action = tapAction(home("switch.relay", [id, entry]), placed());
+      if (!allowed.has(domain)) assert.notEqual(action.type, "run", `${domain} ${JSON.stringify(entry)}`);
+    }
+    // The same when only the plan knows of it: a disabled one.
+    const action = tapAction(home("switch.relay"), placed("other", { made_of: [[domain, null, null]] }));
+    if (!allowed.has(domain)) assert.notEqual(action.type, "run", `disabled ${domain}`);
+    else if (domain !== "light") assert.equal(action.entity_id, "switch.relay", domain);
+  }
+});
+
+test("a binary sensor that guards something stops a switch beside it", () => {
+  for (const cls of "garage_door door opening window lock gas smoke carbon_monoxide moisture safety".split(" ")) {
+    for (const entry of [{}, { hidden: true }, { entity_category: "diagnostic" }]) {
+      const hass = home("switch.relay", ["binary_sensor.g", entry, "off", { device_class: cls }]);
+      assert.equal(tapAction(hass, placed()).type, "info", cls);
+      assert.equal(tapAction(hass, placed("other", { entity_id: "switch.relay" })).type, "info", `placed, ${cls}`);
+    }
+    const action = tapAction(home("switch.relay"), placed("other", { made_of: [["binary_sensor", cls, null]] }));
+    assert.equal(action.type, "info", `disabled ${cls}`);
+  }
+  const plain = home("switch.plug", ["binary_sensor.m", {}, "off", { device_class: "problem" }]);
+  assert.equal(tapAction(plain, placed()).type, "run");
+});
+
+test("a sensing kind never switches, whoever chose it", () => {
+  for (const kind of ["motion", "presence", "door", "window", "camera", "environment"]) {
+    for (const kind_default of [true, false]) {
+      for (const id of ["switch.a", "light.a"]) {
+        assert.notEqual(tapAction(home(id), placed(kind, { kind_default })).type, "run", `${kind} ${id}`);
+      }
+    }
+  }
+});
+
+test("a light beside a switch or a fan goes by the kind the user chose, else the dialog", () => {
+  const socket = home("switch.socket", "light.led");
+  const chosen = (kind) => said(tapAction(socket, placed(kind, { kind_default: false })));
+  assert.equal(chosen("light"), run("light.led"));
+  assert.equal(chosen("other"), "dialog");
+  assert.equal(chosen("media"), "dialog");
+  assert.equal(said(tapAction(socket, placed("light", { kind_default: true }))), "dialog");
+  // The fan is disabled: what's left may be its indicator.
+  assert.equal(said(tapAction(home("light.display"), placed("light", { made_of: [["fan", null, null]] }))), "dialog");
+  assert.deepEqual(faceEntities(socket, placed("light")), ["switch.socket", "light.led"]);
+});
+
+test("a hidden entity placed, or a device disabled since the plan came, isn't switched", () => {
+  const hidden = home(["switch.source", { hidden: true }], "light.wrapper");
+  assert.equal(said(tapAction(hidden, placed("light", { entity_id: "switch.source" }))), "info switch.source");
+  const off = home("switch.a");
+  off.devices.d.disabled_by = "user";
+  assert.equal(said(tapAction(off, placed())), "dialog");
+});
+
+test("switch_as_x: the switch it stands for doesn't count against its light", () => {
+  const hass = home(["switch.source", { hidden: true }], ["light.wrapper", { platform: "switch_as_x" }]);
+  assert.equal(said(tapAction(hass, placed("light"))), run("light.wrapper"));
 });

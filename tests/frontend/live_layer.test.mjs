@@ -98,34 +98,102 @@ test("a hold opens the dialog, and letting go doesn't tap too", async (t) => {
   layer.pointerdown(el, event(node));
   t.mock.timers.tick(HOLD_MS);
   el._hass = states;
-  assert.equal(el._held, node);
+  assert.equal(el._swallow, true);
   heard.get("pointerup")?.({});
   assert.equal(layer.click(el, event(node)), true);
   assert.deepEqual(el.calls, []);
   // The next tap is a tap again, as is a key after a hold that sent no click.
-  el._held = node;
+  el._swallow = true;
   layer.click(el, event(node, { detail: 0 }));
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(el.calls.length, 1);
 });
 
-test("a finger that wanders, scrolls or gains a second isn't holding", (t) => {
+test("a press that drifts, scrolls or gains a second finger neither holds nor taps", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   for (const end of [
-    () => heard.get("pointermove")({ pointerId: 1, clientX: 40, clientY: 20 }),
+    () => heard.get("pointermove")({ pointerId: 1, clientX: 30, clientY: 20 }),
     () => heard.get("pointercancel")({ pointerId: 1 }),
     () => heard.get("wheel")({}),
     () => heard.get("pointerdown")({ pointerId: 2 }),
   ]) {
-    const el = element({ _hass: null });
+    const el = element();
     const node = icon();
     layer.pointerdown(el, event(node));
     end();
+    assert.equal(heard.size, 0);
     t.mock.timers.tick(HOLD_MS);
-    assert.ok(!el._held);
+    layer.click(el, event(node));
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(el.calls, []);
+  }
+});
+
+test("another pointer's movement, and letting go in time, leave a tap a tap", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const el = element();
+  layer.pointerdown(el, event(icon()));
+  heard.get("pointermove")({ pointerId: 9, clientX: 300, clientY: 20 });
+  assert.ok(heard.size);
+  heard.get("pointerup")({ pointerId: 1 });
+  assert.equal(heard.size, 0);
+  t.mock.timers.tick(HOLD_MS);
+  assert.ok(!el._swallow);
+});
+
+test("the secondary button, or a second finger's own press, isn't timed", () => {
+  for (const more of [{ button: 2 }, { button: 1 }, { isPrimary: false }]) {
+    assert.equal(layer.pointerdown(element(), event(icon(), more)), true);
     assert.equal(heard.size, 0);
   }
+});
+
+test("a context menu mid-press, or a redraw, leaves no tap and no dialog behind", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const el = element({ _hass: null });
+  layer.pointerdown(el, event(icon()));
+  layer.contextmenu(el, event(icon()));
+  assert.equal(el._swallow, true);
+  assert.equal(heard.size, 0);
+  // Redrawn mid-press: the icon pressed is gone.
+  const redrawn = element();
+  const node = icon();
+  const looked = opened(redrawn);
+  layer.pointerdown(redrawn, event(node));
+  node.isConnected = false;
+  t.mock.timers.tick(HOLD_MS);
+  assert.equal(looked(), 0);
+});
+
+test("an icon is painted again when its state changes, and only then", () => {
+  const classes = new Set();
+  let writes = 0;
+  const attributes = { "aria-label": "Plug, Other" };
+  const node = {
+    dataset: { device: "p" },
+    classList: { toggle: (name, on) => ((writes += 1), on ? classes.add(name) : classes.delete(name)) },
+    style: { setProperty() {}, removeProperty() {} },
+    querySelector: () => null,
+    getAttribute: (k) => attributes[k],
+    setAttribute: (k, v) => (attributes[k] = v),
+  };
+  const el = element({ shadowRoot: { querySelector: () => null, querySelectorAll: () => [node] } });
+  const set = (state) => (el._hass = { ...el._hass, states: { "switch.plug": { entity_id: "switch.plug", state, attributes: {} } } });
+  layer.states(el);
+  assert.equal(classes.has("on"), false);
+  set("on");
+  layer.states(el);
+  assert.equal(classes.has("on"), true);
+  assert.equal(attributes["aria-label"], "Plug, Other: on");
+  const before = writes;
+  el._hass = { ...el._hass, states: { ...el._hass.states } };
+  layer.states(el);
+  assert.equal(writes, before);
+  set("off");
+  layer.states(el);
+  assert.equal(classes.has("on"), false);
 });
 
 test("a jog of a few pixels is still a hold; an icon scrolled from under it isn't", (t) => {
@@ -136,11 +204,13 @@ test("a jog of a few pixels is still a hold; an icon scrolled from under it isn'
   layer.pointerdown(el, event(node));
   heard.get("pointermove")({ pointerId: 1, clientX: 24, clientY: 23 });
   t.mock.timers.tick(HOLD_MS);
-  assert.equal(el._held, node);
+  assert.equal(el._swallow, true);
+  const looked = opened(el);
   layer.pointerdown(el, event(node));
   top = 60;
   t.mock.timers.tick(HOLD_MS);
-  assert.ok(!el._held);
+  assert.equal(looked(), 0, "not held");
+  assert.equal(el._swallow, true, "nor tapped");
 });
 
 test("nothing runs while rooms are edited or devices placed", () => {
@@ -217,7 +287,10 @@ test("a device that's gone, or disabled, says so", () => {
   assert.match(dialogModel(hass, PLUG).message, /no longer in Home Assistant/);
   assert.match(dialogModel(hass, { ...PLUG, device_id: null, orphaned: true }).message, /no longer/);
   hass.devices = { d: {} };
-  assert.match(dialogModel(hass, { ...PLUG, disabled: true }).message, /disabled/);
+  hass.entities = { "switch.plug": { entity_id: "switch.plug", device_id: "d" } };
+  const off = dialogModel(hass, { ...PLUG, disabled: true });
+  assert.match(off.message, /disabled/);
+  assert.deepEqual(off.groups, []);
 });
 
 test("the dialog goes beside the icon, never over it when there's room", () => {

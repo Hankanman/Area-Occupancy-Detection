@@ -83,26 +83,30 @@ function onPointerDown(el, event) {
   const node = nodeOf(el, event);
   if (!node) return false;
   release(el);
-  el._held = null;
+  el._swallow = false;
   if (event.button !== 0 || event.isPrimary === false) return true;
   const { clientX, clientY, pointerId } = event;
   const at = node.getBoundingClientRect();
-  const stop = () => release(el);
+  // Given up as a hold, a press isn't a tap either.
+  const spoil = () => {
+    el._swallow = true;
+    release(el);
+  };
   const listeners = {
-    pointermove: (e) => e.pointerId === pointerId && Math.hypot(e.clientX - clientX, e.clientY - clientY) > SLOP && stop(),
-    pointerup: stop,
+    pointermove: (e) => e.pointerId === pointerId && Math.hypot(e.clientX - clientX, e.clientY - clientY) > SLOP && spoil(),
+    pointerup: () => release(el),
     // The browser took the press to scroll.
-    pointercancel: stop,
+    pointercancel: spoil,
     // A second finger: a pinch, not a hold.
-    pointerdown: (e) => e.pointerId !== pointerId && stop(),
-    wheel: stop,
+    pointerdown: (e) => e.pointerId !== pointerId && spoil(),
+    wheel: spoil,
   };
   const timer = setTimeout(() => {
-    stop();
+    // A press this long is never a tap, whether or not it opens anything.
+    spoil();
     // Scrolled or redrawn from under the pointer: not held.
     const now = node.getBoundingClientRect();
     if (node.isConnected === false || Math.hypot(now.left - at.left, now.top - at.top) > SLOP) return;
-    el._held = node;
     openDialog(el, node.dataset.device);
     // A finger let go after a hold puts the focus on the icon: take it back.
     globalThis.addEventListener("pointerup", () => setTimeout(() => focusDialog(el)), { capture: true, once: true });
@@ -118,10 +122,10 @@ function onPointerDown(el, event) {
 function onClick(el, event) {
   const node = nodeOf(el, event);
   if (!node) return false;
-  // Letting go after a hold is not a tap too. (A key's click has no detail.)
-  const held = el._held === node && event.detail !== 0;
-  el._held = null;
-  if (!held) tap(el, node.dataset.device);
+  // Letting go after a hold, or a drift, is not a tap. (A key's click has no detail.)
+  const spoilt = el._swallow && event.detail !== 0;
+  el._swallow = false;
+  if (!spoilt) tap(el, node.dataset.device);
   return true;
 }
 
@@ -130,7 +134,7 @@ function onContextMenu(el, event) {
   const node = nodeOf(el, event);
   if (!node) return false;
   event.preventDefault();
-  if (el._press) el._held = node;
+  if (el._press) el._swallow = true;
   release(el);
   openDialog(el, node.dataset.device);
   return true;

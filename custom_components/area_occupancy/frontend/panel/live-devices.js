@@ -24,14 +24,21 @@ const KIND_DOMAIN = { light: "light", media: "media_player" };
 /** Kinds that sense: their lights and switches are extras (an LED), not them. */
 const SENSING = new Set(["motion", "presence", "door", "window", "camera", "environment"]);
 /**
- * What may share a device with its default action. Anything else (a lock, a
- * cover, a thermostat) is what the device is, so no switch beside it stands
- * for it.
+ * What may share a device with a default action. Any other domain (a lock, a
+ * cover, a thermostat, one that doesn't exist yet) is what the device is, so
+ * nothing on it is switched by a tap.
  */
 const BESIDE = new Set([
   ...Object.keys(TAP_ACTIONS),
   ..."sensor binary_sensor button number select event update text time date datetime device_tracker image scene remote notify".split(" "),
 ]);
+/**
+ * Binary sensors that say a switch beside them may work a door, a lock or
+ * something that guards the home: a relay with no cover or lock entity.
+ */
+const GUARDS = new Set("garage_door door opening window lock gas smoke carbon_monoxide moisture safety".split(" "));
+/** What a light beside it may only be the indicator of. */
+const BESIDE_A_LIGHT = ["switch", "fan", "humidifier", "media_player"];
 /** MediaPlayerEntityFeature PAUSE and PLAY. */
 const PLAYS = 1 | 16384;
 
@@ -54,20 +61,44 @@ function byDevice(entities) {
   return index;
 }
 
+/** Every registry entry of the placement's device the page has. */
+const registered = (hass, placement) =>
+  placement.device_id ? (byDevice(hass?.entities ?? {}).get(placement.device_id) ?? []) : [];
+
 /**
  * The placement's entities as the dialog lists them: the device's (or the one
  * placed, without a device), those hidden or disabled left out. Home
  * Assistant sends no disabled entity to the page.
  */
 export function deviceEntries(hass, placement) {
-  const all = placement.device_id ? (byDevice(hass?.entities ?? {}).get(placement.device_id) ?? []) : [];
-  const entries = all.filter((e) => !e.hidden);
+  const entries = registered(hass, placement).filter((e) => !e.hidden);
   const own = placement.entity_id;
   if (own && !entries.some((e) => e.entity_id === own) && hass?.states?.[own]) entries.unshift({ entity_id: own });
   return entries.filter((e) => hass.states?.[e.entity_id]);
 }
 
 const primary = (hass, placement) => deviceEntries(hass, placement).filter((e) => !e.entity_category).map((e) => e.entity_id);
+
+/** The device, or what was placed, is disabled: at the fetch or since. */
+export const isDisabled = (hass, placement) => Boolean(placement.disabled || hass?.devices?.[placement.device_id]?.disabled_by);
+
+/**
+ * What the device is made of, as [domain, device class, category]: every
+ * registry entry, hidden and configuration ones too. The plan's own list
+ * (`made_of`) has the disabled ones, which the page never gets.
+ */
+function madeOf(hass, placement) {
+  const entries = registered(hass, placement);
+  // switch_as_x hides the switch its light, cover or lock stands for.
+  const wrapped = entries.some((e) => e.platform === "switch_as_x");
+  const live = entries
+    .filter((e) => !(wrapped && e.hidden && domainOf(e.entity_id) === "switch"))
+    .map((e) => [domainOf(e.entity_id), hass.states[e.entity_id]?.attributes?.device_class ?? null, e.entity_category ?? null]);
+  return [...live, ...(placement.made_of ?? [])];
+}
+
+/** Nothing the device is made of makes switching it more than it looks. */
+const ordinary = (parts) => parts.every(([domain, cls]) => BESIDE.has(domain) && !(domain === "binary_sensor" && GUARDS.has(cls)));
 
 /** What a tap on the entity itself would do, or null. */
 export function actionFor(hass, entityId) {
@@ -87,20 +118,32 @@ const run = (hass, entityId) => {
 /**
  * What a tap on a placement does: {type: "run", domain, service, entity_id},
  * {type: "info", entity_id}, or {type: "dialog"} where there's no one thing to
- * act on (several equal switches, or nothing there at all).
+ * act on. Something is switched only when the registry leaves no doubt.
  */
 export function tapAction(hass, placement) {
-  if (placement.orphaned || placement.disabled) return { type: "dialog" };
-  // An entity placed is what the user meant, whatever else its device has.
-  if (placement.entity_id) return hass?.states?.[placement.entity_id] ? run(hass, placement.entity_id) : { type: "dialog" };
+  if (placement.orphaned || isDisabled(hass, placement)) return { type: "dialog" };
+  const parts = madeOf(hass, placement);
+  const safe = ordinary(parts);
+  // An entity placed is what the user meant; a hidden one has another standing for it.
+  if (placement.entity_id) {
+    const own = placement.entity_id;
+    if (!hass?.states?.[own]) return { type: "dialog" };
+    return safe && !hass.entities?.[own]?.hidden ? run(hass, own) : info(own);
+  }
   const ids = primary(hass, placement);
   const kind = placement.kind;
-  if (!SENSING.has(kind) && ids.every((id) => BESIDE.has(domainOf(id)))) {
-    for (const domain of [KIND_DOMAIN[kind], ...ORDER]) {
+  if (safe && !SENSING.has(kind)) {
+    // A light beside a switch or a fan may be its indicator: only the kind
+    // the user chose says which is the device.
+    const mixed =
+      ids.some((id) => domainOf(id) === "light") && parts.some(([domain, , category]) => !category && BESIDE_A_LIGHT.includes(domain));
+    const chosen = placement.kind_default === false ? KIND_DOMAIN[kind] : null;
+    for (const domain of mixed ? [chosen] : [KIND_DOMAIN[kind], ...ORDER]) {
       const found = ids.filter((id) => domainOf(id) === domain);
       if (found.length > 1) return { type: "dialog" };
       if (found.length) return run(hass, found[0]);
     }
+    if (mixed) return { type: "dialog" };
   }
   // Nothing to run: show what the device is about.
   const main = mainEntity(hass, placement);
@@ -118,12 +161,9 @@ export function tapAction(hass, placement) {
 export function faceEntities(hass, placement) {
   if (placement.entity_id) return hass.states[placement.entity_id] ? [placement.entity_id] : [];
   const action = tapAction(hass, placement);
-  if (action.type === "run") return [action.entity_id];
-  if (action.type === "info") return [action.entity_id];
-  // Several equal ones: on when any is.
-  const ids = primary(hass, placement);
-  const domain = [KIND_DOMAIN[placement.kind], ...ORDER].find((d) => ids.filter((id) => domainOf(id) === d).length > 1);
-  return ids.filter((id) => domainOf(id) === domain);
+  if (action.entity_id) return [action.entity_id];
+  // No one thing: on when any that could be switched is.
+  return primary(hass, placement).filter((id) => TAP_ACTIONS[domainOf(id)]);
 }
 
 const ACTIVE = {

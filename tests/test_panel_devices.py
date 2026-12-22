@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import re
 import time
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -24,6 +25,7 @@ from custom_components.area_occupancy.panel_devices import (
     resolve_target,
     unplaced_devices,
 )
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -572,6 +574,74 @@ def test_only_working_entities_say_what_a_device_is(hass: HomeAssistant) -> None
     )
 
     assert [d["kind"] for d in unplaced_devices(hass, _plan())] == ["other"]
+
+
+def test_a_placement_says_what_its_device_is_made_of(hass: HomeAssistant) -> None:
+    """Disabled and hidden entities too: the page never gets the disabled ones."""
+    hue = _entry(hass, "hue")
+    device = _device(hass, hue, "opener")
+    relay = _sensor(hass, hue, "relay", device, domain="switch")
+    _ = _sensor(
+        hass,
+        hue,
+        "latch",
+        device,
+        domain="lock",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    _ = _sensor(
+        hass,
+        hue,
+        "contact",
+        device,
+        domain="binary_sensor",
+        original_device_class="garage_door",
+        hidden_by=er.RegistryEntryHider.USER,
+    )
+    at = {"x": 1, "z": 1}
+    plan = _plan(
+        {"id": "a", "device_id": device, **at},
+        {"id": "b", "entity_id": relay.entity_id, **at},
+        {"id": "c", "entity_id": "sensor.loose", **at},
+    )
+
+    whole, placed, loose = placements_view(hass, plan)
+
+    assert whole["made_of"] == [
+        ["binary_sensor", "garage_door", None],
+        ["lock", None, None],
+        ["switch", None, None],
+    ]
+    assert placed["made_of"] == whole["made_of"]
+    assert loose["made_of"] == []
+
+
+def test_the_switch_behind_switch_as_x_is_not_part_of_its_device(
+    hass: HomeAssistant,
+) -> None:
+    hue = _entry(hass, "hue")
+    device = _device(hass, hue, "relay")
+    _ = _sensor(
+        hass,
+        hue,
+        "source",
+        device,
+        domain="switch",
+        hidden_by=er.RegistryEntryHider.INTEGRATION,
+    )
+    wrapper = _entry(hass, "switch_as_x")
+    _ = _entity(hass, "switch_as_x", "light", "wrapper", device, config_entry=wrapper)
+    plan = _plan({"id": "a", "device_id": device, "x": 1, "z": 1})
+
+    assert placements_view(hass, plan)[0]["made_of"] == [["light", None, None]]
+
+
+def test_the_pages_tap_rule_is_tried_on_every_platform() -> None:
+    """A platform Home Assistant adds must be added to the JavaScript's list."""
+    source = Path("tests/frontend/live_devices.test.mjs").read_text(encoding="utf-8")
+    listed = source.split("const DOMAINS = (")[1].split(").split(")[0]
+
+    assert set(Platform) <= set(re.findall(r"[a-z_]+", listed))
 
 
 def test_the_entitys_own_area_wins(hass: HomeAssistant) -> None:
