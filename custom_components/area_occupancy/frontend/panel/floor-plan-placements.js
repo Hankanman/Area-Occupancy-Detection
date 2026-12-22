@@ -44,9 +44,10 @@ const ask = (el, detail) => el.dispatchEvent(new CustomEvent("plan-device", { de
 function marker(el, placement, px) {
   const [x, y] = px([placement.x, placement.z]);
   const { name, problem } = describe(placement);
-  const label = `${name}, ${kindInfo(placement.kind).label}${problem ? `: ${problem[0].toLowerCase()}${problem.slice(1)}` : ""}`;
+  const guess = placement.estimated ? ", position guessed" : "";
+  const label = `${name}, ${kindInfo(placement.kind).label}${guess}${problem ? `: ${problem[0].toLowerCase()}${problem.slice(1)}` : ""}`;
   const icon = placement.orphaned ? "mdi:help" : placement.disabled ? "mdi:power-plug-off-outline" : kindInfo(placement.kind).icon;
-  const classes = ["device", problem ? "gone" : "", el.devices && el.picked === placement.id ? "selected" : ""].filter(Boolean).join(" ");
+  const classes = ["device", placement.estimated ? "estimated" : "", problem ? "gone" : "", el.devices && el.picked === placement.id ? "selected" : ""].filter(Boolean).join(" ");
   // A heading is drawn only when somebody said it: 0 faces down the plan.
   const facing = typeof placement.rotation === "number" ? `<i class="facing" style="rotate:${Number(placement.rotation)}deg"></i>` : "";
   const tag = el.devices ? "button" : "span";
@@ -111,7 +112,7 @@ export function pickDevice(el, id) {
 
 /** Draw the device where it now is, and ask the page to keep it. */
 function move(el, placement, to) {
-  drafts(el).set(placement.id, to);
+  drafts(el).set(placement.id, { ...to, estimated: false });
   el._focusAfter = deviceSelector(placement.id);
   el._renderDrawn();
   ask(el, { do: "save", placement: { id: placement.id, ...to } });

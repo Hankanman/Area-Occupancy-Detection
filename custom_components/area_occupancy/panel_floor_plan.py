@@ -71,7 +71,12 @@ from .data.plan_openings import (
     remove_opening,
     set_opening,
 )
-from .data.plan_placements import find_placement, remove_placement, set_placement
+from .data.plan_placements import (
+    find_placement,
+    remove_guesses,
+    remove_placement,
+    set_placement,
+)
 from .panel_devices import placements_view, refreshed, resolve_target, unplaced_devices
 
 if TYPE_CHECKING:
@@ -839,6 +844,8 @@ _FLOOR_PLAN_PLACEMENT_SCHEMA: VolDictType = {
         vol.Optional("fov"): _OPTIONAL_NUMBER,
         vol.Optional("reach"): _OPTIONAL_NUMBER,
         vol.Optional("kind"): vol.Any(None, vol.All(str, vol.Length(max=64))),
+        # The position is a guess; false says it's right.
+        vol.Optional("estimated"): bool,
     },
 }
 
@@ -897,6 +904,91 @@ async def ws_floor_plan_delete_placement(
         connection.send_error(msg["id"], "not_found", "No such device on the plan")
         return
     connection.send_result(msg["id"], {"placement_id": msg["placement_id"]})
+
+
+# The most devices one auto-place may name.
+_MAX_BATCH: Final = 1000
+
+_FLOOR_PLAN_PLACEMENTS_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/floor_plan/save_placements",
+    # New placements only, each as save_placement takes one.
+    vol.Required("placements"): vol.All(
+        [
+            vol.Schema(
+                {
+                    vol.Required("device_id"): _ID,
+                    vol.Required("floor_id"): _ID,
+                    vol.Required("x"): NUMBER,
+                    vol.Required("z"): NUMBER,
+                    vol.Optional("estimated"): bool,
+                }
+            )
+        ],
+        vol.Length(min=1, max=_MAX_BATCH),
+    ),
+}
+
+
+@websocket_command(_FLOOR_PLAN_PLACEMENTS_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_floor_plan_save_placements(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Put many devices on the plan in one save, for auto-place (#936).
+
+    One that can't go is left out and listed in ``refused``; the rest are
+    kept. ``ids`` are the new placements'.
+    """
+    if await _own_plan(hass, connection, msg) is None:
+        return
+    ids: list[str] = []
+    refused: list[dict[str, str]] = []
+    async with _floor_plan_lock(hass):
+        building = refreshed(hass, await _load_building(hass))
+        for given in cast("list[dict[str, Any]]", msg["placements"]):
+            fields, problem = resolve_target(hass, given, {})
+            placement = None
+            if problem is None:
+                building, placement, problem = set_placement(building, fields)
+            if placement is None:
+                refused.append(
+                    {"device_id": given["device_id"], "reason": problem or "Not saved"}
+                )
+            else:
+                ids.append(placement["id"])
+        if ids:
+            await _floor_plan_store(hass).async_save(building)
+    connection.send_result(msg["id"], {"ids": ids, "refused": refused})
+
+
+_FLOOR_PLAN_REMOVE_GUESSES_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/floor_plan/remove_guesses",
+}
+
+
+@websocket_command(_FLOOR_PLAN_REMOVE_GUESSES_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_floor_plan_remove_guesses(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Take auto-place's untouched guesses off the plan, in one save (#936).
+
+    It names none, so it removes only what is still a guess when it runs,
+    whatever the page that asked last saw.
+    """
+    if await _own_plan(hass, connection, msg) is None:
+        return
+    async with _floor_plan_lock(hass):
+        building, removed = remove_guesses(await _load_building(hass))
+        if removed:
+            await _floor_plan_store(hass).async_save(building)
+    connection.send_result(msg["id"], {"placement_ids": removed})
 
 
 _FLOOR_PLAN_UNPLACED_SCHEMA: VolDictType = {
@@ -970,6 +1062,8 @@ FLOOR_PLAN_COMMANDS: Final = (
     ws_floor_plan_delete_opening,
     ws_floor_plan_save_placement,
     ws_floor_plan_delete_placement,
+    ws_floor_plan_save_placements,
+    ws_floor_plan_remove_guesses,
     ws_floor_plan_list_unplaced,
     ws_floor_plan_dismiss,
 )

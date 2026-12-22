@@ -179,22 +179,37 @@ function candidates(points, count) {
   return found;
 }
 
+/** Half the width and depth, in metres, kept clear round a room's name. */
+const LABEL = [0.85, 0.5];
+
+/** The floor, in square metres, a device's icon wants to itself. */
+const ICON_AREA = 0.3;
+
 /**
  * `count` places inside a room's outline, spread out: each as far as can be
  * from those `taken` ([x, z]) and from each other. No two the same, and none
  * outside, whatever the room's shape.
  */
-export function freeSpots(points, taken, count) {
+export function freeSpots(points, taken, count, keepName = false) {
   if (count < 1 || !points || points.length < 3) return [];
   const all = candidates(points, count);
-  let spots = [];
-  for (const margin of MARGINS) {
-    spots = all.filter((spot) => spot[2] >= margin);
-    if (spots.length >= count * 2) break;
-  }
-  // The room's middle is a candidate too: an empty room's first goes there.
   const middle = labelPoint(points);
-  spots.push(middle);
+  const spaced = (list) => {
+    let found = [];
+    for (const margin of MARGINS) {
+      found = list.filter((spot) => spot[2] >= margin);
+      if (found.length >= count * 2) break;
+    }
+    return found;
+  };
+  // Off the room's name while there's room elsewhere for the icons; else
+  // anywhere, rather than pile them up at the ends.
+  const roomy = polygonArea(points) - 4 * LABEL[0] * LABEL[1] >= count * ICON_AREA;
+  let spots = keepName && roomy ? spaced(all.filter((s) => Math.abs(s[0] - middle[0]) >= LABEL[0] || Math.abs(s[1] - middle[1]) >= LABEL[1])) : [];
+  if (spots.length < count) {
+    // The room's middle is a candidate too: an empty room's first goes there.
+    spots = [...spaced(all), middle];
+  }
   const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   // How far each is from the nearest one taken; with none, nearest the middle wins.
   const room = spots.map((spot) => (taken.length ? Math.min(...taken.map((t) => gap(spot, t))) : 1000 - gap(spot, middle)));
@@ -209,4 +224,68 @@ export function freeSpots(points, taken, count) {
     for (let i = 0; i < room.length; i += 1) room[i] = first ? gap(spots[i], spot) : Math.min(room[i], gap(spots[i], spot));
   }
   return chosen;
+}
+
+/**
+ * Places in a room for devices: clear of those `taken` and of the room's name,
+ * which the plan draws in its middle and an icon would hide.
+ */
+export const roomSpots = (points, taken, count) => freeSpots(points, taken, count, true);
+
+/** The most devices one auto-place takes: the server's limit. */
+export const MAX_AUTO = 1000;
+
+/**
+ * The devices auto-place would take: those whose area has a room. One already
+ * placed, whole or in part, was arranged by hand and is left. Cheap: it looks
+ * for no spots, so it can run at every keystroke.
+ */
+export function autoEligible(building, placements, devices) {
+  const rooms = areaRooms(building);
+  const placed = new Set((placements || []).map((p) => p.device_id));
+  return (devices || []).filter((d) => rooms.has(d.area_id) && !d.placed_entities?.length && !placed.has(d.device_id));
+}
+
+/** A guess nobody has said anything about: what "Remove guesses" takes. */
+export const untouchedGuess = (p) =>
+  Boolean(p.estimated) &&
+  typeof p.y !== "number" &&
+  typeof p.rotation !== "number" &&
+  p.kind_default !== false &&
+  (p.fov_default || typeof p.fov !== "number") &&
+  (p.reach_default || typeof p.reach !== "number");
+
+/**
+ * Where auto-place would put these devices: each in its area's room, spread
+ * out and clear of what's there. Those of an area with no room are left out,
+ * as is one already placed in part, which somebody arranged by hand.
+ * At most MAX_AUTO. Returns {places: [{device_id, floor_id, x, z}], left}
+ * (`left` not placed).
+ */
+export function autoPlace(building, placements, devices) {
+  const rooms = areaRooms(building);
+  const byRoom = new Map();
+  for (const device of autoEligible(building, placements, devices).slice(0, MAX_AUTO)) {
+    const room = rooms.get(device.area_id);
+    if (!byRoom.has(room)) byRoom.set(room, []);
+    byRoom.get(room).push(device);
+  }
+  const taken = new Map();
+  for (const p of placements || []) {
+    if (!taken.has(p.floor_id)) taken.set(p.floor_id, []);
+    taken.get(p.floor_id).push([p.x, p.z]);
+  }
+  const places = [];
+  for (const [room, list] of byRoom) {
+    if (!taken.has(room.floor_id)) taken.set(room.floor_id, []);
+    const there = taken.get(room.floor_id);
+    // One kind together, so a row of lights reads as one.
+    const order = [...list].sort((a, b) => String(a.kind).localeCompare(String(b.kind)) || String(a.name).localeCompare(String(b.name)));
+    const spots = roomSpots(room.points, there, order.length);
+    spots.forEach(([x, z], i) => {
+      places.push({ device_id: order[i].device_id, floor_id: room.floor_id, x, z });
+      there.push([x, z]);
+    });
+  }
+  return { places, left: (devices?.length ?? 0) - places.length };
 }

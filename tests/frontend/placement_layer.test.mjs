@@ -205,6 +205,14 @@ test("a held device goes where the plan is pressed, not where a key is", () => {
   assert.deepEqual(asked(el), [{ do: "place", device: held, at: { floor_id: "g", x: 1.5, z: 3 } }]);
 });
 
+test("a guessed position is marked, until it's moved", () => {
+  const view = { floor: { id: "g" }, px: ([x, z]) => [x * 72, z * 72] };
+  const el = element({ _plan: { placements: [{ ...PIR, estimated: true }] } });
+  assert.match(layer.html(el, view), /class="device estimated"[^]*position guessed/);
+  layer.key(el, event({ "button.device": marker(el) }, { key: "ArrowRight" }));
+  assert.doesNotMatch(layer.html(el, view), /estimated|guessed/);
+});
+
 test("off the editor, the layer leaves every event to the plan beneath", () => {
   const el = element({ devices: false, _outlines: true });
   const node = marker(el);
@@ -236,6 +244,7 @@ test("what's gone or disabled says so, and only the user's heading is drawn", ()
   assert.equal(html.match(/data-device=/g).length, 3);
   assert.match(html, /Hall PIR, Motion: no longer in Home Assistant/);
   assert.match(html, /&lt;img&gt;, Motion: disabled/);
+  assert.doesNotMatch(html, /<img/);
   assert.equal(html.match(/class="facing"/g).length, 1);
   // With no name left, what it was.
   const lost = element({ _plan: { placements: [{ ...PIR, name: null, kind: null, orphaned: true, entity_id: "sensor.old" }] } });

@@ -216,9 +216,12 @@ test("no free spot in the room is said, and nothing sent", () => {
   const data = { ...DATA, building: { floors: [{ id: "g", rooms: [{ id: "r", area_id: "hall", points: [[0, 0], [0.001, 0], [0.001, 0.001]] }] }] }, placements: [] };
   const el = tray({ data, holding: LAMP, render() {} });
   data.placements = Array.from({ length: 4 }, () => ({ floor_id: "g", x: 0.001, z: 0 })).concat({ floor_id: "g", x: 0, z: 0 });
+  const said = [];
+  el.say = (text) => said.push(text);
   el.putInRoom("r");
   assert.deepEqual(el.sent, []);
   assert.match(el.refused, /no free spot/);
+  assert.deepEqual(said, [el.refused]);
 });
 
 const row = (id) => ({ dataset: { device: id }, classList: { contains: (c) => c === "row" } });
@@ -417,7 +420,7 @@ test("what's on its way to the plan leaves the page's own fetch alone", () => {
 });
 
 test("a refusal stays through a refresh, and goes with the next change or device", () => {
-  const el = tray({ _renderList() {} });
+  const el = tray({ _renderList() {}, _renderAuto() {} });
   const slots = bar(el);
   el._renderPanel();
   change(el, "y", "1e");
@@ -466,4 +469,103 @@ test("a note is read out once, not at every refresh", () => {
   syncDevices(p);
   syncDevices(p);
   assert.deepEqual(p._plan.tray.said, ["That device is disabled"]);
+});
+
+const AUTO = { device_id: "d9", floor_id: "g", x: 1, z: 2 };
+
+/** The auto row's two buttons and hint. */
+function autoRow(el) {
+  const node = () => ({ hidden: false, attrs: {}, focused: 0, setAttribute(k, v) { this.attrs[k] = v; }, focus() { this.focused += 1; } });
+  const [auto, guesses, hint] = [node(), node(), node()];
+  el.shadowRoot.found.set('.auto [name="auto"]', auto).set('.auto [name="guesses"]', guesses).set(".auto p", hint);
+  return { auto, guesses, hint };
+}
+
+test("auto-place says how many it will place, without looking for spots", () => {
+  const el = tray({ filter: { search: "", kind: "light" }, unplaced: [LAMP, { device_id: "amp", area_id: "hall", kind: "media" }, { device_id: "shed", area_id: "shed", kind: "light" }] });
+  const { auto, guesses, hint } = autoRow(el);
+  el._renderAuto();
+  assert.equal(auto.textContent, "Auto-place 1 device");
+  assert.match(hint.textContent, /1 device shown has no room/);
+  assert.equal(guesses.hidden, true);
+  el.unplaced = Array.from({ length: 1200 }, (_, i) => ({ device_id: `l${i}`, area_id: "hall", kind: "light" }));
+  el._renderAuto();
+  assert.equal(auto.textContent, "Auto-place 1000 of 1200 devices");
+});
+
+test("busy buttons are marked and ask nothing; a hidden one hands on the focus", () => {
+  const el = tray({ busy: true, data: { ...DATA, placements: [{ ...PIR, estimated: true }] } });
+  const { auto, guesses } = autoRow(el);
+  el._renderAuto();
+  assert.deepEqual([auto.textContent, auto.attrs["aria-disabled"], guesses.attrs["aria-disabled"]], ["Working…", "true", "true"]);
+  click(el, "auto", { getAttribute: (name) => (name === "aria-disabled" ? "true" : "auto") });
+  assert.deepEqual(el.sent, []);
+  Object.assign(el, { busy: false, unplaced: [] });
+  el.shadowRoot.activeElement = auto;
+  el._renderAuto();
+  assert.equal(auto.hidden, true);
+  assert.equal(guesses.textContent, "Remove 1 guess");
+  assert.equal(guesses.focused, 1);
+});
+
+test("the buttons ask to auto-place what's shown, remove guesses, or keep one", () => {
+  const el = tray({ render() {}, unplaced: [LAMP, { device_id: "there", area_id: "hall", kind: "light" }], data: { ...DATA, placements: [{ ...PIR, device_id: "there", estimated: true }] } });
+  click(el, "auto");
+  click(el, "guesses");
+  click(el, "confirm");
+  const [auto, guesses, confirm] = el.sent;
+  assert.deepEqual(auto.places.map((p) => p.device_id), ["d9"]);
+  assert.equal(auto.note, "");
+  assert.deepEqual(guesses, { do: "remove-guesses" });
+  assert.deepEqual(confirm, { do: "save", placement: { id: "p1", estimated: false } });
+});
+
+test("place in room saves its spot as a guess", () => {
+  const el = tray({ holding: LAMP, picked: null });
+  el.putInRoom("r");
+  assert.equal(el.sent[0].at.estimated, true);
+});
+
+test("auto-place stays busy until the plan saved after it and its list are in", async () => {
+  const p = page();
+  onPlanDevice(p, { do: "auto", places: [AUTO], note: "1 left." });
+  assert.deepEqual(p.changes[0].message, { type: "area_occupancy/floor_plan/save_placements", placements: [{ ...AUTO, estimated: true }] });
+  // A second click while it runs sends nothing.
+  onPlanDevice(p, { do: "auto", places: [AUTO] });
+  onPlanDevice(p, { do: "remove-guesses" });
+  assert.equal(p.changes.length, 1);
+  p.changes[0].kept({ ids: ["n1"], refused: [{ reason: "That device is disabled" }] });
+  assert.equal(p._plan.note, "1 left. 1 couldn't be placed: That device is disabled.");
+  syncDevices(p);
+  assert.equal(p._plan.tray.busy, true);
+  p._plan.data = { ...DATA };
+  syncDevices(p);
+  assert.equal(p._plan.tray.busy, true, "the list isn't in yet");
+  p.listed.at(-1)({ devices: [] });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(p._plan.tray.busy, false);
+  onPlanDevice(p, { do: "remove-guesses" });
+  assert.deepEqual(p.changes[1].message, { type: "area_occupancy/floor_plan/remove_guesses" });
+});
+
+test("a refused auto-place can be tried again", () => {
+  const p = page();
+  onPlanDevice(p, { do: "auto", places: [AUTO] });
+  p.changes[0].refused("No");
+  assert.equal(p._plan.auto, null);
+  assert.equal(p._plan.tray.busy, false);
+});
+
+test("after a redraw, focus on a button that has gone moves to the next one", () => {
+  const gone = { isConnected: true, hidden: true, focus: () => assert.fail("a hidden button takes no focus") };
+  const p = page({ trayFocus: gone });
+  let focused = 0;
+  p._plan.tray.shadowRoot.found.set(".auto button:not([hidden])", { focus: () => (focused += 1) });
+  syncDevices(p);
+  assert.equal(focused, 1);
+  p._plan.tray.shadowRoot.found.clear();
+  p._plan.trayFocus = gone;
+  syncDevices(p);
+  assert.equal(p._plan.tray.focused, 1);
 });

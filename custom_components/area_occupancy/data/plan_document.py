@@ -52,6 +52,7 @@ _PLACEMENT: Final = {
     "radios": "radios",
     "x": "x",
     "z": "z",
+    "position_assumed": "estimated",
     "y": "y",
     "rotation": "rotation",
     "fov": "fov",

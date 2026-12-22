@@ -8,12 +8,14 @@
 import { escape } from "./floor-plan-shared.js";
 import { dragging } from "./floor-plan-outline.js";
 import { deviceSelector, planPoint } from "./floor-plan-placements.js";
-import { KINDS, areaRooms, describe, filterDevices, freeSpots, groupDevices, kindInfo, parseNumber, planRooms, usualHeight } from "./placement-edit.js";
+import { KINDS, MAX_AUTO, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, parseNumber, planRooms, roomSpots, untouchedGuess, usualHeight } from "./placement-edit.js";
 import { sheet } from "./styles.js";
 
 const UNPLACED = "area_occupancy/floor_plan/list_unplaced";
 const SAVE = "area_occupancy/floor_plan/save_placement";
 const DELETE = "area_occupancy/floor_plan/delete_placement";
+const SAVE_MANY = "area_occupancy/floor_plan/save_placements";
+const REMOVE_GUESSES = "area_occupancy/floor_plan/remove_guesses";
 
 /** The bar's numbers: field, label, lowest, highest. */
 const FIELDS = {
@@ -49,6 +51,8 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .tray h3 { margin: 0; font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); }
 .filters { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); }
 .filters input { flex: 1 1 8em; min-width: 0; }
+.auto { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); }
+[aria-disabled="true"] { opacity: 0.5; cursor: progress; }
 .list { overflow-y: auto; flex: 1; min-height: 0; overscroll-behavior: contain; }
 h4 { margin: var(--ha-space-3, 12px) 0 var(--ha-space-1, 4px); font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); }
 h5 { margin: var(--ha-space-2, 8px) 0 0; font-size: var(--ha-font-size-s, 12px); font-weight: normal; color: var(--secondary-text-color); }
@@ -102,6 +106,8 @@ class AodDeviceTray extends HTMLElement {
       <div class="tray box"><h3></h3>
         <div class="filters"><input type="search" placeholder="Search" aria-label="Search devices">
           <select aria-label="Kind"></select></div>
+        <div class="auto"><button type="button" class="primary" name="auto" hidden></button>
+          <button type="button" name="guesses" hidden></button><p class="hint" hidden></p></div>
         <div class="list"></div></div>
       <div class="panel box"></div>`;
     this.filter = { search: "", kind: "" };
@@ -173,6 +179,55 @@ class AodDeviceTray extends HTMLElement {
     if (this._dragging || !this.data) return;
     this._renderPanel();
     this._renderList();
+    // Not until the list is in: it says how many.
+    if (this.unplaced) this._renderAuto();
+  }
+
+  /**
+   * "Auto-place" and "Remove guesses". The buttons are kept and changed in
+   * place, so the focus stays on one; a busy one is only marked disabled.
+   */
+  _renderAuto() {
+    const root = this.shadowRoot;
+    const [auto, guesses] = ["auto", "guesses"].map((name) => root.querySelector(`.auto [name="${name}"]`));
+    const shown = this.shown();
+    const eligible = autoEligible(this.data.building, this.data.placements, shown).length;
+    const count = (this.data.placements || []).filter(untouchedGuess).length;
+    const devices = (n) => `${n} device${n === 1 ? "" : "s"}`;
+    const set = (node, text, visible) => {
+      node.textContent = text;
+      node.hidden = !visible;
+      node.setAttribute?.("aria-disabled", String(Boolean(this.busy)));
+    };
+    const focused = [auto, guesses].find((node) => node === root.activeElement);
+    set(auto, this.busy ? "Working…" : eligible > MAX_AUTO ? `Auto-place ${MAX_AUTO} of ${devices(eligible)}` : `Auto-place ${devices(eligible)}`, eligible || this.busy);
+    set(guesses, `Remove ${count} guess${count === 1 ? "" : "es"}`, count);
+    const left = shown.length - eligible;
+    const hint = root.querySelector(".auto p");
+    hint.hidden = !eligible;
+    hint.textContent = `Into their rooms, spread out, and marked as guesses.${left ? ` ${devices(left)} shown ${left === 1 ? "has" : "have"} no room to go in, or ${left === 1 ? "is" : "are"} partly placed.` : ""}`;
+    // Hiding the focused one would drop the focus on the page.
+    if (focused?.hidden) {
+      const other = [auto, guesses].find((node) => !node.hidden);
+      if (other) other.focus({ preventScroll: true });
+      else this.focusSearch();
+    }
+  }
+
+  /** Every spot is looked for only now, when it's asked for. */
+  _autoPlace() {
+    const { building, placements } = this.data;
+    const shown = autoEligible(building, placements, this.shown());
+    const { places } = autoPlace(building, placements, shown);
+    const short = Math.min(shown.length, MAX_AUTO) - places.length;
+    const left = shown.length - places.length;
+    const note = !left ? "" : short ? `${left} left: some rooms have no free spot.` : `${left} left: ${MAX_AUTO} at a time.`;
+    if (places.length) this._ask({ do: "auto", places, note });
+    else {
+      this.refused = note || "There is nothing to auto-place.";
+      this.say(this.refused);
+      this.render();
+    }
   }
 
   /** Called by dragging() after a cancelled drag. */
@@ -304,7 +359,8 @@ class AodDeviceTray extends HTMLElement {
       slot.innerHTML = html;
       this._parts.set(name, html);
       // The button pressed has gone ("Use the usual"): on to what it filled in.
-      if (focused) (slot.querySelector("button, input, select") ?? panel.querySelector('[name="y"]'))?.focus({ preventScroll: true });
+      // "It's right" goes on to the kind: a text box would raise a keyboard.
+      if (focused) (slot.querySelector("button, input, select") ?? panel.querySelector(name === "guess" ? '[name="kind"]' : '[name="y"]'))?.focus({ preventScroll: true });
     }
   }
 
@@ -326,6 +382,7 @@ class AodDeviceTray extends HTMLElement {
     return [
       ["what", `<div class="what">${escape(name)}<p class="hint">${escape(where)}</p></div>`],
       ["problem", problem ? `<p class="warn">${escape(problem)}. It stays here until you remove it.</p>` : ""],
+      ["guess", p.estimated ? `<p class="hint">Its position is a guess. Move it to where it is, or say it's right.</p><button type="button" name="confirm">It's right</button>` : ""],
       ["kind", `<label>Kind<select name="kind" data-device="${escape(p.id)}">${kinds}</select></label>`],
       ["y", number("y", p.y, "not said")],
       ["usual", typeof p.y !== "number" && usual !== null ? `<button type="button" name="usual" data-height="${usual}">Use the usual ${usual} m</button>` : ""],
@@ -380,7 +437,11 @@ class AodDeviceTray extends HTMLElement {
       return;
     }
     const name = button.getAttribute("name");
-    if (name === "cancel") this._ask({ do: "hold", device: null });
+    if (button.getAttribute("aria-disabled") === "true") return;
+    if (name === "auto") this._autoPlace();
+    else if (name === "guesses") this._ask({ do: "remove-guesses" });
+    else if (name === "confirm") this._ask({ do: "save", placement: { id: this.picked, estimated: false } });
+    else if (name === "cancel") this._ask({ do: "hold", device: null });
     else if (name === "close") this._ask({ do: "close" });
     else if (name === "remove") this._ask({ do: "delete", id: this.picked });
     else if (name === "usual") this._ask({ do: "save", placement: { id: this.picked, y: Number(button.dataset.height) } });
@@ -397,9 +458,10 @@ class AodDeviceTray extends HTMLElement {
     const room = planRooms(this.data.building).find((r) => r.id === roomId);
     if (!room || !this.holding) return;
     const taken = (this.data.placements || []).filter((p) => p.floor_id === room.floor_id).map((p) => [p.x, p.z]);
-    const [spot] = freeSpots(room.points, taken, 1);
+    const [spot] = roomSpots(room.points, taken, 1);
     if (spot) {
-      this._ask({ do: "place", device: this.holding, at: { floor_id: room.floor_id, x: spot[0], z: spot[1] } });
+      // The page chose this spot, so it's a guess.
+      this._ask({ do: "place", device: this.holding, at: { floor_id: room.floor_id, x: spot[0], z: spot[1], estimated: true } });
       return;
     }
     this.refused = "There is no free spot left in that room. Press the plan where the device is instead.";
@@ -539,7 +601,13 @@ function restoreFocus(page) {
   state.trayFocus = null;
   if (id) state.focus = null;
   soon(() => {
-    if (trayFocus?.isConnected) trayFocus.focus({ preventScroll: true });
+    // Its button may have gone meanwhile (auto-place with nothing left).
+    if (trayFocus?.isConnected && !trayFocus.hidden) trayFocus.focus({ preventScroll: true });
+    else if (trayFocus) {
+      const other = state.tray?.shadowRoot.querySelector(".auto button:not([hidden])");
+      if (other) other.focus({ preventScroll: true });
+      else state.tray?.focusSearch();
+    }
     if (!id) return;
     // Only from where it was parked: never taken from something else in use.
     const at = state.tray?.shadowRoot.activeElement;
@@ -572,6 +640,8 @@ export function syncDevices(page) {
         syncDevices(page);
       });
   }
+  // Busy from the click until the plan saved after it and its list are in.
+  if (state.auto?.from && state.auto.from !== state.data && state.listed === state.data) state.auto = null;
   const placements = state.data.placements || [];
   // On the plan now: no longer on its way.
   state.placing = (state.placing ?? []).filter((entry) => !placements.some((p) => p.id === entry.id));
@@ -586,7 +656,7 @@ export function syncDevices(page) {
   const plan = slot.previousElementSibling;
   if (plan) tray.toggleAttribute("below", slot.offsetTop > plan.offsetTop);
   const note = state.note ?? "";
-  Object.assign(tray, { data: state.data, unplaced: state.unplaced ?? null, placing: state.placing, picked: state.picked ?? null, holding: state.holding ?? null, note });
+  Object.assign(tray, { data: state.data, unplaced: state.unplaced ?? null, placing: state.placing, picked: state.picked ?? null, holding: state.holding ?? null, note, busy: Boolean(state.auto) });
   tray.render();
   // Once each: a refresh mustn't read the same note out again.
   if (state.say) tray.say(state.say);
@@ -688,5 +758,28 @@ export function onPlanDevice(page, detail) {
     state.tray?.focusSearch();
     refresh(page);
     change({ type: DELETE, placement_id: detail.id }, () => (state.say = `${name} removed from the plan.`));
+  } else if ((action === "auto" && detail.places?.length) || action === "remove-guesses") {
+    if (state.auto) return;
+    const run = (state.auto = {});
+    state.holding = null;
+    if (action === "remove-guesses" && placed(state.picked)?.estimated) state.picked = null;
+    refresh(page);
+    const message = action === "auto" ? { type: SAVE_MANY, placements: detail.places.map((p) => ({ ...p, estimated: true })) } : { type: REMOVE_GUESSES };
+    const devices = (n) => `${n} device${n === 1 ? "" : "s"}`;
+    change(
+      message,
+      (reply) => {
+        // What's drawn now is older than this save: wait for the next.
+        run.from = state.data;
+        if (action !== "auto") {
+          state.say = `${devices(reply.placement_ids.length)} removed from the plan.`;
+          return;
+        }
+        const [first] = reply.refused;
+        state.note = [detail.note, first ? `${reply.refused.length} couldn't be placed: ${first.reason}.` : ""].filter(Boolean).join(" ");
+        state.say = `${devices(reply.ids.length)} auto-placed. ${state.note}`.trim();
+      },
+      () => (state.auto = null)
+    );
   }
 }
