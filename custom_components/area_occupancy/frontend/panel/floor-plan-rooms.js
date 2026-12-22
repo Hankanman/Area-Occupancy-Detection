@@ -2,7 +2,7 @@
 // and removal, and what can be added under the plan. A layer of the drawn
 // plan (see DRAWN_LAYERS), on while it's edited. The logic is room-edit.js.
 
-import { nextSave, outlineTarget, saveRoom } from "./floor-plan-outline.js";
+import { keptFloors, nextSave, outlineTarget, saveRoom } from "./floor-plan-outline.js";
 import { escape } from "./floor-plan-shared.js";
 import { notOnPlan } from "./plan-geometry.js";
 import { addArea, addNamed, defaultFloor, floorChoices, goesWith } from "./room-edit.js";
@@ -88,17 +88,20 @@ function send(el, fields, focus) {
   el._renderDrawn();
 }
 
+/** The plan with its rooms where they've just been put, so a new one clears them. */
+const asKept = (el) => ({ ...el._plan, building: { ...el._plan.building, floors: keptFloors(el) } });
+
 function add(el, areaId) {
   if (waiting(el)) return;
   const plan = el._plan;
   const area = [...plan.areas, ...(plan.other_areas || [])].find((a) => a.area_id === areaId);
-  if (area) send(el, addArea(plan, area, chosen(el._areaFloor, floorChoices(plan))), `[data-add-room="${CSS.escape(areaId)}"]`);
+  if (area) send(el, addArea(asKept(el), area, chosen(el._areaFloor, floorChoices(plan))), `[data-add-room="${CSS.escape(areaId)}"]`);
 }
 
 function addByName(el) {
   if (waiting(el)) return;
   const typed = el.shadowRoot.querySelector('input[name="add-name"]')?.value ?? el._addName;
-  const fields = addNamed(el._plan, typed, chosen(el._addFloor, floorChoices(el._plan)));
+  const fields = addNamed(asKept(el), typed, chosen(el._addFloor, floorChoices(el._plan)));
   if (!fields) {
     el._note = "Give the new room a name.";
     el._focusAfter = 'input[name="add-name"]';

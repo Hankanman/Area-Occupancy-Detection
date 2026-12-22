@@ -311,6 +311,13 @@ test("a garden or drive added by its chip comes in outdoors", () => {
   assert.equal("outdoor" in addArea(plan, { area_id: "x", purpose: "social" }, "ground"), false);
 });
 
+test("a new room clears one that has only just been moved", () => {
+  const el = element({ _outlineRoom: "hall" });
+  saveRoom(el, square(40, 0));
+  click(el, "add-room", "study");
+  assert.ok(Math.min(...el.sent[1][1].points.map((p) => p[0])) > 43);
+});
+
 test("a second add waits for the first, so both don't take one spot", () => {
   const el = element();
   click(el, "add-room", "study");
