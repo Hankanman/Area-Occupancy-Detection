@@ -90,6 +90,7 @@ You can store and rely on the unique IDs of AOD's entities. An update won't chan
 
 - **Renaming is safe.** Renaming an area, a floor or an entity, or changing Home Assistant's language, leaves its unique ID alone.
 - **Starting again isn't.** Removing AOD and adding it again makes a new config entry, so every ID is new. An area or floor that is deleted and made again can get a new ID too.
+- **Very old installs change once.** Before 2025.12.0 each area had a config entry of its own. Upgrading straight from one of those versions makes the entities again, with new IDs.
 - **An entity can still go.** A later version may drop an entity, and the release notes will say so. Its unique ID won't be reused for something else.
 
 ### Everything else
