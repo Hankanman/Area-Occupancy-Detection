@@ -8,6 +8,7 @@ globalThis.CSSStyleSheet ??= class {
 };
 globalThis.HTMLElement ??= class {};
 const defined = new Map();
+globalThis.getComputedStyle ??= () => ({ direction: "ltr" });
 globalThis.customElements = {
   get: (name) => defined.get(name),
   define: (name, type) => defined.set(name, type),
@@ -52,7 +53,9 @@ function page() {
     chart.cursors = [element(), element()];
     chart.querySelectorAll = (selector) =>
       ({ ".tag-selection": chart.selections, ".cursor": chart.cursors })[selector] ?? [];
-    chart.querySelector = (selector) => (selector === ".tooltip" ? { style: {} } : null);
+    chart.querySelector = (selector) => (selector === ".tooltip" ? chart.tooltip : chart);
+    chart.tooltip = { style: {}, offsetWidth: 200 };
+    chart.getBoundingClientRect = () => ({ left: 0, right: 1000, width: 1000 });
     return chart;
   };
   let chart = newChart();
@@ -76,7 +79,16 @@ function page() {
     _renderContent() {},
   });
   content.querySelector = (selector) => (selector === ".timeline" ? chart : element());
+  let resized;
+  const previousObserver = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    constructor(callback) {
+      resized = callback;
+    }
+    observe() {}
+  };
   panel._renderFrame();
+  globalThis.ResizeObserver = previousObserver;
   globalThis.document = previousDocument;
   delete panel._renderContent;
   const opened = [];
@@ -130,7 +142,7 @@ function page() {
     chart = newChart();
     panel._renderContent();
   };
-  return { panel, fire, refresh, opened, chart: () => chart };
+  return { panel, fire, refresh, opened, resize: () => resized(), chart: () => chart };
 }
 
 test("hovering a neighbour's strip reads that moment", () => {
@@ -141,6 +153,38 @@ test("hovering a neighbour's strip reads that moment", () => {
     chart().cursors.map((c) => c.style.insetInlineStart),
     ["50%", "50%"]
   );
+});
+
+test("the tooltip is placed by the plot's room, and the names' beside it", () => {
+  const { panel, chart } = page();
+  const at = (hour, rects, direction = "ltr") => {
+    const real = globalThis.getComputedStyle;
+    globalThis.getComputedStyle = () => ({ direction });
+    const c = chart();
+    c.getBoundingClientRect = () => rects.whole;
+    c.querySelector = (s) => (s === ".tooltip" ? c.tooltip : { getBoundingClientRect: () => rects.plot });
+    panel._hoverAt = start + hour * HOUR;
+    panel._applyHover();
+    globalThis.getComputedStyle = real;
+    return c.tooltip.style.insetInlineStart;
+  };
+  const wide = { whole: { left: 0, right: 1100 }, plot: { left: 100, right: 1100, width: 1000 } };
+  assert.equal(at(1, wide), "112px");
+  assert.equal(at(9, wide), "688px");
+  // 200px wide, on neither side of a 200px plot's middle: into the names' 90px.
+  const slim = { whole: { left: 0, right: 290 }, plot: { left: 90, right: 290, width: 200 } };
+  assert.equal(at(6, slim), "-90px");
+  assert.equal(at(6, { whole: slim.whole, plot: { left: 0, right: 200, width: 200 } }, "rtl"), "-90px");
+});
+
+test("the tooltip follows its moment when the page changes width", () => {
+  const { panel, chart, resize } = page();
+  panel._hoverAt = start + HOUR;
+  panel._applyHover();
+  assert.equal(chart().tooltip.style.insetInlineStart, "112px");
+  chart().getBoundingClientRect = () => ({ left: 0, right: 500, width: 500 });
+  resize();
+  assert.equal(chart().tooltip.style.insetInlineStart, "62px");
 });
 
 test("dragging on a neighbour's strip selects that period", () => {

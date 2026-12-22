@@ -490,15 +490,13 @@ own at its start, before the 0–100% labels, so no data is under a name and no
 line crosses one. Each is a button that shows or hides the room's band and its
 probability line; the key doesn't name the rooms again. A hidden room keeps its
 slot, with a dashed outline and an eye-off icon, so it comes back where it
-went. Strips are at least 22px high, 45px on `(pointer: coarse)`, so a home of
-many rooms makes a taller plot. The plot's width is still the time axis, so
-hover, drag and zoom read it as before, in either direction.
-
-A column costs too much on a phone (a container under 500px): there the lines
-have their own height at the top of the plot (`.line-area`), and under it each
-room (`.lanes`) has a full-width 32px row for its name above its band. That row
-is the button and stops where the band starts, so a tap on data reads the graph.
-It is under 44px on purpose: 44px rows made the plot 700px rather than 592px.
+went. Strips are at least 22px high, 30px on `(pointer: coarse)` and 26px on a
+phone (a container under 500px), so a home of many rooms makes a taller plot.
+That is under 44px on purpose: at 44px a dozen rooms filled the screen. On a
+phone the column is also narrower, and a long name is cut at its end ("Living R…"),
+or in the words it shares with another room's start ("M… Bedroom"). The
+plot's width is still the time axis, so hover, drag and zoom read it as before,
+in either direction.
 
 A room's probability line goes with its room. With no room shown, the "Each
 room's probability" key (or a one-room home's own) is disabled.

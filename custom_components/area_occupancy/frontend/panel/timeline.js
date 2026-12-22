@@ -452,17 +452,44 @@ function stripsHtml(bandSeries, areaName, named = true) {
 }
 
 /**
+ * A name too long for its place is cut at its end, but where others start the
+ * same ("Master Bedroom", "Master Bathroom") it's in two parts and the start
+ * they share is cut first: what follows tells them apart.
+ */
+function nameHtml(name, names) {
+  const words = (text) => text.trim().split(/\s+/);
+  const own = words(name);
+  const shared = (other) => {
+    const at = own.findIndex((word, i) => word.toLowerCase() !== words(other)[i]?.toLowerCase());
+    return at < 0 ? 0 : at;
+  };
+  const cut = Math.max(0, ...names.map(shared));
+  const [head, tail] = [own.slice(0, cut).join(" "), own.slice(cut).join(" ")];
+  return `<span class="room-text" dir="auto">${head ? `<span class="name-head">${escape(head)}</span>&nbsp;` : ""}<span class="name-tail">${escape(tail)}</span></span>`;
+}
+
+/** Where the tooltip starts, in the plot's pixels: beside the cursor, and never off the chart. */
+export function tooltipStart(x, plot, before, tip) {
+  const at = (x / 100) * plot;
+  const [after, ahead] = [at + 12, at - 12 - tip];
+  // The usual side, unless only the other has room.
+  const beside = x < 55 ? (after > plot - tip && ahead >= -before ? ahead : after) : ahead < -before && after <= plot - tip ? after : ahead;
+  return Math.max(-before, Math.min(plot - tip, beside));
+}
+
+/**
  * The names of the strips as a column outside the plot, one slot a strip, each
  * a button that shows or hides its own series.
  */
 function stripNamesHtml(bandSeries, areaName, hidden) {
+  const names = bandSeries.map((s) => shortName(s.sensor.name, areaName));
   const slots = bandSeries
-    .map((s) => {
+    .map((s, slot) => {
       const on = !hidden.has(s.sensor.entity_id);
       const mark = on ? swatch(s) : `<ha-icon icon="mdi:eye-off-outline"></ha-icon>`;
       return `<div class="strip-slot"><button type="button" class="strip-toggle" data-series-toggle="${escape(s.sensor.entity_id)}"
         data-series-index="${s.index}" aria-pressed="${on}" title="${on ? "Hide" : "Show"} ${escape(s.sensor.name)}">
-        <span class="room-name">${mark}<span class="room-text">${escape(shortName(s.sensor.name, areaName))}</span></span></button></div>`;
+        <span class="room-name">${mark}${nameHtml(names[slot], names)}</span></button></div>`;
     })
     .join("");
   return `<div class="strip-names" role="group" aria-label="Rooms shown">${slots}</div>`;
@@ -745,19 +772,14 @@ export function timelineHtml(
           <path class="probability-halo" d="${probability}"></path>
           <path class="probability-line" d="${probability}"></path>
         </svg>`;
-  // With names of their own, the strips and the lines are each a layer, so a
-  // narrow chart can set the strips below the lines.
-  const layers = stripToggles
-    ? `<div class="lanes">${strips}${bands}</div><div class="line-area">${marks}</div>`
-    : `${strips}${bands}${marks}`;
   // The empty cells under the names and the 0-100% labels.
-  const gutter = stripToggles ? `<div></div><div class="names-gutter"></div>` : "<div></div>";
+  const gutter = stripToggles ? "<div></div><div></div>" : "<div></div>";
   const body = `
     <div class="timeline${stripToggles ? " strip-toggles" : ""}"${stripToggles ? ` style="--strips: ${bandSeries.length}"` : ""}>
       ${stripToggles ? stripNamesHtml(bandSeries, areaName, hidden) : ""}
       <div class="y-axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
       <div class="plot" role="img" aria-label="Occupancy probability and sensors over the last ${escape(model.range.label)}">
-        ${layers}
+        ${strips}${bands}${marks}
         <div class="cursor"></div>
         <div class="tag-selection"></div>
         <div class="tooltip" role="status"></div>
@@ -987,7 +1009,7 @@ export const timelineCss = `
 }
 .tooltip {
   position: absolute; inset-block-start: var(--ha-space-2, 8px); display: none; pointer-events: none;
-  z-index: 2; min-width: 160px; max-width: 260px;
+  z-index: 2; box-sizing: border-box; width: max-content; min-width: 160px; max-width: 260px;
   padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
   background: var(--card-background-color, #fff);
   color: var(--primary-text-color, #141414);
