@@ -35,6 +35,8 @@ FRONTEND_URL_BASE: Final = f"/{DOMAIN}/frontend"
 
 # Sent once an entry is set up, so open pages follow a reload.
 SIGNAL_LOADED: Final = f"{DOMAIN}_loaded"
+# Sent when AOD's floor plan is saved, so open pages fetch it again (#937).
+SIGNAL_PLAN_SAVED: Final = f"{DOMAIN}_plan_saved"
 TIME_PRIORS_CARD_FILENAME: Final = "area-occupancy-time-priors-card.js"
 # Registers the `aod` icon set the sidebar entry uses (#860).
 ICONS_FILENAME: Final = "area-occupancy-icons.js"

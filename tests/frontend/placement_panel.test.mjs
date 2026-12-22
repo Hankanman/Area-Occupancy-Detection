@@ -92,3 +92,68 @@ test("going into or out of placing forgets what was picked and on its way", asyn
   await panel._toggleOutlines("devices");
   assert.deepEqual([state.devices, state.picked, state.holding, state.placing, state.unplaced, state.focus], [false, null, null, [], null, null]);
 });
+
+test("an open page fetches the plan again when it is saved, due or seen, but not under typing", async () => {
+  const fetched = [];
+  let answer = DATA;
+  let renders = 0;
+  const state = { data: null };
+  const el = page(state);
+  el._renderContent = () => (renders += 1);
+  el._hass.callWS = async () => (fetched.push(1), structuredClone(answer));
+  Object.assign(el, { _fetchHome() {}, _fetchTimeline() {}, _fetchInsight() {}, _fetchPromptSummary() {} });
+  await el._fetchPlan();
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const overview = async (plan_revision) => {
+    el._onOverview({ areas: [], plan_revision });
+    await settle();
+  };
+  const first = state.data;
+  renders = 0;
+  await overview(1);
+  await overview(1);
+  assert.equal(fetched.length, 1, "nothing saved");
+  renders = 0;
+  await overview(2);
+  assert.equal(fetched.length, 2);
+  assert.equal(state.data, first, "the same plan is left alone");
+  assert.equal(renders, 1, "only the overview's own");
+  answer = { ...DATA, placements: [{ id: "p", tap: "info" }] };
+  await overview(3);
+  assert.equal(state.data.placements[0].tap, "info");
+  // Typing in the column: it waits, then takes it.
+  state.tray = { shadowRoot: { activeElement: { value: "2", defaultValue: "" } } };
+  answer = DATA;
+  await overview(4);
+  assert.deepEqual([fetched.length, state.stale], [3, true]);
+  state.tray = null;
+  await overview(4);
+  assert.deepEqual([fetched.length, state.data.placements.length], [4, 0]);
+  // A drag, a room editor, another tab.
+  for (const [key, value] of [["outlines", true], ["editing", true]]) {
+    state[key] = value;
+    await overview(state.savedAs + 1);
+    assert.equal(fetched.length, 4, key);
+    state[key] = false;
+    state.stale = false;
+  }
+  el._planElement = () => ({ busy: true });
+  await overview(9);
+  assert.equal(fetched.length, 4, "mid-drag");
+  el._planElement = () => null;
+  state.stale = false;
+  // Due anyway (NeonPlan's plan, the registry), and on being seen again.
+  state.fetchedAt = Date.now() - 61000;
+  await overview(9);
+  assert.equal(fetched.length, 5);
+  let heard;
+  globalThis.document = { visibilityState: "visible", addEventListener: (type, fn) => (heard = fn), removeEventListener: () => (heard = null) };
+  el._subscribe = () => {};
+  el.connectedCallback();
+  heard();
+  await settle();
+  assert.equal(fetched.length, 6);
+  el.disconnectedCallback();
+  assert.equal(heard, null);
+  delete globalThis.document;
+});

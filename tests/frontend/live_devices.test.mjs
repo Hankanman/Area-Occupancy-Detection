@@ -158,7 +158,7 @@ test("a switch is only switched beside what is known to be harmless", () => {
 });
 
 test("a binary sensor that guards something stops a switch beside it", () => {
-  for (const cls of "garage_door door opening window lock gas smoke carbon_monoxide moisture safety".split(" ")) {
+  for (const cls of "garage_door door opening window lock gas smoke carbon_monoxide moisture safety heat running".split(" ")) {
     for (const entry of [{}, { hidden: true }, { entity_category: "diagnostic" }]) {
       const hass = home("switch.relay", ["binary_sensor.g", entry, "off", { device_class: cls }]);
       assert.equal(tapAction(hass, placed()).type, "info", cls);
@@ -204,4 +204,25 @@ test("a hidden entity placed, or a device disabled since the plan came, isn't sw
 test("switch_as_x: the switch it stands for doesn't count against its light", () => {
   const hass = home(["switch.source", { hidden: true }], ["light.wrapper", { platform: "switch_as_x" }]);
   assert.equal(said(tapAction(hass, placed("light"))), run("light.wrapper"));
+});
+
+test("a light that is the device's main feature is switched, whatever is beside it", () => {
+  const main = { main_light: "light.lamp" };
+  for (const beside of ["switch.effect", "fan.ceiling", "light.segment"]) {
+    const hass = home("light.lamp", beside);
+    assert.equal(said(tapAction(hass, placed("light", main))), run("light.lamp"), beside);
+    assert.equal(said(tapAction(hass, placed("other", main))), run("light.lamp"), beside);
+  }
+  // A plug's named LED isn't the main feature; a guard still wins; so does a chosen kind.
+  assert.equal(tapAction(home("switch.socket", "light.led"), placed("light", { main_light: null })).type, "dialog");
+  assert.notEqual(tapAction(home("light.lamp", "lock.a"), placed("light", main)).type, "run");
+  assert.notEqual(tapAction(home("light.lamp", "switch.a"), placed("motion", main)).type, "run");
+  const tv = home("light.lamp", ["media_player.tv", {}, "idle", { supported_features: 1 }]);
+  assert.equal(said(tapAction(tv, placed("media", { ...main, kind_default: false }))), run("media_player.tv", "media_play_pause"));
+  assert.equal(tapAction(home("switch.a"), placed("light", { main_light: "light.gone" })).entity_id, "switch.a");
+});
+
+test("a problem sensor leaves a smart plug switching", () => {
+  const plug = home("switch.plug", ["binary_sensor.overheat", { entity_category: "diagnostic" }, "off", { device_class: "problem" }]);
+  assert.equal(tapAction(plug, placed()).type, "run");
 });

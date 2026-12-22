@@ -636,6 +636,81 @@ def test_the_switch_behind_switch_as_x_is_not_part_of_its_device(
     assert placements_view(hass, plan)[0]["made_of"] == [["light", None, None]]
 
 
+def test_the_parents_sensors_and_a_users_class_count(hass: HomeAssistant) -> None:
+    hue = _entry(hass, "hue")
+    controller = _device(hass, hue, "controller")
+    contact = _sensor(
+        hass, hue, "contact", controller, original_device_class="garage_door"
+    )
+    _ = _sensor(hass, hue, "other", controller, domain="lock")
+    relay = _device(hass, hue, "relay", via_device_id=controller)
+    _ = _sensor(hass, hue, "coil", relay, domain="switch")
+    plan = _plan({"id": "a", "device_id": relay, "x": 1, "z": 1})
+
+    # The parent's binary sensors only, not the rest of it.
+    assert placements_view(hass, plan)[0]["made_of"] == [
+        ["binary_sensor", "garage_door", None],
+        ["switch", None, None],
+    ]
+    _ = er.async_get(hass).async_update_entity(contact.entity_id, device_class="window")
+    assert placements_view(hass, plan)[0]["made_of"][0][1] == "window"
+    # The user's class on one of the device's own, too.
+    own = _sensor(hass, hue, "own", relay, original_device_class="problem")
+    _ = er.async_get(hass).async_update_entity(own.entity_id, device_class="lock")
+    assert ["binary_sensor", "lock", None] in placements_view(hass, plan)[0]["made_of"]
+
+
+@pytest.mark.parametrize(
+    ("platform", "hidden_by"),
+    [
+        # Hidden by the user beside a switch_as_x entity: not the one it hid.
+        ("switch_as_x", er.RegistryEntryHider.USER),
+        # Hidden by an integration with no switch_as_x on the device.
+        ("hue", er.RegistryEntryHider.INTEGRATION),
+    ],
+)
+def test_any_other_hidden_switch_counts(
+    hass: HomeAssistant, platform: str, hidden_by: er.RegistryEntryHider
+) -> None:
+    hue = _entry(hass, "hue")
+    device = _device(hass, hue, "relay")
+    _ = _sensor(hass, hue, "coil", device, domain="switch", hidden_by=hidden_by)
+    wrapper = _entry(hass, platform) if platform != "hue" else hue
+    _ = _entity(hass, platform, "light", "lamp", device, config_entry=wrapper)
+    plan = _plan({"id": "a", "device_id": device, "x": 1, "z": 1})
+
+    assert ["switch", None, None] in placements_view(hass, plan)[0]["made_of"]
+
+
+def test_the_main_light_is_the_one_without_a_name(hass: HomeAssistant) -> None:
+    hue = _entry(hass, "hue")
+    device = _device(hass, hue, "lamp")
+    main = _sensor(hass, hue, "lamp", device, domain="light", has_entity_name=True)
+    led = _sensor(
+        hass,
+        hue,
+        "led",
+        device,
+        domain="light",
+        has_entity_name=True,
+        original_name="Status LED",
+    )
+    plan = _plan({"id": "a", "device_id": device, "x": 1, "z": 1})
+
+    def main_light() -> Any:
+        return placements_view(hass, plan)[0]["main_light"]
+
+    assert main_light() == main.entity_id
+    registry = er.async_get(hass)
+    registry.async_remove(main.entity_id)
+    assert main_light() is None
+    # One that only has no name because it doesn't follow the convention.
+    _ = _sensor(hass, hue, "old", device, domain="light")
+    assert main_light() is None
+    _ = registry.async_update_entity(led.entity_id, name="Renamed")
+    assert main_light() is None
+
+
 def test_the_pages_tap_rule_is_tried_on_every_platform() -> None:
     """A platform Home Assistant adds must be added to the JavaScript's list."""
     source = Path("tests/frontend/live_devices.test.mjs").read_text(encoding="utf-8")

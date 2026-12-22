@@ -179,7 +179,7 @@ A placement puts a device, or one of its entities, on a floor:
 | `kind` | AOD's own: what the user says it is. |
 | `estimated` | AOD's own: `true` while the position is the page's guess (auto-place). Absent once the device is moved or the position confirmed. Read it as "somewhere in this room". |
 
-The page's reads also carry `made_of`, never stored: every entity of the placement's device as `[domain, device class, entity category]`, disabled ones included, so that a tap never switches something beside a disabled lock or cover. The switch that "Change device type of a switch" (`switch_as_x`) hides is left out.
+The page's reads also carry `made_of`, never stored: every entity of the placement's device as `[domain, device class, entity category]`, disabled ones included, so that a tap never switches something beside a disabled lock or cover, with the binary sensors of the device it is connected through. They carry `main_light` too: the light without a name of its own, if the device has one. The switch that "Change device type of a switch" (`switch_as_x`) hides is left out.
 
 `rotation`, `fov`, `reach` and `kind` are stored only when the user sets them. A position is where the user put the device, unless `estimated` says otherwise; reads report `estimated` on every placement. When AOD reads a placement it works out the kind, and assumes a field of view and range for kinds that sense in a direction: motion 110 degrees and 7 m, presence 120 degrees and 6 m, camera 90 degrees and 10 m. Assumed values are marked (`kind_default`, `fov_default`, `reach_default`). A heading is never assumed. NeonPlan writes a `rotation` of 0 for a device nobody turned, so in its plan 0 reads as unknown.
 

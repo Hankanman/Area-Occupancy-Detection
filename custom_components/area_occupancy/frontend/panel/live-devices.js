@@ -36,7 +36,7 @@ const BESIDE = new Set([
  * Binary sensors that say a switch beside them may work a door, a lock or
  * something that guards the home: a relay with no cover or lock entity.
  */
-const GUARDS = new Set("garage_door door opening window lock gas smoke carbon_monoxide moisture safety".split(" "));
+const GUARDS = new Set("garage_door door opening window lock gas smoke carbon_monoxide moisture safety heat running".split(" "));
 /** What a light beside it may only be the indicator of. */
 const BESIDE_A_LIGHT = ["switch", "fan", "humidifier", "media_player"];
 /** MediaPlayerEntityFeature PAUSE and PLAY. */
@@ -133,11 +133,14 @@ export function tapAction(hass, placement) {
   const ids = primary(hass, placement);
   const kind = placement.kind;
   if (safe && !SENSING.has(kind)) {
+    const chosen = placement.kind_default === false ? KIND_DOMAIN[kind] : null;
+    // The device's main feature is a light (the server says which): a tap
+    // means that, whatever is beside it, unless the user chose another kind.
+    if (ids.includes(placement.main_light) && (!chosen || chosen === "light")) return run(hass, placement.main_light);
     // A light beside a switch or a fan may be its indicator: only the kind
     // the user chose says which is the device.
     const mixed =
       ids.some((id) => domainOf(id) === "light") && parts.some(([domain, , category]) => !category && BESIDE_A_LIGHT.includes(domain));
-    const chosen = placement.kind_default === false ? KIND_DOMAIN[kind] : null;
     for (const domain of mixed ? [chosen] : [KIND_DOMAIN[kind], ...ORDER]) {
       const found = ids.filter((id) => domainOf(id) === domain);
       if (found.length > 1) return { type: "dialog" };

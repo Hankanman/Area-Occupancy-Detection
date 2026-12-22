@@ -293,6 +293,8 @@ def _made_of(registry: Registry, device_id: str) -> list[list[str | None]]:
     Disabled ones too: the page never gets those, and a tap must not switch
     something beside a disabled lock or cover. The switch that switch_as_x
     hides behind its own entity is left out: that entity says what it is.
+    The parent's binary sensors count too: a relay may be split from the
+    garage controller that says what it works.
     """
     entries = er.async_entries_for_device(
         registry.entities, device_id, include_disabled_entities=True
@@ -307,7 +309,36 @@ def _made_of(registry: Registry, device_id: str) -> list[list[str | None]]:
             and e.hidden_by is er.RegistryEntryHider.INTEGRATION
         )
     }
+    device = registry.devices.async_get(device_id)
+    parent = getattr(device, "via_device_id", None) or getattr(
+        device, "parent_device_id", None
+    )
+    if parent:
+        found |= {
+            (e.domain, e.device_class or e.original_device_class, e.entity_category)
+            for e in er.async_entries_for_device(
+                registry.entities, parent, include_disabled_entities=True
+            )
+            if e.domain == "binary_sensor"
+        }
     return sorted(([*part] for part in found), key=str)
+
+
+def _main_light(registry: Registry, device_id: str) -> str | None:
+    """The light that is the device's main feature, if it has one.
+
+    Home Assistant marks that by an entity with no name of its own.
+    """
+    found = [
+        e.entity_id
+        for e in er.async_entries_for_device(registry.entities, device_id)
+        if e.domain == "light"
+        and e.has_entity_name
+        and e.original_name is None
+        and not e.hidden_by
+        and not e.entity_category
+    ]
+    return found[0] if len(found) == 1 else None
 
 
 def placements_view(
@@ -404,6 +435,9 @@ def placements_view(
                     "reach_default": own_reach is None and reach is not None,
                     "estimated": item.get("estimated") is True,
                     "made_of": _made_of(registry, device.id) if device else [],
+                    "main_light": (
+                        _main_light(registry, device.id) if device else None
+                    ),
                     "orphaned": orphaned,
                     "disabled": bool(
                         (entry and entry.disabled_by) or (device and device.disabled_by)
