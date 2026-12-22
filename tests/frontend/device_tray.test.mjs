@@ -69,6 +69,8 @@ test("a field saves only itself, 1.5 or 1,5, and only emptied is it forgotten", 
   change(el, "fov", "");
   change(el, "kind", "presence");
   change(el, "kind", "");
+  change(el, "tap", "switch.a");
+  change(el, "tap", "");
   assert.deepEqual(el.sent.map((d) => d.placement), [
     { id: "p1", y: 1.5 },
     { id: "p1", y: 2.4 },
@@ -76,6 +78,8 @@ test("a field saves only itself, 1.5 or 1,5, and only emptied is it forgotten", 
     { id: "p1", fov: null },
     { id: "p1", kind: "presence" },
     { id: "p1", kind: null },
+    { id: "p1", tap: "switch.a" },
+    { id: "p1", tap: null },
   ]);
 });
 

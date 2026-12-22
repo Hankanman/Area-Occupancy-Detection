@@ -17,11 +17,15 @@ from custom_components.area_occupancy import panel_floor_plan
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.neonplan import NEONPLAN_STORE_KEY
+from custom_components.area_occupancy.data.plan_document import plan_document
+from custom_components.area_occupancy.data.plan_placements import set_placement
 from custom_components.area_occupancy.panel import async_register_panel
 from custom_components.area_occupancy.panel_devices import (
+    TAP_DOMAINS,
     placements_view,
     public_name,
     refreshed,
+    resolve_tap,
     resolve_target,
     unplaced_devices,
 )
@@ -381,6 +385,19 @@ async def test_device_commands(
         assert MAC.casefold() not in sent.casefold()
         assert "SN-99887" not in sent
 
+    lock = _entity(hass, "hue", "lock", "latch", lamp)
+    reply = await call(
+        "/save_placement", placement={"id": placement["id"], "tap": lock.entity_id}
+    )
+    assert reply["error"]["message"].startswith("A tap only works")
+    bulb = _entity(hass, "hue", "switch", "relay", lamp)
+    for tap in (bulb.entity_id, "info", None, bulb.entity_id):
+        reply = await call(
+            "/save_placement", placement={"id": placement["id"], "tap": tap}
+        )
+        assert reply["result"]["placement"]["tap"] == tap
+    assert (await call(""))["result"]["placements"][0]["tap"] == bulb.entity_id
+
     # A save brings a renamed entity's stored id up to date.
     light = _entity(hass, "hue", "light", "bulb", lamp)
     reply = await call(
@@ -711,6 +728,158 @@ def test_the_main_light_is_the_one_without_a_name(hass: HomeAssistant) -> None:
     assert main_light() is None
 
 
+def _opener(hass: HomeAssistant) -> tuple[str, dict[str, er.RegistryEntry]]:
+    """A relay device with a lock, and another device's switch."""
+    hue = _entry(hass, "hue")
+    device = _device(hass, hue, "opener")
+    other = _device(hass, hue, "other")
+    made = {
+        "relay": _sensor(hass, hue, "relay", device, domain="switch"),
+        "latch": _sensor(hass, hue, "latch", device, domain="lock"),
+        "off": _sensor(
+            hass,
+            hue,
+            "off",
+            device,
+            domain="switch",
+            disabled_by=er.RegistryEntryDisabler.USER,
+        ),
+        "hid": _sensor(
+            hass,
+            hue,
+            "hid",
+            device,
+            domain="switch",
+            hidden_by=er.RegistryEntryHider.USER,
+        ),
+        "elsewhere": _sensor(hass, hue, "elsewhere", other, domain="switch"),
+    }
+    return device, made
+
+
+def test_a_tap_is_one_of_the_devices_own_things_to_switch(
+    hass: HomeAssistant,
+) -> None:
+    device, made = _opener(hass)
+    before = {"id": "a", "device_id": device}
+    relay = made["relay"]
+
+    for tap in (None, "info"):
+        assert resolve_tap(hass, {"tap": tap}, before) == (
+            {"tap": tap, "tap_uid": None},
+            None,
+        )
+    assert resolve_tap(hass, {"tap": relay.entity_id}, before) == (
+        {"tap": relay.entity_id, "tap_uid": relay.id},
+        None,
+    )
+    for name, problem in (
+        ("latch", "only works"),
+        ("off", "disabled"),
+        ("hid", "hidden"),
+        ("elsewhere", "isn't on this device"),
+    ):
+        said = resolve_tap(hass, {"tap": made[name].entity_id}, before)[1]
+        assert said is not None, name
+        assert problem in said, name
+    assert resolve_tap(hass, {"tap": "switch.nothing"}, before)[1] == "No such entity"
+
+
+def test_a_tap_is_forgotten_with_what_it_was_chosen_for(hass: HomeAssistant) -> None:
+    device, made = _opener(hass)
+    before = {"id": "a", "device_id": device, "tap": made["relay"].entity_id}
+
+    assert resolve_tap(hass, {"x": 2}, before) == ({"x": 2}, None)
+    fields = resolve_tap(hass, {"device_id": "another"}, before)[0]
+    assert (fields["tap"], fields["tap_uid"]) == (None, None)
+
+
+def test_a_tap_follows_a_rename_and_never_falls_back_to_automatic(
+    hass: HomeAssistant,
+) -> None:
+    device, made = _opener(hass)
+    registry = er.async_get(hass)
+    relay = made["relay"]
+    placement = {
+        "id": "a",
+        "device_id": device,
+        "x": 1,
+        "z": 1,
+        "tap": relay.entity_id,
+        "tap_uid": relay.id,
+    }
+
+    def told(**more: Any) -> tuple[Any, Any]:
+        view = placements_view(hass, _plan(placement), **more)[0]
+        return view["tap"], view["tap_lost"]
+
+    assert told() == (relay.entity_id, False)
+    # NeonPlan's plan holds no choice, and the public document gets none.
+    assert told(neonplan=True) == (None, False)
+    view = placements_view(hass, _plan(placement))
+    building = {"floors": [], "settings": {}}
+    assert "tap" not in json.dumps(
+        plan_document(building, [], view, source="aod")["placements"]
+    )
+
+    _ = registry.async_update_entity(relay.entity_id, new_entity_id="switch.gate")
+    assert told() == ("switch.gate", False)
+    stored = refreshed(hass, _plan(placement))["floors"][0]["placements"][0]
+    assert stored["tap"] == "switch.gate"
+
+    other = dr.async_get(hass).async_get_device(identifiers={("hue", "other")})
+    assert other is not None
+    for change in (
+        {"disabled_by": er.RegistryEntryDisabler.USER},
+        {"hidden_by": er.RegistryEntryHider.USER},
+        {"device_id": other.id},
+    ):
+        _ = registry.async_update_entity("switch.gate", **change)
+        assert told() == ("info", True), change
+        _ = registry.async_update_entity(
+            "switch.gate", disabled_by=None, hidden_by=None, device_id=device
+        )
+    registry.async_remove("switch.gate")
+    # Another entity taking the name isn't the one chosen.
+    taker = _sensor(hass, _entry(hass, "zha"), "taker", device, domain="switch")
+    _ = registry.async_update_entity(taker.entity_id, new_entity_id="switch.gate")
+    placement["tap"] = "switch.gate"
+    assert told() == ("info", True)
+
+
+def test_a_tap_cleared_leaves_no_trace_of_the_choice() -> None:
+    building = _plan(
+        {
+            "id": "a",
+            "device_id": "d",
+            "x": 1,
+            "z": 1,
+            "estimated": True,
+            "tap": "switch.a",
+            "tap_uid": "u",
+        }
+    )
+
+    plan, placement, _ = set_placement(
+        building, {"id": "a", "tap": None, "tap_uid": None}
+    )
+
+    assert placement is not None
+    assert "tap" not in plan["floors"][0]["placements"][0]
+    assert "tap_uid" not in plan["floors"][0]["placements"][0]
+    # Choosing isn't moving: the position is still a guess.
+    assert plan["floors"][0]["placements"][0]["estimated"] is True
+
+
+def test_the_pages_tap_domains_are_the_servers() -> None:
+    source = Path(
+        "custom_components/area_occupancy/frontend/panel/live-devices.js"
+    ).read_text(encoding="utf-8")
+    actions = source.split("export const TAP_ACTIONS = {")[1].split("};")[0]
+
+    assert set(re.findall(r"(\w+):", actions)) == TAP_DOMAINS
+
+
 def test_the_pages_tap_rule_is_tried_on_every_platform() -> None:
     """A platform Home Assistant adds must be added to the JavaScript's list."""
     source = Path("tests/frontend/live_devices.test.mjs").read_text(encoding="utf-8")
@@ -972,7 +1141,14 @@ async def test_removing_guesses_keeps_what_anyone_has_touched(
         await call("/save_outline", area_id=area_id, points=[[0, 0], [9, 0], [9, 9]])
     )["success"]
     floor_id = (await call(""))["result"]["building"]["floors"][0]["id"]
-    said = {"y": 1, "kind": "light", "rotation": 90, "fov": 100, "reach": 3}
+    said = {
+        "y": 1,
+        "kind": "light",
+        "rotation": 90,
+        "fov": 100,
+        "reach": 3,
+        "tap": "info",
+    }
     names = ["untouched", "confirmed", "moved", "sure", *said]
     devices = {name: _device(hass, hue, name) for name in names}
     batch = [

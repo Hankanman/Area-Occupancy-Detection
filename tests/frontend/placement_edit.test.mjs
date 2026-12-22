@@ -207,7 +207,7 @@ test("a guess stops being one for the sweep once anything is said of it", () => 
   const guess = { estimated: true, y: null, rotation: null, kind_default: true, fov: 110, fov_default: true, reach: 7, reach_default: true };
   assert.equal(untouchedGuess(guess), true);
   assert.equal(untouchedGuess({ ...guess, fov: null, fov_default: false, reach: null, reach_default: false }), true);
-  for (const said of [{ estimated: false }, { y: 0 }, { rotation: 0 }, { kind_default: false }, { fov_default: false }, { reach_default: false }]) {
+  for (const said of [{ estimated: false }, { y: 0 }, { rotation: 0 }, { kind_default: false }, { tap: "info" }, { tap: "switch.a" }, { fov_default: false }, { reach_default: false }]) {
     assert.equal(untouchedGuess({ ...guess, ...said }), false, JSON.stringify(said));
   }
 });

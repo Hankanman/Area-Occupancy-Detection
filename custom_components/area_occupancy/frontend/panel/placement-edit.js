@@ -252,6 +252,7 @@ export const untouchedGuess = (p) =>
   typeof p.y !== "number" &&
   typeof p.rotation !== "number" &&
   p.kind_default !== false &&
+  !p.tap &&
   (p.fov_default || typeof p.fov !== "number") &&
   (p.reach_default || typeof p.reach !== "number");
 

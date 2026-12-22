@@ -27,6 +27,13 @@ from .data.sensor_kind import sensor_kind
 
 # The binary sensors data.sensor_kind tells a PIR from a presence sensor by.
 _SENSING: Final = frozenset({"motion", "occupancy", "presence"})
+# What a tap may be told to work (#937): TAP_ACTIONS in the page's
+# live-devices.js. Never a lock, cover, valve or alarm.
+TAP_DOMAINS: Final = frozenset(
+    {"light", "switch", "fan", "input_boolean", "humidifier", "media_player"}
+)
+# A tap that only opens details.
+_TAP_INFO: Final = "info"
 _THREAD_KEYS: Final = frozenset(
     {"thread_routing_role", "thread_channel", "thread_network_name"}
 )
@@ -221,6 +228,11 @@ def refreshed(hass: HomeAssistant, building: dict[str, Any]) -> dict[str, Any]:
 
     def fresh(item: Any) -> Any:
         for placement in dicts([item]):
+            # A tap's entity by registry id alone: one that has taken over
+            # the name is not the one chosen.
+            uid = text(placement.get("tap_uid"))
+            if uid and (tapped := registry.entities.async_get(uid)):
+                item = placement = {**placement, "tap": tapped.entity_id}
             if entry := registry.entity(placement):
                 return {
                     **placement,
@@ -285,6 +297,81 @@ def resolve_target(
         if problem := registry.refusal(device):
             return fields, problem
     return fields, None
+
+
+def resolve_tap(
+    hass: HomeAssistant, fields: dict[str, Any], before: Mapping[str, Any]
+) -> tuple[dict[str, Any], str | None]:
+    """What a save says a tap does, checked; ``fields`` from resolve_target.
+
+    Absent is automatic, "info" opens details, else one entity of the placed
+    device (or the entity placed). A choice doesn't outlive its target: placing
+    something else forgets it.
+    """
+    if "tap" not in fields:
+        if any(
+            key in fields and fields[key] != text(before.get(key))
+            for key in ("device_id", "entity_id")
+        ):
+            return {**fields, "tap": None, "tap_uid": None}, None
+        return fields, None
+    tap = fields["tap"]
+    fields = {**fields, "tap_uid": None}
+    if tap is None or tap == _TAP_INFO:
+        return fields, None
+    entry = er.async_get(hass).async_get(tap)
+    if entry is None and hass.states.get(tap) is None:
+        return fields, "No such entity"
+    entity_id = entry.entity_id if entry else tap
+    if entity_id.split(".", 1)[0] not in TAP_DOMAINS:
+        return fields, (
+            "A tap only works lights, switches, fans, humidifiers, toggle helpers "
+            "and media players"
+        )
+    if entry is not None:
+        if entry.platform == DOMAIN:
+            return fields, "Area Occupancy's own entities aren't things"
+        if entry.disabled_by:
+            return fields, "That entity is disabled"
+        if entry.hidden_by:
+            return fields, "That entity is hidden"
+    device_id = fields.get("device_id", before.get("device_id"))
+    if entity_id != fields.get("entity_id", before.get("entity_id")) and not (
+        entry and device_id and entry.device_id == device_id
+    ):
+        return fields, "That entity isn't on this device"
+    return {**fields, "tap": entity_id, "tap_uid": entry.id if entry else None}, None
+
+
+def _tap_of(
+    registry: Registry,
+    item: Mapping[str, Any],
+    device_id: str | None,
+    entity_id: str | None,
+) -> tuple[str | None, bool]:
+    """A placement's tap as the page is told it, and whether its entity is lost.
+
+    One removed, disabled, hidden or moved to another device since opens
+    details, never the automatic choice, which could work something else.
+    """
+    tap = text(item.get("tap"))
+    if tap is None or tap == _TAP_INFO:
+        return tap, False
+    uid = text(item.get("tap_uid"))
+    entry = registry.entities.async_get(uid or tap)
+    if entry is None:
+        usable = not uid and tap == entity_id and registry.hass.states.get(tap)
+        return (tap, False) if usable else (_TAP_INFO, True)
+    usable = (
+        not entry.disabled_by
+        and not entry.hidden_by
+        and entry.domain in TAP_DOMAINS
+        and (
+            entry.entity_id == entity_id
+            or (device_id is not None and entry.device_id == device_id)
+        )
+    )
+    return (entry.entity_id, False) if usable else (_TAP_INFO, True)
 
 
 def _made_of(registry: Registry, device_id: str) -> list[list[str | None]]:
@@ -412,6 +499,12 @@ def placements_view(
                 base = f"neonplan:{floor.get('id')}:{stored_entity or ''}"
                 repeats[base] = repeats.get(base, 0) + 1
                 placement_id = base if repeats[base] == 1 else f"{base}#{repeats[base]}"
+            # AOD's own plan only: NeonPlan's holds no such choice.
+            tap, tap_lost = (
+                (None, False)
+                if neonplan
+                else _tap_of(registry, item, device_id, entity_id)
+            )
             view.append(
                 {
                     "id": placement_id,
@@ -438,6 +531,8 @@ def placements_view(
                     "main_light": (
                         _main_light(registry, device.id) if device else None
                     ),
+                    "tap": tap,
+                    "tap_lost": tap_lost,
                     "orphaned": orphaned,
                     "disabled": bool(
                         (entry and entry.disabled_by) or (device and device.disabled_by)

@@ -79,7 +79,13 @@ from .data.plan_placements import (
     remove_placement,
     set_placement,
 )
-from .panel_devices import placements_view, refreshed, resolve_target, unplaced_devices
+from .panel_devices import (
+    placements_view,
+    refreshed,
+    resolve_tap,
+    resolve_target,
+    unplaced_devices,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -860,6 +866,8 @@ _FLOOR_PLAN_PLACEMENT_SCHEMA: VolDictType = {
         vol.Optional("kind"): vol.Any(None, vol.All(str, vol.Length(max=64))),
         # The position is a guess; false says it's right.
         vol.Optional("estimated"): bool,
+        # What a tap does: null automatic, "info", or one entity of the device.
+        vol.Optional("tap"): vol.Any(None, "info", cv.entity_id),
     },
 }
 
@@ -879,7 +887,10 @@ async def ws_floor_plan_save_placement(
         building = refreshed(hass, await _load_building(hass))
         given: dict[str, Any] = msg["placement"]
         found = find_placement(building, given.get("id", ""))
-        fields, problem = resolve_target(hass, given, found[1] if found else {})
+        before = found[1] if found else {}
+        fields, problem = resolve_target(hass, given, before)
+        if problem is None:
+            fields, problem = resolve_tap(hass, fields, before)
         placement = None
         if problem is None:
             building, placement, problem = set_placement(building, fields)

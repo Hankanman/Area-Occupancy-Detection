@@ -100,6 +100,24 @@ function madeOf(hass, placement) {
 /** Nothing the device is made of makes switching it more than it looks. */
 const ordinary = (parts) => parts.every(([domain, cls]) => BESIDE.has(domain) && !(domain === "binary_sensor" && GUARDS.has(cls)));
 
+const DEVICE_WORDS = { lock: "a lock", cover: "a cover", valve: "a valve", alarm_control_panel: "an alarm panel", climate: "a thermostat", siren: "a siren", vacuum: "a vacuum", camera: "a camera" };
+
+/** What the device has that stops a tap switching it by itself, as words, or "". */
+export function guardedBy(hass, placement) {
+  for (const [domain, cls] of madeOf(hass, placement)) {
+    if (domain === "binary_sensor" && GUARDS.has(cls)) return `a ${cls.replace(/_/g, " ")} sensor`;
+    if (!BESIDE.has(domain)) return DEVICE_WORDS[domain] ?? `a ${domain.replace(/_/g, " ")} entity`;
+  }
+  return "";
+}
+
+/** The entities of the device a tap can be told to work. */
+export function tappable(hass, placement) {
+  return deviceEntries(hass, placement)
+    .map((e) => e.entity_id)
+    .filter((id) => actionFor(hass, id) || (TAP_ACTIONS[domainOf(id)] && hass.states[id].state === "unavailable"));
+}
+
 /** What a tap on the entity itself would do, or null. */
 export function actionFor(hass, entityId) {
   const state = hass.states[entityId];
@@ -122,6 +140,26 @@ const run = (hass, entityId) => {
  */
 export function tapAction(hass, placement) {
   if (placement.orphaned || isDisabled(hass, placement)) return { type: "dialog" };
+  return placement.tap ? chosen(hass, placement) : automatic(hass, placement);
+}
+
+/**
+ * The user's own choice: "info", or an entity to work whatever the device is.
+ * One that can't be used now opens details, never the automatic choice.
+ */
+function chosen(hass, placement) {
+  const id = placement.tap;
+  const entry = hass.entities?.[id];
+  const here = id === placement.entity_id || Boolean(entry && placement.device_id && entry.device_id === placement.device_id);
+  // run() takes only TAP_ACTIONS domains, whatever the plan says.
+  if (id !== "info" && here && !entry?.hidden && hass.states?.[id]) return run(hass, id);
+  if (id !== "info" && hass.states?.[id]) return info(id);
+  const otherwise = automatic(hass, placement);
+  return otherwise.entity_id ? info(otherwise.entity_id) : otherwise;
+}
+
+/** What a tap does when the user hasn't said. */
+export function automatic(hass, placement) {
   const parts = madeOf(hass, placement);
   const safe = ordinary(parts);
   // An entity placed is what the user meant; a hidden one has another standing for it.

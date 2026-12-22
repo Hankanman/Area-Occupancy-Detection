@@ -52,6 +52,8 @@ _CLEARABLE: Final = (
     "rotation",
     "fov",
     "reach",
+    "tap",
+    "tap_uid",
 )
 # Field: lowest, highest, what to call it.
 _RANGES: Final[dict[str, tuple[float, float, str]]] = {
@@ -284,14 +286,14 @@ def remove_placement(
 
 
 # What only a user says about a placement.
-_USER_SET: Final = ("y", "kind", "rotation", "fov", "reach")
+_USER_SET: Final = ("y", "kind", "rotation", "fov", "reach", "tap")
 
 
 def remove_guesses(building: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """The plan without auto-place's guesses that nobody has touched since.
 
-    A guess somebody has given a height, kind, heading, field of view or
-    range is theirs now and stays. Returns the plan and the ids removed.
+    A guess somebody has given a height, kind, heading, field of view,
+    range or tap is theirs now and stays. Returns the plan and the ids removed.
     """
     removed: list[str] = []
     floors: list[dict[str, Any]] = []
