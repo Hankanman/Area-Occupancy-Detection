@@ -46,7 +46,7 @@ const mm = (v) => Math.round(v * 100) / 100;
 function marker(el, placement, px) {
   const [x, y] = px([placement.x, placement.z]);
   const { name, problem } = describe(placement);
-  const label = `${name}, ${kindInfo(placement.kind).label}${problem ? `: ${problem.toLowerCase()}` : ""}`;
+  const label = `${name}, ${kindInfo(placement.kind).label}${problem ? `: ${problem[0].toLowerCase()}${problem.slice(1)}` : ""}`;
   const icon = placement.orphaned ? "mdi:help" : placement.disabled ? "mdi:power-plug-off-outline" : kindInfo(placement.kind).icon;
   const classes = ["device", problem ? "gone" : "", el.devices && el.picked === placement.id ? "selected" : ""].filter(Boolean).join(" ");
   // A heading is drawn only when somebody said it: 0 faces down the plan.
@@ -140,7 +140,12 @@ function onPointerDown(el, event) {
       z: same ? mm(placement.z + at.z - start[1]) : at.z,
     };
     const origin = el._frames[at.floor_id];
-    if (node.parentElement !== at.plan) at.plan.append(node);
+    // Re-attached only to change floors: it loses the focus Escape goes to.
+    const layer = at.plan.querySelector(".devices") ?? at.plan;
+    if (node.parentElement !== layer) {
+      layer.append(node);
+      node.focus({ preventScroll: true });
+    }
     node.style.left = `${(to.x - origin.x) * PX_PER_M}px`;
     node.style.top = `${(to.z - origin.z) * PX_PER_M}px`;
     node.classList.add("dragging");

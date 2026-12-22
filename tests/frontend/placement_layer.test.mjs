@@ -12,11 +12,22 @@ const PIR = { id: "p1", floor_id: "g", x: 1, z: 1, kind: "motion", name: "Hall P
 /** The plan element: two floors drawn at 72 px a metre, one above the other. */
 const element = (more = {}) => {
   const listeners = {};
-  const plan = (floor, top) => ({
+  // Icons sit in their plan's layer; re-attaching one takes its focus, as a browser does.
+  const layerOf = () => {
+    const devices = {
+      append(node) {
+        node.parentElement = devices;
+        node.focused = false;
+      },
+    };
+    return devices;
+  };
+  const plan = (floor, top, devices = layerOf()) => ({
+    devices,
+    querySelector: () => devices,
     dataset: { floor, width: 288 },
     getBoundingClientRect: () => ({ left: 0, right: 288, top, bottom: top + 288, width: 288 }),
     parentElement: { getBoundingClientRect: () => ({ left: 0, right: 288 }) },
-    append: (node) => (node.parentElement = plans.find((p) => p.dataset.floor === floor)),
   });
   const plans = [plan("g", 0), plan("up", 400)];
   const el = {
@@ -48,8 +59,10 @@ const marker = (el) => ({
   style: { left: "72px", top: "72px" },
   classList: { add() {}, toggle() {} },
   setAttribute() {},
-  focus() {},
-  parentElement: el.plans[0],
+  focus() {
+    this.focused = true;
+  },
+  parentElement: el.plans[0].devices,
 });
 
 const target = (matches) => ({ closest: (selector) => Object.entries(matches).find(([s]) => selector.split(", ").includes(s))?.[1] ?? null });
@@ -110,6 +123,17 @@ test("a drag cancelled, or let go off every plan where it never was on one, save
   el.listeners.pointermove(at(144, 144));
   layer.key(el, event({}, { key: "Escape" }));
   assert.deepEqual(asked(el).filter((d) => d.do !== "pick"), []);
+});
+
+test("a dragged icon keeps the focus, so Escape reaches it, across floors too", () => {
+  const el = element();
+  const node = marker(el);
+  press(el, node);
+  el.listeners.pointermove(at(152, 144));
+  assert.equal(node.focused, true);
+  el.listeners.pointermove(at(144, 472));
+  assert.equal(node.parentElement, el.plans[1].devices);
+  assert.equal(node.focused, true);
 });
 
 test("arrow keys move a device 5 cm, 1 with Shift; Delete takes it off", () => {
@@ -173,7 +197,7 @@ test("what's gone or disabled says so, and only the user's heading is drawn", ()
   });
   const html = layer.html(el, view);
   assert.equal(html.match(/data-device=/g).length, 3);
-  assert.match(html, /Hall PIR, Motion: no longer in home assistant/);
+  assert.match(html, /Hall PIR, Motion: no longer in Home Assistant/);
   assert.match(html, /&lt;img&gt;, Motion: disabled/);
   assert.equal(html.match(/class="facing"/g).length, 1);
   // With no name left, what it was.
