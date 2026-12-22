@@ -1,87 +1,273 @@
-# Devices on the Floor Plan
+---
+description: Draw your home on the Occupancy page, put your devices on it and see who is where
+---
 
-The Occupancy page's **Floor plan** tab can show where your devices are: motion sensors, contacts, cameras, lights, speakers, Bluetooth proxies and the rest. Each is an icon where it sits in your home, taken from the device's main entity, or from its kind when it has none. Drawing the plan itself is described under [The Floor plan tab](adjacent-areas.md#the-floor-plan-tab).
+# The Floor Plan
 
-A device that has been removed from Home Assistant shows as a question mark, and a disabled one as an unplugged plug. Neither is taken off the plan until you do it.
+The **Floor plan** tab shows your home, one plan per floor, with each room coloured by who is in it now. You can shape the rooms, add doors and windows, put your devices where they really are and use them from there.
 
-## Using devices
+The plan doesn't change any probability. The one thing it can change is which rooms are [neighbours](adjacent-areas.md), and only when you press a button.
 
-Outside **Edit plan** and **Place devices**, each icon shows its device's live state in Home Assistant's state colours: a light takes its own colour, motion pulses, an unavailable device is faded and an environment sensor shows its reading. Anyone who can open the page can use them, on a NeonPlan plan too; Home Assistant decides what each user may do, and says so when it refuses.
+!!! info "Coming in 2027.1.1"
+    The Floor plan tab arrives in Area Occupancy Detection 2027.1.1.
 
-**Tap** an icon (or press Enter) for the device's default action. A tap switches something only when Home Assistant's registry leaves no doubt what it is; otherwise it opens details or the dialog, and you switch it from there. The first row that fits decides:
+## Where to find it
 
-| The device | A tap |
-|---|---|
-| Removed or disabled, or with nothing to show | Opens the dialog |
-| Has anything other than lights, switches, fans, humidifiers, toggle helpers, media players, sensors, buttons, numbers, selects, events, updates, texts, times, dates, trackers, images, scenes, remotes and notifiers: a lock, cover, valve, alarm panel, siren, vacuum, thermostat, water heater, camera or anything else, even disabled or hidden | Opens details |
-| Has a binary sensor for a garage door, door, opening, window, lock, gas, smoke, carbon monoxide, moisture, safety, heat or running, on it or on the device it is connected through, even disabled or hidden | Opens details |
-| Is of a sensing kind: motion, presence, door, window, camera or environment | Opens details |
-| Has a light that is its main feature (Home Assistant gives that entity no name of its own), and you haven't chosen another **Kind** | Toggles that light, whatever is beside it |
-| Has a light together with a switch, fan, humidifier or media player (an indicator may be either), and you haven't chosen its **Kind** | Opens the dialog |
-| Has such a mix, and you chose Light or Media | Toggles the light, or plays or pauses the player. Any other Kind opens the dialog |
-| Has two or more equal switches, lights, fans or players (a two-gang switch) | Opens the dialog |
-| A light, switch, fan, humidifier or toggle helper (`input_boolean`) | Turns it on or off |
-| A media player that can play or pause | Plays or pauses |
-| Anything else, or unavailable | Opens details |
+Open **Occupancy** in the Home Assistant sidebar and choose the **Floor plan** tab. It is always there.
 
-Configuration and diagnostic entities, and hidden and disabled ones, are never what a tap switches, so a smart plug with power sensors toggles the plug. With more than one kind of thing to switch (and no light), a media player comes before a fan, then a humidifier, then a switch. A single entity placed on the plan follows the same rules, and one hidden in Home Assistant only opens details.
+Everyone signed in can look at the plan, open a room and use the devices on it. Only administrators can change the plan or place devices.
 
-**What AOD can't tell apart:** a relay that Home Assistant shows only as an ordinary switch, with no lock, cover or contact sensor beside it, **will toggle** on a tap, whatever is wired to it: an oven, a heater, a valve, a siren or a garage door. If that matters, use Home Assistant's **Change device type of a switch** helper to make it a lock, cover, valve or siren, which a tap never works.
+## Three ways to start
 
-An open page takes another admin's change to the plan within seconds, and fetches it again when you come back to it.
+### 1. The automatic sketch
 
-**Hold** an icon (touch and hold, or press and hold the mouse), right-click it, or press **Shift+Enter** or the menu key, to open all of the device's entities beside it, with their states. Switches, lights, fans and media players can be worked there; select a row for anything else. Configuration and diagnostic entities are listed separately. Escape, a press outside, tabbing past either end or scrolling its icon out of sight closes it. A press that drifts, scrolls or lasts half a second is never a tap.
+You don't have to do anything. The tab sketches your home from each area's Home Assistant floor, its purpose and its [neighbours](adjacent-areas.md#configuring-adjacency).
 
-**Choose what a tap does.** While placing devices, an admin can select a device and set **A tap** to **Automatic** (the table above), **Shows details**, or one of its lights, switches, fans, humidifiers, toggle helpers or media players. A chosen entity is worked even if the device has a lock or a door sensor, because you have said so; the hint under the choice says why Automatic doesn't. Locks, covers, valves and alarms can't be chosen. If the chosen entity is later removed, disabled, hidden or moved to another device, a tap shows its details, or all its entities where there is no one to show (a two-gang switch), until you choose again. The choice is kept on AOD's own plan only.
+![The automatic sketch of a three-floor home](../images/floor-plan-sketch.png)
+
+- Each room starts at the usual size for its kind. The sizes are not measurements.
+- Neighbours share a wall with a door in it. Stairs line up between floors.
+- Gardens go behind the house and driveways in front.
+- A dot runs between neighbours when someone moves from one into the other.
+- Without any neighbours set, the rooms stand apart.
+
+Choose **Arrange rooms** to correct it:
+
+- **Drag a wall** to resize the rooms either side of it. The house stays in one piece.
+- **Select a room**, type its **Width (m)** and **Depth (m)** and press **Set as measured**. A measured room gets a ruler beside its size and keeps that size.
+- **Drag one room onto another**, or use the arrow keys, to swap them.
+
+A change that would leave two neighbours without a wall for their door is refused, with the reason. A room you add to AOD after saving the sketch goes in a row below, joined to its neighbours by a dashed line until you arrange it. The arrangement is saved for everyone, in centimetres; it is not part of any area's settings.
+
+!!! warning "Auto arrange doesn't ask first"
+    **Auto arrange** forgets your arrangement, measurements included, and sketches the home again.
+
+### 2. A picture of your plan
+
+If you have a drawing of your home (an estate agent's plan, a scan, a photo of a sketch or a screenshot), put it under a floor and draw the rooms over it.
+
+1. Choose **Edit plan**.
+2. Press **Picture** beside the floor's name. The picture's controls appear **under** the plan, so you may need to scroll.
+3. Press **Choose a picture** and pick a PNG, JPEG or WebP file. A PDF can't be used: take a screenshot of the page instead. SVG isn't accepted, as it can hold scripts.
+4. Press **Set scale**, then press the two ends of a wall you have measured. Type its **Length (m)** and press **Set scale**. A longer wall gives a more accurate result.
+5. If it is crooked, press **Straighten**, then two points along a wall, then **Make level** or **Make upright**. You can also type the **Rotation (°)**.
+6. Press **Move** and drag the picture until its walls line up with your rooms.
+7. Drag, shape and add rooms over it.
+
+![Setting the scale of a picture by marking a measured wall](../images/floor-plan-picture.png)
+
+**Opacity** fades the picture, **Hide** takes it out of view, **Replace** swaps the file and **Remove…** takes it off the plan, asking first. With the keyboard: Enter adds a point, the arrow keys move a point or the picture (more finely with **Shift**) and Escape steps back.
+
+A floor with no rooms on the plan yet is listed under the plan, so you can start by tracing. A photo taken at an angle won't scale evenly, and AOD can't straighten it by its corners: photograph the plan square on, or use a scan.
+
+Read [what's private](#whats-private) before you upload one. While a picture is showing, administrators see the plan as it is rather than the sketch. Pictures are for AOD's own plan, not one from NeonPlan 3D.
+
+### 3. Your plan from NeonPlan 3D
+
+If you have drawn your home in [NeonPlan 3D](https://github.com/Mastershort/neonplan3d) on the same Home Assistant, and given its rooms their areas, there is nothing to set up. The tab draws that plan as it is: rooms, walls, doors, windows and the devices you placed there, to scale.
+
+AOD reads NeonPlan's plan and **never changes it**. Change it in NeonPlan, and the tab shows the change the next time you open it. While NeonPlan's plan is shown there is no **Edit plan** or **Place devices**.
+
+## Shaping rooms
+
+Choose **Edit plan**. The sketch is saved first, so every room on it can be reshaped. Each change is checked and saved for everyone straight away. **There is no undo.**
+
+!!! warning "Drawing begins with no doors"
+    The doors in the sketch are only part of the sketch. The plan you draw has **no doors until you add them**. Once your plan holds something the sketch can't show (a door or window, an outdoor room, a room that isn't a rectangle, a room that isn't one of your areas, a picture, a removed area or a placed device), the tab draws the plan **as it is**. The room sizes, probability bars and **Arrange rooms** of the sketch are no longer shown.
+
+- **Drag a room** to move it. Its walls line up with the rooms around it; hold **Shift** to place it freely. It turns red over another room, where it can't be left. By touch, select it first. Its doors and windows go with it.
+- **Select a room** to see its corners and the length of each wall.
+- **Drag a corner** or a **wall**. Walls stay square; hold **Shift** to move a corner on its own.
+- **Double-click a wall** to add a corner, or a corner to remove it.
+- **Make an L** cuts a corner out of a rectangular room.
+- **Select a wall** and type its measured length. The room is then marked as measured.
+- With the keyboard, Tab reaches each corner and wall: Enter selects, the arrow keys move 5 cm (1 cm with Shift), Delete removes a corner and Escape lets go.
+
+A change that would make walls cross, or overlap another room, is refused with the reason.
+
+### Rooms without sensors, gardens and garages
+
+While editing, the list under the plan offers:
+
+- your AOD areas that aren't on the plan (**Add to the plan**);
+- **Other areas**: any other Home Assistant area, such as a utility room or the garden;
+- **Another room**: a name and a floor, then **Add room**, for a cupboard or a garage that isn't an area.
+
+Each arrives as a 3 m square to the right of the rooms on its floor. Drag it into place and shape it. An area with no floor in Home Assistant goes on the floor chosen beside the list. Adding a room never changes which areas AOD tracks, and a room of an area it doesn't track is drawn plain grey.
+
+A selected room has these controls:
+
+- **Outdoor:** for a garden, drive or terrace. It is drawn green with no walls, and the house is drawn over it. Doors and windows already on its walls are kept and still drawn, and a tracked area still shows its occupancy. A tracked area whose purpose is garden or driveway arrives marked as outdoors; a room already saved from the sketch doesn't, so switch it on. Rooms can't overlap, so a garden all round a house is more than one room.
+- **Name** and **Rename:** for a room that is no area.
+- **Remove from plan:** takes the room off, after saying how many doors and windows go with it. The area and its tracking don't change.
+
+A detached garage or shed is simply a room apart from the house, on the same floor.
+
+After removing a tracked area, **Back to the sketch** returns to the sketch, with your arrangement, and shows every area again. It is offered when nothing else on the plan needs the drawn view.
+
+### Re-sketching a floor
+
+**Re-sketch this floor**, beside a floor's name, puts that floor's tracked rooms back to the automatic sketch. It first says what you will lose:
+
+- their shapes and places;
+- their doors and windows, with the sensors linked to them;
+- their measurements.
+
+Placed devices in those rooms move with them. Untracked rooms and other floors stay as they are. The sketch is put where the other floors say it lies, so one stray room comes back to the house. If there is more to lose by the time you confirm, nothing changes and you're asked again. **It can't be undone.**
+
+## Doors and windows
+
+While editing:
+
+- **Add one:** select a room, then one of its walls, and choose **Add door**, **Add opening** (a gap with no door), **Add window** or **Add garage door**. It goes as near the middle of the wall as there is room for. On a wall two rooms share, add it once.
+- **Move it:** drag it along its wall, or use the arrow keys (5 cm, or 1 cm with **Shift**). To put it on another wall, delete it and add it there.
+- **Change it:** select it to set its **Type**, width (type it, then **Set width**), how many doors, the hinge side and which way it opens.
+- **Link a sensor:** pick it under **Sensor**: a door or window sensor, or a garage door's cover. Sensors in the same area are listed first.
+- **Delete it** with **Delete**, or the Delete key.
+
+A door that would overlap another, or is wider than its wall, is refused. When you reshape a room, its doors and windows stay on their walls, sensors included. If a door led to a room that no longer shares the wall, it is kept and you're told.
+
+A door is always drawn swung open, as on an architect's drawing. The **colour** says what the sensor says: orange is open, grey is shut (or no sensor). Outside the editor, select a door or window with a sensor to see the sensor's details.
+
+While NeonPlan's plan is shown, edit doors and windows in NeonPlan.
+
+### Neighbour suggestions
+
+Where the doors on the plan disagree with the neighbours set in your areas, an administrator sees a **Doors and neighbours** card under the plan:
+
+- **A door joins two areas that aren't neighbours.** **Make neighbours** sets them as neighbours, on both sides.
+- **Two neighbours on the same floor have no door between them.** Usually the plan is missing a door or an opening: add it (in NeonPlan, if that's your plan) and the suggestion goes. If they really aren't neighbours, **Not neighbours** clears it on both sides.
+
+A missing door is only asked once every indoor room on that floor with a neighbour there has a door to another indoor room that isn't part of the same area, so a plan you're still drawing isn't questioned. A door, an opening or a garage door counts. Doors to the outside and windows don't, even where the garden is drawn as a room. There is also nothing to ask until at least one door on the floor joins two of your AOD areas.
+
+Nothing changes until you choose. **Dismiss** stops a suggestion being offered again. Neighbours on different floors are never questioned. A door into a room AOD doesn't track, such as a landing, joins nothing, but two neighbours with doors into the same one are never questioned: people do walk between them. A hallway drawn as several rooms counts as one when doors join them, or when they share a Home Assistant area.
 
 ## Placing devices
 
-An admin can choose **Place devices** under the plan. A list of the devices not yet on it appears beside the plan (below it on a phone), grouped by area and then by kind, with a search box and a kind filter. Areas with a room on the plan come first.
+Choose **Place devices**. The devices not yet on the plan are listed beside it (below it on a narrow screen), grouped by area and kind, with **Search** and a kind filter.
 
-There are three ways to place one:
+- **Drag** a device from the list onto the plan. By touch, drag it by the handle at the end of its row.
+- Or **select** it, then press the plan where it is.
+- Or select it, choose a **Room** and press **Place in room**. This works with the keyboard alone.
 
-- **Drag it** from the list onto the plan. By touch, drag it by the handle at the end of its row; held near the top or bottom of the screen, the page scrolls.
-- **Select it**, then press the plan where it is.
-- **Select it**, choose a room, and press **Place in room**. It goes to the clearest spot in the room, clear of the room's name. This works with the keyboard alone.
+Areas with a room on the plan are listed first. Dragging near the top or bottom of the screen scrolls the page.
 
-To move a device, drag it, or focus it and use the arrow keys (5 cm, or 1 cm with **Shift**). Press Enter on it to pick it, and again to go to its settings. Dragged off every floor, it goes back where it was. Press Delete to take it off the plan, and Escape to let it go, or to stop placing.
+To move a device, drag it, or focus it and use the arrow keys (5 cm, or 1 cm with **Shift**). Press Delete, or **Remove from the plan**, to take it off. Enter picks a device, and Enter again goes to its settings; Escape lets it go. A device dragged off every floor goes back where it was.
 
-Placing your first device can change how the tab looks: a sketched home is then drawn as the plan is, so that positions have rooms that stay put.
+![Placing devices: the list, the selected device's settings and what each motion sensor can see](../images/floor-plan-placing.png)
 
-## Auto-place
+### Auto-place
 
-Once devices have areas in Home Assistant, **Auto-place** puts each one that's in the list into its area's room, spread out and, where there's room, off the room's name. The button says how many it will place (1,000 at most in one go), and the search and kind filter limit it to what they show. Devices whose area has no room on the plan stay in the list, as does one with an entity already placed by hand.
+**Auto-place** puts each listed device into its area's room, spread out. The button says how many it will place (1,000 at most in one go), and the search and kind filter limit it. Devices whose area has no room on the plan stay in the list. So does a device with one of its entities already placed by hand.
 
-These positions are guesses, and are kept as guesses: their icons have a dashed outline, and anything reading the plan sees them marked. **Place in room** chooses a spot for you too, so it's marked the same way. Move a device to where it is, or select it and choose **It's right**.
+These positions are **guesses**. Auto-place doesn't know which wall your sensor is on. A guess has a dashed outline, and anything reading the plan is told it is one. **Place in room** is a guess too. Move the device to where it is, or select it and press **It's right**.
 
-**Remove guesses** takes off the plan every guess that's still untouched. One you have moved, confirmed, or given a height, kind, heading, field of view, range or tap stays, and so does anything another admin has done since.
+**Remove N guesses** takes off every guess you haven't touched, without asking first. A guess you have moved, confirmed or given any setting stays. So does anything another administrator has done since.
 
-## What you can say about a device
+### Height, heading, field of view and range
 
-Select a device on the plan to set:
+Select a device to set:
 
-| Field | Meaning |
+| Setting | Meaning |
 |---|---|
-| **Kind** | What it is. Area Occupancy assumes one from the device's entities until you choose. |
-| **Height** | Above its room's floor, in metres. |
-| **Heading** | Which way it faces, for motion and presence sensors and cameras: 0 is down the plan, 90 left. |
-| **Field of view**, **Range** | What it can see. |
+| **Kind** | What it is. AOD assumes one until you choose. |
+| **Height (m)** | Above its room's floor. **Use the usual** fills in a usual height for its kind. (Motion 2.2 m, lights at the ceiling, presence and environment sensors 1.5 m.) |
+| **Heading (°)** | Which way it faces: 0 is down the plan, 90 left, 180 up, 270 right. |
+| **Field of view (°)**, **Range (m)** | What it can see. Shown as "assumed" until you type your own. |
 
-Only what you say is saved. A height or heading you leave empty stays unknown, for Area Occupancy and for anything else that reads the plan. The usual height for a kind (motion 2.2 m, lights at the ceiling, presence and environment sensors 1.5 m) is offered as a button, and an assumed field of view or range shows as assumed until you type your own. Numbers take a point or a comma (1.5 or 1,5); anything else is refused and the saved value kept. Empty a field to forget it.
+Only what you say is saved: a height or heading left empty stays unknown. Empty a box to forget it. Numbers take a point or a comma (1.5 or 1,5); anything else is refused and the saved value kept. You can also drag the round handles round a selected sensor to set its heading, field of view and range, or focus one and use the arrow keys. The arrows move 5° or 25 cm (1° or 5 cm with **Shift**); **Home** and **End** give the smallest and largest. A device with no heading has a heading handle only: drag it, or press the arrow pointing the way the sensor faces. **Escape** cancels a drag.
 
-Devices are placed on Area Occupancy's own plan only. A plan drawn in NeonPlan 3D is read, never written: place its devices there.
+Devices are placed on AOD's own plan only. For a NeonPlan plan, place them in NeonPlan.
 
-## Sensor coverage
+## Using the plan
 
-The plan can show what motion sensors, presence sensors and cameras can see: a cone from each, stopped by walls. **Show coverage** (under the plan) turns it on and off. It starts on while you're placing devices and off otherwise, and your choice lasts until you leave the page.
+### Colours
 
-- While its sensor is on, a cone's edge is thick, and pulses unless you've asked for less motion (a camera: its motion sensor, or else while it records or streams). Cones are outlines only, so the room's own colour still says whether someone is there. One whose sensor is unavailable or unknown is drawn as a grey outline.
-- A device with no heading has no cone, as nobody has said which way it faces. One that sees all round (360°) needs none.
-- A dashed edge means the field of view or range is assumed, until you say yours.
-- The plan is taken as flat: a wall of any height blocks. A door counts as open whether or not it's shut, and a window lets only a camera see through. In a plan from NeonPlan 3D, its free-standing walls block too (they aren't drawn here).
+| A room looks | It means |
+|---|---|
+| Strong amber | Someone moving |
+| Pale amber | Someone still, or occupied |
+| White | Empty |
+| Striped | Motion it doesn't trust |
+| Dashed edge | Staying occupied: held on while the evidence is weak |
+| Grey | A room AOD doesn't track |
+| Green | Outdoors |
 
-While placing, select a device to turn it and size its cone on the plan: drag the round handles for heading, field of view (on the cone's edge) and range, or focus one and use the arrow keys (5° or 25 cm; with **Shift**, 1° or 5 cm; **Home** and **End** give the narrowest and widest, or shortest and longest). A device with no heading has a heading handle alone: drag it, or press the arrow that points the way the sensor faces. **Escape** cancels a drag.
+Each room also shows its probability. Select a room to open its **Area** tab.
 
-**Cones don't affect occupancy in any way.** They are a picture to help you check where your sensors point; no probability uses them.
+A device's icon shows its live state in Home Assistant's colours: a light takes its own colour, motion pulses, an unavailable device is faded and an environment sensor shows its reading. A removed device shows as a question mark and a disabled one as an unplugged plug; both stay on the plan until you remove them.
 
-How placements are stored is described in the [Floor Plan Format](../technical/floor-plan-format.md#devices).
+### Tap and hold
+
+![Holding a media player shows its entities beside it](../images/floor-plan-hold.png)
+
+**Tap** an icon (or press Enter) for the device's usual action. **Hold** it (or right-click, or press **Shift+Enter** or the menu key) to see all its entities beside it, with their states. You can work switches, lights, fans and media players there, and open anything else for its details. Settings and diagnostic entities are listed separately. Escape, a press outside, tabbing past either end or scrolling the icon out of sight closes it. A press that drifts, scrolls or lasts half a second is never a tap.
+
+A tap switches something only when Home Assistant leaves no doubt what the device is:
+
+- A light, switch, fan, humidifier or toggle helper is turned on or off. A media player is played or paused.
+- A device with a light as its main feature toggles that light. (If you set its **Kind** to something other than Light, it doesn't.)
+- With a mix of a light and a switch, fan, humidifier or media player, choosing **Kind** Light or Media toggles the light or plays the player.
+- With several kinds of thing to switch and no light, the media player comes first, then a fan, a humidifier and a switch.
+- A single entity placed on the plan follows the same rules; one hidden in Home Assistant only opens its details.
+- A device with several equal things (a two-gang switch), or a light beside a switch or fan, shows them all so you can choose.
+
+**A tap on Automatic never switches:**
+
+- a device that has anything like a lock, cover, garage door, valve, alarm panel, siren, vacuum, thermostat, water heater or camera, even if that part is disabled or hidden;
+- a device with a door, garage door, opening, window, lock, gas, smoke, carbon monoxide, moisture, safety, heat or running sensor, on itself or on the device it is connected through;
+- a motion, presence, door, window, camera or environment device (its light is only an indicator);
+- a settings or diagnostic entity, or a hidden or disabled one;
+- a device that is unavailable, removed or disabled.
+
+It opens the details, or the device's entities, instead.
+
+!!! danger "A plain switch does toggle"
+    AOD can't tell what a relay is wired to. If Home Assistant shows it only as an ordinary switch, with no lock, cover or sensor beside it, **a tap will switch it**, even if it runs an oven, heater, pump, valve, siren or garage door.
+
+    To stop that, either select the device under **Place devices** and set **A tap** to **Shows details**, or use Home Assistant's **Change device type of a switch** helper to make it a lock, cover, valve or siren.
+
+**A tap** can be **Automatic**, **Shows details**, or one of the device's lights, switches, fans, humidifiers, toggle helpers or media players. An entity you choose is worked even if the device has a lock or a door sensor, because you have said so; the hint under the box says why Automatic doesn't. Locks, covers, valves and alarms can't be chosen. If the chosen entity later goes, a tap shows details until you choose again. The choice is for AOD's own plan only.
+
+Home Assistant still decides what each user may do. It says so when it refuses. An open page takes another administrator's change to the plan within seconds, and fetches it again when you come back to it.
+
+## Coverage
+
+**Show coverage** draws what motion sensors, presence sensors and cameras can see. It is on while you place devices and off otherwise.
+
+![Coverage: dashed edges are assumed, solid edges are yours, and a thick edge is an active sensor](../images/floor-plan-coverage.png)
+
+| Edge | Meaning |
+|---|---|
+| Dashed | The field of view or range is assumed |
+| Solid | You have set both |
+| Thick | The sensor is detecting now (it pulses unless you ask for less motion) |
+| Grey | The sensor is unavailable or unknown |
+
+A device with **no heading has no cone**, as nobody has said which way it faces (one that sees all round, 360°, needs none). Walls block the view, whatever their height. A door counts as open even when it is shut, and only a camera sees through a window. On a NeonPlan plan, its free-standing walls block too (they aren't drawn here).
+
+**Coverage is a picture only. It doesn't affect occupancy in any way.** It helps you check where your sensors point.
+
+## On a phone
+
+![The floor plan on a phone](../images/floor-plan-phone.png){ width="300" }
+
+Floors are stacked, highest first. There is no pinch to zoom in the plan itself.
+
+## What's private
+
+- A picture of your plan is kept in Home Assistant's media library, under `area_occupancy/floor_plans/`. The tab shows it to administrators only, but **any signed-in user can browse the media library and open it**. It can't be fetched without signing in.
+- Your browser shrinks the picture to at most 4096 pixels a side and saves it afresh, which drops what a photo records about itself, such as where it was taken. The server checks what kind of file it is from its first bytes; it doesn't open the picture to check the rest.
+- Removing or replacing the picture deletes the file. A file you put in that folder yourself is never deleted. Home Assistant backups include it only if you back up media.
+- The floor plan sends nothing outside your Home Assistant.
+
+## Limits
+
+- No undo. **Auto arrange**, **Re-sketch this floor**, **Remove N guesses** and deleting a door can't be taken back.
+- A PDF or SVG can't be used as a picture, and a photo can't be straightened by its corners.
+- Walls are flat: coverage takes no account of their height or of furniture.
+- Auto-place only knows a device's room, not its wall.
+- A tap can't tell what a plain switch is wired to (see [above](#tap-and-hold)).
+- A NeonPlan plan is read only.
+
+How the plan is stored is described in the [Floor Plan Format](../technical/floor-plan-format.md).
