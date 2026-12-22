@@ -236,6 +236,11 @@ svg.drawn { display: block; overflow: visible; }
 .legend .k-outdoor { background: color-mix(in srgb, var(--green-color, #4caf50) 13%, var(--card-background-color, #fff));
   border-color: color-mix(in srgb, var(--green-color, #4caf50) 55%, var(--card-background-color, #fff)); }
 .legend .k-untracked { background: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
+.floor-action { font: inherit; font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-normal, 400);
+  min-height: 32px; padding: 4px 8px; cursor: pointer; border: 0; background: none; color: var(--primary-color);
+  border-radius: var(--ha-border-radius-sm, 4px); }
+.floor-action:hover { background: var(--secondary-background-color); }
+.floor-action:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 /* A picture of the real plan under the floor (#941): the rooms let it show. */
 svg.picture { pointer-events: none; }
 .with-picture .room path { fill-opacity: 0.15; }
