@@ -25,6 +25,7 @@ import { toSaved } from "./floor-layout.js";
 import { layoutHandles } from "./floor-plan-coverage.js";
 import { ended, kept, recheck, stop } from "./floor-plan-trace.js";
 import { drawnEvent, drawnStates, drawnUpdate, renderDrawn } from "./floor-plan-drawn.js";
+import { outlineOf } from "./floor-plan-osm.js";
 import { focusedHandle } from "./floor-plan-outline.js";
 import { ROW_GAP_PX, centre, roomState } from "./floor-plan-shared.js";
 import { renderSketch, sketchClick, sketchKey, sketchPointerDown, updateSketch } from "./floor-plan-sketch.js";
@@ -131,7 +132,10 @@ class AodFloorPlan extends HTMLElement {
     const rowScale = Math.min(1, (width - gaps) / widths.reduce((sum, w) => sum + w, 0));
     // While shapes are edited they stay side by side for longer: a room
     // dropped a little wider mustn't send every floor somewhere else.
-    const row = plans.length > 1 && rowScale >= (this._outlines && this._row ? MIN_SCALE : ROW_SCALE);
+    // A house outline makes its floor wider than its rooms: that mustn't
+    // stack the floors either.
+    const longer = (this._outlines && this._row) || Boolean(outlineOf(this._plan?.building));
+    const row = plans.length > 1 && rowScale >= (longer ? MIN_SCALE : ROW_SCALE);
     // Side by side, each floor is drawn from its own left edge (see
     // floor-plan-sketch.js), so draw again when that changes. Trimmed floors
     // are never wider than shared-edge ones, so this settles in one more pass.

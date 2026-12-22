@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+from pathlib import Path
 import random
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -26,6 +27,10 @@ from custom_components.area_occupancy.data.osm_outline import (
     set_outline_from,
 )
 from custom_components.area_occupancy.panel import async_register_panel
+from homeassistant.components.met.const import (
+    DEFAULT_HOME_LATITUDE,
+    DEFAULT_HOME_LONGITUDE,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -306,3 +311,13 @@ async def test_move(send: Any) -> None:
     with _neonplan():
         reply = await send(MOVE, points=moved, dx=1, dz=0)
     assert reply["error"]["code"] == "read_only"
+
+
+def test_the_page_knows_a_home_nobody_set() -> None:
+    page = (
+        Path(__file__)
+        .parents[1]
+        .joinpath("custom_components/area_occupancy/frontend/panel/floor-plan-osm.js")
+    )
+    factory = f"[{DEFAULT_HOME_LATITUDE}, {DEFAULT_HOME_LONGITUDE}]"
+    assert f"FACTORY_HOME = {factory};" in page.read_text()

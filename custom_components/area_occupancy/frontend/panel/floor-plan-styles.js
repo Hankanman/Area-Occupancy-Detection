@@ -7,6 +7,10 @@ const OCCUPIED = `var(--state-binary_sensor-occupancy-on-color, var(--state-bina
 
 export const planStyle = sheet(`
 :host { display: block; }
+.drawn .osm-guide { fill: none; stroke: var(--secondary-text-color); stroke-width: 2px; stroke-dasharray: 8 5; opacity: 0.6; pointer-events: none; }
+.osm-north { display: inline-flex; align-items: center; gap: 4px; }
+.osm-north svg { fill: currentColor; }
+.osm-credit { color: var(--primary-color); }
 .note:empty { display: none; }
 .note { margin-block-end: var(--ha-space-3, 12px); padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
   border-radius: var(--ha-border-radius-md, 8px); font-size: var(--ha-font-size-s, 12px);

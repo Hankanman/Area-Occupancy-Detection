@@ -2,6 +2,7 @@
 
 import { coverageLegend } from "./floor-plan-coverage.js";
 import { liveLayer } from "./floor-plan-live.js";
+import { guideFloors, osmLayer, outlineLegend } from "./floor-plan-osm.js";
 import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-plan-opening-edit.js";
 import { openingsLayer } from "./floor-plan-openings.js";
 import { focusedDevice, placementsLayer } from "./floor-plan-placements.js";
@@ -48,7 +49,10 @@ export function renderDrawn(el) {
     : keptFloors(el);
   const building = editing ? { ...plan.building, floors: withDraft(el, shaped) } : plan.building;
   // A floor kept only for a hidden picture has nothing to show outside the editor.
-  const floors = drawnFloors(building, plan.areas, plan.floors).filter((f) => editing || f.rooms.length || !f.picture?.hidden);
+  const floors = guideFloors(
+    drawnFloors(building, plan.areas, plan.floors).filter((f) => editing || f.rooms.length || !f.picture?.hidden),
+    plan.building
+  );
   // The outside walls, drawn outward from the outlines, and the room they
   // need round the plan.
   const wall = wallThickness(plan.building);
@@ -129,6 +133,7 @@ export function renderDrawn(el) {
         ${untracked ? `<span><i class="k-untracked"></i>Not tracked by Area Occupancy</span>` : ""}
         ${outdoor ? `<span><i class="k-outdoor"></i>Outdoor</span>` : ""}
         ${coverageLegend(el)}
+        ${outlineLegend(plan.building)}
         <span class="scale">${plan.source === "neonplan" ? "From NeonPlan 3D, to scale" : "To scale"}</span>
       </div>`;
   el._fit();
@@ -287,7 +292,7 @@ const roomsLayer = {
  * using them in the plain view (#937) is the layer over that. A room being
  * drawn (#942) is last, to take each press.
  */
-export const DRAWN_LAYERS = [pictureLayer, groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, traceLayer];
+export const DRAWN_LAYERS = [pictureLayer, osmLayer, groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, traceLayer];
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {
