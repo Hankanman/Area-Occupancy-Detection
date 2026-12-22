@@ -11,6 +11,7 @@ from custom_components.area_occupancy.data.floor_plan import (
     PlanContext,
     apply_rects,
     clean_building,
+    for_page,
     set_outline,
 )
 from custom_components.area_occupancy.data.plan_placements import (
@@ -223,6 +224,11 @@ def test_stored_things_aod_cannot_read_are_kept() -> None:
     kept = plan["floors"][0]["placements"]
     assert kept[:2] == odd[:2]
     assert kept[2]["kind"] == "from_the_future"
+
+
+def test_the_page_gets_no_raw_placements() -> None:
+    page = for_page(_plan(_at(1, 1, kind="motion", note="private")))
+    assert "placements" not in page["floors"][0]
 
 
 def test_an_odd_stored_entity_id_is_no_entity() -> None:

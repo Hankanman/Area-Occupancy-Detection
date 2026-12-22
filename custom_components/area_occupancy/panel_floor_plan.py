@@ -1,4 +1,4 @@
-"""The floor plan's websocket commands (#927): reading, drawing, doors, neighbours.
+"""The floor plan's websocket commands (#927): reading, drawing, doors, devices.
 
 AOD knows which areas are next to each other, not their shapes, so until
 someone draws the plan the page lays it out itself (a schematic, one per HA
@@ -63,6 +63,8 @@ from .data.plan_openings import (
     remove_opening,
     set_opening,
 )
+from .data.plan_placements import find_placement, remove_placement, set_placement
+from .panel_devices import placements_view, refreshed, resolve_target, unplaced_devices
 
 if TYPE_CHECKING:
     from .coordinator import AreaOccupancyCoordinator
@@ -301,6 +303,8 @@ async def ws_floor_plan(
     plan isn't used, when there is a file it couldn't use.
     ``neighbour_suggestions`` are where the plan's doors and the areas'
     configured neighbours disagree (#934), less those dismissed.
+    ``placements`` are the plan's devices with what the registries say of
+    them (#935).
     """
     coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
     if coordinator is None:
@@ -319,6 +323,7 @@ async def ws_floor_plan(
     if neon.building is not None:
         result = floor_plan(hass, coordinator, {}, [])
         result["building"] = for_page(neon.building)
+        result["placements"] = placements_view(hass, neon.building, neonplan=True)
         result["source"] = "neonplan"
         result["revision"] = neon.revision
         result["neighbour_suggestions"] = neighbour_suggestions(
@@ -333,6 +338,7 @@ async def ws_floor_plan(
     measured = _saved_measured({"measured": marked}, rooms)
     result = floor_plan(hass, coordinator, rooms, measured)
     result["building"] = for_page(building)
+    result["placements"] = placements_view(hass, building)
     result["source"] = "aod"
     result["neighbour_suggestions"] = neighbour_suggestions(building, neighbours, skip)
     if neon.reason not in (None, "missing"):
@@ -557,6 +563,119 @@ async def ws_floor_plan_delete_opening(
     connection.send_result(msg["id"], {"opening_id": msg["opening_id"]})
 
 
+_ID = vol.All(str, vol.Length(min=1, max=255))
+
+
+def _not_bool(value: object) -> object:
+    # float(True) is 1.0: a length is never a yes or no.
+    if isinstance(value, bool):
+        raise vol.Invalid("must be a number")
+    return value
+
+
+_NUMBER = vol.All(_not_bool, vol.Coerce(float), _finite)
+# Set, or forgotten with null.
+_OPTIONAL_NUMBER = vol.Any(None, _NUMBER)
+
+_FLOOR_PLAN_PLACEMENT_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/floor_plan/save_placement",
+    # Without an id it is a new one, and needs a device or entity, floor_id,
+    # x and z; with one, fields left out stay as they were.
+    vol.Required("placement"): {
+        vol.Optional("id"): _ID,
+        vol.Optional("device_id"): vol.Any(None, _ID),
+        # Places this one entity instead of its whole device.
+        vol.Optional("entity_id"): vol.Any(None, cv.entity_id),
+        vol.Optional("floor_id"): _ID,
+        # Metres: x right, z down the plan, y above the floor.
+        vol.Optional("x"): _NUMBER,
+        vol.Optional("z"): _NUMBER,
+        vol.Optional("y"): _OPTIONAL_NUMBER,
+        # Heading (degrees clockwise, 0 down the plan), field of view, range.
+        vol.Optional("rotation"): _OPTIONAL_NUMBER,
+        vol.Optional("fov"): _OPTIONAL_NUMBER,
+        vol.Optional("reach"): _OPTIONAL_NUMBER,
+        vol.Optional("kind"): vol.Any(None, vol.All(str, vol.Length(max=64))),
+    },
+}
+
+
+@websocket_command(_FLOOR_PLAN_PLACEMENT_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_floor_plan_save_placement(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Put a device or entity on the plan, or move or change one (#935)."""
+    if await _own_plan(hass, connection, msg) is None:
+        return
+    async with _floor_plan_lock(hass):
+        building = refreshed(hass, await _load_building(hass))
+        given: dict[str, Any] = msg["placement"]
+        found = find_placement(building, given.get("id", ""))
+        fields, problem = resolve_target(hass, given, found[1] if found else {})
+        placement = None
+        if problem is None:
+            building, placement, problem = set_placement(building, fields)
+        if problem is None:
+            await _floor_plan_store(hass).async_save(building)
+    if placement is None:
+        connection.send_error(msg["id"], "invalid_format", problem or "Not saved")
+        return
+    view = placements_view(hass, building)
+    saved = next(p for p in view if p["id"] == placement["id"])
+    connection.send_result(msg["id"], {"placement": saved})
+
+
+_FLOOR_PLAN_DELETE_PLACEMENT_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/floor_plan/delete_placement",
+    vol.Required("placement_id"): str,
+}
+
+
+@websocket_command(_FLOOR_PLAN_DELETE_PLACEMENT_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_floor_plan_delete_placement(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Take a device off AOD's own plan (#935)."""
+    if await _own_plan(hass, connection, msg) is None:
+        return
+    async with _floor_plan_lock(hass):
+        building = remove_placement(await _load_building(hass), msg["placement_id"])
+        if building is not None:
+            await _floor_plan_store(hass).async_save(building)
+    if building is None:
+        connection.send_error(msg["id"], "not_found", "No such device on the plan")
+        return
+    connection.send_result(msg["id"], {"placement_id": msg["placement_id"]})
+
+
+_FLOOR_PLAN_UNPLACED_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/floor_plan/list_unplaced",
+}
+
+
+@websocket_command(_FLOOR_PLAN_UNPLACED_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_floor_plan_list_unplaced(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """The devices that could go on AOD's own plan and aren't on it (#935)."""
+    if await _own_plan(hass, connection, msg) is None:
+        return
+    building = await _load_building(hass)
+    connection.send_result(msg["id"], {"devices": unplaced_devices(hass, building)})
+
+
 _FLOOR_PLAN_DISMISS_SCHEMA: VolDictType = {
     vol.Required("type"): f"{DOMAIN}/floor_plan/dismiss_suggestion",
     # A suggestion's ``key``, as the floor_plan reply gives it.
@@ -604,5 +723,8 @@ FLOOR_PLAN_COMMANDS: Final = (
     ws_floor_plan_save_outline,
     ws_floor_plan_save_opening,
     ws_floor_plan_delete_opening,
+    ws_floor_plan_save_placement,
+    ws_floor_plan_delete_placement,
+    ws_floor_plan_list_unplaced,
     ws_floor_plan_dismiss,
 )

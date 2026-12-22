@@ -211,7 +211,6 @@ def test_the_page_gets_only_what_drawing_needs() -> None:
         "ha_floor",
         "rooms",
         "openings",
-        "placements",
     }
     assert set(ground["rooms"][0]) == {"id", "name", "area_id", "points"}
     assert ground["openings"][0] == {
