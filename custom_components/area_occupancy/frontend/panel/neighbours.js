@@ -182,7 +182,7 @@ export const neighbourCss = `
   font: inherit; line-height: 1.5; color: var(--primary-color, #009ac7);
   background: none; border: none; padding: 0; margin-block-end: var(--ha-space-1, 4px); cursor: pointer;
 }
-.neighbour-name:hover { text-decoration: underline; }
+@media (hover: hover) { .neighbour-name:hover { text-decoration: underline; } }
 .neighbour-name:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 1px; }
 .neighbour-strip, .neighbour-key {
   background: var(--secondary-background-color, #e5e5e5);

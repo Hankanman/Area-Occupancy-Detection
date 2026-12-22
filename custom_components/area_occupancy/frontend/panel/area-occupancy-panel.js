@@ -56,7 +56,15 @@ import {
   windowStart,
   zoomInRange,
 } from "./timeline.js";
-import { activityLabel, nearestPoint, snapPoints, tagRowHtml, tagSummary, tagsStyle } from "./tags.js";
+import {
+  activityLabel,
+  nearestPill,
+  nearestPoint,
+  snapPoints,
+  tagRowHtml,
+  tagSummary,
+  tagsStyle,
+} from "./tags.js";
 import { connectionLost, errorText } from "./errors.js";
 import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
 import { NeighbourHistory } from "./neighbour-history.js";
@@ -106,6 +114,8 @@ const MIN_DRAG = 0.01;
 // A dragged edge within this share of the window of a detected change or a
 // tag's edge snaps to it (#788); Alt held drags freely.
 const SNAP_FRACTION = 0.012;
+// How far above and below the tag row a finger still means a tag (tags.js).
+const ROW_REACH = 10;
 const AREA_REFRESH_MS = 15000;
 const TIMELINE_REFRESH_MS = 30000;
 const RANGE_STORAGE_KEY = "area-occupancy-timeline-range";
@@ -1299,6 +1309,8 @@ class AreaOccupancyPanel extends HTMLElement {
     // Dragging across an area's graph (mouse or pen) selects a period to tag;
     // touch keeps its sideways reading, and uses the Tag a period button.
     this._content.addEventListener("pointerdown", (event) => {
+      // Where a finger landed: the browser moves a tap, but not this, onto a button.
+      this._tapAt = event.pointerType === "touch" ? { x: event.clientX, y: event.clientY } : null;
       if (event.pointerType === "touch" || event.button !== 0) return;
       if (!this._timelineSource()?.detail?.area_id || this._tab !== "area") return;
       const t = this._timeAt(event);
@@ -3572,6 +3584,22 @@ class AreaOccupancyPanel extends HTMLElement {
     });
   }
 
+  /**
+   * What was clicked; for a finger in the tag row's reach, the nearest pill,
+   * whatever button the browser moved the tap to (#1023).
+   */
+  _tapped(event) {
+    const at = this._tapAt;
+    // detail 0 is a keyboard's click, which means what it is on. Outside the
+    // timeline (an open help over it) a tap is not the row's.
+    if (!at || event.type !== "click" || event.detail === 0 || !event.target.closest(".timeline")) return event.target;
+    const row = this._content.querySelector(".tag-row");
+    const box = row?.getBoundingClientRect();
+    if (!box || at.y < box.top - ROW_REACH || at.y > box.bottom + ROW_REACH) return event.target;
+    const pills = [...row.querySelectorAll(".tag-pill")];
+    return pills[nearestPill(pills.map((pill) => pill.getBoundingClientRect()), at.x)] ?? event.target;
+  }
+
   _onClick(event) {
     // A neighbour suggestion's button on the floor plan (#934).
     const neighbourButton = event.target.closest("[data-neighbour-suggestion]");
@@ -3579,7 +3607,8 @@ class AreaOccupancyPanel extends HTMLElement {
       if (event.type === "click") this._actOnSuggestion(neighbourButton.dataset.neighbourSuggestion, neighbourButton.dataset.key);
       return;
     }
-    const suggestion = event.target.closest("[data-suggestion]");
+    const target = this._tapped(event);
+    const suggestion = target.closest("[data-suggestion]");
     if (suggestion) {
       if (event.type !== "click") return;
       const s = this._tags.suggestions[Number(suggestion.dataset.suggestion)];
@@ -3635,7 +3664,7 @@ class AreaOccupancyPanel extends HTMLElement {
       this._acceptAll();
       return;
     }
-    const tagPill = event.target.closest("[data-tag-id]");
+    const tagPill = target.closest("[data-tag-id]");
     if (tagPill) {
       if (event.type !== "click") return;
       const tag = this._tags.list.find((t) => t.id === tagPill.dataset.tagId);
