@@ -343,7 +343,8 @@ function handles(el, { floor, px, wall }) {
     const points = [corner(-half, pad), corner(half, pad), corner(half, -o.depth - pad), corner(-half, -o.depth - pad)];
     const label = `${o.assumed ? "Assumed door" : KINDS[kindOf(o)].label}, ${names.get(o.room_id)}, ${o.width.toFixed(2)} m wide`;
     return `<polygon class="o-opening${o.id === el._opening ? " selected" : ""}" data-opening="${escape(o.id)}" points="${points.join(" ")}"
-          tabindex="0" role="button" aria-label="${escape(label)}"><title>${escape(label)}</title></polygon>`;
+          tabindex="0" role="button" aria-label="${escape(label)}"><title>${escape(label)}</title></polygon>
+          <polygon class="o-opening o-reach" data-opening="${escape(o.id)}" points="${points.join(" ")}" aria-hidden="true"></polygon>`;
   });
   return `<g class="opening-edit">${shapes.join("")}</g>`;
 }

@@ -402,7 +402,7 @@ test("every floor lies in one place, so a flip moves nothing", () => {
   // Nothing of a floor's stands over its plan: none can push another's down.
   assert.doesNotMatch(html, /floor-head/);
   // The notice is in the row of controls, beside the floor's name.
-  assert.match(html, /<div class="floor-title" data-floor-panel="u">First(?:(?!<\/div>)[\s\S])*You're drawing a room on Ground\./);
+  assert.match(html, /<div class="floor-title" data-floor-panel="u">(?:(?!<\/div>)[\s\S])*You're drawing a room on Ground\./);
 });
 
 test("the home floor's tab counts areas on no floor, its id suffixed or not", () => {

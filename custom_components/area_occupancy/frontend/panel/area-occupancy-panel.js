@@ -3226,8 +3226,6 @@ class AreaOccupancyPanel extends HTMLElement {
     // Nothing left to lose, or no sketch any more: nothing to ask about.
     const losses = state.asking && admin && !drawn && !state.outlines && !state.devices ? this._arrangeLosses() : "";
     state.asking = Boolean(losses);
-    // The way out of a mode is always first, in one place.
-    buttons.sort((a, b) => b.includes(">Done<") - a.includes(">Done<"));
     let ask = "";
     if (losses) {
       // The question stands for the buttons until it's answered.
@@ -3238,7 +3236,6 @@ class AreaOccupancyPanel extends HTMLElement {
           <ha-button appearance="plain" data-plan-action="auto-keep">Keep</ha-button>
         </div>`;
     }
-    if (state.saveError) ask += `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>`;
     return `
       <div class="section">
         <ha-card class="plan-card" tabindex="-1" role="region" aria-label="Floor plan">
@@ -3246,6 +3243,7 @@ class AreaOccupancyPanel extends HTMLElement {
             <h1 class="visually-hidden">Floor plan</h1>
             <aod-floor-plan>
               <div class="plan-actions" slot="actions">${buttons.join("")}</div>
+              ${state.saveError ? `<ha-alert slot="alert" alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
               <div slot="ask">${ask}
                 ${noNeighbours ? `<ha-alert alert-type="info">No neighbours set, so rooms stand apart: add them in each area's Adjacent Areas.</ha-alert>` : ""}
               </div>

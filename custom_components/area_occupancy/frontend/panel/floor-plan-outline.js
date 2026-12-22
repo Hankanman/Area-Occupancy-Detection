@@ -108,8 +108,10 @@ function outlineHandles(el, floor, px) {
   const corners = points
     .map((p, i) => {
       const [x, y] = px(p);
+      // The second circle is a finger's reach round the one seen.
       return `<circle class="o-corner${i === el._outlineCorner ? " selected" : ""}" data-corner="${i}" cx="${x}" cy="${y}" r="7"
-          tabindex="0" role="button" aria-label="Corner ${i + 1} of ${n}"></circle>`;
+          tabindex="0" role="button" aria-label="Corner ${i + 1} of ${n}"></circle>
+          <circle class="o-corner o-reach" data-corner="${i}" cx="${x}" cy="${y}" r="7" aria-hidden="true"></circle>`;
     })
     .join("");
   return `<g class="outline-edit">${walls}${corners}</g>`;

@@ -31,7 +31,7 @@ import { startMoving } from "./floor-plan-osm-move.js";
 import { GAP, PX_PER_M, centre, roomState } from "./floor-plan-shared.js";
 import { MAX_SCALE, NARROW, fitScale, floorClick, floorKey, goToFloor, placeView, showFloor, viewScrolled } from "./floor-plan-floors.js";
 import { STACK, slotted } from "./floor-plan-frame.js";
-import { layoutLabels } from "./floor-plan-labels.js";
+import { layoutLabels, layoutTiles } from "./floor-plan-labels.js";
 import { floorsOf, renderSketch, sketchClick, sketchKey, sketchPointerDown, updateSketch } from "./floor-plan-sketch.js";
 import { liveStyle } from "./floor-plan-live-styles.js";
 import { planStyle } from "./floor-plan-styles.js";
@@ -138,9 +138,16 @@ class AodFloorPlan extends HTMLElement {
     this.toggleAttribute?.("stacked", !fills);
     this.querySelector?.("aod-device-tray")?.toggleAttribute("below", !fills);
     // What the frame holds depends on it, while a room is drawn.
-    const changed = this._fills !== undefined && this._fills !== fills;
+    const changed = this._fills !== fills;
     this._fills = fills;
     if (changed && this._trace) return this._render();
+    // The space itself changes too, when what stands beside it does.
+    const space = this.shadowRoot.querySelector(".floors");
+    if (space !== this._space) {
+      if (this._space) this._resize.unobserve?.(this._space);
+      if (space) this._resize.observe?.(space);
+      this._space = space;
+    }
     this.shadowRoot.querySelector(".floor-tabs")?.setAttribute("aria-orientation", width < NARROW ? "horizontal" : "vertical");
     // Every floor has the same frame, so one size serves them all.
     const plans = [...this.shadowRoot.querySelectorAll(".plan")];
@@ -148,7 +155,6 @@ class AodFloorPlan extends HTMLElement {
     // NeonPlan's plan has no buttons: stacked, its row would only be a gap.
     this.toggleAttribute?.("nobar", this._plan?.source === "neonplan");
     const size = [Number(plans[0].dataset.width), Number(plans[0].dataset.height)];
-    const space = this.shadowRoot.querySelector(".floors");
     const room = space?.clientWidth || width;
     // Mid-drag the size stays: the plan mustn't change under the pointer.
     if (!this._dragging || !this._scale) {
@@ -171,6 +177,7 @@ class AodFloorPlan extends HTMLElement {
     // The cones' handles keep apart in screen pixels, so the zoom moves them.
     layoutHandles(this);
     if (this._drawn) layoutLabels(this);
+    else layoutTiles(this);
     placeView(this);
   }
 

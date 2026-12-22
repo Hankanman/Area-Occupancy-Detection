@@ -1,0 +1,380 @@
+// The Floor plan tab's one frame (#1023): nothing in it moves the plan, names
+// stay readable, and icons keep off them.
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const PANEL = "../../custom_components/area_occupancy/frontend/panel";
+globalThis.CSS ??= { escape: (v) => v };
+let css = "";
+globalThis.CSSStyleSheet ??= class {
+  replaceSync(text) {
+    css += text.replace(/\/\*[\s\S]*?\*\//g, "");
+  }
+};
+const observed = [];
+globalThis.ResizeObserver = class {
+  observe(node) {
+    observed.push(node);
+  }
+  unobserve(node) {
+    observed.splice(observed.indexOf(node), 1);
+  }
+  disconnect() {}
+};
+globalThis.requestAnimationFrame ??= (run) => setImmediate(run);
+let Plan = null;
+globalThis.HTMLElement = class {
+  attachShadow() {
+    this.listeners = {};
+    this.shadowRoot = { addEventListener: (type, fn) => (this.listeners[type] = fn), querySelector: () => null, querySelectorAll: () => [] };
+    return this.shadowRoot;
+  }
+  toggleAttribute() {}
+  setAttribute() {}
+};
+globalThis.customElements = { get: () => undefined, define: (name, cls) => name === "aod-floor-plan" && (Plan = cls) };
+await import(`${PANEL}/floor-plan.js`);
+const { layoutLabels, layoutTiles } = await import(`${PANEL}/floor-plan-labels.js`);
+const { renderDrawn, MARGIN } = await import(`${PANEL}/floor-plan-drawn.js`);
+const { uncover } = await import(`${PANEL}/floor-plan-frame.js`);
+const { showFloor } = await import(`${PANEL}/floor-plan-floors.js`);
+
+const square = (x, z, w = 4, d = 3) => [[x, z], [x + w, z], [x + w, z + d], [x, z + d]];
+// This tab's own styles, before the panel brings the other tabs' with it.
+const planCss = css;
+
+const room = (id, points, more = {}) => ({ id, area_id: id, name: id, points, ...more });
+const BUILDING = {
+  floors: [
+    { id: "g", ha_floor: "g", elevation: 0, name: "Ground", rooms: [room("kitchen", square(0, 0))], openings: [] },
+    { id: "u", ha_floor: "u", elevation: 2.5, name: "Upper", rooms: [room("bedroom", square(0, 0))], openings: [] },
+  ],
+};
+const AREAS = ["kitchen", "bedroom"].map((id) => ({ area_id: id, area_name: id, neighbours: [], floor_id: id === "bedroom" ? "u" : "g" }));
+const FLOORS = [{ floor_id: "g", name: "Ground", level: 0 }, { floor_id: "u", name: "Upper", level: 1 }];
+
+/** The drawn plan of a two-floor home as the element would make it. */
+function drawn(state = {}, building = BUILDING) {
+  const el = {
+    _plan: { source: "aod", neighbours: {}, placements: [], floors: FLOORS, areas: AREAS, building },
+    _outlines: false, _drawn: true, _frames: {}, _live: new Map(), _saveSeq: 0, _fit() {}, _hass: { states: {}, user: { is_admin: true } },
+    shadowRoot: { activeElement: null, contains: () => false, querySelector: () => null, querySelectorAll: () => [] },
+    ...state,
+  };
+  renderDrawn(el);
+  return { el, html: el.shadowRoot.innerHTML };
+}
+
+const part = (html, name) => html.split(`data-part="${name}">`)[1]?.split('data-part="')[0] ?? "";
+
+// --- Item 1: nothing settles after the plan is fitted ---
+
+test("the plan is fitted again when the space for it changes", () => {
+  const el = new Plan();
+  const space = { clientWidth: 600, clientHeight: 400 };
+  const plan = { dataset: { width: 600, height: 400 }, style: { setProperty() {} } };
+  el.shadowRoot.querySelector = (s) => (s === ".floors" ? space : null);
+  el.shadowRoot.querySelectorAll = (s) => (s === ".plan" ? [plan] : []);
+  el.clientWidth = 1000;
+  el._fit();
+  assert.ok(observed.includes(space));
+});
+
+test("the floor tabs' icons have their room before they're drawn", () => {
+  assert.match(css, /\.floor-tab > ha-icon \{[^}]*display: flex;[^}]*width: 20px;[^}]*height: 20px/);
+  assert.match(css, /\.floor-who \{[^}]*width: 20px;[^}]*height: 20px/);
+});
+
+test("the plan fits the height of its space as well as the width", () => {
+  const el = new Plan();
+  const plan = { dataset: { width: 600, height: 800 }, style: { setProperty() {} } };
+  el.shadowRoot.querySelector = (s) => (s === ".floors" ? { clientWidth: 900, clientHeight: 400 } : null);
+  el.shadowRoot.querySelectorAll = (s) => (s === ".plan" ? [plan] : []);
+  el.clientWidth = 1000;
+  el._fit();
+  assert.equal(plan.dataset.scale, "0.5");
+});
+
+test("what the page slots into the frame is none of the plan's", () => {
+  const el = new Plan();
+  let clicks = 0;
+  el._onClick = () => (clicks += 1);
+  const slottedNode = { parentNode: el };
+  el.listeners.click({ composedPath: () => [{ parentNode: slottedNode }, slottedNode, el] });
+  assert.equal(clicks, 0);
+  el.listeners.click({ composedPath: () => [{ parentNode: el.shadowRoot }, el.shadowRoot, el] });
+  assert.equal(clicks, 1);
+});
+
+// --- Items 2, 5 and 7: labels ---
+
+const textNode = (text, perChar = 7) => {
+  const node = {
+    textContent: text,
+    style: {},
+    at: {},
+    getComputedTextLength: () => node.textContent.length * perChar,
+    setAttribute: (name, value) => (node.at[name] = Number(value)),
+  };
+  return node;
+};
+const roomGroup = (id, detail = "Clear · 15%") => {
+  const name = textNode(id);
+  const figure = detail === null ? null : textNode(detail, 6);
+  const vars = {};
+  return {
+    dataset: { room: id },
+    name,
+    figure,
+    vars,
+    style: { setProperty: (k, v) => (vars[k] = Number(v)) },
+    querySelector: (s) => (s === ".name" ? name : figure),
+  };
+};
+const icon = (id, x, y, badge = false) => ({
+  dataset: { device: id },
+  style: { left: `${x}px`, top: `${y}px` },
+  querySelector: () => (badge ? {} : null),
+});
+
+/** One floor of rooms (metres) laid out at a zoom, with icons (pixels). */
+function labelled({ rooms, icons = [], scale = 1, devices = false, groups }) {
+  const floor = { id: "g", rooms };
+  const nodes = groups ?? rooms.map((r) => roomGroup(r.id));
+  const plan = { dataset: { scale: String(scale) }, querySelectorAll: (s) => (s === ".device" ? icons : nodes) };
+  const el = { devices, _views: [{ floor, origin: { x: 0, z: 0 } }], shadowRoot: { querySelector: () => plan } };
+  layoutLabels(el);
+  return { el, nodes, plan };
+}
+const labelled_room = (id, x, z, w, d) => ({ id, name: id, points: square(x, z, w, d), label: [x + w / 2, z + d / 2] });
+const shift = (node) => [parseFloat(node.style.marginInlineStart) || 0, parseFloat(node.style.marginBlockStart) || 0];
+const at = (node) => {
+  const [dx, dy] = shift(node);
+  return [parseFloat(node.style.left) + dx, parseFloat(node.style.top) + dy];
+};
+
+test("a name is never drawn under 14px on screen, nor a figure under 12", () => {
+  for (const scale of [0.3, 0.6, 1, 1.5]) {
+    const { nodes } = labelled({ rooms: [labelled_room("Hall", 0, 0, 12, 9)], scale });
+    assert.ok(nodes[0].vars["--text"] * scale >= 1 - 1e-9, `${nodes[0].vars["--text"]} at ${scale}`);
+  }
+});
+
+test("too little width drops the figure, then shortens the name", () => {
+  // 1.4 m is 101px: the name (8 letters, 56px at half zoom 112) doesn't fit.
+  const { nodes } = labelled({ rooms: [labelled_room("Bathroom", 0, 0, 1.4, 3)], scale: 0.5 });
+  assert.equal(nodes[0].figure.style.display, "none");
+  assert.match(nodes[0].name.textContent, /^Bat.*…$/);
+  assert.ok(nodes[0].name.textContent.length * 7 * nodes[0].vars["--text"] <= 101);
+  // Given room again, it's whole again.
+  const wide = labelled({ rooms: [labelled_room("Bathroom", 0, 0, 6, 3)], groups: nodes, scale: 1 });
+  assert.equal(wide.nodes[0].name.textContent, "Bathroom");
+});
+
+test("the figure's own words are measured, however long", () => {
+  const long = roomGroup("Hall", "Motion it doesn't trust · holding · 15%");
+  // 2.5 m is 180px: "Clear" fits, that doesn't (234px).
+  labelled({ rooms: [labelled_room("Hall", 0, 0, 2.5, 3)], groups: [long] });
+  assert.equal(long.figure.style.display, "none");
+});
+
+test("an icon off a name goes to a free place in its own room", () => {
+  // 130 x 54px: "Utility" fits nowhere clear of an icon in the middle.
+  const mine = icon("a", 65, 27);
+  labelled({ rooms: [labelled_room("Utility", 0, 0, 1.8, 0.75), labelled_room("Hall", 1.8, 0, 4, 0.75)], icons: [mine] });
+  const [x, y] = at(mine);
+  assert.ok(x >= 12 && x <= 118 && y >= 12 && y <= 42, `left its room: ${x},${y}`);
+  assert.ok(Math.abs(x - 65) >= 44, `still on the name: ${x}`);
+});
+
+test("an icon with nowhere to go in its room stays where it is", () => {
+  const mine = icon("a", 30, 22);
+  const theirs = icon("b", 100, 22);
+  // 0.84 x 0.6 m: 60 x 43px, which the name all but fills.
+  labelled({ rooms: [labelled_room("WC", 0, 0, 0.84, 0.6), labelled_room("Hall", 0.84, 0, 4, 0.6)], icons: [mine, theirs] });
+  assert.deepEqual(shift(mine), [0, 0]);
+});
+
+test("an icon standing in the next room isn't pulled into this one", () => {
+  // It covers this room's name from below, and there's no other place for it.
+  const theirs = icon("a", 65, 31);
+  labelled({ rooms: [labelled_room("Utility", 0, 0, 1.8, 0.42), labelled_room("Hall", 0, 0.42, 4, 1)], icons: [theirs] });
+  assert.deepEqual(shift(theirs), [0, 0]);
+});
+
+test("icons nudged off a name don't land on each other", () => {
+  const both = [icon("a", 62, 27), icon("b", 64, 27)];
+  labelled({ rooms: [labelled_room("Utility", 0, 0, 1.8, 0.75)], icons: both });
+  const [[ax, ay], [bx, by]] = both.map(at);
+  assert.ok(both.every((n) => shift(n).some(Boolean)), "one stayed");
+  assert.ok(Math.hypot(ax - bx, ay - by) >= 36, `moved onto each other: ${ax},${ay} ${bx},${by}`);
+});
+
+test("while devices are placed no icon is drawn anywhere but where it is", () => {
+  const mine = icon("a", 65, 27);
+  labelled({ rooms: [labelled_room("Utility", 0, 0, 1.8, 0.75)], icons: [mine], devices: true });
+  assert.deepEqual(shift(mine), [0, 0]);
+});
+
+test("labels are laid out again only when what's on them changes", () => {
+  const icons = [icon("a", 500, 500)];
+  const { el, nodes, plan } = labelled({ rooms: [labelled_room("Hall", 0, 0, 4, 3)], icons });
+  let measured = 0;
+  const length = nodes[0].name.getComputedTextLength;
+  nodes[0].name.getComputedTextLength = () => ((measured += 1), length());
+  layoutLabels(el);
+  assert.equal(measured, 0);
+  // Another icon's reading comes, as many readings as before elsewhere.
+  icons[0].querySelector = () => ({});
+  layoutLabels(el);
+  assert.ok(measured > 0);
+  plan.dataset.scale = "0.5";
+  measured = 0;
+  layoutLabels(el);
+  assert.ok(measured > 0);
+});
+
+test("the sketch's words are never under size either, and the figure goes first", () => {
+  assert.match(css, /\.plan \.tile \.name \{[^}]*font-size: calc\(14px \* max\(1, var\(--unzoom, 1\)\)\)/);
+  assert.match(css, /\.plan \.tile :is\(\.state, \.pct\) \{[^}]*font-size: calc\(12px \* max\(1, var\(--unzoom, 1\)\)\)/);
+  const piece = (scrollWidth) => ({ hidden: false, scrollWidth, clientWidth: 100 });
+  const [name, state, pct, mark] = [piece(140), piece(90), piece(20), piece(18)];
+  const tile = { scrollHeight: 50, clientHeight: 60, querySelector: (s) => ({ ".name": name, ".state": state, ".pct": pct, ".top > ha-icon": mark })[s] };
+  layoutTiles({ shadowRoot: { querySelectorAll: () => [tile] } });
+  assert.deepEqual([state.hidden, pct.hidden, mark.hidden], [false, true, true]);
+  state.scrollWidth = 150;
+  layoutTiles({ shadowRoot: { querySelectorAll: () => [tile] } });
+  assert.equal(state.hidden, true);
+});
+
+// --- Items 3 and 4: what appears is seen, and drawing has room ---
+
+test("a refusal's reason stays at the top of what's picked, in view", () => {
+  const { html } = drawn({ _outlines: true, _note: "It overlaps Hall." });
+  assert.match(part(html, "mid"), /^\s*<div class="note" role="status">It overlaps Hall\./);
+  assert.match(css, /\.note:not\(:empty\) \{[^}]*position: sticky;[^}]*inset-block-start: 0/);
+  // The page's own refusal has a place of its own there.
+  assert.match(html, /<div class="picked"><slot name="alert"><\/slot><div class="part" data-part="mid">/);
+  assert.match(css, /::slotted\(\[slot="alert"\]\) \{[^}]*position: sticky/);
+  assert.match(css, /:host\(\[stacked\]\) \.picked \{[^}]*position: sticky;[^}]*inset-block-end: 0/);
+});
+
+test("on a phone the picked room is brought out from under its controls, once", () => {
+  const scrolls = [];
+  globalThis.document = { scrollingElement: { scrollBy: (o) => scrolls.push(o.top) } };
+  const rects = { ".room.selected": { top: 500, bottom: 700 }, ".picked": { top: 600, height: 240 } };
+  const el = {
+    _fills: false,
+    _outlineRoom: "kitchen",
+    shadowRoot: { querySelector: (s) => rects[s] && { getBoundingClientRect: () => rects[s] } },
+  };
+  uncover(el);
+  assert.deepEqual(scrolls, [116]);
+  uncover(el);
+  assert.equal(scrolls.length, 1);
+  uncover(Object.assign(el, { _fills: true, _outlineRoom: "hall" }));
+  assert.equal(scrolls.length, 1);
+  delete globalThis.document;
+});
+
+const width = (state) => drawn(state).el._frame.width / 72;
+
+test("every mode has the same frame but drawing, which has 3 m round the house", () => {
+  assert.equal(MARGIN, 1);
+  const trace = { floor: "g", points: [], free: [], rooms: ["kitchen"], cursor: null };
+  for (const state of [{}, { _outlines: true }, { devices: true }, { _outlines: true, _outlineRoom: "kitchen" }]) assert.equal(width(state), 4 + 2 * MARGIN);
+  assert.equal(width({ _outlines: true, _fills: true, _trace: trace }), 4 + 2 * 3);
+  assert.equal(width({ _outlines: true, _fills: true }), 4 + 2 * MARGIN);
+});
+
+test("the drawing surface reaches past the frame, where the plan fits its space", () => {
+  const trace = { floor: "g", points: [], free: [], rooms: ["kitchen"], cursor: null };
+  const x = (fills) => Number(drawn({ _outlines: true, _fills: fills, _trace: { ...trace } }).html.match(/class="t-surface" data-trace="surface" x="(-?\d+)"/)[1]);
+  assert.ok(x(true) < -1000);
+  assert.equal(x(false), 0);
+});
+
+test("the keyboard's crosshair stays in view", async () => {
+  const { traceLayer } = await import(`${PANEL}/floor-plan-trace.js`);
+  const surface = { closest: (s) => (s === '[data-trace="surface"]' ? surface : null), matches: () => false };
+  const el = {
+    _outlines: true, _fills: true, _floor: "g", _floors: [{ id: "g" }], _plan: { source: "aod", building: BUILDING },
+    _frames: { g: { x: -1, z: -1, width: 6 * 72, height: 5 * 72 } },
+    _trace: { floor: "g", points: [], free: [], rooms: [], cursor: null },
+    shadowRoot: { querySelector: () => null },
+  };
+  for (let i = 0; i < 80; i += 1) traceLayer.key(el, { key: "ArrowLeft", target: surface, preventDefault() {} });
+  assert.equal(el._trace.cursor[0], -1);
+});
+
+// --- Items 6, 9 and 11 ---
+
+test("the re-sketch question stands beside the plan, its button still in the row", () => {
+  const { html } = drawn({ _outlines: true, _resketch: "g" });
+  assert.match(part(html, "bar"), /<button type="button" class="floor-action" disabled>Re-sketch this floor/);
+  assert.match(part(html, "mid"), /data-resketch="go"/);
+  assert.doesNotMatch(part(html, "view"), /data-resketch="go"/);
+});
+
+test("the floor's name isn't said again where its tab says it", () => {
+  const { html } = drawn({ _outlines: true });
+  assert.doesNotMatch(part(html, "bar"), /Ground|Upper/);
+  assert.match(part(drawn({ _outlines: true }, { floors: [BUILDING.floors[0]] }).html, "bar"), /Ground/);
+});
+
+test("Add room is for the floor shown until another is chosen", () => {
+  const select = (state) => part(drawn({ _outlines: true, ...state }).html, "foot").match(/<select name="add-floor"[\s\S]*?<\/select>/)[0];
+  assert.match(select({ _floor: "u" }), /<option value="u" selected>/);
+  assert.match(select({ _floor: "u", _addFloor: "g" }), /<option value="g" selected>/);
+  const field = { value: "g" };
+  const el = {
+    _floors: [{ id: "g" }, { id: "u" }], _floor: "g", _addFloor: null, _view: null,
+    shadowRoot: { querySelector: (s) => (s === 'select[name="add-floor"]' ? field : null), querySelectorAll: () => [] },
+  };
+  showFloor(el, "u");
+  assert.equal(field.value, "u");
+});
+
+test("Done is first of the mode's buttons", async () => {
+  // Said by the panel: see panel_words.test.mjs for the same harness.
+  globalThis.window = globalThis;
+  globalThis.window.customCards = [];
+  const defined = new Map();
+  globalThis.customElements = { get: (n) => defined.get(n), define: (n, c) => defined.set(n, c), whenDefined: () => new Promise(() => {}) };
+  await import(`${PANEL}/area-occupancy-panel.js`);
+  const Panel = defined.get("area-occupancy-panel");
+  const data = { source: "aod", drawn: true, areas: [], rooms: {}, measured: [], placements: [], building: { floors: [] } };
+  for (const [mode, action, drawn] of [["devices", "devices", true], ["outlines", "outlines", true], ["editing", "arrange", false]]) {
+    const p = Object.assign(Object.create(Panel.prototype), {
+      _hass: { user: { is_admin: true }, areas: {}, states: {} },
+      _plan: { data: { ...data, drawn }, [mode]: true },
+      _sketchHidden: () => false,
+    });
+    const buttons = p._renderPlan().match(/data-plan-action="[a-z-]+"[^>]*>[^<]*/g);
+    assert.match(buttons[0], new RegExp(`data-plan-action="${action}"[^>]*>Done`), mode);
+  }
+});
+
+// --- Item 10: touch ---
+
+test("hover looks are a pointer's alone, and touch gets 44px to press", () => {
+  const outside = planCss.replace(/@media \(hover: hover\) \{(?:[^{}]*\{[^{}]*\})*\s*\}/g, "");
+  // The other tabs' rules come in with floor-plan.js: not this tab's.
+  assert.deepEqual((outside.match(/[^\n{}]*:hover[^{}]*\{/g) ?? []).filter((r) => !/area-tile|to-check|a\.figure/.test(r)), []);
+  assert.match(planCss, /@media \(pointer: coarse\) \{[\s\S]*\.floor-action[\s\S]*inset-block: -6px/);
+  assert.match(planCss, /@media \(pointer: coarse\) \{[\s\S]*\.o-reach \{[^}]*display: inline/);
+});
+
+test("fitting the plan lays its labels out", () => {
+  const el = new Plan();
+  const name = textNode("Hall");
+  const group = { dataset: { room: "Hall" }, style: { setProperty() {} }, querySelector: (s) => (s === ".name" ? name : null) };
+  const plan = { dataset: { width: 600, height: 400 }, style: { setProperty() {} }, querySelectorAll: (s) => (s === ".room" ? [group] : []) };
+  el._drawn = true;
+  el._views = [{ floor: { id: "g", rooms: [labelled_room("Hall", 0, 0, 4, 3)] }, origin: { x: 0, z: 0 } }];
+  el.shadowRoot.querySelector = (s) => (s === ".floors" ? { clientWidth: 600, clientHeight: 400 } : s.startsWith(".plan") ? plan : null);
+  el.shadowRoot.querySelectorAll = (s) => (s === ".plan" ? [plan] : []);
+  el.clientWidth = 1000;
+  el._fit();
+  assert.ok(name.at.x > 0);
+});

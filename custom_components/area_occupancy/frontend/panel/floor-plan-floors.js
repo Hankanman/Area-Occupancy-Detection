@@ -164,6 +164,9 @@ export function showFloor(el, id) {
   // stay exactly on top of each other.
   if (el._view) lookAt(el, false);
   hideElsewhere(el);
+  // "Add room" is for the floor shown, until another is chosen.
+  const add = el._addFloor ? null : el.shadowRoot.querySelector('select[name="add-floor"]');
+  if (add) add.value = id;
 }
 
 /** Boxes this close (metres) are one building. */

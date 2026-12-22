@@ -332,15 +332,21 @@ test("the column is below the plan when the frame is stacked", () => {
 /** The rules of the column's own stylesheet that a selector has. */
 const rule = (selector) => css.split("}").find((r) => r.split("{")[0].trim().endsWith(selector))?.split("{")[1] ?? "";
 
-test("the list gives up room to the bar, which scrolls in itself, and the heading stays", () => {
-  assert.match(rule(".panel"), /flex: 0 1 auto; min-height: 0; overflow-y: auto/);
-  assert.match(rule(".tray"), /min-height: min\(340px, 100%\)/);
+test("the column scrolls to the bar of a device picked on the plan, unless it is below", () => {
+  assert.match(rule(".panel"), /order: -1/);
   const el = tray();
-  const bar = { scrollTop: 90, getBoundingClientRect: () => ({ top: 0 }) };
-  el.shadowRoot.found.set(".panel", bar);
-  Object.assign(el, { scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }) });
+  const at = (top) => ({ getBoundingClientRect: () => ({ top }) });
+  const column = { scrollHeight: 900, clientHeight: 400, scrollTop: 300, ...at(100) };
+  el.shadowRoot.found.set(".panel", at(-150));
+  el.parentNode = column;
+  globalThis.getComputedStyle = () => ({ overflowY: "auto" });
+  el.hasAttribute = () => false;
   el.showBar();
-  assert.equal(bar.scrollTop, 0, "another device's bar starts at its top");
+  assert.equal(column.scrollTop, 50);
+  el.hasAttribute = () => true;
+  el.showBar();
+  assert.equal(column.scrollTop, 50);
+  delete globalThis.getComputedStyle;
 });
 
 test("a device put down shows as on its way until the plan has it, or it is refused", async () => {
@@ -698,4 +704,16 @@ test("the Floor choice shows where the device is, even on a floor the plan doesn
   assert.match(html, /<option value="x" selected>Cellar<\/option>/);
   // It isn't offered to a device that isn't there.
   assert.doesNotMatch(el._deviceParts(PIR).map(([, part]) => part).join(""), /Cellar/);
+});
+
+test("choosing a floor sends the floor and that the position is meant, nothing else", () => {
+  const el = tray({ render() {} });
+  change(el, "floor_id", "u");
+  assert.deepEqual(el.sent, [{ do: "save", placement: { id: "p1", floor_id: "u", estimated: false } }]);
+});
+
+test("the column beside the plan has one scroller, the hint above the list", () => {
+  assert.doesNotMatch(css, /min-height: 440px/);
+  assert.doesNotMatch(css, /(^|\n)\.(list|tray|panel) \{[^}]*overflow-y: auto/);
+  assert.match(css, /\.panel \{[^}]*order: -1/);
 });

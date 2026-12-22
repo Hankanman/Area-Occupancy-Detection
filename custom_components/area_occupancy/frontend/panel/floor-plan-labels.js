@@ -1,17 +1,17 @@
-// Keeping device icons off the rooms' names (#1023). Only what is drawn moves,
-// never a stored position: first the label, to the nearest place in its room
-// that no icon covers, without its figure if need be. Where there is none (a
-// tiny room) the name wins, and the icons over it are drawn just off it,
-// except while devices are placed, when an icon is where the device is.
+// A room's name and figure, readable at any zoom and clear of device icons
+// (#1023). Text is never drawn under its full size on screen (a name 14px, a
+// figure 12px): the figure goes first, then the name is shortened. Only what
+// is drawn moves, never a stored position: the label moves to the nearest
+// place in its room that no icon covers. Where there is none (a tiny room) the
+// name wins, and the icons over it go to a free place in their own room, if
+// there is one, except while devices are placed, when an icon is where the
+// device is.
 
 import { PX_PER_M } from "./floor-plan-shared.js";
 
 /** An icon's radius on screen (px), with a little air round it. */
 const ICON = 18;
-/** Text is never drawn smaller than this share of its size at full scale. */
-const READABLE = 0.85;
-/** The figure's widest words ("Staying · 100%"), at scale 1. */
-const DETAIL_WIDTH = 92;
+/** How finely free places are looked for, on screen (px). */
 const STEP = 4;
 
 function inside([x, y], points) {
@@ -26,78 +26,121 @@ function inside([x, y], points) {
 const hits = ([x, y], w, h, icon) =>
   Math.hypot(Math.max(Math.abs(icon.x - x) - w / 2, 0), Math.max(Math.abs(icon.y - y) - h / 2, 0)) < icon.r;
 
+/** The points of a grid over a room's box, nearest first by `far`. */
+function places(points, [w, h], step, far) {
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  const spots = [];
+  for (let x = Math.min(...xs) + w / 2; x <= Math.max(...xs) - w / 2; x += step) {
+    for (let y = Math.min(...ys) + h / 2; y <= Math.max(...ys) - h / 2; y += step) spots.push([x, y]);
+  }
+  return spots.sort((a, b) => far(a) - far(b));
+}
+
+const within = ([x, y], w, h, points) =>
+  [-1, 1].every((i) => [-1, 1].every((j) => inside([x + (i * w) / 2, y + (j * h) / 2], points)));
+
 /**
  * The nearest place to `at` for a w by h label, wholly in the room, with no
  * icon over it; null when there is none. Up and down are tried before across.
  */
-export function freeSpot(points, at, w, h, icons) {
+export function freeSpot(points, at, w, h, icons, step = STEP) {
   if (!icons.some((icon) => hits(at, w, h, icon))) return at;
-  const xs = points.map((p) => p[0]);
-  const ys = points.map((p) => p[1]);
-  const spots = [];
-  for (let x = Math.min(...xs) + w / 2; x <= Math.max(...xs) - w / 2; x += STEP) {
-    for (let y = Math.min(...ys) + h / 2; y <= Math.max(...ys) - h / 2; y += STEP) spots.push([x, y]);
-  }
   const far = ([x, y]) => Math.abs(x - at[0]) * 1.5 + Math.abs(y - at[1]);
-  const fits = (spot) =>
-    !icons.some((icon) => hits(spot, w, h, icon)) &&
-    [-1, 1].every((i) => [-1, 1].every((j) => inside([spot[0] + (i * w) / 2, spot[1] + (j * h) / 2], points)));
-  return spots.sort((a, b) => far(a) - far(b)).find(fits) ?? null;
+  const fits = (spot) => !icons.some((icon) => hits(spot, w, h, icon)) && within(spot, w, h, points);
+  return places(points, [w, h], step, far).find(fits) ?? null;
+}
+
+/**
+ * How far to draw one device (its icon, and reading) from where it is, to
+ * clear the label and every other icon while staying in its room; null when
+ * it can't.
+ */
+function aside(points, own, label, others, step) {
+  const [icon] = own;
+  const move = (spot) => own.map((c) => ({ ...c, x: c.x + spot[0] - icon.x, y: c.y + spot[1] - icon.y }));
+  const clear = (circle) =>
+    within([circle.x, circle.y], circle.r * 2 * 0.7, circle.r * 2 * 0.7, points) &&
+    !hits(label.at, label.w, label.h, circle) &&
+    !others.some((o) => Math.hypot(o.x - circle.x, o.y - circle.y) < o.r + circle.r);
+  const far = ([x, y]) => Math.hypot(x - icon.x, y - icon.y);
+  const spot = places(points, [0, 0], step, far).find((at) => move(at).every(clear));
+  return spot ? [spot[0] - icon.x, spot[1] - icon.y] : null;
 }
 
 /** Each room's label placed, at the plan's scale now. */
 export function layoutLabels(el) {
   for (const { floor, origin } of el._views ?? []) {
     const plan = el.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(floor.id)}"]`);
-    if (!plan) continue;
+    if (!plan?.querySelectorAll) continue;
+    const devices = [...plan.querySelectorAll(".device")];
+    const groups = [...plan.querySelectorAll(".room")];
+    // Measuring and searching cost: not again for what's laid out already.
+    const laid = JSON.stringify([
+      plan.dataset.scale,
+      Boolean(el.devices),
+      devices.map((node) => [node.dataset.device, node.style.left, node.style.top, Boolean(node.querySelector(".badge"))]),
+      groups.map((group) => group.querySelector(".detail")?.textContent),
+    ]);
+    if (plan._laid === laid) continue;
+    plan._laid = laid;
     const unzoom = 1 / (Number(plan.dataset.scale) || 1);
     const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
-    const icons = [...plan.querySelectorAll(".device")].flatMap((node) => {
-      node.style.marginTop = "";
+    const icons = devices.flatMap((node) => {
+      node.style.marginBlockStart = node.style.marginInlineStart = "";
       const [x, y] = [parseFloat(node.style.left), parseFloat(node.style.top)];
       const icon = { node, x, y, r: ICON * unzoom };
       // A reading hangs under its icon, and covers a name just as well.
       return node.querySelector(".badge") ? [icon, { node, x, y: y + 24 * unzoom, r: 12 * unzoom }] : [icon];
     });
-    for (const group of plan.querySelectorAll(".room")) {
+    for (const group of groups) {
       const room = floor.rooms.find((r) => r.id === group.dataset.room);
       const name = group.querySelector(".name");
-      if (room && name) label(el, group, room.points.map(px), px(room.label), Math.max(1, READABLE * unzoom), icons);
+      if (room && name) label(el, group, room, room.points.map(px), px(room.label), unzoom, icons);
     }
   }
 }
 
-function label(el, group, points, [lx, ly], readable, icons) {
+/** The name, cut with an ellipsis until it takes no more than `most`. */
+function shorten(name, full, most) {
+  name.textContent = full;
+  const measure = () => name.getComputedTextLength?.() || name.textContent.length * 7.5;
+  let width = measure();
+  for (let keep = full.length - 1; width > most && keep > 0; keep -= 1) {
+    name.textContent = `${full.slice(0, keep).trimEnd()}…`;
+    width = measure();
+  }
+  return width;
+}
+
+function label(el, group, room, points, [lx, ly], unzoom, icons) {
   const name = group.querySelector(".name");
   const detail = group.querySelector(".detail");
   const xs = points.map((p) => p[0]);
-  const across = Math.max(...xs) - Math.min(...xs);
+  const ys = points.map((p) => p[1]);
+  const [across, tall] = [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
   group.style.setProperty("--text", "1");
-  // A name's width at scale 1: measured, where the browser can.
-  const plain = name.getComputedTextLength?.() || name.textContent.length * 7.5;
-  // As large as readable asks, but never wider than its room for it.
-  const size = Math.max(1, Math.min(readable, (across - 6) / plain));
+  // As large as full size on screen asks, however far the plan is zoomed out.
+  const size = Math.max(1, unzoom);
+  const full = room.name ?? name.textContent;
+  const plain = shorten(name, full, across / size - 4);
+  if (detail) detail.style.display = "";
+  const figure = detail?.textContent ? detail.getComputedTextLength?.() || detail.textContent.length * 6.5 : 0;
   group.style.setProperty("--text", String(size));
-  const both = { w: Math.max(plain, DETAIL_WIDTH) * size, h: 34 * size };
+  const both = { w: Math.max(plain, figure) * size, h: 34 * size };
   const alone = { w: (plain + 4) * size, h: 18 * size };
   const home = (box) => [lx, ly + (box === both ? 3 : 1)];
-  let box = detail && both.w <= across ? both : alone;
-  let at = freeSpot(points, home(box), box.w, box.h, icons);
+  const roomy = detail && name.textContent === full && both.w <= across && both.h <= tall;
+  let box = roomy ? both : alone;
+  const step = STEP * unzoom;
+  let at = freeSpot(points, home(box), box.w, box.h, icons, step);
   if (!at && box === both) {
     box = alone;
-    at = freeSpot(points, home(box), box.w, box.h, icons);
+    at = freeSpot(points, home(box), box.w, box.h, icons, step);
   }
   if (!at) {
     at = home(box);
-    if (!el.devices) {
-      for (const icon of icons.filter((i) => hits(at, box.w, box.h, i))) {
-        // All of it, reading too, wholly above or below the words.
-        const own = icons.filter((i) => i.node === icon.node);
-        const up = own[0].y < at[1];
-        const edge = up ? Math.max(...own.map((i) => i.y + i.r)) : Math.min(...own.map((i) => i.y - i.r));
-        icon.node.style.marginTop = `${at[1] + ((up ? -1 : 1) * box.h) / 2 - edge}px`;
-      }
-    }
+    if (!el.devices) clearOff(points, { at, w: box.w, h: box.h }, icons, step);
   }
   const [x, y] = at;
   name.setAttribute("x", x);
@@ -106,4 +149,31 @@ function label(el, group, points, [lx, ly], readable, icons) {
   detail.style.display = box === both ? "" : "none";
   detail.setAttribute("x", x);
   detail.setAttribute("y", y + box.h / 2 - 3 * size);
+}
+
+/** This room's icons off its label, each to a free place in the room. */
+function clearOff(points, label, icons, step) {
+  const covering = new Set(icons.filter((i) => hits(label.at, label.w, label.h, i)).map((i) => i.node));
+  for (const node of covering) {
+    const own = icons.filter((i) => i.node === node);
+    if (!inside([own[0].x, own[0].y], points)) continue;
+    const others = icons.filter((i) => i.node !== node);
+    const by = aside(points, own, label, others, step);
+    if (!by) continue;
+    node.style.marginInlineStart = `${by[0]}px`;
+    node.style.marginBlockStart = `${by[1]}px`;
+    // Where it is drawn now is what later labels and icons keep clear of.
+    for (const circle of own) [circle.x, circle.y] = [circle.x + by[0], circle.y + by[1]];
+  }
+}
+
+/** The sketch's tiles: what doesn't fit goes, the figure before the name. */
+export function layoutTiles(el) {
+  for (const tile of el.shadowRoot.querySelectorAll(".tile[data-area-id]")) {
+    const [name, state, pct, mark] = [".name", ".state", ".pct", ".top > ha-icon"].map((s) => tile.querySelector(s));
+    const extras = [state, pct, mark].filter(Boolean);
+    for (const node of extras) node.hidden = false;
+    if (state && (state.scrollWidth > state.clientWidth || tile.scrollHeight > tile.clientHeight)) state.hidden = true;
+    for (const node of [mark, pct]) if (node && name && name.scrollWidth > name.clientWidth) node.hidden = true;
+  }
 }

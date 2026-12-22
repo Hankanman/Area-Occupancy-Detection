@@ -19,7 +19,11 @@ export const planStyle = sheet(`
   box-sizing: border-box; }
 .side .part > * { flex: none; }
 ::slotted([slot="side"]), ::slotted([slot="ask"]) { flex: none; margin: 0; }
-::slotted([data-device-tray]) { flex: 1 0 auto; height: 100%; }
+/* One scroller, this place: the device list is as long as it is. */
+::slotted([data-device-tray]) { flex: none; }
+/* Why something wasn't saved stays in view, however far this place is scrolled. */
+::slotted([slot="alert"]) { position: sticky; inset-block-start: 0; z-index: 5; flex: none; background: var(--card-background-color, #fff); }
+.picked { display: contents; }
 :host([stacked]) { height: auto; min-height: 0; }
 /* Room for two rows of buttons is kept, and more taken if it takes more. */
 :host([stacked]) .bar { height: auto; min-height: 88px; flex-wrap: wrap; align-content: center; row-gap: 4px; overflow: visible; white-space: normal; }
@@ -28,13 +32,14 @@ export const planStyle = sheet(`
 /* The picked thing's controls stay at the foot of the screen, as the device
    placing bar does, while the plan is pressed. */
 :host([stacked]) .side { display: contents; }
-:host([stacked]) .side [data-part="mid"]:not(:empty) { display: block; position: sticky; inset-block-end: 0; z-index: 3;
+:host([stacked]) .picked { display: block; position: sticky; inset-block-end: 0; z-index: 3;
   max-height: 45vh; overflow-y: auto; background: var(--card-background-color, #fff); }
 .help { margin: 0; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
 .drawn .osm-guide { fill: none; stroke: var(--secondary-text-color); stroke-width: 2px; stroke-dasharray: 8 5; opacity: 0.6; pointer-events: none; }
 .drawn .osm-hit { fill: none; stroke: transparent; stroke-width: calc(12px * var(--unzoom, 1)); pointer-events: stroke; cursor: move; }
 @media (pointer: coarse) { .drawn .osm-hit { stroke-width: calc(28px * var(--unzoom, 1)); } }
-.drawn .osm-hit:hover + .osm-guide, .osm-moving .osm-guide { stroke: var(--primary-color); opacity: 1; }
+@media (hover: hover) { .drawn .osm-hit:hover + .osm-guide { stroke: var(--primary-color); opacity: 1; } }
+.osm-moving .osm-guide { stroke: var(--primary-color); opacity: 1; }
 .editor.moving .what, .editor.moving .what .hint { display: block; }
 .plan.osm-moving { touch-action: none; }
 .plan.osm-moving, .plan.osm-moving * { cursor: move !important; }
@@ -42,9 +47,10 @@ export const planStyle = sheet(`
 .osm-north svg { fill: currentColor; }
 .osm-credit { color: var(--primary-color); }
 .note:empty { display: none; }
+.note:not(:empty) { position: sticky; inset-block-start: 0; z-index: 4; }
 .note { margin-block-end: var(--ha-space-3, 12px); padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
   border-radius: var(--ha-border-radius-md, 8px); font-size: var(--ha-font-size-s, 12px);
-  background: color-mix(in srgb, var(--warning-color, #ffa600) 14%, transparent); color: var(--primary-text-color); }
+  background: color-mix(in srgb, var(--warning-color, #ffa600) 14%, var(--card-background-color, #fff)); color: var(--primary-text-color); }
 /* One floor at a time (#940): its switcher beside it, top floor at the top,
    or in a row above it on a narrow card. Every floor lies in one place, the
    others unseen. */
@@ -62,12 +68,12 @@ export const planStyle = sheet(`
   /* Looks bolder without growing: a wider tab would shift the plan beside it. */
   text-shadow: 0.4px 0 0 currentColor; }
 .floor-tab:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-.floor-tab > ha-icon { --mdc-icon-size: 20px; flex: none; color: var(--secondary-text-color); }
+.floor-tab > ha-icon { --mdc-icon-size: 20px; display: flex; width: 20px; height: 20px; flex: none; color: var(--secondary-text-color); }
 .floor-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Someone on it: a figure in the occupied colour, its place always kept. */
-.floor-who { flex: none; display: flex; padding: 2px; border-radius: 50%; visibility: hidden; background: ${OCCUPIED};
+.floor-who { flex: none; display: flex; width: 20px; height: 20px; box-sizing: border-box; padding: 2px; border-radius: 50%; visibility: hidden; background: ${OCCUPIED};
   color: #212121; --mdc-icon-size: 16px; }
-.floor-who ha-icon { display: flex; }
+.floor-who ha-icon { display: flex; width: 16px; height: 16px; }
 .floor-tab[data-occupied] .floor-who { visibility: visible; }
 :host([stacked]) .floor-view { display: block; }
 :host([stacked]) .floor-tabs { margin-block-end: var(--ha-space-3, 12px); }
@@ -88,7 +94,7 @@ export const planStyle = sheet(`
   border-radius: var(--ha-border-radius-sm, 4px); }
 .floor-action:disabled { opacity: 0.5; cursor: default; }
 .trace-elsewhere { font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-normal, 400); color: var(--secondary-text-color); }
-.floor-action:hover:enabled { background: var(--secondary-background-color); }
+@media (hover: hover) { .floor-action:hover:enabled { background: var(--secondary-background-color); } }
 .floor-action:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 .resketch { display: block; padding: var(--ha-space-3, 12px); border: 1px solid var(--warning-color, #ffa600);
   border-radius: var(--ha-border-radius-md, 8px); font-size: var(--ha-font-size-m, 14px); }
@@ -124,7 +130,7 @@ svg.pulses { z-index: 3; }
   transition: background-color 0.6s ease, border-color 0.6s ease, box-shadow 0.2s ease;
 }
 .tile:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-.tile:hover { box-shadow: var(--ha-card-box-shadow, 0 2px 6px rgba(0,0,0,0.15)); }
+@media (hover: hover) { .tile:hover { box-shadow: var(--ha-card-box-shadow, 0 2px 6px rgba(0,0,0,0.15)); } }
 .tile .top { display: flex; align-items: center; gap: var(--ha-space-2, 8px); min-width: 0; }
 .tile ha-icon { --mdc-icon-size: 18px; flex: none; color: var(--secondary-text-color); }
 .tile .name { font-weight: var(--ha-font-weight-medium, 500); font-size: var(--ha-font-size-m, 14px);
@@ -165,8 +171,10 @@ svg.pulses { z-index: 3; }
   color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 18%, transparent) 0 2px, transparent 2px 7px),
   var(--card-background-color, #fff); }
 .tile.s-active .state, .tile.s-still .state, .tile.s-occupied .state { color: var(--primary-text-color); }
-/* Far zoomed out, words keep a readable size and a tile says less. */
-.plan[data-small] .tile :is(.name, .state, .pct) { font-size: calc(11px * var(--unzoom, 1)); line-height: 1.2; }
+/* Words are never under full size on screen; far zoomed out a tile says less. */
+.plan .tile .name { font-size: calc(14px * max(1, var(--unzoom, 1))); line-height: 1.2; flex-shrink: 0; min-width: 0; }
+.plan .tile :is(.state, .pct) { font-size: calc(12px * max(1, var(--unzoom, 1))); line-height: 1.2; }
+.plan .tile [hidden] { display: none; }
 .plan[data-small] .tile { padding: 2px 4px; }
 .plan[data-small] .tile :is(.size, .stairs, .stairs-icon, .top > ha-icon) { display: none; }
 .tile.holding { border-style: dashed; border-width: 2px; }
@@ -182,7 +190,8 @@ svg.handles { z-index: 2; }
 .handle { stroke: var(--primary-color); stroke-width: var(--handle-width, 14); stroke-opacity: 0; pointer-events: stroke; stroke-linecap: butt; touch-action: none; }
 .handle.v { cursor: col-resize; }
 .handle.h { cursor: row-resize; }
-.handle:hover, .handle.dragging { stroke-opacity: 0.35; }
+@media (hover: hover) { .handle:hover { stroke-opacity: 0.35; } }
+.handle.dragging { stroke-opacity: 0.35; }
 .editor { display: flex; flex-wrap: wrap; align-items: end; gap: var(--ha-space-3, 12px); padding: var(--ha-space-3, 12px);
   border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px); }
 .editor .what { flex-basis: 100%; font-weight: var(--ha-font-weight-medium, 500); color: var(--primary-text-color);
@@ -202,6 +211,21 @@ svg.handles { z-index: 2; }
   background: var(--primary-color); color: var(--text-primary-color, #fff); }
 .editor button.plain { background: transparent; color: var(--primary-color); border-color: transparent; }
 .editor button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+/* A finger's reach round small things, their looks unchanged. */
+.o-reach { display: none; }
+@media (pointer: coarse) {
+  .bar { height: 44px; }
+  .floor-action, .offplan .chip, .editor button { position: relative; }
+  .floor-action::after, .offplan .chip::after, .editor button::after { content: ""; position: absolute; inset-inline: 0; inset-block: -6px; }
+  .offplan .chip::after { inset-block: -8px; }
+  .device::after { content: ""; position: absolute; inset: -7px; }
+  ::slotted([slot="actions"]), ::slotted([slot="ask"]) { --ha-button-height: 44px; }
+  .editor input:not([type="checkbox"]), .editor select, .offplan input, .offplan select { min-height: 44px; }
+  .editor label.check { min-height: 44px; }
+  .o-reach { display: inline; }
+  .outline-edit circle.o-reach { r: calc(22px * var(--unzoom, 1)); fill: transparent; stroke: none; }
+  .opening-edit polygon.o-reach { fill: transparent; stroke: transparent; stroke-width: calc(32px * var(--unzoom, 1)); }
+}
 .legend { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-4, 16px); font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { display: inline-block; width: 14px; height: 10px; border-radius: 3px; border: 1px solid var(--divider-color); }
@@ -222,7 +246,7 @@ svg.drawn { display: block; overflow: visible; }
 .room path { fill: var(--card-background-color, #fff); stroke: color-mix(in srgb, var(--primary-text-color) 42%, var(--card-background-color, #fff));
   stroke-width: 1.5; stroke-linejoin: miter; transition: fill 0.6s ease; }
 .room[data-area-id] { cursor: pointer; }
-.room[data-area-id]:hover path { stroke: var(--primary-text-color); }
+@media (hover: hover) { .room[data-area-id]:hover path { stroke: var(--primary-text-color); } }
 .room:focus { outline: none; }
 .room:focus-visible path { stroke: var(--primary-color); stroke-width: 3; }
 .room text { font-family: inherit; fill: var(--primary-text-color); text-anchor: middle; pointer-events: none; }
@@ -287,7 +311,8 @@ svg.drawn { display: block; overflow: visible; }
 /* Dragged onto another room: letting go here would be refused. */
 .room.selected.bad path { stroke: var(--error-color, #db4437); stroke-dasharray: 6 4; fill: color-mix(in srgb, var(--error-color, #db4437) 15%, var(--card-background-color, #fff)); }
 .outline-edit .o-wall { stroke: transparent; stroke-width: 16; stroke-linecap: round; cursor: move; touch-action: none; }
-.outline-edit .o-wall:hover, .outline-edit .o-wall.selected { stroke: color-mix(in srgb, var(--primary-color) 35%, transparent); }
+@media (hover: hover) { .outline-edit .o-wall:hover { stroke: color-mix(in srgb, var(--primary-color) 35%, transparent); } }
+.outline-edit .o-wall.selected { stroke: color-mix(in srgb, var(--primary-color) 35%, transparent); }
 .outline-edit .o-wall:focus { outline: none; }
 .outline-edit .o-wall:focus-visible { stroke: color-mix(in srgb, var(--primary-color) 55%, transparent); }
 .outline-edit .o-corner { fill: var(--card-background-color, #fff); stroke: var(--primary-color); stroke-width: 2.5; cursor: grab; touch-action: none; }
@@ -298,7 +323,7 @@ svg.drawn { display: block; overflow: visible; }
 /* Doors and windows being edited (#933): a grab area over each. */
 .opening-edit .o-opening { fill: var(--primary-color); fill-opacity: 0; stroke: var(--primary-color); stroke-opacity: 0; stroke-width: 2;
   cursor: grab; touch-action: none; }
-.opening-edit .o-opening:hover { fill-opacity: 0.15; stroke-opacity: 0.5; }
+@media (hover: hover) { .opening-edit .o-opening:hover { fill-opacity: 0.15; stroke-opacity: 0.5; } }
 .opening-edit .o-opening:focus { outline: none; }
 .opening-edit .o-opening:focus-visible { stroke-opacity: 1; stroke-width: 3; }
 .opening-edit .o-opening.selected { fill-opacity: 0.25; stroke-opacity: 1; }

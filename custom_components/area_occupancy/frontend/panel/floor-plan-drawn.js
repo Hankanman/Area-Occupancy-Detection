@@ -2,7 +2,8 @@
 
 import { coverageLegend } from "./floor-plan-coverage.js";
 import { floorView, floorsUpdate, focusedTab, hideElsewhere, houseMiddle, revealFloor } from "./floor-plan-floors.js";
-import { paint, seeInSide } from "./floor-plan-frame.js";
+import { paint, seeInSide, uncover } from "./floor-plan-frame.js";
+import { layoutLabels } from "./floor-plan-labels.js";
 import { liveLayer } from "./floor-plan-live.js";
 import { guideFloors, osmLayer, outlineLegend } from "./floor-plan-osm.js";
 import { moveBar, moving, osmMoveLayer } from "./floor-plan-osm-move.js";
@@ -26,6 +27,8 @@ const TYPED = ["length", "opening-width", "room-name", "add-name", "picture-leng
  * plan: room for the outside walls, a door swinging out, and a room dragged.
  */
 export const MARGIN = 1;
+/** Round it while a room is drawn (#942): the one time the plan is refitted. */
+const DRAW_MARGIN = 3;
 
 /**
  * The stored plan as it is (#970): each floor's rooms as their own
@@ -73,7 +76,8 @@ export function renderDrawn(el) {
   // stays put: one that followed the rooms would slide the plan about under
   // the pointer.
   if (floors.length && (!el._dragging || !el._frame)) {
-    const margin = Math.max(wall, MARGIN);
+    // Stacked, the frame grows round the corners instead (traceLayer.points).
+    const margin = Math.max(wall, el._trace && el._fills ? DRAW_MARGIN : MARGIN);
     const boxes = guideFloors(every, plan.building).map((floor) => {
       // Devices may be outside every room: the frame holds them too.
       const own = bounds([...floor.rooms.flatMap((r) => r.points), ...DRAWN_LAYERS.flatMap((layer) => layer.points?.(el, floor) ?? [])]);
@@ -118,10 +122,10 @@ export function renderDrawn(el) {
     const controls =
       (asked ? `<button type="button" class="floor-action" disabled>Re-sketch this floor</button>` : own) +
       (editing ? DRAWN_LAYERS.map((layer) => layer.title?.(el, floor) ?? "").join("") : "");
-    // Only looked at, its tab has named it already.
-    const named = floor.name && (floors.length < 2 || editing || el.devices);
+    // With tabs, they name it.
+    const named = floor.name && floors.length < 2;
     if (named || controls) {
-      tools += `<div class="floor-title" ${shown.aside(floor.id)}>${floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${escape(floor.name)}${controls}</div>`;
+      tools += `<div class="floor-title" ${shown.aside(floor.id)}>${named && floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${named ? escape(floor.name) : ""}${controls}</div>`;
     }
     const panels = (asked ? own : "") + DRAWN_LAYERS.map((layer) => (layer.above?.(el, floor) ?? "") + (layer.below?.(el, floor) ?? "")).join("");
     if (panels) beside += `<div ${shown.aside(floor.id)}>${panels}</div>`;
@@ -174,8 +178,8 @@ export function renderDrawn(el) {
   paint(el, {
     bar: tools,
     view: `<div class="floor-view">${shown.tabs}<div class="floors">${html.join("")}</div></div>`,
-    note: editing ? `<div class="note" role="status">${escape(el._note || "")}</div>` : "",
-    mid: bar + beside + foot,
+    // A refusal's reason heads what's picked, and sticks in view.
+    mid: (editing ? `<div class="note" role="status">${escape(el._note || "")}</div>` : "") + bar + beside + foot,
     foot: offplan + key,
   });
   el._fit();
@@ -184,6 +188,7 @@ export function renderDrawn(el) {
   hideElsewhere(el);
   el._owed = focusAfter;
   if (focusAfter) focusSoon(el, focusAfter);
+  uncover(el);
   const same = typed && typed.wall === el._outlineWall && typed.opening === el._opening && typed.room === el._outlineRoom;
   if (same) {
     const input = el.shadowRoot.querySelector(`input[name="${typed.name}"]`);
@@ -241,6 +246,8 @@ function updateRooms(el) {
     if (detail) detail.textContent = isRoom ? [state.label, pct].filter(Boolean).join(" · ") : pct;
     node.setAttribute("aria-label", `${node.dataset.areaName}: ${state.label}${pct ? `, ${pct}` : ""}`);
   }
+  // The words have changed width, perhaps.
+  layoutLabels(el);
 }
 
 /** One room: its outline, name and, if AOD tracks it, its figures. */

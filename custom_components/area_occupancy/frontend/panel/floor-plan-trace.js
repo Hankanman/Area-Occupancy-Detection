@@ -413,7 +413,10 @@ function onKey(el, event) {
     const origin = el._frames[trace.floor];
     const from = trace.cursor ?? trace.points[trace.points.length - 1] ?? [origin.x + origin.width / PX_PER_M / 2, origin.z + origin.height / PX_PER_M / 2];
     const step = event.shiftKey ? FINE : STEP;
-    trace.cursor = [mm(from[0] + dx * step), mm(from[1] + dz * step)];
+    // Where the plan fits its space, no further than what's in view.
+    const low = el._fills ? [origin.x, origin.z] : [-Infinity, -Infinity];
+    const high = el._fills ? [origin.x + origin.width / PX_PER_M, origin.z + origin.height / PX_PER_M] : [Infinity, Infinity];
+    trace.cursor = [dx, dz].map((d, axis) => mm(Math.min(high[axis], Math.max(low[axis], from[axis] + d * step))));
     const to = aimFromKeys(el, event.shiftKey);
     showCross(el);
     preview(el, to);

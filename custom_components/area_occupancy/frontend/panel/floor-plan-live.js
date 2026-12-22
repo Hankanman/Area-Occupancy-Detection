@@ -24,8 +24,6 @@ function paint(el) {
   const hass = el._hass;
   if (!hass?.states || !live(el)) return;
   let placed;
-  const readings = () => el.shadowRoot.querySelectorAll(".device .badge").length;
-  const had = readings();
   for (const node of el.shadowRoot.querySelectorAll(".device:not(.gone)")) {
     const before = shown.get(node);
     const same =
@@ -39,7 +37,7 @@ function paint(el) {
     show(node, look(hass, placement, ids));
   }
   // A reading that came or went changes what the names have to keep clear of.
-  if (el._drawn && readings() !== had) layoutLabels(el);
+  if (el._drawn) layoutLabels(el);
 }
 
 function show(node, face) {

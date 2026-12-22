@@ -6,6 +6,7 @@ import { GAP, PX_PER_M, box, centre, escape, roomState } from "./floor-plan-shar
 import { MARGIN } from "./floor-plan-drawn.js";
 import { floorView, floorsUpdate, focusedTab, hideElsewhere, houseMiddle } from "./floor-plan-floors.js";
 import { paint } from "./floor-plan-frame.js";
+import { layoutTiles } from "./floor-plan-labels.js";
 import {
   DOOR_WIDTH,
   MIN_ROOM_SIDE,
@@ -160,8 +161,8 @@ export function renderSketch(el) {
         return `<line class="handle ${w.vertical ? "v" : "h"}" data-wall="${i}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"></line>`;
       })
       .join("");
-    // Only looked at, its tab has named it already.
-    if (floor.name && (floors.length < 2 || el._editing)) {
+    // With tabs, they name it.
+    if (floor.name && floors.length < 2) {
       tools += `<div class="floor-title" ${view.aside(floor.floor_id)}>${floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${escape(floor.name)}</div>`;
     }
     return `
@@ -202,8 +203,7 @@ export function renderSketch(el) {
   paint(el, {
     bar: tools,
     view: `<div class="floor-view">${view.tabs}<div class="floors">${html.join("")}</div></div>`,
-    note: `<div class="note" role="status">${escape(el._note || "")}</div>`,
-    mid: editorForm(el, nameOf, measuredSet) || help,
+    mid: `<div class="note" role="status">${escape(el._note || "")}</div>` + (editorForm(el, nameOf, measuredSet) || help),
     foot: key,
   });
   el._fit();
@@ -232,6 +232,8 @@ export function updateSketch(el) {
     const name = tile.dataset.areaName;
     tile.setAttribute("aria-label", `${name}: ${state.label}${live ? `, ${Math.round(p * 100)}%` : ""}`);
   }
+  // The words have changed width, perhaps.
+  layoutTiles(el);
 }
 
 /** The measurements form's buttons. True when handled. */

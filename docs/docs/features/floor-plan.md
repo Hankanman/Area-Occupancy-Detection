@@ -19,7 +19,9 @@ Everyone signed in can look at the plan, open a room and use the devices on it. 
 
 ## The screen
 
-On a wide screen the whole floor is fitted to the space below the tabs, with no page scrolling. One row of buttons stands above the plan, with **Done** first while you are in a mode. Everything else is in a column on its right: the key, the rooms not on the plan, the settings of whatever you have selected, the device list, a picture's controls, the drawing panel and every question that wants an answer. A long column scrolls by itself. The plan stays the same size and in the same place while you change floors or modes. It changes only when the plan itself does, for instance when a room is moved past its edge or a picture is added.
+On a wide screen the whole floor is fitted to the space below the tabs, with no page scrolling. One row of buttons stands above the plan, with **Done** first while you are in a mode. Everything else is in a column on its right: the key, the rooms not on the plan, the settings of whatever you have selected, the device list, a picture's controls, the drawing panel and every question that wants an answer. A long column scrolls by itself. The plan stays the same size and in the same place while you change floors or modes. It changes only when the plan itself does, for instance when a room is moved past its edge or a picture is added, and while you [draw a room](#drawing-a-room-by-its-corners), when it draws back to leave 3 m round the house to draw in.
+
+Room names and their state are never drawn under 14 and 12 pixels. Where a room is too small for both, the state goes first, then the name is shortened. A name moves to stay clear of device icons; where it can't, an icon may be drawn a little to one side within its own room, except while you are placing devices. Its saved position doesn't change. On a touch screen, buttons, room corners and doors have a larger area to press than they look.
 
 ## Floors
 
@@ -124,6 +126,8 @@ A change that would make walls cross, or overlap another room, is refused with t
 ### Drawing a room by its corners
 
 While editing, **Draw a room** beside a floor's name lets you trace a room, over a picture or without one.
+
+The plan shrinks while you draw, so there is 3 m round the house to draw in, and returns to size when you finish or stop.
 
 1. Press each corner in turn. A line follows the pointer and shows the wall's length. Walls stay square to the one before, and corners line up with the walls and corners already there; hold **Shift** for any angle.
 2. Finish by pressing the first corner again, double-clicking or pressing Enter. If the closing wall is slightly off square, the last corner slides up to half a metre to square it, unless you placed it with Shift or against another room's wall. If it's still slanted, you're told.
@@ -321,7 +325,7 @@ A device with **no heading has no cone**, as nobody has said which way it faces 
 
 ![The floor plan on a phone](../images/floor-plan-phone.png){ width="300" }
 
-The floor buttons are above the plan, and what stands in the right-hand column on a wide screen is under it, with the selected thing's controls kept at the bottom of the screen. A plan too wide to read at the screen's width scrolls sideways, and opens on the house rather than the garden; once you have scrolled it, it stays where you put it. There is no pinch to zoom in the plan itself.
+The floor buttons are above the plan, and what stands in the right-hand column on a wide screen is under it, with the selected thing's controls kept at the bottom of the screen. Selecting a room scrolls it clear of them. A plan too wide to read at the screen's width scrolls sideways, and opens on the house rather than the garden; once you have scrolled it, it stays where you put it. There is no pinch to zoom in the plan itself.
 
 ## What's private
 

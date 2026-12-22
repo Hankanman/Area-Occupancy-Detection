@@ -7,6 +7,7 @@
 
 import { escape, redraft } from "./floor-plan-shared.js";
 import { coverageOn } from "./floor-plan-coverage.js";
+import { scroller } from "./floor-plan-frame.js";
 import { dragging } from "./floor-plan-outline.js";
 import { drawnFloors, shownPlain } from "./plan-geometry.js";
 import { deviceSelector, planPoint } from "./floor-plan-placements.js";
@@ -31,14 +32,12 @@ const FIELDS = {
 const HINT = `<p class="hint">Drag a device onto the plan, or select it and press the plan.</p>`;
 
 const style = sheet(`
-:host { display: flex; flex-direction: column; gap: var(--ha-space-3, 12px); height: 100%; min-height: 440px; overflow-y: auto;
+:host { display: flex; flex-direction: column; gap: var(--ha-space-3, 12px);
   color: var(--primary-text-color); font-size: var(--ha-font-size-m, 14px); }
 .box { border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px); padding: var(--ha-space-3, 12px); }
-/* Beside the plan the column is as high as it. The list gives up room to the
-   picked device's bar, which scrolls in itself when that isn't enough: the
-   column never scrolls the list's heading away. */
-.panel { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-3, 12px); align-items: end;
-  flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+/* Nothing here scrolls of itself: the place it stands in does. The hint, or
+   the picked device's bar, comes above the list. */
+.panel { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-3, 12px); align-items: end; order: -1; }
 [data-slot] { display: contents; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
 .what { flex-basis: 100%; font-weight: var(--ha-font-weight-medium, 500); overflow-wrap: anywhere; }
@@ -54,17 +53,19 @@ button { font: inherit; cursor: pointer; border-radius: var(--ha-border-radius-s
   background: transparent; color: var(--primary-color); min-height: 40px; padding: 6px 12px; }
 button.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); }
 input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
-.tray { display: flex; flex-direction: column; gap: var(--ha-space-2, 8px); flex: 1 0 0; min-height: min(340px, 100%); overflow-y: auto; }
+.tray { display: flex; flex-direction: column; gap: var(--ha-space-2, 8px); }
 .tray h3 { margin: 0; font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); }
-.filters { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); }
-.filters input { flex: 1 1 8em; min-width: 0; }
+.filters { display: flex; gap: var(--ha-space-2, 8px); }
+.filters input { flex: 1 1 0; min-width: 0; }
+.filters select { flex: 0 1 9em; min-width: 0; }
 .auto { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); }
 .ask { flex-basis: 100%; }
 .ask span { display: block; }
 [aria-disabled="true"] { opacity: 0.5; cursor: progress; }
-.list { overflow-y: auto; flex: 1; min-height: 0; overscroll-behavior: contain; }
 h4 { margin: var(--ha-space-3, 12px) 0 var(--ha-space-1, 4px); font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); }
-h5 { margin: var(--ha-space-2, 8px) 0 0; font-size: var(--ha-font-size-s, 12px); font-weight: normal; color: var(--secondary-text-color); }
+/* A row's icon says its kind: the heading is for screen readers, and the room
+   it would take is for devices. */
+h5 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
 ul { list-style: none; margin: 0; padding: 0; }
 li { display: flex; align-items: stretch; }
 .place { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); align-items: end; padding: var(--ha-space-2, 8px);
@@ -75,19 +76,26 @@ li { display: flex; align-items: stretch; }
 .row ha-icon { flex: none; --mdc-icon-size: 20px; color: var(--state-icon-color, #44739e); }
 .row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row small { display: block; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; }
-.row:hover, .row[aria-pressed="true"] { background: var(--secondary-background-color); }
+@media (hover: hover) { .row:hover { background: var(--secondary-background-color); } }
+.row[aria-pressed="true"] { background: var(--secondary-background-color); }
+@media (pointer: coarse) { button, input, select { min-height: 44px; } }
 .grip { flex: none; width: 44px; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none;
   color: var(--secondary-text-color); -webkit-user-select: none; user-select: none; }
 .ghost { position: fixed; z-index: 20; pointer-events: none; translate: -50% -50%; display: flex; gap: 6px; align-items: center;
   padding: 6px 12px; border-radius: 999px; white-space: nowrap; background: var(--card-background-color, #fff);
   border: 2px solid var(--primary-color); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); }
 .ghost.off { border-style: dashed; opacity: 0.7; }
-/* Below the plan: the bar comes first, the list lets the page scroll on past
-   its ends, and "Placing" stays on screen while the plan is pressed. */
-:host([below]) { height: auto; min-height: 0; overflow: visible; }
-:host([below]) .panel { order: -1; flex: none; overflow: visible; }
-:host([below]) .tray { flex: none; height: 70vh; min-height: 320px; }
-:host([below]) .list { overscroll-behavior: auto; }
+/* Below the plan "Placing" stays on screen while the plan is pressed. */
+/* A short screen: more of it for the devices. */
+@media (max-height: 800px) {
+  .box { padding: var(--ha-space-2, 8px); }
+  .auto .hint { display: none; }
+  h4 { margin-block-start: var(--ha-space-2, 8px); }
+  .row small { font-size: 11px; line-height: 1.2; }
+  .panel.box { border: 0; padding-block: 0; }
+}
+:host([below]) .tray { height: 70vh; min-height: 320px; }
+:host([below]) .list { flex: 1; min-height: 0; overflow-y: auto; }
 :host([below]) .place { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 30; border-inline-start: 0;
   border-block-start: 3px solid var(--primary-color); background: var(--card-background-color, #fff); box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.2); }
 `);
@@ -97,14 +105,6 @@ const option = (value, label, chosen) => `<option value="${escape(value)}"${valu
 /** How near the window's edge a drag scrolls the page, and by how much. */
 const EDGE = 90;
 const SCROLL_STEP = 14;
-
-/** What scrolls the plan: its nearest scrollable ancestor, through slots. */
-function scroller(node) {
-  for (let n = node; n; n = n.assignedSlot ?? n.parentNode ?? n.host) {
-    if (n.scrollHeight > n.clientHeight && /auto|scroll/.test(getComputedStyle(n).overflowY)) return n;
-  }
-  return document.scrollingElement;
-}
 
 class AodDeviceTray extends HTMLElement {
   constructor() {
@@ -615,11 +615,14 @@ class AodDeviceTray extends HTMLElement {
     }
   }
 
-  /** A device picked on the plan: its bar from the top, in the column if it's below. */
+  /** A device picked on the plan: the place beside it is scrolled to its bar. */
   showBar() {
+    // Below the plan, the page stays where it is.
+    if (this.hasAttribute?.("below")) return;
     const panel = this.shadowRoot.querySelector(".panel");
-    panel.scrollTop = 0;
-    this.scrollTop += panel.getBoundingClientRect().top - this.getBoundingClientRect().top;
+    const column = scroller(this);
+    if (column === globalThis.document?.scrollingElement) return;
+    column.scrollTop += panel.getBoundingClientRect().top - column.getBoundingClientRect().top;
   }
 
   /** From a device on the plan to its bar, without Tab through the whole list. */
