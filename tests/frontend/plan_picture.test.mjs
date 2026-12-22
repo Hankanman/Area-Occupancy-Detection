@@ -293,3 +293,9 @@ test("a floor with no room offers a picture, even on a home with nothing drawn",
   el._outlines = false;
   assert.equal(edit.foot(el, []), "");
 });
+
+test("a refusal shows among the picture's own controls", () => {
+  const el = element({ open: "g" });
+  el._note = "Couldn't save <that>";
+  assert.match(edit.below(el, { id: "g" }), /class="picture-note">Couldn&#39;t save &lt;that&gt;<|class="picture-note">Couldn't save &lt;that&gt;</);
+});

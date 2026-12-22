@@ -161,7 +161,9 @@ export function controls(el, floor) {
   const id = floor.id;
   const { mode, points = [], asking, busy } = el._pic ?? {};
   const picture = pictureOf(el, id);
-  const make = (title, hint, rest) => panel(id, floor.name, title, hint, rest);
+  // A refusal is said here too: the note over the plan can be out of sight.
+  const refused = el._note ? `<div class="picture-note">${escape(el._note)}</div>` : "";
+  const make = (title, hint, rest) => panel(id, floor.name, title, hint, `${rest}${refused}`);
   if (busy) return make("Picture", "Uploading…", "");
   if (!picture) {
     return make(

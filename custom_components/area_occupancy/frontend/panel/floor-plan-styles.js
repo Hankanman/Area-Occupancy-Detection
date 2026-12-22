@@ -245,6 +245,7 @@ svg.picture { pointer-events: none; }
 /* Names stay readable over whatever is drawn under them. */
 .with-picture .room text { paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 4px; }
 .picture-panel .what { flex-direction: column; align-items: flex-start; gap: 2px; }
+.picture-note { flex-basis: 100%; color: var(--error-color, #db4437); }
 .picture-edit .o-picture { fill: transparent; stroke: var(--primary-color); stroke-width: 1.5; stroke-dasharray: 6 4; }
 .picture-edit .o-picture.picking { cursor: crosshair; }
 .picture-edit .o-picture.moving { cursor: move; touch-action: none; fill: color-mix(in srgb, var(--primary-color) 8%, transparent); }
