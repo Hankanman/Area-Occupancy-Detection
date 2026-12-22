@@ -12,11 +12,19 @@ There are three ways to place one:
 
 - **Drag it** from the list onto the plan. By touch, drag it by the handle at the end of its row; held near the top or bottom of the screen, the page scrolls.
 - **Select it**, then press the plan where it is.
-- **Select it**, choose a room, and press **Place in room**. It goes to the room's middle, or the clearest spot if something is there already. This works with the keyboard alone.
+- **Select it**, choose a room, and press **Place in room**. It goes to the clearest spot in the room, clear of the room's name. This works with the keyboard alone.
 
 To move a device, drag it, or focus it and use the arrow keys (5 cm, or 1 cm with **Shift**). Press Enter on it to pick it, and again to go to its settings. Dragged off every floor, it goes back where it was. Press Delete to take it off the plan, and Escape to let it go, or to stop placing.
 
 Placing your first device can change how the tab looks: a sketched home is then drawn as the plan is, so that positions have rooms that stay put.
+
+## Auto-place
+
+Once devices have areas in Home Assistant, **Auto-place** puts each one that's in the list into its area's room, spread out and, where there's room, off the room's name. The button says how many it will place (1,000 at most in one go), and the search and kind filter limit it to what they show. Devices whose area has no room on the plan stay in the list, as does one with an entity already placed by hand.
+
+These positions are guesses, and are kept as guesses: their icons have a dashed outline, and anything reading the plan sees them marked. **Place in room** chooses a spot for you too, so it's marked the same way. Move a device to where it is, or select it and choose **It's right**.
+
+**Remove guesses** takes off the plan every guess that's still untouched. One you have moved, confirmed, or given a height, kind, heading, field of view or range stays, and so does anything another admin has done since.
 
 ## What you can say about a device
 

@@ -379,6 +379,7 @@ def placements_view(
                     "fov_default": own_fov is None and fov is not None,
                     "reach": reach if own_reach is None else own_reach,
                     "reach_default": own_reach is None and reach is not None,
+                    "estimated": item.get("estimated") is True,
                     "orphaned": orphaned,
                     "disabled": bool(
                         (entry and entry.disabled_by) or (device and device.disabled_by)

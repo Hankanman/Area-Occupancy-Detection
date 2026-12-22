@@ -141,3 +141,70 @@ test("a kind named like an object's own property is just an unknown kind", () =>
     assert.equal(usualHeight(kind, {}), null);
   }
 });
+
+const { MAX_AUTO, autoEligible, autoPlace, roomSpots, untouchedGuess } = await import(`${panel}/placement-edit.js`);
+const { labelPoint } = await import(`${panel}/plan-geometry.js`);
+
+const BUILDING = {
+  floors: [
+    { id: "g", rooms: [{ id: "a", area_id: "lounge", points: L_SHAPE }] },
+    { id: "up", rooms: [{ id: "b", area_id: "bed", points: SQUARE }] },
+  ],
+};
+
+test("auto-place puts each device in its area's room, and says how many it can't", () => {
+  const devices = [
+    ...Array.from({ length: 6 }, (_, i) => ({ device_id: `l${i}`, area_id: "lounge", kind: "light" })),
+    { device_id: "b0", area_id: "bed", kind: "motion" },
+    { device_id: "shed", area_id: "shed", kind: "light" },
+    { device_id: "loose", area_id: null, kind: "light" },
+    { device_id: "part", area_id: "bed", kind: "light", placed_entities: ["light.a"] },
+    { device_id: "there", area_id: "bed", kind: "light" },
+  ];
+  const on = [{ device_id: "there", floor_id: "g", x: 1, z: 1 }];
+  const { places, left } = autoPlace(BUILDING, on, devices);
+  assert.equal(left, 4);
+  assert.equal(autoEligible(BUILDING, on, devices).length, 7);
+  assert.deepEqual(places.map((p) => p.device_id).sort(), ["b0", "l0", "l1", "l2", "l3", "l4", "l5"]);
+  for (const p of places) {
+    const room = p.floor_id === "g" ? L_SHAPE : SQUARE;
+    assert.equal(p.floor_id, p.device_id === "b0" ? "up" : "g");
+    assert.ok(contains(room, p.x, p.z), `${p.device_id} at ${p.x}, ${p.z}`);
+  }
+  assert.equal(new Set(places.map((p) => `${p.floor_id} ${p.x} ${p.z}`)).size, 7);
+  // Clear of one already upstairs, put just where this one would have gone.
+  const bed = places.find((p) => p.device_id === "b0");
+  const again = autoPlace(BUILDING, [{ floor_id: "up", x: bed.x, z: bed.z }], devices).places.find((p) => p.device_id === "b0");
+  assert.ok(Math.hypot(again.x - bed.x, again.z - bed.z) > 1, `${again.x}, ${again.z}`);
+});
+
+test("auto-place takes a thousand at most", () => {
+  const devices = Array.from({ length: MAX_AUTO + 5 }, (_, i) => ({ device_id: `l${i}`, area_id: "bed" }));
+  const { places, left } = autoPlace(BUILDING, [], devices);
+  assert.deepEqual([MAX_AUTO, places.length, left], [1000, 1000, 5]);
+});
+
+test("a place in a room keeps off its name while there's room elsewhere", () => {
+  const box = (points, spot) => {
+    const [x, z] = labelPoint(points);
+    return Math.abs(spot[0] - x) < 1 && Math.abs(spot[1] - z) < 0.8;
+  };
+  for (const points of [SQUARE, L_SHAPE]) {
+    for (const count of [1, 5, 12]) {
+      const spots = roomSpots(points, [], count);
+      assert.equal(spots.length, count);
+      for (const spot of spots) assert.equal(box(points, spot), false, `${spot} hides the name`);
+    }
+  }
+  // A room that's all name still takes them.
+  assert.equal(roomSpots([[0, 0], [1.5, 0], [1.5, 1], [0, 1]], [], 3).length, 3);
+});
+
+test("a guess stops being one for the sweep once anything is said of it", () => {
+  const guess = { estimated: true, y: null, rotation: null, kind_default: true, fov: 110, fov_default: true, reach: 7, reach_default: true };
+  assert.equal(untouchedGuess(guess), true);
+  assert.equal(untouchedGuess({ ...guess, fov: null, fov_default: false, reach: null, reach_default: false }), true);
+  for (const said of [{ estimated: false }, { y: 0 }, { rotation: 0 }, { kind_default: false }, { fov_default: false }, { reach_default: false }]) {
+    assert.equal(untouchedGuess({ ...guess, ...said }), false, JSON.stringify(said));
+  }
+});

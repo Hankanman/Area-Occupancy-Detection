@@ -131,6 +131,7 @@ Devices on the plan. A device and one of its entities can both be placed.
 | `kind_assumed` | `true` when `kind` was worked out from its entities, not chosen by the user. |
 | `radios` | What it can do by radio, whatever its `kind`: any of `bluetooth_proxy`, `bluetooth`, `zigbee`, `zwave`, `thread`, `wifi_access_point`. Also open. Empty means none known. **To find Bluetooth scanners, look here, not at `kind`.** |
 | `x`, `z` | Where it is. Never `null`. |
+| `position_assumed` | `true` when auto-place guessed where it is and nobody has moved it or said it's right. |
 | `y` | Its height above its floor, or `null`. |
 | `rotation` | Its heading, from 0 up to 360, or `null`. Never assumed. |
 | `fov`, `reach` | Field of view in degrees and range in metres, or `null`. |

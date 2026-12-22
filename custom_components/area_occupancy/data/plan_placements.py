@@ -5,8 +5,10 @@ A placement is kept on a floor's ``placements`` list, in NeonPlan's fields:
 and only when the user set them, ``rotation`` (the heading), ``fov`` and
 ``reach`` (the range). AOD's own fields are ``id``, ``device_id``,
 ``entity_uid`` (the entity registry's id, so a renamed entity is still
-found) and ``kind``. One with an ``entity_id`` places that entity; one
-without places the whole device.
+found), ``kind`` and ``estimated``. One with an ``entity_id`` places that
+entity; one without places the whole device. ``estimated`` is there only
+while a position is the page's guess (auto-place), never the user's word:
+moving it, or saying it's right, drops the key.
 
 A position is where the device really is, so it need not be in any room. A
 placement belongs to its floor, not to a room: removing or reshaping a room
@@ -24,7 +26,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import math
 import re
-from typing import Any, Final
+from typing import Any, Final, cast
 from uuid import uuid4
 
 from .plan_links import dicts, finite
@@ -242,6 +244,10 @@ def set_placement(
         return building, None, "A kind is lower-case letters, numbers and _"
 
     placement = {**before, **fields, "id": placement_id}
+    # A new position is no longer the guess it may have been, unless it says so.
+    moved = "x" in fields or "z" in fields
+    if placement.get("estimated") is not True or (moved and "estimated" not in fields):
+        _ = placement.pop("estimated", None)
     if number(placement.get("x")) is None or number(placement.get("z")) is None:
         # One stored without a place it can be drawn at needs one first.
         return building, None, "It needs a floor and a place on it"
@@ -275,6 +281,32 @@ def remove_placement(
     if find_placement(building, placement_id) is None:
         return None
     return _with(building, placement_id)
+
+
+# What only a user says about a placement.
+_USER_SET: Final = ("y", "kind", "rotation", "fov", "reach")
+
+
+def remove_guesses(building: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """The plan without auto-place's guesses that nobody has touched since.
+
+    A guess somebody has given a height, kind, heading, field of view or
+    range is theirs now and stays. Returns the plan and the ids removed.
+    """
+    removed: list[str] = []
+    floors: list[dict[str, Any]] = []
+    for floor in building["floors"]:
+        kept: list[Any] = []
+        for item in cast("list[Any]", floor["placements"]):
+            placement = cast("dict[str, Any]", item if isinstance(item, dict) else {})
+            if placement.get("estimated") is True and all(
+                placement.get(key) is None for key in _USER_SET
+            ):
+                removed.append(str(placement.get("id")))
+            else:
+                kept.append(item)
+        floors.append({**floor, "placements": kept})
+    return {**building, "floors": floors}, removed
 
 
 def _with(

@@ -215,6 +215,7 @@ def _expected(home: dict[str, str]) -> dict[str, Any]:
         "reach": None,
         "reach_assumed": False,
         "rotation": None,
+        "position_assumed": False,
         "orphaned": False,
         "disabled": False,
     }

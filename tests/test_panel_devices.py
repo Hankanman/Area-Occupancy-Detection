@@ -421,9 +421,11 @@ async def test_device_commands(
         ("/save_placement", {"placement": new}),
         ("/delete_placement", {"placement_id": placement["id"]}),
         ("/list_unplaced", {}),
+        ("/save_placements", {"placements": [{**new, "x": 1, "z": 1}]}),
+        ("/remove_guesses", {}),
     ):
         reply = await call(command, **more)
-        assert reply["error"]["code"] == "read_only"
+        assert reply["error"]["code"] == "read_only", command
     neon_file.unlink()
 
     reply = await call("/delete_placement", placement_id=placement["id"])
@@ -709,3 +711,197 @@ async def test_two_saves_at_once_keep_both(
 
     placed = (await load(hass))["floors"][0]["placements"]
     assert sorted(p["device_id"] for p in placed) == sorted(lamps)
+
+
+async def test_placing_many_at_once_and_guessed_positions(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_read_only_access_token: str,
+    tmp_path: Path,
+) -> None:
+    """Auto-place's save, the guesses' mark and their removal (#936)."""
+    hass.config.config_dir = str(tmp_path)
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+    hue = _entry(hass, "hue")
+    one, two = (_device(hass, hue, key) for key in ("one", "two"))
+
+    async def call(command: str, using: Any = client, **more: Any) -> dict[str, Any]:
+        await using.send_json_auto_id({"type": f"{DOMAIN}/floor_plan{command}", **more})
+        return await using.receive_json()
+
+    async def placed() -> dict[str, dict[str, Any]]:
+        return {p["device_id"]: p for p in (await call(""))["result"]["placements"]}
+
+    assert (
+        await call("/save_outline", area_id=area_id, points=[[0, 0], [4, 0], [4, 4]])
+    )["success"]
+    floor_id = (await call(""))["result"]["building"]["floors"][0]["id"]
+    guess = {"floor_id": floor_id, "x": 3, "z": 1, "estimated": True}
+    batch = [{"device_id": device, **guess} for device in (one, one, "nothing", two)]
+    reply = (await call("/save_placements", placements=batch))["result"]
+    assert reply["refused"] == [
+        {"device_id": one, "reason": "That device is already on the plan"},
+        {"device_id": "nothing", "reason": "No such device"},
+    ]
+    now = await placed()
+    assert [now[one]["id"], now[two]["id"]] == reply["ids"]
+    assert now[one]["estimated"] is True
+
+    # A height says nothing about where it is; a move, or "it's right", does.
+    await call("/save_placement", placement={"id": now[one]["id"], "y": 2})
+    assert (await placed())[one]["estimated"] is True
+    await call("/save_placement", placement={"id": now[one]["id"], "x": 2})
+    await call("/save_placement", placement={"id": now[two]["id"], "estimated": False})
+    after = await placed()
+    assert [after[d]["estimated"] for d in (one, two)] == [False, False]
+    stored = await panel_floor_plan._load_building(hass)  # noqa: SLF001
+    assert not [p for p in stored["floors"][0]["placements"] if "estimated" in p]
+
+    # A bulk save brings a renamed entity's stored id up to date too.
+    three = _device(hass, hue, "three")
+    light = _entity(hass, "hue", "light", "bulb", three)
+    part = {"device_id": three, "entity_id": light.entity_id, **guess}
+    assert (await call("/save_placement", placement=part))["success"]
+    _ = er.async_get(hass).async_update_entity(
+        light.entity_id, new_entity_id="light.renamed"
+    )
+    four = _device(hass, hue, "four")
+    assert (await call("/save_placements", placements=[{"device_id": four, **guess}]))[
+        "success"
+    ]
+    stored = await panel_floor_plan._load_building(hass)  # noqa: SLF001
+    assert "light.renamed" in [
+        p.get("entity_id") for p in stored["floors"][0]["placements"]
+    ]
+
+    reader = await hass_ws_client(hass, hass_read_only_access_token)
+    for command, more in (
+        ("/save_placements", {"placements": batch}),
+        ("/remove_guesses", {}),
+    ):
+        answer = await call(command, reader, **more)
+        assert answer["error"]["code"] == "unauthorized"
+
+
+async def test_removing_guesses_keeps_what_anyone_has_touched(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    tmp_path: Path,
+) -> None:
+    """Only a guess nobody has said anything about goes (#936)."""
+    hass.config.config_dir = str(tmp_path)
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+    hue = _entry(hass, "hue")
+
+    async def call(command: str, **more: Any) -> dict[str, Any]:
+        await client.send_json_auto_id(
+            {"type": f"{DOMAIN}/floor_plan{command}", **more}
+        )
+        return await client.receive_json()
+
+    assert (
+        await call("/save_outline", area_id=area_id, points=[[0, 0], [9, 0], [9, 9]])
+    )["success"]
+    floor_id = (await call(""))["result"]["building"]["floors"][0]["id"]
+    said = {"y": 1, "kind": "light", "rotation": 90, "fov": 100, "reach": 3}
+    names = ["untouched", "confirmed", "moved", "sure", *said]
+    devices = {name: _device(hass, hue, name) for name in names}
+    batch = [
+        {
+            "device_id": device,
+            "floor_id": floor_id,
+            "x": 3 + i / 2,
+            "z": 1,
+            "estimated": name != "sure",
+        }
+        for i, (name, device) in enumerate(devices.items())
+    ]
+    ids = dict(
+        zip(
+            names,
+            (await call("/save_placements", placements=batch))["result"]["ids"],
+            strict=True,
+        )
+    )
+    await call(
+        "/save_placement", placement={"id": ids["confirmed"], "estimated": False}
+    )
+    await call("/save_placement", placement={"id": ids["moved"], "x": 4})
+    for name, value in said.items():
+        await call("/save_placement", placement={"id": ids[name], name: value})
+
+    reply = await call("/remove_guesses")
+    assert reply["result"]["placement_ids"] == [ids["untouched"]]
+    left = {p["id"] for p in (await call(""))["result"]["placements"]}
+    assert left == set(ids.values()) - {ids["untouched"]}
+    assert (await call("/remove_guesses"))["result"]["placement_ids"] == []
+
+
+async def test_bulk_commands_have_a_limit_a_lock_and_refuse_neonplan(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    tmp_path: Path,
+) -> None:
+    """A thousand at most, one writer at a time, and only on AOD's own plan."""
+    hass.config.config_dir = str(tmp_path)
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    one = {"device_id": "d", "floor_id": "f", "x": 1, "z": 1}
+
+    async def call(command: str, **more: Any) -> dict[str, Any]:
+        await client.send_json_auto_id(
+            {"type": f"{DOMAIN}/floor_plan{command}", **more}
+        )
+        return await client.receive_json()
+
+    too_many = await call("/save_placements", placements=[one] * 1001)
+    assert too_many["error"]["code"] == "invalid_format"
+    assert (await call("/save_placements", placements=[one] * 1000))["success"]
+
+    lock = panel_floor_plan._floor_plan_lock(hass)  # noqa: SLF001
+    for command, more in (
+        ("/save_placements", {"placements": [one]}),
+        ("/remove_guesses", {}),
+    ):
+        async with lock:
+            await client.send_json_auto_id(
+                {"type": f"{DOMAIN}/floor_plan{command}", **more}
+            )
+            waiting = asyncio.ensure_future(client.receive_json())
+            done, _ = await asyncio.wait([waiting], timeout=0.2)
+            assert not done, f"{command} didn't wait for the lock"
+        assert (await waiting)["success"]
