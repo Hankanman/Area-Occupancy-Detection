@@ -7,6 +7,7 @@
 // areas (area ids, for who's on it)}, listed top floor first.
 
 import { escape } from "./floor-plan-shared.js";
+import { HOME_FLOOR } from "./room-edit.js";
 
 export const STORE = "area-occupancy-floor";
 /** A plan shrinks this far to fit; below, it scrolls, as text can't be read. */
@@ -41,8 +42,8 @@ function remember(floor) {
   }
 }
 
-/** Where areas on no floor go: the sketch's group, and the drawn plan's. */
-const NO_FLOORS = new Set(["__no_floor__", "aod-home"]);
+/** Where areas on no floor go: the sketch's group, or the drawn plan's. */
+const noFloor = (f) => f.id === "__no_floor__" || (!f.ha && HOME_FLOOR.test(f.id));
 
 /**
  * The ground floor: the lowest at level 0 or above, else the lowest. A floor
@@ -50,7 +51,7 @@ const NO_FLOORS = new Set(["__no_floor__", "aod-home"]);
  * sketch and the drawn plan agree whatever order they list floors in.
  */
 function ground(floors) {
-  const real = floors.filter((f) => !NO_FLOORS.has(f.id));
+  const real = floors.filter((f) => !noFloor(f));
   const at = (f) => f.level ?? 0;
   const order = (real.length ? real : [...floors]).sort(
     (a, b) => at(a) - at(b) || (a.level == null) - (b.level == null) || String(a.name).localeCompare(String(b.name))
@@ -117,9 +118,11 @@ export function floorsUpdate(el) {
 function subject(el) {
   if (el._drawn) {
     if (!el._outlines || (!el._outlineRoom && !el._opening)) return null;
-    const holds = (f) =>
-      (f.rooms || []).some((r) => r.id === el._outlineRoom) || (el._opening && (f.openings || []).some((o) => o.id === el._opening));
-    return el._plan?.building?.floors.find(holds)?.id ?? null;
+    const holding = (key, id) => el._plan?.building?.floors.find((f) => (f[key] || []).some((item) => item.id === id))?.id;
+    // An opening's bar goes before the picked room's, which may be on another
+    // floor. One only drafted is where its room is.
+    const opening = el._opening ? (holding("openings", el._opening) ?? holding("rooms", el._openingDraft?.room_id)) : null;
+    return opening ?? holding("rooms", el._outlineRoom) ?? null;
   }
   return el._editing && el._selected ? el._floorOf.get(el._selected) : null;
 }

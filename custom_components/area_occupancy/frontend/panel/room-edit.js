@@ -5,7 +5,7 @@ import { OUTDOOR_PURPOSES } from "./floor-layout.js";
 import { newRoom } from "./outline-edit.js";
 
 /** The server's floor for areas on no Home Assistant floor. */
-const HOME_FLOOR = /^aod-home(-\d+)?$/;
+export const HOME_FLOOR = /^aod-home(-\d+)?$/;
 /** How far apart floors stand when only their level is known (metres). */
 const STOREY = 2.5;
 
