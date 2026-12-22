@@ -31,14 +31,19 @@ from .osm_geometry import (
 from .plan_shapes import MIN_EDGE, outline_problem
 
 SEARCH_RADIUS: Final = 50
+# The server is sent the place rounded (about 11 m), and asked for a circle
+# wide enough that nothing within SEARCH_RADIUS of the exact place is missed:
+# rounding moves it 7.9 m at the most.
+SENT_DECIMALS: Final = 4
+_ASKED_RADIUS: Final = 60
 # A corner this close to the straight wall without it says nothing. No less
 # than the shortest wall a plan holds, or a small step drops the whole house.
 SIMPLIFY_TOLERANCE: Final = MIN_EDGE
 MAX_CANDIDATES: Final = 20
 _MIN_AREA: Final = 10.0
 _MAX_AREA: Final = 5000.0
-# Further than this from the searched point is no building near it.
-_MAX_DISTANCE: Final = 500.0
+# No corner of a building near the point is further off than this.
+_MAX_REACH: Final = 1000.0
 # Bounds on the work a reply can ask for.
 _MAX_ELEMENTS: Final = 500
 _MAX_MEMBERS: Final = 100
@@ -81,7 +86,8 @@ class Candidate:
 
 def build_query(lat: float, lon: float) -> str:
     """The Overpass QL for the buildings around a point, with their geometry."""
-    around = f"(around:{SEARCH_RADIUS},{lat:.6f},{lon:.6f})"
+    place = f"{lat:.{SENT_DECIMALS}f},{lon:.{SENT_DECIMALS}f}"
+    around = f"(around:{_ASKED_RADIUS},{place})"
     return (
         "[out:json][timeout:20][maxsize:16777216];"
         f'(way["building"]{around};relation["building"]{around};);'
@@ -241,7 +247,7 @@ def candidates(footprints: list[Footprint], lat: float, lon: float) -> list[Cand
     near: list[tuple[bool, float, int, Footprint, Ring]] = []
     for index, footprint in enumerate(footprints):
         # The far side of the Earth projects near too, so check through it first.
-        if any(frame.chord(*p) > 2 * _MAX_DISTANCE for p in footprint.ring):
+        if any(frame.chord(*p) > _MAX_REACH for p in footprint.ring):
             continue
         world: Ring = []
         for place in footprint.ring:
@@ -254,8 +260,9 @@ def candidates(footprints: list[Footprint], lat: float, lon: float) -> list[Cand
         if len(world) < 3:
             continue
         distance = distance_from_origin(world)
-        if distance <= _MAX_DISTANCE:
-            near.append((not contains_origin(world), distance, index, footprint, world))
+        inside = contains_origin(world)
+        if inside or distance <= SEARCH_RADIUS:
+            near.append((not inside, distance, index, footprint, world))
     # By outline: one building is often both a way and a relation.
     found: dict[frozenset[tuple[float, ...]], Candidate] = {}
     for *_, footprint, world in sorted(near, key=lambda item: item[:3]):
@@ -274,6 +281,40 @@ def candidates(footprints: list[Footprint], lat: float, lon: float) -> list[Cand
     return list(found.values())
 
 
+def _middle(points: list[list[float]]) -> tuple[float, float]:
+    """The middle of the box round these corners."""
+    xs, zs = [p[0] for p in points], [p[1] for p in points]
+    return (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
+
+
+def _placed(
+    plan: dict[str, Any], candidate: Candidate
+) -> tuple[list[list[float]], tuple[float, float]]:
+    """The outline's corners and the origin's place, over the rooms if any.
+
+    Centred on the lowest floor that has rooms indoors; without one, the
+    outline's top left is the plan's origin.
+    """
+    for floor in plan["floors"]:
+        corners = [
+            point
+            for room in floor["rooms"]
+            if not room.get("outdoor")
+            for point in room["points"]
+        ]
+        if corners:
+            break
+    else:
+        return candidate.points, candidate.anchor
+    (rx, rz), (ox, oz) = _middle(corners), _middle(candidate.points)
+    dx, dz = to_mm(rx - ox), to_mm(rz - oz)
+    points = [[to_mm(x + dx), to_mm(z + dz)] for x, z in candidate.points]
+    # The new origin, seen from the old one, back in the world.
+    ((east, north),) = turn([(-dx, -dz)], candidate.north)
+    lat, lon = Frame(*candidate.anchor).to_degrees(east, north)
+    return points, (round(lat, 7), round(lon, 7))
+
+
 def set_outline_from(building: dict[str, Any], candidate: Candidate) -> dict[str, Any]:
     """The plan with this building's outline, north and anchor. No room moves."""
     plan = clean_building(building)
@@ -281,8 +322,9 @@ def set_outline_from(building: dict[str, Any], candidate: Candidate) -> dict[str
     # Replacing an outline: keep what was there before the first one.
     if (old := plan.get(OSM_OUTLINE_KEY)) is not None and old.get("north") == before:
         before = old.get("north_before", 0.0)
+    points, anchor = _placed(plan, candidate)
     plan[OSM_OUTLINE_KEY] = {
-        "points": candidate.points,
+        "points": points,
         "source": OSM_SOURCE,
         "starting_point": True,
         # ``settings.north`` is 0 when nobody set it; here it is really known.
@@ -292,7 +334,7 @@ def set_outline_from(building: dict[str, Any], candidate: Candidate) -> dict[str
         "holes_dropped": candidate.holes_dropped,
     }
     plan["settings"]["north"] = candidate.north
-    plan["geo"] = {"lat": candidate.anchor[0], "lon": candidate.anchor[1]}
+    plan["geo"] = {"lat": anchor[0], "lon": anchor[1]}
     return plan
 
 

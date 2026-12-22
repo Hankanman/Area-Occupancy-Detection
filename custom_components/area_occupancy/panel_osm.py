@@ -166,6 +166,21 @@ def _listed(index: int, candidate: Candidate) -> dict[str, Any]:
     return {"candidate_id": index, **listed}
 
 
+def _known(
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    schema: VolDictType,
+) -> bool:
+    """Refuse a key the command doesn't take, naming it and never its value."""
+    taken = {"id", *(str(key) for key in schema if key is not vol.Extra)}
+    if unknown := sorted(set(msg) - taken):
+        connection.send_error(
+            msg["id"], "invalid_format", f"Unknown key: {', '.join(unknown)}"
+        )
+        return False
+    return True
+
+
 def _loaded(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
@@ -193,14 +208,20 @@ async def _own_plan(
     return True
 
 
-_LOOKUP_SCHEMA: VolDictType = {
-    vol.Required("type"): f"{DOMAIN}/floor_plan/osm_lookup",
-    vol.Optional("consent", default=False): bool,
-    # Checked by hand: a schema error would repeat the value into the log.
-    vol.Optional("latitude"): object,
-    vol.Optional("longitude"): object,
-    vol.Optional("server"): object,
-}
+# VolDictType has no word for vol.Extra, hence the casts.
+_LOOKUP_SCHEMA: VolDictType = cast(
+    "VolDictType",
+    {
+        vol.Required("type"): f"{DOMAIN}/floor_plan/osm_lookup",
+        # Checked by hand, unknown keys too: a schema error repeats the value
+        # into the log.
+        vol.Optional("consent", default=False): object,
+        vol.Optional("latitude"): object,
+        vol.Optional("longitude"): object,
+        vol.Optional("server"): object,
+        vol.Extra: object,
+    },
+)
 
 
 @websocket_command(_LOOKUP_SCHEMA)
@@ -212,6 +233,8 @@ async def ws_osm_lookup(
     msg: dict[str, Any],
 ) -> None:
     """The buildings OpenStreetMap has around a point, nearest first."""
+    if not _known(connection, msg, _LOOKUP_SCHEMA):
+        return
     if msg["consent"] is not True:
         connection.send_error(
             msg["id"],
@@ -250,11 +273,15 @@ async def ws_osm_lookup(
     )
 
 
-_ACCEPT_SCHEMA: VolDictType = {
-    vol.Required("type"): f"{DOMAIN}/floor_plan/osm_accept",
-    vol.Required("lookup_id"): str,
-    vol.Required("candidate_id"): vol.All(int, vol.Range(min=0)),
-}
+_ACCEPT_SCHEMA: VolDictType = cast(
+    "VolDictType",
+    {
+        vol.Required("type"): f"{DOMAIN}/floor_plan/osm_accept",
+        vol.Required("lookup_id"): str,
+        vol.Required("candidate_id"): vol.All(int, vol.Range(min=0)),
+        vol.Extra: object,
+    },
+)
 
 
 @websocket_command(_ACCEPT_SCHEMA)
@@ -266,6 +293,8 @@ async def ws_osm_accept(
     msg: dict[str, Any],
 ) -> None:
     """Keep one building of the last lookup as the plan's outline."""
+    if not _known(connection, msg, _ACCEPT_SCHEMA):
+        return
     if not await _own_plan(hass, connection, msg):
         return
     lookup_id, found = hass.data.get(_LOOKUP, (None, []))
@@ -286,9 +315,13 @@ async def ws_osm_accept(
     )
 
 
-_REMOVE_SCHEMA: VolDictType = {
-    vol.Required("type"): f"{DOMAIN}/floor_plan/osm_remove",
-}
+_REMOVE_SCHEMA: VolDictType = cast(
+    "VolDictType",
+    {
+        vol.Required("type"): f"{DOMAIN}/floor_plan/osm_remove",
+        vol.Extra: object,
+    },
+)
 
 
 @websocket_command(_REMOVE_SCHEMA)
@@ -300,6 +333,8 @@ async def ws_osm_remove(
     msg: dict[str, Any],
 ) -> None:
     """Take OpenStreetMap's outline, and the anchor, off the plan."""
+    if not _known(connection, msg, _REMOVE_SCHEMA):
+        return
     # Even while NeonPlan's plan is drawn: this only takes our own data away.
     if not _loaded(hass, connection, msg):
         return

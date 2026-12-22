@@ -180,8 +180,8 @@ def test_projection_directions_south_of_the_equator_and_across_180() -> None:
 def test_query_asks_for_buildings_with_their_geometry() -> None:
     query = build_query(-42.0, -123.5)
     assert query.startswith("[out:json][timeout:20]")
-    assert 'way["building"](around:50,-42.000000,-123.500000);' in query
-    assert 'relation["building"](around:50,-42.000000,-123.500000);' in query
+    assert 'way["building"](around:60,-42.0000,-123.5000);' in query
+    assert 'relation["building"](around:60,-42.0000,-123.5000);' in query
     assert query.endswith("out geom;")
 
 
@@ -521,7 +521,7 @@ def test_labels_are_bounded_and_printable() -> None:
 
 
 def test_no_more_than_the_most_candidates() -> None:
-    elements = [_way(_box(4, 4, east=i * 6)) for i in range(40)]
+    elements = [_way(_box(4, 4, east=i)) for i in range(40)]
     assert len(_find(elements)) == osm_outline.MAX_CANDIDATES
 
 
@@ -539,7 +539,8 @@ def test_the_outline_survives_cleaning_and_moves_no_room() -> None:
     plan = set_outline_from(before, found)
     assert plan["floors"] == before["floors"]
     assert plan["settings"]["north"] == found.north
-    assert plan["geo"] == {"lat": found.anchor[0], "lon": found.anchor[1]}
+    # The outline is centred on the rooms, so the origin is not its corner.
+    assert plan["geo"] != {"lat": found.anchor[0], "lon": found.anchor[1]}
     assert clean_building(clean_building(plan)) == plan
     outline = plan["osm_outline"]
     assert (outline["source"], outline["starting_point"]) == ("OpenStreetMap", True)
@@ -548,7 +549,7 @@ def test_the_outline_survives_cleaning_and_moves_no_room() -> None:
     assert page["osm_outline"]["attribution"] == OSM_ATTRIBUTION
     assert page["osm_outline"]["attribution_url"].startswith("https://")
     assert "geo" not in page
-    assert str(found.anchor[0]) not in json.dumps(page)
+    assert str(plan["geo"]["lat"]) not in json.dumps(page)
 
     removed = remove_outline_from(plan)
     assert removed == before
@@ -563,3 +564,56 @@ def test_the_outline_survives_cleaning_and_moves_no_room() -> None:
 @pytest.mark.parametrize("outline", [None, "x", {}, {"points": [[0, 0]]}])
 def test_a_damaged_outline_is_dropped(outline: object) -> None:
     assert "osm_outline" not in clean_building({"osm_outline": outline})
+
+
+def test_only_buildings_within_reach_of_the_exact_place() -> None:
+    found = _find([_way(_box(4, 4, east=51.9)), _way(_box(4, 4, east=52.1))])
+    assert [c.distance_m for c in found] == [49.9]
+
+
+def test_the_circle_asked_for_covers_the_one_wanted() -> None:
+    """Rounding moves the point, never further than the wider circle allows."""
+    for lat in (0.00005, -42.12345, 59.99995):
+        query = build_query(lat, -123.65435)
+        radius, sent_lat, sent_lon = query.split("around:")[1].split(")")[0].split(",")
+        moved = _vincenty((lat, -123.65435), (float(sent_lat), float(sent_lon)))
+        assert moved + 50 <= float(radius)
+
+
+def _world(plan: dict[str, Any], point: list[float]) -> tuple[float, float]:
+    """A point of the plan as a latitude and longitude."""
+    ((east, north),) = turn([(point[0], point[1])], plan["settings"]["north"])
+    return Frame(plan["geo"]["lat"], plan["geo"]["lon"]).to_degrees(east, north)
+
+
+def test_the_outline_is_centred_on_the_lowest_rooms_and_the_anchor_follows() -> None:
+    (found,) = _find([_way(_bearing(_box(6, 12), 30))])
+
+    def room(room_id: str, x: float, z: float, **more: Any) -> dict[str, Any]:
+        points = [[x, z], [x + 4, z], [x + 4, z + 2], [x, z + 2]]
+        return {"id": room_id, "points": points, **more}
+
+    building: dict[str, Any] = {
+        "floors": [
+            {"id": "up", "elevation": 2.5, "rooms": [room("u", 90, 90)]},
+            {"id": "cellar", "elevation": -2.5, "rooms": []},
+            {
+                "id": "ground",
+                "elevation": 0,
+                # A garden says nothing about where the house is.
+                "rooms": [room("g", 20, 30), room("y", -60, 0, outdoor=True)],
+            },
+        ]
+    }
+    bare = set_outline_from(empty_building(), found)
+    plan = set_outline_from(building, found)
+    before, after = bare["osm_outline"]["points"], plan["osm_outline"]["points"]
+    xs, zs = [p[0] for p in after], [p[1] for p in after]
+    assert ((min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2) == pytest.approx(
+        (22, 31), abs=0.002
+    )
+    assert plan["floors"] == clean_building(building)["floors"]
+    assert plan["geo"] != bare["geo"]
+    for old, new in zip(before, after, strict=True):
+        # The same corner of the house is still at the same place on Earth.
+        assert _world(plan, new) == pytest.approx(_world(bare, old), abs=3e-7)

@@ -85,7 +85,11 @@ async def test_look_up_accept_and_remove(
     assert aioclient_mock.call_count == 1
     _, url, data, headers = aioclient_mock.mock_calls[0]
     assert str(url) == DEFAULT_SERVER
-    assert "(around:50,-42.123456,-123.654321)" in data["data"]
+    assert "(around:60,-42.1235,-123.6543)" in data["data"]
+    # The exact place is nowhere in what was sent.
+    sent = f"{url} {data} {headers}"
+    assert "42.12345" not in sent
+    assert "123.6543" + "2" not in sent
     assert headers == {"User-Agent": USER_AGENT}
     assert USER_AGENT.startswith("AreaOccupancyDetection/")
     result = reply["result"]
@@ -308,3 +312,32 @@ async def test_redirects_are_not_followed(send: Any) -> None:
     session.post.assert_called_once()
     assert session.post.call_args.kwargs["allow_redirects"] is False
     assert session.post.call_args.kwargs["timeout"].total == 30
+
+
+@pytest.mark.parametrize(
+    ("command", "more"),
+    [
+        (LOOKUP, {"consent": True}),
+        (f"{DOMAIN}/floor_plan/osm_accept", {"lookup_id": "x", "candidate_id": 0}),
+        (f"{DOMAIN}/floor_plan/osm_remove", {}),
+    ],
+)
+async def test_an_unknown_key_is_named_but_its_value_never_logged(
+    send: Any,
+    aioclient_mock: Any,
+    caplog: pytest.LogCaptureFixture,
+    command: str,
+    more: dict[str, Any],
+) -> None:
+    reply = await send(command, **more, lat=LAT)
+    assert reply["error"] == {"code": "invalid_format", "message": "Unknown key: lat"}
+    assert "42.12" not in caplog.text
+    assert aioclient_mock.call_count == 0
+
+
+async def test_a_consent_that_is_not_true_is_not_repeated(
+    send: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    reply = await send(LOOKUP, consent=f"{LAT}")
+    assert reply["error"]["code"] == "consent_required"
+    assert "42.12" not in caplog.text

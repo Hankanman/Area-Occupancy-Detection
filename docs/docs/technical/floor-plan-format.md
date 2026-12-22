@@ -256,7 +256,7 @@ An administrator can ask AOD to find the house on [OpenStreetMap](https://www.op
 
 | Field | Meaning |
 |---|---|
-| `points` | The outer walls, in the plan's metres, from the top left of the outline's bounding box (so the plan's origin is that corner, and `geo` is where it is). |
+| `points` | The outer walls, in the plan's metres, centred on the rooms indoors on the lowest floor that has any, else with the top left of the outline's bounding box at the plan's origin. `geo` is where the origin is. |
 | `north` | The `settings.north` the outline was drawn with. `settings.north` is 0 when nobody set it; this one is known. |
 | `squared` | The walls have one clear direction, and `north` turns them square to the page, by no more than 45 degrees either way. Without one (a round building) the outline is drawn north up. |
 | `holes_dropped` | The building has courtyards, which aren't kept. |
@@ -274,7 +274,7 @@ Nothing is sent unless an administrator says yes to that lookup. It never runs o
 
 | | |
 |---|---|
-| **What is sent** | A location (Home Assistant's home location, or a point you pick) and a request for the buildings within 50 m of it. The server also sees your internet address and which version of AOD is asking. No name, address or account. |
+| **What is sent** | A location (Home Assistant's home location, or a point you pick) rounded to 4 decimal places, about 11 m, and a request for the buildings within 60 m of that. Home Assistant then keeps those within 50 m of the exact place, and measures the distances from it. The server also sees your internet address and which version of AOD is asking. No name, address or account. |
 | **To whom** | One public Overpass server, over HTTPS: `overpass.private.coffee` unless you give another. Its operator has their own privacy and logging practices. |
 | **When** | Once, each time you ask. |
 | **What is kept** | Only if you accept a building: its outline, north and the anchor, in AOD's plan file in Home Assistant (and so in its backups). The other buildings, their house numbers and names are held in memory until you accept one, remove the outline, look again or restart. |
