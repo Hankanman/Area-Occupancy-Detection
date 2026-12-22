@@ -2,6 +2,7 @@
 
 import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-plan-opening-edit.js";
 import { openingsLayer } from "./floor-plan-openings.js";
+import { focusedDevice, placementsLayer } from "./floor-plan-placements.js";
 import { focusedHandle, keptFloors, outlineBar, outlineLayer } from "./floor-plan-outline.js";
 import { pictureEditLayer, pictureLayer } from "./floor-plan-picture.js";
 import { floorControls, resketchLayer } from "./floor-plan-resketch.js";
@@ -32,7 +33,7 @@ export function renderDrawn(el) {
       : null;
   // `_owed`: focus sent somewhere that couldn't take it yet.
   const due = editing ? DRAWN_LAYERS.map((layer) => layer.focus?.(el)).find(Boolean) : null;
-  const focusAfter = typed ? null : due ?? el._focusAfter ?? (editing ? (focusedHandle(el) ?? el._owed) : null);
+  const focusAfter = typed ? null : due ?? el._focusAfter ?? (editing ? (focusedHandle(el) ?? el._owed) : el.devices ? (focusedDevice(el) ?? el._owed) : null);
   el._focusAfter = null;
   // The room and the opening being edited, as they're being drawn.
   const shaped = el._outlinePoints
@@ -56,8 +57,9 @@ export function renderDrawn(el) {
     // While something is dragged the frame stays put: one that followed the
     // rooms would slide the plan about under the pointer.
     if (!el._dragging || !el._frames[floor.id]) {
+      // Devices may be outside every room: the frame holds them too.
       const own = bounds([...floor.rooms.flatMap((r) => r.points), ...DRAWN_LAYERS.flatMap((layer) => layer.points?.(el, floor) ?? [])]);
-      const margin = Math.max(wall, ...DRAWN_LAYERS.map((layer) => layer.margin?.(floor, wall) ?? 0)) + (editing ? EDIT_MARGIN : 0);
+      const margin = Math.max(wall, ...DRAWN_LAYERS.map((layer) => layer.margin?.(floor, wall) ?? 0)) + (editing ? EDIT_MARGIN : el.devices ? 0.5 : 0);
       el._frames[floor.id] = {
         x: own.minX - margin,
         z: own.minZ - margin,
@@ -85,6 +87,7 @@ export function renderDrawn(el) {
                 ${DRAWN_LAYERS.map((layer) => layer.svg?.(el, view) ?? "").join("\n                ")}
               </svg>
               <svg class="links pulses" width="${width}" height="${height}" aria-hidden="true"></svg>
+              ${DRAWN_LAYERS.map((layer) => layer.html?.(el, view) ?? "").join("")}
             </div>
           </div>
           ${DRAWN_LAYERS.map((layer) => layer.below?.(el, floor) ?? "").join("")}
@@ -258,6 +261,7 @@ const roomsLayer = {
  * - `svg(el, view)`: its markup for one floor, normally one `<g>` with a class
  *   of its own. `view` is {floor (from drawnFloors), px ([x, z] metres to
  *   pixels), origin, wall (thickness, metres), editing}.
+ * - `html(el, view)`: markup over the SVG, for what isn't drawn in it.
  * - `margin(floor, wall)`: metres it needs drawn round the floor's rooms.
  * - `points(el, floor)`: places ([x, z] metres) the floor's frame must take
  *   in besides its rooms.
@@ -272,9 +276,10 @@ const roomsLayer = {
  *   the room's area being opened) from seeing it.
  *
  * The editors stay on top: while they are on, the shape editor takes every key
- * and press the door and window editor above it leaves.
+ * and press the door and window editor above it leaves. Devices (#936) are
+ * above them all, as their events are only theirs while devices are placed.
  */
-export const DRAWN_LAYERS = [pictureLayer, groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer];
+export const DRAWN_LAYERS = [pictureLayer, groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer];
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {

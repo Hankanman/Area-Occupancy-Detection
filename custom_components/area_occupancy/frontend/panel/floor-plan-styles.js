@@ -267,6 +267,31 @@ svg.picture { pointer-events: none; }
 .picture-panel input[type="file"] { width: auto; max-width: 100%; height: auto; }
 .picture-panel input[type="range"] { width: 10em; padding: 0; border: 0; }
 .editor label.check input { width: 18px; height: 18px; }
+/* Devices on the plan (#936): HTML over the drawing, each one size on screen
+   however far the plan is zoomed. */
+.devices { position: absolute; inset: 0; pointer-events: none; }
+.device { position: absolute; translate: -50% -50%; display: flex; align-items: center; justify-content: center;
+  width: calc(32px * var(--unzoom, 1)); height: calc(32px * var(--unzoom, 1)); box-sizing: border-box; padding: 0; margin: 0;
+  border-radius: 50%; border: calc(2px * var(--unzoom, 1)) solid var(--state-icon-color, #44739e);
+  background: var(--card-background-color, #fff); color: var(--state-icon-color, #44739e); pointer-events: auto;
+  -webkit-user-select: none; user-select: none; }
+.device .device-icon { --mdc-icon-size: calc(20px * var(--unzoom, 1)); display: flex; pointer-events: none;
+  color: var(--state-icon-color, #44739e); }
+.device .facing { position: absolute; inset: calc(-9px * var(--unzoom, 1)); pointer-events: none; }
+/* Points down the plan at 0, as headings are measured. */
+.device .facing::after { content: ""; position: absolute; inset-block-end: 0; left: 50%; translate: -50% 0;
+  border-inline: calc(5px * var(--unzoom, 1)) solid transparent; border-block-start: calc(7px * var(--unzoom, 1)) solid var(--state-icon-color, #44739e); }
+.device.gone { border-style: dashed; border-color: var(--warning-color, #ffa600); }
+.device.gone .device-icon { color: var(--warning-color, #ffa600); }
+.devices.placing .device { cursor: grab; touch-action: none; }
+/* A finger's worth round each. */
+.devices.placing .device::before { content: ""; position: absolute; inset: calc(-6px * var(--unzoom, 1)); border-radius: 50%; }
+.device:focus-visible { outline: calc(2px * var(--unzoom, 1)) solid var(--primary-color); outline-offset: calc(2px * var(--unzoom, 1)); }
+.device.selected { background: var(--primary-color); border-color: var(--primary-color); z-index: 1; }
+.device.selected .device-icon { color: var(--text-primary-color, #fff); }
+.device.dragging { cursor: grabbing; z-index: 4; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); }
+/* While rooms are edited they're only a reminder, and out of the way. */
+.devices.faded .device { opacity: 0.35; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
   .room path { transition: none; }
   .tile { transition: none; }

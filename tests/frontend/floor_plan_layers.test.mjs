@@ -6,6 +6,7 @@ import test from "node:test";
 const { DRAWN_LAYERS, drawnEvent, drawnStates } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-drawn.js");
 const { openingsLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-openings.js");
 const { openingEditLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-opening-edit.js");
+const { placementsLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-placements.js");
 const { outlineLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-outline.js");
 const { roomEditLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-rooms.js");
 const { resketchLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-resketch.js");
@@ -20,13 +21,14 @@ const element = (more = {}) => {
   return { sent, _outlines: false, dispatchEvent: (e) => sent.push([e.type, e.detail]), ...more };
 };
 
-test("openings are drawn over the rooms, the editors over everything", () => {
+test("openings are drawn over the rooms, the editors over them, devices on top", () => {
   // The floor's picture, open ground, walls, rooms, then what's on the walls.
   assert.equal(DRAWN_LAYERS.indexOf(pictureLayer), 0);
   assert.equal(DRAWN_LAYERS.indexOf(openingsLayer), 4);
   // The room and floor controls take their own keys before the shape editor,
-  // and a picture being placed takes its presses before any of them.
-  assert.deepEqual(DRAWN_LAYERS.slice(-5), [outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer]);
+  // a picture being placed takes its presses before any of them, and devices
+  // are offered theirs first of all.
+  assert.deepEqual(DRAWN_LAYERS.slice(-6), [outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer]);
 });
 
 test("an event goes to the top layer first and stops at the one that takes it", () => {
