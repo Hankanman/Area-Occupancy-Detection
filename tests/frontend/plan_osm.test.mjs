@@ -569,7 +569,7 @@ test("the guide is on every floor, at the same place, plain or edited", () => {
       _fit() {},
     };
     renderDrawn(el);
-    const sections = el.shadowRoot.innerHTML.split('<section class="floor">').slice(1);
+    const sections = el.shadowRoot.innerHTML.split('<section class="floor" ').slice(1);
     return { guided: sections.map((s) => s.includes("osm-guide")), frames: el._frames };
   };
   const plain = draw(false, null);
@@ -580,29 +580,6 @@ test("the guide is on every floor, at the same place, plain or edited", () => {
   assert.deepEqual(picked.guided, [true, true, true]);
   // Picking a room doesn't reframe its floor.
   assert.equal(picked.frames.up.width, draw(true, null).frames.up.width);
-});
-
-test("an outline's extra width doesn't stack the floors", () => {
-  const Card = defined.get("aod-floor-plan");
-  // Three floors needing a zoom of about 0.66 to sit side by side.
-  const fit = (plan) => {
-    const node = (width) => ({ dataset: { width }, style: { setProperty() {} } });
-    const card = Object.create(Card.prototype, { clientWidth: { value: 1590 } });
-    const floors = { toggleAttribute: (name, on) => (card.row = on) };
-    Object.assign(card, {
-      _row: false,
-      _outlines: false,
-      _plan: { building: plan },
-      _render() {
-        this._fit();
-      },
-      shadowRoot: { querySelectorAll: () => [node(478), node(714), node(1115)], querySelector: () => floors },
-    });
-    card._fit();
-    return card.row;
-  };
-  assert.equal(fit(building), true);
-  assert.equal(fit({ floors: [] }), false);
 });
 
 test("one panel for as long as the plan is edited, given each new outline", () => {

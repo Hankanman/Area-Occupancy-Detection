@@ -14,8 +14,6 @@ export const escape = (text) =>
 export const PX_PER_M = 72;
 // The gap between rooms, in pixels: the walls are drawn in it.
 export const GAP = 8;
-// Between floors drawn side by side.
-export const ROW_GAP_PX = 32;
 
 /** A rectangle in metres as a box in pixels, from the plan's origin. */
 export const box = (r, origin) => ({

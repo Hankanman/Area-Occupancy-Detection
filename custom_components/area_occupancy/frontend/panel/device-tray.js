@@ -8,6 +8,7 @@
 import { escape, redraft } from "./floor-plan-shared.js";
 import { coverageOn } from "./floor-plan-coverage.js";
 import { dragging } from "./floor-plan-outline.js";
+import { drawnFloors, shownPlain } from "./plan-geometry.js";
 import { deviceSelector, planPoint } from "./floor-plan-placements.js";
 import { tapParts } from "./tap-choice.js";
 import { KINDS, LIMITS, MAX_AUTO, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, parseNumber, planRooms, roomSpots, untouchedGuess, usualHeight } from "./placement-edit.js";
@@ -401,8 +402,18 @@ class AodDeviceTray extends HTMLElement {
     const kinds = option("", p.kind_default ? `${info.label} (assumed)` : "Work it out", p.kind_default ? "" : p.kind) +
       Object.entries(KINDS).map(([k, { label }]) => option(k, label, p.kind_default ? "" : p.kind)).join("") +
       (!p.kind_default && p.kind && !Object.hasOwn(KINDS, p.kind) ? option(p.kind, info.label, p.kind) : "");
+    // One floor shows at a time, so another is chosen here rather than
+    // dragged to.
+    // Only floors the plan shows, so nothing is moved out of sight, and the
+    // one the device is on, shown or not.
+    const floors = drawnFloors(this.data.building, this.data.areas, this.data.floors).filter((f) => shownPlain(f) || f.id === p.floor_id);
+    if (floor && !floors.some((f) => f.id === floor.id)) floors.push({ id: floor.id, name: this.data.floors?.find((f) => f.floor_id === floor.ha_floor)?.name || floor.name });
+    const onFloor = floors.length > 1
+      ? `<label>Floor<select name="floor_id" data-device="${escape(p.id)}">${floors.map((f) => option(f.id, f.name || "Unnamed floor", p.floor_id)).join("")}</select></label>`
+      : "";
     return [
       ["what", `<div class="what">${escape(name)}<p class="hint">${escape(where)}</p></div>`],
+      ["floor_id", onFloor],
       ["problem", problem ? `<p class="warn">${escape(problem)}. It stays here until you remove it.</p>` : ""],
       ["guess", p.estimated ? `<p class="hint">Its position is a guess. Move it to where it is, or say it's right.</p><button type="button" name="confirm">It's right</button>` : ""],
       ["kind", `<label>Kind<select name="kind" data-device="${escape(p.id)}">${kinds}</select></label>`],
@@ -430,6 +441,11 @@ class AodDeviceTray extends HTMLElement {
     const name = field.getAttribute("name");
     const id = field.dataset.device;
     if (!id) return;
+    if (name === "floor_id") {
+      // The same place, a floor up or down: the floors are drawn in one frame.
+      this._ask({ do: "save", placement: { id, floor_id: field.value, estimated: false } });
+      return;
+    }
     if (name === "kind" || name === "tap") {
       this._ask({ do: "save", placement: { id, [name]: field.value || null } });
       return;
@@ -738,13 +754,13 @@ function refresh(page) {
   syncDevices(page);
 }
 
-/** On a phone the plan may be far above: bring the held device's floor on screen. */
+/** Show the held device's floor; on a phone, where the plan may be far above, the plan too. */
 function showPlan(page, device) {
   const plan = page._planElement();
-  if (!page._plan.tray?.hasAttribute?.("below") || !plan) return;
+  if (!plan) return;
   const room = areaRooms(page._plan.data.building).get(device.area_id);
-  const floor = room && plan.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(room.floor_id)}"]`);
-  (floor ?? plan).scrollIntoView({ block: "center" });
+  if (room) plan.showFloor?.(room.floor_id);
+  if (page._plan.tray?.hasAttribute?.("below")) plan.scrollIntoView({ block: "center" });
 }
 
 /** A device's name as it is said: a placement's, or one still in the list. */
@@ -801,6 +817,8 @@ export function onPlanDevice(page, detail) {
     // Parked in the search box until the plan shows it.
     state.tray?.focusSearch();
     refresh(page);
+    // "Place in room" may be on another floor than the one shown.
+    page._planElement()?.showFloor?.(detail.at.floor_id);
     change(
       { type: SAVE, placement: { device_id: detail.device.device_id, ...detail.at } },
       (reply) => {
@@ -812,9 +830,13 @@ export function onPlanDevice(page, detail) {
       () => (state.placing = state.placing.filter((one) => one !== entry))
     );
   } else if (action === "save") {
+    if (detail.placement.floor_id) page._planElement()?.showFloor?.(detail.placement.floor_id);
     syncDevices(page);
     const moved = "x" in detail.placement;
     const name = named(placed(detail.placement.id));
+    // A floor without a place is the tray's Floor choice.
+    const to = !moved && detail.placement.floor_id;
+    const floor = to && (drawnFloors(state.data.building, state.data.areas, state.data.floors).find((f) => f.id === to)?.name || "another floor");
     const pending = (state.pending ??= new Set());
     pending.add(detail.placement);
     change(
@@ -822,6 +844,7 @@ export function onPlanDevice(page, detail) {
       () => {
         pending.delete(detail.placement);
         if (moved) state.say = `${name} moved.`;
+        else if (to) state.say = `${name} moved to ${floor}.`;
       },
       () => {
         pending.delete(detail.placement);
