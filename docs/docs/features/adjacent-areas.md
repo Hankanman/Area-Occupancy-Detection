@@ -61,7 +61,7 @@ The plan can also show [where your devices are](floor-plan.md).
 The plan's doors show which rooms people walk between. Where they disagree with the neighbours set in your areas, an admin sees a **Doors and neighbours** card under the plan:
 
 - **A door joins two areas that aren't neighbours.** **Make neighbours** sets them as neighbours, on both sides.
-- **Two neighbours on the same floor have no door between them on the plan.** Usually the plan is missing a door or an opening; add it in NeonPlan and the suggestion goes. If they really aren't neighbours, **Not neighbours** clears it on both sides.
+- **Two neighbours on the same floor have no door between them on the plan.** Usually the plan is missing a door or an opening; add it and the suggestion goes. This is only asked once every indoor area on that floor with a neighbour there has a door into an indoor room outside that area, so a plan you're still drawing isn't questioned. If they really aren't neighbours, **Not neighbours** clears it on both sides.
 
 Nothing changes until you choose. **Dismiss** stops a suggestion being offered again. Neighbours on different floors, joined by the stairs, are never questioned.
 

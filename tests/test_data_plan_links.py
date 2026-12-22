@@ -78,6 +78,10 @@ GROUND_ROOMS = [
     {"id": "r_pantry", "name": "Pantry", "area_id": None, "points": rect(0, 3.1, 4, 5)},
 ]
 
+# A den (no area) under the lounge, and the door to it.
+DEN = {"id": "r_den", "name": "Den", "area_id": None, "points": rect(6.1, 3.1, 10, 5)}
+DEN_DOOR = door("d_den", "r_lounge", 2, 1.5)
+
 
 def test_a_door_joins_the_rooms_either_side_of_its_wall() -> None:
     building = plan(
@@ -135,7 +139,10 @@ def test_the_far_room_must_be_within_a_wall() -> None:
 
 def test_suggestions_where_the_doors_and_the_neighbours_disagree() -> None:
     building = plan(
-        ground=(GROUND_ROOMS, [door("d1", "r_kitchen", 1, 1.5)]),
+        ground=(
+            [*GROUND_ROOMS, DEN],
+            [door("d1", "r_kitchen", 1, 1.5), DEN_DOOR],
+        ),
         first=(
             [
                 {
@@ -179,6 +186,165 @@ def test_no_question_without_doors_on_the_floor() -> None:
     assert (
         neighbour_suggestions(building, {"hall": ["lounge"], "lounge": ["hall"]}) == []
     )
+
+
+def test_no_question_while_the_doors_are_still_being_drawn() -> None:
+    # One press on "Not neighbours" changes the areas' settings, so the first
+    # door drawn mustn't put every other pair on the floor in doubt.
+    neighbours = {"kitchen": ["hall"], "hall": ["kitchen", "lounge"], "lounge": []}
+    first = door("d1", "r_kitchen", 1, 1.5)
+
+    def asked(*openings: dict[str, Any], **floors: Any) -> list[str]:
+        building = plan(ground=([*GROUND_ROOMS, DEN], [*openings]), **floors)
+        return [s["key"] for s in neighbour_suggestions(building, neighbours)]
+
+    assert asked(first) == []
+    # Nor do a window, a front door or a garage door finish a room: each is
+    # often drawn before the doors inside.
+    for kind in ("window", "door", "garage"):
+        assert asked(first, door("out", "r_lounge", 1, 1.5, type=kind)) == []
+    # A door in the lounge's room upstairs says nothing about this floor.
+    upstairs = [
+        {**GROUND_ROOMS[2], "id": "u_lounge"},
+        {**DEN, "id": "u_den"},
+    ]
+    assert asked(first, first=(upstairs, [{**DEN_DOOR, "room_id": "u_lounge"}])) == []
+    # Every room has a door inside now, so the missing one is worth asking about.
+    assert asked(first, DEN_DOOR) == ["no_door:hall|lounge"]
+
+
+def test_a_garden_without_a_door_keeps_no_question_back() -> None:
+    garden = {
+        "id": "r_garden",
+        "name": "Garden",
+        "area_id": "garden",
+        "outdoor": True,
+        "points": rect(0, 6, 10, 9),
+    }
+    building = plan(
+        ground=(
+            [*GROUND_ROOMS, DEN, garden],
+            [door("d1", "r_kitchen", 1, 1.5), DEN_DOOR],
+        )
+    )
+    neighbours = {"kitchen": ["garden"], "hall": ["lounge"], "lounge": [], "garden": []}
+    assert "no_door:hall|lounge" in [
+        s["key"] for s in neighbour_suggestions(building, neighbours)
+    ]
+
+
+def test_rooms_joined_through_an_untracked_landing_are_not_questioned() -> None:
+    # The hall isn't an AOD area: kitchen and lounge meet there, and people
+    # walk between them, so they're rightly neighbours.
+    rooms = [
+        *GROUND_ROOMS,
+        {"id": "r_bath", "area_id": "bath", "points": rect(10.1, 0, 12, 3)},
+    ]
+    doors = [
+        door("d1", "r_kitchen", 1, 1.5),
+        door("d2", "r_lounge", 3, 1.5),
+        door("d3", "r_lounge", 1, 1.5),
+    ]
+    neighbours = {"kitchen": ["lounge", "bath"], "lounge": ["bath"], "bath": []}
+    suggestions = neighbour_suggestions(plan(ground=(rooms, doors)), neighbours)
+    assert [s["key"] for s in suggestions] == ["no_door:bath|kitchen"]
+
+
+def _asked(
+    rooms: list[dict[str, Any]],
+    openings: list[dict[str, Any]],
+    neighbours: dict[str, list[str]],
+) -> list[str]:
+    building = plan(ground=(rooms, openings))
+    return [
+        s["key"]
+        for s in neighbour_suggestions(building, neighbours)
+        if s["kind"] == "no_door"
+    ]
+
+
+KITCHEN_HALL = door("d1", "r_kitchen", 1, 1.5)
+TRIO = {"kitchen": ["hall", "lounge"], "hall": ["lounge"], "lounge": []}
+# A garden under the whole house, as NeonPlan draws one.
+LAWN = {"id": "r_lawn", "outdoor": True, "points": rect(-5, -5, 15, 10)}
+
+
+def test_a_drawn_garden_makes_no_outside_door_an_inside_one() -> None:
+    outside = [door("o1", "r_lounge", 1, 1.5), door("o2", "r_kitchen", 3, 1.5)]
+    for area in (None, "garden"):
+        rooms = [*GROUND_ROOMS, DEN, {**LAWN, "area_id": area}]
+        assert _asked(rooms, [KITCHEN_HALL, *outside], TRIO) == []
+        # Nor do two rooms meet in the garden: their own door is still missing.
+        assert _asked(rooms, [KITCHEN_HALL, DEN_DOOR, *outside], TRIO) == [
+            "no_door:hall|lounge",
+            "no_door:kitchen|lounge",
+        ]
+
+
+def test_an_areas_terrace_does_not_finish_its_room() -> None:
+    terrace = {
+        "id": "r_terrace",
+        "area_id": "lounge",
+        "outdoor": True,
+        "points": rect(6, 6, 10, 9),
+    }
+    rooms = [*GROUND_ROOMS, terrace]
+    assert _asked(rooms, [KITCHEN_HALL], TRIO) == []
+    assert _asked([terrace, *GROUND_ROOMS], [KITCHEN_HALL], TRIO) == []
+
+
+def test_an_area_with_a_room_upstairs_too_is_waited_for_downstairs() -> None:
+    # The study's first room is upstairs; downstairs it has no door yet.
+    up = {"id": "u_study", "area_id": "study", "points": rect(0, 0, 4, 3)}
+    down = {"id": "r_study", "area_id": "study", "points": rect(0, 5.1, 4, 8)}
+    neighbours = {**TRIO, "study": ["kitchen"]}
+
+    def asked(study: dict[str, Any], *more: dict[str, Any]) -> list[str]:
+        building = plan(
+            first=([up], []),
+            ground=([*GROUND_ROOMS, DEN, study], [KITCHEN_HALL, DEN_DOOR, *more]),
+        )
+        return [s["key"] for s in neighbour_suggestions(building, neighbours)]
+
+    assert asked(down) == []
+    # With its door to the pantry it's done, and the missing ones are asked.
+    assert "no_door:hall|lounge" in asked(down, door("d9", "r_study", 0, 2))
+
+
+def test_a_door_within_one_area_does_not_finish_it() -> None:
+    rooms = [*GROUND_ROOMS, {**DEN, "area_id": "lounge"}]
+    assert _asked(rooms, [KITCHEN_HALL, DEN_DOOR], TRIO) == []
+
+
+@pytest.mark.parametrize("joined_by", ["area", "door", "nothing"])
+def test_a_hallway_drawn_in_pieces_is_one_space(joined_by: str) -> None:
+    # Kitchen | back hall | front hall | lounge, and a study off the kitchen.
+    hall = "hall" if joined_by == "area" else None
+    rooms = [
+        {"id": "r_kitchen", "area_id": "kitchen", "points": rect(0, 0, 4, 3)},
+        {"id": "r_back", "area_id": hall, "points": rect(4.1, 0, 6, 3)},
+        {"id": "r_front", "area_id": hall, "points": rect(6.1, 0, 8, 3)},
+        {"id": "r_lounge", "area_id": "lounge", "points": rect(8.1, 0, 12, 3)},
+        {"id": "r_study", "area_id": "study", "points": rect(0, 3.1, 4, 6)},
+    ]
+    doors = [
+        door("d1", "r_kitchen", 1, 1.5),
+        door("d2", "r_lounge", 3, 1.5),
+        door("d3", "r_kitchen", 2, 2),
+    ]
+    if joined_by == "door":
+        doors.append(door("d4", "r_back", 1, 1.5, style="passage"))
+    neighbours = {"kitchen": ["lounge", "study"], "lounge": [], "study": []}
+    expected = ["no_door:kitchen|lounge"] if joined_by == "nothing" else []
+    assert _asked(rooms, doors, neighbours) == expected
+
+
+@pytest.mark.parametrize("key", ["type", "room_id"])
+@pytest.mark.parametrize("value", [["door"], {"a": 1}, None, 3])
+def test_a_damaged_opening_is_passed_over(key: str, value: object) -> None:
+    damaged = {**door("bad", "r_lounge", 3, 1.5), key: value}
+    links = door_links(plan(ground=(GROUND_ROOMS, [damaged, KITCHEN_HALL])))
+    assert [link.openings for link in links] == [("d1",)]
 
 
 def test_only_aod_areas_are_suggested() -> None:
