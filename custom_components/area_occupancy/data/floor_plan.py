@@ -136,9 +136,11 @@ def _floor(raw: object) -> dict[str, Any] | None:
     floor["name"] = floor["name"] if isinstance(floor.get("name"), str) else floor["id"]
     elevation = _coord(floor.get("elevation"))
     floor["elevation"] = elevation if elevation is not None else 0.0
-    # Said by nobody: true or absent, for the public document (#939).
+    # Said by nobody: true or absent, for the public document (#939). Kept
+    # once set, as a plan is cleaned again after the 0 was filled in.
+    assumed = elevation is None or floor.get("elevation_assumed") is True
     floor.pop("elevation_assumed", None)
-    if elevation is None:
+    if assumed:
         floor["elevation_assumed"] = True
     height = _number(floor.get("height"))
     floor["height"] = (

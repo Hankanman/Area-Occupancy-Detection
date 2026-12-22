@@ -348,7 +348,7 @@ def test_an_area_is_listed_as_removed_only_while_it_has_no_room() -> None:
 
 def test_adding_an_area_that_already_has_a_room_is_refused() -> None:
     context = PlanContext({"a": ("Den", None)}, {}, "Home")
-    plan = _plan_of(_room("a", "a", 0))
+    plan = clean_building(_plan_of(_room("a", "a", 0)))
     moved = [[9, 0], [12, 0], [12, 3], [9, 3]]
     after, problem = set_outline(plan, "a", moved, False, context, add=True)
     assert problem == "Den already has a room on the plan"
