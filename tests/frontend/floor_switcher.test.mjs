@@ -13,7 +13,7 @@ globalThis.CSSStyleSheet ??= class {
 };
 globalThis.HTMLElement ??= class {};
 globalThis.requestAnimationFrame ??= (run) => setImmediate(run);
-const { STORE, chooseFloor, fitScale, floorKey, floorsUpdate, hideElsewhere, houseMiddle, placeView, showFloor, viewScrolled } = await import(`${PANEL}/floor-plan-floors.js`);
+const { STORE, chooseFloor, floorKey, floorsUpdate, hideElsewhere, showFloor } = await import(`${PANEL}/floor-plan-floors.js`);
 const { renderDrawn } = await import(`${PANEL}/floor-plan-drawn.js`);
 const { traceLayer } = await import(`${PANEL}/floor-plan-trace.js`);
 const { focusedHandle } = await import(`${PANEL}/floor-plan-outline.js`);
@@ -43,15 +43,6 @@ test("first the ground floor, else the lowest; then the one remembered", () => {
   // Gone: as the first time. Shown already: it stays.
   assert.equal(chooseFloor(HOUSE, null, ["attic", "attic"]), "ground");
   assert.equal(chooseFloor(HOUSE, "cellar", ["first", "first"]), "cellar");
-});
-
-test("as large as the column and the window allow, within reading sizes", () => {
-  assert.equal(fitScale(1000, 500, 800, 1000), 0.8);
-  assert.equal(fitScale(500, 800, 1000, 1080), 0.95);
-  assert.equal(fitScale(200, 100, 1000, 1000), 1.5);
-  // Never too small to read: it scrolls instead.
-  assert.equal(fitScale(2000, 500, 330, 844), 0.55);
-  assert.equal(fitScale(500, 2000, 1000, 700), 0.85);
 });
 
 const square = (x, z, w = 4, d = 3) => [[x, z], [x + w, z], [x + w, z + d], [x, z + d]];
@@ -132,25 +123,26 @@ function card() {
   const tabs = [node({ floorTab: "u" }), node({ floorTab: "g" })];
   const panels = [node({ floorPanel: "u" }), node({ floorPanel: "g" })];
   const bar = node({});
-  const scrollers = { u: { scrollLeft: 0, clientWidth: 300 }, g: { scrollLeft: 120, clientWidth: 300 } };
+  let placed = 0;
   const el = {
     _floors: [floor("u", 1, { ha: "first" }), floor("g", 0, { ha: "ground" })],
     _floor: "g",
-    _view: { x: 120, y: 0, free: false, width: 300 },
+    // The element's: the same place on whichever floor is shown.
+    _placeZoom: () => (placed += 1),
     _drawn: true,
     _outlines: true,
     _outlineRoom: "kitchen",
     _plan: { building: BUILDING },
     shadowRoot: {
       querySelectorAll: (selector) => (selector === ".floor-tab" ? tabs : selector === "[data-floor-panel]" ? panels : selector.startsWith(".editor") ? [bar] : []),
-      querySelector: (selector) => (selector.endsWith(".scroller") ? scrollers[panels.find((p) => !p.hidden).dataset.floorPanel] : null),
+      querySelector: () => null,
     },
   };
-  return { el, tabs, panels, bar, scrollers };
+  return { el, tabs, panels, bar, placed: () => placed };
 }
 
-test("arrow keys, Home and End flip, keep the scroll and leave the bar with its floor", () => {
-  const { el, tabs, panels, bar, scrollers } = card();
+test("arrow keys, Home and End flip, keep the place looked at and leave the bar with its floor", () => {
+  const { el, tabs, panels, bar, placed } = card();
   panels[0].hidden = true;
   const press = (tab, key) => {
     const event = { key, target: tabs[tab], preventDefault() { this.done = true; } };
@@ -162,7 +154,7 @@ test("arrow keys, Home and End flip, keep the scroll and leave the bar with its 
   assert.deepEqual(panels.map((p) => p.hidden), [false, true]);
   assert.deepEqual(tabs.map((t) => [t.attributes["aria-selected"], t.tabIndex]), [["true", 0], ["false", -1]]);
   assert.equal(tabs[0].focused, true);
-  assert.equal(scrollers.u.scrollLeft, 120);
+  assert.equal(placed(), 1);
   // The room picked is downstairs: its bar is out of sight, and still picked.
   assert.equal(bar.style.display, "none");
   press(0, "End");
@@ -210,83 +202,6 @@ test("a room drawn on another floor isn't lost to a second drawing", () => {
   assert.match(el._note, /Finish or stop the room/);
   assert.equal(el._floor, "g");
   assert.equal(drawnAgain, 1);
-});
-
-/** A shown scroller 300 wide over a plan 700, the house's middle at 500. */
-function scrolling(more = {}) {
-  let left = 0;
-  const plan = { dataset: { scale: "1" }, getBoundingClientRect: () => ({ left: -left }) };
-  const scroller = {
-    clientWidth: 300,
-    get scrollLeft() {
-      return left;
-    },
-    set scrollLeft(v) {
-      left = Math.max(0, Math.min(400, v));
-    },
-    querySelector: () => plan,
-    getBoundingClientRect: () => ({ left: 0, width: 300 }),
-  };
-  const el = { _view: null, _house: 500, shadowRoot: { querySelector: () => scroller, querySelectorAll: () => [] }, ...more };
-  return { el, scroller };
-}
-
-test("a plan too wide opens on the house, and stays where the user scrolls it", () => {
-  const { el, scroller } = scrolling();
-  placeView(el);
-  assert.equal(scroller.scrollLeft, 350);
-  // A redraw makes a new scroller at the start: it's put back.
-  scroller.scrollLeft = 0;
-  placeView(el);
-  assert.equal(scroller.scrollLeft, 350);
-  scroller.scrollLeft = 20;
-  viewScrolled(el, { target: scroller });
-  assert.equal(el._view.free, false);
-  scroller.clientWidth = 280;
-  scroller.scrollLeft = 0;
-  placeView(el);
-  assert.equal(scroller.scrollLeft, 20);
-});
-
-test("the card's own scrolling isn't the user's, and nothing is centred mid-edit", () => {
-  const { el, scroller } = scrolling();
-  placeView(el);
-  viewScrolled(el, { target: scroller });
-  assert.equal(el._view.free, true);
-  el._outlines = true;
-  scroller.clientWidth = 200;
-  scroller.scrollLeft = 0;
-  placeView(el);
-  assert.equal(scroller.scrollLeft, 350);
-});
-
-test("a flip never moves the view: floors stay on top of each other", () => {
-  const { el, scroller } = scrolling({ _floors: [floor("u", 1), floor("g", 0)], _floor: "g" });
-  placeView(el);
-  // Another floor's scroller starts at the start, and its rooms are elsewhere.
-  scroller.scrollLeft = 0;
-  el._house = 200;
-  showFloor(el, "u");
-  assert.equal(scroller.scrollLeft, 350);
-  // Before the first fit a flip mustn't count as having placed the view.
-  el._view = null;
-  showFloor(el, "g");
-  assert.equal(el._view, null);
-});
-
-const box = (minX, minZ, w, d) => ({ minX, minZ, maxX: minX + w, maxZ: minZ + d });
-
-test("the view's middle is the house's, not pulled off by a shed", () => {
-  const house = [box(0, 0, 5, 4), box(5, 0, 3, 4), box(1, 0.5, 3, 3)];
-  assert.equal(houseMiddle(house), 4);
-  assert.equal(houseMiddle([box(20, 9, 3, 2), ...house]), 4);
-  assert.equal(houseMiddle([]), null);
-});
-
-test("both renderers say where the house is, across every floor", () => {
-  const { el } = drawn();
-  // Kitchen 0 to 4 and bedroom 1 to 4; the garden doesn't count.
-  assert.equal(el._house, (2 - el._frame.x) * 72);
 });
 
 test("the sketch and the drawn plan open on the same floor", () => {

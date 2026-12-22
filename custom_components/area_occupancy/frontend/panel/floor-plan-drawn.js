@@ -1,7 +1,7 @@
 // The drawn plan (#970): the stored plan to scale, built up in layers.
 
 import { coverageLegend } from "./floor-plan-coverage.js";
-import { floorView, floorsUpdate, focusedTab, hideElsewhere, houseMiddle, revealFloor } from "./floor-plan-floors.js";
+import { floorView, floorsUpdate, focusedTab, hideElsewhere, revealFloor } from "./floor-plan-floors.js";
 import { paint, seeInSide, uncover } from "./floor-plan-frame.js";
 import { layoutLabels } from "./floor-plan-labels.js";
 import { liveLayer } from "./floor-plan-live.js";
@@ -89,10 +89,6 @@ export function renderDrawn(el) {
     el._frame = { x: all.minX, z: all.minZ, width: (all.maxX - all.minX) * PX_PER_M, height: (all.maxZ - all.minZ) * PX_PER_M };
   }
   for (const floor of floors) el._frames[floor.id] = el._frame;
-  const all = floors.flatMap((f) => f.rooms);
-  const indoors = all.filter((r) => !r.outdoor);
-  const middle = houseMiddle((indoors.length ? indoors : all).map((r) => bounds(r.points)));
-  el._house = middle === null ? null : (middle - el._frame.x) * PX_PER_M;
   const shown = floorView(
     el,
     floors.map((floor) => ({

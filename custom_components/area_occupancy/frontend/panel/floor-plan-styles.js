@@ -107,7 +107,22 @@ export const planStyle = sheet(`
    it, such as a room being drawn, can be anywhere in the space. */
 .scroller { display: flex; width: 100%; height: 100%; overflow: hidden; }
 .scroller:has(.t-surface:focus-visible) { outline: 3px solid var(--primary-color); outline-offset: -3px; }
-:host([stacked]) .scroller { display: block; height: auto; overflow-x: auto; padding-block-end: var(--ha-space-2, 8px); }
+/* Unzoomed a finger scrolls the page over the plan, and two never zoom the
+   page; zoomed, the plan takes every finger itself. */
+.floors { touch-action: pan-x pan-y; }
+:host([zoomed]) .floors { touch-action: none; }
+.scroller { direction: ltr; }
+:host([short]) .bar { min-height: 0; }
+/* Only its buttons take a press: the plan under the rest is the plan's. */
+.zoomer { grid-area: 1 / 1; place-self: end; z-index: 6; display: none; flex-direction: column; gap: 2px; margin: 2px; pointer-events: none; }
+:host([stacked]) .zoomer, :host([zoomed]) .zoomer { display: flex; }
+@media (pointer: coarse) { .zoomer { display: flex; } }
+.zoomer button { pointer-events: auto; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; padding: 0; cursor: pointer;
+  border: 1px solid var(--divider-color); border-radius: 50%; background: var(--card-background-color, #fff); color: var(--primary-text-color); }
+.zoomer button[hidden] { display: none; }
+.zoomer button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.zoomer button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+.zoomer ha-icon { --mdc-icon-size: 22px; display: flex; pointer-events: none; }
 /* A plan is a map, not text: left to right in every language, so the tiles
    and the SVG walls agree. The names inside still read in their own direction. */
 /* In the middle of its space. */
@@ -221,7 +236,7 @@ svg.handles { z-index: 2; }
   .floor-action, .offplan .chip, .editor button { position: relative; }
   .floor-action::after, .offplan .chip::after, .editor button::after { content: ""; position: absolute; inset-inline: 0; inset-block: -6px; }
   .offplan .chip::after { inset-block: -8px; }
-  .device::after { content: ""; position: absolute; inset: -7px; }
+  .device::after { content: ""; position: absolute; inset: var(--reach, -7px); }
   ::slotted([slot="actions"]), ::slotted([slot="ask"]) { --ha-button-height: 44px; }
   .editor input:not([type="checkbox"]), .editor select, .offplan input, .offplan select { min-height: 44px; }
   .editor label.check { min-height: 44px; }
@@ -413,11 +428,11 @@ svg.picture { pointer-events: none; }
    however far the plan is zoomed. */
 .devices { position: absolute; inset: 0; pointer-events: none; }
 .device { position: absolute; translate: -50% -50%; display: flex; align-items: center; justify-content: center;
-  width: calc(32px * var(--unzoom, 1)); height: calc(32px * var(--unzoom, 1)); box-sizing: border-box; padding: 0; margin: 0;
+  width: calc(32px * var(--unzoom, 1) * var(--size, 1)); height: calc(32px * var(--unzoom, 1) * var(--size, 1)); box-sizing: border-box; padding: 0; margin: 0;
   border-radius: 50%; border: calc(2px * var(--unzoom, 1)) solid var(--state-icon-color, #44739e);
   background: var(--card-background-color, #fff); color: var(--state-icon-color, #44739e); pointer-events: auto;
   -webkit-user-select: none; user-select: none; }
-.device .device-icon { --mdc-icon-size: calc(20px * var(--unzoom, 1)); display: flex; pointer-events: none;
+.device .device-icon { --mdc-icon-size: calc(20px * var(--unzoom, 1) * var(--size, 1)); display: flex; pointer-events: none;
   color: var(--state-icon-color, #44739e); }
 .device .facing { position: absolute; inset: calc(-9px * var(--unzoom, 1)); pointer-events: none; }
 /* Points down the plan at 0, as headings are measured. */
@@ -429,7 +444,8 @@ svg.picture { pointer-events: none; }
 .device.gone .device-icon { color: var(--warning-color, #ffa600); }
 .devices.placing .device { cursor: grab; touch-action: none; }
 /* A finger's worth round each. */
-.devices.placing .device::before { content: ""; position: absolute; inset: calc(-6px * var(--unzoom, 1)); border-radius: 50%; }
+.devices.placing .device::before { content: ""; position: absolute; inset: var(--reach, calc(-6px * var(--unzoom, 1))); border-radius: 50%; }
+.device.cramped .badge { display: none; }
 .device:focus-visible { outline: calc(2px * var(--unzoom, 1)) solid var(--primary-color); outline-offset: calc(2px * var(--unzoom, 1)); }
 .device.selected { background: var(--primary-color); border-color: var(--primary-color); z-index: 1; }
 .device.selected .device-icon { color: var(--text-primary-color, #fff); }

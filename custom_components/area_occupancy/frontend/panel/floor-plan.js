@@ -29,9 +29,10 @@ import { drawnEvent, drawnStates, drawnUpdate, renderDrawn } from "./floor-plan-
 import { focusedHandle } from "./floor-plan-outline.js";
 import { startMoving } from "./floor-plan-osm-move.js";
 import { GAP, PX_PER_M, centre, roomState } from "./floor-plan-shared.js";
-import { MAX_SCALE, NARROW, fitScale, floorClick, floorKey, goToFloor, placeView, showFloor, viewScrolled } from "./floor-plan-floors.js";
+import { NARROW, floorClick, floorKey, goToFloor, showFloor } from "./floor-plan-floors.js";
 import { STACK, slotted } from "./floor-plan-frame.js";
 import { layoutLabels, layoutTiles } from "./floor-plan-labels.js";
+import { fitScale, placeZoom, shortScreen, wireZoom, zoomKey, zoomScale } from "./floor-plan-zoom.js";
 import { floorsOf, renderSketch, sketchClick, sketchKey, sketchPointerDown, updateSketch } from "./floor-plan-sketch.js";
 import { liveStyle } from "./floor-plan-live-styles.js";
 import { planStyle } from "./floor-plan-styles.js";
@@ -89,10 +90,9 @@ class AodFloorPlan extends HTMLElement {
     this._frames = {}; // floor id -> where the drawn floor starts, in metres
     this._floor = null; // the floor shown
     this._floors = []; // every floor drawn (floor-plan-floors.js)
-    this._view = null; // where a plan wider than the card is scrolled to
-    this._house = null; // the house's middle, across, in the plan's pixels
-    // A scroll doesn't bubble: caught on its way down.
-    this.shadowRoot.addEventListener("scroll", (e) => viewScrolled(this, e), true);
+    this._zoom = null; // what's looked at closer (floor-plan-zoom.js)
+    // First: a pinch or a pan is not the plan's own handlers' to act on.
+    wireZoom(this);
     // What the page slots into the frame is its own: none of it is the plan's.
     const own = (type, handle) => this.shadowRoot.addEventListener(type, (e) => slotted(this, e) || handle(e));
     // The page's buttons may come after the plan was fitted.
@@ -134,9 +134,13 @@ class AodFloorPlan extends HTMLElement {
 
   _fit() {
     const width = this.clientWidth;
-    if (!width) return;
-    this.toggleAttribute?.("narrow", width < NARROW);
-    const fills = width >= STACK;
+    // Mid-pinch the zoomed box grows: nothing to fit until the fingers lift.
+    if (!width || this._pinching) return;
+    // A phone on its side is as wide as a tablet, but too low to fill.
+    const short = shortScreen(this);
+    this.toggleAttribute?.("short", short);
+    this.toggleAttribute?.("narrow", width < NARROW || short);
+    const fills = width >= STACK && !short;
     this.toggleAttribute?.("stacked", !fills);
     this.querySelector?.("aod-device-tray")?.toggleAttribute("below", !fills);
     // What the frame holds depends on it, while a room is drawn.
@@ -150,7 +154,7 @@ class AodFloorPlan extends HTMLElement {
       if (space) this._resize.observe?.(space);
       this._space = space;
     }
-    this.shadowRoot.querySelector(".floor-tabs")?.setAttribute("aria-orientation", width < NARROW ? "horizontal" : "vertical");
+    this.shadowRoot.querySelector(".floor-tabs")?.setAttribute("aria-orientation", width < NARROW || short ? "horizontal" : "vertical");
     // Every floor has the same frame, so one size serves them all.
     const plans = [...this.shadowRoot.querySelectorAll(".plan")];
     if (!plans.length) return;
@@ -162,14 +166,14 @@ class AodFloorPlan extends HTMLElement {
     const size = [Number(plans[0].dataset.width), Number(plans[0].dataset.height)];
     const room = space?.clientWidth || width;
     // Mid-drag the size stays: the plan mustn't change under the pointer.
-    if (!this._dragging || !this._scale) {
-      this._scale =
-        fills && space?.clientHeight
-          ? Math.min(MAX_SCALE, room / size[0], space.clientHeight / size[1])
-          : fitScale(...size, room, globalThis.innerHeight);
-    }
-    const scale = this._scale;
-    for (const plan of plans) {
+    if (!this._dragging || !this._scale) this._scale = zoomScale(this, fitScale(this, size, room, space, !fills));
+    this._applyScale(this._scale, true);
+  }
+
+  /** Every floor at one size; `settle` false while a pinch is changing it. */
+  _applyScale(scale, settle) {
+    this._scale = scale;
+    for (const plan of this.shadowRoot.querySelectorAll(".plan")) {
       plan.style.zoom = String(scale);
       plan.dataset.scale = String(scale);
       // A wall's grab line stays a finger wide (28 px) on screen, however
@@ -179,11 +183,30 @@ class AodFloorPlan extends HTMLElement {
       plan.style.setProperty("--unzoom", String(1 / scale));
       plan.toggleAttribute?.("data-small", scale < 0.75);
     }
+    if (settle) this._settleZoom();
+  }
+
+  /** What's laid out in screen pixels, for the size the plan now is. */
+  _settleZoom() {
     // The cones' handles keep apart in screen pixels, so the zoom moves them.
     layoutHandles(this);
     if (this._drawn) layoutLabels(this);
     else layoutTiles(this);
-    placeView(this);
+    this._placeZoom();
+  }
+
+  /** The boxes' height and what's looked at, and the zoom buttons. */
+  _placeZoom() {
+    if (this.shadowRoot.querySelector(".plan")) placeZoom(this);
+  }
+
+  /** What's looked at, to hand to the element that replaces this one. */
+  get zoomed() {
+    return this._zoom;
+  }
+
+  set zoomed(value) {
+    this._zoom = value ? { ...value } : null;
   }
 
   /** The floor_plan command's result: floors, areas, saved rooms. */
@@ -274,8 +297,6 @@ class AodFloorPlan extends HTMLElement {
       pic: this._pic,
       trace: this._trace,
       moving: this._osmMove,
-      // Edit plan's own: the plain view's plan has another frame.
-      view: this._outlines ? this._view : null,
     };
   }
 
@@ -296,7 +317,6 @@ class AodFloorPlan extends HTMLElement {
     this._pic = value.pic ?? {};
     this._trace = value.trace ?? null;
     this._osmMove = Boolean(value.moving);
-    this._view = value.view ?? null;
   }
 
   /**
@@ -527,8 +547,9 @@ class AodFloorPlan extends HTMLElement {
 
   _onKey(event) {
     if (floorKey(this, event)) return;
-    if (this._drawn) drawnEvent(this, "key", event);
-    else sketchKey(this, event);
+    if (this._drawn && drawnEvent(this, "key", event)) return;
+    if (zoomKey(this, event)) return;
+    if (!this._drawn) sketchKey(this, event);
   }
 
   _onPointerDown(event) {

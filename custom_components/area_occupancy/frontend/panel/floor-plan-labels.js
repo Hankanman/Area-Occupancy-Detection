@@ -8,6 +8,7 @@
 // is), and a name still covered is drawn again above them, with a halo of the
 // room's colour.
 
+import { sizeIcons, tight } from "./floor-plan-zoom.js";
 import { escape, PX_PER_M } from "./floor-plan-shared.js";
 
 /** An icon's radius on screen (px), with a little air round it. */
@@ -81,20 +82,23 @@ export function layoutLabels(el) {
       plan.dataset.scale,
       Boolean(el.devices),
       devices.map((node) => [node.dataset.device, node.style.left, node.style.top, Boolean(node.querySelector(".badge"))]),
+      tight(el),
       groups.map((group) => [group.querySelector(".detail")?.textContent, group.getAttribute?.("class")]),
     ]);
     if (plan._laid === laid) continue;
     plan._laid = laid;
     const unzoom = 1 / (Number(plan.dataset.scale) || 1);
     const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
-    const icons = devices.flatMap((node) => {
+    // Before the names, which keep clear of the icons as they're drawn.
+    const sizes = sizeIcons(devices, 1 / unzoom, tight(el));
+    const icons = devices.flatMap((node, i) => {
       node.style.marginBlockStart = node.style.marginInlineStart = "";
       const [x, y] = [parseFloat(node.style.left), parseFloat(node.style.top)];
-      const icon = { node, x, y, r: ICON * unzoom };
+      const icon = { node, x, y, r: ICON * unzoom * sizes[i] };
       // A reading hangs under its icon, wider than it, and covers a name just
       // as well: three circles along it.
       const reading = [-14, 0, 14].map((dx) => ({ node, x: x + dx * unzoom, y: y + 24 * unzoom, r: 10 * unzoom }));
-      return node.querySelector(".badge") ? [icon, ...reading] : [icon];
+      return node.querySelector(".badge") && !node.classList?.contains("cramped") ? [icon, ...reading] : [icon];
     });
     let above = "";
     for (const group of groups) {
@@ -137,6 +141,14 @@ function label(el, group, room, points, [lx, ly], unzoom, icons) {
   const alone = { w: (plain + 4) * size, h: 18 * size };
   const home = (box) => [lx, ly + (box === both ? 3 : 1)];
   const roomy = detail && name.textContent === full && both.w <= across && both.h <= tall;
+  // Read from a phone, a name cut to a letter or two says less than the colour
+  // does: it comes back as the room is zoomed. The room keeps its accessible name.
+  const lost = tight(el) && name.textContent !== full && (name.textContent.replace("…", "").length < 3 || plain * size > across || alone.h > tall);
+  name.style.display = lost ? "none" : "";
+  if (lost) {
+    if (detail) detail.style.display = "none";
+    return "";
+  }
   let box = roomy ? both : alone;
   const step = STEP * unzoom;
   let at = freeSpot(points, home(box), box.w, box.h, icons, step);
@@ -185,7 +197,10 @@ export function layoutTiles(el) {
     const [name, state, pct, mark] = [".name", ".state", ".pct", ".top > ha-icon"].map((s) => tile.querySelector(s));
     const extras = [state, pct, mark].filter(Boolean);
     for (const node of extras) node.hidden = false;
+    if (name) name.hidden = false;
     if (state && (state.scrollWidth > state.clientWidth || tile.scrollHeight > tile.clientHeight + 2)) state.hidden = true;
     for (const node of [mark, pct]) if (node && name && name.scrollWidth > name.clientWidth) node.hidden = true;
+    // Cut to nothing that can be read: the colour says it, the label stays.
+    if (tight(el) && name && name.scrollWidth > name.clientWidth && (name.clientWidth < 3 * 9 * (Number(tile.closest(".plan")?.style.getPropertyValue("--unzoom")) || 1) || tile.scrollHeight > tile.clientHeight + 2)) name.hidden = true;
   }
 }
