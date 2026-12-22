@@ -75,7 +75,7 @@ import { coverageOn, sighted, toggleCoverage } from "./floor-plan-coverage.js";
 import { DEVICES_SLOT, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
 import { mountOutline } from "./floor-plan-osm.js";
 import { partedDoors } from "./opening-edit.js";
-import { isDrawn } from "./plan-geometry.js";
+import { drawnBy, isDrawn } from "./plan-geometry.js";
 import "./config.js";
 import "./setup.js";
 import "./house.js";
@@ -2871,7 +2871,7 @@ class AreaOccupancyPanel extends HTMLElement {
       data.drawn = isDrawn(data);
       // A reply older than an edit, or than a save still in flight, is
       // dropped and fetched again once the saves settle: it may hold news
-      // the edit didn't (NeonPlan's plan now being the one drawn, say).
+      // the edit didn't (another tool's plan now being the one drawn, say).
       if (quiet && state.data && (this._planBusy() || JSON.stringify(data) === JSON.stringify(state.data))) {
         // Begun on meanwhile: left for the next overview.
         state.stale = this._planBusy();
@@ -2944,7 +2944,7 @@ class AreaOccupancyPanel extends HTMLElement {
       state.saveError = null;
     } catch (err) {
       state.saveError = errorText(err);
-      // Refused: the plan may have changed under the page (NeonPlan's plan
+      // Refused: the plan may have changed under the page (another tool's plan
       // is now the one drawn, say), so show the server's own, once no
       // other save is on its way.
       state.again = true;
@@ -3208,11 +3208,11 @@ class AreaOccupancyPanel extends HTMLElement {
     // A drawn plan has no arranging: leave it, or rooms stop opening and
     // the arranging help stays with no button to close it.
     if (drawn) state.editing = false;
-    const fromNeon = state.data.source === "neonplan";
-    // Shapes are edited on AOD's own plan only; NeonPlan's is edited there.
-    if (fromNeon) state.outlines = false;
+    const tool = drawnBy(state.data);
+    // Shapes are edited on AOD's own plan only; another tool's is edited there.
+    if (tool) state.outlines = false;
     // Devices are placed by admins, on AOD's own plan.
-    if (fromNeon || !admin) state.devices = false;
+    if (tool || !admin) state.devices = false;
     const noNeighbours = !drawn && state.data.areas.every((a) => !a.neighbours.length);
     const buttons = [];
     if (admin && !drawn && !state.outlines && !state.devices) {
@@ -3222,19 +3222,19 @@ class AreaOccupancyPanel extends HTMLElement {
             title="Forget the arrangement and any measurements, and sketch the plan again">Auto arrange</ha-button>`
       );
     }
-    if (admin && !fromNeon && !state.editing && !state.devices) {
+    if (admin && !tool && !state.editing && !state.devices) {
       buttons.push(
         `<ha-button appearance="plain" data-plan-action="outlines"
             title="Give rooms any shape, and place doors and windows">${state.outlines ? "Done" : "Edit plan"}</ha-button>`
       );
     }
-    if (drawn && !fromNeon && !state.outlines && !state.devices && this._sketchHidden()) {
+    if (drawn && !tool && !state.outlines && !state.devices && this._sketchHidden()) {
       buttons.push(
         `<ha-button appearance="plain" data-plan-action="sketch"
             title="Show every area again, in the sketch">Back to the sketch</ha-button>`
       );
     }
-    if (admin && !fromNeon && !state.editing && !state.outlines) {
+    if (admin && !tool && !state.editing && !state.outlines) {
       buttons.push(
         `<ha-button appearance="plain" data-plan-action="devices">${state.devices ? "Done" : "Place devices"}</ha-button>`
       );
@@ -3270,9 +3270,9 @@ class AreaOccupancyPanel extends HTMLElement {
               <div slot="ask">${ask}
                 ${noNeighbours ? `<ha-alert alert-type="info">No neighbours set, so rooms stand apart: add them in each area's Adjacent Areas.</ha-alert>` : ""}
               </div>
-              ${fromNeon ? `<p class="secondary" slot="side">To change the plan, edit it in NeonPlan 3D.</p>` : ""}
+              ${tool ? `<p class="secondary" slot="side">To change the plan, edit it in ${tool}.</p>` : ""}
               ${state.outlines ? `<p class="secondary" slot="side">Changes save for everyone at once, with no undo.</p>` : ""}
-              ${admin && (state.outlines || (fromNeon && state.data.location_held)) ? `<div data-osm-slot slot="side"></div>` : ""}
+              ${admin && (state.outlines || (tool && state.data.location_held)) ? `<div data-osm-slot slot="side"></div>` : ""}
               ${state.devices ? DEVICES_SLOT : ""}
               <div slot="side">${admin ? this._renderPlanSuggestions() : ""}</div>
             </aod-floor-plan>
@@ -3292,7 +3292,7 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!list.length && !state.suggestError) return "";
     const nameOf = new Map(state.data.areas.map((a) => [a.area_id, a.area_name]));
     const name = (id) => `<b>${escape(nameOf.get(id) ?? id)}</b>`;
-    const fromNeon = state.data.source === "neonplan";
+    const tool = drawnBy(state.data);
     const rows = list
       .map((s) => {
         const [a, b] = s.areas;
@@ -3301,7 +3301,7 @@ class AreaOccupancyPanel extends HTMLElement {
           s.kind === "add"
             ? `${name(a)} and ${name(b)}: a door joins them on the plan, but they aren't set as neighbours.`
             : `${name(a)} and ${name(b)} are set as neighbours, but no door joins them on the plan.
-               <span class="secondary">If a door or opening joins them, add it${fromNeon ? " in NeonPlan 3D" : " to the plan"} instead.</span>`;
+               <span class="secondary">If a door or opening joins them, add it${tool ? ` in ${tool}` : " to the plan"} instead.</span>`;
         return `
           <div class="plan-suggestion">
             <ha-icon icon="${s.kind === "add" ? "mdi:door-open" : "mdi:wall"}"></ha-icon>

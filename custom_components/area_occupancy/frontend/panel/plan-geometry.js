@@ -122,9 +122,17 @@ export function labelPoint(points, avoid = []) {
   return bestDepth < 0 && avoid.length ? labelPoint(points) : best;
 }
 
+const DRAWN_BY = { neonplan: "NeonPlan 3D", nextfloor: "NextFloor" };
+
+/**
+ * The name of the other tool whose plan this is, read live and never edited
+ * here; null for AOD's own.
+ */
+export const drawnBy = (plan) => DRAWN_BY[plan?.source] ?? null;
+
 /**
  * Whether the page draws the stored plan as it is, rather than its own
- * sketch: when NeonPlan is the source, when an AOD area has been taken off
+ * sketch: when another tool draws it, when an AOD area has been taken off
  * the plan (`areas_removed`: the sketch shows every area, and would put it
  * back), or when AOD's plan has a room its
  * rectangle editor doesn't hold. That is a room on no area or on one AOD
@@ -136,7 +144,7 @@ export function labelPoint(points, avoid = []) {
  */
 export function isDrawn(plan) {
   if (!plan?.building) return false;
-  if (plan.source === "neonplan" || plan.areas_removed) return true;
+  if (drawnBy(plan) || plan.areas_removed) return true;
   // A floor's picture (#941), sent to admins only, lies under the drawn plan.
   if ((plan.building.floors || []).some((f) => f.plan_image && !f.plan_image.hidden)) return true;
   // The sketch draws no devices: one placed needs the drawn view (#936).

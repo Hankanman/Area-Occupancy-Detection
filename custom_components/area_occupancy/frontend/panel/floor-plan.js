@@ -36,7 +36,7 @@ import { fitScale, placeZoom, shortScreen, wireZoom, zoomKey, zoomScale } from "
 import { floorsOf, renderSketch, sketchClick, sketchKey, sketchPointerDown, updateSketch } from "./floor-plan-sketch.js";
 import { liveStyle } from "./floor-plan-live-styles.js";
 import { planStyle } from "./floor-plan-styles.js";
-import { isDrawn } from "./plan-geometry.js";
+import { drawnBy, isDrawn } from "./plan-geometry.js";
 
 export { roomState };
 
@@ -158,11 +158,11 @@ class AodFloorPlan extends HTMLElement {
     // Every floor has the same frame, so one size serves them all.
     const plans = [...this.shadowRoot.querySelectorAll(".plan")];
     if (!plans.length) return;
-    // No buttons at all (a NeonPlan plan, mostly): their row goes. NeonPlan's
+    // No buttons at all (another tool's plan, mostly): their row goes. That tool's
     // has no floor's name or actions either: stacked, its row needs no height.
     const controls = this.querySelector?.('[slot="actions"] ha-button') ?? this.shadowRoot.querySelector(".bar button, .bar .floor-title");
     this.toggleAttribute?.("nobar", !controls);
-    this.toggleAttribute?.("slim", this._plan?.source === "neonplan");
+    this.toggleAttribute?.("slim", Boolean(drawnBy(this._plan)));
     const size = [Number(plans[0].dataset.width), Number(plans[0].dataset.height)];
     const room = space?.clientWidth || width;
     // Mid-drag the size stays: the plan mustn't change under the pointer.

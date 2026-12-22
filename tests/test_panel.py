@@ -21,9 +21,9 @@ from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinato
 from custom_components.area_occupancy.data import room_tracker as rt
 from custom_components.area_occupancy.data.activity import ActivityId, DetectedActivity
 from custom_components.area_occupancy.data.entity_type import AnalysisStatus
+from custom_components.area_occupancy.data.external_plan import NEONPLAN
 from custom_components.area_occupancy.data.health import HealthIssue, HealthIssueType
 from custom_components.area_occupancy.data.metrics import AccuracyTally
-from custom_components.area_occupancy.data.neonplan import NEONPLAN_STORE_KEY
 from custom_components.area_occupancy.panel import (
     PANEL_COMPONENT,
     PANEL_TITLE,
@@ -1155,12 +1155,14 @@ async def test_neonplans_plan_is_the_source_live_and_read_only(
     tmp_path: Path,
 ) -> None:
     """NeonPlan's plan is drawn, never copied or written (#965)."""
-    from tests.test_data_neonplan import neonplan_store  # noqa: PLC0415
+    from tests.test_data_external_plan import neonplan_store, set_up  # noqa: PLC0415
+
+    set_up(hass)
 
     hass.config.config_dir = str(tmp_path)
     storage = tmp_path / ".storage"
     storage.mkdir(exist_ok=True)
-    neon_file = storage / NEONPLAN_STORE_KEY
+    neon_file = storage / NEONPLAN.store_key
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data[DOMAIN] = coordinator
     with (
@@ -1263,7 +1265,7 @@ async def test_neighbour_suggestions_from_neonplans_doors(
     hass.config.config_dir = str(tmp_path)
     storage = tmp_path / ".storage"
     storage.mkdir(exist_ok=True)
-    neon_file = storage / NEONPLAN_STORE_KEY
+    neon_file = storage / NEONPLAN.store_key
     assert await async_setup_component(hass, "websocket_api", {})
     hass.data[DOMAIN] = coordinator
     with (
@@ -1276,6 +1278,9 @@ async def test_neighbour_suggestions_from_neonplans_doors(
         await async_register_panel(hass)
     client = await hass_ws_client(hass)
     from tests.conftest import create_test_area  # noqa: PLC0415
+    from tests.test_data_external_plan import set_up  # noqa: PLC0415
+
+    set_up(hass)
 
     first = coordinator.areas[coordinator.get_area_names()[0]].config
     second = create_test_area(coordinator, area_name="Plan Hall").config
@@ -1286,7 +1291,7 @@ async def test_neighbour_suggestions_from_neonplans_doors(
     store = {
         "version": 1,
         "minor_version": 2,
-        "key": NEONPLAN_STORE_KEY,
+        "key": NEONPLAN.store_key,
         "data": {
             "revision": 1,
             "building": {

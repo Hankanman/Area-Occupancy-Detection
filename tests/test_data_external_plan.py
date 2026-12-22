@@ -1,15 +1,26 @@
-"""NeonPlan 3D's stored plan as the floor plan's source (#965)."""
+"""Another tool's stored plan as the floor plan's source (#965, #1019)."""
 
 from __future__ import annotations
 
 import copy
 from typing import Any
 
-from custom_components.area_occupancy.data.floor_plan import MAX_PAGE_WALLS, for_page
-from custom_components.area_occupancy.data.neonplan import (
-    NEONPLAN_STORE_KEY,
-    parse_neonplan,
+from pytest_homeassistant.common import MockConfigEntry
+
+from custom_components.area_occupancy.data.external_plan import (
+    NEONPLAN,
+    Tool,
+    parse_plan,
 )
+from custom_components.area_occupancy.data.floor_plan import MAX_PAGE_WALLS, for_page
+from homeassistant.core import HomeAssistant
+
+
+def set_up(hass: HomeAssistant, tool: Tool = NEONPLAN, **entry: Any) -> Any:
+    """Give the tool a config entry, so its plan counts (#1033)."""
+    added = MockConfigEntry(domain=tool.domain, **entry)
+    added.add_to_hass(hass)
+    return added
 
 
 def neonplan_store(**building: Any) -> dict[str, Any]:
@@ -112,7 +123,7 @@ def neonplan_store(**building: Any) -> dict[str, Any]:
     return {
         "version": 1,
         "minor_version": 2,
-        "key": NEONPLAN_STORE_KEY,
+        "key": NEONPLAN.store_key,
         "data": {"revision": 42, "building": plan},
     }
 
@@ -120,7 +131,7 @@ def neonplan_store(**building: Any) -> dict[str, Any]:
 def test_a_neonplan_plan_is_read_as_it_is() -> None:
     store = neonplan_store()
     before = copy.deepcopy(store)
-    read = parse_neonplan(store)
+    read = parse_plan(store, NEONPLAN)
 
     assert store == before  # nothing read is changed
     assert read.reason is None
@@ -148,28 +159,31 @@ def test_a_neonplan_plan_is_read_as_it_is() -> None:
 def test_a_newer_minor_version_is_read() -> None:
     store = neonplan_store()
     store["minor_version"] = 9
-    assert parse_neonplan(store).building is not None
+    assert parse_plan(store, NEONPLAN).building is not None
 
 
 def test_what_can_not_be_used_says_why() -> None:
-    assert parse_neonplan(None).reason == "missing"
-    assert parse_neonplan([]).reason == "malformed"
-    assert parse_neonplan({"version": 1, "data": {}}).reason == "malformed"
+    assert parse_plan(None, NEONPLAN).reason == "missing"
+    assert parse_plan([], NEONPLAN).reason == "malformed"
+    assert parse_plan({"version": 1, "data": {}}, NEONPLAN).reason == "malformed"
     assert (
-        parse_neonplan({"version": 1, "data": {"building": []}}).reason == "malformed"
+        parse_plan({"version": 1, "data": {"building": []}}, NEONPLAN).reason
+        == "malformed"
     )
 
     store = neonplan_store()
     store["version"] = 2
-    assert parse_neonplan(store).reason == "unknown_version"
+    assert parse_plan(store, NEONPLAN).reason == "unknown_version"
     # true is 1 to Python, but not a version.
     store["version"] = True
-    assert parse_neonplan(store).reason == "unknown_version"
-    assert parse_neonplan(neonplan_store(version=True)).reason == "unknown_version"
-    assert parse_neonplan(neonplan_store(version=2)).reason == "unknown_version"
+    assert parse_plan(store, NEONPLAN).reason == "unknown_version"
+    assert (
+        parse_plan(neonplan_store(version=True), NEONPLAN).reason == "unknown_version"
+    )
+    assert parse_plan(neonplan_store(version=2), NEONPLAN).reason == "unknown_version"
 
     # NeonPlan installed but nothing drawn: AOD's own plan stays.
-    empty = parse_neonplan(neonplan_store(floors=[]))
+    empty = parse_plan(neonplan_store(floors=[]), NEONPLAN)
     assert (empty.building, empty.reason) == (None, "empty")
 
 
@@ -179,7 +193,7 @@ def test_a_damaged_room_is_dropped_not_the_plan() -> None:
         {"id": "r_bad", "name": "Bad", "area_id": "x", "points": [[0, 0]]}
     )
     store["data"]["revision"] = True  # not a revision
-    read = parse_neonplan(store)
+    read = parse_plan(store, NEONPLAN)
     assert read.building is not None
     assert [r["id"] for r in read.building["floors"][1]["rooms"]] == ["r_4e5f6a7b"]
     assert read.revision is None
@@ -190,7 +204,7 @@ def test_the_page_gets_only_what_drawing_needs() -> None:
         surroundings={"lat": 51.5, "lon": -0.12},
         presence=[{"person": "person.someone", "sensor": "sensor.ble"}],
     )
-    read = parse_neonplan(store)
+    read = parse_plan(store, NEONPLAN)
     assert read.building is not None
     page = for_page(read.building)
 
@@ -247,7 +261,7 @@ def test_the_page_gets_free_standing_walls_for_sensor_coverage() -> None:
         "not a wall",
     ]
     floor["wall_heights"] = {"r_0a1b2c3d": [1.0]}
-    read = parse_neonplan(store)
+    read = parse_plan(store, NEONPLAN)
     assert read.building is not None
     before = copy.deepcopy(read.building)
 
@@ -270,7 +284,7 @@ def test_the_page_is_sent_no_more_walls_than_a_drawing_can_use() -> None:
         {"id": f"w_{i}", "a": [0, i / 100], "b": [1, i / 100]}
         for i in range(MAX_PAGE_WALLS + 5)
     ]
-    read = parse_neonplan(store)
+    read = parse_plan(store, NEONPLAN)
     assert read.building is not None
 
     walls = for_page(read.building)["floors"][0]["walls"]

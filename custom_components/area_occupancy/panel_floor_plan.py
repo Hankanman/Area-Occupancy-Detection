@@ -39,6 +39,14 @@ from .const import (
     FLOOR_PLAN_STORE_VERSION,
     SIGNAL_PLAN_SAVED,
 )
+from .data.external_plan import (
+    TOOLS,
+    ExternalPlan,
+    PlanRead,
+    PlanReason,
+    Tool,
+    parse_plan,
+)
 from .data.floor_plan import (
     MAX_ROOM_POINTS,
     OSM_OUTLINE_KEY,
@@ -57,7 +65,6 @@ from .data.floor_plan import (
     resketch_floor,
     set_outline,
 )
-from .data.neonplan import NEONPLAN_STORE_KEY, NeonPlanRead, parse_neonplan
 from .data.plan_image import pictures_by_floor, with_pictures
 from .data.plan_links import (
     DISMISSED_KEY,
@@ -202,15 +209,16 @@ def picture_floor(
     return named_floor(building, floor_id, _plan_context(hass))
 
 
-# NeonPlan 3D's plan, when it has one, is the plan's source (#965): read
-# straight from its Store file, never through HA's Store (which would try
-# to migrate it) and never written. Cached on the file's modification time,
-# so an edit in NeonPlan shows on the page's next fetch.
-_NEONPLAN_CACHE: Final = f"{DOMAIN}_neonplan_cache"
+# Another tool's plan (NeonPlan 3D's #965, NextFloor's #1019), while it is
+# set up and has one, is the plan's source: read straight from its Store
+# file, never through HA's Store (which would try to migrate it) and never
+# written. Cached on the file's modification time, so an edit there shows on
+# the page's next fetch.
+_EXTERNAL_CACHE: Final = f"{DOMAIN}_external_plan_cache"
 _MALFORMED: Final = object()
 
 
-def _neonplan_mtime(path: Path) -> float | None:
+def _mtime(path: Path) -> float | None:
     """The file's modification time, or None without one (executor)."""
     try:
         return path.stat().st_mtime
@@ -218,7 +226,7 @@ def _neonplan_mtime(path: Path) -> float | None:
         return None
 
 
-def _read_neonplan_file(path: Path) -> tuple[float | None, object]:
+def _read_plan_file(path: Path) -> tuple[float | None, object]:
     """The file's modification time and its parsed JSON (executor).
 
     No file is ``(None, None)``; a file that isn't JSON, or is JSON ``null``,
@@ -234,33 +242,59 @@ def _read_neonplan_file(path: Path) -> tuple[float | None, object]:
     return mtime, _MALFORMED if raw is None else raw
 
 
-async def _neonplan(hass: HomeAssistant) -> NeonPlanRead:
-    path = Path(hass.config.path(STORAGE_DIR, NEONPLAN_STORE_KEY))
-    cached: tuple[float, NeonPlanRead] | None = hass.data.get(_NEONPLAN_CACHE)
-    mtime = await hass.async_add_executor_job(_neonplan_mtime, path)
+async def _tool_plan(hass: HomeAssistant, tool: Tool) -> PlanRead:
+    path = Path(hass.config.path(STORAGE_DIR, tool.store_key))
+    cache: dict[str, tuple[float, PlanRead]] = hass.data.setdefault(_EXTERNAL_CACHE, {})
+    cached = cache.get(tool.source)
+    mtime = await hass.async_add_executor_job(_mtime, path)
     if cached is not None and mtime is not None and cached[0] == mtime:
         return cached[1]
-    mtime, raw = await hass.async_add_executor_job(_read_neonplan_file, path)
+    mtime, raw = await hass.async_add_executor_job(_read_plan_file, path)
     read = (
-        NeonPlanRead(None, reason="malformed")
+        PlanRead(None, reason="malformed")
         if raw is _MALFORMED
-        else parse_neonplan(raw)
+        else parse_plan(raw, tool)
     )
     if mtime is not None:
-        hass.data[_NEONPLAN_CACHE] = (mtime, read)
+        cache[tool.source] = (mtime, read)
     else:
-        _ = hass.data.pop(_NEONPLAN_CACHE, None)
+        _ = cache.pop(tool.source, None)
     return read
 
 
-async def async_load_plans(hass: HomeAssistant) -> tuple[dict[str, Any], NeonPlanRead]:
-    """AOD's own plan and NeonPlan's, for the public document (#939)."""
-    return await _load_building(hass), await _neonplan(hass)
+async def external_plan(hass: HomeAssistant) -> ExternalPlan:
+    """The plan of the first set-up tool that has one.
+
+    A removed tool leaves its file behind (#1033), so it only counts with a
+    config entry the user hasn't disabled. One failing or retrying counts,
+    and entries are known before anything is set up, so a plan doesn't
+    vanish over a hiccup or flicker while Home Assistant starts.
+    """
+    problems: dict[str, PlanReason] = {}
+    for tool in TOOLS:
+        if not hass.config_entries.async_entries(
+            tool.domain, include_ignore=False, include_disabled=False
+        ):
+            continue
+        read = await _tool_plan(hass, tool)
+        if read.building is not None:
+            return ExternalPlan(tool, read.building, read.revision, problems)
+        if read.reason not in (None, "missing"):
+            problems[tool.source] = read.reason
+    return ExternalPlan(problems=problems)
 
 
-async def neonplan_is_source(hass: HomeAssistant) -> bool:
-    """Whether NeonPlan's plan is the one drawn, so AOD's isn't edited."""
-    return (await _neonplan(hass)).building is not None
+async def async_load_plans(
+    hass: HomeAssistant,
+) -> tuple[dict[str, Any], ExternalPlan]:
+    """AOD's own plan and another tool's, for the public document (#939)."""
+    return await _load_building(hass), await external_plan(hass)
+
+
+async def external_refusal(hass: HomeAssistant) -> str | None:
+    """Why AOD's plan can't be edited, when another tool's is drawn."""
+    tool = (await external_plan(hass)).tool
+    return None if tool is None else f"The floor plan comes from {tool.name}"
 
 
 def _saved_rooms(data: Any) -> dict[str, list[int]]:
@@ -417,12 +451,12 @@ async def ws_floor_plan(
 ) -> None:
     """The floor plan's rooms, floors, neighbours and saved rectangles.
 
-    ``building`` is the plan itself, without the home's location: NeonPlan
-    3D's when it holds one (``source`` "neonplan", read-only, with its
-    ``revision``), else AOD's own (``source`` "aod"). ``rooms`` and
-    ``measured`` are AOD's plan as rectangles for the page's editor, empty
-    while NeonPlan is the source. ``neonplan_reason`` says why NeonPlan's
-    plan isn't used, when there is a file it couldn't use.
+    ``building`` is the plan itself, without the home's location: another
+    tool's while it is the source (``source`` "neonplan" or "nextfloor",
+    read-only, with its ``revision``), else AOD's own (``source`` "aod").
+    ``rooms`` and ``measured`` are AOD's plan as rectangles for the page's
+    editor, empty while another tool's is drawn. ``neonplan_reason`` and
+    ``nextfloor_reason`` say why a set-up tool's file couldn't be used.
     ``neighbour_suggestions`` are where the plan's doors and the areas'
     configured neighbours disagree (#934), less those dismissed.
     ``placements`` are the plan's devices with what the registries say of
@@ -436,28 +470,30 @@ async def ws_floor_plan(
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
-    neon = await _neonplan(hass)
+    external = await external_plan(hass)
     building = await _load_building(hass)
     # Dismissed suggestions are AOD's, kept in its own plan Store even
-    # while NeonPlan's plan is the one drawn.
+    # while another tool's plan is the one drawn.
     skip = dismissed(building)
     neighbours = {
         area.config.area_id: area.config.adjacent_areas
         for area in coordinator.areas.values()
         if area.config.area_id and area.config.area_id != ALL_AREAS_IDENTIFIER
     }
-    if neon.building is not None:
-        result = floor_plan(hass, coordinator, {}, [])
-        result["building"] = _named_by_ha(hass, for_page(neon.building))
-        result["placements"] = placements_view(hass, neon.building, neonplan=True)
-        result["source"] = "neonplan"
+    reasons = {f"{source}_reason": why for source, why in external.problems.items()}
+    if external.tool is not None and external.building is not None:
+        source = external.tool.source
+        result = floor_plan(hass, coordinator, {}, []) | reasons
+        result["building"] = _named_by_ha(hass, for_page(external.building))
+        result["placements"] = placements_view(hass, external.building, source=source)
+        result["source"] = source
         # AOD's own plan may still hold the home's position, from an outline:
         # an admin is told so, never where, to be able to remove it.
         if connection.user.is_admin and OSM_OUTLINE_KEY in building:
             result["location_held"] = True
-        result["revision"] = neon.revision
+        result["revision"] = external.revision
         result["neighbour_suggestions"] = neighbour_suggestions(
-            neon.building, neighbours, skip
+            external.building, neighbours, skip
         )
         connection.send_result(msg["id"], result)
         return
@@ -480,8 +516,7 @@ async def ws_floor_plan(
     if connection.user.is_admin:
         result["other_areas"] = _other_areas(hass, coordinator, building)
         with_pictures(result["building"], building)
-    if neon.reason not in (None, "missing"):
-        result["neonplan_reason"] = neon.reason
+    result |= reasons
     connection.send_result(msg["id"], result)
 
 
@@ -548,11 +583,9 @@ async def ws_floor_plan_save(
         # an import's, so it fails rather than reporting a save it skipped.
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
-    if (await _neonplan(hass)).building is not None:
-        # NeonPlan's plan is the source: it is edited there, never here.
-        connection.send_error(
-            msg["id"], "read_only", "The floor plan comes from NeonPlan 3D"
-        )
+    if refusal := await external_refusal(hass):
+        # Another tool's plan is the source: it is edited there, never here.
+        connection.send_error(msg["id"], "read_only", refusal)
         return
     rooms = _saved_rooms({"rooms": msg["rooms"]})
     if len(rooms) != len(msg["rooms"]):
@@ -588,16 +621,14 @@ async def _own_plan(
 ) -> AreaOccupancyCoordinator | None:
     """The coordinator when AOD's own plan is the one drawn, so can be edited.
 
-    None after sending the error: AOD isn't loaded, or the plan is NeonPlan's.
+    None after sending the error: AOD isn't loaded, or another tool draws the plan.
     """
     coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
     if coordinator is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return None
-    if (await _neonplan(hass)).building is not None:
-        connection.send_error(
-            msg["id"], "read_only", "The floor plan comes from NeonPlan 3D"
-        )
+    if refusal := await external_refusal(hass):
+        connection.send_error(msg["id"], "read_only", refusal)
         return None
     return coordinator
 
@@ -1096,8 +1127,8 @@ async def ws_floor_plan_dismiss(
 ) -> None:
     """Stop offering one neighbour suggestion (admins: it is about config).
 
-    Kept in AOD's own plan Store, so it holds while NeonPlan's plan is the
-    one drawn; NeonPlan's file is never written.
+    Kept in AOD's own plan Store, so it holds while another tool's plan is the
+    one drawn; that tool's file is never written.
     """
     coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
     # Dismissals of areas AOD no longer has are let go; mid-reload, with no

@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from custom_components.area_occupancy.data.external_plan import NEONPLAN, parse_plan
 from custom_components.area_occupancy.data.floor_plan import (
     HOME_FLOOR_ID,
     PlanContext,
@@ -17,7 +18,6 @@ from custom_components.area_occupancy.data.floor_plan import (
     remove_room,
     set_outline,
 )
-from custom_components.area_occupancy.data.neonplan import parse_neonplan
 from custom_components.area_occupancy.data.plan_links import (
     door_links,
     neighbour_suggestions,
@@ -282,7 +282,7 @@ def test_neonplans_outdoor_areas_are_outdoor_rooms() -> None:
     raw = {"version": 1, "data": {"building": {"version": 1, "floors": [floor]}}}
     before = copy.deepcopy(raw)
 
-    building = parse_neonplan(raw).building
+    building = parse_plan(raw, NEONPLAN).building
 
     assert raw == before
     assert building is not None
@@ -298,13 +298,13 @@ def test_neonplans_outdoor_areas_are_outdoor_rooms() -> None:
     assert [link.areas for link in door_links(building)] == [("hall", "lounge")]
     # A door out of the house does lead to it.
     floor["openings"] = [_door("d2", "lounge", 0)]
-    building = parse_neonplan(raw).building
+    building = parse_plan(raw, NEONPLAN).building
     assert building is not None
     assert [link.areas for link in door_links(building)] == [("garden", "lounge")]
 
     # A plan of nothing but garden doesn't hide AOD's own.
     floor["rooms"] = []
-    assert parse_neonplan(raw).reason == "empty"
+    assert parse_plan(raw, NEONPLAN).reason == "empty"
 
 
 def _plan_of(*rooms: dict[str, Any]) -> dict[str, Any]:
@@ -377,5 +377,5 @@ def test_neonplan_outdoor_items_of_odd_shapes_do_not_raise(
         "outdoor": [{**item, "points": room["points"]}],
     }
     building = {"version": 1, "floors": [floor]}
-    read = parse_neonplan({"version": 1, "data": {"building": building}})
+    read = parse_plan({"version": 1, "data": {"building": building}}, NEONPLAN)
     assert read.building is not None

@@ -16,7 +16,7 @@ The entity IDs below are examples. Yours depend on your area, device and profile
 | [Scheduler](#scheduler) | Uses AOD | Schedules that skip empty rooms |
 | [Magic Areas](#magic-areas) | Uses AOD | Lights, climate and media that follow AOD's answer |
 | [Presence Simulation](#presence-simulation) | Alongside AOD | An empty house that looks lived in |
-| [NeonPlan 3D](#neonplan-3d) | Into AOD's page | Your floor plan with live occupancy |
+| [NeonPlan 3D](#neonplan-3d) or NextFloor | Into AOD's page | Your floor plan with live occupancy |
 
 Sensors are added under **Settings** > **Devices & services** > **Area Occupancy Detection** > **Configure** > **Manage Areas**. Sleep sensors go under **Manage People** instead.
 
@@ -332,6 +332,8 @@ Pitfalls:
 
 **Adds:** your own floor plan on AOD's Occupancy page. **Direction:** [NeonPlan 3D](https://github.com/Mastershort/neonplan3d) to AOD, read-only.
 
-There is nothing to set up in AOD. Draw your home in NeonPlan, give each room its Home Assistant area, and open the page's [Floor plan tab](../features/floor-plan.md). AOD draws the plan as it is now and colours the rooms of your areas by who's in them. It never changes the plan.
+[NextFloor](https://github.com/therealMRBK/NextFloor), a NeonPlan fork, works the same way; with a plan in each, NeonPlan's is shown.
+
+There is nothing to set up in AOD. Draw your home in NeonPlan or NextFloor, give each room its Home Assistant area, and open the page's [Floor plan tab](../features/floor-plan.md). AOD draws the plan as it is now and colours the rooms of your areas by who's in them. It never changes the plan.
 
 The plan doesn't change any probability. The tab may suggest making two rooms neighbours from their doors, and nothing happens until you choose to.

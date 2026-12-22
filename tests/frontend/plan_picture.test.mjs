@@ -318,6 +318,8 @@ test("a floor's name is escaped wherever it is written", () => {
 
 test("NeonPlan's plan takes no picture and no edits to one", () => {
   const el = element({ open: "g" });
+  el._plan.source = "nextfloor";
+  assert.equal(edit.title(el, { id: "g" }), "");
   el._plan.source = "neonplan";
   assert.equal(edit.title(el, { id: "g" }), "");
   assert.equal(edit.above(el, { id: "g" }), "");

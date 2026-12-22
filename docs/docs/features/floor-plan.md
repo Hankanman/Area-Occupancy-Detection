@@ -72,13 +72,17 @@ If you have a drawing of your home (an estate agent's plan, a scan, a photo of a
 
 A floor with no rooms on the plan yet is listed beside the plan, so you can start by tracing. A photo taken at an angle won't scale evenly, and AOD can't straighten it by its corners: photograph the plan square on, or use a scan.
 
-Read [what's private](#whats-private) before you upload one. While a picture is showing, administrators see the plan as it is rather than the sketch. Pictures are for AOD's own plan, not one from NeonPlan 3D.
+Read [what's private](#whats-private) before you upload one. While a picture is showing, administrators see the plan as it is rather than the sketch. Pictures are for AOD's own plan, not one from NeonPlan 3D or NextFloor.
 
-### 3. Your plan from NeonPlan 3D
+### 3. Your plan from NeonPlan 3D or NextFloor
 
-If you have drawn your home in [NeonPlan 3D](https://github.com/Mastershort/neonplan3d) on the same Home Assistant, and given its rooms their areas, there is nothing to set up. The tab draws that plan as it is: rooms, walls, doors, windows and the devices you placed there, to scale.
+If you have drawn your home in [NeonPlan 3D](https://github.com/Mastershort/neonplan3d) or [NextFloor](https://github.com/therealMRBK/NextFloor) on the same Home Assistant, and given its rooms their areas, there is nothing to set up. The tab draws that plan as it is: rooms, walls, doors, windows and the devices you placed there, to scale.
 
-AOD reads NeonPlan's plan and **never changes it**. Change it in NeonPlan, and the tab shows the change the next time you open it. While NeonPlan's plan is shown there is no **Edit plan** or **Place devices**.
+A NextFloor *layer* without rooms (all the trees, say) isn't shown as a floor. Its devices appear on the floor with the same Home Assistant floor or, if the layer names none, the same elevation. Where no single floor matches, they are left out: give the layer that floor in NextFloor.
+
+AOD reads that plan and **never changes it**. Change it where you drew it, and the tab shows the change the next time you open it. While it is shown there is no **Edit plan** or **Place devices**. If both have a plan, NeonPlan's is shown.
+
+The other tool's plan is used only while its integration is set up and not disabled. Once neither NeonPlan nor NextFloor is set up with a plan, the tab goes back to AOD's own plan (or the sketch), which you can edit, even though a removed tool's saved file is still there. Add the tool again and its plan is shown again; the one you drew in AOD is kept. Nothing is copied from one to the other.
 
 ### 4. Your house's outline from OpenStreetMap
 
@@ -189,7 +193,7 @@ A door with a sensor follows it live:
 
 A window works the same way: a thick bar when shut, two casements ajar when open, and a thin pane with no reading. A garage door is a solid bar when shut, shows its panel overhead when open, and is a dashed line with no reading. Outside the editor, select a door or window with a sensor to see the sensor's details.
 
-While NeonPlan's plan is shown, edit doors and windows in NeonPlan.
+While NeonPlan's or NextFloor's plan is shown, edit doors and windows there.
 
 ### Assumed doors
 
@@ -209,7 +213,7 @@ A plan you were already drawing before this gains no assumed doors.
 Where the doors on the plan disagree with the neighbours set in your areas, an administrator sees a **Doors and neighbours** card beside the plan:
 
 - **A door joins two areas that aren't neighbours.** **Make neighbours** sets them as neighbours, on both sides.
-- **Two neighbours on the same floor have no door between them.** Usually the plan is missing a door or an opening: add it (in NeonPlan, if that's your plan) and the suggestion goes. If they really aren't neighbours, **Not neighbours** clears it on both sides.
+- **Two neighbours on the same floor have no door between them.** Usually the plan is missing a door or an opening: add it (in NeonPlan or NextFloor, if that's your plan) and the suggestion goes. If they really aren't neighbours, **Not neighbours** clears it on both sides.
 
 A missing door is only asked about once every indoor area on that floor with a neighbour there has a door into an indoor room outside that area, so a plan you're still drawing isn't questioned. A door, an opening or a garage door counts, but an [assumed door](#assumed-doors) doesn't. Doors to the outside and windows don't, even where the garden is drawn as a room. There is also nothing to ask until at least one door on the floor joins two of your AOD areas.
 
@@ -250,7 +254,7 @@ Select a device to set:
 
 Only what you say is saved: a height or heading left empty stays unknown. Empty a box to forget it. Numbers take a point or a comma (1.5 or 1,5); anything else is refused and the saved value kept. You can also drag the round handles round a selected sensor to set its heading, field of view and range, or focus one and use the arrow keys. The arrows move 5° or 25 cm (1° or 5 cm with **Shift**); **Home** and **End** give the smallest and largest. A device with no heading has a heading handle only: drag it, or press the arrow pointing the way the sensor faces. **Escape** cancels a drag.
 
-Devices are placed on AOD's own plan only. For a NeonPlan plan, place them in NeonPlan.
+Devices are placed on AOD's own plan only. For a NeonPlan or NextFloor plan, place them there.
 
 ## Using the plan
 
@@ -317,7 +321,7 @@ Home Assistant still decides what each user may do. It says so when it refuses. 
 | Thick | The sensor is detecting now (it pulses unless you ask for less motion) |
 | Grey | The sensor is unavailable or unknown |
 
-A device with **no heading has no cone**, as nobody has said which way it faces (one that sees all round, 360°, needs none). Walls block the view, whatever their height. A door counts as open even when it is shut, and only a camera sees through a window. On a NeonPlan plan, its free-standing walls block too (they aren't drawn here).
+A device with **no heading has no cone**, as nobody has said which way it faces (one that sees all round, 360°, needs none). Walls block the view, whatever their height. A door counts as open even when it is shut, and only a camera sees through a window. On a NeonPlan or NextFloor plan, its free-standing walls block too (they aren't drawn here).
 
 **Coverage is a picture only. It doesn't affect occupancy in any way.** It helps you check where your sensors point.
 
@@ -352,6 +356,6 @@ The floor buttons are above the plan, and what stands in the right-hand column o
 - Walls are flat: coverage takes no account of their height or of furniture.
 - Auto-place only knows a device's room, not its wall.
 - A tap can't tell what a plain switch is wired to (see [above](#tap-and-hold)).
-- A NeonPlan plan is read only.
+- A NeonPlan or NextFloor plan is read only.
 
 How the plan is stored is described in the [Floor Plan Format](../technical/floor-plan-format.md).

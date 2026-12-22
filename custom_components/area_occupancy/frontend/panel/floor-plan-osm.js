@@ -5,7 +5,7 @@
 
 import { connectionLost, errorText } from "./errors.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
-import { pathOf } from "./plan-geometry.js";
+import { drawnBy, pathOf } from "./plan-geometry.js";
 import { BuildingTiles, ZOOM, measure, toDegrees, toSend } from "./tile-buildings.js";
 import { MAP_STYLE, MIN_ZOOM, TileMap } from "./tile-map.js";
 
@@ -27,7 +27,6 @@ const NO_TILES = "The buildings couldn't be loaded from the map. Click the map t
 
 const PROBLEMS = {
   invalid_outline: "That shape can't be used as a house's outline. You can still draw your rooms yourself.",
-  read_only: "The floor plan comes from NeonPlan 3D, so it can't take an outline here.",
   not_loaded: "Area Occupancy is still loading. Try again in a moment.",
   invalid_format: "This page and the integration don't match. Reload the page.",
   unauthorized: "Only an administrator can do this.",
@@ -36,6 +35,8 @@ const PROBLEMS = {
 
 /** What went wrong, in plain words. */
 export function problem(err) {
+  // The server says which tool draws the plan; the page's copy may be older.
+  if (err?.code === "read_only") return `${err.message}, so it can't take an outline here.`;
   return PROBLEMS[err?.code] ?? errorText(err);
 }
 
@@ -158,7 +159,7 @@ export class AodOsmOutline extends Base {
     this._unset = false; // no home position to open at
     this._picks = 0; // only the newest click counts
     this._outline = null;
-    this._only = false; // NeonPlan's plan is drawn: nothing but Remove
+    this._only = false; // another tool's plan is drawn: nothing but Remove
     this._error = "";
     this._said = "";
     this._call = 0; // what arrives after the map has gone is dropped
@@ -200,7 +201,7 @@ export class AodOsmOutline extends Base {
     if (changed && this._view === "closed") this._render();
   }
 
-  /** Under NeonPlan's plan AOD can only take away what it still holds. */
+  /** Under another tool's plan AOD can only take away what it still holds. */
   set removeOnly(only) {
     if (only === this._only) return;
     this._only = only;
@@ -463,7 +464,7 @@ export function mountOutline(panel) {
   if (!slot) return;
   panel._osm ??= document.createElement("aod-osm-outline");
   panel._osm.hass = panel._hass;
-  panel._osm.removeOnly = panel._plan.data?.source === "neonplan";
+  panel._osm.removeOnly = Boolean(drawnBy(panel._plan.data));
   panel._osm.outline = panel._plan.data?.building?.osm_outline ?? null;
   if (panel._osm.parentNode !== slot) slot.append(panel._osm);
 }

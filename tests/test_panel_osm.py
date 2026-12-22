@@ -17,8 +17,8 @@ import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.external_plan import NEONPLAN, ExternalPlan
 from custom_components.area_occupancy.data.floor_plan import clean_building
-from custom_components.area_occupancy.data.neonplan import NeonPlanRead
 from custom_components.area_occupancy.data.osm_geometry import Frame, turn
 from custom_components.area_occupancy.data.osm_outline import (
     move_outline_in,
@@ -150,8 +150,8 @@ async def test_an_unknown_key_is_named_but_its_value_never_logged(
 
 def _neonplan() -> Any:
     return patch(
-        "custom_components.area_occupancy.panel_floor_plan._neonplan",
-        AsyncMock(return_value=NeonPlanRead({"floors": []})),
+        "custom_components.area_occupancy.panel_floor_plan.external_plan",
+        AsyncMock(return_value=ExternalPlan(NEONPLAN, {"floors": []})),
     )
 
 
