@@ -46,6 +46,7 @@ export function focusedHandle(el) {
   if (node.closest?.(".openings-editor") && node.name) return `.editor [name="${CSS.escape(node.name)}"]`;
   const field = node.closest?.(".room-controls, .add-rooms") && node.getAttribute("name");
   if (field) return `[name="${CSS.escape(field)}"]`;
+  if (node.dataset?.resketch) return `[data-resketch="${node.dataset.resketch}"][data-floor-id="${CSS.escape(node.dataset.floorId)}"]`;
   if (node.dataset?.roomId) return `.room[data-room-id="${CSS.escape(node.dataset.roomId)}"]`;
   if (node.dataset?.addRoom !== undefined) return `[data-add-room="${CSS.escape(node.dataset.addRoom)}"]`;
   if (node.dataset?.addNamed !== undefined) return "[data-add-named]";

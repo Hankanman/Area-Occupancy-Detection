@@ -8,6 +8,7 @@ const { openingsLayer } = await import("../../custom_components/area_occupancy/f
 const { openingEditLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-opening-edit.js");
 const { outlineLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-outline.js");
 const { roomEditLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-rooms.js");
+const { resketchLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-resketch.js");
 
 /** A target whose closest() finds `match` for the one selector given. */
 const on = (selector, match) => ({ closest: (s) => (s === selector ? match : null) });
@@ -21,10 +22,8 @@ const element = (more = {}) => {
 test("openings are drawn over the rooms, the editors over everything", () => {
   // Open ground, walls, rooms, then what's on the walls.
   assert.equal(DRAWN_LAYERS.indexOf(openingsLayer), 3);
-  assert.equal(DRAWN_LAYERS.at(-3), outlineLayer);
-  assert.equal(DRAWN_LAYERS.at(-2), openingEditLayer);
-  // The room controls take their own keys before the shape editor does.
-  assert.equal(DRAWN_LAYERS.at(-1), roomEditLayer);
+  // The room and floor controls take their own keys before the shape editor.
+  assert.deepEqual(DRAWN_LAYERS.slice(-4), [outlineLayer, openingEditLayer, roomEditLayer, resketchLayer]);
 });
 
 test("an event goes to the top layer first and stops at the one that takes it", () => {

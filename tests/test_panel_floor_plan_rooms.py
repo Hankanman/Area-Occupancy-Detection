@@ -122,6 +122,7 @@ async def test_any_area_can_be_put_on_the_plan_and_taken_off(
     for command, more in (
         ("/save_outline", {"room_id": "room", "points": SQUARE}),
         ("/delete_room", {"room_id": "room"}),
+        ("/resketch_floor", {"floor_id": "f", "rooms": {"room": SQUARE}}),
     ):
         reply = await call(command, reader, **more)
         assert reply["error"]["code"] == "unauthorized"
@@ -138,8 +139,29 @@ async def test_any_area_can_be_put_on_the_plan_and_taken_off(
     _ = neon_file.write_text(json.dumps(neonplan_store()))
     reply = await call("/delete_room", room_id="room")
     assert reply["error"]["code"] == "read_only"
+    reply = await call("/resketch_floor", floor_id="f", rooms={"room": SQUARE})
+    assert reply["error"]["code"] == "read_only"
     assert "other_areas" not in (await call(""))["result"]
     neon_file.unlink()
+
+    # Sketched afresh in one save (#930), or refused and nothing changed.
+    floor_id = (await call(""))["result"]["building"]["floors"][0]["id"]
+    far = [[x + 2000, z] for x, z in SQUARE]
+    for rooms in ({"room": SQUARE}, {"room": far}, {}, {"nope": APART}):
+        reply = await call("/resketch_floor", floor_id=floor_id, rooms=rooms)
+        assert reply["error"]["code"] == "invalid_format"
+    # Checked all together: the hall makes way for the cupboard.
+    reply = await call(
+        "/resketch_floor", floor_id=floor_id, rooms={hall: APART, "room": SQUARE}
+    )
+    assert reply["result"] == {"floor_id": floor_id}
+    floor = (await call(""))["result"]["building"]["floors"][0]
+    assert {r["id"]: r["points"] for r in floor["rooms"]} == {
+        hall: APART,
+        "room": SQUARE,
+    }
+    assert floor["openings"] == []
+    opening = (await call("/save_opening", opening=door))["result"]["opening"]
 
     reply = await call("/delete_room", room_id="room")
     assert reply["result"] == {

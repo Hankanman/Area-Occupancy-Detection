@@ -709,6 +709,43 @@ def remove_room(
     return plan, room, gone
 
 
+def resketch_floor(
+    building: dict[str, Any], floor_id: str, outlines: dict[str, list[list[float]]]
+) -> tuple[dict[str, Any], str | None]:
+    """The plan with some of a floor's rooms sketched afresh (#930).
+
+    Each room in ``outlines`` gets that outline and loses its measurements
+    and the doors and windows on its walls: they were on walls that no
+    longer exist. The floor's other rooms, theirs, and its devices stay.
+    All or nothing: the plan unchanged and what's wrong if any can't be.
+    """
+    plan = clean_building(building)
+    floor = next((f for f in plan["floors"] if f["id"] == floor_id), None)
+    if floor is None:
+        return clean_building(building), "No such floor"
+    if not outlines or not set(outlines) <= {r["id"] for r in floor["rooms"]}:
+        return clean_building(building), "Those rooms aren't all on that floor"
+    was = _outlines(floor)
+    for room in floor["rooms"]:
+        if room["id"] in outlines:
+            room["points"] = outlines[room["id"]]
+            _ = room.pop("measured", None)
+    for room in floor["rooms"]:
+        if room["id"] in outlines:
+            others = [(r["name"], r["points"]) for r in floor["rooms"] if r is not room]
+            if (problem := outline_problem(room["points"], others)) is not None:
+                return clean_building(building), f"{room['name']}: {problem}"
+    floor["openings"] = [
+        o
+        for o in floor["openings"]
+        if not (
+            isinstance(o, dict) and cast("dict[str, Any]", o).get("room_id") in outlines
+        )
+    ]
+    floor["placements"] = carry_placements(floor["placements"], was, _outlines(floor))
+    return plan, None
+
+
 def rects_of(building: dict[str, Any]) -> tuple[dict[str, list[int]], list[str]]:
     """The plan as the old editor reads it: area rectangles, measured ones.
 

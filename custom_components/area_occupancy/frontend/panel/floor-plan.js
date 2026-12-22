@@ -74,6 +74,7 @@ class AodFloorPlan extends HTMLElement {
     this._selectAfter = null; // a new room's id: picked when it arrives
     this._removing = null; // the room asked about before it's removed
     this._addingTo = null; // the plan an add was sent from, until it changes
+    this._resketch = null; // the floor asked about before it's sketched again
     this._addName = ""; // the new room being named, and the floors picked
     this._addFloor = this._areaFloor = null;
     this._frames = {}; // floor id -> where the drawn floor starts, in metres
@@ -171,7 +172,7 @@ class AodFloorPlan extends HTMLElement {
     if (on === this._outlines) return;
     this._outlines = on;
     this._outlineRoom = null;
-    this._outlinePoints = this._removing = null;
+    this._outlinePoints = this._removing = this._resketch = null;
     this._kept.clear();
     this._outlineCorner = this._outlineWall = null;
     this._opening = this._openingDraft = null;
@@ -202,6 +203,7 @@ class AodFloorPlan extends HTMLElement {
       after: this._selectAfter,
       removing: this._removing,
       addingTo: this._addingTo,
+      resketch: this._resketch,
       adding: [this._addName, this._addFloor, this._areaFloor],
       focus: this._focusAfter ?? focusedHandle(this) ?? this._owed,
       seq: this._saveSeq,
@@ -218,6 +220,7 @@ class AodFloorPlan extends HTMLElement {
     this._selectAfter = value.after ?? null;
     this._removing = value.removing ?? null;
     this._addingTo = value.addingTo ?? null;
+    this._resketch = value.resketch ?? null;
     [this._addName, this._addFloor, this._areaFloor] = value.adding ?? ["", null, null];
     this._focusAfter = value.focus ?? null;
     this._saveSeq = value.seq;

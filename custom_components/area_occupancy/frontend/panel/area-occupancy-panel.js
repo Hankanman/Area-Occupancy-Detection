@@ -64,6 +64,7 @@ const FLOOR_PLAN_OUTLINE = "area_occupancy/floor_plan/save_outline";
 const FLOOR_PLAN_OPENING = "area_occupancy/floor_plan/save_opening";
 const FLOOR_PLAN_DELETE_OPENING = "area_occupancy/floor_plan/delete_opening";
 const FLOOR_PLAN_DELETE_ROOM = "area_occupancy/floor_plan/delete_room";
+const FLOOR_PLAN_RESKETCH = "area_occupancy/floor_plan/resketch_floor";
 const AREA = "area_occupancy/area";
 const SETUP = "area_occupancy/area/setup";
 const SETUP_SAVE = "area_occupancy/area/setup/save";
@@ -1287,6 +1288,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._content.addEventListener("opening-save", (event) => this._saveOpening(event.detail ?? {}));
     this._content.addEventListener("opening-delete", (event) => this._deleteOpening(event.detail ?? {}));
     this._content.addEventListener("room-delete", (event) => this._deleteRoom(event.detail ?? {}));
+    this._content.addEventListener("floor-resketch", (event) => this._resketchFloor(event.detail ?? {}));
     this._content.addEventListener("wa-tab-show", (event) => {
       if (!event.target.classList.contains("area-picker")) return;
       this._selectArea(event.detail?.name);
@@ -2843,6 +2845,12 @@ class AreaOccupancyPanel extends HTMLElement {
   async _deleteRoom({ room_id: roomId, seq }) {
     if (!roomId) return;
     await this._changePlan({ type: FLOOR_PLAN_DELETE_ROOM, room_id: roomId }, seq);
+  }
+
+  /** Put a floor's rooms back to the sketch (#930), in one save. */
+  async _resketchFloor({ floor_id: floorId, rooms, seq }) {
+    if (!floorId || !rooms) return;
+    await this._changePlan({ type: FLOOR_PLAN_RESKETCH, floor_id: floorId, rooms }, seq);
   }
 
   /** Place a door or window, or keep a change to one; the server checks it. */
