@@ -139,7 +139,7 @@ export function renderDrawn(el) {
         <span><i class="k-hold"></i>Staying occupied</span>
         ${untracked ? `<span><i class="k-untracked"></i>Not tracked by Area Occupancy</span>` : ""}
         ${outdoor ? `<span><i class="k-outdoor"></i>Outdoor</span>` : ""}
-        ${openingLegend(plan.building, el._hass?.states)}
+        ${openingLegend(plan.building)}
         ${assumedLegend(floors, wall)}
         ${coverageLegend(el)}
         ${outlineLegend(plan.building)}

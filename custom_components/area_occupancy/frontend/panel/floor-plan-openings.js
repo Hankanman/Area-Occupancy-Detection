@@ -108,16 +108,13 @@ export const assumedLegend = (floors, wall) =>
 const icon = (body) => `<svg class="k-opening" viewBox="0 0 16 14" aria-hidden="true">${body}</svg>`;
 
 /** The key to a door's three looks, where any has a sensor to tell them apart. */
-export function openingLegend(building, states) {
-  const openings = (building?.floors || []).flatMap((f) => f.openings || []).filter((o) => o.style !== "passage");
-  if (!openings.some((o) => o.contact)) return "";
-  // A guess has its own entry: this one is for a door of the home's that says nothing.
-  const reads = (o) => OPEN_STATES.has(states?.[o.contact]?.state) || SHUT_STATES.has(states?.[o.contact]?.state);
-  const unread = openings.some((o) => !o.assumed && (o.type ?? "door") === "door" && !reads(o));
+export function openingLegend(building) {
+  const floors = building?.floors || [];
+  if (!floors.some((f) => (f.openings || []).some((o) => o.contact && o.style !== "passage"))) return "";
   const swung = `M2,12 L2,2 A10,10 0 0 1 12,12`;
   return `<span>${icon(`<path class="sector" d="${swung} Z"></path><path class="open" d="M2,12 L2,2"></path><path class="open arc" d="M2,2 A10,10 0 0 1 12,12"></path>`)}Open</span>
         <span>${icon(`<path class="bar" d="M2,12 L14,12"></path>`)}Shut</span>
-        ${unread ? `<span>${icon(`<path class="leaf" d="M2,12 L2,2"></path><path class="swing" d="M2,2 A10,10 0 0 1 12,12"></path>`)}No sensor reading</span>` : ""}`;
+        <span>${icon(`<path class="leaf" d="M2,12 L2,2"></path><path class="swing" d="M2,2 A10,10 0 0 1 12,12"></path>`)}No sensor reading</span>`;
 }
 
 export const openingsLayer = {

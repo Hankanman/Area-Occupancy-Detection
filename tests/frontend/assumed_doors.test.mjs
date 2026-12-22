@@ -101,13 +101,10 @@ test("its editor says where it came from, and Keep makes it real", () => {
   assert.equal(el._openingDraft.assumed, false);
 });
 
-test("the key's 'No sensor reading' is for a real door that says nothing", () => {
-  const sensed = { ...DOOR, contact: "binary_sensor.d" };
-  const guess = { ...DOOR, id: "g", assumed: true };
-  const key = (openings, state) => openingLegend({ floors: [{ openings }] }, { "binary_sensor.d": { state } });
-  assert.doesNotMatch(key([sensed, guess], "off"), /No sensor reading/);
-  assert.match(key([sensed, guess], "unavailable"), /No sensor reading/);
-  assert.match(key([sensed, DOOR], "off"), /No sensor reading/);
+test("the key lists all three looks whatever the sensors say now: they change live", () => {
+  const key = (openings) => openingLegend({ floors: [{ openings }] });
+  assert.match(key([{ ...DOOR, contact: "binary_sensor.d" }, { ...DOOR, id: "g", assumed: true }]), /Open<[\s\S]*Shut<[\s\S]*No sensor reading/);
+  assert.equal(key([{ ...DOOR, id: "g", assumed: true }]), "", "a guess alone has only its own entry");
 });
 
 test("the sketch draws no door where a person has settled one", () => {

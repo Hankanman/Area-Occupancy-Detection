@@ -3100,6 +3100,8 @@ class AreaOccupancyPanel extends HTMLElement {
   _autoArrange() {
     this._plan.editing = this._plan.asking = false;
     this._savePlan({}).then(() => {
+      // The server has forgotten the deleted doors: the sketch shows them now.
+      if (!this._plan.saveError) delete this._plan.data?.decided_doors;
       this._renderPlanFrame();
       this._focusPlanAction("auto");
     });
