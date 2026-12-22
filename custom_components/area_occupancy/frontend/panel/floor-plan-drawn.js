@@ -106,6 +106,7 @@ export function renderDrawn(el) {
               ${DRAWN_LAYERS.map((layer) => layer.html?.(el, view) ?? "").join("")}
             </div>
           </div>
+          ${DRAWN_LAYERS.map((layer) => layer.below?.(el, floor) ?? "").join("")}
         </section>`;
   });
   const missing = notOnPlan(plan.building, plan.areas);
@@ -283,8 +284,8 @@ const roomsLayer = {
  * - `margin(floor, wall)`: metres it needs drawn round the floor's rooms.
  * - `points(el, floor)`: places ([x, z] metres) the floor's frame must take
  *   in besides its rooms.
- * - `title(el, floor)` and `above(el, floor)`: controls beside the floor's
- *   name, and between it and the plan.
+ * - `title(el, floor)`, `above(el, floor)` and `below(el, floor)`: controls
+ *   beside the floor's name, between it and the plan, and under the plan.
  * - `foot(el, floors)`: controls under all the floors drawn, while editing.
  * - `focus(el)`: a selector for what should have focus now, or null.
  * - `update(el)`: the live areas (el._live) changed, or the plan was redrawn.

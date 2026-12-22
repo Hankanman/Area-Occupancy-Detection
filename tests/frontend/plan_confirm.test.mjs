@@ -117,6 +117,6 @@ test("a question redrawn with a new count gives the focus back to the safe answe
     const button = { hasAttribute: () => false, matches: () => false, closest: (s) => (inside && s === ".plan-ask" ? {} : null) };
     panel.shadowRoot.activeElement = button;
     panel._content = { contains: () => true };
-    assert.equal(panel._focusedControl(), inside ? at("auto-keep") : null);
+    assert.equal(panel._focusedControl(), inside ? `${at("auto-keep")}, ${at("auto")}` : null);
   }
 });
