@@ -173,7 +173,7 @@ export function layoutTiles(el) {
     const [name, state, pct, mark] = [".name", ".state", ".pct", ".top > ha-icon"].map((s) => tile.querySelector(s));
     const extras = [state, pct, mark].filter(Boolean);
     for (const node of extras) node.hidden = false;
-    if (state && (state.scrollWidth > state.clientWidth || tile.scrollHeight > tile.clientHeight)) state.hidden = true;
+    if (state && (state.scrollWidth > state.clientWidth || tile.scrollHeight > tile.clientHeight + 2)) state.hidden = true;
     for (const node of [mark, pct]) if (node && name && name.scrollWidth > name.clientWidth) node.hidden = true;
   }
 }

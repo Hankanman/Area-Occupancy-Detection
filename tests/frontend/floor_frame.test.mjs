@@ -362,6 +362,8 @@ test("hover looks are a pointer's alone, and touch gets 44px to press", () => {
   // The other tabs' rules come in with floor-plan.js: not this tab's.
   assert.deepEqual((outside.match(/[^\n{}]*:hover[^{}]*\{/g) ?? []).filter((r) => !/area-tile|to-check|a\.figure/.test(r)), []);
   assert.match(planCss, /@media \(pointer: coarse\) \{[\s\S]*\.floor-action[\s\S]*inset-block: -6px/);
+  // A tile's probability bar is a .bar too: only the row of controls grows.
+  assert.match(planCss, /@media \(pointer: coarse\) \{\s*:host > \.bar \{ height: 44px/);
   assert.match(planCss, /@media \(pointer: coarse\) \{[\s\S]*\.o-reach \{[^}]*display: inline/);
 });
 

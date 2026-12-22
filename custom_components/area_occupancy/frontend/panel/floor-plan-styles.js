@@ -9,7 +9,7 @@ export const planStyle = sheet(`
    one place at the right. It's as high as the window leaves, so the page doesn't
    scroll, and the plan fits what it's given: nothing in the frame moves it. */
 :host { display: flex; flex-direction: column; gap: var(--ha-space-3, 12px);
-  height: calc(100dvh - var(--aod-plan-chrome, 178px)); min-height: 420px; }
+  height: calc(100dvh - var(--aod-plan-chrome, 179px)); min-height: 420px; }
 .part { display: contents; }
 .bar { flex: none; display: flex; align-items: center; gap: var(--ha-space-4, 16px); height: 40px; overflow: auto hidden; white-space: nowrap; }
 ::slotted([slot="actions"]) { display: flex; align-items: center; gap: var(--ha-space-1, 4px); flex: none; }
@@ -214,7 +214,7 @@ svg.handles { z-index: 2; }
 /* A finger's reach round small things, their looks unchanged. */
 .o-reach { display: none; }
 @media (pointer: coarse) {
-  .bar { height: 44px; }
+  :host > .bar { height: 44px; }
   .floor-action, .offplan .chip, .editor button { position: relative; }
   .floor-action::after, .offplan .chip::after, .editor button::after { content: ""; position: absolute; inset-inline: 0; inset-block: -6px; }
   .offplan .chip::after { inset-block: -8px; }
