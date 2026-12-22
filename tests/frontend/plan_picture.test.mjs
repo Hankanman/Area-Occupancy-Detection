@@ -534,6 +534,7 @@ test("the page hands a new plan Home Assistant before it draws", async () => {
   const { Plan, Page } = await elements();
   const plan = new Plan();
   plan._fit = () => {};
+  plan.style = {};
   const data = { source: "aod", areas: [], floors: [], rooms: {}, building: { floors: [] } };
   const page = { _hass: { floors: { up: { floor_id: "up", name: "Upstairs" } }, states: {} }, _data: null, _plan: { outlines: true, data } };
   Page.prototype._fillPlan.call(page, plan, null);
