@@ -1,0 +1,298 @@
+{
+  "_about": [
+    "What a sensor on the floor plan can see (#938). Read by tests/frontend/plan_sight.test.mjs; a Python version should read it the same way.",
+    "floors: made-up floors in the stored plan's format, by name. Each case names one and gives a sensor {x, z, rotation, fov, reach, kind} and the outside walls' thickness `wall` (0.24 when absent).",
+    "expect.none: true means no cone at all.",
+    "expect.polygon: the corners in metres, clockwise on the plan. It is a ring: it may start at any corner. Each coordinate matches within `tolerance.point`.",
+    "expect.area: in square metres, within `tolerance.area`, for shapes with a curved edge, whose corners depend on how the curve is cut.",
+    "expect.inside and expect.outside: points that must and mustn't be in the polygon (even-odd rule)."
+  ],
+  "tolerance": { "point": 0.002, "area": 0.05 },
+  "floors": {
+    "room": {
+      "rooms": [{ "id": "a", "points": [[0, 0], [4, 0], [4, 3], [0, 3]] }]
+    },
+    "pair, no door": {
+      "rooms": [
+        { "id": "a", "points": [[0, 0], [4, 0], [4, 3], [0, 3]] },
+        { "id": "b", "points": [[4, 0], [8, 0], [8, 3], [4, 3]] }
+      ]
+    },
+    "pair, door on a": {
+      "rooms": [
+        { "id": "a", "points": [[0, 0], [4, 0], [4, 3], [0, 3]] },
+        { "id": "b", "points": [[4, 0], [8, 0], [8, 3], [4, 3]] }
+      ],
+      "openings": [{ "id": "d", "type": "door", "room_id": "a", "edge": 1, "offset": 1.5, "width": 1 }]
+    },
+    "pair, door on b": {
+      "rooms": [
+        { "id": "a", "points": [[0, 0], [4, 0], [4, 3], [0, 3]] },
+        { "id": "b", "points": [[4, 0], [8, 0], [8, 3], [4, 3]] }
+      ],
+      "openings": [{ "id": "d", "type": "door", "style": "passage", "room_id": "b", "edge": 3, "offset": 1.5, "width": 1 }]
+    },
+    "apart, door on a": {
+      "rooms": [
+        { "id": "a", "points": [[0, 0], [4, 0], [4, 3], [0, 3]] },
+        { "id": "b", "points": [[4.2, 0], [8.2, 0], [8.2, 3], [4.2, 3]] }
+      ],
+      "openings": [{ "id": "d", "type": "door", "room_id": "a", "edge": 1, "offset": 1.5, "width": 1 }]
+    },
+    "apart, door on b": {
+      "rooms": [
+        { "id": "a", "points": [[0, 0], [4, 0], [4, 3], [0, 3]] },
+        { "id": "b", "points": [[4.2, 0], [4.2, 3], [8.2, 3], [8.2, 0]] }
+      ],
+      "openings": [{ "id": "d", "type": "garage", "room_id": "b", "edge": 0, "offset": 1.5, "width": 1 }]
+    },
+    "apart, no door": {
+      "rooms": [
+        { "id": "a", "points": [[0, 0], [4, 0], [4, 3], [0, 3]] },
+        { "id": "b", "points": [[4.2, 0], [8.2, 0], [8.2, 3], [4.2, 3]] }
+      ]
+    },
+    "window": {
+      "rooms": [{ "id": "a", "points": [[0, 0], [4, 0], [4, 3], [0, 3]] }],
+      "openings": [{ "id": "w", "type": "window", "room_id": "a", "edge": 2, "offset": 2, "width": 2 }]
+    },
+    "L": {
+      "rooms": [{ "id": "l", "points": [[0, 0], [4, 0], [4, 2], [2, 2], [2, 4], [0, 4]] }]
+    },
+    "slanted": {
+      "rooms": [{ "id": "t", "points": [[0, 0], [4, 0], [0, 4]] }]
+    },
+    "three in a row, two doors": {
+      "rooms": [
+        { "id": "a", "points": [[0, 0], [4, 0], [4, 3], [0, 3]] },
+        { "id": "b", "points": [[4, 0], [6, 0], [6, 3], [4, 3]] },
+        { "id": "c", "points": [[6, 0], [8, 0], [8, 3], [6, 3]] }
+      ],
+      "openings": [
+        { "id": "d1", "type": "door", "room_id": "a", "edge": 1, "offset": 1.5, "width": 1 },
+        { "id": "d2", "type": "door", "room_id": "c", "edge": 3, "offset": 1.5, "width": 1 }
+      ]
+    },
+    "door in the corner": {
+      "rooms": [
+        { "id": "a", "points": [[0, 0], [4, 0], [4, 3], [0, 3]] },
+        { "id": "b", "points": [[4, 0], [8, 0], [8, 3], [4, 3]] }
+      ],
+      "openings": [{ "id": "d", "type": "door", "room_id": "a", "edge": 1, "offset": 0, "width": 1 }]
+    },
+    "partition": {
+      "rooms": [{ "id": "a", "points": [[0, 0], [4, 0], [4, 3], [0, 3]] }],
+      "walls": [{ "id": "p", "a": [2, 0], "b": [2, 3] }]
+    },
+    "partition with a door": {
+      "rooms": [{ "id": "a", "points": [[0, 0], [4, 0], [4, 3], [0, 3]] }],
+      "walls": [{ "id": "p", "a": [2, 0], "b": [2, 3] }],
+      "openings": [{ "id": "d", "type": "door", "room_id": "a", "wall": "p", "edge": 0, "offset": 1.5, "width": 1 }]
+    },
+    "house and garden": {
+      "rooms": [
+        { "id": "a", "points": [[0, 0], [4, 0], [4, 3], [0, 3]] },
+        { "id": "g", "outdoor": true, "points": [[0, 3], [4, 3], [4, 6], [0, 6]] }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "name": "rotation 0 faces down the plan",
+      "floor": "room",
+      "sensor": { "x": 2, "z": 1, "rotation": 0, "fov": 90, "reach": 10, "kind": "motion" },
+      "expect": { "polygon": [[2, 1], [4, 3], [0, 3]] }
+    },
+    {
+      "name": "rotation 90 faces left",
+      "floor": "room",
+      "sensor": { "x": 3, "z": 1.5, "rotation": 90, "fov": 90, "reach": 10, "kind": "motion" },
+      "expect": { "polygon": [[3, 1.5], [1.5, 3], [0, 3], [0, 0], [1.5, 0]] }
+    },
+    {
+      "name": "exactly in a corner",
+      "floor": "room",
+      "sensor": { "x": 0, "z": 0, "rotation": 315, "fov": 90, "reach": 10, "kind": "motion" },
+      "expect": { "polygon": [[0.001, 0.001], [4, 0.001], [4, 3], [0.001, 3]] }
+    },
+    {
+      "name": "just outside a corner of the house, facing in",
+      "floor": "room",
+      "sensor": { "x": -0.05, "z": -0.05, "rotation": 315, "fov": 90, "reach": 10, "kind": "motion" },
+      "expect": { "polygon": [[0.001, 0.001], [4, 0.001], [4, 3], [0.001, 3]] }
+    },
+    {
+      "name": "on a shared wall it sees the room it faces",
+      "floor": "pair, no door",
+      "sensor": { "x": 4, "z": 1.5, "rotation": 90, "fov": 90, "reach": 10, "kind": "presence" },
+      "expect": { "polygon": [[3.999, 1.5], [2.499, 3], [0, 3], [0, 0], [2.499, 0]] }
+    },
+    {
+      "name": "drawn 3 cm the wrong side of a shared wall",
+      "floor": "pair, no door",
+      "sensor": { "x": 4.03, "z": 1.5, "rotation": 90, "fov": 90, "reach": 10, "kind": "presence" },
+      "expect": { "polygon": [[3.999, 1.5], [2.499, 3], [0, 3], [0, 0], [2.499, 0]] }
+    },
+    {
+      "name": "on a shared wall facing the other way",
+      "floor": "pair, no door",
+      "sensor": { "x": 4, "z": 1.5, "rotation": 270, "fov": 90, "reach": 10, "kind": "presence" },
+      "expect": { "polygon": [[4.001, 1.5], [5.501, 0], [8, 0], [8, 3], [5.501, 3]] }
+    },
+    {
+      "name": "on one face of a thick wall, facing through it",
+      "floor": "apart, no door",
+      "sensor": { "x": 4.2, "z": 1.5, "rotation": 90, "fov": 90, "reach": 10, "kind": "presence" },
+      "expect": { "polygon": [[3.999, 1.5], [2.499, 3], [0, 3], [0, 0], [2.499, 0]] }
+    },
+    {
+      "name": "turned barely into the wall it runs along, it stays in its room",
+      "floor": "pair, no door",
+      "sensor": { "x": 4.03, "z": 0.5, "rotation": 10, "fov": 90, "reach": 10, "kind": "motion" },
+      "expect": { "inside": [[4.5, 2], [5, 2.5]], "outside": [[3.5, 2], [3.9, 1]] }
+    },
+    {
+      "name": "dead on a wall and facing along it, it sees the side with the room",
+      "floor": "room",
+      "sensor": { "x": 2, "z": 3, "rotation": 90, "fov": 90, "reach": 10, "kind": "motion" },
+      "expect": { "polygon": [[2, 2.999], [1.999, 3], [0, 3], [0, 0.999]] }
+    },
+    {
+      "name": "through a door",
+      "floor": "pair, door on a",
+      "sensor": { "x": 2, "z": 1.5, "rotation": 270, "fov": 60, "reach": 10, "kind": "motion" },
+      "expect": { "polygon": [[2, 1.5], [4, 0.345], [4, 1], [8, 0], [8, 3], [4, 2], [4, 2.655]] }
+    },
+    {
+      "name": "through a doorless passage stored on the other room",
+      "floor": "pair, door on b",
+      "sensor": { "x": 2, "z": 1.5, "rotation": 270, "fov": 60, "reach": 10, "kind": "motion" },
+      "expect": { "polygon": [[2, 1.5], [4, 0.345], [4, 1], [8, 0], [8, 3], [4, 2], [4, 2.655]] }
+    },
+    {
+      "name": "through a thick wall between rooms drawn apart",
+      "floor": "apart, door on a",
+      "sensor": { "x": 2, "z": 1.5, "rotation": 270, "fov": 60, "reach": 10, "kind": "motion" },
+      "expect": {
+        "polygon": [[2, 1.5], [4, 0.345], [4, 1], [4.2, 1], [8.2, 0.091], [8.2, 2.909], [4.2, 2], [4, 2], [4, 2.655]]
+      }
+    },
+    {
+      "name": "through a thick wall, the garage door stored on the far room",
+      "floor": "apart, door on b",
+      "sensor": { "x": 2, "z": 1.5, "rotation": 270, "fov": 60, "reach": 10, "kind": "motion" },
+      "expect": {
+        "polygon": [[2, 1.5], [4, 0.345], [4, 1], [4.2, 1], [8.2, 0.091], [8.2, 2.909], [4.2, 2], [4, 2], [4, 2.655]]
+      }
+    },
+    {
+      "name": "two rooms further apart than a wall are two walls",
+      "floor": "apart, door on a",
+      "wall": 0.12,
+      "sensor": { "x": 6.2, "z": 0.3, "rotation": 90, "fov": 20, "reach": 10, "kind": "motion" },
+      "expect": { "inside": [[4.3, 0.3]], "outside": [[4.1, 0.3], [3, 0.3]] }
+    },
+    {
+      "name": "two doors in line",
+      "floor": "three in a row, two doors",
+      "sensor": { "x": 2, "z": 1.5, "rotation": 270, "fov": 60, "reach": 10, "kind": "motion" },
+      "expect": { "inside": [[5, 1.5], [7, 1.5], [7.9, 0.9], [5, 0.9]], "outside": [[5, 0.2], [7.9, 0.2], [5, 2.9]] }
+    },
+    {
+      "name": "a door in a corner",
+      "floor": "door in the corner",
+      "sensor": { "x": 2, "z": 0.5, "rotation": 270, "fov": 60, "reach": 10, "kind": "motion" },
+      "expect": { "inside": [[5, 0.5], [7.9, 0.1], [7.9, 1.9]], "outside": [[5, 1.9], [5, -0.1]] }
+    },
+    {
+      "name": "a passive infrared sensor doesn't see through a window",
+      "floor": "window",
+      "sensor": { "x": 2, "z": 1, "rotation": 0, "fov": 90, "reach": 10, "kind": "motion" },
+      "expect": { "polygon": [[2, 1], [4, 3], [0, 3]] }
+    },
+    {
+      "name": "nor does an mmWave one",
+      "floor": "window",
+      "sensor": { "x": 2, "z": 1, "rotation": 0, "fov": 90, "reach": 10, "kind": "presence" },
+      "expect": { "polygon": [[2, 1], [4, 3], [0, 3]] }
+    },
+    {
+      "name": "a camera does",
+      "floor": "window",
+      "sensor": { "x": 2, "z": 1, "rotation": 0, "fov": 90, "reach": 4, "kind": "camera" },
+      "expect": { "inside": [[2, 4], [2, 4.9]], "outside": [[0.5, 3.5], [3.5, 3.5], [2, 5.1]] }
+    },
+    {
+      "name": "the corner an L doesn't have hides its other arm",
+      "floor": "L",
+      "sensor": { "x": 3, "z": 1.5, "rotation": 90, "fov": 120, "reach": 10, "kind": "motion" },
+      "expect": { "polygon": [[3, 1.5], [2.711, 2], [2, 2], [0, 3], [0, 0], [2.134, 0]] }
+    },
+    {
+      "name": "a slanted wall",
+      "floor": "slanted",
+      "sensor": { "x": 1, "z": 1, "rotation": 315, "fov": 90, "reach": 10, "kind": "motion" },
+      "expect": { "polygon": [[1, 1], [3, 1], [1, 3]] }
+    },
+    {
+      "name": "all round",
+      "floor": "room",
+      "sensor": { "x": 1, "z": 1, "rotation": 0, "fov": 360, "reach": 10, "kind": "presence" },
+      "expect": { "polygon": [[0, 0], [4, 0], [4, 3], [0, 3]] }
+    },
+    {
+      "name": "the reach's curve",
+      "floor": "room",
+      "sensor": { "x": 2, "z": 0.5, "rotation": 0, "fov": 90, "reach": 2, "kind": "motion" },
+      "expect": { "area": 3.1416, "inside": [[2, 2.49], [3.35, 1.95]], "outside": [[2, 2.51], [3.38, 2.0], [2, 0.4]] }
+    },
+    {
+      "name": "a free-standing wall",
+      "floor": "partition",
+      "sensor": { "x": 1, "z": 1.5, "rotation": 270, "fov": 90, "reach": 10, "kind": "motion" },
+      "expect": { "polygon": [[1, 1.5], [2, 0.5], [2, 2.5]] }
+    },
+    {
+      "name": "a door in a free-standing wall",
+      "floor": "partition with a door",
+      "sensor": { "x": 1, "z": 1.5, "rotation": 270, "fov": 90, "reach": 10, "kind": "motion" },
+      "expect": { "inside": [[3, 1.5], [3.9, 0.2]], "outside": [[3, 0.2], [3, 2.8]] }
+    },
+    {
+      "name": "outside every room, facing the house",
+      "floor": "room",
+      "sensor": { "x": 2, "z": -2, "rotation": 0, "fov": 90, "reach": 10, "kind": "camera" },
+      "expect": { "polygon": [[2, -2], [4, 0], [0, 0]] }
+    },
+    {
+      "name": "on the outside of the house, facing away",
+      "floor": "room",
+      "sensor": { "x": 2, "z": -0.05, "rotation": 180, "fov": 90, "reach": 2, "kind": "camera" },
+      "expect": { "area": 3.1416, "inside": [[2, -2], [1, -1.2]], "outside": [[2, 0.1], [2, 1]] }
+    },
+    {
+      "name": "a garden has no walls, but the house keeps its own",
+      "floor": "house and garden",
+      "sensor": { "x": 2, "z": 5, "rotation": 180, "fov": 180, "reach": 4, "kind": "camera" },
+      "expect": { "inside": [[2, 3.1], [-1, 4], [5, 4], [-1, 3.2]], "outside": [[2, 2.9], [1, 1]] }
+    },
+    {
+      "name": "no heading, no cone",
+      "floor": "room",
+      "sensor": { "x": 2, "z": 1, "rotation": null, "fov": 90, "reach": 10, "kind": "motion" },
+      "expect": { "none": true }
+    },
+    {
+      "name": "no heading, no cone, even all round",
+      "floor": "room",
+      "sensor": { "x": 2, "z": 1, "fov": 360, "reach": 10, "kind": "presence" },
+      "expect": { "none": true }
+    },
+    {
+      "name": "no range, no cone",
+      "floor": "room",
+      "sensor": { "x": 2, "z": 1, "rotation": 0, "fov": null, "reach": null, "kind": "light" },
+      "expect": { "none": true }
+    }
+  ]
+}
