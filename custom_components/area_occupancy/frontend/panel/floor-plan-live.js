@@ -1,10 +1,16 @@
 // Devices on the plan as things to use (#937): a layer of the drawn plan, above
 // the placements layer whose icons it works on. In the plain view only (never
-// while rooms are edited or devices placed) each icon shows its live state, and
-// a tap runs the device's default action.
+// while rooms are edited or devices placed) each icon shows its live state, a
+// tap runs the device's default action, and a hold, a right-click, Shift+Enter
+// or the menu key opens all its entities beside it.
 
+import { closeDialog, focusDialog, openDialog, updateDialog } from "./device-dialog.js";
 import { faceEntities, look, tapAction } from "./live-devices.js";
 import { callEntity, moreInfo, notify } from "./live-actions.js";
+
+/** How long a press is a hold, and how far it may wander and still be one. */
+export const HOLD_MS = 500;
+const SLOP = 8;
 
 const live = (el) => !el.devices && !el._outlines;
 const nodeOf = (el, event) => (live(el) ? (event.target.closest?.("button.device") ?? null) : null);
@@ -63,18 +69,81 @@ function tap(el, id) {
   if (action.type === "run") {
     callEntity(hass, action.domain, action.service, action.entity_id).catch((err) => notify(el, hass, action.entity_id, err));
   } else if (action.type === "info") moreInfo(el, action.entity_id);
+  else openDialog(el, id);
+}
+
+/** The press being timed, if any: stop it. */
+function release(el) {
+  el._press?.();
+  el._press = null;
+}
+
+/** Time a press on an icon: held still long enough, it opens the dialog. */
+function onPointerDown(el, event) {
+  const node = nodeOf(el, event);
+  if (!node) return false;
+  release(el);
+  el._held = null;
+  if (event.button !== 0 || event.isPrimary === false) return true;
+  const { clientX, clientY, pointerId } = event;
+  const at = node.getBoundingClientRect();
+  const stop = () => release(el);
+  const listeners = {
+    pointermove: (e) => e.pointerId === pointerId && Math.hypot(e.clientX - clientX, e.clientY - clientY) > SLOP && stop(),
+    pointerup: stop,
+    // The browser took the press to scroll.
+    pointercancel: stop,
+    // A second finger: a pinch, not a hold.
+    pointerdown: (e) => e.pointerId !== pointerId && stop(),
+    wheel: stop,
+  };
+  const timer = setTimeout(() => {
+    stop();
+    // Scrolled or redrawn from under the pointer: not held.
+    const now = node.getBoundingClientRect();
+    if (node.isConnected === false || Math.hypot(now.left - at.left, now.top - at.top) > SLOP) return;
+    el._held = node;
+    openDialog(el, node.dataset.device);
+    // A finger let go after a hold puts the focus on the icon: take it back.
+    globalThis.addEventListener("pointerup", () => setTimeout(() => focusDialog(el)), { capture: true, once: true });
+  }, HOLD_MS);
+  for (const [type, fn] of Object.entries(listeners)) globalThis.addEventListener(type, fn, true);
+  el._press = () => {
+    clearTimeout(timer);
+    for (const [type, fn] of Object.entries(listeners)) globalThis.removeEventListener(type, fn, true);
+  };
+  return true;
 }
 
 function onClick(el, event) {
   const node = nodeOf(el, event);
   if (!node) return false;
-  tap(el, node.dataset.device);
+  // Letting go after a hold is not a tap too. (A key's click has no detail.)
+  const held = el._held === node && event.detail !== 0;
+  el._held = null;
+  if (!held) tap(el, node.dataset.device);
+  return true;
+}
+
+/** A right-click, the menu key, or the long press some browsers report as one. */
+function onContextMenu(el, event) {
+  const node = nodeOf(el, event);
+  if (!node) return false;
+  event.preventDefault();
+  if (el._press) el._held = node;
+  release(el);
+  openDialog(el, node.dataset.device);
   return true;
 }
 
 function onKey(el, event) {
   const node = nodeOf(el, event);
   if (!node) return false;
+  if ((event.key === "Enter" && event.shiftKey) || event.key === "ContextMenu") {
+    event.preventDefault();
+    openDialog(el, node.dataset.device);
+    return true;
+  }
   if (event.key !== "Enter" && event.key !== " ") return false;
   // A key held down doesn't switch a light over and over.
   if (event.repeat) event.preventDefault();
@@ -83,7 +152,16 @@ function onKey(el, event) {
 
 export const liveLayer = {
   svg: () => "",
-  states: paint,
+  states(el) {
+    if (!live(el)) {
+      release(el);
+      closeDialog(el);
+    }
+    paint(el);
+    updateDialog(el);
+  },
   click: onClick,
   key: onKey,
+  contextmenu: onContextMenu,
+  pointerdown: onPointerDown,
 };

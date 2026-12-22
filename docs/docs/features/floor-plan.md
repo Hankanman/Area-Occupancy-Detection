@@ -4,6 +4,26 @@ The Occupancy page's **Floor plan** tab can show where your devices are: motion 
 
 A device that has been removed from Home Assistant shows as a question mark, and a disabled one as an unplugged plug. Neither is taken off the plan until you do it.
 
+## Using devices
+
+Outside **Edit plan** and **Place devices**, each icon shows its device's live state in Home Assistant's state colours: a light takes its own colour, motion pulses, an unavailable device is faded and an environment sensor shows its reading. Anyone who can open the page can use them, on a NeonPlan plan too; Home Assistant decides what each user may do, and says so when it refuses.
+
+**Tap** an icon (or press Enter) for the device's default action. Only these act:
+
+| The device's entity | A tap |
+|---|---|
+| Light, switch, fan, humidifier, toggle helper (`input_boolean`) | Turns it on or off |
+| Media player that can play or pause | Plays or pauses |
+| Anything else: sensors, locks, covers (garage doors, gates, blinds), alarm panels, valves, sirens, vacuums, buttons, scripts, anything unavailable | Opens Home Assistant's details for it |
+
+The default is worked out from the device's main entities, never its configuration, diagnostic, hidden or disabled ones, so a smart plug with power sensors toggles the plug. Three rules keep it predictable:
+
+- A device with two or more equal switches or lights (a two-gang switch) has no single default: a tap opens the dialog.
+- A device that is also something a tap never works (a lock, a cover, a thermostat) opens that thing's details, not a switch beside it.
+- A device of a sensing kind (motion, presence, door, window, camera, environment) opens its sensor, not a light or switch such as an indicator LED. If it's really a light or a switch, change its **Kind** under Place devices.
+
+**Hold** an icon (touch and hold, or press and hold the mouse), right-click it, or press **Shift+Enter** or the menu key, to open all of the device's entities beside it, with their states. Switches, lights, fans and media players can be worked there; select a row for anything else. Configuration and diagnostic entities are listed separately. Escape or a press outside closes it.
+
 ## Placing devices
 
 An admin can choose **Place devices** under the plan. A list of the devices not yet on it appears beside the plan (below it on a phone), grouped by area and then by kind, with a search box and a kind filter. Areas with a room on the plan come first.

@@ -85,6 +85,7 @@ class AodFloorPlan extends HTMLElement {
     this.shadowRoot.addEventListener("input", (e) => this._onInput(e));
     this.shadowRoot.addEventListener("keydown", (e) => this._onKey(e));
     this.shadowRoot.addEventListener("pointerdown", (e) => this._onPointerDown(e));
+    this.shadowRoot.addEventListener("contextmenu", (e) => this._drawn && drawnEvent(this, "contextmenu", e));
     // A finger on a handle drags it: `touch-action` on part of an SVG isn't
     // honoured everywhere, and the browser would take the press to scroll.
     this.shadowRoot.addEventListener(
