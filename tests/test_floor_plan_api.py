@@ -22,7 +22,7 @@ import yaml
 from custom_components.area_occupancy.const import DOMAIN, FLOOR_PLAN_STORE_KEY
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.neonplan import NEONPLAN_STORE_KEY
-from custom_components.area_occupancy.data.plan_document import SCHEMA_VERSION
+from custom_components.area_occupancy.data.plan_document import DOCUMENT_VERSION
 from custom_components.area_occupancy.panel import async_register_panel
 from custom_components.area_occupancy.service import (
     async_setup_services,
@@ -303,6 +303,9 @@ def _expected(home: dict[str, str]) -> dict[str, Any]:
                     {"room_id": "garden", "area_id": None},
                 ],
                 "contact_entity_id": "binary_sensor.front_door",
+                "contact_inverted": False,
+                "second_contact_entity_id": None,
+                "cover_entity_id": None,
             }
         ],
         "placements": [
@@ -330,7 +333,7 @@ def _expected(home: dict[str, str]) -> dict[str, Any]:
                 "area_id": "landing",
                 "device_id": home["sensor"],
                 "entity_id": home["motion"],
-                "name": "Landing motion",
+                "name": "Landing sensor Landing motion",
                 # What the user says it is, its radios kept apart.
                 "kind": "presence",
                 "kind_assumed": False,
@@ -356,7 +359,7 @@ async def test_the_documents_whole_shape(
     _store(hass_storage, _plan(home))
     reply = await _get(hass)
     assert reply == _expected(home)
-    assert SCHEMA_VERSION == 2
+    assert DOCUMENT_VERSION == 2
     # Nothing a device is known by, and no more of the plan than is named.
     sent = json.dumps(reply)
     for private in (MAC, SERIAL, "51.5", "private", "grass"):
@@ -630,9 +633,12 @@ async def test_the_documented_script_lists_the_proxies(
     """The worked example in the docs, run as it is written there."""
     _store(hass_storage, _plan(home))
     (block,) = re.findall(
-        r"```yaml\n(script:\n.*?)```", DOCS.read_text(encoding="utf-8"), re.DOTALL
+        r"```yaml\n(alias: List Bluetooth.*?)```",
+        DOCS.read_text(encoding="utf-8"),
+        re.DOTALL,
     )
-    assert await async_setup_component(hass, "script", yaml.safe_load(block))
+    config = {"script": {"list_bluetooth_proxies": yaml.safe_load(block)}}
+    assert await async_setup_component(hass, "script", config)
     reply = await hass.services.async_call(
         "script", "list_bluetooth_proxies", blocking=True, return_response=True
     )
@@ -650,3 +656,281 @@ async def test_the_documented_script_lists_the_proxies(
             }
         ]
     }
+
+
+async def _floor_doc(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    rooms: list[dict[str, Any]],
+    *openings: dict[str, Any],
+    settings: dict[str, Any] | None = None,
+    **floor: Any,
+) -> dict[str, Any]:
+    """The document of a one-floor plan."""
+    floor = {"id": "f", "rooms": rooms, "openings": list(openings), **floor}
+    _store(hass_storage, {"floors": [floor], "settings": settings or {}})
+    return await _get(hass)
+
+
+def _room(room_id: str, points: list[Any], **more: Any) -> dict[str, Any]:
+    return {"id": room_id, "area_id": room_id, "points": points, **more}
+
+
+def _door(edge: int = 1, offset: float = 1, **more: Any) -> dict[str, Any]:
+    return {
+        "id": "d",
+        "room_id": "a",
+        "edge": edge,
+        "offset": offset,
+        "width": 0.8,
+        "type": "door",
+        **more,
+    }
+
+
+@pytest.mark.usefixtures("services")
+async def test_what_an_openings_sensors_mean(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """NeonPlan's "none" is no entity, and its second leaf and cover are apart."""
+    openings = [
+        _door(id="none", contact="none", contact2="none", cover="none", leaves=2),
+        _door(id="odd", contact="", contact2=7, cover=["cover.x"], leaves=2),
+        _door(
+            id="two",
+            leaves=2,
+            contact="binary_sensor.left",
+            contact2="binary_sensor.right",
+            contact_invert=True,
+            cover="cover.blind",
+        ),
+        # A second contact left behind on a single leaf is no leaf's.
+        _door(id="one", leaves=1, contact2="binary_sensor.right", contact_invert="yes"),
+    ]
+    reply = await _floor_doc(
+        hass, hass_storage, [_room("a", _square(0, 0, 4, 4))], *openings
+    )
+    keys = (
+        "contact_entity_id",
+        "contact_inverted",
+        "second_contact_entity_id",
+        "cover_entity_id",
+    )
+    assert {o["id"]: tuple(o[k] for k in keys) for o in reply["openings"]} == {
+        "none": (None, False, None, None),
+        "odd": (None, False, None, None),
+        "two": ("binary_sensor.left", True, "binary_sensor.right", "cover.blind"),
+        "one": (None, False, None, None),
+    }
+
+
+@pytest.mark.usefixtures("services")
+async def test_stairs_is_a_list_or_null_for_the_whole_plan(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    square = _square(0, 0, 2, 2)
+    floors = [
+        {"id": "drawn", "rooms": [_room("a", square)], "furniture": []},
+        {"id": "bare", "rooms": [_room("b", square)]},
+    ]
+    _store(hass_storage, {"floors": floors})
+    assert (await _get(hass, floor_id="bare"))["stairs"] == []
+
+
+@pytest.mark.usefixtures("services")
+async def test_stair_values_that_make_no_sense(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    stairs = {"type": "stairs", "x": 1, "z": 1, "rotation": -90}
+    furniture = [
+        {**stairs, "id": "negative", "w": -1, "d": 0, "h": -3},
+        {**stairs, "id": "turned", "rotation": 450, "w": 1, "d": 3, "h": "tall"},
+        {**stairs, "id": "far", "x": 1e308, "w": 1e308, "d": 1, "h": 1},
+        {"type": "stairs", "id": "nowhere", "w": 1, "d": 3},
+    ]
+    reply = await _floor_doc(
+        hass, hass_storage, [_room("a", _square(0, 0, 2, 2))], furniture=furniture
+    )
+    negative, turned = reply["stairs"]
+    assert [negative[k] for k in ("width", "depth", "height", "outline")] == [None] * 4
+    assert (negative["rotation"], turned["rotation"]) == (270.0, 90.0)
+    assert turned["height"] is None
+    assert turned["outline"] is not None
+
+
+@pytest.mark.usefixtures("services")
+async def test_a_neonplan_rotation_is_within_one_turn(
+    hass: HomeAssistant, home: dict[str, str], neon_file: Path
+) -> None:
+    store = _neon(home)
+    base = {"entity_id": home["motion"], "x": 1, "z": 1, "y": None}
+    store["data"]["building"]["floors"][1]["placements"] = [
+        {**base, "rotation": turn} for turn in (-90, 450, 360, -720)
+    ]
+    _ = await hass.async_add_executor_job(neon_file.write_text, json.dumps(store))
+    reply = await _get(hass, floor_id="first")
+    # A whole turn is the 0 NeonPlan writes for a device nobody turned.
+    assert [p["rotation"] for p in reply["placements"]] == [270.0, 90.0, None, None]
+
+
+@pytest.mark.usefixtures("services")
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"offset": 10**400},
+        {"width": 10**400},
+        {"wall": "w"},
+    ],
+)
+async def test_a_number_too_big_for_a_float_is_unplaced(
+    hass: HomeAssistant, hass_storage: dict[str, Any], bad: dict[str, Any]
+) -> None:
+    walls = [{"id": "w", "a": [10**400, 0], "b": [1, 1]}]
+    reply = await _floor_doc(
+        hass,
+        hass_storage,
+        [_room("a", _square(0, 0, 4, 4))],
+        _door(**bad),
+        walls=walls,
+    )
+    (door,) = reply["openings"]
+    assert (door["x"], door["ends"], door["width"]) == (None, None, None)
+
+
+@pytest.mark.usefixtures("services")
+async def test_a_neonplan_file_nested_too_deep_is_malformed(
+    hass: HomeAssistant, neon_file: Path
+) -> None:
+    _ = await hass.async_add_executor_job(neon_file.write_text, "[" * 100_000)
+    assert (await _get(hass))["neonplan_problem"] == "malformed"
+
+
+@pytest.mark.usefixtures("services")
+async def test_a_placed_entity_is_named_with_its_device(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    device = _device(hass, "hue", "hall", name="Hall sensor")
+    entity = er.async_get(hass).async_get_or_create(
+        "binary_sensor",
+        "hue",
+        "hall-motion",
+        device_id=device,
+        has_entity_name=True,
+        original_name="Motion",
+    )
+    plan = {"id": "p", "entity_id": entity.entity_id, "x": 1, "z": 1}
+    room = _room("a", _square(0, 0, 4, 4))
+    reply = await _floor_doc(hass, hass_storage, [room], placements=[plan])
+    # Without a state yet, from the registries.
+    assert reply["placements"][0]["name"] == "Hall sensor Motion"
+    # With one, whatever Home Assistant shows.
+    hass.states.async_set(entity.entity_id, "off", {"friendly_name": f"Shown {MAC}"})
+    reply = await _get(hass)
+    assert reply["placements"][0]["name"] == "Shown"
+
+
+@pytest.mark.usefixtures("services")
+async def test_disabled_is_not_orphaned_and_an_orphan_has_no_assumed_kind(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    device = _device(hass, "hue", "lamp", disabled_by=dr.DeviceEntryDisabler.USER)
+    placements = [
+        {"id": "off", "device_id": device, "x": 1, "z": 1},
+        {"id": "gone", "device_id": "no such device", "x": 1, "z": 1},
+    ]
+    room = _room("a", _square(0, 0, 4, 4))
+    reply = await _floor_doc(hass, hass_storage, [room], placements=placements)
+    off, gone = reply["placements"]
+    assert (off["disabled"], off["orphaned"]) == (True, False)
+    assert (gone["disabled"], gone["orphaned"]) == (False, True)
+    assert (gone["kind"], gone["kind_assumed"]) == (None, False)
+
+
+@pytest.mark.usefixtures("services")
+@pytest.mark.parametrize("turn", [1, -1])
+async def test_a_room_drawn_either_way_round(
+    hass: HomeAssistant, hass_storage: dict[str, Any], turn: int
+) -> None:
+    # A U whose slot is narrower than a wall is thick.
+    slot = [[0, 0], [4, 0], [4, 4], [2.1, 4], [2.1, 2], [2, 2], [2, 4], [0, 4]]
+    points = slot[::turn]
+    edge = next(
+        i
+        for i, point in enumerate(points)
+        if {point[0], points[(i + 1) % len(points)][0]} == {2}
+    )
+    reply = await _floor_doc(
+        hass, hass_storage, [_room("a", points)], _door(edge, width=0.8)
+    )
+    assert reply["rooms"][0]["area_m2"] == 15.8
+    # Its own other arm is not a room beyond the door.
+    assert reply["openings"][0]["sides"][1] == {"room_id": None, "area_id": None}
+
+
+@pytest.mark.usefixtures("services")
+@pytest.mark.parametrize(
+    ("thickness", "gap", "found"),
+    [(0.12, 0.3, False), (0.4, 0.3, True), (0.12, 0.1, True)],
+)
+async def test_the_room_beyond_is_within_the_outside_walls_thickness(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    thickness: float,
+    gap: float,
+    found: bool,
+) -> None:
+    rooms = [_room("a", _square(0, 0, 2, 2)), _room("b", _square(2 + gap, 0, 2, 2))]
+    reply = await _floor_doc(
+        hass, hass_storage, rooms, _door(), settings={"wall_exterior": thickness}
+    )
+    assert (reply["openings"][0]["sides"][1]["room_id"] == "b") is found
+
+
+@pytest.mark.usefixtures("services")
+async def test_an_indoor_room_beyond_comes_before_a_garden(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    rooms = [
+        _room("garden", _square(-5, -5, 20, 20), outdoor=True),
+        _room("a", _square(0, 0, 2, 2)),
+        _room("b", _square(2, 0, 2, 2)),
+    ]
+    reply = await _floor_doc(hass, hass_storage, rooms, _door(), _door(3, id="out"))
+    assert [o["sides"][1]["room_id"] for o in reply["openings"]] == ["b", "garden"]
+
+
+@pytest.mark.usefixtures("services")
+async def test_openings_at_the_limits(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    # A wall on the slant: 0,0 to 4,3 is 5 m long.
+    room = _room("a", [[0, 0], [4, 3], [0, 3]])
+    reply = await _floor_doc(
+        hass,
+        hass_storage,
+        [room],
+        _door(0, 1.234, id="slant"),
+        _door(0, id="wide", width=10),
+        _door(0, id="nothing", width=0),
+        _door(0, id="inside_out", width=-1),
+        _door(0, id="odd", style=7, height=2),
+    )
+    slant, wide, nothing, inside_out, odd = reply["openings"]
+    assert (slant["x"], slant["z"]) == (0.987, 0.74)
+    assert slant["ends"] == [[0.667, 0.5], [1.307, 0.98]]
+    assert (wide["width"], wide["ends"]) == (5.0, [[0.0, 0.0], [4.0, 3.0]])
+    for bad in (nothing, inside_out):
+        assert (bad["x"], bad["width"]) == (None, None)
+    assert odd["style"] is None
+    # A height without a sill is still one AOD filled in.
+    assert (odd["sill"], odd["height"], odd["vertical_assumed"]) == (None, 2.0, True)
+
+
+async def test_unloading_takes_the_action_away(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    hass.data[DOMAIN] = coordinator
+    await async_setup_services(hass)
+    assert hass.services.has_service(DOMAIN, "get_floor_plan")
+    async_unload_services(hass)
+    assert not hass.services.has_service(DOMAIN, "get_floor_plan")

@@ -16,14 +16,16 @@ from collections.abc import Mapping, Sequence
 import math
 from typing import Any, Final
 
-from .floor_plan import DEFAULT_FLOOR_HEIGHT
+from homeassistant.core import valid_entity_id
+
+from .floor_plan import DEFAULT_FLOOR_HEIGHT, MAX_COORD
 from .plan_links import dicts, room_beyond, signed_area, wall_reach
 from .plan_openings import opening_line
 from .plan_placements import number, text
 
-# 2 is the plan format's version (#929), which this document is a view of.
+# This document's own version, not the Store's: it starts at 2, as #939 asks.
 # Adding a key keeps it; anything a consumer could break on raises it.
-SCHEMA_VERSION: Final = 2
+DOCUMENT_VERSION: Final = 2
 
 _UNITS: Final = {"length": "m", "area": "m2", "angle": "degrees"}
 _AXES: Final = {
@@ -66,6 +68,28 @@ def select_floors(floors: list[dict[str, Any]], floor_id: str) -> list[dict[str,
     return [f for f in floors if f["id"] == floor_id] or [
         f for f in floors if f["ha_floor"] == floor_id
     ]
+
+
+def _entity(value: object) -> str | None:
+    """An entity id; NeonPlan also writes "none", for no entity."""
+    return value if isinstance(value, str) and valid_entity_id(value) else None
+
+
+def _within(value: object) -> float | None:
+    """A number no further from nothing than a home is big."""
+    found = number(value)
+    return found if found is not None and abs(found) <= MAX_COORD else None
+
+
+def _size(value: object) -> float | None:
+    found = _within(value)
+    return found if found is not None and found > 0 else None
+
+
+def _turn(value: object) -> float | None:
+    """An angle within one turn."""
+    found = number(value)
+    return None if found is None else round(found % 360.0, 3) % 360.0
 
 
 def _floor(floor: Mapping[str, Any], own_plan: bool) -> dict[str, Any]:
@@ -126,6 +150,8 @@ def _openings(
             far = room_beyond(item, room, others, reach) if room else None
         line = opening_line(item, outlines, walls)
         sill, height = number(item.get("sill")), number(item.get("height"))
+        contact = _entity(item.get("contact"))
+        second = _entity(item.get("contact2")) if item.get("leaves") == 2 else None
         out.append(
             {
                 "id": text(item.get("id")),
@@ -141,7 +167,13 @@ def _openings(
                 # AOD's editor never asks: it fills in usual sizes.
                 "vertical_assumed": own_plan and (sill, height) != (None, None),
                 "sides": [_side(room), _side(far)],
-                "contact_entity_id": text(item.get("contact")),
+                "contact_entity_id": contact,
+                # One setting for both leaves' sensors.
+                "contact_inverted": (contact or second) is not None
+                and item.get("contact_invert") is True,
+                "second_contact_entity_id": second,
+                # The blind over it, or a garage door's own motor: not a contact.
+                "cover_entity_id": _entity(item.get("cover")),
             }
         )
     return out
@@ -149,11 +181,11 @@ def _openings(
 
 def _stair(floor_id: str, item: Mapping[str, Any]) -> dict[str, Any] | None:
     shape = _STAIRS.get(str(item.get("type")))
-    x, z = number(item.get("x")), number(item.get("z"))
+    x, z = _within(item.get("x")), _within(item.get("z"))
     if shape is None or x is None or z is None:
         return None
-    width, depth = number(item.get("w")), number(item.get("d"))
-    rotation = number(item.get("rotation"))
+    width, depth = _size(item.get("w")), _size(item.get("d"))
+    rotation = _turn(item.get("rotation"))
     outline = None
     if width is not None and depth is not None and rotation is not None:
         # Its footprint as NeonPlan turns it: about its middle, clockwise.
@@ -170,7 +202,7 @@ def _stair(floor_id: str, item: Mapping[str, Any]) -> dict[str, Any] | None:
                 (-width / 2, depth / 2),
             )
         ]
-    mount = number(item.get("mount_y"))
+    mount = _within(item.get("mount_y"))
     return {
         "id": text(item.get("id")),
         "floor_id": floor_id,
@@ -181,14 +213,19 @@ def _stair(floor_id: str, item: Mapping[str, Any]) -> dict[str, Any] | None:
         "rotation": rotation,
         "width": width,
         "depth": depth,
-        "height": number(item.get("h")),
+        "height": _size(item.get("h")),
         "outline": outline,
     }
 
 
-def _stairs(floors: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]] | None:
-    """The staircases, or None when the plan has nowhere to draw them."""
-    if not any(isinstance(f.get("furniture"), list) for f in floors):
+def _stairs(
+    building: Mapping[str, Any], floors: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]] | None:
+    """These floors' staircases, or None when the plan can't hold any.
+
+    The whole plan says which, so asking for one floor doesn't change it.
+    """
+    if not any(isinstance(f.get("furniture"), list) for f in building["floors"]):
         return None
     return [
         stair
@@ -220,7 +257,7 @@ def plan_document(
         item["kind_assumed"] = item["kind"] is not None and item["kind_assumed"]
         listed.append(item)
     return {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": DOCUMENT_VERSION,
         "source": source,
         "units": dict(_UNITS),
         "axes": dict(_AXES),
@@ -231,5 +268,5 @@ def plan_document(
         "rooms": [_room(f["id"], r) for f in floors for r in f["rooms"]],
         "openings": [o for f in floors for o in _openings(f, reach, own_plan)],
         "placements": listed,
-        "stairs": _stairs(floors),
+        "stairs": _stairs(building, floors),
     }

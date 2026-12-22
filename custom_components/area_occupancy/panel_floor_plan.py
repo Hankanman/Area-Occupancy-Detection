@@ -155,7 +155,7 @@ def _read_neonplan_file(path: Path) -> tuple[float | None, object]:
         raw: object = json.loads(path.read_bytes())
     except FileNotFoundError:
         return None, None
-    except OSError, ValueError:
+    except OSError, ValueError, RecursionError:
         return None, _MALFORMED
     return mtime, _MALFORMED if raw is None else raw
 

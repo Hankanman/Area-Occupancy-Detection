@@ -22,7 +22,7 @@ from dataclasses import dataclass
 import math
 from typing import Any, Final, cast
 
-from .plan_links import dicts, signed_area, wall_reach
+from .plan_links import dicts, finite, signed_area, wall_reach
 
 type Points = Sequence[Sequence[float]]
 
@@ -44,6 +44,8 @@ OPENING_STYLES: Final = (
 )
 MIN_OPENING: Final = 0.3
 MAX_OPENING: Final = 20.0
+# Further than this from the origin is no wall of a home.
+_FAR: Final = 1000.0
 
 # Height of the bottom above the floor, and of the opening itself (m).
 # AOD's plan is flat, but NeonPlan's format needs both.
@@ -104,12 +106,6 @@ def _wall(points: Points, edge: object) -> _Wall | None:
     # Clockwise on the plan (z down), the room is to the wall's right.
     inward = (-uz, ux) if signed_area(points) > 0 else (uz, -ux)
     return _Wall((ax, az), length, (ux, uz), inward)
-
-
-def _length(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    return float(value) if math.isfinite(value) else None
 
 
 def _dot(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -215,7 +211,7 @@ def _placed(
         if opening.get("wall") or not isinstance(room_id, str):
             return None
         wall = _wall(outlines.get(room_id, ()), opening.get("edge"))
-        offset, width = _length(opening.get("offset")), _length(opening.get("width"))
+        offset, width = finite(opening.get("offset")), finite(opening.get("width"))
         if wall is None or offset is None or width is None or width <= 0:
             return None
         width = min(width, wall.length)
@@ -240,8 +236,8 @@ def opening_line(
         for end in ends:
             if not isinstance(end, list) or len(pair := cast("list[object]", end)) != 2:
                 return None
-            x, z = _length(pair[0]), _length(pair[1])
-            if x is None or z is None:
+            x, z = finite(pair[0]), finite(pair[1])
+            if x is None or z is None or max(abs(x), abs(z)) > _FAR:
                 return None
             points.append([x, z])
         wall = _wall(points, 0)
@@ -249,7 +245,7 @@ def opening_line(
         room_id = opening.get("room_id")
         outline = outlines.get(room_id, ()) if isinstance(room_id, str) else ()
         wall = _wall(outline, opening.get("edge"))
-    offset, width = _length(opening.get("offset")), _length(opening.get("width"))
+    offset, width = finite(opening.get("offset")), finite(opening.get("width"))
     if wall is None or offset is None or width is None or width <= 0:
         return None
     width = min(width, wall.length)
@@ -316,7 +312,7 @@ def set_opening(
             n += 1
 
     opening = {**(before or {}), **given, "id": opening_id}
-    if any(_length(opening.get(k)) is None for k in ("offset", "width")) or not (
+    if any(finite(opening.get(k)) is None for k in ("offset", "width")) or not (
         opening.get("type") in OPENING_TYPES and "room_id" in opening
     ):
         return building, None, "It needs a room, a wall, a place, a width and a type"

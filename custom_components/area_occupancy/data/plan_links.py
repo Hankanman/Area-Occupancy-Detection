@@ -60,6 +60,17 @@ def _contains(points: list[list[float]], x: float, z: float) -> bool:
     return inside
 
 
+def finite(value: object) -> float | None:
+    """A finite number, or None: never a bool, nor an int past float's range."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        result = float(value)
+    except OverflowError:
+        return None
+    return result if math.isfinite(result) else None
+
+
 def signed_area(points: Sequence[Sequence[float]]) -> float:
     """Positive when the outline runs clockwise on the plan (z down)."""
     return (
@@ -112,24 +123,15 @@ def _beyond(
         return None
     (ax, az), (bx, bz) = points[edge], points[(edge + 1) % len(points)]
     length = math.hypot(bx - ax, bz - az)
-    offset = opening.get("offset")
-    if length <= 0 or isinstance(offset, bool) or not isinstance(offset, int | float):
+    offset = finite(opening.get("offset"))
+    if length <= 0 or offset is None:
         return None
-    if not math.isfinite(offset):
-        return None
-    width = opening.get("width")
-    half = (
-        min(float(width), length) / 2
-        if isinstance(width, int | float)
-        and not isinstance(width, bool)
-        and math.isfinite(width)
-        and width > 0
-        else 0.0
-    )
+    width = finite(opening.get("width"))
+    half = min(width, length) / 2 if width is not None and width > 0 else 0.0
     ux, uz = (bx - ax) / length, (bz - az) / length
     # ``offset`` is the opening's middle; kept far enough from the corners
     # that the whole opening is on its own wall.
-    along = min(length - half, max(half, float(offset)))
+    along = min(length - half, max(half, offset))
     cx, cz = ax + ux * along, az + uz * along
     # Into the room, from the outline's winding: a probe beside the wall
     # can land on the next wall when the door sits in a corner.
