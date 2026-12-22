@@ -9,6 +9,7 @@
 // removing), `draft` (changes on their way), `next` (focus owed once an upload
 // shows) and `scaled` (the floor whose scale was just set).
 
+import { isShown } from "./floor-plan-floors.js";
 import { dragging, keptFloors, metres, nextSave } from "./floor-plan-outline.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
 import { corners, rotatedTo, scaledTo, startingPlace, straightened, toPicture, toPlan } from "./picture-geometry.js";
@@ -499,7 +500,9 @@ const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], Arrow
 
 function onKey(el, event) {
   const inside = event.target.closest?.(".picture-panel, .picture-edit");
-  if (event.key === "Escape" && el._pic?.open && (inside || el._pic.mode)) {
+  // A floor with no rooms has its controls under all the floors, always in view.
+  const inView = () => isShown(el, el._pic.open) || !el._floors?.some((f) => f.id === el._pic.open);
+  if (event.key === "Escape" && el._pic?.open && inView() && (inside || el._pic.mode)) {
     event.preventDefault();
     const was = el._pic.asking ? "ask" : el._pic.mode;
     const floorId = el._pic.open;

@@ -12,6 +12,7 @@
 
 import { keptFloors, metres, nextSave } from "./floor-plan-outline.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
+import { goToFloor, isShown, showFloor } from "./floor-plan-floors.js";
 import { FINE, GRID, overlaps, snapTo, wallLines } from "./outline-edit.js";
 import { bounds, contains, edgeDistance, notOnPlan } from "./plan-geometry.js";
 import { planFloor } from "./room-edit.js";
@@ -220,6 +221,15 @@ function redraw(el, focus, said) {
 const SURFACE = '[data-trace="surface"]';
 
 function start(el, floorId) {
+  // One drawing at a time, and the one begun may be out of sight: back to it
+  // rather than lose it.
+  const begun = el._trace;
+  if (begun?.points.length && begun.floor !== floorId) {
+    goToFloor(el, begun.floor);
+    el._note = "Finish or stop the room you're drawing on this floor first.";
+    redraw(el, SURFACE);
+    return;
+  }
   el._outlineRoom = el._outlinePoints = el._removing = el._resketch = null;
   el._outlineCorner = el._outlineWall = el._opening = el._openingDraft = null;
   el._pic = {};
@@ -355,6 +365,11 @@ function onClick(el, event) {
   const button = event.target.closest?.("[data-trace]");
   if (!button) return Boolean(event.target.closest?.(".trace-panel"));
   const action = button.dataset.trace;
+  if (action === "show" && trace) {
+    showFloor(el, trace.floor);
+    el.shadowRoot.querySelector(SURFACE)?.focus({ preventScroll: true });
+    return true;
+  }
   // Until the answer is in, the drawing sent stays as it is.
   if (waiting(el)) return true;
   if (action === "start") start(el, button.dataset.floorId);
@@ -372,7 +387,7 @@ const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], Arrow
 
 function onKey(el, event) {
   const trace = el._trace;
-  if (!trace || !editable(el)) return false;
+  if (!trace || !editable(el) || !isShown(el, trace.floor)) return false;
   const typing = event.target.matches?.("input, select");
   const surface = event.target.closest?.(SURFACE);
   if (event.key === "Escape") {
@@ -531,6 +546,16 @@ export const traceLayer = {
   title(el, floor) {
     if (!editable(el)) return "";
     const here = on(el, floor.id);
+    // On another floor: why its rooms don't answer, and the way back.
+    if (el._trace && !here) {
+      const name = el._floors?.find((f) => f.id === el._trace.floor)?.name || "another floor";
+      const notice = `<span class="trace-elsewhere">You're drawing a room on ${escape(name)}.
+        <button type="button" class="floor-action" data-trace="show" data-floor-id="${escape(floor.id)}">Show it</button></span>`;
+      // With no corner yet there's nothing to lose: a drawing can start here.
+      // While one is being saved, the button shows as out of use.
+      if (el._trace.points.length && !waiting(el)) return notice;
+      return `${notice}<button type="button" class="floor-action" data-trace="start" data-floor-id="${escape(floor.id)}"${waiting(el) ? " disabled" : ""}>Draw a room</button>`;
+    }
     return `<button type="button" class="floor-action" data-trace="${here ? "stop" : "start"}" data-floor-id="${escape(floor.id)}"${waiting(el) ? " disabled" : ""}>${here ? "Stop drawing" : "Draw a room"}</button>`;
   },
   below: panel,

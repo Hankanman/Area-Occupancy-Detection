@@ -1,6 +1,5 @@
 // The floor plan's stylesheet: the sketch, the drawn plan and both editors.
 
-import { ROW_GAP_PX } from "./floor-plan-shared.js";
 import { sheet } from "./styles.js";
 
 const OCCUPIED = `var(--state-binary_sensor-occupancy-on-color, var(--state-binary_sensor-active-color, var(--state-active-color, #ffc107)))`;
@@ -21,16 +20,39 @@ export const planStyle = sheet(`
 .note { margin-block-end: var(--ha-space-3, 12px); padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
   border-radius: var(--ha-border-radius-md, 8px); font-size: var(--ha-font-size-s, 12px);
   background: color-mix(in srgb, var(--warning-color, #ffa600) 14%, transparent); color: var(--primary-text-color); }
-.floor + .floor { margin-block-start: var(--ha-space-6, 24px); }
-/* Wide enough for every floor at full size: side by side, the ground floor
-   first (row-reverse, as they're listed top floor first), each plan dropped
-   by its lead so the houses share rows and the stairs line up across. */
-.floors[data-row] { display: flex; flex-direction: row-reverse; justify-content: flex-end;
-  align-items: flex-start; gap: ${ROW_GAP_PX}px; }
-.floors[data-row] .floor + .floor { margin-block-start: 0; }
-/* Stacked, so a title's margin and the drop below it add up (fit()). */
-.floors[data-row] .floor { display: flex; flex-direction: column; }
-.floors[data-row] .plan { margin-block-start: calc(var(--lead, 0) * 1px); }
+/* One floor at a time (#940): its switcher beside it, top floor at the top,
+   or in a row above it on a narrow card. */
+.floor-view { display: flex; align-items: flex-start; gap: var(--ha-space-3, 12px); }
+/* Every floor lies in one place, the others unseen: the tallest head among
+   them sets where all the plans start, so a flip moves nothing. */
+.floors { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+.floor { grid-area: 1 / 1 / span 2; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; }
+.floor[hidden] { display: grid; visibility: hidden; }
+.floor-tabs { display: flex; flex-direction: column; gap: var(--ha-space-1, 4px); flex: none; max-width: 14em; }
+.floor-tab { font: inherit; font-size: var(--ha-font-size-m, 14px); display: flex; align-items: center; gap: var(--ha-space-2, 8px);
+  min-height: 44px; min-width: 44px; padding: 4px 8px 4px 12px; cursor: pointer; text-align: start;
+  border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px);
+  background: var(--card-background-color, #fff); color: var(--primary-text-color); }
+.floor-tab[aria-selected="true"] { border-color: var(--primary-color); box-shadow: inset 0 0 0 1px var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 14%, var(--card-background-color, #fff));
+  /* Looks bolder without growing: a wider tab would shift the plan beside it. */
+  text-shadow: 0.4px 0 0 currentColor; }
+.floor-tab:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+.floor-tab > ha-icon { --mdc-icon-size: 20px; flex: none; color: var(--secondary-text-color); }
+.floor-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Someone on it: a figure in the occupied colour, its place always kept. */
+.floor-who { flex: none; display: flex; padding: 2px; border-radius: 50%; visibility: hidden; background: ${OCCUPIED};
+  color: #212121; --mdc-icon-size: 16px; }
+.floor-who ha-icon { display: flex; }
+.floor-tab[data-occupied] .floor-who { visibility: visible; }
+:host([narrow]) .floor-view { flex-direction: column; align-items: stretch; }
+:host([narrow]) .floor-tabs { flex-direction: row; flex-wrap: wrap; max-width: none; padding-block-start: 4px; }
+:host([narrow]) .floor-title { flex-wrap: wrap; }
+/* Each its own width, a wrapped one too; the figure sits on the corner, so
+   four short names share a phone's row. */
+:host([narrow]) .floor-tab { position: relative; flex: 0 0 auto; justify-content: center; padding-inline: 8px; }
+:host([narrow]) .floor-name { flex: 0 1 auto; }
+:host([narrow]) .floor-who { position: absolute; inset-block-start: -6px; inset-inline-end: -4px; --mdc-icon-size: 12px; }
 .floor-title {
   display: flex; align-items: center; gap: var(--ha-space-2, 8px);
   font-size: var(--ha-font-size-l, 16px); font-weight: var(--ha-font-weight-medium, 500);
@@ -40,6 +62,7 @@ export const planStyle = sheet(`
   min-height: 32px; padding: 4px 8px; cursor: pointer; border: 0; background: none; color: var(--primary-color);
   border-radius: var(--ha-border-radius-sm, 4px); }
 .floor-action:disabled { opacity: 0.5; cursor: default; }
+.trace-elsewhere { font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-normal, 400); color: var(--secondary-text-color); }
 .floor-action:hover:enabled { background: var(--secondary-background-color); }
 .floor-action:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 .floor-title:has(.resketch) { flex-wrap: wrap; }
@@ -49,7 +72,8 @@ export const planStyle = sheet(`
 .scroller { overflow-x: auto; padding-block-end: var(--ha-space-2, 8px); }
 /* A plan is a map, not text: left to right in every language, so the tiles
    and the SVG walls agree. The names inside still read in their own direction. */
-.plan { position: relative; direction: ltr; }
+/* In the middle of the space beside the switcher, when narrower than it. */
+.plan { position: relative; direction: ltr; margin-inline: auto; }
 .tile .name, .tile .state { unicode-bidi: plaintext; }
 svg.links { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
 /* Pulses run over the tiles (and a dragged one). */
