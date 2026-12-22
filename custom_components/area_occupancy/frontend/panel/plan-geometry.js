@@ -325,6 +325,101 @@ export function notOnPlan(building, areas) {
 }
 
 /** An outline as an SVG path, `scale` pixels to the metre from `origin`. */
-export function pathOf(points, origin, scale) {
-  return `${points.map(([x, z], i) => `${i ? "L" : "M"}${((x - origin.x) * scale).toFixed(1)},${((z - origin.z) * scale).toFixed(1)}`).join(" ")} Z`;
+export function pathOf(points, origin, scale, closed = true) {
+  return `${points.map(([x, z], i) => `${i ? "L" : "M"}${((x - origin.x) * scale).toFixed(1)},${((z - origin.z) * scale).toFixed(1)}`).join(" ")}${closed ? " Z" : ""}`;
+}
+
+/** Points this close (metres) are one, when walls are joined up. */
+const NEAR = 0.001;
+const keyOf = ([x, z]) => `${Math.round(x / NEAR)},${Math.round(z / NEAR)}`;
+
+/** The outlines' edges, each cut wherever another edge ends on it or crosses it. */
+function pieces(outlines) {
+  const edges = outlines.flatMap((points) => points.map((a, i) => [a, points[(i + 1) % points.length]]));
+  return edges.flatMap(([a, b]) => {
+    const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
+    const length = Math.hypot(dx, dz);
+    if (length < NEAR) return [];
+    const at = ([x, z]) => ((x - a[0]) * dx + (z - a[1]) * dz) / (length * length);
+    const off = ([x, z]) => Math.abs((x - a[0]) * dz - (z - a[1]) * dx) / length;
+    const cuts = [[0, a], [1, b]];
+    for (const [c, d] of edges) {
+      for (const p of [c, d]) if (off(p) < NEAR) cuts.push([at(p), p]);
+      const [c2, d2] = [(c[0] - a[0]) * dz - (c[1] - a[1]) * dx, (d[0] - a[0]) * dz - (d[1] - a[1]) * dx];
+      if (c2 * d2 < 0) {
+        const s = c2 / (c2 - d2);
+        const p = [c[0] + s * (d[0] - c[0]), c[1] + s * (d[1] - c[1])];
+        cuts.push([at(p), p]);
+      }
+    }
+    const inOrder = cuts.filter(([t]) => t >= 0 && t <= 1).sort((p, q) => p[0] - q[0]);
+    return inOrder.slice(1).map(([, p], i) => [inOrder[i][1], p]).filter(([p, q]) => keyOf(p) !== keyOf(q));
+  });
+}
+
+/** How far the wall turns from one piece to the next, positive towards +n. */
+const turn = ([a, b], [c, d]) =>
+  Math.atan2((b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0]), (b[0] - a[0]) * (d[0] - c[0]) + (b[1] - a[1]) * (d[1] - c[1]));
+
+/**
+ * Pieces joined end to end. One-way pieces go round the house, taking the
+ * sharpest turn indoors where two loops touch; the others go either way,
+ * straightest on, and stop at the `ends`.
+ */
+function chains(segments, oneWay, ends = new Set()) {
+  const from = new Map();
+  segments.forEach((segment, i) => {
+    for (const [a, b] of oneWay ? [segment] : [segment, [segment[1], segment[0]]]) {
+      if (!from.has(keyOf(a))) from.set(keyOf(a), []);
+      from.get(keyOf(a)).push({ i, segment: [a, b] });
+    }
+  });
+  const used = new Set();
+  const walk = (run) => {
+    for (;;) {
+      const last = run.at(-1);
+      const key = keyOf(last[1]);
+      if (ends.has(key) || (oneWay && key === keyOf(run[0][0]))) return run;
+      const rank = (s) => (oneWay ? turn(last, s) : -Math.abs(turn(last, s)));
+      const next = (from.get(key) || []).filter(({ i }) => !used.has(i)).sort((p, q) => rank(q.segment) - rank(p.segment))[0];
+      if (!next) return run;
+      used.add(next.i);
+      run.push(next.segment);
+    }
+  };
+  const out = [];
+  segments.forEach((segment, i) => {
+    if (used.has(i)) return;
+    used.add(i);
+    let run = walk([segment]);
+    // An inner wall may have been picked up in its middle: back the other way.
+    if (!oneWay) run = walk(run.reverse().map(([a, b]) => [b, a]));
+    const closed = keyOf(run.at(-1)[1]) === keyOf(run[0][0]);
+    const points = run.map(([a]) => a);
+    out.push({ points: closed ? points : [...points, run.at(-1)[1]], closed });
+  });
+  return out;
+}
+
+/**
+ * A floor's walls as lines to stroke, each {points, closed}: the outside of
+ * the indoor rooms taken together, then the walls between them. Stroking each
+ * room's own outline would leave its corners' mitres sticking out where the
+ * house goes straight on or turns less than the room does.
+ */
+export function wallLines(outlines) {
+  const rooms = outlines.filter((points) => points.length > 2);
+  const outside = new Map();
+  const inner = new Map();
+  for (const [a, b] of pieces(rooms)) {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const n = [(-(b[1] - a[1]) * 2 * NEAR) / length, ((b[0] - a[0]) * 2 * NEAR) / length];
+    const [left, right] = [1, -1].map((side) => rooms.some((r) => contains(r, (a[0] + b[0]) / 2 + side * n[0], (a[1] + b[1]) / 2 + side * n[1])));
+    const either = [keyOf(a), keyOf(b)].sort().join(" ");
+    // One-way round the house, indoors always on the same side.
+    if (left !== right) outside.set(either, left ? [a, b] : [b, a]);
+    else inner.set(either, [a, b]);
+  }
+  const corners = new Set([...outside.values()].flat().map(keyOf));
+  return [...chains([...outside.values()], true), ...chains([...inner.values()], false, corners)];
 }

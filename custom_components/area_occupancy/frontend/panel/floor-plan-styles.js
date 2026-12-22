@@ -171,7 +171,9 @@ svg.pulses { z-index: 3; }
 .tile .mark { position: absolute; inset-block: -3px; width: 2px; background: var(--primary-text-color); opacity: 0.6; }
 .tile .mark.clear { opacity: 0.35; }
 .tile .stairs { font-size: var(--ha-font-size-xs, 10px); color: var(--secondary-text-color);
-  display: flex; align-items: center; gap: 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  display: flex; align-items: center; gap: 2px; overflow: hidden; white-space: nowrap; flex: none; }
+.tile .stairs span { min-width: 0; unicode-bidi: plaintext; }
+.tile .stairs.wrap span { white-space: normal; }
 .tile .stairs ha-icon { --mdc-icon-size: 12px; }
 /* Open ground: tinted green, no walls of its own. Before the states, so
    someone in the garden still colours it. */
