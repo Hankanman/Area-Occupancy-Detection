@@ -1,5 +1,7 @@
 # Floor Plan Format
 
+This page is for people reading the data. To draw and use a plan, see the [Floor Plan guide](../features/floor-plan.md).
+
 AOD keeps the home's floor plan in the same layout as [NeonPlan 3D](https://github.com/Mastershort/neonplan3d), the most-used floor plan for Home Assistant. It uses a subset of NeonPlan's building format, with the same names and conventions:
 
 - **A plan drawn in NeonPlan** is used as it is, with nothing to convert (#965).
