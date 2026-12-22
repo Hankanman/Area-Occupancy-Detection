@@ -47,7 +47,7 @@ A change that would leave two neighbours without a wall for their door is refuse
 If you have a drawing of your home (an estate agent's plan, a scan, a photo of a sketch or a screenshot), put it under a floor and draw the rooms over it.
 
 1. Choose **Edit plan**.
-2. Press **Picture** beside the floor's name. The picture's controls appear **under** the plan, so you may need to scroll.
+2. Press **Picture** beside the floor's name. The picture's controls open under the floor's name, over its plan.
 3. Press **Choose a picture** and pick a PNG, JPEG or WebP file. A PDF can't be used: take a screenshot of the page instead. SVG isn't accepted, as it can hold scripts.
 4. Press **Set scale**, then press the two ends of a wall you have measured. Type its **Length (m)** and press **Set scale**. A longer wall gives a more accurate result.
 5. If it is crooked, press **Straighten**, then two points along a wall, then **Make level** or **Make upright**. You can also type the **Rotation (°)**.

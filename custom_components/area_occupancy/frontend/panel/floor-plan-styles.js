@@ -308,7 +308,12 @@ svg.picture { pointer-events: none; }
 .picture-edit .o-point:focus-visible .o-dot { fill-opacity: 0.45; stroke-width: 3; }
 .picture-edit .o-name { font-family: inherit; font-size: 13px; font-weight: 700; fill: var(--primary-color); text-anchor: middle;
   paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 4px; pointer-events: none; }
-.picture-panel { margin-block: var(--ha-space-2, 8px) 0; }
+/* Over the plan, as wide as it: its words mustn't widen the floor's column. */
+.picture-panel { width: 0; min-width: 100%; box-sizing: border-box; margin-block-end: var(--ha-space-3, 12px); }
+.picture-panel .steps { display: grid; }
+.picture-panel .steps > span { grid-area: 1 / 1; }
+.picture-panel .steps > .other { visibility: hidden; }
+.editor button:disabled { opacity: 0.5; cursor: default; }
 .picture-panel input[type="file"] { width: auto; max-width: 100%; height: auto; }
 .picture-panel input[type="range"] { width: 10em; padding: 0; border: 0; }
 .editor label.check input { width: 18px; height: 18px; }
