@@ -140,11 +140,11 @@ export function groupDevices(devices, areaName, onPlan) {
 /** A length or place in metres, to the millimetre: the plan's one rounding. */
 export const mm = (v) => Math.round(v * 1000) / 1000;
 
-/** A typed number: "1.5" or "1,5". Null when empty, undefined when it isn't one. */
+/** A typed number: "1.5", "1,5" or ".5". Null when empty, undefined when it isn't one. */
 export function parseNumber(text) {
   const typed = String(text).trim();
   if (!typed) return null;
-  return /^-?\d+([.,]\d+)?$/.test(typed) ? Number(typed.replace(",", ".")) : undefined;
+  return /^-?(\d+([.,]\d*)?|[.,]\d+)$/.test(typed) ? Number(typed.replace(",", ".")) : undefined;
 }
 
 /** How far from the walls to keep, widest first: a narrow room takes less. */

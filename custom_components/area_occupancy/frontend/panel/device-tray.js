@@ -29,7 +29,7 @@ const style = sheet(`
 :host { display: flex; flex-direction: column; gap: var(--ha-space-3, 12px); height: calc(100vh - 280px); min-height: 440px; overflow-y: auto;
   color: var(--primary-text-color); font-size: var(--ha-font-size-m, 14px); }
 .box { border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px); padding: var(--ha-space-3, 12px); }
-.panel { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-3, 12px); align-items: end; flex: 0 1 auto; max-height: 65%; overflow-y: auto; }
+.panel { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-3, 12px); align-items: end; flex: none; }
 [data-slot] { display: contents; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
 .what { flex-basis: 100%; font-weight: var(--ha-font-weight-medium, 500); overflow-wrap: anywhere; }
@@ -45,12 +45,11 @@ button { font: inherit; cursor: pointer; border-radius: var(--ha-border-radius-s
   background: transparent; color: var(--primary-color); min-height: 40px; padding: 6px 12px; }
 button.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); }
 input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
-.tray { display: flex; flex-direction: column; gap: var(--ha-space-2, 8px); flex: 1 1 0; min-height: 220px; }
+.tray { display: flex; flex-direction: column; gap: var(--ha-space-2, 8px); flex: 1 0 0; min-height: min(360px, 100%); }
 .tray h3 { margin: 0; font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); }
 .filters { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); }
 .filters input { flex: 1 1 8em; min-width: 0; }
 .list { overflow-y: auto; flex: 1; min-height: 0; overscroll-behavior: contain; }
-.area { content-visibility: auto; contain-intrinsic-size: auto 200px; }
 h4 { margin: var(--ha-space-3, 12px) 0 var(--ha-space-1, 4px); font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); }
 h5 { margin: var(--ha-space-2, 8px) 0 0; font-size: var(--ha-font-size-s, 12px); font-weight: normal; color: var(--secondary-text-color); }
 ul { list-style: none; margin: 0; padding: 0; }
@@ -58,7 +57,6 @@ li { display: flex; align-items: stretch; }
 .place { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); align-items: end; padding: var(--ha-space-2, 8px);
   border-inline-start: 3px solid var(--primary-color); background: var(--secondary-background-color); }
 .place p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
-.area:has(.place) { content-visibility: visible; }
 .row { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--ha-space-3, 12px); text-align: start;
   color: var(--primary-text-color); min-height: 44px; -webkit-user-select: none; user-select: none; }
 .row ha-icon { flex: none; --mdc-icon-size: 20px; color: var(--state-icon-color, #44739e); }
@@ -74,7 +72,7 @@ li { display: flex; align-items: stretch; }
 /* Below the plan: the bar comes first, the list lets the page scroll on past
    its ends, and "Placing" stays on screen while the plan is pressed. */
 :host([below]) { height: auto; min-height: 0; overflow: visible; }
-:host([below]) .panel { order: -1; max-height: none; overflow: visible; }
+:host([below]) .panel { order: -1; }
 :host([below]) .tray { flex: none; height: 70vh; min-height: 320px; }
 :host([below]) .list { overscroll-behavior: auto; }
 :host([below]) .place { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 30; border-inline-start: 0;
@@ -476,6 +474,22 @@ class AodDeviceTray extends HTMLElement {
     });
   }
 
+  /** Fields whose save was refused: draw them again, though the plan is the same. */
+  forget(fields) {
+    for (const name of fields) this._parts?.delete(name);
+  }
+
+  /** A device picked on the plan: scroll its bar into the column, if it's below. */
+  showBar() {
+    const panel = this.shadowRoot.querySelector(".panel");
+    this.scrollTop += panel.getBoundingClientRect().top - this.getBoundingClientRect().top;
+  }
+
+  /** From a device on the plan to its bar, without Tab through the whole list. */
+  focusBar() {
+    this.shadowRoot.querySelector(".panel")?.querySelector("button, input, select")?.focus();
+  }
+
   focusSearch() {
     this.shadowRoot.querySelector('input[type="search"]')?.focus({ preventScroll: true });
   }
@@ -626,6 +640,9 @@ export function onPlanDevice(page, detail) {
     if (plan) planState(state, plan);
     // No redraw of the plan: the press that picked may still be down.
     syncDevices(page);
+    if (detail.id) state.tray?.showBar();
+  } else if (action === "edit") {
+    state.tray?.focusBar();
   } else if (action === "close") {
     state.focus = state.picked;
     state.picked = null;
@@ -660,7 +677,11 @@ export function onPlanDevice(page, detail) {
     syncDevices(page);
     const moved = "x" in detail.placement;
     const name = named(placed(detail.placement.id));
-    change({ type: SAVE, placement: detail.placement }, () => moved && (state.say = `${name} moved.`));
+    change(
+      { type: SAVE, placement: detail.placement },
+      () => moved && (state.say = `${name} moved.`),
+      () => state.tray?.forget(Object.keys(detail.placement))
+    );
   } else if (action === "delete" && detail.id) {
     const name = named(placed(detail.id));
     state.picked = null;

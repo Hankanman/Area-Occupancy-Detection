@@ -209,6 +209,10 @@ function onKey(el, event) {
   } else if (event.key === "Escape") {
     event.preventDefault();
     pickDevice(el, null);
+  } else if (event.key === "Enter" && el.picked === placement.id) {
+    // Picked already: on to its bar.
+    event.preventDefault();
+    if (!event.repeat) ask(el, { do: "edit" });
   } else {
     // Enter and Space click a button themselves; keep them from the layers below.
     return event.key === "Enter" || event.key === " ";

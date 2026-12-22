@@ -129,8 +129,8 @@ test("a slanted sliver and a huge room are both quick, and nothing is outside", 
 });
 
 test("a number is digits with one point or comma, or nothing", () => {
-  assert.deepEqual(["1.5", "1,5", " -90 ", "2", ""].map(parseNumber), [1.5, 1.5, -90, 2, null]);
-  for (const typed of ["1e3", "--3", "1e", "1,5,0", ".5", "5.", "abc", "NaN"]) assert.equal(parseNumber(typed), undefined, typed);
+  assert.deepEqual(["1.5", "1,5", " -90 ", "2", "", ".5", ",5", "5.", "-.5"].map(parseNumber), [1.5, 1.5, -90, 2, null, 0.5, 0.5, 5, -0.5]);
+  for (const typed of ["1e3", "--3", "1e", "1,5,0", ".", "-", "abc", "NaN"]) assert.equal(parseNumber(typed), undefined, typed);
 });
 
 test("a kind named like an object's own property is just an unknown kind", () => {

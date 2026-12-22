@@ -14,7 +14,7 @@ There are three ways to place one:
 - **Select it**, then press the plan where it is.
 - **Select it**, choose a room, and press **Place in room**. It goes to the room's middle, or the clearest spot if something is there already. This works with the keyboard alone.
 
-To move a device, drag it, or focus it and use the arrow keys (5 cm, or 1 cm with **Shift**). Dragged off every floor, it goes back where it was. Press Delete to take it off the plan, and Escape to let it go, or to stop placing.
+To move a device, drag it, or focus it and use the arrow keys (5 cm, or 1 cm with **Shift**). Press Enter on it to pick it, and again to go to its settings. Dragged off every floor, it goes back where it was. Press Delete to take it off the plan, and Escape to let it go, or to stop placing.
 
 Placing your first device can change how the tab looks: a sketched home is then drawn as the plan is, so that positions have rooms that stay put.
 

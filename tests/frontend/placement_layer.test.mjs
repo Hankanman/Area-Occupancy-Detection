@@ -182,6 +182,20 @@ test("arrow keys move a device 5 cm, 1 with Shift; Delete takes it off", () => {
   assert.deepEqual(asked(el), [{ do: "save", placement: { id: "p1", floor_id: "g", x: 1, z: 1.05 } }]);
 });
 
+test("Enter on the device already picked goes on to its bar, once", () => {
+  const el = element();
+  const node = marker(el);
+  let stopped = 0;
+  const enter = (more) => layer.key(el, event({ "button.device": node }, { key: "Enter", preventDefault: () => (stopped += 1), ...more }));
+  // Not picked yet: the button's own click picks it.
+  assert.equal(enter(), true);
+  assert.deepEqual([asked(el), stopped], [[], 0]);
+  el.picked = "p1";
+  enter();
+  enter({ repeat: true });
+  assert.deepEqual([asked(el), stopped], [[{ do: "edit" }], 2]);
+});
+
 test("a held device goes where the plan is pressed, not where a key is", () => {
   const held = { device_id: "d9" };
   const el = element({ holding: held });

@@ -81,7 +81,7 @@ test("a field saves only itself, 1.5 or 1,5, and only emptied is it forgotten", 
 
 test("what isn't a number, or is out of range, is refused with why and nothing sent", () => {
   const el = tray({ render() {} });
-  for (const typed of ["--3", "1e", "3e0", "1.5.2", "2 m", "0x10", "Infinity", "1."]) {
+  for (const typed of ["--3", "1e", "3e0", "1.5.2", "2 m", "0x10", "Infinity", "."]) {
     const node = change(el, "y", typed);
     assert.equal(el.refused, "Height takes a number, such as 1.5. It hasn't been changed.", typed);
     assert.equal(node.value, typed);
@@ -431,6 +431,34 @@ test("a refusal stays through a refresh, and goes with the next change or device
   el.picked = null;
   el._renderPanel();
   assert.equal(el.refused, "");
+});
+
+test("a refused save puts the field back, though the plan hasn't changed", () => {
+  const el = tray({ _renderList() {} });
+  const slots = bar(el);
+  el._renderPanel();
+  // Typed and committed with Tab: the field holds what was refused.
+  slots.get("y").innerHTML = "4.4";
+  const p = page({ picked: "p1" });
+  p._plan.tray = el;
+  onPlanDevice(p, { do: "save", placement: { id: "p1", y: 4.4 } });
+  assert.equal(slots.get("y").innerHTML, "4.4");
+  p.changes[0].refused("Not saved");
+  assert.match(slots.get("y").innerHTML, /name="y"[^>]*value=""/);
+});
+
+test("a device picked on the plan shows its bar; one placed from the list doesn't scroll it away", () => {
+  const p = page({});
+  p._plan.tray.showBar = () => (p.bars = (p.bars ?? 0) + 1);
+  p._plan.tray.focusBar = () => (p.focused = true);
+  onPlanDevice(p, { do: "pick", id: "p1" });
+  assert.equal(p.bars, 1);
+  onPlanDevice(p, { do: "pick", id: null });
+  onPlanDevice(p, { do: "place", device: LAMP, at: { floor_id: "g", x: 1, z: 1 } });
+  p.changes.at(-1).kept({ placement: { id: "p9" } });
+  assert.equal(p.bars, 1);
+  onPlanDevice(p, { do: "edit" });
+  assert.equal(p.focused, true);
 });
 
 test("a note is read out once, not at every refresh", () => {
