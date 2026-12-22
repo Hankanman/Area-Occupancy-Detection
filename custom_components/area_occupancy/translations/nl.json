@@ -1,0 +1,1761 @@
+{
+    "config": {
+        "abort": {
+            "already_configured": "Area Occupancy Detection is al ingesteld en bevat al je ruimtes in één item. Om een ruimte toe te voegen, open je **Instellingen → Apparaten & diensten → Area Occupancy Detection** en kies je **Ruimte toevoegen**. Om een ruimte te wijzigen, gebruik je **Opnieuw configureren** bij die ruimte; globale instellingen staan onder **Configureren**.",
+            "cannot_remove_last_area": "De laatste ruimte kan niet worden verwijderd. Er moet minstens één ruimte geconfigureerd blijven."
+        },
+        "step": {
+            "user": {
+                "title": "Area Occupancy Detection",
+                "description": "Selecteer een ruimte om te beheren of kies een actie. Er moet minstens één ruimte zijn geconfigureerd voordat je de installatie afrondt.",
+                "menu_options": {
+                    "add_area": "Nieuwe ruimte toevoegen",
+                    "manage_areas": "Ruimtes beheren",
+                    "finish_setup": "Installatie afronden"
+                },
+                "menu_option_descriptions": {
+                    "add_area": "Configureer een nieuwe kamer of zone voor bezettingsdetectie",
+                    "manage_areas": "Eerder geconfigureerde ruimtes bewerken of verwijderen",
+                    "finish_setup": "Configuratie opslaan en de integratie aanmaken"
+                },
+                "data": {
+                    "selected_option": "Selecteer een ruimte of actie"
+                },
+                "data_description": {
+                    "selected_option": "Kies een ruimte om te bewerken of te verwijderen, voeg een nieuwe ruimte toe of rond de installatie af"
+                }
+            },
+            "manage_areas": {
+                "title": "Ruimtes beheren",
+                "description": "Selecteer een ruimte om te bewerken of te verwijderen.",
+                "data": {
+                    "selected_option": "Selecteer een ruimte"
+                }
+            },
+            "area_action": {
+                "title": "Ruimte beheren",
+                "description": "{area_name} · Functie: {purpose} · Drempel: {threshold}% · Verval: {decay}",
+                "menu_options": {
+                    "edit_basics": "Basis",
+                    "edit_motion": "Bewegingssensoren",
+                    "edit_sensors": "Extra sensoren",
+                    "edit_behavior": "Detectiegedrag",
+                    "edit_area": "Alles bewerken (wizard)",
+                    "remove_area_confirm": "Ruimte verwijderen",
+                    "cancel_area_action": "Annuleren"
+                },
+                "menu_option_descriptions": {
+                    "edit_basics": "Functie: {purpose} · Aangrenzend: {adjacent}",
+                    "edit_motion": "{motion_count} sensor(en) · gewicht {weight_motion} · nalooptijd {motion_timeout}",
+                    "edit_sensors": "Deuren {door_count} · Ramen {window_count} · Sloten {lock_count} · Raambekleding {cover_count} · Media {media_count} · Huishoudapparaten {appliance_count} · Omgeving {environmental_count} · Vermogen {power_count} · Wifi {wifi_count} · Aangepast {custom_count}",
+                    "edit_behavior": "Drempel {threshold}% · Verval {decay} · Wasp in Box {wasp}",
+                    "edit_area": "Doorloop alle vier de pagina's op volgorde",
+                    "remove_area_confirm": "Deze ruimte en al haar entiteiten verwijderen",
+                    "cancel_area_action": "Terug naar het hoofdmenu"
+                }
+            },
+            "area_config": {
+                "title": "{mode} ruimte: {area_name}",
+                "description": "Configureer sensoren en parameters voor deze ruimte.",
+                "data": {
+                    "area_id": "Home Assistant-ruimte",
+                    "purpose": "Functie van de ruimte",
+                    "name": "Naam van de detectieruimte"
+                },
+                "data_description": {
+                    "area_id": "Selecteer de Home Assistant-ruimte voor deze bezettingsdetectie. De naam van de ruimte wordt automatisch gebruikt voor het apparaat en de entiteiten.",
+                    "purpose": "De hoofdfunctie van deze ruimte bepaalt het vervalgedrag. Verschillende functies hebben verschillende halfwaardetijden, die bepalen hoe snel de bezettingswaarschijnlijkheid in de loop van de tijd afneemt.",
+                    "name": "Dit is de naam van de ruimte of detectieruimte. Die wordt gebruikt om de sensoren en de bezettingsentiteit van de ruimte te benoemen."
+                },
+                "sections": {
+                    "motion": {
+                        "name": "Bewegings- en aanwezigheidssensoren",
+                        "description": "Configureer bewegings- en aanwezigheidssensoren",
+                        "data": {
+                            "motion_sensors": "Bewegings-/aanwezigheidssensoren",
+                            "partial_coverage_sensors": "Sensoren die een deel van de kamer zien",
+                            "whole_room_sensors": "Sensoren die de hele kamer zien",
+                            "weight_motion": "Gewicht beweging",
+                            "motion_timeout": "Nalooptijd beweging",
+                            "motion_prob_given_true": "P(Actief | Bezet)",
+                            "motion_prob_given_false": "P(Actief | Niet bezet)"
+                        },
+                        "data_description": {
+                            "motion_sensors": "Deze worden gebruikt om bezetting en aanwezigheid te detecteren. Dat kunnen bewegingssensoren, bezettingssensoren of aanwezigheidssensoren zijn.",
+                            "partial_coverage_sensors": "Optioneel. Sensoren uit de lijst hierboven die maar een deel van de kamer zien, zoals een bed- of stoelsensor. Als zo'n sensor uit is, ziet de ruimtetracker dat niet als een lege kamer. Laat leeg, dan leert hij dit zelf.",
+                            "whole_room_sensors": "Optioneel. Sensoren uit de lijst hierboven die de hele kamer zien, zoals een mmWave-sensor aan het plafond, voor als de ruimtetracker ten onrechte leert dat een ervan maar een deel van de kamer ziet.",
+                            "weight_motion": "Het gewicht van bewegingssensoren in de bezettingsberekening.",
+                            "motion_timeout": "Voor PIR-bewegingssensoren, die bij elke detectie kort een puls geven en stil blijven terwijl iemand stilzit, telt elke detectie nog zo lang volledig mee nadat de sensor uitgaat, voordat de ruimte vrij begint te komen, en wordt die tijd als bezet geleerd. Zo worden de gaten tussen detecties overbrugd in plaats van als leeg gezien. Sensoren die \"aan\" blijven zolang er iemand is (de meeste mmWave-aanwezigheidssensoren) worden niet verlengd; de integratie onderscheidt die twee aan de hand van het apparaat van elke sensor.",
+                            "motion_prob_given_true": "De waarschijnlijkheid dat een bewegingssensor actief is als de ruimte echt bezet is. Hogere waarden (dichter bij 1,0) betekenen dat de bewegingssensor betrouwbaarder is als de ruimte bezet is. Standaard: 0,95 (95%).",
+                            "motion_prob_given_false": "De waarschijnlijkheid dat een bewegingssensor actief is als de ruimte niet bezet is (fout-positieve ratio). Lagere waarden (dichter bij 0,0) betekenen minder fout-positieven. Standaard: 0,005 (0,5%)."
+                        }
+                    },
+                    "windows_and_doors": {
+                        "name": "Ramen, deuren, sloten en raambekleding",
+                        "description": "Configureer sensoren voor deuren, ramen, sloten en raambekleding en hun statussen",
+                        "data": {
+                            "door_sensors": "Deursensoren",
+                            "door_active_state": "Actieve status deur",
+                            "weight_door": "Gewicht deur",
+                            "lock_sensors": "Slotsensoren",
+                            "lock_active_state": "Actieve status slot",
+                            "weight_lock": "Gewicht slot",
+                            "window_sensors": "Raamsensoren",
+                            "window_active_state": "Actieve status raam",
+                            "weight_window": "Gewicht raam",
+                            "cover_sensors": "Raambekledingssensoren",
+                            "cover_active_states": "Actieve statussen raambekleding",
+                            "weight_cover": "Gewicht raambekleding"
+                        },
+                        "data_description": {
+                            "door_active_state": "De status van de deur die wordt gebruikt om bezetting te detecteren.",
+                            "weight_door": "Het gewicht van deursensoren in de bezettingsberekening.",
+                            "lock_active_state": "De status van het slot die wordt gebruikt om bezetting te detecteren.",
+                            "weight_lock": "Het gewicht van slotsensoren in de bezettingsberekening.",
+                            "window_active_state": "De status van het raam die wordt gebruikt om bezetting te detecteren.",
+                            "weight_window": "Het gewicht van raamsensoren in de bezettingsberekening.",
+                            "cover_sensors": "Raambekledingsentiteiten (jaloezieën, zonwering, garagedeuren, rolluiken) die op bezetting wijzen als hun status verandert.",
+                            "cover_active_states": "De statussen van de raambekleding die op bezetting wijzen (bijv. open, openen, sluiten).",
+                            "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening."
+                        }
+                    },
+                    "wasp_in_box": {
+                        "name": "Wasp in Box",
+                        "description": "Voor een kamer met één ingang, zoals een badkamer: zodra beweging laat zien dat er iemand binnen is met de deuren dicht, blijft de ruimte bezet tot er een deur opengaat of de maximale vasthoudtijd verstrijkt.",
+                        "data": {
+                            "closed_door_hold": "Wasp in Box inschakelen",
+                            "wasp_max_duration": "Maximale duur"
+                        },
+                        "data_description": {
+                            "closed_door_hold": "Zodra beweging laat zien dat er iemand binnen is met de deuren dicht, blijft de ruimte bezet, ook als de bewegingssensor iemand die stilzit daarna niet meer ziet. Het vasthouden stopt zodra er een deur opengaat, of na de maximale vasthoudtijd; andere sensoren kunnen de ruimte daarna nog steeds bezet houden. Vereist een deursensor.",
+                            "wasp_max_duration": "Hoe lang de ruimte na de laatste beweging vastgehouden blijft als er geen deur opengaat, voordat de bezetting wegzakt. Zo stopt een onterecht vasthouden. 0 betekent geen limiet."
+                        }
+                    },
+                    "media": {
+                        "name": "Mediaspelers",
+                        "description": "Configureer mediaspelers en hun statussen",
+                        "data": {
+                            "media_devices": "Mediaspelers",
+                            "media_active_states": "Actieve statussen media",
+                            "weight_media": "Gewicht media"
+                        },
+                        "data_description": {
+                            "media_active_states": "De statussen van de mediaspelers die worden gebruikt om bezetting te detecteren.",
+                            "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening."
+                        }
+                    },
+                    "appliances": {
+                        "name": "Huishoudapparaten",
+                        "description": "Configureer huishoudapparaten en hun statussen",
+                        "data": {
+                            "appliances": "Huishoudapparaten",
+                            "appliance_active_states": "Actieve statussen huishoudapparaten",
+                            "button_sensors": "Aanwezigheidsknoppen en gebeurtenisentiteiten",
+                            "button_pulse_duration": "Pulsduur knop",
+                            "weight_appliance": "Gewicht huishoudapparaten",
+                            "weight_button": "Gewicht knoppen"
+                        },
+                        "data_description": {
+                            "appliance_active_states": "De statussen van de huishoudapparaten die worden gebruikt om bezetting te detecteren.",
+                            "weight_appliance": "Het gewicht van huishoudapparaten in de bezettingsberekening.",
+                            "weight_button": "Het gewicht van knopdrukken in de bezettingsberekening.",
+                            "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten)."
+                        }
+                    },
+                    "environmental": {
+                        "name": "Omgevingssensoren",
+                        "description": "Configureer omgevingssensoren",
+                        "data": {
+                            "illuminance_sensors": "Verlichtingssterktesensoren",
+                            "humidity_sensors": "Luchtvochtigheidssensoren",
+                            "temperature_sensors": "Temperatuursensoren",
+                            "co2_sensors": "CO2-sensoren",
+                            "co_sensors": "CO-sensoren (koolmonoxide)",
+                            "sound_pressure_sensors": "Geluidsdruksensoren (decibel)",
+                            "pressure_sensors": "Luchtdruksensoren",
+                            "air_quality_sensors": "Luchtkwaliteitsindexsensoren",
+                            "voc_sensors": "VOS-sensoren (vluchtige organische stoffen)",
+                            "pm25_sensors": "PM2,5-sensoren (fijnstof)",
+                            "pm10_sensors": "PM10-sensoren (fijnstof)",
+                            "weight_environmental": "Gewicht omgeving"
+                        },
+                        "data_description": {
+                            "co2_sensors": "Koolstofdioxidesensoren die een hoger CO2-niveau door menselijke ademhaling detecteren, wat op bezetting wijst.",
+                            "co_sensors": "Koolmonoxidesensoren die een hoger CO-niveau door verbrandingsbronnen en menselijke activiteit (koken, verwarmen) detecteren, wat op bezetting wijst.",
+                            "sound_pressure_sensors": "Geluidsdruksensoren (decibel) die geluid van menselijke activiteit detecteren, wat op bezetting wijst.",
+                            "pressure_sensors": "Luchtdruksensoren die kleine veranderingen door ventilatie en menselijke aanwezigheid detecteren, wat op bezetting wijst.",
+                            "air_quality_sensors": "Luchtkwaliteitsindexsensoren die algemene veranderingen in de luchtkwaliteit detecteren, wat op bezetting wijst.",
+                            "voc_sensors": "Sensoren voor vluchtige organische stoffen die chemische sporen van menselijke aanwezigheid detecteren, wat op bezetting wijst.",
+                            "pm25_sensors": "PM2,5-fijnstofsensoren die fijne deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
+                            "pm10_sensors": "PM10-fijnstofsensoren die grove deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
+                            "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening."
+                        }
+                    },
+                    "power": {
+                        "name": "Vermogenssensoren",
+                        "description": "Configureer sensoren voor stroomverbruik",
+                        "data": {
+                            "power_sensors": "Vermogenssensoren",
+                            "weight_power": "Gewicht vermogen"
+                        },
+                        "data_description": {
+                            "power_sensors": "Vermogenssensoren die het stroomverbruik meten (W/kW). Als het verbruik boven het basisniveau ligt, wijst dat op actief gebruik van een apparaat en mogelijk op bezetting.",
+                            "weight_power": "Het gewicht van vermogenssensoren in de bezettingsberekening."
+                        }
+                    },
+                    "wifi_clients": {
+                        "name": "Wifi-clientsensoren",
+                        "description": "Configureer sensoren voor het aantal wifi-clients (bijv. de sensoren voor verbonden clients van UniFi)",
+                        "data": {
+                            "wifi_clients_sensors": "Sensoren voor aantal wifi-clients",
+                            "weight_wifi_clients": "Gewicht wifi-clients"
+                        },
+                        "data_description": {
+                            "wifi_clients_sensors": "Numerieke sensoren die het aantal verbonden wifi-clients voor een SSID/AP melden (bijv. de sensoren voor verbonden clients van UniFi Network). Het standaard actieve bereik ziet elk aantal van 1 of meer als bewijs van aanwezigheid, zonder bovengrens. De bruikbare drempel verschilt sterk per netwerk (een gasten-SSID schommelt misschien tussen 0 en 1, een kantoor-SSID tussen 5 en 45) -- stem de verwachtingen per ruimte af via de sensoren die je opneemt.",
+                            "weight_wifi_clients": "Het gewicht van sensoren voor het aantal wifi-clients in de bezettingsberekening."
+                        }
+                    },
+                    "custom": {
+                        "name": "Aangepaste sensoren",
+                        "description": "Configureer aangepaste entiteiten die bij geen enkel ander sensortype passen (bijv. een MQTT- of HASS.Agent-sensor). Er wordt niet gefilterd op domein of device_class.",
+                        "data": {
+                            "custom_binary_sensors": "Aangepaste binaire sensoren",
+                            "custom_binary_active_states": "Actieve statussen aangepaste binaire sensoren",
+                            "weight_custom_binary": "Gewicht aangepaste binaire sensoren",
+                            "custom_numeric_sensors": "Aangepaste numerieke sensoren",
+                            "custom_numeric_active_min": "Actief minimum aangepaste numerieke sensoren",
+                            "custom_numeric_active_max": "Actief maximum aangepaste numerieke sensoren",
+                            "weight_custom_numeric": "Gewicht aangepaste numerieke sensoren"
+                        },
+                        "data_description": {
+                            "custom_binary_sensors": "Elke entiteit, zonder filter op domein of device_class, voor sensoren die de getypeerde secties nu weigeren (bijv. een MQTT- of HASS.Agent-sensor met een eigen aan/uit-achtige status).",
+                            "custom_binary_active_states": "Welke status(sen) voor deze entiteiten als 'actief' bewijs van bezetting tellen. Typ een eigen waarde als je sensor geen on/off meldt.",
+                            "weight_custom_binary": "Het gewicht van aangepaste binaire sensoren in de bezettingsberekening.",
+                            "custom_numeric_sensors": "Elke numerieke entiteit, zonder filter op domein of device_class, voor sensoren die de getypeerde secties nu weigeren.",
+                            "custom_numeric_active_min": "De minimumwaarde (inclusief) die als bewijs van aanwezigheid telt.",
+                            "custom_numeric_active_max": "De maximumwaarde (inclusief) die als bewijs van aanwezigheid telt.",
+                            "weight_custom_numeric": "Het gewicht van aangepaste numerieke sensoren in de bezettingsberekening."
+                        }
+                    },
+                    "parameters": {
+                        "name": "Geavanceerde parameters",
+                        "description": "Configureer geavanceerde parameters voor bezettingsdetectie",
+                        "data": {
+                            "threshold": "Bezettingsdrempel (%)",
+                            "decay_enabled": "Verval in de tijd inschakelen",
+                            "decay_half_life": "Halfwaardetijd verval",
+                            "min_prior_override": "Minimale prior forceren"
+                        },
+                        "data_description": {
+                            "threshold": "De waarschijnlijkheidsdrempel waarboven de ruimte als bezet geldt.",
+                            "decay_enabled": "Of de bezettingswaarschijnlijkheid in de loop van de tijd vervalt.",
+                            "decay_half_life": "Tijdsduur waarin de bezettingswaarschijnlijkheid halveert. Zet op 0 om de standaardwaarde van de functie te gebruiken, of vul een waarde tussen 10 seconden en 1 uur in om die te overschrijven. Bij 0 gebruikt het systeem automatisch de halfwaardetijd die past bij de gekozen functie van de ruimte.",
+                            "min_prior_override": "De minimale prior-waarschijnlijkheid die wordt gebruikt, ongeacht de geleerde patronen. De prior (basiswaarschijnlijkheid van bezetting) zakt nooit onder deze waarde; handig voor ruimtes die altijd een zekere basiswaarschijnlijkheid van bezetting moeten hebben. Zet op 0,0 om uit te schakelen (standaard)."
+                        }
+                    }
+                }
+            },
+            "area_basics": {
+                "title": "{mode} ruimte: {area_name}",
+                "description": "Selecteer de Home Assistant-ruimte en haar hoofdfunctie.",
+                "data": {
+                    "area_id": "Home Assistant-ruimte",
+                    "purpose": "Functie van de ruimte",
+                    "adjacent_areas": "Aangrenzende ruimtes"
+                },
+                "data_description": {
+                    "area_id": "Selecteer de Home Assistant-ruimte voor deze bezettingsdetectie. De naam van de ruimte wordt automatisch gebruikt voor het apparaat en de entiteiten.",
+                    "purpose": "De hoofdfunctie van deze ruimte bepaalt het vervalgedrag. Verschillende functies hebben verschillende halfwaardetijden, die bepalen hoe snel de bezettingswaarschijnlijkheid in de loop van de tijd afneemt.",
+                    "adjacent_areas": "Andere geconfigureerde ruimtes die fysiek op deze ruimte aansluiten (bijv. een gang die op een slaapkamer uitkomt). Selecties gelden wederzijds: als je hier een ruimte toevoegt, wordt deze ruimte ook aan de buren van die ruimte toegevoegd. De integratie leert overgangspatronen tussen aangrenzende ruimtes en gebruikt die om de waarschijnlijkheid van een buurruimte te verhogen en het verval te vertragen als de gebruikelijke uitgangen stil blijven."
+                }
+            },
+            "area_motion": {
+                "title": "Bewegingssensoren — {area_name}",
+                "description": "Configureer bewegings- en aanwezigheidssensoren voor deze ruimte. Er is minstens één bewegingssensor nodig.",
+                "data": {
+                    "motion_sensors": "Bewegings-/aanwezigheidssensoren",
+                    "partial_coverage_sensors": "Sensoren die een deel van de kamer zien",
+                    "whole_room_sensors": "Sensoren die de hele kamer zien",
+                    "weight_motion": "Gewicht beweging",
+                    "motion_timeout": "Nalooptijd beweging",
+                    "motion_prob_given_true": "P(Actief | Bezet)",
+                    "motion_prob_given_false": "P(Actief | Niet bezet)"
+                },
+                "data_description": {
+                    "motion_sensors": "Deze worden gebruikt om bezetting en aanwezigheid te detecteren. Dat kunnen bewegingssensoren, bezettingssensoren of aanwezigheidssensoren zijn.",
+                    "partial_coverage_sensors": "Optioneel. Sensoren uit de lijst hierboven die maar een deel van de kamer zien, zoals een bed- of stoelsensor. Als zo'n sensor uit is, ziet de ruimtetracker dat niet als een lege kamer. Laat leeg, dan leert hij dit zelf.",
+                    "whole_room_sensors": "Optioneel. Sensoren uit de lijst hierboven die de hele kamer zien, zoals een mmWave-sensor aan het plafond, voor als de ruimtetracker ten onrechte leert dat een ervan maar een deel van de kamer ziet.",
+                    "weight_motion": "Het gewicht van bewegingssensoren in de bezettingsberekening.",
+                    "motion_timeout": "Voor PIR-bewegingssensoren, die bij elke detectie kort een puls geven en stil blijven terwijl iemand stilzit, telt elke detectie nog zo lang volledig mee nadat de sensor uitgaat, voordat de ruimte vrij begint te komen, en wordt die tijd als bezet geleerd. Zo worden de gaten tussen detecties overbrugd in plaats van als leeg gezien. Sensoren die \"aan\" blijven zolang er iemand is (de meeste mmWave-aanwezigheidssensoren) worden niet verlengd; de integratie onderscheidt die twee aan de hand van het apparaat van elke sensor.",
+                    "motion_prob_given_true": "De waarschijnlijkheid dat een bewegingssensor actief is als de ruimte echt bezet is. Hogere waarden (dichter bij 1,0) betekenen dat de bewegingssensor betrouwbaarder is als de ruimte bezet is. Standaard: 0,95 (95%).",
+                    "motion_prob_given_false": "De waarschijnlijkheid dat een bewegingssensor actief is als de ruimte niet bezet is (fout-positieve ratio). Lagere waarden (dichter bij 0,0) betekenen minder fout-positieven. Standaard: 0,005 (0,5%)."
+                }
+            },
+            "area_sensors": {
+                "title": "Extra sensoren — {area_name}",
+                "description": "Configureer deuren, ramen, mediaspelers, huishoudapparaten, omgevings- en vermogenssensoren. Alle secties zijn optioneel.",
+                "sections": {
+                    "windows_and_doors": {
+                        "name": "Ramen, deuren, sloten en raambekleding",
+                        "description": "Configureer sensoren voor deuren, ramen, sloten en raambekleding en hun statussen",
+                        "data": {
+                            "door_sensors": "Deursensoren",
+                            "door_active_state": "Actieve status deur",
+                            "weight_door": "Gewicht deur",
+                            "lock_sensors": "Slotsensoren",
+                            "lock_active_state": "Actieve status slot",
+                            "weight_lock": "Gewicht slot",
+                            "window_sensors": "Raamsensoren",
+                            "window_active_state": "Actieve status raam",
+                            "weight_window": "Gewicht raam",
+                            "cover_sensors": "Raambekledingssensoren",
+                            "cover_active_states": "Actieve statussen raambekleding",
+                            "weight_cover": "Gewicht raambekleding"
+                        },
+                        "data_description": {
+                            "door_active_state": "De status van de deur die wordt gebruikt om bezetting te detecteren.",
+                            "weight_door": "Het gewicht van deursensoren in de bezettingsberekening.",
+                            "lock_active_state": "De status van het slot die wordt gebruikt om bezetting te detecteren.",
+                            "weight_lock": "Het gewicht van slotsensoren in de bezettingsberekening.",
+                            "window_active_state": "De status van het raam die wordt gebruikt om bezetting te detecteren.",
+                            "weight_window": "Het gewicht van raamsensoren in de bezettingsberekening.",
+                            "cover_sensors": "Raambekledingsentiteiten (jaloezieën, zonwering, garagedeuren, rolluiken) die op bezetting wijzen als hun status verandert.",
+                            "cover_active_states": "De statussen van de raambekleding die op bezetting wijzen (bijv. open, openen, sluiten).",
+                            "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening."
+                        }
+                    },
+                    "media": {
+                        "name": "Mediaspelers",
+                        "description": "Configureer mediaspelers en hun statussen",
+                        "data": {
+                            "media_devices": "Mediaspelers",
+                            "media_active_states": "Actieve statussen media",
+                            "weight_media": "Gewicht media"
+                        },
+                        "data_description": {
+                            "media_active_states": "De statussen van de mediaspelers die worden gebruikt om bezetting te detecteren.",
+                            "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening."
+                        }
+                    },
+                    "appliances": {
+                        "name": "Huishoudapparaten",
+                        "description": "Configureer huishoudapparaten en hun statussen",
+                        "data": {
+                            "appliances": "Huishoudapparaten",
+                            "appliance_active_states": "Actieve statussen huishoudapparaten",
+                            "button_sensors": "Aanwezigheidsknoppen en gebeurtenisentiteiten",
+                            "button_pulse_duration": "Pulsduur knop",
+                            "weight_appliance": "Gewicht huishoudapparaten",
+                            "weight_button": "Gewicht knoppen"
+                        },
+                        "data_description": {
+                            "appliance_active_states": "De statussen van de huishoudapparaten die worden gebruikt om bezetting te detecteren.",
+                            "weight_appliance": "Het gewicht van huishoudapparaten in de bezettingsberekening.",
+                            "weight_button": "Het gewicht van knopdrukken in de bezettingsberekening.",
+                            "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten)."
+                        }
+                    },
+                    "environmental": {
+                        "name": "Omgevingssensoren",
+                        "description": "Configureer omgevingssensoren",
+                        "data": {
+                            "illuminance_sensors": "Verlichtingssterktesensoren",
+                            "humidity_sensors": "Luchtvochtigheidssensoren",
+                            "temperature_sensors": "Temperatuursensoren",
+                            "co2_sensors": "CO2-sensoren",
+                            "co_sensors": "CO-sensoren (koolmonoxide)",
+                            "sound_pressure_sensors": "Geluidsdruksensoren (decibel)",
+                            "pressure_sensors": "Luchtdruksensoren",
+                            "air_quality_sensors": "Luchtkwaliteitsindexsensoren",
+                            "voc_sensors": "VOS-sensoren (vluchtige organische stoffen)",
+                            "pm25_sensors": "PM2,5-sensoren (fijnstof)",
+                            "pm10_sensors": "PM10-sensoren (fijnstof)",
+                            "weight_environmental": "Gewicht omgeving"
+                        },
+                        "data_description": {
+                            "co2_sensors": "Koolstofdioxidesensoren die een hoger CO2-niveau door menselijke ademhaling detecteren, wat op bezetting wijst.",
+                            "co_sensors": "Koolmonoxidesensoren die een hoger CO-niveau door verbrandingsbronnen en menselijke activiteit (koken, verwarmen) detecteren, wat op bezetting wijst.",
+                            "sound_pressure_sensors": "Geluidsdruksensoren (decibel) die geluid van menselijke activiteit detecteren, wat op bezetting wijst.",
+                            "pressure_sensors": "Luchtdruksensoren die kleine veranderingen door ventilatie en menselijke aanwezigheid detecteren, wat op bezetting wijst.",
+                            "air_quality_sensors": "Luchtkwaliteitsindexsensoren die algemene veranderingen in de luchtkwaliteit detecteren, wat op bezetting wijst.",
+                            "voc_sensors": "Sensoren voor vluchtige organische stoffen die chemische sporen van menselijke aanwezigheid detecteren, wat op bezetting wijst.",
+                            "pm25_sensors": "PM2,5-fijnstofsensoren die fijne deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
+                            "pm10_sensors": "PM10-fijnstofsensoren die grove deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
+                            "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening."
+                        }
+                    },
+                    "power": {
+                        "name": "Vermogenssensoren",
+                        "description": "Configureer sensoren voor stroomverbruik",
+                        "data": {
+                            "power_sensors": "Vermogenssensoren",
+                            "weight_power": "Gewicht vermogen"
+                        },
+                        "data_description": {
+                            "power_sensors": "Vermogenssensoren die het stroomverbruik meten (W/kW). Als het verbruik boven het basisniveau ligt, wijst dat op actief gebruik van een apparaat en mogelijk op bezetting.",
+                            "weight_power": "Het gewicht van vermogenssensoren in de bezettingsberekening."
+                        }
+                    },
+                    "wifi_clients": {
+                        "name": "Wifi-clientsensoren",
+                        "description": "Configureer sensoren voor het aantal wifi-clients (bijv. de sensoren voor verbonden clients van UniFi)",
+                        "data": {
+                            "wifi_clients_sensors": "Sensoren voor aantal wifi-clients",
+                            "weight_wifi_clients": "Gewicht wifi-clients"
+                        },
+                        "data_description": {
+                            "wifi_clients_sensors": "Numerieke sensoren die het aantal verbonden wifi-clients voor een SSID/AP melden (bijv. de sensoren voor verbonden clients van UniFi Network). Het standaard actieve bereik ziet elk aantal van 1 of meer als bewijs van aanwezigheid, zonder bovengrens. De bruikbare drempel verschilt sterk per netwerk (een gasten-SSID schommelt misschien tussen 0 en 1, een kantoor-SSID tussen 5 en 45) -- stem de verwachtingen per ruimte af via de sensoren die je opneemt.",
+                            "weight_wifi_clients": "Het gewicht van sensoren voor het aantal wifi-clients in de bezettingsberekening."
+                        }
+                    },
+                    "custom": {
+                        "name": "Aangepaste sensoren",
+                        "description": "Configureer aangepaste entiteiten die bij geen enkel ander sensortype passen (bijv. een MQTT- of HASS.Agent-sensor). Er wordt niet gefilterd op domein of device_class.",
+                        "data": {
+                            "custom_binary_sensors": "Aangepaste binaire sensoren",
+                            "custom_binary_active_states": "Actieve statussen aangepaste binaire sensoren",
+                            "weight_custom_binary": "Gewicht aangepaste binaire sensoren",
+                            "custom_numeric_sensors": "Aangepaste numerieke sensoren",
+                            "custom_numeric_active_min": "Actief minimum aangepaste numerieke sensoren",
+                            "custom_numeric_active_max": "Actief maximum aangepaste numerieke sensoren",
+                            "weight_custom_numeric": "Gewicht aangepaste numerieke sensoren"
+                        },
+                        "data_description": {
+                            "custom_binary_sensors": "Elke entiteit, zonder filter op domein of device_class, voor sensoren die de getypeerde secties nu weigeren (bijv. een MQTT- of HASS.Agent-sensor met een eigen aan/uit-achtige status).",
+                            "custom_binary_active_states": "Welke status(sen) voor deze entiteiten als 'actief' bewijs van bezetting tellen. Typ een eigen waarde als je sensor geen on/off meldt.",
+                            "weight_custom_binary": "Het gewicht van aangepaste binaire sensoren in de bezettingsberekening.",
+                            "custom_numeric_sensors": "Elke numerieke entiteit, zonder filter op domein of device_class, voor sensoren die de getypeerde secties nu weigeren.",
+                            "custom_numeric_active_min": "De minimumwaarde (inclusief) die als bewijs van aanwezigheid telt.",
+                            "custom_numeric_active_max": "De maximumwaarde (inclusief) die als bewijs van aanwezigheid telt.",
+                            "weight_custom_numeric": "Het gewicht van aangepaste numerieke sensoren in de bezettingsberekening."
+                        }
+                    }
+                }
+            },
+            "area_sensors_menu": {
+                "title": "Extra sensoren",
+                "description": "{area_name}: kies een sensorgroep om te bewerken. Elke groep wordt apart opgeslagen.",
+                "menu_options": {
+                    "edit_sensors_windows_and_doors": "Ramen, deuren, sloten en raambekleding",
+                    "edit_sensors_media": "Mediaspelers",
+                    "edit_sensors_appliances": "Huishoudapparaten",
+                    "edit_sensors_environmental": "Omgevingssensoren",
+                    "edit_sensors_power": "Vermogenssensoren",
+                    "edit_sensors_wifi_clients": "Wifi-clientsensoren",
+                    "edit_sensors_custom": "Aangepaste sensoren",
+                    "cancel_sensors_menu": "Terug"
+                },
+                "menu_option_descriptions": {
+                    "edit_sensors_windows_and_doors": "Deuren {door_count} · Ramen {window_count} · Sloten {lock_count} · Raambekleding {cover_count}",
+                    "edit_sensors_media": "{media_count} geconfigureerd",
+                    "edit_sensors_appliances": "{appliance_count} huishoudapparaten · {button_count} knoppen geconfigureerd",
+                    "edit_sensors_environmental": "{environmental_count} geconfigureerd",
+                    "edit_sensors_power": "{power_count} geconfigureerd",
+                    "edit_sensors_wifi_clients": "{wifi_count} geconfigureerd",
+                    "edit_sensors_custom": "{custom_count} geconfigureerd",
+                    "cancel_sensors_menu": "Terug naar het menu van de ruimte"
+                }
+            },
+            "area_behavior": {
+                "title": "Detectiegedrag — {area_name}",
+                "description": "Configureer de bezettingsdrempel, het verval in de tijd en Wasp in Box.",
+                "data": {
+                    "threshold": "Bezettingsdrempel (%)",
+                    "decay_enabled": "Verval in de tijd inschakelen",
+                    "decay_half_life": "Halfwaardetijd verval",
+                    "min_prior_override": "Minimale prior forceren",
+                    "exclude_from_all_areas": "Uitsluiten van \"Alle ruimtes\""
+                },
+                "data_description": {
+                    "threshold": "De waarschijnlijkheidsdrempel waarboven de ruimte als bezet geldt.",
+                    "decay_enabled": "Of de bezettingswaarschijnlijkheid in de loop van de tijd vervalt.",
+                    "decay_half_life": "Tijdsduur waarin de bezettingswaarschijnlijkheid halveert. Zet op 0 om de standaardwaarde van de functie te gebruiken, of vul een waarde tussen 10 seconden en 1 uur in om die te overschrijven.",
+                    "min_prior_override": "De minimale prior-waarschijnlijkheid die wordt gebruikt, ongeacht de geleerde patronen. Zet op 0,0 om uit te schakelen (standaard).",
+                    "exclude_from_all_areas": "Als dit is ingeschakeld, telt deze ruimte niet mee in de verzamelsensoren \"Alle ruimtes\". Handig voor garages, opritten en buitenruimtes."
+                },
+                "sections": {
+                    "wasp_in_box": {
+                        "name": "Wasp in Box",
+                        "description": "Voor een kamer met één ingang, zoals een badkamer: zodra beweging laat zien dat er iemand binnen is met de deuren dicht, blijft de ruimte bezet tot er een deur opengaat of de maximale vasthoudtijd verstrijkt.",
+                        "data": {
+                            "closed_door_hold": "Wasp in Box inschakelen",
+                            "wasp_max_duration": "Maximale duur"
+                        },
+                        "data_description": {
+                            "closed_door_hold": "Zodra beweging laat zien dat er iemand binnen is met de deuren dicht, blijft de ruimte bezet, ook als de bewegingssensor iemand die stilzit daarna niet meer ziet. Het vasthouden stopt zodra er een deur opengaat, of na de maximale vasthoudtijd; andere sensoren kunnen de ruimte daarna nog steeds bezet houden. Vereist een deursensor.",
+                            "wasp_max_duration": "Hoe lang de ruimte na de laatste beweging vastgehouden blijft als er geen deur opengaat, voordat de bezetting wegzakt. Zo stopt een onterecht vasthouden. 0 betekent geen limiet."
+                        }
+                    }
+                }
+            },
+            "remove_area": {
+                "title": "Ruimte verwijderen?",
+                "description": "Weet je zeker dat je deze ruimte en al haar entiteiten wilt verwijderen?",
+                "menu_options": {
+                    "confirm_remove_area": "Ja, ruimte verwijderen",
+                    "cancel_remove_area": "Annuleren"
+                }
+            }
+        },
+        "error": {
+            "area_required": "Selecteer een ruimte.",
+            "area_not_found": "De geselecteerde ruimte bestaat niet meer in Home Assistant.",
+            "area_already_configured": "Deze ruimte is al geconfigureerd.",
+            "purpose_required": "Een functie is verplicht.",
+            "motion_required": "Er is minstens één bewegingssensor nodig.",
+            "prob_true_must_exceed_false": "P(Actief | Bezet) moet groter zijn dan P(Actief | Niet bezet).",
+            "coverage_in_both": "Een sensor kan niet zowel een deel van de kamer als de hele kamer zien.",
+            "coverage_not_motion": "In de dekkingsinstellingen kun je alleen de eigen bewegings-/aanwezigheidssensoren van deze ruimte kiezen.",
+            "invalid_threshold": "De drempel moet tussen 1 en 100 liggen.",
+            "invalid_weight": "Het gewicht moet tussen 0 en 1 liggen.",
+            "invalid_decay_half_life": "De halfwaardetijd van het verval moet 0 zijn (standaard van de functie) of tussen 10 seconden en 1 uur liggen.",
+            "invalid_button_pulse_duration": "De pulsduur van een knop moet tussen 5 seconden en 10 minuten liggen.",
+            "media_states_required": "Actieve statussen voor media zijn verplicht als er mediaspelers zijn geconfigureerd.",
+            "appliance_states_required": "Actieve statussen voor huishoudapparaten zijn verplicht als er huishoudapparaten zijn geconfigureerd.",
+            "door_state_required": "Een actieve status voor deuren is verplicht als er deursensoren zijn geconfigureerd.",
+            "lock_state_required": "Een actieve status voor sloten is verplicht als er slotsensoren zijn geconfigureerd.",
+            "window_state_required": "Een actieve status voor ramen is verplicht als er raamsensoren zijn geconfigureerd.",
+            "cover_states_required": "Actieve statussen voor raambekleding zijn verplicht als er raambekledingssensoren zijn geconfigureerd.",
+            "custom_binary_states_required": "Actieve statussen voor aangepaste binaire sensoren zijn verplicht als er aangepaste binaire sensoren zijn geconfigureerd.",
+            "custom_numeric_range_invalid": "Het actieve minimum van aangepaste numerieke sensoren moet kleiner zijn dan het actieve maximum.",
+            "person_entity_required": "Een persoonsentiteit is verplicht.",
+            "person_already_configured": "Deze persoon is al geconfigureerd.",
+            "sleep_sensor_required": "Er is minstens één slaapsensor nodig.",
+            "sleep_area_required": "Een slaapruimte is verplicht.",
+            "confidence_not_number": "De zekerheidsdrempel moet een getal zijn.",
+            "invalid_selection": "Ongeldige selectie. Probeer het opnieuw.",
+            "unknown": "Er is een onverwachte fout opgetreden."
+        }
+    },
+    "options": {
+        "abort": {
+            "cannot_remove_last_area": "De laatste ruimte kan niet worden verwijderd. Er moet minstens één ruimte geconfigureerd blijven.",
+            "reset_learning_failed": "De geleerde geschiedenis van de ruimte kon niet worden gewist. Kijk in het Home Assistant-logboek voor details."
+        },
+        "step": {
+            "init": {
+                "title": "Opties Area Occupancy Detection",
+                "description": "Configureer ruimtes en globale instellingen, of beheer personen voor bezettingsdetectie.",
+                "menu_options": {
+                    "add_area": "Nieuwe ruimte toevoegen",
+                    "manage_areas": "Ruimtes beheren",
+                    "global_settings": "Globale instellingen",
+                    "manage_people": "Personen beheren"
+                },
+                "menu_option_descriptions": {
+                    "add_area": "Configureer een nieuwe kamer of zone voor bezettingsdetectie",
+                    "manage_areas": "Eerder geconfigureerde ruimtes bewerken of verwijderen",
+                    "global_settings": "Configureer het slaapschema en andere instellingen voor de hele integratie",
+                    "manage_people": "Personen toevoegen, bewerken of verwijderen voor slaapdetectie"
+                }
+            },
+            "manage_areas": {
+                "title": "Ruimtes beheren",
+                "description": "Selecteer een ruimte om te bewerken of te verwijderen.",
+                "data": {
+                    "selected_option": "Selecteer een ruimte"
+                }
+            },
+            "area_action": {
+                "title": "Ruimte beheren",
+                "description": "{area_name} · Functie: {purpose} · Drempel: {threshold}% · Verval: {decay}",
+                "menu_options": {
+                    "edit_basics": "Basis",
+                    "edit_motion": "Bewegingssensoren",
+                    "edit_sensors": "Extra sensoren",
+                    "edit_behavior": "Detectiegedrag",
+                    "edit_area": "Alles bewerken (wizard)",
+                    "reset_learning_confirm": "Leren resetten",
+                    "remove_area_confirm": "Ruimte verwijderen",
+                    "cancel_area_action": "Annuleren"
+                },
+                "menu_option_descriptions": {
+                    "edit_basics": "Functie: {purpose} · Aangrenzend: {adjacent}",
+                    "edit_motion": "{motion_count} sensor(en) · gewicht {weight_motion} · nalooptijd {motion_timeout}",
+                    "edit_sensors": "Deuren {door_count} · Ramen {window_count} · Sloten {lock_count} · Raambekleding {cover_count} · Media {media_count} · Huishoudapparaten {appliance_count} · Omgeving {environmental_count} · Vermogen {power_count} · Wifi {wifi_count} · Aangepast {custom_count}",
+                    "edit_behavior": "Drempel {threshold}% · Verval {decay} · Wasp in Box {wasp}",
+                    "edit_area": "Doorloop alle vier de pagina's op volgorde",
+                    "reset_learning_confirm": "Geleerde priors en correlaties van deze ruimte wissen; de configuratie blijft behouden",
+                    "remove_area_confirm": "Deze ruimte en al haar entiteiten verwijderen",
+                    "cancel_area_action": "Terug naar het hoofdmenu"
+                }
+            },
+            "area_config": {
+                "title": "{mode} ruimte: {area_name}",
+                "description": "Configureer sensoren en parameters voor deze ruimte.",
+                "data": {
+                    "area_id": "Home Assistant-ruimte",
+                    "purpose": "Functie van de ruimte",
+                    "name": "Naam van de detectieruimte"
+                },
+                "data_description": {
+                    "area_id": "Selecteer de Home Assistant-ruimte voor deze bezettingsdetectie. De naam van de ruimte wordt automatisch gebruikt voor het apparaat en de entiteiten.",
+                    "purpose": "De hoofdfunctie van deze ruimte bepaalt het vervalgedrag. Verschillende functies hebben verschillende halfwaardetijden, die bepalen hoe snel de bezettingswaarschijnlijkheid in de loop van de tijd afneemt.",
+                    "name": "Dit is de naam van de ruimte of detectieruimte. Die wordt gebruikt om de sensoren en de bezettingsentiteit van de ruimte te benoemen."
+                },
+                "sections": {
+                    "motion": {
+                        "name": "Bewegings- en aanwezigheidssensoren",
+                        "description": "Configureer bewegings- en aanwezigheidssensoren",
+                        "data": {
+                            "motion_sensors": "Bewegings-/aanwezigheidssensoren",
+                            "partial_coverage_sensors": "Sensoren die een deel van de kamer zien",
+                            "whole_room_sensors": "Sensoren die de hele kamer zien",
+                            "weight_motion": "Gewicht beweging",
+                            "motion_timeout": "Nalooptijd beweging",
+                            "motion_prob_given_true": "P(Actief | Bezet)",
+                            "motion_prob_given_false": "P(Actief | Niet bezet)"
+                        },
+                        "data_description": {
+                            "motion_sensors": "Deze worden gebruikt om bezetting en aanwezigheid te detecteren. Dat kunnen bewegingssensoren, bezettingssensoren of aanwezigheidssensoren zijn.",
+                            "partial_coverage_sensors": "Optioneel. Sensoren uit de lijst hierboven die maar een deel van de kamer zien, zoals een bed- of stoelsensor. Als zo'n sensor uit is, ziet de ruimtetracker dat niet als een lege kamer. Laat leeg, dan leert hij dit zelf.",
+                            "whole_room_sensors": "Optioneel. Sensoren uit de lijst hierboven die de hele kamer zien, zoals een mmWave-sensor aan het plafond, voor als de ruimtetracker ten onrechte leert dat een ervan maar een deel van de kamer ziet.",
+                            "weight_motion": "Het gewicht van bewegingssensoren in de bezettingsberekening.",
+                            "motion_timeout": "Voor PIR-bewegingssensoren, die bij elke detectie kort een puls geven en stil blijven terwijl iemand stilzit, telt elke detectie nog zo lang volledig mee nadat de sensor uitgaat, voordat de ruimte vrij begint te komen, en wordt die tijd als bezet geleerd. Zo worden de gaten tussen detecties overbrugd in plaats van als leeg gezien. Sensoren die \"aan\" blijven zolang er iemand is (de meeste mmWave-aanwezigheidssensoren) worden niet verlengd; de integratie onderscheidt die twee aan de hand van het apparaat van elke sensor.",
+                            "motion_prob_given_true": "De waarschijnlijkheid dat een bewegingssensor actief is als de ruimte echt bezet is. Hogere waarden (dichter bij 1,0) betekenen dat de bewegingssensor betrouwbaarder is als de ruimte bezet is. Standaard: 0,95 (95%).",
+                            "motion_prob_given_false": "De waarschijnlijkheid dat een bewegingssensor actief is als de ruimte niet bezet is (fout-positieve ratio). Lagere waarden (dichter bij 0,0) betekenen minder fout-positieven. Standaard: 0,005 (0,5%)."
+                        }
+                    },
+                    "windows_and_doors": {
+                        "name": "Ramen, deuren, sloten en raambekleding",
+                        "description": "Configureer sensoren voor deuren, ramen, sloten en raambekleding en hun statussen",
+                        "data": {
+                            "door_sensors": "Deursensoren",
+                            "door_active_state": "Actieve status deur",
+                            "weight_door": "Gewicht deur",
+                            "lock_sensors": "Slotsensoren",
+                            "lock_active_state": "Actieve status slot",
+                            "weight_lock": "Gewicht slot",
+                            "window_sensors": "Raamsensoren",
+                            "window_active_state": "Actieve status raam",
+                            "weight_window": "Gewicht raam",
+                            "cover_sensors": "Raambekledingssensoren",
+                            "cover_active_states": "Actieve statussen raambekleding",
+                            "weight_cover": "Gewicht raambekleding"
+                        },
+                        "data_description": {
+                            "door_active_state": "De status van de deur die wordt gebruikt om bezetting te detecteren.",
+                            "weight_door": "Het gewicht van deursensoren in de bezettingsberekening.",
+                            "lock_active_state": "De status van het slot die wordt gebruikt om bezetting te detecteren.",
+                            "weight_lock": "Het gewicht van slotsensoren in de bezettingsberekening.",
+                            "window_active_state": "De status van het raam die wordt gebruikt om bezetting te detecteren.",
+                            "weight_window": "Het gewicht van raamsensoren in de bezettingsberekening.",
+                            "cover_sensors": "Raambekledingsentiteiten (jaloezieën, zonwering, garagedeuren, rolluiken) die op bezetting wijzen als hun status verandert.",
+                            "cover_active_states": "De statussen van de raambekleding die op bezetting wijzen (bijv. open, openen, sluiten).",
+                            "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening."
+                        }
+                    },
+                    "wasp_in_box": {
+                        "name": "Wasp in Box",
+                        "description": "Voor een kamer met één ingang, zoals een badkamer: zodra beweging laat zien dat er iemand binnen is met de deuren dicht, blijft de ruimte bezet tot er een deur opengaat of de maximale vasthoudtijd verstrijkt.",
+                        "data": {
+                            "closed_door_hold": "Wasp in Box inschakelen",
+                            "wasp_max_duration": "Maximale duur"
+                        },
+                        "data_description": {
+                            "closed_door_hold": "Zodra beweging laat zien dat er iemand binnen is met de deuren dicht, blijft de ruimte bezet, ook als de bewegingssensor iemand die stilzit daarna niet meer ziet. Het vasthouden stopt zodra er een deur opengaat, of na de maximale vasthoudtijd; andere sensoren kunnen de ruimte daarna nog steeds bezet houden. Vereist een deursensor.",
+                            "wasp_max_duration": "Hoe lang de ruimte na de laatste beweging vastgehouden blijft als er geen deur opengaat, voordat de bezetting wegzakt. Zo stopt een onterecht vasthouden. 0 betekent geen limiet."
+                        }
+                    },
+                    "media": {
+                        "name": "Mediaspelers",
+                        "description": "Configureer mediaspelers en hun statussen",
+                        "data": {
+                            "media_devices": "Mediaspelers",
+                            "media_active_states": "Actieve statussen media",
+                            "weight_media": "Gewicht media"
+                        },
+                        "data_description": {
+                            "media_active_states": "De statussen van de mediaspelers die worden gebruikt om bezetting te detecteren.",
+                            "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening."
+                        }
+                    },
+                    "appliances": {
+                        "name": "Huishoudapparaten",
+                        "description": "Configureer huishoudapparaten en hun statussen",
+                        "data": {
+                            "appliances": "Huishoudapparaten",
+                            "appliance_active_states": "Actieve statussen huishoudapparaten",
+                            "button_sensors": "Aanwezigheidsknoppen en gebeurtenisentiteiten",
+                            "button_pulse_duration": "Pulsduur knop",
+                            "weight_appliance": "Gewicht huishoudapparaten",
+                            "weight_button": "Gewicht knoppen"
+                        },
+                        "data_description": {
+                            "appliance_active_states": "De statussen van de huishoudapparaten die worden gebruikt om bezetting te detecteren.",
+                            "weight_appliance": "Het gewicht van huishoudapparaten in de bezettingsberekening.",
+                            "weight_button": "Het gewicht van knopdrukken in de bezettingsberekening.",
+                            "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten)."
+                        }
+                    },
+                    "environmental": {
+                        "name": "Omgevingssensoren",
+                        "description": "Configureer omgevingssensoren",
+                        "data": {
+                            "illuminance_sensors": "Verlichtingssterktesensoren",
+                            "humidity_sensors": "Luchtvochtigheidssensoren",
+                            "temperature_sensors": "Temperatuursensoren",
+                            "co2_sensors": "CO2-sensoren",
+                            "co_sensors": "CO-sensoren (koolmonoxide)",
+                            "sound_pressure_sensors": "Geluidsdruksensoren (decibel)",
+                            "pressure_sensors": "Luchtdruksensoren",
+                            "air_quality_sensors": "Luchtkwaliteitsindexsensoren",
+                            "voc_sensors": "VOS-sensoren (vluchtige organische stoffen)",
+                            "pm25_sensors": "PM2,5-sensoren (fijnstof)",
+                            "pm10_sensors": "PM10-sensoren (fijnstof)",
+                            "weight_environmental": "Gewicht omgeving"
+                        },
+                        "data_description": {
+                            "co2_sensors": "Koolstofdioxidesensoren die een hoger CO2-niveau door menselijke ademhaling detecteren, wat op bezetting wijst.",
+                            "co_sensors": "Koolmonoxidesensoren die een hoger CO-niveau door verbrandingsbronnen en menselijke activiteit (koken, verwarmen) detecteren, wat op bezetting wijst.",
+                            "sound_pressure_sensors": "Geluidsdruksensoren (decibel) die geluid van menselijke activiteit detecteren, wat op bezetting wijst.",
+                            "pressure_sensors": "Luchtdruksensoren die kleine veranderingen door ventilatie en menselijke aanwezigheid detecteren, wat op bezetting wijst.",
+                            "air_quality_sensors": "Luchtkwaliteitsindexsensoren die algemene veranderingen in de luchtkwaliteit detecteren, wat op bezetting wijst.",
+                            "voc_sensors": "Sensoren voor vluchtige organische stoffen die chemische sporen van menselijke aanwezigheid detecteren, wat op bezetting wijst.",
+                            "pm25_sensors": "PM2,5-fijnstofsensoren die fijne deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
+                            "pm10_sensors": "PM10-fijnstofsensoren die grove deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
+                            "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening."
+                        }
+                    },
+                    "power": {
+                        "name": "Vermogenssensoren",
+                        "description": "Configureer sensoren voor stroomverbruik",
+                        "data": {
+                            "power_sensors": "Vermogenssensoren",
+                            "weight_power": "Gewicht vermogen"
+                        },
+                        "data_description": {
+                            "power_sensors": "Vermogenssensoren die het stroomverbruik meten (W/kW). Als het verbruik boven het basisniveau ligt, wijst dat op actief gebruik van een apparaat en mogelijk op bezetting.",
+                            "weight_power": "Het gewicht van vermogenssensoren in de bezettingsberekening."
+                        }
+                    },
+                    "wifi_clients": {
+                        "name": "Wifi-clientsensoren",
+                        "description": "Configureer sensoren voor het aantal wifi-clients (bijv. de sensoren voor verbonden clients van UniFi)",
+                        "data": {
+                            "wifi_clients_sensors": "Sensoren voor aantal wifi-clients",
+                            "weight_wifi_clients": "Gewicht wifi-clients"
+                        },
+                        "data_description": {
+                            "wifi_clients_sensors": "Numerieke sensoren die het aantal verbonden wifi-clients voor een SSID/AP melden (bijv. de sensoren voor verbonden clients van UniFi Network). Het standaard actieve bereik ziet elk aantal van 1 of meer als bewijs van aanwezigheid, zonder bovengrens. De bruikbare drempel verschilt sterk per netwerk (een gasten-SSID schommelt misschien tussen 0 en 1, een kantoor-SSID tussen 5 en 45) -- stem de verwachtingen per ruimte af via de sensoren die je opneemt.",
+                            "weight_wifi_clients": "Het gewicht van sensoren voor het aantal wifi-clients in de bezettingsberekening."
+                        }
+                    },
+                    "custom": {
+                        "name": "Aangepaste sensoren",
+                        "description": "Configureer aangepaste entiteiten die bij geen enkel ander sensortype passen (bijv. een MQTT- of HASS.Agent-sensor). Er wordt niet gefilterd op domein of device_class.",
+                        "data": {
+                            "custom_binary_sensors": "Aangepaste binaire sensoren",
+                            "custom_binary_active_states": "Actieve statussen aangepaste binaire sensoren",
+                            "weight_custom_binary": "Gewicht aangepaste binaire sensoren",
+                            "custom_numeric_sensors": "Aangepaste numerieke sensoren",
+                            "custom_numeric_active_min": "Actief minimum aangepaste numerieke sensoren",
+                            "custom_numeric_active_max": "Actief maximum aangepaste numerieke sensoren",
+                            "weight_custom_numeric": "Gewicht aangepaste numerieke sensoren"
+                        },
+                        "data_description": {
+                            "custom_binary_sensors": "Elke entiteit, zonder filter op domein of device_class, voor sensoren die de getypeerde secties nu weigeren (bijv. een MQTT- of HASS.Agent-sensor met een eigen aan/uit-achtige status).",
+                            "custom_binary_active_states": "Welke status(sen) voor deze entiteiten als 'actief' bewijs van bezetting tellen. Typ een eigen waarde als je sensor geen on/off meldt.",
+                            "weight_custom_binary": "Het gewicht van aangepaste binaire sensoren in de bezettingsberekening.",
+                            "custom_numeric_sensors": "Elke numerieke entiteit, zonder filter op domein of device_class, voor sensoren die de getypeerde secties nu weigeren.",
+                            "custom_numeric_active_min": "De minimumwaarde (inclusief) die als bewijs van aanwezigheid telt.",
+                            "custom_numeric_active_max": "De maximumwaarde (inclusief) die als bewijs van aanwezigheid telt.",
+                            "weight_custom_numeric": "Het gewicht van aangepaste numerieke sensoren in de bezettingsberekening."
+                        }
+                    },
+                    "parameters": {
+                        "name": "Geavanceerde parameters",
+                        "description": "Configureer geavanceerde parameters voor bezettingsdetectie",
+                        "data": {
+                            "threshold": "Bezettingsdrempel (%)",
+                            "decay_enabled": "Verval in de tijd inschakelen",
+                            "decay_half_life": "Halfwaardetijd verval",
+                            "min_prior_override": "Minimale prior forceren"
+                        },
+                        "data_description": {
+                            "threshold": "De waarschijnlijkheidsdrempel waarboven de ruimte als bezet geldt.",
+                            "decay_enabled": "Of de bezettingswaarschijnlijkheid in de loop van de tijd vervalt.",
+                            "decay_half_life": "Tijdsduur waarin de bezettingswaarschijnlijkheid halveert. Zet op 0 om de standaardwaarde van de functie te gebruiken, of vul een waarde tussen 10 seconden en 1 uur in om die te overschrijven. Bij 0 gebruikt het systeem automatisch de halfwaardetijd die past bij de gekozen functie van de ruimte.",
+                            "min_prior_override": "De minimale prior-waarschijnlijkheid die wordt gebruikt, ongeacht de geleerde patronen. De prior (basiswaarschijnlijkheid van bezetting) zakt nooit onder deze waarde; handig voor ruimtes die altijd een zekere basiswaarschijnlijkheid van bezetting moeten hebben. Zet op 0,0 om uit te schakelen (standaard)."
+                        }
+                    }
+                }
+            },
+            "area_basics": {
+                "title": "{mode} ruimte: {area_name}",
+                "description": "Selecteer de Home Assistant-ruimte en haar hoofdfunctie.",
+                "data": {
+                    "area_id": "Home Assistant-ruimte",
+                    "purpose": "Functie van de ruimte",
+                    "adjacent_areas": "Aangrenzende ruimtes"
+                },
+                "data_description": {
+                    "area_id": "Selecteer de Home Assistant-ruimte voor deze bezettingsdetectie. De naam van de ruimte wordt automatisch gebruikt voor het apparaat en de entiteiten.",
+                    "purpose": "De hoofdfunctie van deze ruimte bepaalt het vervalgedrag. Verschillende functies hebben verschillende halfwaardetijden, die bepalen hoe snel de bezettingswaarschijnlijkheid in de loop van de tijd afneemt.",
+                    "adjacent_areas": "Andere geconfigureerde ruimtes die fysiek op deze ruimte aansluiten (bijv. een gang die op een slaapkamer uitkomt). Selecties gelden wederzijds: als je hier een ruimte toevoegt, wordt deze ruimte ook aan de buren van die ruimte toegevoegd. De integratie leert overgangspatronen tussen aangrenzende ruimtes en gebruikt die om de waarschijnlijkheid van een buurruimte te verhogen en het verval te vertragen als de gebruikelijke uitgangen stil blijven."
+                }
+            },
+            "area_motion": {
+                "title": "Bewegingssensoren — {area_name}",
+                "description": "Configureer bewegings- en aanwezigheidssensoren voor deze ruimte. Er is minstens één bewegingssensor nodig.",
+                "data": {
+                    "motion_sensors": "Bewegings-/aanwezigheidssensoren",
+                    "partial_coverage_sensors": "Sensoren die een deel van de kamer zien",
+                    "whole_room_sensors": "Sensoren die de hele kamer zien",
+                    "weight_motion": "Gewicht beweging",
+                    "motion_timeout": "Nalooptijd beweging",
+                    "motion_prob_given_true": "P(Actief | Bezet)",
+                    "motion_prob_given_false": "P(Actief | Niet bezet)"
+                },
+                "data_description": {
+                    "motion_sensors": "Deze worden gebruikt om bezetting en aanwezigheid te detecteren. Dat kunnen bewegingssensoren, bezettingssensoren of aanwezigheidssensoren zijn.",
+                    "partial_coverage_sensors": "Optioneel. Sensoren uit de lijst hierboven die maar een deel van de kamer zien, zoals een bed- of stoelsensor. Als zo'n sensor uit is, ziet de ruimtetracker dat niet als een lege kamer. Laat leeg, dan leert hij dit zelf.",
+                    "whole_room_sensors": "Optioneel. Sensoren uit de lijst hierboven die de hele kamer zien, zoals een mmWave-sensor aan het plafond, voor als de ruimtetracker ten onrechte leert dat een ervan maar een deel van de kamer ziet.",
+                    "weight_motion": "Het gewicht van bewegingssensoren in de bezettingsberekening.",
+                    "motion_timeout": "Voor PIR-bewegingssensoren, die bij elke detectie kort een puls geven en stil blijven terwijl iemand stilzit, telt elke detectie nog zo lang volledig mee nadat de sensor uitgaat, voordat de ruimte vrij begint te komen, en wordt die tijd als bezet geleerd. Zo worden de gaten tussen detecties overbrugd in plaats van als leeg gezien. Sensoren die \"aan\" blijven zolang er iemand is (de meeste mmWave-aanwezigheidssensoren) worden niet verlengd; de integratie onderscheidt die twee aan de hand van het apparaat van elke sensor.",
+                    "motion_prob_given_true": "De waarschijnlijkheid dat een bewegingssensor actief is als de ruimte echt bezet is. Hogere waarden (dichter bij 1,0) betekenen dat de bewegingssensor betrouwbaarder is als de ruimte bezet is. Standaard: 0,95 (95%).",
+                    "motion_prob_given_false": "De waarschijnlijkheid dat een bewegingssensor actief is als de ruimte niet bezet is (fout-positieve ratio). Lagere waarden (dichter bij 0,0) betekenen minder fout-positieven. Standaard: 0,005 (0,5%)."
+                }
+            },
+            "area_sensors": {
+                "title": "Extra sensoren — {area_name}",
+                "description": "Configureer deuren, ramen, mediaspelers, huishoudapparaten, omgevings- en vermogenssensoren. Alle secties zijn optioneel.",
+                "sections": {
+                    "windows_and_doors": {
+                        "name": "Ramen, deuren, sloten en raambekleding",
+                        "description": "Configureer sensoren voor deuren, ramen, sloten en raambekleding en hun statussen",
+                        "data": {
+                            "door_sensors": "Deursensoren",
+                            "door_active_state": "Actieve status deur",
+                            "weight_door": "Gewicht deur",
+                            "lock_sensors": "Slotsensoren",
+                            "lock_active_state": "Actieve status slot",
+                            "weight_lock": "Gewicht slot",
+                            "window_sensors": "Raamsensoren",
+                            "window_active_state": "Actieve status raam",
+                            "weight_window": "Gewicht raam",
+                            "cover_sensors": "Raambekledingssensoren",
+                            "cover_active_states": "Actieve statussen raambekleding",
+                            "weight_cover": "Gewicht raambekleding"
+                        },
+                        "data_description": {
+                            "door_active_state": "De status van de deur die wordt gebruikt om bezetting te detecteren.",
+                            "weight_door": "Het gewicht van deursensoren in de bezettingsberekening.",
+                            "lock_active_state": "De status van het slot die wordt gebruikt om bezetting te detecteren.",
+                            "weight_lock": "Het gewicht van slotsensoren in de bezettingsberekening.",
+                            "window_active_state": "De status van het raam die wordt gebruikt om bezetting te detecteren.",
+                            "weight_window": "Het gewicht van raamsensoren in de bezettingsberekening.",
+                            "cover_sensors": "Raambekledingsentiteiten (jaloezieën, zonwering, garagedeuren, rolluiken) die op bezetting wijzen als hun status verandert.",
+                            "cover_active_states": "De statussen van de raambekleding die op bezetting wijzen (bijv. open, openen, sluiten).",
+                            "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening."
+                        }
+                    },
+                    "media": {
+                        "name": "Mediaspelers",
+                        "description": "Configureer mediaspelers en hun statussen",
+                        "data": {
+                            "media_devices": "Mediaspelers",
+                            "media_active_states": "Actieve statussen media",
+                            "weight_media": "Gewicht media"
+                        },
+                        "data_description": {
+                            "media_active_states": "De statussen van de mediaspelers die worden gebruikt om bezetting te detecteren.",
+                            "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening."
+                        }
+                    },
+                    "appliances": {
+                        "name": "Huishoudapparaten",
+                        "description": "Configureer huishoudapparaten en hun statussen",
+                        "data": {
+                            "appliances": "Huishoudapparaten",
+                            "appliance_active_states": "Actieve statussen huishoudapparaten",
+                            "button_sensors": "Aanwezigheidsknoppen en gebeurtenisentiteiten",
+                            "button_pulse_duration": "Pulsduur knop",
+                            "weight_appliance": "Gewicht huishoudapparaten",
+                            "weight_button": "Gewicht knoppen"
+                        },
+                        "data_description": {
+                            "appliance_active_states": "De statussen van de huishoudapparaten die worden gebruikt om bezetting te detecteren.",
+                            "weight_appliance": "Het gewicht van huishoudapparaten in de bezettingsberekening.",
+                            "weight_button": "Het gewicht van knopdrukken in de bezettingsberekening.",
+                            "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten)."
+                        }
+                    },
+                    "environmental": {
+                        "name": "Omgevingssensoren",
+                        "description": "Configureer omgevingssensoren",
+                        "data": {
+                            "illuminance_sensors": "Verlichtingssterktesensoren",
+                            "humidity_sensors": "Luchtvochtigheidssensoren",
+                            "temperature_sensors": "Temperatuursensoren",
+                            "co2_sensors": "CO2-sensoren",
+                            "co_sensors": "CO-sensoren (koolmonoxide)",
+                            "sound_pressure_sensors": "Geluidsdruksensoren (decibel)",
+                            "pressure_sensors": "Luchtdruksensoren",
+                            "air_quality_sensors": "Luchtkwaliteitsindexsensoren",
+                            "voc_sensors": "VOS-sensoren (vluchtige organische stoffen)",
+                            "pm25_sensors": "PM2,5-sensoren (fijnstof)",
+                            "pm10_sensors": "PM10-sensoren (fijnstof)",
+                            "weight_environmental": "Gewicht omgeving"
+                        },
+                        "data_description": {
+                            "co2_sensors": "Koolstofdioxidesensoren die een hoger CO2-niveau door menselijke ademhaling detecteren, wat op bezetting wijst.",
+                            "co_sensors": "Koolmonoxidesensoren die een hoger CO-niveau door verbrandingsbronnen en menselijke activiteit (koken, verwarmen) detecteren, wat op bezetting wijst.",
+                            "sound_pressure_sensors": "Geluidsdruksensoren (decibel) die geluid van menselijke activiteit detecteren, wat op bezetting wijst.",
+                            "pressure_sensors": "Luchtdruksensoren die kleine veranderingen door ventilatie en menselijke aanwezigheid detecteren, wat op bezetting wijst.",
+                            "air_quality_sensors": "Luchtkwaliteitsindexsensoren die algemene veranderingen in de luchtkwaliteit detecteren, wat op bezetting wijst.",
+                            "voc_sensors": "Sensoren voor vluchtige organische stoffen die chemische sporen van menselijke aanwezigheid detecteren, wat op bezetting wijst.",
+                            "pm25_sensors": "PM2,5-fijnstofsensoren die fijne deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
+                            "pm10_sensors": "PM10-fijnstofsensoren die grove deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
+                            "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening."
+                        }
+                    },
+                    "power": {
+                        "name": "Vermogenssensoren",
+                        "description": "Configureer sensoren voor stroomverbruik",
+                        "data": {
+                            "power_sensors": "Vermogenssensoren",
+                            "weight_power": "Gewicht vermogen"
+                        },
+                        "data_description": {
+                            "power_sensors": "Vermogenssensoren die het stroomverbruik meten (W/kW). Als het verbruik boven het basisniveau ligt, wijst dat op actief gebruik van een apparaat en mogelijk op bezetting.",
+                            "weight_power": "Het gewicht van vermogenssensoren in de bezettingsberekening."
+                        }
+                    },
+                    "wifi_clients": {
+                        "name": "Wifi-clientsensoren",
+                        "description": "Configureer sensoren voor het aantal wifi-clients (bijv. de sensoren voor verbonden clients van UniFi)",
+                        "data": {
+                            "wifi_clients_sensors": "Sensoren voor aantal wifi-clients",
+                            "weight_wifi_clients": "Gewicht wifi-clients"
+                        },
+                        "data_description": {
+                            "wifi_clients_sensors": "Numerieke sensoren die het aantal verbonden wifi-clients voor een SSID/AP melden (bijv. de sensoren voor verbonden clients van UniFi Network). Het standaard actieve bereik ziet elk aantal van 1 of meer als bewijs van aanwezigheid, zonder bovengrens. De bruikbare drempel verschilt sterk per netwerk (een gasten-SSID schommelt misschien tussen 0 en 1, een kantoor-SSID tussen 5 en 45) -- stem de verwachtingen per ruimte af via de sensoren die je opneemt.",
+                            "weight_wifi_clients": "Het gewicht van sensoren voor het aantal wifi-clients in de bezettingsberekening."
+                        }
+                    },
+                    "custom": {
+                        "name": "Aangepaste sensoren",
+                        "description": "Configureer aangepaste entiteiten die bij geen enkel ander sensortype passen (bijv. een MQTT- of HASS.Agent-sensor). Er wordt niet gefilterd op domein of device_class.",
+                        "data": {
+                            "custom_binary_sensors": "Aangepaste binaire sensoren",
+                            "custom_binary_active_states": "Actieve statussen aangepaste binaire sensoren",
+                            "weight_custom_binary": "Gewicht aangepaste binaire sensoren",
+                            "custom_numeric_sensors": "Aangepaste numerieke sensoren",
+                            "custom_numeric_active_min": "Actief minimum aangepaste numerieke sensoren",
+                            "custom_numeric_active_max": "Actief maximum aangepaste numerieke sensoren",
+                            "weight_custom_numeric": "Gewicht aangepaste numerieke sensoren"
+                        },
+                        "data_description": {
+                            "custom_binary_sensors": "Elke entiteit, zonder filter op domein of device_class, voor sensoren die de getypeerde secties nu weigeren (bijv. een MQTT- of HASS.Agent-sensor met een eigen aan/uit-achtige status).",
+                            "custom_binary_active_states": "Welke status(sen) voor deze entiteiten als 'actief' bewijs van bezetting tellen. Typ een eigen waarde als je sensor geen on/off meldt.",
+                            "weight_custom_binary": "Het gewicht van aangepaste binaire sensoren in de bezettingsberekening.",
+                            "custom_numeric_sensors": "Elke numerieke entiteit, zonder filter op domein of device_class, voor sensoren die de getypeerde secties nu weigeren.",
+                            "custom_numeric_active_min": "De minimumwaarde (inclusief) die als bewijs van aanwezigheid telt.",
+                            "custom_numeric_active_max": "De maximumwaarde (inclusief) die als bewijs van aanwezigheid telt.",
+                            "weight_custom_numeric": "Het gewicht van aangepaste numerieke sensoren in de bezettingsberekening."
+                        }
+                    }
+                }
+            },
+            "area_sensors_menu": {
+                "title": "Extra sensoren",
+                "description": "{area_name}: kies een sensorgroep om te bewerken. Elke groep wordt apart opgeslagen.",
+                "menu_options": {
+                    "edit_sensors_windows_and_doors": "Ramen, deuren, sloten en raambekleding",
+                    "edit_sensors_media": "Mediaspelers",
+                    "edit_sensors_appliances": "Huishoudapparaten",
+                    "edit_sensors_environmental": "Omgevingssensoren",
+                    "edit_sensors_power": "Vermogenssensoren",
+                    "edit_sensors_wifi_clients": "Wifi-clientsensoren",
+                    "edit_sensors_custom": "Aangepaste sensoren",
+                    "cancel_sensors_menu": "Terug"
+                },
+                "menu_option_descriptions": {
+                    "edit_sensors_windows_and_doors": "Deuren {door_count} · Ramen {window_count} · Sloten {lock_count} · Raambekleding {cover_count}",
+                    "edit_sensors_media": "{media_count} geconfigureerd",
+                    "edit_sensors_appliances": "{appliance_count} huishoudapparaten · {button_count} knoppen geconfigureerd",
+                    "edit_sensors_environmental": "{environmental_count} geconfigureerd",
+                    "edit_sensors_power": "{power_count} geconfigureerd",
+                    "edit_sensors_wifi_clients": "{wifi_count} geconfigureerd",
+                    "edit_sensors_custom": "{custom_count} geconfigureerd",
+                    "cancel_sensors_menu": "Terug naar het menu van de ruimte"
+                }
+            },
+            "area_behavior": {
+                "title": "Detectiegedrag — {area_name}",
+                "description": "Configureer de bezettingsdrempel, het verval in de tijd en Wasp in Box.",
+                "data": {
+                    "threshold": "Bezettingsdrempel (%)",
+                    "decay_enabled": "Verval in de tijd inschakelen",
+                    "decay_half_life": "Halfwaardetijd verval",
+                    "min_prior_override": "Minimale prior forceren",
+                    "exclude_from_all_areas": "Uitsluiten van \"Alle ruimtes\""
+                },
+                "data_description": {
+                    "threshold": "De waarschijnlijkheidsdrempel waarboven de ruimte als bezet geldt.",
+                    "decay_enabled": "Of de bezettingswaarschijnlijkheid in de loop van de tijd vervalt.",
+                    "decay_half_life": "Tijdsduur waarin de bezettingswaarschijnlijkheid halveert. Zet op 0 om de standaardwaarde van de functie te gebruiken, of vul een waarde tussen 10 seconden en 1 uur in om die te overschrijven.",
+                    "min_prior_override": "De minimale prior-waarschijnlijkheid die wordt gebruikt, ongeacht de geleerde patronen. Zet op 0,0 om uit te schakelen (standaard).",
+                    "exclude_from_all_areas": "Als dit is ingeschakeld, telt deze ruimte niet mee in de verzamelsensoren \"Alle ruimtes\". Handig voor garages, opritten en buitenruimtes."
+                },
+                "sections": {
+                    "wasp_in_box": {
+                        "name": "Wasp in Box",
+                        "description": "Voor een kamer met één ingang, zoals een badkamer: zodra beweging laat zien dat er iemand binnen is met de deuren dicht, blijft de ruimte bezet tot er een deur opengaat of de maximale vasthoudtijd verstrijkt.",
+                        "data": {
+                            "closed_door_hold": "Wasp in Box inschakelen",
+                            "wasp_max_duration": "Maximale duur"
+                        },
+                        "data_description": {
+                            "closed_door_hold": "Zodra beweging laat zien dat er iemand binnen is met de deuren dicht, blijft de ruimte bezet, ook als de bewegingssensor iemand die stilzit daarna niet meer ziet. Het vasthouden stopt zodra er een deur opengaat, of na de maximale vasthoudtijd; andere sensoren kunnen de ruimte daarna nog steeds bezet houden. Vereist een deursensor.",
+                            "wasp_max_duration": "Hoe lang de ruimte na de laatste beweging vastgehouden blijft als er geen deur opengaat, voordat de bezetting wegzakt. Zo stopt een onterecht vasthouden. 0 betekent geen limiet."
+                        }
+                    }
+                }
+            },
+            "remove_area": {
+                "title": "Ruimte verwijderen?",
+                "description": "Weet je zeker dat je deze ruimte en al haar entiteiten wilt verwijderen?",
+                "menu_options": {
+                    "confirm_remove_area": "Ja, ruimte verwijderen",
+                    "cancel_remove_area": "Annuleren"
+                }
+            },
+            "reset_learning": {
+                "title": "Geleerde geschiedenis resetten?",
+                "description": "Dit wist de geleerde bezettingsgeschiedenis van de ruimte (priors, correlaties, intervallen en caches) zonder de ruimte of haar sensorconfiguratie te verwijderen. De volgende analyseronde begint opnieuw op te bouwen vanuit de huidige gegevens van de Home Assistant-recorder.\n\nGebruik dit als het gedrag van de ruimte verouderd is (bijv. omdat de kamer anders gebruikt wordt, of omdat je sensoren opnieuw hebt geconfigureerd en het oude leren in de weg zit).",
+                "menu_options": {
+                    "confirm_reset_learning": "Ja, leren resetten",
+                    "cancel_reset_learning": "Annuleren"
+                }
+            },
+            "global_settings": {
+                "title": "Globale instellingen",
+                "description": "Configureer globale instellingen die voor alle ruimtes gelden",
+                "data": {
+                    "sleep_start": "Begintijd slaap",
+                    "sleep_end": "Eindtijd slaap",
+                    "health_enabled": "Bewaking sensorgezondheid",
+                    "sensor_precision": "Precisie sensorstatus (decimalen)",
+                    "away_mode_entity": "Entiteit voor afwezigheidsmodus"
+                },
+                "data_description": {
+                    "sleep_start": "Het tijdstip waarop je slaapschema begint. Ruimtes met de functie 'Slapen' gebruiken in deze periode hun ingestelde halfwaardetijd van het verval.",
+                    "sleep_end": "Het tijdstip waarop je slaapschema eindigt. Ruimtes met de functie 'Slapen' gedragen zich buiten de slaaptijden als 'Ontspannen'-ruimtes.",
+                    "health_enabled": "Als dit is ingeschakeld, maakt de integratie Home Assistant-reparatiemeldingen aan voor sensoren die vastzitten, onbeschikbaar zijn of nooit zijn geactiveerd, en voor trage of mislukte analyserondes. Schakel uit om alle reparatiemeldingen van deze integratie te onderdrukken; eerder aangemaakte meldingen worden bij de volgende analyseronde gewist.",
+                    "sensor_precision": "Lagere waarden verminderen het aantal schrijfacties van diagnostische sensoren naar de recorder-database aanzienlijk. 0 wordt aanbevolen, tenzij je een resolutie van minder dan een procent nodig hebt.",
+                    "away_mode_entity": "Optioneel. Een booleaanse entiteit (input_boolean, binary_sensor of switch) die aan staat zolang het huishouden weg is, zoals een schakelaar voor vakantiemodus. Zolang die aan staat, wordt de afwezige tijd niet meegenomen in het leren en worden de meldingen voor sensoren die vastzitten op inactief of nooit zijn geactiveerd gepauzeerd. Als je er een instelt, wordt die voor meldingen gebruikt in plaats van persoons- en apparaattracking. Laat leeg om persoonstracking alleen voor meldingen te gebruiken."
+                }
+            },
+            "manage_people": {
+                "title": "Personen beheren",
+                "description": "Configureer personen voor slaapdetectie. Elke persoon heeft een Home Assistant-persoonsentiteit en een sensor voor slaapzekerheid uit de Companion-app nodig.",
+                "data": {
+                    "selected_option": "Selecteer een persoon"
+                }
+            },
+            "person_action": {
+                "title": "Persoon beheren",
+                "description": "Kies een actie voor deze persoon.",
+                "menu_options": {
+                    "edit_person": "Persoon bewerken",
+                    "remove_person_confirm": "Persoon verwijderen",
+                    "cancel_person_action": "Annuleren"
+                }
+            },
+            "remove_person": {
+                "title": "Persoon verwijderen?",
+                "description": "Weet je zeker dat je deze persoon uit de slaaptracking wilt verwijderen?",
+                "menu_options": {
+                    "confirm_remove_person": "Ja, persoon verwijderen",
+                    "cancel_remove_person": "Annuleren"
+                }
+            },
+            "person_config": {
+                "title": "Persoon configureren",
+                "description": "Configureer de slaaptracking van een persoon. De persoonsentiteit levert de status thuis/afwezig. Slaapsensoren kunnen numeriek zijn (bijv. slaapzekerheid 0-100%) of binair (bijv. een in-bedsensor).",
+                "data": {
+                    "person_entity": "Persoon",
+                    "sleep_sensors": "Slaapsensoren",
+                    "sleep_area_id": "Slaapruimte",
+                    "confidence_threshold": "Drempel slaapzekerheid (%)",
+                    "device_tracker": "Apparaattracker"
+                },
+                "data_description": {
+                    "person_entity": "Selecteer de persoonsentiteit in Home Assistant. Die levert de status home/not_home.",
+                    "sleep_sensors": "Selecteer een of meer sensoren voor slaapdetectie. Ondersteunt numerieke sensoren (bijv. slaapzekerheid 0-100%) en binaire sensoren (bijv. een in-bedsensor, Slaapfocus). Is een van de sensoren actief, dan slaapt de persoon.",
+                    "sleep_area_id": "Selecteer de ruimte waar deze persoon slaapt (bijv. de slaapkamer).",
+                    "confidence_threshold": "Minimumpercentage waarboven de persoon als slapend geldt. Geldt alleen voor numerieke sensoren. Standaard: 75%.",
+                    "device_tracker": "Thuis/afwezig-detectie met een specifieke apparaattracker-entiteit. Als je er een instelt, wordt die gebruikt in plaats van de status van de persoonsentiteit. Laat leeg om de persoonsentiteit te gebruiken."
+                }
+            }
+        },
+        "error": {
+            "area_required": "Selecteer een ruimte.",
+            "area_not_found": "De geselecteerde ruimte bestaat niet meer in Home Assistant.",
+            "area_already_configured": "Deze ruimte is al geconfigureerd.",
+            "purpose_required": "Een functie is verplicht.",
+            "motion_required": "Er is minstens één bewegingssensor nodig.",
+            "prob_true_must_exceed_false": "P(Actief | Bezet) moet groter zijn dan P(Actief | Niet bezet).",
+            "coverage_in_both": "Een sensor kan niet zowel een deel van de kamer als de hele kamer zien.",
+            "coverage_not_motion": "In de dekkingsinstellingen kun je alleen de eigen bewegings-/aanwezigheidssensoren van deze ruimte kiezen.",
+            "invalid_threshold": "De drempel moet tussen 1 en 100 liggen.",
+            "invalid_weight": "Het gewicht moet tussen 0 en 1 liggen.",
+            "invalid_decay_half_life": "De halfwaardetijd van het verval moet 0 zijn (standaard van de functie) of tussen 10 seconden en 1 uur liggen.",
+            "invalid_button_pulse_duration": "De pulsduur van een knop moet tussen 5 seconden en 10 minuten liggen.",
+            "media_states_required": "Actieve statussen voor media zijn verplicht als er mediaspelers zijn geconfigureerd.",
+            "appliance_states_required": "Actieve statussen voor huishoudapparaten zijn verplicht als er huishoudapparaten zijn geconfigureerd.",
+            "door_state_required": "Een actieve status voor deuren is verplicht als er deursensoren zijn geconfigureerd.",
+            "lock_state_required": "Een actieve status voor sloten is verplicht als er slotsensoren zijn geconfigureerd.",
+            "window_state_required": "Een actieve status voor ramen is verplicht als er raamsensoren zijn geconfigureerd.",
+            "cover_states_required": "Actieve statussen voor raambekleding zijn verplicht als er raambekledingssensoren zijn geconfigureerd.",
+            "custom_binary_states_required": "Actieve statussen voor aangepaste binaire sensoren zijn verplicht als er aangepaste binaire sensoren zijn geconfigureerd.",
+            "custom_numeric_range_invalid": "Het actieve minimum van aangepaste numerieke sensoren moet kleiner zijn dan het actieve maximum.",
+            "person_entity_required": "Een persoonsentiteit is verplicht.",
+            "person_already_configured": "Deze persoon is al geconfigureerd.",
+            "sleep_sensor_required": "Er is minstens één slaapsensor nodig.",
+            "sleep_area_required": "Een slaapruimte is verplicht.",
+            "confidence_not_number": "De zekerheidsdrempel moet een getal zijn.",
+            "invalid_selection": "Ongeldige selectie. Probeer het opnieuw.",
+            "unknown": "Er is een onverwachte fout opgetreden."
+        }
+    },
+    "entity": {
+        "binary_sensor": {
+            "occupancy_status": {
+                "name": "Bezettingsstatus"
+            },
+            "wasp_in_box": {
+                "name": "Wasp in Box"
+            },
+            "sleeping": {
+                "name": "Slapen"
+            }
+        },
+        "sensor": {
+            "occupancy_probability": {
+                "name": "Bezettingswaarschijnlijkheid"
+            },
+            "prior_probability": {
+                "name": "Prior-waarschijnlijkheid"
+            },
+            "decay_status": {
+                "name": "Vervalstatus"
+            },
+            "detected_activity": {
+                "name": "Gedetecteerde activiteit",
+                "state": {
+                    "idle": "Inactief",
+                    "unoccupied": "Niet bezet",
+                    "sleeping": "Slapen",
+                    "napping": "Dutje doen",
+                    "relaxing": "Ontspannen",
+                    "reading": "Lezen",
+                    "watching_tv": "Tv kijken",
+                    "listening_to_music": "Muziek luisteren",
+                    "gaming": "Gamen",
+                    "working": "Werken",
+                    "studying": "Studeren",
+                    "call": "Telefoon- of videogesprek",
+                    "cooking": "Koken",
+                    "barbecue": "Barbecueën",
+                    "eating": "Eten",
+                    "washing_up": "Afwassen",
+                    "showering": "Douchen",
+                    "bathing": "In bad",
+                    "using_the_toilet": "Toiletbezoek",
+                    "getting_ready": "Zich klaarmaken",
+                    "guests": "Gasten",
+                    "socialising": "Gezelligheid",
+                    "playing": "Spelen",
+                    "childcare": "Kinderopvang",
+                    "pets": "Huisdieren",
+                    "exercising": "Sporten",
+                    "hobby": "Hobby",
+                    "diy": "Klussen",
+                    "gardening": "Tuinieren",
+                    "car": "Aan of met de auto bezig",
+                    "cleaning": "Schoonmaken",
+                    "tidying": "Opruimen",
+                    "laundry": "Was doen",
+                    "storage": "Spullen pakken of opbergen",
+                    "passing_through": "Doorlopen",
+                    "arriving_or_leaving": "Aankomen of vertrekken",
+                    "other": "Overig"
+                }
+            },
+            "activity_confidence": {
+                "name": "Activiteitszekerheid"
+            },
+            "evidence": {
+                "name": "Bewijs"
+            },
+            "presence_confidence": {
+                "name": "Aanwezigheidszekerheid"
+            },
+            "environmental_confidence": {
+                "name": "Omgevingszekerheid"
+            },
+            "sensor_health": {
+                "name": "Sensorgezondheid"
+            },
+            "accuracy": {
+                "name": "Nauwkeurigheid"
+            },
+            "occupancy_forecast": {
+                "name": "Bezettingsprognose"
+            }
+        },
+        "number": {
+            "threshold": {
+                "name": "Bezettingsdrempel"
+            }
+        }
+    },
+    "services": {
+        "run_analysis": {
+            "name": "Analyse uitvoeren",
+            "description": "Voer de analyse uit voor alle ruimtes in de Area Occupancy-instantie."
+        },
+        "export_config": {
+            "name": "Configuratie exporteren",
+            "description": "Exporteer de volledige configuratie van de integratie als YAML."
+        },
+        "purge_area_history": {
+            "name": "Geschiedenis van ruimte wissen",
+            "description": "Wis alle geleerde geschiedenis van één geconfigureerde ruimte (priors, correlaties, intervallen, aggregaten, gecachete bezette intervallen) zonder de ruimte uit de integratie te verwijderen. Gebruik dit als het geleerde gedrag van een kamer niet meer klopt en je wilt dat de integratie opnieuw vanaf nul leert.",
+            "fields": {
+                "area_id": {
+                    "name": "Ruimte",
+                    "description": "De Home Assistant-ruimte waarvan de geleerde geschiedenis moet worden gewist."
+                }
+            }
+        },
+        "backfill_room_tracker": {
+            "name": "Ruimtetracker achteraf aanvullen",
+            "description": "Bouw de geschiedenis van de ruimtetracker opnieuw op vanuit de recorder en pas hem nu toe, zodat een kamer van verval naar haar tracker kan overstappen zonder een week aan live-geschiedenis af te wachten. De live-geschiedenis van een kamer blijft behouden als die al langer is.",
+            "fields": {
+                "area_id": {
+                    "name": "Ruimte",
+                    "description": "De ruimte om aan te vullen. Laat leeg voor alle ruimtes."
+                },
+                "days": {
+                    "name": "Dagen",
+                    "description": "Aantal dagen recordergeschiedenis om opnieuw af te spelen (1 tot 14). De recorder bewaart 10 dagen, tenzij anders ingesteld."
+                }
+            }
+        },
+        "export_training_data": {
+            "name": "Trainingsgegevens exporteren",
+            "description": "Schrijf een geanonimiseerde kopie van de recente geschiedenis van de recorder naar een bestand in de configuratiemap van Home Assistant, om te controleren en daarna aan een issue toe te voegen, zodat een model op meer woningen kan worden getraind. Entiteiten en ruimtes worden nummers, datums worden verwijderd en er wordt niets verstuurd.",
+            "fields": {
+                "days": {
+                    "name": "Dagen",
+                    "description": "Aantal dagen recordergeschiedenis om te exporteren (1 tot 14). De recorder bewaart 10 dagen, tenzij anders ingesteld."
+                }
+            }
+        },
+        "get_time_priors": {
+            "name": "Tijdpriors ophalen",
+            "description": "Geeft per ruimte de geleerde wekelijkse prognose van de bezettingsprior terug: voor elk weekvak (dag van de week x tijd van de dag) de waarschijnlijkheid dat de ruimte dan meestal bezet is. Anders dan de sensor voor bezettingswaarschijnlijkheid (een schatting van de huidige toestand) geeft dit priors voor toekomstige tijdvakken, zodat andere integraties een vooruitkijkend bezettingsprofiel kunnen opbouwen, bijvoorbeeld om een kamer voor te verwarmen voordat ze gewoonlijk bezet is. Geeft alleen responsgegevens terug.",
+            "fields": {
+                "area_id": {
+                    "name": "Ruimte",
+                    "description": "Optionele Home Assistant-ruimte. Zonder ruimte wordt de prognose voor alle geconfigureerde ruimtes teruggegeven. De ID's van de verzamelzones (all_areas en floor_[floor_id]) worden ook geaccepteerd, maar de ruimtekiezer toont alleen echte Home Assistant-ruimtes — geef een verzamel-ID op in de YAML-modus."
+                }
+            }
+        },
+        "get_forecast": {
+            "name": "Bezettingsprognose ophalen",
+            "description": "De geleerde waarschijnlijkheid dat elke ruimte bezet is, per uur. Geeft alleen responsgegevens terug.",
+            "fields": {
+                "area_id": {
+                    "name": "Ruimtes",
+                    "description": "Een of meer ruimtes die in Area Occupancy zijn geconfigureerd."
+                },
+                "start": {
+                    "name": "Begin",
+                    "description": "Het eerste teruggegeven uur is het uur waarin dit tijdstip valt. Laat leeg voor het volgende uur."
+                },
+                "end": {
+                    "name": "Einde",
+                    "description": "Uren die op of na dit tijdstip beginnen, worden weggelaten. Hoogstens 7 dagen na het begin; laat leeg voor 24 uur."
+                }
+            }
+        },
+        "set_area_option": {
+            "name": "Optie van ruimte instellen",
+            "description": "Wijzig de detectie-instellingen van één geconfigureerde ruimte vanuit een automatisering of script. Waarden doorlopen dezelfde validatie en dezelfde afhandeling van standaardwaarden per functie als in de configuratie-interface, zodat een automatisering een ruimte niet in een toestand kan brengen die de interface zou weigeren. De structuur van de configuratie (welke entiteiten bij een ruimte horen, aangrenzende ruimtes) kun je hier bewust niet instellen.",
+            "fields": {
+                "area_id": {
+                    "name": "Ruimte",
+                    "description": "De Home Assistant-area_id van de geconfigureerde ruimte die je wilt wijzigen."
+                },
+                "threshold": {
+                    "name": "Bezettingsdrempel",
+                    "description": "Percentage waarboven de ruimte als bezet geldt."
+                },
+                "decay_enabled": {
+                    "name": "Verval in de tijd inschakelen",
+                    "description": "Of de bezettingswaarschijnlijkheid vervalt zodra er geen bewijs meer binnenkomt."
+                },
+                "decay_half_life": {
+                    "name": "Halfwaardetijd verval",
+                    "description": "Tijdsduur waarin de bezettingswaarschijnlijkheid halveert. Zet op 0 om de standaardwaarde van de functie van de ruimte te volgen; elke andere waarde moet tussen 10 seconden en 1 uur liggen."
+                },
+                "min_prior_override": {
+                    "name": "Minimale prior forceren",
+                    "description": "Ondergrens voor de geleerde prior, van 0 tot 1. Zet op 0 om uit te schakelen."
+                },
+                "wasp_enabled": {
+                    "name": "Wasp in Box inschakelen",
+                    "description": "Of de ruimte achter gesloten deuren bezet blijft zodra beweging laat zien dat er iemand binnen is, tot er een deur opengaat of de maximale duur verstrijkt (Wasp in Box)."
+                },
+                "closed_door_hold": {
+                    "name": "Wasp in Box inschakelen (closed_door_hold)",
+                    "description": "Dezelfde schakelaar als wasp_enabled, onder de configuratiesleutel."
+                }
+            }
+        },
+        "tag_area": {
+            "name": "Ruimte markeren",
+            "description": "Leg vast dat een ruimte gedurende een periode bezet of leeg was, en wat er gebeurde. Markeringen zijn referentiegegevens om de nauwkeurigheid te controleren; ze veranderen nooit de bezetting van de ruimte.",
+            "fields": {
+                "area_id": {
+                    "name": "Ruimte",
+                    "description": "De ruimte die je wilt markeren."
+                },
+                "occupied": {
+                    "name": "Bezet",
+                    "description": "Of er iemand in de ruimte was."
+                },
+                "activities": {
+                    "name": "Activiteiten",
+                    "description": "Wat er gebeurde, als er iets gebeurde."
+                },
+                "note": {
+                    "name": "Notitie",
+                    "description": "Alles wat verder de moeite waard is om over deze periode te onthouden."
+                },
+                "start": {
+                    "name": "Begin",
+                    "description": "Wanneer de periode begon. Laat leeg voor nu."
+                },
+                "end": {
+                    "name": "Einde",
+                    "description": "Wanneer de periode eindigde. Laat leeg om de markering open te houden tot \"Markering van ruimte beëindigen\" wordt aangeroepen of de volgende markering van de ruimte begint."
+                }
+            }
+        },
+        "end_area_tag": {
+            "name": "Markering van ruimte beëindigen",
+            "description": "Beëindig de open markering van de ruimte.",
+            "fields": {
+                "area_id": {
+                    "name": "Ruimte",
+                    "description": "De ruimte waarvan je de open markering wilt beëindigen."
+                },
+                "at": {
+                    "name": "Om",
+                    "description": "Wanneer de markering eindigde. Laat leeg voor nu."
+                }
+            }
+        },
+        "get_prompts": {
+            "name": "Momenten om te controleren ophalen",
+            "description": "De momenten van de afgelopen dag die het meest de moeite waard zijn om te controleren, over al je ruimtes, de belangrijkste eerst: waar de lijst \"Was this right?\" op de pagina Occupancy naar vraagt. Bij elk moment hoort een bericht van één regel, voor een melding.",
+            "fields": {
+                "area_id": {
+                    "name": "Ruimte",
+                    "description": "Alleen de momenten van deze ruimte. Laat leeg voor alle ruimtes."
+                },
+                "limit": {
+                    "name": "Limiet",
+                    "description": "Hoeveel er worden teruggegeven."
+                }
+            }
+        },
+        "get_floor_plan": {
+            "name": "Plattegrond ophalen",
+            "description": "De plattegrond van de woning als gegevens: verdiepingen, kamers, deuren, ramen, geplaatste apparaten en trappen. Geeft alleen responsgegevens terug.",
+            "fields": {
+                "floor_id": {
+                    "name": "Verdieping",
+                    "description": "Laat leeg voor alle verdiepingen."
+                },
+                "include_geo": {
+                    "name": "Locatie meenemen",
+                    "description": "Voeg de breedte- en lengtegraad van de woning toe, als de plattegrond die heeft. Alleen voor een beheerder; nooit voor een automatisering."
+                }
+            }
+        }
+    },
+    "issues": {
+        "sensor_health_stuck_active": {
+            "title": "{entity_id} lijkt vast te zitten in {area}",
+            "description": "De {sensor_type}-sensor **{entity_id}** in **{area}** is al {duration} uur onafgebroken actief, langer dan verwacht voor dit type sensor.\n\nDit kan wijzen op een hardwarestoring (bijv. een vastzittende PIR-sensor), een verbindingsprobleem of een automatisering die het apparaat in een onverwachte status houdt.\n\n**Wat je kunt doen:**\n- Controleer de sensor zelf op obstakels of schade\n- Controleer de Zigbee/Z-Wave-verbinding\n- Herstart het apparaat of vervang de batterij\n\nDeze melding verdwijnt vanzelf zodra de sensor van status verandert."
+        },
+        "sensor_health_stuck_inactive": {
+            "title": "{entity_id} is niet geactiveerd in {area}",
+            "description": "De {sensor_type}-sensor **{entity_id}** in **{area}** is al {duration} uur niet van status veranderd, wat ongewoon lang is voor dit type sensor.\n\nMogelijk is de sensor offline, is de batterij leeg of is hij verkeerd geconfigureerd.\n\n**Wat je kunt doen:**\n- Controleer de sensor zelf en het batterijniveau\n- Controleer of de sensor nog gekoppeld en bereikbaar is\n- Controleer of de actieve status van de entiteit goed is ingesteld in de configuratie van de integratie\n\nDeze melding verdwijnt vanzelf zodra de sensor van status verandert."
+        },
+        "sensor_health_unavailable": {
+            "title": "{entity_id} is offline in {area}",
+            "description": "De {sensor_type}-sensor **{entity_id}** in **{area}** is al {duration} uur niet beschikbaar.\n\nDe integratie valt voor deze ruimte nu terug op geleerde priors, waardoor de bezettingsdetectie minder nauwkeurig is.\n\n**Wat je kunt doen:**\n- Controleer het batterijniveau van het apparaat\n- Controleer de verbinding met het Zigbee/Z-Wave-netwerk\n- Koppel het apparaat zo nodig opnieuw\n- Controleer of de integratie van het apparaat (bijv. Zigbee2MQTT) draait\n\nDeze melding verdwijnt vanzelf zodra de sensor weer online is."
+        },
+        "sensor_health_never_triggered": {
+            "title": "{entity_id} is mogelijk verkeerd geconfigureerd in {area}",
+            "description": "De {sensor_type}-sensor **{entity_id}** in **{area}** is in {duration} uur bewaking nog nooit actief geweest.\n\nDeze sensor levert geen bruikbare gegevens voor de bezettingsdetectie. Mogelijk is hij verkeerd geconfigureerd (verkeerde actieve status), defect of niet geschikt voor deze ruimte.\n\n**Wat je kunt doen:**\n- Controleer of de actieve status van de sensor overeenkomt met hoe het apparaat zich echt gedraagt\n- Controleer of het apparaat werkt door het met de hand te activeren\n- Overweeg de sensor uit de configuratie van de ruimte te halen als hij niet nodig is\n\nDeze melding verdwijnt vanzelf als de sensor wordt geactiveerd."
+        },
+        "pipeline_health_insufficient_priors": {
+            "title": "Priors voor {area} zijn nog niet getraind",
+            "description": "De integratie draait al {duration} in **{area}**, maar er is nog geen globale bezettingsprior geleerd. Zonder geleerde prior valt elke waarschijnlijkheidsberekening terug op een minimale basiswaarde, wat de nauwkeurigheid verlaagt.\n\n{details}\n\n**Wat je kunt doen:**\n- Controleer of er bewegingssensoren zijn geconfigureerd en of die worden geactiveerd — zij zijn de grondwaarheid voor het leren van de prior\n- Controleer of de Home Assistant-recorder voor de geconfigureerde sensoren minstens 7 dagen geschiedenis bewaart\n- Kijk of er hieronder een reparatiemelding `correlation_failures` staat — veel mislukte correlaties remmen ook het leren van de prior\n\nDeze melding verdwijnt vanzelf zodra er genoeg bezettingsgeschiedenis voor de ruimte is vastgelegd."
+        },
+        "pipeline_health_slow_analysis": {
+            "title": "Analyseronde is traag voor {area}",
+            "description": "De laatste analyseronde duurde langer dan 3 minuten. Meestal betekent dit dat de recorder van Home Assistant druk bezig is of dat de database erg groot is, of dat er in totaal heel veel ruimtes of sensoren zijn.\n\n{details}\n\n**Wat je kunt doen:**\n- Kijk in `Instellingen → Systeem → Reparaties` naar gerelateerde waarschuwingen\n- Is de recorder-database erg groot, overweeg dan `purge_keep_days` van de recorder te verlagen\n- Open een GitHub-issue met een gedownloade diagnose als de traagheid over meerdere rondes aanhoudt\n\nDeze melding verdwijnt vanzelf zodra de volgende analyseronde binnen de drempel klaar is."
+        },
+        "pipeline_health_correlation_failures": {
+            "title": "Correlatieanalyse van sensoren mislukt in {area}",
+            "description": "Bij de laatste ronde is de correlatieanalyse mislukt voor de helft of meer van de correleerbare sensoren in **{area}**. Zonder correlaties vallen sensoren terug op standaardwaarschijnlijkheden en kan de integratie niet leren hoe betrouwbaar elke sensor in *jouw* installatie is.\n\n{details}\n\n**Wat je kunt doen:**\n- Open de gedownloade diagnose van de integratie en controleer bij elke entiteit het veld `analysis_error`\n- Veelvoorkomende oorzaken: te weinig historische gegevens (`too_few_samples`), geen bezette perioden om mee te vergelijken (`no_occupied_intervals`), of sensoren die nooit van status veranderen\n- Controleer of er bewegingssensoren zijn geconfigureerd en of die worden geactiveerd — zij zijn de grondwaarheid waarmee elke andere sensor wordt beoordeeld\n\nDeze melding verdwijnt vanzelf zodra genoeg sensoren de correlatieanalyse met succes afronden."
+        },
+        "pipeline_health_prior_above_threshold": {
+            "title": "{area} heeft geleerd dat het bijna altijd bezet is",
+            "description": "**{area}** heeft geleerd dat het op bepaalde tijden zo vaak bezet is dat de basiswaarde nu de bezettingsdrempel bereikt.\n\n{details}\n\nDe basiswaarde wordt net onder de drempel gehouden, zodat de ruimte nog steeds een sensor nodig heeft om als bezet te worden getoond, maar de sensoren hebben dan weinig meer te beslissen. Meestal betekent dit dat de drempel te laag is voor deze kamer, of dat iets anders dan mensen, zoals huisdieren, de bewegingssensoren activeert. Ligt het aan de drempel, wijzig die dan via **Opnieuw configureren → Detectiegedrag** van de ruimte. Deze reparatiemelding verdwijnt vanzelf zodra de drempel hoog genoeg is."
+        }
+    },
+    "config_subentries": {
+        "area": {
+            "entry_type": "Ruimte",
+            "initiate_flow": {
+                "user": "Ruimte toevoegen",
+                "reconfigure": "Deze ruimte opnieuw configureren"
+            },
+            "step": {
+                "area_action": {
+                    "title": "Ruimte beheren",
+                    "description": "{area_name} · Functie: {purpose} · Drempel: {threshold}% · Verval: {decay}",
+                    "menu_options": {
+                        "edit_basics": "Basis",
+                        "edit_motion": "Bewegingssensoren",
+                        "edit_sensors": "Extra sensoren",
+                        "edit_behavior": "Detectiegedrag",
+                        "edit_area": "Alles bewerken (wizard)",
+                        "finish_reconfigure": "Klaar"
+                    },
+                    "menu_option_descriptions": {
+                        "edit_basics": "Functie: {purpose} · Aangrenzend: {adjacent}",
+                        "edit_motion": "{motion_count} sensor(en) · gewicht {weight_motion} · nalooptijd {motion_timeout}",
+                        "edit_sensors": "Deuren {door_count} · Ramen {window_count} · Sloten {lock_count} · Raambekleding {cover_count} · Media {media_count} · Huishoudapparaten {appliance_count} · Omgeving {environmental_count} · Vermogen {power_count} · Wifi {wifi_count} · Aangepast {custom_count}",
+                        "edit_behavior": "Drempel {threshold}% · Verval {decay} · Wasp in Box {wasp}",
+                        "edit_area": "Doorloop alle vier de pagina's op volgorde",
+                        "finish_reconfigure": "Sluiten. Elke pagina wordt opgeslagen zodra je die verstuurt"
+                    }
+                },
+                "area_basics": {
+                    "title": "{mode} ruimte: {area_name}",
+                    "description": "Selecteer de Home Assistant-ruimte en haar hoofdfunctie.",
+                    "data": {
+                        "area_id": "Home Assistant-ruimte",
+                        "purpose": "Functie van de ruimte",
+                        "adjacent_areas": "Aangrenzende ruimtes"
+                    },
+                    "data_description": {
+                        "area_id": "Selecteer de Home Assistant-ruimte voor deze bezettingsdetectie. De naam van de ruimte wordt automatisch gebruikt voor het apparaat en de entiteiten.",
+                        "purpose": "De hoofdfunctie van deze ruimte bepaalt het vervalgedrag. Verschillende functies hebben verschillende halfwaardetijden, die bepalen hoe snel de bezettingswaarschijnlijkheid in de loop van de tijd afneemt.",
+                        "adjacent_areas": "Andere geconfigureerde ruimtes die fysiek op deze ruimte aansluiten (bijv. een gang die op een slaapkamer uitkomt). Selecties gelden wederzijds: als je hier een ruimte toevoegt, wordt deze ruimte ook aan de buren van die ruimte toegevoegd. De integratie leert overgangspatronen tussen aangrenzende ruimtes en gebruikt die om de waarschijnlijkheid van een buurruimte te verhogen en het verval te vertragen als de gebruikelijke uitgangen stil blijven."
+                    }
+                },
+                "area_motion": {
+                    "title": "Bewegingssensoren — {area_name}",
+                    "description": "Configureer bewegings- en aanwezigheidssensoren voor deze ruimte. Er is minstens één bewegingssensor nodig.",
+                    "data": {
+                        "motion_sensors": "Bewegings-/aanwezigheidssensoren",
+                        "partial_coverage_sensors": "Sensoren die een deel van de kamer zien",
+                        "whole_room_sensors": "Sensoren die de hele kamer zien",
+                        "weight_motion": "Gewicht beweging",
+                        "motion_timeout": "Nalooptijd beweging",
+                        "motion_prob_given_true": "P(Actief | Bezet)",
+                        "motion_prob_given_false": "P(Actief | Niet bezet)"
+                    },
+                    "data_description": {
+                        "motion_sensors": "Deze worden gebruikt om bezetting en aanwezigheid te detecteren. Dat kunnen bewegingssensoren, bezettingssensoren of aanwezigheidssensoren zijn.",
+                        "partial_coverage_sensors": "Optioneel. Sensoren uit de lijst hierboven die maar een deel van de kamer zien, zoals een bed- of stoelsensor. Als zo'n sensor uit is, ziet de ruimtetracker dat niet als een lege kamer. Laat leeg, dan leert hij dit zelf.",
+                        "whole_room_sensors": "Optioneel. Sensoren uit de lijst hierboven die de hele kamer zien, zoals een mmWave-sensor aan het plafond, voor als de ruimtetracker ten onrechte leert dat een ervan maar een deel van de kamer ziet.",
+                        "weight_motion": "Het gewicht van bewegingssensoren in de bezettingsberekening.",
+                        "motion_timeout": "Voor PIR-bewegingssensoren, die bij elke detectie kort een puls geven en stil blijven terwijl iemand stilzit, telt elke detectie nog zo lang volledig mee nadat de sensor uitgaat, voordat de ruimte vrij begint te komen, en wordt die tijd als bezet geleerd. Zo worden de gaten tussen detecties overbrugd in plaats van als leeg gezien. Sensoren die \"aan\" blijven zolang er iemand is (de meeste mmWave-aanwezigheidssensoren) worden niet verlengd; de integratie onderscheidt die twee aan de hand van het apparaat van elke sensor.",
+                        "motion_prob_given_true": "De waarschijnlijkheid dat een bewegingssensor actief is als de ruimte echt bezet is. Hogere waarden (dichter bij 1,0) betekenen dat de bewegingssensor betrouwbaarder is als de ruimte bezet is. Standaard: 0,95 (95%).",
+                        "motion_prob_given_false": "De waarschijnlijkheid dat een bewegingssensor actief is als de ruimte niet bezet is (fout-positieve ratio). Lagere waarden (dichter bij 0,0) betekenen minder fout-positieven. Standaard: 0,005 (0,5%)."
+                    }
+                },
+                "area_sensors": {
+                    "title": "Extra sensoren — {area_name}",
+                    "description": "Configureer deuren, ramen, mediaspelers, huishoudapparaten, omgevings- en vermogenssensoren. Alle secties zijn optioneel.",
+                    "sections": {
+                        "windows_and_doors": {
+                            "name": "Ramen, deuren, sloten en raambekleding",
+                            "description": "Configureer sensoren voor deuren, ramen, sloten en raambekleding en hun statussen",
+                            "data": {
+                                "door_sensors": "Deursensoren",
+                                "door_active_state": "Actieve status deur",
+                                "weight_door": "Gewicht deur",
+                                "lock_sensors": "Slotsensoren",
+                                "lock_active_state": "Actieve status slot",
+                                "weight_lock": "Gewicht slot",
+                                "window_sensors": "Raamsensoren",
+                                "window_active_state": "Actieve status raam",
+                                "weight_window": "Gewicht raam",
+                                "cover_sensors": "Raambekledingssensoren",
+                                "cover_active_states": "Actieve statussen raambekleding",
+                                "weight_cover": "Gewicht raambekleding"
+                            },
+                            "data_description": {
+                                "door_active_state": "De status van de deur die wordt gebruikt om bezetting te detecteren.",
+                                "weight_door": "Het gewicht van deursensoren in de bezettingsberekening.",
+                                "lock_active_state": "De status van het slot die wordt gebruikt om bezetting te detecteren.",
+                                "weight_lock": "Het gewicht van slotsensoren in de bezettingsberekening.",
+                                "window_active_state": "De status van het raam die wordt gebruikt om bezetting te detecteren.",
+                                "weight_window": "Het gewicht van raamsensoren in de bezettingsberekening.",
+                                "cover_sensors": "Raambekledingsentiteiten (jaloezieën, zonwering, garagedeuren, rolluiken) die op bezetting wijzen als hun status verandert.",
+                                "cover_active_states": "De statussen van de raambekleding die op bezetting wijzen (bijv. open, openen, sluiten).",
+                                "weight_cover": "Het gewicht van raambekledingssensoren in de bezettingsberekening."
+                            }
+                        },
+                        "media": {
+                            "name": "Mediaspelers",
+                            "description": "Configureer mediaspelers en hun statussen",
+                            "data": {
+                                "media_devices": "Mediaspelers",
+                                "media_active_states": "Actieve statussen media",
+                                "weight_media": "Gewicht media"
+                            },
+                            "data_description": {
+                                "media_active_states": "De statussen van de mediaspelers die worden gebruikt om bezetting te detecteren.",
+                                "weight_media": "Het gewicht van mediaspelers in de bezettingsberekening."
+                            }
+                        },
+                        "appliances": {
+                            "name": "Huishoudapparaten",
+                            "description": "Configureer huishoudapparaten en hun statussen",
+                            "data": {
+                                "appliances": "Huishoudapparaten",
+                                "appliance_active_states": "Actieve statussen huishoudapparaten",
+                                "button_sensors": "Aanwezigheidsknoppen en gebeurtenisentiteiten",
+                                "button_pulse_duration": "Pulsduur knop",
+                                "weight_appliance": "Gewicht huishoudapparaten",
+                                "weight_button": "Gewicht knoppen"
+                            },
+                            "data_description": {
+                                "appliance_active_states": "De statussen van de huishoudapparaten die worden gebruikt om bezetting te detecteren.",
+                                "weight_appliance": "Het gewicht van huishoudapparaten in de bezettingsberekening.",
+                                "weight_button": "Het gewicht van knopdrukken in de bezettingsberekening.",
+                                "button_pulse_duration": "Hoe lang een druk op de knop als bewijs van aanwezigheid meetelt (5 seconden tot 10 minuten)."
+                            }
+                        },
+                        "environmental": {
+                            "name": "Omgevingssensoren",
+                            "description": "Configureer omgevingssensoren",
+                            "data": {
+                                "illuminance_sensors": "Verlichtingssterktesensoren",
+                                "humidity_sensors": "Luchtvochtigheidssensoren",
+                                "temperature_sensors": "Temperatuursensoren",
+                                "co2_sensors": "CO2-sensoren",
+                                "co_sensors": "CO-sensoren (koolmonoxide)",
+                                "sound_pressure_sensors": "Geluidsdruksensoren (decibel)",
+                                "pressure_sensors": "Luchtdruksensoren",
+                                "air_quality_sensors": "Luchtkwaliteitsindexsensoren",
+                                "voc_sensors": "VOS-sensoren (vluchtige organische stoffen)",
+                                "pm25_sensors": "PM2,5-sensoren (fijnstof)",
+                                "pm10_sensors": "PM10-sensoren (fijnstof)",
+                                "weight_environmental": "Gewicht omgeving"
+                            },
+                            "data_description": {
+                                "co2_sensors": "Koolstofdioxidesensoren die een hoger CO2-niveau door menselijke ademhaling detecteren, wat op bezetting wijst.",
+                                "co_sensors": "Koolmonoxidesensoren die een hoger CO-niveau door verbrandingsbronnen en menselijke activiteit (koken, verwarmen) detecteren, wat op bezetting wijst.",
+                                "sound_pressure_sensors": "Geluidsdruksensoren (decibel) die geluid van menselijke activiteit detecteren, wat op bezetting wijst.",
+                                "pressure_sensors": "Luchtdruksensoren die kleine veranderingen door ventilatie en menselijke aanwezigheid detecteren, wat op bezetting wijst.",
+                                "air_quality_sensors": "Luchtkwaliteitsindexsensoren die algemene veranderingen in de luchtkwaliteit detecteren, wat op bezetting wijst.",
+                                "voc_sensors": "Sensoren voor vluchtige organische stoffen die chemische sporen van menselijke aanwezigheid detecteren, wat op bezetting wijst.",
+                                "pm25_sensors": "PM2,5-fijnstofsensoren die fijne deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
+                                "pm10_sensors": "PM10-fijnstofsensoren die grove deeltjes van menselijke activiteit detecteren, wat op bezetting wijst.",
+                                "weight_environmental": "Het gewicht van omgevingssensoren in de bezettingsberekening."
+                            }
+                        },
+                        "power": {
+                            "name": "Vermogenssensoren",
+                            "description": "Configureer sensoren voor stroomverbruik",
+                            "data": {
+                                "power_sensors": "Vermogenssensoren",
+                                "weight_power": "Gewicht vermogen"
+                            },
+                            "data_description": {
+                                "power_sensors": "Vermogenssensoren die het stroomverbruik meten (W/kW). Als het verbruik boven het basisniveau ligt, wijst dat op actief gebruik van een apparaat en mogelijk op bezetting.",
+                                "weight_power": "Het gewicht van vermogenssensoren in de bezettingsberekening."
+                            }
+                        },
+                        "wifi_clients": {
+                            "name": "Wifi-clientsensoren",
+                            "description": "Configureer sensoren voor het aantal wifi-clients (bijv. de sensoren voor verbonden clients van UniFi)",
+                            "data": {
+                                "wifi_clients_sensors": "Sensoren voor aantal wifi-clients",
+                                "weight_wifi_clients": "Gewicht wifi-clients"
+                            },
+                            "data_description": {
+                                "wifi_clients_sensors": "Numerieke sensoren die het aantal verbonden wifi-clients voor een SSID/AP melden (bijv. de sensoren voor verbonden clients van UniFi Network). Het standaard actieve bereik ziet elk aantal van 1 of meer als bewijs van aanwezigheid, zonder bovengrens. De bruikbare drempel verschilt sterk per netwerk (een gasten-SSID schommelt misschien tussen 0 en 1, een kantoor-SSID tussen 5 en 45) -- stem de verwachtingen per ruimte af via de sensoren die je opneemt.",
+                                "weight_wifi_clients": "Het gewicht van sensoren voor het aantal wifi-clients in de bezettingsberekening."
+                            }
+                        },
+                        "custom": {
+                            "name": "Aangepaste sensoren",
+                            "description": "Configureer aangepaste entiteiten die bij geen enkel ander sensortype passen (bijv. een MQTT- of HASS.Agent-sensor). Er wordt niet gefilterd op domein of device_class.",
+                            "data": {
+                                "custom_binary_sensors": "Aangepaste binaire sensoren",
+                                "custom_binary_active_states": "Actieve statussen aangepaste binaire sensoren",
+                                "weight_custom_binary": "Gewicht aangepaste binaire sensoren",
+                                "custom_numeric_sensors": "Aangepaste numerieke sensoren",
+                                "custom_numeric_active_min": "Actief minimum aangepaste numerieke sensoren",
+                                "custom_numeric_active_max": "Actief maximum aangepaste numerieke sensoren",
+                                "weight_custom_numeric": "Gewicht aangepaste numerieke sensoren"
+                            },
+                            "data_description": {
+                                "custom_binary_sensors": "Elke entiteit, zonder filter op domein of device_class, voor sensoren die de getypeerde secties nu weigeren (bijv. een MQTT- of HASS.Agent-sensor met een eigen aan/uit-achtige status).",
+                                "custom_binary_active_states": "Welke status(sen) voor deze entiteiten als 'actief' bewijs van bezetting tellen. Typ een eigen waarde als je sensor geen on/off meldt.",
+                                "weight_custom_binary": "Het gewicht van aangepaste binaire sensoren in de bezettingsberekening.",
+                                "custom_numeric_sensors": "Elke numerieke entiteit, zonder filter op domein of device_class, voor sensoren die de getypeerde secties nu weigeren.",
+                                "custom_numeric_active_min": "De minimumwaarde (inclusief) die als bewijs van aanwezigheid telt.",
+                                "custom_numeric_active_max": "De maximumwaarde (inclusief) die als bewijs van aanwezigheid telt.",
+                                "weight_custom_numeric": "Het gewicht van aangepaste numerieke sensoren in de bezettingsberekening."
+                            }
+                        }
+                    }
+                },
+                "area_sensors_menu": {
+                    "title": "Extra sensoren",
+                    "description": "{area_name}: kies een sensorgroep om te bewerken. Elke groep wordt apart opgeslagen.",
+                    "menu_options": {
+                        "edit_sensors_windows_and_doors": "Ramen, deuren, sloten en raambekleding",
+                        "edit_sensors_media": "Mediaspelers",
+                        "edit_sensors_appliances": "Huishoudapparaten",
+                        "edit_sensors_environmental": "Omgevingssensoren",
+                        "edit_sensors_power": "Vermogenssensoren",
+                        "edit_sensors_wifi_clients": "Wifi-clientsensoren",
+                        "edit_sensors_custom": "Aangepaste sensoren",
+                        "cancel_sensors_menu": "Terug"
+                    },
+                    "menu_option_descriptions": {
+                        "edit_sensors_windows_and_doors": "Deuren {door_count} · Ramen {window_count} · Sloten {lock_count} · Raambekleding {cover_count}",
+                        "edit_sensors_media": "{media_count} geconfigureerd",
+                        "edit_sensors_appliances": "{appliance_count} huishoudapparaten · {button_count} knoppen geconfigureerd",
+                        "edit_sensors_environmental": "{environmental_count} geconfigureerd",
+                        "edit_sensors_power": "{power_count} geconfigureerd",
+                        "edit_sensors_wifi_clients": "{wifi_count} geconfigureerd",
+                        "edit_sensors_custom": "{custom_count} geconfigureerd",
+                        "cancel_sensors_menu": "Terug naar het menu van de ruimte"
+                    }
+                },
+                "area_behavior": {
+                    "title": "Detectiegedrag — {area_name}",
+                    "description": "Configureer de bezettingsdrempel, het verval in de tijd en Wasp in Box.",
+                    "data": {
+                        "threshold": "Bezettingsdrempel (%)",
+                        "decay_enabled": "Verval in de tijd inschakelen",
+                        "decay_half_life": "Halfwaardetijd verval",
+                        "min_prior_override": "Minimale prior forceren",
+                        "exclude_from_all_areas": "Uitsluiten van \"Alle ruimtes\""
+                    },
+                    "data_description": {
+                        "threshold": "De waarschijnlijkheidsdrempel waarboven de ruimte als bezet geldt.",
+                        "decay_enabled": "Of de bezettingswaarschijnlijkheid in de loop van de tijd vervalt.",
+                        "decay_half_life": "Tijdsduur waarin de bezettingswaarschijnlijkheid halveert. Zet op 0 om de standaardwaarde van de functie te gebruiken, of vul een waarde tussen 10 seconden en 1 uur in om die te overschrijven.",
+                        "min_prior_override": "De minimale prior-waarschijnlijkheid die wordt gebruikt, ongeacht de geleerde patronen. Zet op 0,0 om uit te schakelen (standaard).",
+                        "exclude_from_all_areas": "Als dit is ingeschakeld, telt deze ruimte niet mee in de verzamelsensoren \"Alle ruimtes\". Handig voor garages, opritten en buitenruimtes."
+                    },
+                    "sections": {
+                        "wasp_in_box": {
+                            "name": "Wasp in Box",
+                            "description": "Voor een kamer met één ingang, zoals een badkamer: zodra beweging laat zien dat er iemand binnen is met de deuren dicht, blijft de ruimte bezet tot er een deur opengaat of de maximale vasthoudtijd verstrijkt.",
+                            "data": {
+                                "closed_door_hold": "Wasp in Box inschakelen",
+                                "wasp_max_duration": "Maximale duur"
+                            },
+                            "data_description": {
+                                "closed_door_hold": "Zodra beweging laat zien dat er iemand binnen is met de deuren dicht, blijft de ruimte bezet, ook als de bewegingssensor iemand die stilzit daarna niet meer ziet. Het vasthouden stopt zodra er een deur opengaat, of na de maximale vasthoudtijd; andere sensoren kunnen de ruimte daarna nog steeds bezet houden. Vereist een deursensor.",
+                                "wasp_max_duration": "Hoe lang de ruimte na de laatste beweging vastgehouden blijft als er geen deur opengaat, voordat de bezetting wegzakt. Zo stopt een onterecht vasthouden. 0 betekent geen limiet."
+                            }
+                        }
+                    }
+                }
+            },
+            "error": {
+                "area_required": "Selecteer een ruimte.",
+                "area_not_found": "De geselecteerde ruimte bestaat niet meer in Home Assistant.",
+                "area_already_configured": "Deze ruimte is al geconfigureerd.",
+                "purpose_required": "Een functie is verplicht.",
+                "motion_required": "Er is minstens één bewegingssensor nodig.",
+                "prob_true_must_exceed_false": "P(Actief | Bezet) moet groter zijn dan P(Actief | Niet bezet).",
+                "coverage_in_both": "Een sensor kan niet zowel een deel van de kamer als de hele kamer zien.",
+                "coverage_not_motion": "In de dekkingsinstellingen kun je alleen de eigen bewegings-/aanwezigheidssensoren van deze ruimte kiezen.",
+                "invalid_threshold": "De drempel moet tussen 1 en 100 liggen.",
+                "invalid_weight": "Het gewicht moet tussen 0 en 1 liggen.",
+                "invalid_decay_half_life": "De halfwaardetijd van het verval moet 0 zijn (standaard van de functie) of tussen 10 seconden en 1 uur liggen.",
+                "invalid_button_pulse_duration": "De pulsduur van een knop moet tussen 5 seconden en 10 minuten liggen.",
+                "media_states_required": "Actieve statussen voor media zijn verplicht als er mediaspelers zijn geconfigureerd.",
+                "appliance_states_required": "Actieve statussen voor huishoudapparaten zijn verplicht als er huishoudapparaten zijn geconfigureerd.",
+                "door_state_required": "Een actieve status voor deuren is verplicht als er deursensoren zijn geconfigureerd.",
+                "lock_state_required": "Een actieve status voor sloten is verplicht als er slotsensoren zijn geconfigureerd.",
+                "window_state_required": "Een actieve status voor ramen is verplicht als er raamsensoren zijn geconfigureerd.",
+                "cover_states_required": "Actieve statussen voor raambekleding zijn verplicht als er raambekledingssensoren zijn geconfigureerd.",
+                "custom_binary_states_required": "Actieve statussen voor aangepaste binaire sensoren zijn verplicht als er aangepaste binaire sensoren zijn geconfigureerd.",
+                "custom_numeric_range_invalid": "Het actieve minimum van aangepaste numerieke sensoren moet kleiner zijn dan het actieve maximum.",
+                "unknown": "Er is een onverwachte fout opgetreden."
+            },
+            "abort": {
+                "area_required": "Selecteer eerst een Home Assistant-ruimte.",
+                "area_already_configured": "Die ruimte is al geconfigureerd.",
+                "reconfigure_successful": "De instellingen van de ruimte zijn opgeslagen."
+            }
+        }
+    },
+    "selector": {
+        "activity": {
+            "options": {
+                "sleeping": "Slapen",
+                "napping": "Dutje doen",
+                "relaxing": "Ontspannen",
+                "reading": "Lezen",
+                "watching_tv": "Tv kijken",
+                "listening_to_music": "Muziek luisteren",
+                "gaming": "Gamen",
+                "working": "Werken",
+                "studying": "Studeren",
+                "call": "Telefoon- of videogesprek",
+                "cooking": "Koken",
+                "barbecue": "Barbecueën",
+                "eating": "Eten",
+                "washing_up": "Afwassen",
+                "showering": "Douchen",
+                "bathing": "In bad",
+                "using_the_toilet": "Toiletbezoek",
+                "getting_ready": "Zich klaarmaken",
+                "guests": "Gasten",
+                "socialising": "Gezelligheid",
+                "playing": "Spelen",
+                "childcare": "Kinderopvang",
+                "pets": "Huisdieren",
+                "exercising": "Sporten",
+                "hobby": "Hobby",
+                "diy": "Klussen",
+                "gardening": "Tuinieren",
+                "car": "Aan of met de auto bezig",
+                "cleaning": "Schoonmaken",
+                "tidying": "Opruimen",
+                "laundry": "Was doen",
+                "storage": "Spullen pakken of opbergen",
+                "passing_through": "Doorlopen",
+                "arriving_or_leaving": "Aankomen of vertrekken",
+                "other": "Overig (zie notitie)"
+            }
+        }
+    }
+}
