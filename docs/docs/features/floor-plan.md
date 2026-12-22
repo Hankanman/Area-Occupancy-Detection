@@ -151,7 +151,7 @@ After removing a tracked area, **Back to the sketch** returns to the sketch, wit
 - their doors and windows, with the sensors linked to them;
 - their measurements.
 
-Placed devices in those rooms move with them. Untracked rooms and other floors stay as they are. The sketch is put where the other floors say it lies, so one stray room comes back to the house. If there is more to lose by the time you confirm, nothing changes and you're asked again. **It can't be undone.**
+Neighbouring rooms get [assumed doors](#assumed-doors) again, except where you deleted one. Placed devices in those rooms move with them. Untracked rooms and other floors stay as they are. The sketch is put where the other floors say it lies, so one stray room comes back to the house. If there is more to lose by the time you confirm, nothing changes and you're asked again. **It can't be undone.**
 
 ## Doors and windows
 
@@ -179,10 +179,11 @@ While NeonPlan's plan is shown, edit doors and windows in NeonPlan.
 
 ### Assumed doors
 
-The sketch puts a door between neighbouring rooms. Choosing **Edit plan** or **Place devices** saves those doors with the rooms, each in the same place, as an **assumed door**: drawn dashed, and listed in the key. It is a guess from your neighbour settings, not something AOD knows about your home.
+The sketch puts a door between neighbouring rooms. Choosing **Edit plan** or **Place devices** saves those doors with the rooms, each in the same place, as an **assumed door**: drawn dashed, and listed in the key. It is a guess from your neighbour settings, not something AOD knows about your home. Changing a neighbour setting later doesn't change the assumed doors on a plan you've drawn.
 
 - **Keep this door**, or move or change it in any way, and it becomes a door of your own. Moving or reshaping a room doesn't.
-- **Delete** it and it stays deleted: no door is assumed between those two areas again, in the sketch or the plan.
+- **Delete** it and it stays deleted: no door is assumed between those two areas again, in the sketch or the plan, until you press **Auto arrange**.
+- An assumed door goes if its two rooms no longer meet at it, or if you put a door or window of your own between them.
 - Where you have already put a door or window between two rooms, none is assumed.
 - Assumed doors are ignored by [neighbour suggestions](#neighbour-suggestions).
 - With nothing else added, **Done** returns to the sketch.

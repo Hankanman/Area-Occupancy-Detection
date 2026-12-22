@@ -10,6 +10,7 @@ const { isDrawn, placeOpenings } = await import(`${panel}/plan-geometry.js`);
 const { openingsLayer, assumedLegend, openingLegend } = await import(`${panel}/floor-plan-openings.js`);
 const { openingBar, openingEditLayer } = await import(`${panel}/floor-plan-opening-edit.js`);
 const { drawnEvent } = await import(`${panel}/floor-plan-drawn.js`);
+const { renderSketch } = await import(`${panel}/floor-plan-sketch.js`);
 
 const room = (area_id, neighbours = [], purpose = "social") => ({ area_id, neighbours, purpose });
 // Not anyone's home: a hall beside a lounge, a study below the lounge.
@@ -89,7 +90,7 @@ const editor = (opening) => {
 test("its editor says where it came from, and Keep makes it real", () => {
   const el = editor({ ...DOOR, assumed: true });
   const bar = openingBar(el);
-  assert.match(bar, /Assumed from your neighbour settings/);
+  assert.match(bar, /Assumed from your neighbour settings when the plan was made/);
   assert.match(bar, /aria-label="Assumed door in Hall"/);
   assert.match(bar, /data-opening-action="keep">Keep this door</);
   assert.doesNotMatch(openingBar(editor(DOOR)), /Assumed|Keep this door/);
@@ -107,4 +108,44 @@ test("the key's 'No sensor reading' is for a real door that says nothing", () =>
   assert.doesNotMatch(key([sensed, guess], "off"), /No sensor reading/);
   assert.match(key([sensed, guess], "unavailable"), /No sensor reading/);
   assert.match(key([sensed, DOOR], "off"), /No sensor reading/);
+});
+
+test("the sketch draws no door where a person has settled one", () => {
+  const draw = (decided) => {
+    const el = {
+      _plan: {
+        floors: [],
+        areas: [
+          { area_id: "hall", area_name: "Hall", purpose: "passageway", neighbours: ["lounge"], floor_id: null },
+          { area_id: "lounge", area_name: "Lounge", purpose: "social", neighbours: ["hall"], floor_id: null },
+        ],
+        rooms: {},
+        decided_doors: decided,
+      },
+      _origin: {},
+      _walls: {},
+      _fit() {},
+      _update() {},
+      shadowRoot: {},
+    };
+    renderSketch(el);
+    return el.shadowRoot.innerHTML.match(/<line class="door"/g)?.length ?? 0;
+  };
+  assert.equal(draw(undefined), 1);
+  assert.equal(draw([["hall", "lounge"]]), 0);
+});
+
+test("Auto arrange says it forgets the doors deleted", async () => {
+  globalThis.CSSStyleSheet ??= class {
+    replaceSync() {}
+  };
+  globalThis.HTMLElement ??= class {};
+  const defined = new Map();
+  globalThis.customElements = { get: (n) => defined.get(n), define: (n, t) => defined.set(n, t), whenDefined: () => new Promise(() => {}) };
+  globalThis.window = globalThis;
+  window.customCards = [];
+  await import(`${panel}/area-occupancy-panel.js`);
+  const losses = (data) => Object.assign(Object.create(defined.get("area-occupancy-panel").prototype), { _plan: { data } })._arrangeLosses();
+  assert.equal(losses({}), "");
+  assert.match(losses({ decided_doors: [["hall", "lounge"]] }), /which assumed doors not to draw/);
 });

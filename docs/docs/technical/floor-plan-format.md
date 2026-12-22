@@ -78,7 +78,7 @@ NeonPlan allows extra keys on every item, so AOD's additions live alongside Neon
 - **`measured`** on a room: its size was typed in, not estimated.
 - **`outdoor`** on a room: it is outside, such as a garden or a drive (NeonPlan's name for the same, see [Rooms](#rooms)).
 - **`dismissed_neighbours`** on the building: neighbour suggestions the user dismissed (see below).
-- **`decided_doors`** on the building: pairs of area ids whose assumed door a person has kept, changed or deleted. No door is assumed between them again. The `floor_plan` reply includes it when it isn't empty, so the sketch draws no door there.
+- **`decided_doors`** on the building: pairs of area ids whose assumed door a person has kept, changed or deleted. No door is assumed between them again until the plan is sketched afresh (**Auto arrange** clears the list; re-sketching a floor frees the pair of a kept door it throws away). The `floor_plan` reply includes it when it isn't empty, so the sketch draws no door there.
 - **`removed_areas`** on the building: AOD areas whose last room has been taken off the plan. An area is listed only while it has no room: saving one for it drops it, and **Auto arrange** (saving an empty plan) or `forget_removed` on `floor_plan/save` clears the list. An area AOD didn't track when its room was removed is never listed. The list isn't sent to the page; the `floor_plan` reply says `areas_removed: true` while one of AOD's areas is listed, and the tab then draws the plan itself rather than its sketch, which would show the area again.
 - **`plan_image`** on a floor: a picture of the real plan under it (see [Floor pictures](#floor-pictures)).
 - **`osm_outline`** on the building: the house's outline from OpenStreetMap (see [House outline](#house-outline-from-openstreetmap)).
@@ -168,7 +168,7 @@ Before AOD keeps an opening in its own plan, it checks that the opening is at le
 
 As the page leaves the automatic sketch for the drawn plan (**Edit plan** or **Place devices**), it sends the doors the sketch showed with its rooms (`doors` on `area_occupancy/floor_plan/save`). Each is kept as an ordinary door with `"assumed": true`, and `between`, the two area ids it was made for. One is left out if the plan already has an opening of its own between those two rooms, if the pair is in `decided_doors`, or if it fails the checks above.
 
-Any change to it through `floor_plan/save_opening`, even one naming only its `id` (**Keep this door**), removes `assumed` and `between`. Moving or reshaping a room keeps them. Every `floor_plan/save` removes all assumed doors before adding the ones it was sent, so a change made in the sketch never leaves old ones behind.
+Any change to it through `floor_plan/save_opening`, even one naming only its `id` (**Keep this door**), removes `assumed`; `between` stays. Moving or reshaping a room keeps it assumed while it still leads between those two areas; otherwise, or if an opening of its own joins the same two rooms, it is dropped. A `floor_plan/save` with `doors` (even an empty list) replaces all assumed doors with those; one without keeps those that still fit. `floor_plan/resketch_floor` takes `doors` for the rooms it sketches.
 
 Assumed doors play no part in neighbour suggestions, and alone don't stop the tab showing the sketch.
 

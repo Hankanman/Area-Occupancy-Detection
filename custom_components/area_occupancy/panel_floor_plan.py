@@ -511,6 +511,7 @@ _SKETCH_DOOR: Final = vol.Schema(
         vol.Required("width"): vol.All(NUMBER, vol.Range(min=0, max=MAX_OPENING)),
     }
 )
+_SKETCH_DOORS: Final = vol.All([_SKETCH_DOOR], vol.Length(max=1000))
 
 _RECT_CM = vol.All(
     [vol.All(int, vol.Range(min=0, max=_PLAN_LIMIT_CM))], vol.Length(min=4, max=4)
@@ -526,7 +527,9 @@ _FLOOR_PLAN_SAVE_SCHEMA: VolDictType = {
     vol.Optional("forget_removed", default=False): bool,
     # The doors the sketch shows, sent as the page leaves it for the drawn
     # plan: they become openings marked assumed (#1013).
-    vol.Optional("doors", default=list): vol.All([_SKETCH_DOOR], vol.Length(max=1000)),
+    # Not sent is not the same as none: a save from the sketch leaves guesses
+    # that still fit.
+    vol.Optional("doors"): _SKETCH_DOORS,
 }
 
 
@@ -566,11 +569,16 @@ async def ws_floor_plan_save(
     shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
     async with _floor_plan_lock(hass):
         building = apply_rects(
-            await _load_building(hass), rooms, measured, _plan_context(hass), shown
+            await _load_building(hass),
+            rooms,
+            measured,
+            _plan_context(hass),
+            shown,
+            new_guesses="doors" in msg,
         )
         if msg["forget_removed"]:
             _ = building.pop("removed_areas", None)
-        building = assume_doors(building, msg["doors"])
+        building = assume_doors(building, msg.get("doors", []))
         await _floor_plan_store(hass).async_save(building)
     connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})
 
@@ -739,6 +747,8 @@ _FLOOR_PLAN_RESKETCH_SCHEMA: VolDictType = {
     # What the user was told would go: openings, and measured rooms, by id.
     vol.Required("openings"): [str],
     vol.Required("measured"): [str],
+    # The sketch's doors between those rooms, added as assumed ones (#1013).
+    vol.Optional("doors", default=list): _SKETCH_DOORS,
 }
 
 
@@ -752,7 +762,8 @@ async def ws_floor_plan_resketch_floor(
 ) -> None:
     """Put a floor's rooms back to the page's sketch (#930), in one save.
 
-    Their doors, windows and measurements go; everything else stays. Refused
+    Their doors, windows and measurements go, and the sketch's doors come as
+    assumed ones; everything else stays. Refused
     if more would go than the page asked about.
     """
     if (coordinator := await _own_plan(hass, connection, msg)) is None:
@@ -781,6 +792,7 @@ async def ws_floor_plan_resketch_floor(
             code = "more_to_lose"
             problem = "More would be lost by now: check the list again."
         if problem is None:
+            building = assume_doors(building, msg["doors"])
             await _floor_plan_store(hass).async_save(building)
     if problem is not None:
         connection.send_error(msg["id"], code, problem)

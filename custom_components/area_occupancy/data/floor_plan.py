@@ -34,7 +34,12 @@ from typing import Any, Final, cast
 
 from .plan_image import IMAGE_KEY, clean_image
 from .plan_links import dicts
-from .plan_openings import carry_openings
+from .plan_openings import (
+    DECIDED_KEY,
+    carry_openings,
+    decided_doors,
+    drop_stray_guesses,
+)
 from .plan_placements import carry_placements, refit_placements
 from .plan_shapes import outline_problem
 
@@ -567,8 +572,14 @@ def apply_rects(
     measured: list[str],
     context: PlanContext,
     areas: set[str] | None = None,
+    *,
+    new_guesses: bool = False,
 ) -> dict[str, Any]:
     """The plan with the old editor's rectangles written into it.
+
+    ``new_guesses`` says the sketch's doors are being sent afresh, so the
+    assumed ones go; else those that still fit stay. An empty save starts
+    over, and forgets which doors a person settled.
 
     The editor holds one rectangle per area: each area's first room, when
     its outline is a rectangle square to the plan and on it. It sends every one it holds, so
@@ -587,15 +598,14 @@ def apply_rects(
         if (areas is None or area_id in areas) and _editor_rect(room) is not None
     }
     for floor in plan["floors"]:
-        # The sketch's guessed doors go with the sketch they came from: the
-        # page sends them afresh as it next leaves it.
-        floor["openings"] = [
-            o
-            for o in floor["openings"]
-            if not (
-                isinstance(o, dict) and cast("dict[str, Any]", o).get("assumed") is True
-            )
-        ]
+        if new_guesses:
+            floor["openings"] = [
+                o
+                for o in floor["openings"]
+                if not (
+                    isinstance(o, dict) and cast("dict[str, Any]", o).get("assumed")
+                )
+            ]
         was = _outlines(floor)
         rooms: list[dict[str, Any]] = []
         for room in floor["rooms"]:
@@ -624,7 +634,9 @@ def apply_rects(
     )
     # An empty save is Auto arrange: the sketch starts again, with every area.
     _note_removed(plan, _removed_areas(plan) if rects else [])
-    return plan
+    if not rects:
+        _ = plan.pop(DECIDED_KEY, None)
+    return drop_stray_guesses(plan)
 
 
 def _room_from_rect(
@@ -767,7 +779,7 @@ def set_outline(
         # A floor added for it goes in its place, as everywhere else.
         plan["floors"] = sorted(plan["floors"], key=_floor_order)
     _note_removed(plan, _removed_areas(plan))
-    return plan, None
+    return drop_stray_guesses(plan), None
 
 
 def remove_room(
@@ -799,6 +811,7 @@ def remove_room(
     floor["openings"] = kept
     if room["area_id"] in tracked:
         _note_removed(plan, [*_removed_areas(plan), room["area_id"]])
+    plan = drop_stray_guesses(plan)
     plan["floors"] = [f for f in plan["floors"] if _keep_floor(f)]
     return plan, room, gone
 
@@ -862,15 +875,21 @@ def resketch_floor(
             others = [(r["name"], r["points"]) for r in floor["rooms"] if r is not room]
             if (problem := outline_problem(room["points"], others)) is not None:
                 return clean_building(building), f"{room['name']}: {problem}"
-    floor["openings"] = [
-        o
-        for o in floor["openings"]
-        if not (
-            isinstance(o, dict) and cast("dict[str, Any]", o).get("room_id") in outlines
-        )
-    ]
+    kept: list[Any] = []
+    freed: list[object] = []
+    for item in floor["openings"]:
+        opening = cast("dict[str, Any]", item) if isinstance(item, dict) else {}
+        if opening.get("room_id") not in outlines:
+            kept.append(item)
+        elif opening.get("assumed") is not True and "between" in opening:
+            # A kept door thrown away: its pair may be guessed again. A
+            # deleted one has no opening here, and stays decided.
+            freed.append(opening["between"])
+    floor["openings"] = kept
+    if freed:
+        plan[DECIDED_KEY] = [p for p in decided_doors(plan) if p not in freed]
     floor["placements"] = refit_placements(floor["placements"], was, _outlines(floor))
-    return plan, None
+    return drop_stray_guesses(plan), None
 
 
 def rects_of(building: dict[str, Any]) -> tuple[dict[str, list[int]], list[str]]:

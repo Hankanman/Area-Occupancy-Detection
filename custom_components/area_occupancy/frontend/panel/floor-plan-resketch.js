@@ -2,9 +2,9 @@
 // sketch. The sums at the top have no DOM; the rest is the button in the
 // floor's title and its question, a layer of the drawn plan (DRAWN_LAYERS).
 
-import { layoutHome, toSaved } from "./floor-layout.js";
+import { layoutHome, savedDoors, toSaved } from "./floor-layout.js";
 import { nextSave } from "./floor-plan-outline.js";
-import { escape } from "./floor-plan-shared.js";
+import { GAP, PX_PER_M, escape } from "./floor-plan-shared.js";
 import { floorsOf } from "./floor-plan-sketch.js";
 import { overlaps } from "./outline-edit.js";
 import { bounds } from "./plan-geometry.js";
@@ -29,14 +29,19 @@ export function resetRooms(plan, floorId) {
   return [...sketchedRooms(plan).values()].filter((s) => s.floor.id === floorId).map((s) => s.room);
 }
 
+/** The areas by floor, each with a room on the plan on that room's floor. */
+function sketchFloors(plan, first) {
+  const areas = plan.areas.map((a) => (first.has(a.area_id) ? { ...a, floor_id: first.get(a.area_id).floor.ha_floor } : a));
+  return floorsOf({ ...plan, areas });
+}
+
 /**
  * The whole home as the Floor plan tab sketches it: {area_id: outline}, in
  * metres, in the sketch's own frame. An area with a room on the plan is
  * sketched on that room's floor.
  */
 function sketch(plan, first) {
-  const areas = plan.areas.map((a) => (first.has(a.area_id) ? { ...a, floor_id: first.get(a.area_id).floor.ha_floor } : a));
-  const rects = Object.entries(toSaved(layoutHome(floorsOf({ ...plan, areas }), {})));
+  const rects = Object.entries(toSaved(layoutHome(sketchFloors(plan, first), {})));
   return Object.fromEntries(
     rects.map(([id, [x, y, w, h]]) => [id, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(([a, b]) => [a / 100, b / 100])])
   );
@@ -109,6 +114,19 @@ export function resketched(plan, floorId) {
   return Object.fromEntries(clearOf(moved(mine.map((r) => [r.id, drawn[r.area_id]]), by), kept));
 }
 
+/**
+ * The doors the sketch shows between the rooms re-sketched to `outlines`
+ * (resketched). The server leaves out those a person has deleted.
+ */
+export function resketchedDoors(plan, floorId, outlines) {
+  const rects = {};
+  for (const { id, area_id: area } of resetRooms(plan, floorId)) {
+    const b = bounds(outlines[id]);
+    rects[area] = [b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ].map((v) => v * 100);
+  }
+  return savedDoors(sketchFloors(plan, sketchedRooms(plan)), rects, GAP / PX_PER_M);
+}
+
 /** What re-sketching this floor would lose: its openings, and measured rooms. */
 function losses(plan, floorId) {
   const mine = resetRooms(plan, floorId);
@@ -136,13 +154,17 @@ export function floorControls(el, floor) {
   const { others, openings, measured } = losses(plan, floor.id);
   const one = mine.length === 1;
   const n = measured.length;
-  const doors = goesWith({ openings: openings.map((o) => ({ ...o, room_id: "" })) }, "");
+  // A guess isn't lost: the sketch guesses again.
+  const doors = goesWith({ openings: openings.filter((o) => !o.assumed).map((o) => ({ ...o, room_id: "" })) }, "");
   const sizes = one ? "its measurements" : `${n} room${n === 1 ? "'s" : "s'"} measurements`;
   const gone = [doors, n ? sizes : ""].filter(Boolean).join(", and ");
   const name = plan.areas.find((a) => a.area_id === mine[0].area_id)?.area_name;
   const text = [
     `Put ${one ? name : `this floor's ${mine.length} rooms`} back to the automatic sketch?`,
     gone ? `You'll lose ${gone}.` : one ? "Its shape and place will be lost." : "Their shapes and places will be lost.",
+    resketchedDoors(plan, floor.id, resketched(plan, floor.id)).length
+      ? "Neighbouring rooms get assumed doors again, except where you deleted one."
+      : "",
     others ? "Other rooms on this floor stay as they are." : "",
     plan.placements?.some((p) => p.floor_id === floor.id) ? `Devices in ${one ? "it move with it" : "these rooms move with them"}.` : "",
     "This can't be undone.",
@@ -169,9 +191,11 @@ function resketch(el, floorId) {
   el._outlineCorner = el._outlineWall = el._opening = el._openingDraft = null;
   el._note = "";
   el._focusAfter = `[data-resketch="ask"][data-floor-id="${CSS.escape(floorId)}"]`;
+  // Worked out before the redraw, from the plan the rooms came from.
+  const doors = resketchedDoors(el._plan, floorId, rooms);
   const seq = nextSave(el);
   el._renderDrawn();
-  const detail = { floor_id: floorId, rooms, openings: openings.map((o) => o.id).filter((id) => typeof id === "string"), measured, seq };
+  const detail = { floor_id: floorId, rooms, openings: openings.map((o) => o.id).filter((id) => typeof id === "string"), measured, doors, seq };
   el.dispatchEvent(new CustomEvent("floor-resketch", { detail, bubbles: true, composed: true }));
 }
 

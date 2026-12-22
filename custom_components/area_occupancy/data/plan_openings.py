@@ -14,7 +14,9 @@ sensor.
 The sketch's doors come onto the plan as openings marked ``assumed``
 (``assume_doors``), with the two areas they were made ``between``: guesses,
 until a person changes, keeps or deletes one. That pair is then remembered,
-and never assumed again.
+and not assumed again until the plan is sketched afresh. A guess that no
+longer leads where it was made for, or has a real opening beside it, is
+dropped (``drop_stray_guesses``).
 
 ``building`` is a cleaned plan (clean_building) throughout, and is left
 alone: each change returns a new one.
@@ -325,7 +327,8 @@ def set_opening(
     opening = {**(before or {}), **given, "id": opening_id}
     if before is not None:
         # Any change a person makes, and keeping it, makes a guess theirs.
-        _ = opening.pop("assumed", None), opening.pop("between", None)
+        # ``between`` stays: a re-sketch that takes it frees that pair.
+        _ = opening.pop("assumed", None)
     if any(finite(opening.get(k)) is None for k in ("offset", "width")) or not (
         opening.get("type") in OPENING_TYPES and "room_id" in opening
     ):
@@ -348,7 +351,7 @@ def set_opening(
         opening.get(k) == before.get(k)
         for k in ("room_id", "wall", "edge", "offset", "width")
     ):
-        changed = _with(building, opening_id, floor["id"], opening)
+        changed = drop_stray_guesses(_with(building, opening_id, floor["id"], opening))
         return _decide(changed, before), opening, None
     width = opening["width"] = round(float(opening["width"]), 3)
     if width < MIN_OPENING:
@@ -359,7 +362,12 @@ def set_opening(
 
     mine = (opening, wall, offset, width)
     reach = wall_reach(building)
+    # A person's opening takes the place of a guess between the same two rooms,
+    # so that guess mustn't be in its way.
+    mine_joins = None if opening.get("assumed") else _joins(floor, opening, reach)
     for item in dicts(floor.get("openings")):
+        if item.get("assumed") and mine_joins == _joins(floor, item, reach):
+            continue
         other = _placed(item, outlines)
         if other is None or item.get("id") == opening_id:
             continue
@@ -368,6 +376,8 @@ def set_opening(
             return building, None, f"It overlaps {name} on the same wall"
 
     changed = _with(building, opening_id, floor["id"], opening)
+    if not opening.get("assumed"):
+        changed = drop_stray_guesses(changed)
     return _decide(changed, before or {}), opening, None
 
 
@@ -385,6 +395,51 @@ def remove_opening(building: dict[str, Any], opening_id: str) -> dict[str, Any] 
     if found is None:
         return None
     return _decide(_with(building, opening_id), found)
+
+
+def _joins(
+    floor: Mapping[str, Any], opening: Mapping[str, Any], reach: float
+) -> frozenset[str] | None:
+    """The ids of the two rooms an opening on a room's wall leads between."""
+    rooms: dict[str, dict[str, Any]] = {r["id"]: r for r in floor["rooms"]}
+    room_id = opening.get("room_id")
+    room = rooms.get(room_id) if isinstance(room_id, str) else None
+    if room is None:
+        return None
+    others: list[Mapping[str, Any]] = [r for r in rooms.values() if r is not room]
+    beyond = room_beyond(opening, room, others, reach)
+    return frozenset((room["id"], beyond["id"])) if beyond else None
+
+
+def drop_stray_guesses(building: dict[str, Any]) -> dict[str, Any]:
+    """The plan without the assumed doors that no longer say anything.
+
+    One that doesn't lead between the two areas it was made for (a room
+    moved, reshaped or removed), or whose two rooms have an opening of their
+    own. No other opening is touched.
+    """
+    reach = wall_reach(building)
+    floors: list[dict[str, Any]] = []
+    for floor in building["floors"]:
+        areas = {r["id"]: r["area_id"] for r in floor["rooms"]}
+        own = {
+            _joins(floor, o, reach)
+            for o in dicts(floor["openings"])
+            if not o.get("assumed")
+        }
+        kept: list[Any] = []
+        for item in floor["openings"]:
+            if isinstance(item, dict):
+                opening = cast("dict[str, Any]", item)
+                if opening.get("assumed") is True:
+                    joins = _joins(floor, opening, reach)
+                    if joins is None or joins in own:
+                        continue
+                    if sorted(str(areas[r]) for r in joins) != opening.get("between"):
+                        continue
+            kept.append(item)
+        floors.append({**floor, "openings": kept})
+    return {**building, "floors": floors}
 
 
 def decided_doors(building: Mapping[str, Any]) -> list[list[str]]:

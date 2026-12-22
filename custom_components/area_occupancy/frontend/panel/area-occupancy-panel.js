@@ -2963,12 +2963,12 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   /** Put a floor's rooms back to the sketch (#930), in one save. */
-  async _resketchFloor({ floor_id: floorId, rooms, openings, measured, seq }) {
+  async _resketchFloor({ floor_id: floorId, rooms, openings, measured, doors, seq }) {
     if (!floorId || !rooms) return;
     // A door on a room that stays may have led into one that moves.
     this._plan.reshaped = true;
     let more = false;
-    await this._changePlan({ type: FLOOR_PLAN_RESKETCH, floor_id: floorId, rooms, openings, measured }, seq, undefined, (_text, err) => {
+    await this._changePlan({ type: FLOOR_PLAN_RESKETCH, floor_id: floorId, rooms, openings, measured, doors }, seq, undefined, (_text, err) => {
       this._plan.reshaped = false;
       more = err.code === "more_to_lose";
     });
@@ -3070,7 +3070,9 @@ class AreaOccupancyPanel extends HTMLElement {
     const rooms = Object.keys(data?.rooms ?? {}).length;
     const measured = data?.measured?.length ?? 0;
     const n = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-    return [measured ? n(measured, "measurement") : "", rooms ? `the saved place${rooms === 1 ? "" : "s"} of ${n(rooms, "room")}` : ""]
+    // It forgets the deleted assumed doors too (#1013): they come back.
+    const deleted = data?.decided_doors?.length ? "the record of which assumed doors not to draw" : "";
+    return [measured ? n(measured, "measurement") : "", rooms ? `the saved place${rooms === 1 ? "" : "s"} of ${n(rooms, "room")}` : "", deleted]
       .filter(Boolean)
       .join(" and ");
   }

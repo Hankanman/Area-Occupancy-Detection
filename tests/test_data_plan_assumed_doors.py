@@ -15,6 +15,8 @@ from custom_components.area_occupancy.data.floor_plan import (
     apply_rects,
     empty_building,
     for_page,
+    remove_room,
+    resketch_floor,
     set_outline,
 )
 from custom_components.area_occupancy.data.plan_document import plan_document
@@ -129,7 +131,7 @@ def test_a_persons_change_makes_it_theirs(change: dict[str, Any]) -> None:
     assert problem is None
     assert opening is not None
     assert "assumed" not in opening
-    assert "between" not in opening
+    assert opening["between"] == ["hall", "lounge"]
     assert decided_doors(building) == [["hall", "lounge"]]
 
 
@@ -172,7 +174,7 @@ def test_a_save_from_the_sketch_drops_the_guesses_only() -> None:
         assumed(HALL_LOUNGE),
         {"room_id": "kitchen", "edge": 0, "offset": 2, "width": 0.8, "type": "door"},
     )
-    saved = apply_rects(building, RECTS, [], CONTEXT)
+    saved = apply_rects(building, RECTS, [], CONTEXT, new_guesses=True)
     assert [o["room_id"] for o in openings(saved)] == ["kitchen"]
 
 
@@ -186,6 +188,115 @@ def test_reshaping_a_room_keeps_it_a_guess() -> None:
     )
     assert problem is None
     assert openings(building)[0]["assumed"] is True
+
+
+def guesses(building: dict[str, Any]) -> list[str]:
+    return [o["room_id"] for o in openings(building) if o.get("assumed")]
+
+
+BOTH = [HALL_LOUNGE, KITCHEN_LOUNGE]
+TRACKED = {"hall", "lounge", "kitchen"}
+
+
+def test_starting_the_sketch_over_forgets_what_was_settled() -> None:
+    building = assumed(*BOTH)
+    building = remove_opening(building, openings(building)[0]["id"])
+    assert building is not None
+    assert decided_doors(apply_rects(building, RECTS, [], CONTEXT))
+    over = apply_rects(building, {}, [], CONTEXT)
+    assert decided_doors(over) == []
+    assert openings(over) == []
+
+
+def test_a_resketch_frees_a_kept_pair_but_not_a_deleted_one() -> None:
+    building = assumed(*BOTH)
+    hall, kitchen = (o["id"] for o in openings(building))
+    building, _, _ = set_opening(building, {"id": hall})
+    building = remove_opening(building, kitchen)
+    assert building is not None
+    floor = building["floors"][0]
+    outlines = {r["id"]: r["points"] for r in floor["rooms"]}
+    building, problem = resketch_floor(building, floor["id"], outlines, TRACKED)
+    assert problem is None
+    assert decided_doors(building) == [["kitchen", "lounge"]]
+    assert guesses(assume_doors(building, BOTH)) == ["hall"]
+
+
+def shifted(x: float) -> list[list[float]]:
+    return [[x, 0.0], [x + 2, 0.0], [x + 2, 3.0], [x, 3.0]]
+
+
+@pytest.mark.parametrize("how", ["removed", "moved", "reshaped", "far room moved"])
+def test_a_guess_that_no_longer_leads_there_goes(how: str) -> None:
+    building = assumed(*BOTH)
+    if how == "removed":
+        removed = remove_room(building, "lounge", TRACKED)
+        assert removed is not None
+        after = removed[0]
+        assert guesses(after) == []
+        return
+    room, points = {
+        "moved": ("hall", shifted(9.0)),
+        "reshaped": ("hall", shifted(5.0)),
+        "far room moved": (
+            "lounge",
+            [[-9.0, 0.0], [-5.0, 0.0], [-5.0, 3.0], [-9.0, 3.0]],
+        ),
+    }[how]
+    after, problem = set_outline(building, room, points, False, CONTEXT)
+    assert problem is None
+    assert "hall" not in guesses(after)
+
+
+def test_a_guess_that_now_leads_to_another_room_goes() -> None:
+    # The lounge and kitchen swapped: the hall's door now opens on the kitchen.
+    swapped = {**RECTS, "lounge": RECTS["kitchen"], "kitchen": RECTS["lounge"]}
+    after = apply_rects(assumed(HALL_LOUNGE), swapped, [], CONTEXT)
+    assert openings(after) == []
+
+
+def test_a_real_door_is_never_dropped() -> None:
+    building, _, _ = set_opening(
+        sketched(),
+        {"room_id": "hall", "edge": 3, "offset": 1.5, "width": 0.8, "type": "door"},
+    )
+    after, problem = set_outline(building, "hall", shifted(9.0), False, CONTEXT)
+    assert problem is None
+    assert len(openings(after)) == 1
+
+
+@pytest.mark.parametrize(
+    ("offset", "moved"), [(0.45, False), (1.5, False), (0.45, True)]
+)
+def test_a_persons_door_takes_a_guesss_place(offset: float, moved: bool) -> None:
+    building = assumed(*BOTH)
+    given = {"room_id": "hall", "edge": 3, "offset": offset, "width": 0.6}
+    if moved:
+        # One of their own, on an outside wall, moved to the shared one.
+        building, mine, _ = set_opening(
+            building, {**given, "edge": 1, "offset": 1.5, "type": "door"}
+        )
+        assert mine is not None
+        assert guesses(building) == ["hall", "kitchen"]
+        given["id"] = mine["id"]
+    building, _, problem = set_opening(building, {**given, "type": "door"})
+    assert problem is None
+    assert guesses(building) == ["kitchen"]
+    assert len(openings(building)) == 2
+    # Nobody deleted the guess, so the pair isn't settled.
+    assert decided_doors(building) == []
+
+
+@pytest.mark.parametrize(
+    ("x", "left"), [(400, ["hall", "kitchen"]), (900, ["kitchen"])]
+)
+def test_a_save_with_no_doors_keeps_the_guesses_that_fit(
+    x: int, left: list[str]
+) -> None:
+    building = assumed(*BOTH)
+    rects = {**RECTS, "hall": [x, 0, 200, 300]}
+    assert guesses(apply_rects(building, rects, [], CONTEXT)) == left
+    assert guesses(apply_rects(building, rects, [], CONTEXT, new_guesses=True)) == []
 
 
 def test_guesses_say_nothing_about_neighbours() -> None:
@@ -273,3 +384,29 @@ async def test_the_commands_carry_them_there_and_back(
     plan = await call("")
     assert plan["decided_doors"] == [sorted([mine, other])]
     assert [o for f in plan["building"]["floors"] for o in f["openings"]] == []
+    # Sketched afresh: the pair is free again.
+    await call("/save", rooms={})
+    assert "decided_doors" not in await call("")
+    await call("/save", rooms=rooms, doors=[door(other, mine, 4.0, 1.5)])
+    # A sketch tab left open says nothing of doors, which isn't "none".
+    await call("/save", rooms=rooms)
+    plan = await call("")
+    [guess] = [o for f in plan["building"]["floors"] for o in f["openings"]]
+    assert guess["assumed"] is True
+    await call("/save", rooms=rooms, doors=[])
+    plan = await call("")
+    assert [o for f in plan["building"]["floors"] for o in f["openings"]] == []
+
+    floor = plan["building"]["floors"][0]
+    points = {r["id"]: r["points"] for r in floor["rooms"] if r["area_id"] == mine}
+    await call(
+        "/resketch_floor",
+        floor_id=floor["id"],
+        rooms=points,
+        openings=[],
+        measured=[],
+        doors=[door(other, mine, 4.0, 1.5)],
+    )
+    plan = await call("")
+    [guess] = [o for f in plan["building"]["floors"] for o in f["openings"]]
+    assert guess["assumed"] is True

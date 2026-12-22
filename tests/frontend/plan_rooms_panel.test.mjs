@@ -145,7 +145,7 @@ test("focus still owed goes to the element that replaces this one", () => {
 });
 
 test("re-sketching a floor sends what was counted, and is asked again if there's more", async () => {
-  const detail = { floor_id: "g", rooms: { a: [[0, 0], [1, 0], [1, 1]] }, openings: ["d"], measured: ["a"], seq: 7 };
+  const detail = { floor_id: "g", rooms: { a: [[0, 0], [1, 0], [1, 1]] }, openings: ["d"], measured: ["a"], doors: [], seq: 7 };
   const run = async (failure) => {
     const panel = page();
     let fetched = 0;
