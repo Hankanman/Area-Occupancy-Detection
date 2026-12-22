@@ -105,6 +105,7 @@ A selected room has these controls:
 - **Outdoor:** for a garden, drive or terrace. It's drawn in a quiet green with no walls, and the house is drawn over it. Doors and windows already on its walls are kept and still drawn. A tracked area still shows its occupancy. Rooms can't overlap, so a garden that goes all round a house is more than one room.
 - **Name** and **Rename:** for a room that is no area (an area's room takes the area's name).
 - **Remove from plan:** takes the room off, after saying how many doors and windows go with it. The area itself, and whether it's tracked, don't change.
+- **Re-sketch this floor**, beside a floor's name: puts its rooms back to the automatic sketch, after saying which doors, windows and measurements you'd lose. The sketch is put where the other floors say it lies, so one stray room comes back to the house. A device placed in one of those rooms moves with it, keeping its place within the room. Rooms that aren't tracked and other floors stay as they are. If something is added to lose while you're deciding, nothing changes and you're asked again. It can't be undone.
 
 After removing a tracked area, the tab keeps showing the plan as drawn, since the sketch shows every area. **Back to the sketch**, under the plan, returns to it, with your arrangement, and shows the area again. It's offered when nothing else on the plan needs the drawn view.
 

@@ -24,6 +24,15 @@ export const planStyle = sheet(`
   font-size: var(--ha-font-size-l, 16px); font-weight: var(--ha-font-weight-medium, 500);
   color: var(--primary-text-color); margin-block-end: var(--ha-space-3, 12px);
 }
+.floor-action { font: inherit; font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-normal, 400);
+  min-height: 32px; padding: 4px 8px; cursor: pointer; border: 0; background: none; color: var(--primary-color);
+  border-radius: var(--ha-border-radius-sm, 4px); }
+.floor-action:disabled { opacity: 0.5; cursor: default; }
+.floor-action:hover:enabled { background: var(--secondary-background-color); }
+.floor-action:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+.floor-title:has(.resketch) { flex-wrap: wrap; }
+.resketch { flex-basis: 100%; font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-normal, 400); }
+.resketch span { display: block; max-width: 70ch; }
 .floor-title ha-icon { --mdc-icon-size: 20px; color: var(--secondary-text-color); }
 .scroller { overflow-x: auto; padding-block-end: var(--ha-space-2, 8px); }
 /* A plan is a map, not text: left to right in every language, so the tiles

@@ -12,6 +12,8 @@ A position is where the device really is, so it need not be in any room. A
 placement belongs to its floor, not to a room: removing or reshaping a room
 leaves it where it is. Only a room moved whole takes what is in it along, as
 that corrects where the room was drawn, not where the device is within it.
+Sketching a floor afresh (#930) redraws its rooms, so what was in each keeps
+its place within it.
 
 ``building`` is a cleaned plan (clean_building) throughout, and is left
 alone: each change returns a new one.
@@ -156,6 +158,32 @@ def carry_placements(placements: list[Any], old: Outlines, new: Outlines) -> lis
                 }
         carried.append(item)
     return carried
+
+
+def refit_placements(placements: list[Any], old: Outlines, new: Outlines) -> list[Any]:
+    """A floor's placements after its rooms were sketched afresh (#930).
+
+    What was in a room keeps its place within it: the same share of the way
+    across and down. The rest is carried as ``carry_placements`` does.
+    """
+    refitted: list[Any] = []
+    for placement in dicts(placements):
+        x, z = number(placement.get("x")), number(placement.get("z"))
+        if x is None or z is None:
+            continue
+        room_id = room_at(old, x, z)
+        if room_id is None or old[room_id] == new[room_id]:
+            refitted.extend(carry_placements([placement], old, new))
+            continue
+        moved: dict[str, float] = {}
+        for axis, (key, value) in enumerate((("x", x), ("z", z))):
+            was = [p[axis] for p in old[room_id]]
+            now = [p[axis] for p in new[room_id]]
+            share = (value - min(was)) / ((max(was) - min(was)) or 1.0)
+            share = min(1.0, max(0.0, share))
+            moved[key] = round(min(now) + share * (max(now) - min(now)), 3) + 0.0
+        refitted.append({**placement, **moved})
+    return refitted
 
 
 def _same_entity(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool:

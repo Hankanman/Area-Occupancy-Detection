@@ -47,9 +47,11 @@ from .data.floor_plan import (
     find_room,
     for_page,
     migrate_v1,
+    more_to_lose,
     named_floor,
     rects_of,
     remove_room,
+    resketch_floor,
     set_outline,
 )
 from .data.neonplan import NEONPLAN_STORE_KEY, NeonPlanRead, parse_neonplan
@@ -519,6 +521,12 @@ async def _own_plan(
     return coordinator
 
 
+# Corners in metres (x right, z down), in order round the room.
+_OUTLINE: Final = vol.All(
+    [vol.All([vol.Coerce(float)], vol.Length(min=2, max=2))],
+    vol.Length(min=3, max=MAX_ROOM_POINTS),
+)
+
 _FLOOR_PLAN_OUTLINE_SCHEMA: VolDictType = {
     vol.Required("type"): f"{DOMAIN}/floor_plan/save_outline",
     # Which room: ``room_id``, else ``area_id``'s. Neither makes a new room
@@ -532,11 +540,7 @@ _FLOOR_PLAN_OUTLINE_SCHEMA: VolDictType = {
     vol.Optional("add", default=False): bool,
     # Left as it was when not given.
     vol.Optional("outdoor"): bool,
-    # Corners in metres (x right, z down), in order round the room.
-    vol.Required("points"): vol.All(
-        [vol.All([vol.Coerce(float)], vol.Length(min=2, max=2))],
-        vol.Length(min=3, max=MAX_ROOM_POINTS),
-    ),
+    vol.Required("points"): _OUTLINE,
     # Whether its walls' lengths were measured, not estimated.
     vol.Optional("measured", default=False): bool,
 }
@@ -652,6 +656,63 @@ async def ws_floor_plan_delete_room(
             "openings": openings,
         },
     )
+
+
+_FLOOR_PLAN_RESKETCH_SCHEMA: VolDictType = {
+    vol.Required("type"): f"{DOMAIN}/floor_plan/resketch_floor",
+    vol.Required("floor_id"): str,
+    # Each room to reset, by id, with its new corners in metres.
+    vol.Required("rooms"): vol.All({str: _OUTLINE}, vol.Length(min=1, max=500)),
+    # What the user was told would go: openings, and measured rooms, by id.
+    vol.Required("openings"): [str],
+    vol.Required("measured"): [str],
+}
+
+
+@websocket_command(_FLOOR_PLAN_RESKETCH_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_floor_plan_resketch_floor(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Put a floor's rooms back to the page's sketch (#930), in one save.
+
+    Their doors, windows and measurements go; everything else stays. Refused
+    if more would go than the page asked about.
+    """
+    if (coordinator := await _own_plan(hass, connection, msg)) is None:
+        return
+    outlines: dict[str, list[list[float]]] = {}
+    for room_id, corners in msg["rooms"].items():
+        points = clean_outline(corners)
+        if points is None:
+            connection.send_error(
+                msg["id"], "invalid_format", "The corners must lie within 1 km"
+            )
+            return
+        outlines[room_id] = points
+    tracked = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+    code = "invalid_format"
+    async with _floor_plan_lock(hass):
+        before = await _load_building(hass)
+        building, problem = resketch_floor(before, msg["floor_id"], outlines, tracked)
+        if problem is None and more_to_lose(
+            before,
+            msg["floor_id"],
+            set(outlines),
+            set(msg["openings"]),
+            set(msg["measured"]),
+        ):
+            code = "more_to_lose"
+            problem = "More would be lost by now: check the list again."
+        if problem is None:
+            await _floor_plan_store(hass).async_save(building)
+    if problem is not None:
+        connection.send_error(msg["id"], code, problem)
+        return
+    connection.send_result(msg["id"], {"floor_id": msg["floor_id"]})
 
 
 def finite(value: float) -> float:
@@ -902,6 +963,7 @@ FLOOR_PLAN_COMMANDS: Final = (
     ws_floor_plan_save,
     ws_floor_plan_save_outline,
     ws_floor_plan_delete_room,
+    ws_floor_plan_resketch_floor,
     ws_floor_plan_save_opening,
     ws_floor_plan_delete_opening,
     ws_floor_plan_save_placement,

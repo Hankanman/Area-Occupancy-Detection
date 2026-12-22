@@ -16,6 +16,7 @@ from custom_components.area_occupancy.data.floor_plan import (
 )
 from custom_components.area_occupancy.data.plan_placements import (
     carry_placements,
+    refit_placements,
     remove_placement,
     room_at,
     set_placement,
@@ -294,3 +295,31 @@ def test_one_stored_without_a_place_needs_one_before_anything_else() -> None:
     placed = set_placement(plan, {"id": "p", "x": 2, "rotation": 90})[1]
     assert placed is not None
     assert (placed["x"], placed["z"]) == (2, 1)
+
+
+def test_sketching_afresh_keeps_each_device_in_its_room() -> None:
+    """A reshaped room's devices keep their share of it (#930)."""
+
+    def box(x: float, z: float, w: float, d: float) -> list[list[float]]:
+        return [[x, z], [x + w, z], [x + w, z + d], [x, z + d]]
+
+    old = {"a": box(0, 0, 4, 2), "b": box(4, 0, 4, 2), "c": box(20, 0, 2, 2)}
+    new = {"a": box(10, 0, 2, 6), "b": box(12, 0, 4, 2), "c": box(20, 0, 2, 2)}
+    spots = {
+        "inside": (1, 1.5),
+        "on the outer wall": (4 - 4, 2),
+        "between a and b": (4, 1),
+        "outside": (30, 30),
+        "in a room that stayed": (21, 1),
+        "moved room": (7, 0.5),
+    }
+    placements = [{"id": k, "x": x, "z": z, "y": 1.0} for k, (x, z) in spots.items()]
+    got = {p["id"]: (p["x"], p["z"]) for p in refit_placements(placements, old, new)}
+    assert got == {
+        "inside": (10.5, 4.5),
+        "on the outer wall": (10.0, 6.0),
+        "between a and b": (4, 1),
+        "outside": (30, 30),
+        "in a room that stayed": (21, 1),
+        "moved room": (15.0, 0.5),
+    }

@@ -86,8 +86,12 @@ export function goesWith(floor, roomId) {
   const mine = (floor?.openings || []).filter((o) => o.room_id === roomId);
   const windows = mine.filter((o) => o.type === "window").length;
   const garage = mine.filter((o) => o.type === "garage").length;
+  // A doorless opening is a door by type only.
+  const open = mine.filter((o) => o.type !== "window" && o.type !== "garage" && o.style === "passage").length;
+  const doors = mine.length - windows - garage - open;
   const parts = [];
-  if (mine.length - windows - garage) parts.push(count(mine.length - windows - garage, "door"));
+  if (doors) parts.push(count(doors, "door"));
+  if (open) parts.push(count(open, "opening"));
   if (garage) parts.push(count(garage, "garage door"));
   if (windows) parts.push(count(windows, "window"));
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] || "";

@@ -3,6 +3,7 @@
 import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-plan-opening-edit.js";
 import { openingsLayer } from "./floor-plan-openings.js";
 import { focusedHandle, keptFloors, outlineBar, outlineLayer } from "./floor-plan-outline.js";
+import { floorControls, resketchLayer } from "./floor-plan-resketch.js";
 import { addSection, roomControls, roomEditLayer } from "./floor-plan-rooms.js";
 import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
 import { drawnFloors, notOnPlan, pathOf, planBounds, wallThickness } from "./plan-geometry.js";
@@ -65,8 +66,9 @@ export function renderDrawn(el) {
     const { width, height } = origin;
     const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
     const view = { floor, px, origin, wall, editing };
-    const title = floor.name
-      ? `<div class="floor-title">${floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${escape(floor.name)}</div>`
+    const controls = editing ? floorControls(el, floor) : "";
+    const title = floor.name || controls
+      ? `<div class="floor-title">${floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${escape(floor.name)}${controls}</div>`
       : "";
     return `
         <section class="floor">
@@ -261,7 +263,7 @@ const roomsLayer = {
  * The editors stay on top: while they are on, the shape editor takes every key
  * and press the door and window editor above it leaves.
  */
-export const DRAWN_LAYERS = [groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer];
+export const DRAWN_LAYERS = [groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer];
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {

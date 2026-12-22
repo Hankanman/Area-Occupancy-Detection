@@ -33,7 +33,7 @@ const edgePoint = (a, to, origin) => {
 /** The sketch: rooms to scale where floor-layout.js puts them, one plan per floor. */
 export function renderSketch(el) {
   const plan = el._plan;
-  const floors = floorsOf(el);
+  const floors = floorsOf(el._plan);
   const layouts = layout(el, floors);
   const nameOf = new Map(plan.areas.map((r) => [r.area_id, r.area_name]));
   const measuredSet = measuredRooms(el);
@@ -340,8 +340,8 @@ export function sketchPointerDown(el, event) {
   tile.addEventListener("pointercancel", up);
 }
 
-function floorsOf(el) {
-  const plan = el._plan;
+/** The areas by floor, as the sketch lays them out. */
+export function floorsOf(plan) {
   const groups = new Map();
   for (const f of plan.floors) groups.set(f.floor_id, { ...f, rooms: [] });
   for (const r of plan.areas) {

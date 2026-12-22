@@ -150,7 +150,7 @@ NeonPlan's placements have no `id`, so one is made from the floor and entity whe
 
 Identifiers, addresses and serial numbers aren't sent as fields. Names, makers and models are cleaned of the device's own identifiers (those with a digit), connections and serial number, and of anything that looks like an address. That is best effort: a name is free text, and `entity_id` is sent as it is.
 
-A placement belongs to its floor, not to a room. A room moved as a whole takes the devices in it along, because that corrects where the room was drawn; one on a wall between rooms goes when they all move the same way. A room reshaped or removed leaves them where they are, so no edit ever loses one; one left outside every room is read with no room.
+A placement belongs to its floor, not to a room. A room moved as a whole takes the devices in it along, because that corrects where the room was drawn; one on a wall between rooms goes when they all move the same way. A room reshaped or removed leaves them where they are, so no edit ever loses one; one left outside every room is read with no room. Sketching a floor afresh is the exception: what was in a room keeps its place within the new outline.
 
 ### Kinds and radios
 

@@ -64,6 +64,7 @@ const FLOOR_PLAN_OUTLINE = "area_occupancy/floor_plan/save_outline";
 const FLOOR_PLAN_OPENING = "area_occupancy/floor_plan/save_opening";
 const FLOOR_PLAN_DELETE_OPENING = "area_occupancy/floor_plan/delete_opening";
 const FLOOR_PLAN_DELETE_ROOM = "area_occupancy/floor_plan/delete_room";
+const FLOOR_PLAN_RESKETCH = "area_occupancy/floor_plan/resketch_floor";
 const AREA = "area_occupancy/area";
 const SETUP = "area_occupancy/area/setup";
 const SETUP_SAVE = "area_occupancy/area/setup/save";
@@ -1287,6 +1288,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._content.addEventListener("opening-save", (event) => this._saveOpening(event.detail ?? {}));
     this._content.addEventListener("opening-delete", (event) => this._deleteOpening(event.detail ?? {}));
     this._content.addEventListener("room-delete", (event) => this._deleteRoom(event.detail ?? {}));
+    this._content.addEventListener("floor-resketch", (event) => this._resketchFloor(event.detail ?? {}));
     this._content.addEventListener("wa-tab-show", (event) => {
       if (!event.target.classList.contains("area-picker")) return;
       this._selectArea(event.detail?.name);
@@ -2845,6 +2847,21 @@ class AreaOccupancyPanel extends HTMLElement {
     await this._changePlan({ type: FLOOR_PLAN_DELETE_ROOM, room_id: roomId }, seq);
   }
 
+  /** Put a floor's rooms back to the sketch (#930), in one save. */
+  async _resketchFloor({ floor_id: floorId, rooms, openings, measured, seq }) {
+    if (!floorId || !rooms) return;
+    // A door on a room that stays may have led into one that moves.
+    this._plan.reshaped = true;
+    let more = false;
+    await this._changePlan({ type: FLOOR_PLAN_RESKETCH, floor_id: floorId, rooms, openings, measured }, seq, undefined, (err) => {
+      this._plan.reshaped = false;
+      more = err.code === "more_to_lose";
+    });
+    if (!more) return;
+    await this._fetchPlan();
+    this._planElement()?.askAgain(floorId, seq);
+  }
+
   /** Place a door or window, or keep a change to one; the server checks it. */
   async _saveOpening({ opening, seq }) {
     if (!opening) return;
@@ -2859,7 +2876,7 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   /** Send one change from the plan's editors, then show the plan as saved. */
-  async _changePlan(message, seq, kept) {
+  async _changePlan(message, seq, kept, refused) {
     const state = this._plan;
     state.revision = (state.revision ?? 0) + 1;
     state.saving = (state.saving ?? 0) + 1;
@@ -2867,6 +2884,7 @@ class AreaOccupancyPanel extends HTMLElement {
       const reply = await this._hass.callWS(message);
       kept?.(reply);
     } catch (err) {
+      refused?.(err);
       // A change to one room is replaced by a later one; nothing else is.
       const replaced = message.type === FLOOR_PLAN_OUTLINE && Boolean(message.room_id);
       this._planElement()?.outlineRefused(errorText(err), seq, !replaced);
