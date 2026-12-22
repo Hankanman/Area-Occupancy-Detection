@@ -151,10 +151,12 @@ async def save_pictures(hass: HomeAssistant, building: dict[str, Any]) -> bool:
     HA's Store logs a write that fails and returns as if it hadn't, so the
     pictures are read back before any file is let go.
     """
+    # Asked before saving: a stopping HA holds a save for its last write, and
+    # a change refused here mustn't be written then. No await in between.
+    if hass.state is CoreState.stopping:
+        return False
     store = _floor_plan_store(hass)
     await store.async_save(building)
-    if hass.state is CoreState.stopping:
-        return False  # held for the last write, not on disk yet
     return pictures_by_floor(await store.async_load() or {}) == pictures_by_floor(
         building
     )

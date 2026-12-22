@@ -236,6 +236,37 @@ svg.drawn { display: block; overflow: visible; }
 .legend .k-outdoor { background: color-mix(in srgb, var(--green-color, #4caf50) 13%, var(--card-background-color, #fff));
   border-color: color-mix(in srgb, var(--green-color, #4caf50) 55%, var(--card-background-color, #fff)); }
 .legend .k-untracked { background: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
+/* A picture of the real plan under the floor (#941): the rooms let it show. */
+svg.picture { pointer-events: none; }
+.with-picture .room path { fill-opacity: 0.15; }
+/* Someone there still shows, through a picture. */
+.with-picture .room:is(.s-active, .s-still, .s-occupied) path { fill-opacity: 0.45; }
+.with-picture .walls path { stroke-opacity: 0.25; }
+/* While it's being placed, its lines show through the outer walls. */
+.with-picture.tracing .walls path { stroke-opacity: 0.06; }
+/* Names stay readable over whatever is drawn under them. */
+.with-picture .room text { paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 4px; }
+.picture-panel .what { flex-direction: column; align-items: flex-start; gap: 2px; }
+.picture-note { flex-basis: 100%; color: var(--error-color, #db4437); }
+.picture-edit .o-picture { fill: transparent; stroke: var(--primary-color); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.picture-edit .o-picture.picking { cursor: crosshair; }
+.picture-edit .o-picture.moving { cursor: move; touch-action: none; fill: color-mix(in srgb, var(--primary-color) 8%, transparent); }
+.picture-edit .o-picture:focus { outline: none; }
+.picture-edit .o-picture:focus-visible { stroke-width: 3; stroke-dasharray: none; }
+.picture-edit .o-span { stroke: var(--primary-color); stroke-width: 2; pointer-events: none; }
+/* A ring with the place itself left clear, so the wall's end can be seen. */
+.picture-edit .o-point { cursor: grab; touch-action: none; }
+.picture-edit .o-dot { fill: var(--primary-color); fill-opacity: 0.15; stroke: var(--primary-color); stroke-width: 2; }
+/* At least 28 px across on screen, however far the plan is zoomed out. */
+.picture-edit .o-grab { fill: none; stroke: transparent; stroke-width: var(--handle-width, 28); pointer-events: stroke; }
+.picture-edit .o-point:focus { outline: none; }
+.picture-edit .o-point:focus-visible .o-dot { fill-opacity: 0.45; stroke-width: 3; }
+.picture-edit .o-name { font-family: inherit; font-size: 13px; font-weight: 700; fill: var(--primary-color); text-anchor: middle;
+  paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 4px; pointer-events: none; }
+.picture-panel { margin-block: var(--ha-space-2, 8px) 0; }
+.picture-panel input[type="file"] { width: auto; max-width: 100%; height: auto; }
+.picture-panel input[type="range"] { width: 10em; padding: 0; border: 0; }
+.editor label.check input { width: 18px; height: 18px; }
 @media (prefers-reduced-motion: reduce) {
   .room path { transition: none; }
   .tile { transition: none; }

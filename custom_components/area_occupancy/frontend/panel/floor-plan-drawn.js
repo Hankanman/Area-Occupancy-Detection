@@ -3,13 +3,14 @@
 import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-plan-opening-edit.js";
 import { openingsLayer } from "./floor-plan-openings.js";
 import { focusedHandle, keptFloors, outlineBar, outlineLayer } from "./floor-plan-outline.js";
+import { pictureEditLayer, pictureLayer } from "./floor-plan-picture.js";
 import { floorControls, resketchLayer } from "./floor-plan-resketch.js";
 import { addSection, roomControls, roomEditLayer } from "./floor-plan-rooms.js";
 import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
-import { drawnFloors, notOnPlan, pathOf, planBounds, wallThickness } from "./plan-geometry.js";
+import { bounds, drawnFloors, notOnPlan, pathOf, wallThickness } from "./plan-geometry.js";
 
 /** The boxes whose typing a redraw must keep. */
-const TYPED = ["length", "opening-width", "room-name", "add-name"];
+const TYPED = ["length", "opening-width", "room-name", "add-name", "picture-length", "picture-rotation"];
 
 /** Space round each floor while it's edited, to drag a room into (metres). */
 const EDIT_MARGIN = 1.5;
@@ -30,7 +31,8 @@ export function renderDrawn(el) {
       ? { name: typing.name, value: typing.value, wall: el._outlineWall, opening: el._opening, room: el._outlineRoom }
       : null;
   // `_owed`: focus sent somewhere that couldn't take it yet.
-  const focusAfter = typed ? null : el._focusAfter ?? (editing ? (focusedHandle(el) ?? el._owed) : null);
+  const due = editing ? DRAWN_LAYERS.map((layer) => layer.focus?.(el)).find(Boolean) : null;
+  const focusAfter = typed ? null : due ?? el._focusAfter ?? (editing ? (focusedHandle(el) ?? el._owed) : null);
   el._focusAfter = null;
   // The room and the opening being edited, as they're being drawn.
   const shaped = el._outlinePoints
@@ -40,7 +42,8 @@ export function renderDrawn(el) {
       }))
     : keptFloors(el);
   const building = editing ? { ...plan.building, floors: withDraft(el, shaped) } : plan.building;
-  const floors = drawnFloors(building, plan.areas, plan.floors);
+  // A floor kept only for a hidden picture has nothing to show outside the editor.
+  const floors = drawnFloors(building, plan.areas, plan.floors).filter((f) => editing || f.rooms.length || !f.picture?.hidden);
   // The outside walls, drawn outward from the outlines, and the room they
   // need round the plan.
   const wall = wallThickness(plan.building);
@@ -53,7 +56,7 @@ export function renderDrawn(el) {
     // While something is dragged the frame stays put: one that followed the
     // rooms would slide the plan about under the pointer.
     if (!el._dragging || !el._frames[floor.id]) {
-      const own = planBounds([floor]);
+      const own = bounds([...floor.rooms.flatMap((r) => r.points), ...DRAWN_LAYERS.flatMap((layer) => layer.points?.(el, floor) ?? [])]);
       const margin = Math.max(wall, ...DRAWN_LAYERS.map((layer) => layer.margin?.(floor, wall) ?? 0)) + (editing ? EDIT_MARGIN : 0);
       el._frames[floor.id] = {
         x: own.minX - margin,
@@ -66,7 +69,7 @@ export function renderDrawn(el) {
     const { width, height } = origin;
     const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
     const view = { floor, px, origin, wall, editing };
-    const controls = editing ? floorControls(el, floor) : "";
+    const controls = editing ? floorControls(el, floor) + DRAWN_LAYERS.map((layer) => layer.title?.(el, floor) ?? "").join("") : "";
     const title = floor.name || controls
       ? `<div class="floor-title">${floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${escape(floor.name)}${controls}</div>`
       : "";
@@ -75,7 +78,7 @@ export function renderDrawn(el) {
           ${title}
           <div class="scroller">
             <div class="plan" data-floor="${escape(floor.id)}" data-width="${width}" style="width:${width}px; height:${height}px">
-              <svg class="drawn" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+              <svg class="drawn${floor.picture && !floor.picture.hidden ? ` with-picture${el._pic?.open === floor.id ? " tracing" : ""}` : ""}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
                 <defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
                   <rect width="7" height="7" fill="var(--card-background-color, #fff)"></rect>
                   <line class="hatch-lines" x1="0" y1="0" x2="0" y2="7"></line></pattern></defs>
@@ -84,6 +87,7 @@ export function renderDrawn(el) {
               <svg class="links pulses" width="${width}" height="${height}" aria-hidden="true"></svg>
             </div>
           </div>
+          ${DRAWN_LAYERS.map((layer) => layer.below?.(el, floor) ?? "").join("")}
         </section>`;
   });
   const missing = notOnPlan(plan.building, plan.areas);
@@ -106,6 +110,7 @@ export function renderDrawn(el) {
   el.shadowRoot.innerHTML = `
       ${el._bar ?? ""}
       <div class="floors">${html.join("")}</div>
+      ${editing ? DRAWN_LAYERS.map((layer) => layer.foot?.(el, floors) ?? "").join("") : ""}
       ${offplan}
       <div class="legend">
         <span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Someone moving</span>
@@ -254,6 +259,12 @@ const roomsLayer = {
  *   of its own. `view` is {floor (from drawnFloors), px ([x, z] metres to
  *   pixels), origin, wall (thickness, metres), editing}.
  * - `margin(floor, wall)`: metres it needs drawn round the floor's rooms.
+ * - `points(el, floor)`: places ([x, z] metres) the floor's frame must take
+ *   in besides its rooms.
+ * - `title(el, floor)` and `below(el, floor)`: controls beside the floor's
+ *   name and under its plan.
+ * - `foot(el, floors)`: controls under all the floors drawn, while editing.
+ * - `focus(el)`: a selector for what should have focus now, or null.
  * - `update(el)`: the live areas (el._live) changed, or the plan was redrawn.
  * - `states(el)`: Home Assistant's states (el._hass) changed, or a redraw.
  * - `click`, `change`, `input`, `key` and `pointerdown`, each `(el, event)`: true when
@@ -263,7 +274,7 @@ const roomsLayer = {
  * The editors stay on top: while they are on, the shape editor takes every key
  * and press the door and window editor above it leaves.
  */
-export const DRAWN_LAYERS = [groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer];
+export const DRAWN_LAYERS = [pictureLayer, groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer];
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {

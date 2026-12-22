@@ -77,9 +77,45 @@ NeonPlan allows extra keys on every item, so AOD's additions live alongside Neon
 - **`outdoor`** on a room: it is outside, such as a garden or a drive (NeonPlan's name for the same, see [Rooms](#rooms)).
 - **`dismissed_neighbours`** on the building: neighbour suggestions the user dismissed (see below).
 - **`removed_areas`** on the building: AOD areas whose last room has been taken off the plan. An area is listed only while it has no room: saving one for it drops it, and **Auto arrange** (saving an empty plan) or `forget_removed` on `floor_plan/save` clears the list. An area AOD didn't track when its room was removed is never listed. The list isn't sent to the page; the `floor_plan` reply says `areas_removed: true` while one of AOD's areas is listed, and the tab then draws the plan itself rather than its sketch, which would show the area again.
-- **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics. The page gets an allowlist of the plan: floors, rooms (id, name, area, outline, measured, outdoor), openings by their drawing fields, and the settings north, wall sizes, grid and units. Placements are sent once, as their own list (see [Devices](#devices)). Anything else, a NeonPlan plan's surroundings, presence and energy included, stays in Home Assistant.
+- **`plan_image`** on a floor: a picture of the real plan under it (see [Floor pictures](#floor-pictures)).
+- **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics. The page gets an allowlist of the plan: floors, rooms (id, name, area, outline, measured, outdoor), openings by their drawing fields, each floor's `plan_image` (to administrators only), and the settings north, wall sizes, grid and units. Placements are sent once, as their own list (see [Devices](#devices)). Anything else, a NeonPlan plan's surroundings, presence and energy included, stays in Home Assistant.
 
 Fields AOD doesn't use (furniture, styles, roofs) are kept through AOD's saves.
+
+## Floor pictures
+
+A floor may hold one picture to trace over:
+
+```json
+"plan_image": {
+  "media_content_id": "media-source://media_source/local/area_occupancy/floor_plans/plan-0f8e…c2.png",
+  "x": -1.117,
+  "z": -0.162,
+  "scale": 0.007302881,
+  "rotation": 356.3,
+  "opacity": 0.5
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `media_content_id` | The file in Home Assistant's local media library. Attach it, or resolve it to a signed address, as any media. |
+| `x`, `z` | Where the picture's top-left corner is, in the plan's metres. |
+| `scale` | Metres to one of the picture's pixels. |
+| `rotation` | Degrees clockwise about that top-left corner. |
+| `opacity` | 0.05 to 1. |
+| `hidden` | `true`, or absent. |
+
+So the pixel `(u, v)` is at `(x, z)` plus `(u·scale, v·scale)` turned by `rotation`.
+
+The file is in the media library, so **any signed-in user can find and fetch it there**; only the Floor plan tab is limited to administrators. It is left out of the [public plan document](floor-plan-api.md). The page sends it, and the websocket commands change it, for administrators only:
+
+- `POST /api/area_occupancy/floor_plan/image?floor_id=…&x=…&z=…&scale=…`, with the file's bytes as the body: PNG, JPEG or WebP, judged by its first bytes (the server doesn't decode it), at most 10 MB. `floor_id` is a floor of the plan, a Home Assistant floor or `aod-home`; one with no room yet is added. It is written under a random name and put on the floor, and the picture it replaces is deleted. AOD uses this rather than Home Assistant's media upload, which takes the client's word for a file's type and writes over a file of the same name.
+- `area_occupancy/floor_plan/set_image` with `floor_id` and any of `x`, `z`, `scale`, `rotation`, `opacity`, `hidden`.
+- Both commands take the `media_content_id` the change was made on, and answer `replaced` if the floor's picture is no longer that one.
+- `area_occupancy/floor_plan/remove_image` with `floor_id`. The reply's `deleted` says whether the file went: only one AOD uploaded, that no other floor uses.
+
+No file is deleted until the plan without it is on disk: if the save fails, the upload answers 500 and the commands `save_failed`, and nothing changes.
 
 ## Rooms
 

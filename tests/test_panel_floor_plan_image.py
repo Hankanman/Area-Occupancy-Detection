@@ -21,7 +21,9 @@ from custom_components.area_occupancy.panel_floor_plan import plan_change
 from custom_components.area_occupancy.panel_floor_plan_image import (
     FloorPlanImageView,
     _unlink,
+    _write,
 )
+from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import area_registry as ar, floor_registry as fr
 from homeassistant.helpers.storage import Store
@@ -478,7 +480,7 @@ async def test_the_view_is_registered_once(hass: HomeAssistant, plan: Any) -> No
 
 
 async def test_nothing_is_deleted_while_home_assistant_stops(
-    hass: HomeAssistant, plan: Any
+    hass: HomeAssistant, plan: Any, hass_storage: dict[str, Any]
 ) -> None:
     call, http, floor, media = plan
     assert (await _upload(http, floor, PNG))[0] == 200
@@ -488,6 +490,35 @@ async def test_nothing_is_deleted_while_home_assistant_stops(
         # The plan is only written as HA finishes: until then the file stays.
         reply = await call("/remove_image", floor_id=floor)
         assert reply["error"]["code"] == "save_failed"
+        # An upload already under way when HA starts to stop.
+        hass.set_state(running)
+
+        def stop_while_writing(base: Path, name: str, data: bytes) -> None:
+            _write(base, name, data)
+            hass.set_state(CoreState.stopping)
+
+        with patch(f"{MODULE}._write", stop_while_writing):
+            assert (await _upload(http, floor, JPEG))[0] == 500
         assert len(_files(media)) == 1
+        # Nothing was left for the last write to save.
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE)
+        await hass.async_block_till_done()
+        assert _stored(hass_storage)["media_content_id"].endswith(".png")
     finally:
         hass.set_state(running)
+
+
+async def test_a_change_to_a_replaced_picture_is_refused(plan: Any) -> None:
+    call, http, floor, media = plan
+    _, body = await _upload(http, floor, PNG)
+    old = body["plan_image"]["media_content_id"]
+    _, body = await _upload(http, floor, JPEG)
+    new = body["plan_image"]["media_content_id"]
+    for command, fields in (("/set_image", {"x": 3}), ("/remove_image", {})):
+        reply = await call(command, floor_id=floor, media_content_id=old, **fields)
+        assert reply["error"]["code"] == "replaced"
+    image = (await call())["result"]["building"]["floors"][0]["plan_image"]
+    assert (image["media_content_id"], image["x"]) == (new, 1.5)
+    assert len(_files(media)) == 1
+    reply = await call("/set_image", floor_id=floor, media_content_id=new, x=3)
+    assert reply["result"]["plan_image"]["x"] == 3.0

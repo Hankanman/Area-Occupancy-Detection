@@ -41,7 +41,7 @@ const MIN_SCALE = 0.55;
 const ROW_SCALE = 0.7;
 
 /** What a finger drags in the editor, rather than scrolling the page. */
-const DRAG_HANDLES = ".o-opening, .o-wall, .o-corner, .room.selected[data-room-id]";
+const DRAG_HANDLES = ".o-opening, .o-wall, .o-corner, .o-point, .o-picture.moving, .room.selected[data-room-id]";
 
 class AodFloorPlan extends HTMLElement {
   constructor() {
@@ -77,6 +77,7 @@ class AodFloorPlan extends HTMLElement {
     this._resketch = null; // the floor asked about before it's sketched again
     this._addName = ""; // the new room being named, and the floors picked
     this._addFloor = this._areaFloor = null;
+    this._pic = {}; // the picture controls' state (floor-plan-picture.js)
     this._frames = {}; // floor id -> where the drawn floor starts, in metres
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
@@ -147,6 +148,7 @@ class AodFloorPlan extends HTMLElement {
       // A plan fetched again holds what was saved: draw from it.
       this._outlinePoints = null;
       this._openingDraft = null;
+      this._pic = { ...this._pic, draft: null };
       // What the change did that its maker may not have meant, said once.
       if (plan?.notice) {
         // After a refusal's reason, if one is showing, not instead of it.
@@ -176,6 +178,7 @@ class AodFloorPlan extends HTMLElement {
     this._kept.clear();
     this._outlineCorner = this._outlineWall = null;
     this._opening = this._openingDraft = null;
+    this._pic = {};
     this._note = "";
     if (this._plan) this._render();
   }
@@ -186,7 +189,7 @@ class AodFloorPlan extends HTMLElement {
 
   /** Mid-drag, or typing or choosing in the editor's bar: not to be replaced now. */
   get busy() {
-    return Boolean(this._dragging || this.shadowRoot.activeElement?.matches?.(".editor input, .editor select, .add-rooms input, .add-rooms select"));
+    return Boolean(this._dragging || this.shadowRoot.activeElement?.matches?.(".editor input:not([type=file], [type=checkbox]), .editor select, .add-rooms input, .add-rooms select"));
   }
 
   /**
@@ -207,6 +210,7 @@ class AodFloorPlan extends HTMLElement {
       adding: [this._addName, this._addFloor, this._areaFloor],
       focus: this._focusAfter ?? focusedHandle(this) ?? this._owed,
       seq: this._saveSeq,
+      pic: this._pic,
     };
   }
 
@@ -224,6 +228,7 @@ class AodFloorPlan extends HTMLElement {
     [this._addName, this._addFloor, this._areaFloor] = value.adding ?? ["", null, null];
     this._focusAfter = value.focus ?? null;
     this._saveSeq = value.seq;
+    this._pic = value.pic ?? {};
   }
 
   /**
@@ -250,6 +255,7 @@ class AodFloorPlan extends HTMLElement {
         }
       }
       this._outlinePoints = this._openingDraft = null;
+      this._pic = { ...this._pic, draft: null };
     }
     this._note = message;
     if (this._plan) this._render();

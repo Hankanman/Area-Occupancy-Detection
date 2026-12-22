@@ -1284,6 +1284,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._content.addEventListener("rooms-changed", (event) =>
       this._savePlan(event.detail?.rooms ?? {}, event.detail?.measured ?? [])
     );
+    this._content.addEventListener("picture-change", (event) => this._changePlan(event.detail.send, event.detail.seq));
     this._content.addEventListener("outline-save", (event) => this._saveOutline(event.detail ?? {}));
     this._content.addEventListener("opening-save", (event) => this._saveOpening(event.detail ?? {}));
     this._content.addEventListener("opening-delete", (event) => this._deleteOpening(event.detail ?? {}));
@@ -1393,14 +1394,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._syncAreaPicker(!notice && this._tab === "area");
     requestAnimationFrame(() => requestAnimationFrame(() => (content.style.minHeight = "")));
     const plan = this._planElement();
-    if (plan) {
-      // Areas first: a plan given its rooms then notes no movement.
-      plan.areas = this._data?.areas ?? [];
-      plan.outlines = Boolean(this._plan.outlines);
-      plan.selection = selection;
-      plan.plan = this._plan.data;
-      plan.editing = this._plan.editing;
-    }
+    if (plan) this._fillPlan(plan, selection);
     this._updateLiveProperties();
     // The timeline's SVG mirrors in a right-to-left layout (see timelineCss).
     // Read from the content, which is always rendered: a chart inside a
@@ -2881,7 +2875,8 @@ class AreaOccupancyPanel extends HTMLElement {
     state.revision = (state.revision ?? 0) + 1;
     state.saving = (state.saving ?? 0) + 1;
     try {
-      const reply = await this._hass.callWS(message);
+      // A function sends its own, as a picture's upload does (#941).
+      const reply = await (typeof message === "function" ? message() : this._hass.callWS(message));
       kept?.(reply);
     } catch (err) {
       refused?.(err);
@@ -3237,6 +3232,18 @@ class AreaOccupancyPanel extends HTMLElement {
           </table></div>
         </div>
       </ha-card>`;
+  }
+
+  /** Hand a new floor plan element everything it draws from. */
+  _fillPlan(plan, selection) {
+    // Home Assistant first: the editor lists its floors as it draws.
+    if (this._hass) plan.hass = this._hass;
+    // Areas next: a plan given its rooms then notes no movement.
+    plan.areas = this._data?.areas ?? [];
+    plan.outlines = Boolean(this._plan.outlines);
+    plan.selection = selection;
+    plan.plan = this._plan.data;
+    plan.editing = this._plan.editing;
   }
 
   /** Set the object properties HA's elements read (never attributes). */
