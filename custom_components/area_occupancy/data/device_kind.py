@@ -35,7 +35,7 @@ RADIO_KINDS: Final = frozenset(KINDS[:5])
 SENSING_DEFAULTS: Final[dict[str, tuple[float, float]]] = {
     "motion": (110.0, 7.0),
     "presence": (120.0, 6.0),
-    "camera": (90.0, 8.0),
+    "camera": (90.0, 10.0),
 }
 
 _ENVIRONMENT: Final = frozenset(

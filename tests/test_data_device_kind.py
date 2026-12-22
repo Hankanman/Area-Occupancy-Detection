@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from custom_components.area_occupancy.data.device_kind import DeviceFacts, suggest_kind
+from custom_components.area_occupancy.data.device_kind import (
+    SENSING_DEFAULTS,
+    DeviceFacts,
+    suggest_kind,
+)
 
 
 @pytest.mark.parametrize(
@@ -38,3 +42,12 @@ def test_suggested_kinds(
     kind: str,
 ) -> None:
     assert suggest_kind(DeviceFacts(entities, radios, sensing=sensing)) == kind
+
+
+def test_assumed_cones() -> None:
+    """The field of view (degrees) and range (m) #938 assumes by kind."""
+    assert SENSING_DEFAULTS == {
+        "motion": (110, 7),
+        "presence": (120, 6),
+        "camera": (90, 10),
+    }
