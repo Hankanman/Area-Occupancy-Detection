@@ -43,8 +43,8 @@ from .data.osm_outline import (
 )
 from .panel_floor_plan import neonplan_is_source, plan_change, save_plan
 
-# THE OWNER'S TO DECIDE. A worldwide public instance whose published policy
-# allows use by apps; see docs/docs/technical/floor-plan-format.md.
+# A default must cover the whole world, and its published policy must allow
+# use by apps; see docs/docs/technical/floor-plan-format.md.
 DEFAULT_SERVER: Final = "https://overpass.private.coffee/api/interpreter"
 USER_AGENT: Final = (
     f"AreaOccupancyDetection/{DEVICE_SW_VERSION} "
