@@ -12,6 +12,9 @@ export const ZOOM = 14;
 const T = 4096;
 /** Pieces of one wall can differ by this much either side of an edge. */
 const SNAP = 2;
+/** As far as a rounded crossing of a tile's edge can be off its wall. */
+const ROUNDED = 1.5;
+/** Tiles kept: beyond this the one longest unwanted goes. */
 const MAX_TILES = 40;
 const MIN_M2 = 10;
 const MAX_M2 = 5000;
@@ -102,10 +105,16 @@ function trace(edges) {
       };
       edge = (from.get(String(b)) ?? []).filter((e) => !used.has(e)).sort((p, q) => turn(q) - turn(p))[0];
     }
-    // Corners left on a straight wall by the join say nothing.
+    // Corners left on a straight wall by the join say nothing. Where a slanted
+    // wall crossed a tile's edge, the crossing was rounded to the grid, so it
+    // may sit a unit off the wall. That's a point on a grid line with neither
+    // wall running along the line: one that does is a corner of the building.
     const corners = loop.filter((p, i) => {
       const [a, b] = [loop[(i + loop.length - 1) % loop.length], loop[(i + 1) % loop.length]];
-      return (p[0] - a[0]) * (b[1] - p[1]) !== (p[1] - a[1]) * (b[0] - p[0]);
+      const cross = (p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0]);
+      const along = (q) => [0, 1].some((axis) => p[axis] % T === 0 && q[axis] === p[axis]);
+      const crossing = (p[0] % T === 0 || p[1] % T === 0) && !along(a) && !along(b);
+      return Math.abs(cross) > (crossing ? ROUNDED * Math.hypot(b[0] - a[0], b[1] - a[1]) : 0);
     });
     if (corners.length >= 3) loops.push(corners);
   }
@@ -203,6 +212,11 @@ export class Buildings {
     return this._tiles.has(`${x},${y}`);
   }
 
+  drop(x, y) {
+    this._tiles.delete(`${x},${y}`);
+    this._all = null;
+  }
+
   add(x, y, polygons, extent) {
     const [x0, y0] = [x * T, y * T];
     const pieces = [];
@@ -296,13 +310,23 @@ export class BuildingTiles {
     this._url = url;
     this._fetch = fetch;
     this._token = null;
-    this._loading = new Map();
+    this._loading = new Map(); // least recently wanted first
+    this._gone = false;
+  }
+
+  /** Nothing is asked for from here on: the user has said stop. */
+  destroy() {
+    this._gone = true;
   }
 
   async _get(x, y) {
     const count = 2 ** ZOOM;
     const path = `/api/map_tiles/vector/${ZOOM}/${((x % count) + count) % count}/${y}.mvt`;
-    const ask = async () => this._fetch(this._url(`${path}?token=${encodeURIComponent((await this._token).token)}`));
+    const ask = async () => {
+      const { token } = await this._token;
+      if (this._gone) throw new Error("closed");
+      return this._fetch(this._url(`${path}?token=${encodeURIComponent(token)}`));
+    };
     this._token ??= this._getToken();
     const used = this._token;
     let reply = await ask();
@@ -319,21 +343,41 @@ export class BuildingTiles {
 
   /** Have these tiles. One that failed stays failed until `retry`. */
   need(tiles) {
+    if (this._gone) return Promise.reject(new Error("closed"));
+    const wanted = new Set(tiles.map(String));
     return Promise.all(
       tiles.map(([x, y]) => {
         const key = `${x},${y}`;
-        if (!this._loading.has(key)) {
-          if (this._loading.size >= MAX_TILES) return Promise.reject(new Error("too many tiles"));
-          const loading = this._get(x, y).catch((err) => {
-            loading.failed = true;
-            this._token = null;
-            throw err;
-          });
-          this._loading.set(key, loading);
+        let loading = this._loading.get(key);
+        if (loading) this._loading.delete(key);
+        else {
+          this._makeRoom(wanted);
+          loading = this._get(x, y).then(
+            () => {
+              loading.done = true;
+            },
+            (err) => {
+              loading.done = loading.failed = true;
+              this._token = null;
+              throw err;
+            }
+          );
         }
-        return this._loading.get(key);
+        this._loading.set(key, loading);
+        return loading;
       })
     );
+  }
+
+  _makeRoom(wanted) {
+    if (this._loading.size < MAX_TILES) return;
+    // One still on its way would only arrive again.
+    for (const [key, loading] of this._loading) {
+      if (!loading.done || wanted.has(key)) continue;
+      this._loading.delete(key);
+      this.buildings.drop(...key.split(",").map(Number));
+      return;
+    }
   }
 
   retry() {

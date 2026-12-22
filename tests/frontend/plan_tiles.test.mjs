@@ -146,7 +146,7 @@ test("pieces a unit or two apart at the edge still meet", () => {
   assert.equal(store.all().length, 1);
   // With no sliver of a step left in either wall.
   const [ring] = store.all()[0].rings;
-  assert.equal(ring.length, 6, `${offset(ring)}`);
+  assert.equal(ring.length, 4, `${offset(ring)}`);
 });
 
 /** Tiles served from a made-up world, counting what was asked for. */
@@ -213,10 +213,63 @@ test("an expired token is fetched again once, and a failed tile is asked for aga
   assert.ok(await refused.tiles.pick(...place(2010, 2010)));
 });
 
-test("tiles asked for are bounded", async () => {
-  const { tiles, asked } = served([]);
-  await assert.rejects(tiles.need(Array.from({ length: 41 }, (_, i) => [TX + i, TY])), /too many/);
+test("beyond forty tiles the one longest unwanted goes, and picking goes on", async () => {
+  const { tiles, asked } = served([house]);
+  for (let i = 0; i < 40; i += 1) await tiles.need([[TX + i, TY]]);
+  // Wanted again, so not the oldest any more.
+  await tiles.need([[TX, TY]]);
   assert.equal(asked.length, 40);
+  await tiles.need([[TX + 40, TY]]);
+  assert.ok(tiles.buildings.has(TX, TY) && !tiles.buildings.has(TX + 1, TY));
+  await tiles.need([[TX + 1, TY]]);
+  assert.equal(asked.length, 42, "a dropped tile is asked for again");
+  assert.ok(await tiles.pick(...place(2010, 2010)));
+  for (let i = 100; i < 140; i += 1) await tiles.need([[TX + i, TY]]);
+  assert.equal(tiles.buildings.all().length, 0, "dropped with its buildings");
+  assert.ok(await tiles.pick(...place(2010, 2010)));
+});
+
+test("a slanted wall cut by a tile's edge gains no corner, and a real one on it stays", () => {
+  // Quads whose walls cross the edge at places between grid points.
+  for (let lean = 1; lean < 60; lean += 7) {
+    const quad = [[4000, 100 + lean], [4200, 137], [4200 - lean, 250], [3990, 205 + lean]];
+    const store = new Buildings();
+    for (const dx of [0, 1]) store.add(TX + dx, TY, [[quad.map(([x, y]) => [x - dx * 4096, y])]], 4096);
+    assert.equal(store.all().length, 1, `${lean}`);
+    assert.deepEqual(sorted(store.all()[0].rings[0]), quad.map(String).sort(), `${lean}`);
+  }
+  // A slight bend that stands on the edge, one wall running along it: a corner.
+  const bent = [[3900, 100], [4096, 100], [4096, 200], [4100, 600], [3900, 600]];
+  const store = new Buildings();
+  add(store, 0, [bent]);
+  add(store, 1, [bent]);
+  assert.deepEqual(sorted(store.all()[0].rings[0]), bent.map(String).sort());
+});
+
+test("nothing is asked for once destroyed, the retry included", async () => {
+  let answer;
+  const asked = [];
+  const slow = new BuildingTiles({ token: () => new Promise((resolve) => (answer = resolve)), fetch: async (u) => asked.push(u) });
+  const waiting = slow.need([[TX, TY]]);
+  slow.destroy();
+  answer({ token: "t" });
+  await assert.rejects(waiting, /closed/);
+  let tokens = 0;
+  slow._getToken = async () => ((tokens += 1), { token: "t" });
+  slow._token = null;
+  await assert.rejects(slow.need([[TX + 1, TY]]), /closed/);
+  assert.equal(tokens, 0, "not even a token");
+  // Destroyed while the first reply was coming: no second try.
+  const tiles = new BuildingTiles({
+    token: async () => ({ token: "t" }),
+    fetch: async (u) => {
+      asked.push(u);
+      tiles.destroy();
+      return { status: 403 };
+    },
+  });
+  await assert.rejects(tiles.need([[TX, TY]]), /closed/);
+  assert.equal(asked.length, 1);
 });
 
 test("sizes and what is sent are in metres from the first corner", () => {

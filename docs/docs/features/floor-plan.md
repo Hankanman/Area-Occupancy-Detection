@@ -17,7 +17,7 @@ Open **Occupancy** in the Home Assistant sidebar and choose the **Floor plan** t
 
 Everyone signed in can look at the plan, open a room and use the devices on it. Only administrators can change the plan or place devices.
 
-## Three ways to start
+## Four ways to start
 
 ### 1. The automatic sketch
 
@@ -67,6 +67,23 @@ Read [what's private](#whats-private) before you upload one. While a picture is 
 If you have drawn your home in [NeonPlan 3D](https://github.com/Mastershort/neonplan3d) on the same Home Assistant, and given its rooms their areas, there is nothing to set up. The tab draws that plan as it is: rooms, walls, doors, windows and the devices you placed there, to scale.
 
 AOD reads NeonPlan's plan and **never changes it**. Change it in NeonPlan, and the tab shows the change the next time you open it. While NeonPlan's plan is shown there is no **Edit plan** or **Place devices**.
+
+### 4. Your house's outline from OpenStreetMap
+
+[OpenStreetMap](https://www.openstreetmap.org/copyright) often has the shape of your house. AOD can put it on the plan as a guide to draw your rooms inside.
+
+1. Choose **Edit plan**.
+2. Press **Use my house's outline**.
+3. Read what is sent, then press **Agree and show the map**. Nothing is asked for before this.
+4. The building at your home position is outlined. If it isn't your house, click the right one on the map. With the keyboard: arrows move, plus and minus zoom, and Enter picks the building at the centre.
+5. Press **Use this outline**.
+
+No room moves. **Remove the outline** takes it off again.
+
+- **New homes are often not on the map yet.** Draw your rooms without it, or trace them from a [picture](#2-a-picture-of-your-plan).
+- A terrace or a block may be drawn on the map as one building, and then the outline is the whole of it.
+- If Home Assistant's home position was never set, the map opens far out and links to the setting.
+- The outline and the map are **© OpenStreetMap contributors**, under its [licence](https://www.openstreetmap.org/copyright).
 
 ## Shaping rooms
 
@@ -271,7 +288,7 @@ Floors are stacked, highest first. There is no pinch to zoom in the plan itself.
 - A picture of your plan is kept in Home Assistant's media library, under `area_occupancy/floor_plans/`. The tab shows it to administrators only, but **any signed-in user can browse the media library and open it**. It can't be fetched without signing in.
 - Your browser shrinks the picture to at most 4096 pixels a side and saves it afresh, which drops what a photo records about itself, such as where it was taken. The server checks what kind of file it is from its first bytes; it doesn't open the picture to check the rest.
 - Removing or replacing the picture deletes the file. A file you put in that folder yourself is never deleted. Home Assistant backups include it only if you back up media.
-- The floor plan sends nothing outside your Home Assistant.
+- The floor plan sends nothing outside your Home Assistant, with one exception you have to agree to each time: [the house outline](#4-your-houses-outline-from-openstreetmap). Its map comes from OpenStreetMap's servers, asked by your Home Assistant server and not your browser. It opens on your home, so they learn where that is to within a few houses, and your home's internet address. [What is sent, in full](../technical/floor-plan-format.md#finding-your-house-what-is-sent).
 
 ## Limits
 

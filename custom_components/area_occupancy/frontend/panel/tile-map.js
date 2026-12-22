@@ -93,6 +93,7 @@ export class TileMap {
     this._mayRefresh = true;
     this._press = null;
     this._wheel = 0;
+    this._gone = false;
 
     const el = (this.el = document.createElement("div"));
     el.className = "map";
@@ -115,7 +116,9 @@ export class TileMap {
     this.draw();
   }
 
+  /** Nothing is asked for from here on: the user has said stop. */
   destroy() {
+    this._gone = true;
     this._resize?.disconnect();
     this.el.remove();
   }
@@ -150,12 +153,14 @@ export class TileMap {
 
   /** A token lasts under an hour: fetch a new one, once, when a tile fails. */
   async _failed(image) {
+    if (this._gone) return;
     image.style.visibility = "hidden";
     if (image.token !== this._token) return this._reload(image);
     if (!this._mayRefresh) return;
     this._mayRefresh = false;
     const old = this._token;
     await this._fetchToken();
+    if (this._gone) return;
     if (this._token !== old) for (const each of this._images.values()) if (each.style.visibility === "hidden") this._reload(each);
   }
 
@@ -170,6 +175,8 @@ export class TileMap {
   }
 
   draw() {
+    // A token that arrives late, or a resize, draws nothing once destroyed.
+    if (this._gone) return;
     const [width, height] = this.size;
     const wanted = this._token ? tilesInView(this.centre, this.zoom, width, height) : [];
     const kept = new Map();

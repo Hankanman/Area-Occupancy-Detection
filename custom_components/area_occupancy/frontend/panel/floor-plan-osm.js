@@ -87,7 +87,8 @@ export const osmLayer = {
   },
   svg(el, { floor, origin, editing }) {
     const points = outlineOf(el._plan.building);
-    const edited = editing && (floor.id === el._pic?.open || floor.rooms.some((r) => r.id === el._outlineRoom));
+    const drawing = el._trace?.floor === floor.id;
+    const edited = drawing || (editing && (floor.id === el._pic?.open || floor.rooms.some((r) => r.id === el._outlineRoom)));
     if (!points || !(edited || floor.id === guideBase(el._plan.building))) return "";
     return `<path class="osm-guide" d="${pathOf(points, origin, PX_PER_M)}" aria-hidden="true"></path>`;
   },
@@ -121,7 +122,8 @@ export function consent() {
     <ul>
       <li>The map comes from OpenStreetMap's own servers (tile.openstreetmap.org and vector.openstreetmap.org), run by the OpenStreetMap Foundation.</li>
       <li>Your Home Assistant server asks for it, not your browser.</li>
-      <li>They see which part of the map is shown, which close up is your street, and your home's internet address. Which house you pick isn't sent to them.</li>
+      <li>They see which part of the map is shown. It opens on your home, so that shows them where it is to within a few houses. Clicking while zoomed out moves the map to the house you clicked, which shows them that too.</li>
+      <li>They also see your home's internet address.</li>
       <li>Only the outline you choose is kept: its corners, where north is and where it stands, in the plan in Home Assistant (and so in its backups).</li>
     </ul>
     <p class="hint">New homes are often not on the map yet.</p>
@@ -179,6 +181,21 @@ export class AodOsmOutline extends Base {
     root.addEventListener("click", (e) => this._onClick(e));
     root.addEventListener("keydown", (e) => this._onKey(e));
     this._render();
+  }
+
+  /** Left out of the page (another tab, Done): the map stops with it. */
+  disconnectedCallback() {
+    // A redraw of the card puts it straight back; only one left out is gone.
+    queueMicrotask(() => {
+      if (this.isConnected || !["consent", "picking", "saving"].includes(this._view)) return;
+      const saving = this._view === "saving";
+      this._drop();
+      // A save under way finishes and says how it went.
+      if (saving) return;
+      this._view = "closed";
+      this._error = this._said = "";
+      this._render();
+    });
   }
 
   set hass(hass) {
@@ -259,6 +276,7 @@ export class AodOsmOutline extends Base {
   _drop() {
     this._call += 1;
     this._found = null;
+    this._tiles?.destroy();
     this._map?.destroy();
     this._map = this._tiles = null;
   }
@@ -370,7 +388,7 @@ export class AodOsmOutline extends Base {
       this._error = problem(err);
       this._said = "";
       if (this._view === "saving") {
-        this._view = "picking";
+        this._view = this._map ? "picking" : "closed";
       }
       this._render(this._view === "closed" ? '[data-osm="open"]' : ".frame");
       // The plan may not be what the page thinks: fetch it again.

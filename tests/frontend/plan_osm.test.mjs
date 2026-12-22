@@ -151,9 +151,10 @@ test("before agreeing, nothing is asked of anyone, and what would be is said", a
   assert.match(html(), /tile\.openstreetmap\.org and vector\.openstreetmap\.org/);
   assert.match(html(), /run by the OpenStreetMap Foundation/);
   assert.match(html(), /not your browser/);
-  assert.match(html(), /close up is your street/);
-  assert.match(html(), /internet address/);
-  assert.match(html(), /Which house you pick isn't sent to them\./);
+  assert.match(html(), /It opens on your home, so that shows them where it is to within a few houses\./);
+  assert.match(html(), /Clicking while zoomed out moves the map to the house you clicked, which shows them that too\./);
+  assert.match(html(), /They also see your home's internet address\./);
+  assert.doesNotMatch(html(), /pick isn't sent/);
   assert.match(html(), /Only the outline you choose is kept/);
   assert.match(html(), /New homes are often not on the map yet\./);
   assert.doesNotMatch(html(), /<input|<details|nominatim/i);
@@ -659,6 +660,79 @@ test("Agree pressed twice makes one map", async () => {
   press("agree");
   await settle();
   assert.equal(el.shadowRoot.mapslot.children.length, 1);
+});
+
+test("after Cancel, Escape or leaving the page, a late token draws and asks nothing", async () => {
+  const ways = {
+    cancel: ({ press }) => press("close"),
+    escape: ({ el }) => el.listeners.keydown(escapeKey),
+    "left out": ({ el }) => ((el.isConnected = false), el.disconnectedCallback()),
+  };
+  for (const [name, leave] of Object.entries(ways)) {
+    const world = serve();
+    let answer;
+    const made = element();
+    const token = new Promise((resolve) => (answer = resolve));
+    made.el.hass = { ...made.el._hass, callWS: () => token };
+    await made.agree();
+    const map = made.el._map;
+    leave(made);
+    await settle();
+    answer({ token: "late" });
+    await settle();
+    // A resize, or a tile failing, afterwards.
+    map.draw();
+    map._failed({ style: {} });
+    await settle();
+    assert.deepEqual([map.el.parts[".tiles"].children.length, world.asked], [0, []], name);
+    assert.equal(made.el._view, "closed", name);
+    assert.equal(made.el._map, null, name);
+  }
+});
+
+test("a token fetched anew after Cancel reloads no tile", async () => {
+  serve();
+  const made = element();
+  await made.agree();
+  const map = made.el._map;
+  const image = map.el.parts[".tiles"].children[0];
+  const before = image.src;
+  let answer;
+  map._getToken = () => new Promise((resolve) => (answer = resolve));
+  map._failed(image);
+  made.press("close");
+  answer({ token: "late" });
+  await settle();
+  assert.equal(image.src, before);
+});
+
+test("a redraw of the card keeps the map; leaving during a save lets it finish", async () => {
+  serve();
+  const made = held("osm_save");
+  await made.agree();
+  const map = made.el._map;
+  // Moved: out and straight back in.
+  made.el.isConnected = true;
+  made.el.disconnectedCallback();
+  await settle();
+  assert.equal(made.el._map, map);
+  made.press("use");
+  made.el.isConnected = false;
+  made.el.disconnectedCallback();
+  await settle();
+  assert.equal(made.el._map, null);
+  made.calls.reject({ code: "not_loaded" });
+  await settle();
+  assert.equal(made.el._view, "closed");
+  assert.match(made.html(), /still loading/);
+});
+
+test("the guide shows on the floor a room is being drawn on", () => {
+  const outline = { settings: {}, floors: [{ id: "g", elevation: 0, rooms: [{ id: "r", points: box(3, 3) }] }], osm_outline: { points: box(8, 6) } };
+  const svg = (trace, id) => osmLayer.svg({ _plan: { building: outline }, _trace: trace }, { floor: { id, rooms: [] }, origin: { x: 0, z: 0 } });
+  assert.match(svg({ floor: "up" }, "up"), /osm-guide/);
+  assert.equal(svg({ floor: "up" }, "loft"), "");
+  assert.equal(svg(null, "up"), "");
 });
 
 test("remove is asked about first, and sends only when confirmed", async () => {
