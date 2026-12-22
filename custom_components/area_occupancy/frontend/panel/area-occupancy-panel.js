@@ -1847,7 +1847,7 @@ class AreaOccupancyPanel extends HTMLElement {
       : `<p class="caption">Nothing is reporting presence.</p>`;
     // On the area's own tab the room tabs already name it: heard, not shown.
     const header = linkToDetail
-      ? `<h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>`
+      ? `<h2 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>`
       : "";
     const hiddenTitle = linkToDetail ? "" : `<h1 class="visually-hidden">${escape(area.area_name)}</h1>`;
     return `
@@ -2640,7 +2640,7 @@ class AreaOccupancyPanel extends HTMLElement {
 
   _accuracyCard(area, today) {
     const month = area.last_month || {};
-    const header = `<h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>`;
+    const header = `<h2 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>`;
     if (!month.days) {
       return `
         <ha-card>
@@ -3402,7 +3402,7 @@ class AreaOccupancyPanel extends HTMLElement {
   _healthCard(area) {
     return `
       <ha-card>
-        <h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>
+        <h2 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>
         <div class="card-content">
           <ul class="drivers">${area.issues.map((issue) => this._issueRow(issue, area)).join("")}</ul>
         </div>
