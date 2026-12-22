@@ -30,6 +30,8 @@
 
 import { panelStyles } from "./styles.js";
 import { accuracyHtml, accuracyStyle, toggleRow } from "./accuracy.js";
+import { factHtml, fitTiles, overviewStyle, summaryHtml } from "./overview.js";
+import { healthStyle, problemsHtml } from "./health.js";
 import {
   DEFAULT_RANGE,
   RANGES,
@@ -344,6 +346,8 @@ class AreaOccupancyPanel extends HTMLElement {
       accuracyStyle,
       tagsStyle,
       neighbourStyle,
+      overviewStyle,
+      healthStyle,
       ...panelStyles.slice(-1),
     ];
     this._hass = null;
@@ -648,6 +652,8 @@ class AreaOccupancyPanel extends HTMLElement {
           active_range: [0, 100],
           percent: true,
           colour: i,
+          // Hidden with its room (see _hiddenSeries).
+          room: a.occupancy_entity_id,
         })),
     ];
     return {
@@ -1203,6 +1209,8 @@ class AreaOccupancyPanel extends HTMLElement {
     this._appBar = this.shadowRoot.querySelector("ha-top-app-bar-fixed");
     this._pageTabs = this.shadowRoot.querySelector(".page-tabs");
     this._content = this.shadowRoot.querySelector(".content");
+    // A change of width (the sidebar, a turned tablet) can cut a tile's name.
+    if (globalThis.ResizeObserver) new ResizeObserver(() => fitTiles(this._content)).observe(this._content);
     // What a refresh redraws; the area tabs sit beside it and stay put.
     this._body = this._content.querySelector(".body");
     this._areaPicker = null;
@@ -1309,6 +1317,8 @@ class AreaOccupancyPanel extends HTMLElement {
     // Hovering (or focusing) a key entry picks its series out of the graph.
     const keyFocus = (event) => {
       const key = event.target.closest?.("button[data-series-toggle][aria-pressed='true']");
+      // A tap on a strip's name is a toggle, not a hover to keep the graph dimmed.
+      if (key?.matches?.(".strip-toggle") && (event.pointerType === "touch" || (event.type === "focusin" && !key.matches(":focus-visible")))) return;
       this._focusSeries(key ? key.dataset.seriesIndex : null);
     };
     // Hovering (or focusing) a "Was this right?" row marks its moment on the tag band.
@@ -1466,7 +1476,11 @@ class AreaOccupancyPanel extends HTMLElement {
     content.style.minHeight = `${content.offsetHeight}px`;
     this._body.innerHTML = notice ?? render();
     this._syncAreaPicker(!notice && this._tab === "area");
-    requestAnimationFrame(() => requestAnimationFrame(() => (content.style.minHeight = "")));
+    // Once the new cards have laid out, their names can be measured too.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      content.style.minHeight = "";
+      fitTiles(content);
+    }));
     const plan = this._planElement();
     if (plan) this._fillPlan(plan, selection);
     syncDevices(this);
@@ -1528,7 +1542,7 @@ class AreaOccupancyPanel extends HTMLElement {
     // The question redrawn as its count changed: back to the safe answer, or
     // with nothing left to lose, and so no question, to its button.
     if (el.closest?.(".plan-ask")) return '[data-plan-action="auto-keep"], [data-plan-action="auto"]';
-    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-acc-toggle", "data-set-threshold", "data-check-area", "data-prompts-toggle", "data-neighbour-area"]) {
+    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-acc-toggle", "data-set-threshold", "data-more", "data-check-area", "data-prompts-toggle", "data-neighbour-area"]) {
       if (el.hasAttribute(attr)) {
         const value = el.getAttribute(attr);
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
@@ -1603,7 +1617,8 @@ class AreaOccupancyPanel extends HTMLElement {
         threshold: null,
         probabilityLabel: "Home",
         helpKey: "home-timeline",
-        help: "One strip per room, shaded while it was occupied; the line is the likeliest room's chance. Select a key entry to show or hide it. Double-click the graph to zoom in.",
+        stripToggles: true,
+        help: "One strip per room, shaded while it was occupied; the line is the likeliest room's chance. Select a room's name to hide or show it. Double-click the graph to zoom in.",
       });
     } else {
       const error = this._home.error;
@@ -1669,7 +1684,7 @@ class AreaOccupancyPanel extends HTMLElement {
       const stale = insight.error ? " (may be out of date)" : "";
       accuracy = {
         value: `${low === high ? low : `${low}–${high}`}<span class="unit">%</span>`,
-        label: `agreed with motion sensors this month${stale}`,
+        label: `agreed <span class="with">with <span class="kind">motion </span>sensors </span>this month${stale}`,
         title: `How often each area's occupied state agreed with its motion and sleep sensors within the last month (${scoredDays}), from the least to the most. Tags you add on an area's timeline give a truer score.${insight.error ? ` The latest refresh failed: ${insight.error}` : ""}`,
       };
     } else {
@@ -1686,29 +1701,22 @@ class AreaOccupancyPanel extends HTMLElement {
     const learningTitle = learning.length
       ? `Each area learns its routine over its first week; the furthest along is on ${historyText({ history_days: furthest, engage_days: learning[0].tracker.engage_days })}`
       : "Each area learns its routine over its first week";
-    const figure = (value, label, title, tab) =>
-      `<${tab ? `a href="#" data-tab="${tab}"` : "div"} class="figure" title="${escape(title)}">
-        <div class="value">${value}</div><div class="label">${label}</div>
-      </${tab ? "a" : "div"}>`;
-    return `
-      <ha-card class="span-all">
-        <div class="card-content figures summary-figures">
-          ${figure(`${occupied}<span class="unit"> of ${total}</span>`, "occupied now", "Areas occupied now")}
-          ${figure(accuracy.value, escape(accuracy.label), accuracy.title, "accuracy")}
-          ${
-            // Day one isn't a failure (#824): while no room has finished,
-            // say how far along it is rather than "0 of 9".
-            learned === 0 && learning.length
-              ? figure(`day ${Math.floor(furthest)}<span class="unit"> of ${Number(learning[0].tracker.engage_days) || 7}</span>`, learning.length > 1 ? "learning routines, furthest room" : "learning its routine", learningTitle, "health")
-              : figure(`${learned}<span class="unit"> of ${total}</span>`, "routines learned", learningTitle, "health")
-          }
-        </div>
-        ${this._toCheckLine()}
-      </ha-card>`;
+    const facts = [
+      factHtml(`${occupied}<span class="unit"> of ${total}</span>`, "occupied now", "Areas occupied now"),
+      factHtml(accuracy.value, accuracy.label, accuracy.title, "accuracy"),
+    ];
+    // Day one isn't a failure (#824): while no room has finished, say how far
+    // along it is rather than "0 of 9". Once all have, there is nothing to say.
+    if (learned === 0 && learning.length) {
+      facts.push(factHtml(`day ${Math.floor(furthest)}<span class="unit"> of ${Number(learning[0].tracker.engage_days) || 7}</span>`, learning.length > 1 ? `learning<span class="more"> routines, furthest room</span>` : `learning<span class="more"> its routine</span>`, learningTitle, "health"));
+    } else if (learned < total) {
+      facts.push(factHtml(`${learned}<span class="unit"> of ${total}</span>`, `<span class="more">routines </span>learned`, learningTitle, "health"));
+    }
+    return summaryHtml(facts, this._toCheckLine());
   }
 
   /**
-   * "5 moments to check, most in Kitchen" under the summary (#788): a link
+   * "5 moments to check, most in Kitchen" at the summary's end (#788): a link
    * to that area's "Was this right?" list. Nothing while there's none.
    */
   _toCheckLine() {
@@ -1717,12 +1725,8 @@ class AreaOccupancyPanel extends HTMLElement {
     const total = counts.reduce((sum, [, n]) => sum + n, 0);
     const [busiest] = counts[0];
     const where = counts.length === 1 ? `in ${escape(busiest)}` : `most in ${escape(busiest)}`;
-    return `
-      <div class="card-content to-check">
-        <ha-icon icon="mdi:comment-question-outline"></ha-icon>
-        <a href="#" data-check-area="${escape(busiest)}"
-          title="Moments from the last day AOD is least sure of. Saying what really happened teaches it your activities.">${total} moment${total === 1 ? "" : "s"} to check, ${where}</a>
-      </div>`;
+    return `<a href="#" class="fact to-check" data-check-area="${escape(busiest)}"
+      title="Moments from the last day AOD is least sure of. Saying what really happened teaches it your activities."><span class="value">${total}</span> <span class="label"><span class="more">moment${total === 1 ? "" : "s"} </span>to check, ${where}</span></a>`;
   }
 
   /**
@@ -1733,16 +1737,15 @@ class AreaOccupancyPanel extends HTMLElement {
     const occupied = Boolean(area.occupied);
     const probability = percent(area.probability);
     const { threshold: onLevel } = levels(area);
-    // On a phone a chip is its icon alone; the tile's tint already says occupied.
-    const chip = (icon, text, title, extra = "") =>
-      `<ha-label class="status${extra}" dense title="${escape(title)}"><ha-icon slot="icon" icon="${icon}"></ha-icon><span class="chip-text">${text}</span></ha-label>`;
-    const chips = [
-      area.held ? chip("mdi:door-closed-lock", "Door closed", "Wasp in Box: the door closed with someone inside") : "",
-      area.tracker?.holding ? chip("mdi:pause-circle-outline", "Holding", "Below the switch-on level but above the clear level, so it stays occupied") : "",
-      occupied
-        ? chip("mdi:account", "Occupied", "Occupied", " occupied")
-        : chip("mdi:account-off-outline", "Clear", "Clear"),
-    ].join("");
+    const chip = (icon, text) =>
+      `<ha-label class="status${occupied ? " occupied" : ""}" dense title="${text}"><ha-icon slot="icon" icon="${icon}"></ha-icon><span class="chip-text">${text}</span></ha-label>`;
+    const status = occupied ? chip("mdi:account", "Occupied") : chip("mdi:account-off-outline", "Clear");
+    // Held open by a closed door, or between the two levels: said ahead of
+    // why, where it can't squeeze the room's name.
+    const held = [
+      area.held ? ["Door closed", "Wasp in Box: the door closed with someone inside"] : null,
+      area.tracker?.holding ? ["Holding", "Below the switch-on level but above the clear level, so it stays occupied"] : null,
+    ].filter(Boolean);
     // Only a named activity is news; "no specific activity" isn't.
     const doing = area.activity && area.activity.id !== "idle" ? activityLabel(area.activity.id) : "";
     // Why, in a few words (#824): an occupied room says which kinds of
@@ -1761,29 +1764,32 @@ class AreaOccupancyPanel extends HTMLElement {
         .slice(0, 2)
         .map(([type, n]) => `${n > 1 ? `${n} ` : ""}${typeLabel(type).toLowerCase()}`)
         .join(", ") + (otherSensors ? ` and ${otherSensors} more` : "");
-    const why = occupied && drivers.length
+    const cause = occupied && drivers.length
       ? `${fading ? "Fading: " : "From "}${escape(kinds)}`
-      : // Only an hour AOD has really learned; the line stays, so tiles align.
+      : // Only an hour AOD has really learned.
         area.prior_learned
         ? `Usually ${percent(area.prior)}% occupied at this time`
-        : "&nbsp;";
+        : "";
+    const why = held.length
+      ? `${held.map(([text, title]) => `<span class="tile-held" title="${title}">${text}</span>`).join("")}${cause ? `<span class="tile-cause">${cause}</span>` : ""}`
+      : cause;
+    const whyTitle = [...held.map(([, title]) => title), drivers.map((d) => d.name).join(", ")].filter(Boolean).join(". ");
     return `
       <ha-card class="area-tile${occupied ? " occupied" : ""}" data-area="${escape(area.area_name)}" role="button" tabindex="0"
-        aria-label="${escape(area.area_name)}: ${occupied ? "occupied" : "clear"}, ${probability}%">
+        aria-label="${escape(area.area_name)}: ${occupied ? "occupied" : "clear"}, ${probability}%${held.map(([text]) => `, ${text.toLowerCase()}`).join("")}">
         <div class="tile-head">
-          <span class="tile-name">${escape(area.area_name)}</span>
-          <span class="tile-chips">${chips}</span>
+          <span class="tile-name" title="${escape(area.area_name)}">${escape(area.area_name)}</span>
+          ${status}
         </div>
-        <div class="tile-main">
-          <span class="probability-value">${probability}<span class="unit">%</span></span>
-          ${doing ? `<span class="tile-doing"><ha-icon icon="mdi:run"></ha-icon>${escape(doing)}</span>` : ""}
-        </div>
+        <span class="probability-value">${probability}<span class="unit">%</span></span>
+        <div class="tile-about">${doing ? `<div class="tile-doing"><ha-icon icon="mdi:run"></ha-icon><span>${escape(doing)}</span></div>` : ""}${
+          why ? `<div class="caption tile-why${held.length ? " held" : ""}" title="${escape(whyTitle)}">${why}</div>` : ""
+        }</div>
         <div class="meter${occupied ? " occupied" : ""}" role="meter" title="Occupied above ${percent(onLevel)}%"
              aria-label="Occupancy probability" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${probability}"
              style="--value: ${Number(area.probability) || 0}; --threshold: ${Number(onLevel) || 0}">
           <div class="meter-fill"></div><div class="meter-threshold"></div>
         </div>
-        <div class="caption tile-why" title="${escape(drivers.map((d) => d.name).join(", "))}">${why}</div>
       </ha-card>`;
   }
 
@@ -1953,6 +1959,7 @@ class AreaOccupancyPanel extends HTMLElement {
       title = "Timeline",
       probabilityLabel,
       helpKey = "timeline",
+      stripToggles = false,
       help = "Each on/off sensor has a strip, shaded while it was active. Select a key entry to show or hide it; numeric sensors are each on their own scale (with 30% room above and below). Double-click the graph to zoom in. Drag across it, or use Tag a period, to record what really happened: accuracy is then also checked against you, which catches someone sitting still.",
     } = options;
     const state = this._timeline;
@@ -1978,6 +1985,7 @@ class AreaOccupancyPanel extends HTMLElement {
       rangeKey: this._range,
       hidden: this._hiddenSeries(),
       areaName: this._timelineOptions.areaName,
+      stripToggles,
       narrow: this._narrow,
       end,
       now,
@@ -2192,17 +2200,28 @@ class AreaOccupancyPanel extends HTMLElement {
     this._fetchTimeline(true);
   }
 
-  /** Entity ids hidden from the timeline: numeric sensors unless shown, plus any turned off. */
+  /**
+   * Entity ids hidden from the timeline: numeric sensors unless shown, plus any
+   * turned off, and a room's probability line with its room.
+   */
   _hiddenSeries() {
     const hidden = new Set();
     for (const s of this._timelineModel?.series || []) {
       const choice = this._seriesChoices[s.sensor.entity_id];
-      if (choice === false || (choice === undefined && s.numeric)) hidden.add(s.sensor.entity_id);
+      const roomOff = this._seriesChoices[s.sensor.room] === false;
+      if (roomOff || choice === false || (choice === undefined && s.numeric)) hidden.add(s.sensor.entity_id);
     }
     return hidden;
   }
 
+  /** A room's probability line whose room is hidden: there is nothing to show. */
+  _roomHidden(entityId) {
+    const series = (this._timelineModel?.series || []).find((s) => s.sensor.entity_id === entityId);
+    return this._seriesChoices[series?.sensor.room] === false;
+  }
+
   _toggleSeries(entityId) {
+    if (this._roomHidden(entityId)) return;
     const hidden = this._hiddenSeries();
     this._seriesChoices[entityId] = hidden.has(entityId);
     this._saveSeriesChoices();
@@ -2214,6 +2233,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const ids = (this._timelineModel?.series || [])
       .filter((s) => s.sensor.input_type === inputType)
       .map((s) => s.sensor.entity_id);
+    if (ids.length && ids.every((id) => this._roomHidden(id))) return;
     const show = ids.every((id) => hidden.has(id));
     for (const id of ids) this._seriesChoices[id] = show;
     this._saveSeriesChoices();
@@ -3241,21 +3261,11 @@ class AreaOccupancyPanel extends HTMLElement {
         ${this._staleNotice("health")}
         <div class="cards">
           ${status}
-          ${withIssues.map((a) => this._healthCard(a)).join("")}
+          ${problemsHtml(withIssues.map((a) => ({ name: a.area_name, rows: a.issues.map((issue) => this._issueRow(issue, a)).join("") })))}
           ${this._trackerProblemsCard()}
           ${this._learningCard(areas)}
         </div>
       </section>`;
-  }
-
-  _healthCard(area) {
-    return `
-      <ha-card>
-        <h2 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>
-        <div class="card-content">
-          <ul class="drivers">${area.issues.map((issue) => this._issueRow(issue, area)).join("")}</ul>
-        </div>
-      </ha-card>`;
   }
 
   _issueRow(issue, area = {}) {
@@ -3269,16 +3279,19 @@ class AreaOccupancyPanel extends HTMLElement {
     // One plain sentence and the fix (#824); the full reasoning on hover.
     const plain = ISSUE_PLAIN[issue.issue_type]?.(issue, area);
     const fix = issue.issue_type === "prior_above_threshold" ? this._thresholdButton(area.area_id, issue.suggested_threshold) : "";
+    const since = Number(issue.duration_hours) > 0 ? ` · for ${hoursText(issue.duration_hours)}` : "";
+    // The text is the control, beside the fix's button rather than round it.
+    const more = sensor
+      ? ` role="button" tabindex="0" data-more="${escape(`${issue.entity_id}|${issue.issue_type}`)}" aria-label="${escape(`More info: ${name}, ${kind}${since}. ${plain || issue.details}`)}"`
+      : "";
     return `
       <li class="driver"${sensor ? ` data-entity="${escape(issue.entity_id)}"` : ""}>
         ${icon}
-        <div class="driver-text">
-          <div class="driver-name">${escape(name)}</div>
-          <div class="driver-type">${escape(kind)}</div>
+        <div class="driver-text"${more}>
+          <div class="issue-head"><span class="driver-name">${escape(name)}</span><span class="driver-type">${escape(`${kind}${since}`)}</span></div>
           <div class="issue-details" title="${escape(issue.details)}">${escape(plain || issue.details)}</div>
-          ${fix ? `<div class="issue-fix">${fix}</div>` : ""}
         </div>
-        <div class="issue-since">${Number(issue.duration_hours) > 0 ? `for ${escape(hoursText(issue.duration_hours))}` : ""}</div>
+        ${fix ? `<div class="issue-fix">${fix}</div>` : ""}
       </li>`;
   }
 
@@ -3303,14 +3316,13 @@ class AreaOccupancyPanel extends HTMLElement {
       <ha-card class="span-all">
         <h2 class="card-header">Room tracker</h2>
         <div class="card-content">
-          <ul class="drivers">${problems
+          <ul class="drivers health-list">${problems
             .map(
               (a) => `
             <li class="driver" data-area="${escape(a.area_name)}" role="button" tabindex="0">
               <ha-icon class="driver-icon" icon="mdi:state-machine"></ha-icon>
               <div class="driver-text">
-                <div class="driver-name">${escape(a.area_name)}</div>
-                <div class="driver-type">Using decay instead</div>
+                <div class="issue-head"><span class="driver-name">${escape(a.area_name)}</span><span class="driver-type">Using decay instead</span></div>
                 <div class="issue-details">${escape(a.tracker.reason)}</div>
               </div>
             </li>`
@@ -3651,7 +3663,11 @@ class AreaOccupancyPanel extends HTMLElement {
       return;
     }
     const row = event.target.closest("li[data-entity]");
-    if (row && event.type === "click") this._moreInfo(row.dataset.entity);
+    // A click anywhere on the row; Enter or Space on a control inside it.
+    if (row && (event.type === "click" || event.target.closest("[data-more]"))) {
+      event.preventDefault?.();
+      this._moreInfo(row.dataset.entity);
+    }
   }
 
   /**
