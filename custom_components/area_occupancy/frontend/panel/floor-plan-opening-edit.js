@@ -3,6 +3,7 @@
 // opening-edit.js; the element holds what's picked (el._opening, an id) and
 // the opening as being changed until its save comes back (el._openingDraft).
 
+import { isShown } from "./floor-plan-floors.js";
 import { escape, PX_PER_M } from "./floor-plan-shared.js";
 import { dragging, keptFloors, metres, nextSave, outlineTarget } from "./floor-plan-outline.js";
 import { FINE, GRID } from "./outline-edit.js";
@@ -283,7 +284,7 @@ function onKey(el, event) {
   const node = event.target.closest?.(".o-opening");
   if (!node) {
     // A key that picks or moves something else: that's what's edited now.
-    if (event.key === "Escape" && el._opening !== null) {
+    if (event.key === "Escape" && el._opening !== null && isShown(el, openingTarget(el)?.floor.id)) {
       // Lets go of the opening first; the room, if picked, takes another.
       event.preventDefault();
       letGo(el);

@@ -657,3 +657,47 @@ test("a refused choice is drawn again even while its select has the focus", () =
   el._renderPanel();
   assert.notEqual(slot("tap").innerHTML, "the refused choice");
 });
+
+const TWO_FLOORS = {
+  areas: [],
+  floors: [],
+  building: {
+    floors: [
+      { id: "g", name: "Ground", rooms: DATA.building.floors[0].rooms },
+      { id: "u", name: "Upstairs", elevation: 2.5, rooms: [{ id: "b", area_id: "bed", points: SQUARE }] },
+      // Only a picture, hidden: the plan doesn't show it.
+      { id: "a", name: "Attic", elevation: 5, rooms: [], plan_image: { hidden: true } },
+    ],
+  },
+  placements: [PIR],
+};
+
+test("the Floor choice offers only floors the plan shows", () => {
+  const html = (data) => tray({ data })._deviceParts(PIR).map(([, part]) => part).join("");
+  const choice = html(TWO_FLOORS);
+  assert.match(choice, /<select name="floor_id"[\s\S]*Upstairs[\s\S]*Ground/);
+  assert.doesNotMatch(choice, /Attic/);
+  // With one floor to show there's nothing to choose.
+  const [ground, , attic] = TWO_FLOORS.building.floors;
+  assert.doesNotMatch(html({ ...TWO_FLOORS, building: { floors: [ground, attic] } }), /name="floor_id"/);
+});
+
+test("placing or moving a device to another floor shows it, and a move is said", () => {
+  const p = page({ picked: "p1", data: TWO_FLOORS });
+  const shown = [];
+  p._planElement = () => ({ style: {}, _renderDrawn() {}, showFloor: (id) => shown.push(id), shadowRoot: { querySelector: () => null } });
+  onPlanDevice(p, { do: "place", device: LAMP, at: { floor_id: "u", x: 1, z: 2 } });
+  assert.deepEqual(shown, ["u"]);
+  onPlanDevice(p, { do: "save", placement: { id: "p1", floor_id: "u", estimated: false } });
+  p.changes[1].kept({});
+  assert.deepEqual([shown, p._plan.say], [["u", "u"], "Hall PIR moved to Upstairs."]);
+});
+
+test("the Floor choice shows where the device is, even on a floor the plan doesn't draw", () => {
+  const floors = [...TWO_FLOORS.building.floors.slice(0, 2), { id: "x", name: "Cellar", elevation: -2.5, rooms: [] }];
+  const el = tray({ data: { ...TWO_FLOORS, building: { floors } } });
+  const html = el._deviceParts({ ...PIR, floor_id: "x" }).map(([, part]) => part).join("");
+  assert.match(html, /<option value="x" selected>Cellar<\/option>/);
+  // It isn't offered to a device that isn't there.
+  assert.doesNotMatch(el._deviceParts(PIR).map(([, part]) => part).join(""), /Cellar/);
+});

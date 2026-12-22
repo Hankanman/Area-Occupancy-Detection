@@ -2,6 +2,7 @@
 // and removal, and what can be added under the plan. A layer of the drawn
 // plan (see DRAWN_LAYERS), on while it's edited. The logic is room-edit.js.
 
+import { isShown } from "./floor-plan-floors.js";
 import { keptFloors, nextSave, outlineTarget, saveRoom } from "./floor-plan-outline.js";
 import { escape } from "./floor-plan-shared.js";
 import { notOnPlan } from "./plan-geometry.js";
@@ -190,7 +191,8 @@ function onInput(el, event) {
 
 function onKey(el, event) {
   if (el._cancelDrag) return false;
-  if (event.key === "Escape" && el._removing) {
+  const asked = el._removing && keptFloors(el).find((f) => f.rooms?.some((r) => r.id === el._removing));
+  if (event.key === "Escape" && el._removing && isShown(el, asked?.id)) {
     event.preventDefault();
     ask(el, false);
     return true;
