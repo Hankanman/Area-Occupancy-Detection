@@ -14,16 +14,27 @@ const EPS = 1e-6;
 const mm = (v) => Math.round(v * 1000) / 1000 + 0;
 
 /**
- * A coordinate snapped: to the nearest of `lines` (other rooms' wall lines)
- * within ALIGN, else to the grid.
+ * The smallest shift within ALIGN that puts one of `values` on one of `lines`
+ * (rooms' walls) or of `guide` (the house outline's), or null. The nearer
+ * wins; a guide line must be strictly nearer, so a tie goes to the room's.
  */
-export function snapTo(value, lines = [], grid = GRID) {
+function alignment(values, lines, guide) {
   let best = null;
-  for (const line of lines) {
-    const gap = Math.abs(line - value);
-    if (gap <= ALIGN + EPS && (best === null || gap < Math.abs(best - value))) best = line;
+  for (const [list, margin] of [[lines, 0], [guide, EPS]]) {
+    for (const value of values) {
+      for (const line of list) {
+        const gap = line - value;
+        if (Math.abs(gap) <= ALIGN + EPS && (best === null || Math.abs(gap) < Math.abs(best) - margin)) best = gap;
+      }
+    }
   }
-  return mm(best ?? Math.round(value / grid) * grid);
+  return best;
+}
+
+/** A coordinate snapped: onto a wall line within ALIGN (see alignment), else to the grid. */
+export function snapTo(value, lines = [], grid = GRID, guide = []) {
+  const gap = alignment([value], lines, guide);
+  return mm(gap === null ? Math.round(value / grid) * grid : value + gap);
 }
 
 /** Every x and every z the other rooms' corners sit on, to line walls up with. */
@@ -218,21 +229,15 @@ export function newRoom(rooms, size = 3) {
 
 /**
  * The whole room moved by [x, z]. Each way, a wall coming within ALIGN of one
- * of the other rooms' lines goes onto it (the nearest, if several); otherwise
- * the room's near edge keeps to the grid. `free`: no lining up, a finer grid.
+ * of the other rooms' lines, or of the `guide`'s, goes onto it (see alignment);
+ * otherwise the room's near edge keeps to the grid. `free`: no lining up, a
+ * finer grid.
  */
-export function moveRoom(points, by, lines, free = false) {
+export function moveRoom(points, by, lines, free = false, guide = { xs: [], zs: [] }) {
   const shift = [0, 1].map((axis) => {
     const own = [...new Set(points.map((p) => p[axis]))];
-    let best = null;
-    if (!free) {
-      for (const from of own) {
-        for (const line of axis ? lines.zs : lines.xs) {
-          const gap = line - (from + by[axis]);
-          if (Math.abs(gap) <= ALIGN + EPS && (best === null || Math.abs(gap) < Math.abs(best))) best = gap;
-        }
-      }
-    }
+    const side = axis ? "zs" : "xs";
+    const best = free ? null : alignment(own.map((v) => v + by[axis]), lines[side], guide[side]);
     if (best !== null) return by[axis] + best;
     const edge = Math.min(...own);
     const grid = free ? FINE : GRID;

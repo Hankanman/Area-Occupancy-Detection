@@ -103,6 +103,8 @@ The outline shows on every floor, in the same place. It's centred on your rooms 
 
 Only the outline moves, never your rooms, doors or devices. **Remove the outline** takes it off again.
 
+Rooms line up with the outline too. On any floor, a room you [draw by its corners](#drawing-a-room-by-its-corners) or move, and a corner or wall you drag, goes onto its walls when within 10 cm, as it would onto another room's. The nearer of the two wins, and a tie goes to the room. Hold **Shift** to ignore the outline. On an outline turned at an angle, rooms line up level and upright with its corners, not along its slanted walls. It's only a guide: a room may cross it, as an outline from the map is often a little off and doesn't show how thick the walls are.
+
 - **New homes are often not on the map yet.** Draw your rooms without it, or trace them from a [picture](#2-a-picture-of-your-plan).
 - A terrace or a block may be drawn on the map as one building, and then the outline is the whole of it.
 - If Home Assistant's home position was never set, the map opens far out and links to the setting.

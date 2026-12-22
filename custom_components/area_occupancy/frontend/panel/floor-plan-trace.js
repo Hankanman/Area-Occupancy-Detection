@@ -10,7 +10,7 @@
 // closing slid one), sent}. `sent` is the plan it was sent from; "lost" while
 // a dropped connection leaves it unknown whether it was saved, "unsure" after.
 
-import { keptFloors, metres, nextSave } from "./floor-plan-outline.js";
+import { keptFloors, metres, nextSave, outlineLines } from "./floor-plan-outline.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
 import { goToFloor, isShown, showFloor } from "./floor-plan-floors.js";
 import { FINE, GRID, overlaps, snapTo, wallLines } from "./outline-edit.js";
@@ -40,12 +40,14 @@ const equal = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 
 /**
  * Where a corner pressed at `at` goes, after `points`: onto the other rooms'
  * (`lines`) and this one's own wall lines, else the grid, then level or
- * upright with the last corner. `free`: any angle, on a finer grid.
+ * upright with the last corner. `free`: any angle, on a finer grid, and past
+ * the house outline's lines (`guide`).
  */
-export function nextCorner(points, at, lines, free = false) {
+export function nextCorner(points, at, lines, free = false, guide = { xs: [], zs: [] }) {
   const own = wallLines([points]);
   const grid = free ? FINE : GRID;
-  const to = [snapTo(at[0], [...lines.xs, ...own.xs], grid), snapTo(at[1], [...lines.zs, ...own.zs], grid)];
+  const house = free ? { xs: [], zs: [] } : guide;
+  const to = [snapTo(at[0], [...lines.xs, ...own.xs], grid, house.xs), snapTo(at[1], [...lines.zs, ...own.zs], grid, house.zs)];
   const last = points[points.length - 1];
   if (!last || free) return to;
   // The shorter way off the last corner is given up, to keep the wall square.
@@ -91,16 +93,16 @@ export function crosses(points) {
  * The corners with the last one slid along its own wall, to square up the
  * closing one. Left alone when that's too far, when its wall is at an angle,
  * when it was placed freely (`free`), when it sits on a wall line of one of
- * the `others` rooms, or when sliding would cross a wall or a room.
+ * the `others` rooms or of the house outline (`guide`), or when sliding would cross a wall or a room.
  */
-export function squared(points, free = false, others = []) {
+export function squared(points, free = false, others = [], guide = { xs: [], zs: [] }) {
   if (free || !slanted(points)) return points;
   const [first, before, last] = [points[0], points[points.length - 2], points[points.length - 1]];
   const axis = level(before, last) ? 0 : upright(before, last) ? 1 : null;
   if (axis === null || Math.abs(last[axis] - first[axis]) > SLIDE) return points;
-  // Put there to meet that room: moving it would leave a gap.
-  const lines = wallLines(others);
-  if ((axis ? lines.zs : lines.xs).some((line) => Math.abs(line - last[axis]) < 1e-6)) return points;
+  // Put there to meet that room, or the house: moving it would leave a gap.
+  const side = axis ? "zs" : "xs";
+  if ([...wallLines(others)[side], ...guide[side]].some((line) => Math.abs(line - last[axis]) < 1e-6)) return points;
   const to = last.map((v, i) => (i === axis ? first[i] : v));
   if (points.some((p) => equal(p, to))) return points;
   const slid = [...points.slice(0, -1), to];
@@ -202,7 +204,7 @@ function aim(el, at, free) {
   const { points } = el._trace;
   const near = CLOSE_PX / PX_PER_M / Number(el.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(el._trace.floor)}"]`)?.dataset.scale || 1);
   if (points.length >= 3 && Math.hypot(at[0] - points[0][0], at[1] - points[0][1]) <= near) return [...points[0]];
-  return nextCorner(points, at, wallLines(rooms(el).map((r) => r.points)), free);
+  return nextCorner(points, at, wallLines(rooms(el).map((r) => r.points)), free, outlineLines(el));
 }
 
 /** Say something to a screen reader, and on the page. */
@@ -251,7 +253,7 @@ function close(el) {
     redraw(el, SURFACE);
     return;
   }
-  const points = squared(trace.points, trace.free[trace.points.length - 1], rooms(el).map((r) => r.points));
+  const points = squared(trace.points, trace.free[trace.points.length - 1], rooms(el).map((r) => r.points), outlineLines(el));
   Object.assign(trace, { closed: true, cursor: null, note: "", drawn: points === trace.points ? null : trace.points, points });
   redraw(el, 'select[name="trace-what"]', `${trace.points.length} corners. Now choose what the room is.`);
   // The bar may be a screen's height down: bring it, and what has focus, up.
