@@ -23,7 +23,7 @@
 
 import { toSaved } from "./floor-layout.js";
 import { drawnEvent, drawnStates, drawnUpdate, renderDrawn } from "./floor-plan-drawn.js";
-import { firstRooms, focusedHandle } from "./floor-plan-outline.js";
+import { focusedHandle } from "./floor-plan-outline.js";
 import { ROW_GAP_PX, centre, roomState } from "./floor-plan-shared.js";
 import { renderSketch, sketchClick, sketchKey, sketchPointerDown, updateSketch } from "./floor-plan-sketch.js";
 import { planStyle } from "./floor-plan-styles.js";
@@ -71,10 +71,15 @@ class AodFloorPlan extends HTMLElement {
     this._openingDraft = null;
     this._kept = new Map(); // rooms changed, until the plan holding them comes
     this._outlineBad = false; // dragged onto another room, right now
-    this._selectAfter = null; // an area given a new room: picked when it arrives
+    this._selectAfter = null; // a new room's id: picked when it arrives
+    this._removing = null; // the room asked about before it's removed
+    this._addingTo = null; // the plan an add was sent from, until it changes
+    this._addName = ""; // the new room being named, and the floors picked
+    this._addFloor = this._areaFloor = null;
     this._frames = {}; // floor id -> where the drawn floor starts, in metres
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
+    this.shadowRoot.addEventListener("input", (e) => this._onInput(e));
     this.shadowRoot.addEventListener("keydown", (e) => this._onKey(e));
     this.shadowRoot.addEventListener("pointerdown", (e) => this._onPointerDown(e));
     // A finger on a handle drags it: `touch-action` on part of an SVG isn't
@@ -147,10 +152,10 @@ class AodFloorPlan extends HTMLElement {
         this._note = [this._note, plan.notice].filter(Boolean).join(" ");
         plan.notice = "";
       }
-      // An area just given a room: picked once the plan holding it arrives.
-      const room = this._selectAfter && plan ? firstRooms(plan).get(this._selectAfter) : null;
-      if (room) {
-        [this._outlineRoom, this._outlineCorner, this._outlineWall] = [room.id, null, null];
+      // A room just added: picked once the plan holding it arrives.
+      const floors = plan?.building?.floors || [];
+      if (floors.some((f) => (f.rooms || []).some((r) => r.id === this._selectAfter))) {
+        [this._outlineRoom, this._outlineCorner, this._outlineWall] = [this._selectAfter, null, null];
         this._selectAfter = null;
       }
     }
@@ -166,7 +171,7 @@ class AodFloorPlan extends HTMLElement {
     if (on === this._outlines) return;
     this._outlines = on;
     this._outlineRoom = null;
-    this._outlinePoints = null;
+    this._outlinePoints = this._removing = null;
     this._kept.clear();
     this._outlineCorner = this._outlineWall = null;
     this._opening = this._openingDraft = null;
@@ -180,7 +185,7 @@ class AodFloorPlan extends HTMLElement {
 
   /** Mid-drag, or typing or choosing in the editor's bar: not to be replaced now. */
   get busy() {
-    return Boolean(this._dragging || this.shadowRoot.activeElement?.matches?.(".editor input, .editor select"));
+    return Boolean(this._dragging || this.shadowRoot.activeElement?.matches?.(".editor input, .editor select, .add-rooms input, .add-rooms select"));
   }
 
   /**
@@ -195,7 +200,10 @@ class AodFloorPlan extends HTMLElement {
       opening: this._opening,
       note: this._note,
       after: this._selectAfter,
-      focus: this._focusAfter ?? focusedHandle(this),
+      removing: this._removing,
+      addingTo: this._addingTo,
+      adding: [this._addName, this._addFloor, this._areaFloor],
+      focus: this._focusAfter ?? focusedHandle(this) ?? this._owed,
       seq: this._saveSeq,
     };
   }
@@ -208,6 +216,9 @@ class AodFloorPlan extends HTMLElement {
     this._opening = value.opening ?? null;
     this._note = value.note ?? "";
     this._selectAfter = value.after ?? null;
+    this._removing = value.removing ?? null;
+    this._addingTo = value.addingTo ?? null;
+    [this._addName, this._addFloor, this._areaFloor] = value.adding ?? ["", null, null];
     this._focusAfter = value.focus ?? null;
     this._saveSeq = value.seq;
   }
@@ -223,6 +234,7 @@ class AodFloorPlan extends HTMLElement {
     const [moved] = [...this._kept].find(([, kept]) => kept.seq === seq) ?? [];
     if (moved !== undefined) this._kept.delete(moved);
     if (!latest && !partial && moved === undefined) return;
+    this._addingTo = null;
     // Mid-drag, or after a later change, what's drawn is newer: only say why.
     if (latest && !this._dragging) {
       if (this._opening === "") {
@@ -238,6 +250,13 @@ class AodFloorPlan extends HTMLElement {
     }
     this._note = message;
     if (this._plan) this._render();
+  }
+
+  /** A new room was kept: pick it once the plan holding it arrives. */
+  roomSaved(roomId, seq) {
+    if (seq !== this._saveSeq) return;
+    this._selectAfter = roomId;
+    this._focusAfter = `.room[data-room-id="${CSS.escape(roomId)}"]`;
   }
 
   /** A new door or window was kept: pick it by the id it was given. */
@@ -383,6 +402,10 @@ class AodFloorPlan extends HTMLElement {
 
   _onChange(event) {
     if (this._drawn) drawnEvent(this, "change", event);
+  }
+
+  _onInput(event) {
+    if (this._drawn) drawnEvent(this, "input", event);
   }
 
   _onKey(event) {

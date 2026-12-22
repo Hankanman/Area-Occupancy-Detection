@@ -77,7 +77,7 @@ A change that would leave two neighbours without a wall for their door is refuse
 
 #### Room shapes
 
-Not every room is a rectangle. An admin can choose **Edit plan** to give a room any outline: an L, a T, a bay, a sloping wall. The sketch is saved first, so every room on it can be reshaped, and while you edit, the plan is drawn to scale. Once a room isn't a rectangle, or has a door or window on it, the tab draws the plan as it is, as it does a NeonPlan one.
+Not every room is a rectangle. An admin can choose **Edit plan** to give a room any outline: an L, a T, a bay, a sloping wall. The sketch is saved first, so every room on it can be reshaped, and while you edit, the plan is drawn to scale. Once the plan holds something the sketch can't show (a room that isn't a rectangle, a door or window, an outdoor room, a room that isn't one of your areas, or an area you've removed), the tab draws the plan as it is, as it does a NeonPlan one.
 
 - **Drag a room** to move it. Its walls line up with the rooms around it; hold **Shift** to place it freely, in 1 cm steps. It turns red while it's over another room, where it can't be left. By touch, select it first. Its doors and windows go with it.
 - **Select a room** to show its corners and the length of each wall.
@@ -88,7 +88,27 @@ Not every room is a rectangle. An admin can choose **Edit plan** to give a room 
 - **Select a wall** to type its measured length. The room is then marked as measured.
 - With the keyboard, Tab reaches each corner and wall: Enter selects it, the arrow keys move it, or a selected room, 5 cm (1 cm with Shift), Delete removes a corner, and Escape lets the room go.
 
-Each change is checked and saved for everyone straight away. One that would make walls cross, or overlap another room, is refused with the reason, and the room goes back as it was. Areas not on the plan yet are listed under it: select one to add it as a 3 m square, beside the rooms on its floor.
+Each change is checked and saved for everyone straight away. One that would make walls cross, or overlap another room, is refused with the reason, and the room goes back as it was.
+
+#### Gardens, garages and rooms without sensors
+
+The plan can hold more than the areas Area Occupancy tracks. While editing, **Add to the plan** under it offers:
+
+- your Area Occupancy areas that aren't on it;
+- **Other areas**: any other Home Assistant area, such as a hallway with no sensors or the garden;
+- **Another room**: just a name and a floor, for a cupboard or a garage that isn't an area.
+
+A tracked area whose purpose is garden or driveway arrives marked as outdoors; rooms already saved from the sketch are left as they are, so switch **Outdoor** on for them. Each arrives as a 3 m square to the right of the rooms on its floor; drag it into place and shape it like any other. An area with no floor in Home Assistant goes on the floor chosen beside the list, the ground floor unless you change it. Adding a room never changes which areas Area Occupancy tracks, and a room of an area it doesn't track is drawn plain, with no occupancy.
+
+A selected room has these controls:
+
+- **Outdoor:** for a garden, drive or terrace. It's drawn in a quiet green with no walls, and the house is drawn over it. Doors and windows already on its walls are kept and still drawn. A tracked area still shows its occupancy. Rooms can't overlap, so a garden that goes all round a house is more than one room.
+- **Name** and **Rename:** for a room that is no area (an area's room takes the area's name).
+- **Remove from plan:** takes the room off, after saying how many doors and windows go with it. The area itself, and whether it's tracked, don't change.
+
+After removing a tracked area, the tab keeps showing the plan as drawn, since the sketch shows every area. **Back to the sketch**, under the plan, returns to it, with your arrangement, and shows the area again. It's offered when nothing else on the plan needs the drawn view.
+
+A detached garage or shed is simply a room apart from the house, on the same floor.
 
 #### Doors and windows
 

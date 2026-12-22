@@ -134,9 +134,9 @@ test("the stored plan is drawn when the sketch can't hold it", () => {
   assert.equal(isDrawn({ ...own, source: "neonplan" }), true);
   assert.equal(isDrawn({ ...own, building: { floors: [{ rooms: [rect, { id: "s", area_id: null, points: SQUARE }] }] } }), true);
   assert.equal(isDrawn({ ...own, rooms: {} }), true);
-  // A room of an area AOD no longer has doesn't take the editor away.
-  const gone = { id: "g", area_id: "old_area", points: SQUARE };
-  assert.equal(isDrawn({ ...own, building: { floors: [{ rooms: [rect, gone] }] } }), false);
+  // A room of an area AOD doesn't track: the sketch would hide it.
+  const hall = { id: "g", area_id: "hallway", points: SQUARE };
+  assert.equal(isDrawn({ ...own, building: { floors: [{ rooms: [rect, hall] }] } }), true);
   // A second room of a held area, or an area id that is an Object name.
   assert.equal(isDrawn({ ...own, building: { floors: [{ rooms: [rect, { ...rect, id: "r2" }] }] } }), true);
   const odd = { ...own, areas: [{ area_id: "constructor" }], rooms: {} };

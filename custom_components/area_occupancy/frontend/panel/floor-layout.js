@@ -21,7 +21,7 @@
 // measured from the real home later is the same thing with true numbers.
 
 // Purposes (data/purpose.py) that are open ground, not a room.
-const OUTDOOR_PURPOSES = new Set(["garden", "driveway"]);
+export const OUTDOOR_PURPOSES = new Set(["garden", "driveway"]);
 // Rooms usually at the back of a house, by the garden.
 const BACK_PURPOSES = new Set(["food_prep", "eating", "utility"]);
 

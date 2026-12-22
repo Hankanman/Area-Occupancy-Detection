@@ -59,7 +59,7 @@ test("a press selects a room; dragging it saves where it lands", () => {
   layer.pointerdown(el, at("a", 100, 100));
   el.listeners.pointermove(at("a", 100, 172));
   el.listeners.pointerup(up);
-  assert.deepEqual([el.sent[0].area_id, el.sent[0].points], ["a", square(0, 1)]);
+  assert.deepEqual([el.sent[0].room_id, el.sent[0].points], ["a", square(0, 1)]);
   assert.equal(el._dragging, false);
 });
 
@@ -188,7 +188,7 @@ test("the arrow keys move the selected room: 5 cm, or 1 with Shift", () => {
       layer.key(el, { ...at("a", 0, 0), key, shiftKey }); // focused, not selected
       assert.deepEqual(el.sent, []);
       layer.key(el, { ...at("b", 0, 0), key, shiftKey });
-      assert.deepEqual([el.sent[0].area_id, el.sent[0].points[0]], ["b", [5 + x * step, z * step]]);
+      assert.deepEqual([el.sent[0].room_id, el.sent[0].points[0]], ["b", [5 + x * step, z * step]]);
       assert.equal(el._focusAfter, '.room[data-room-id="b"]');
     }
   }
