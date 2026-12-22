@@ -110,6 +110,7 @@ from .panel_discover import ws_area_create, ws_discover
 from .panel_floor_plan import FLOOR_PLAN_COMMANDS, plan_revision
 from .panel_floor_plan_image import IMAGE_COMMANDS, FloorPlanImageView
 from .panel_house import ws_house, ws_house_save
+from .panel_osm import OSM_COMMANDS
 from .panel_setup import ws_area_setup, ws_area_setup_save
 from .utils import clamp_probability, evidence_value, logit
 
@@ -147,6 +148,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             *FLOOR_PLAN_COMMANDS,
             ws_floor_plan_get,
             *IMAGE_COMMANDS,
+            *OSM_COMMANDS,
             ws_tags,
             ws_prompts,
             ws_prompts_summary,

@@ -80,7 +80,8 @@ NeonPlan allows extra keys on every item, so AOD's additions live alongside Neon
 - **`dismissed_neighbours`** on the building: neighbour suggestions the user dismissed (see below).
 - **`removed_areas`** on the building: AOD areas whose last room has been taken off the plan. An area is listed only while it has no room: saving one for it drops it, and **Auto arrange** (saving an empty plan) or `forget_removed` on `floor_plan/save` clears the list. An area AOD didn't track when its room was removed is never listed. The list isn't sent to the page; the `floor_plan` reply says `areas_removed: true` while one of AOD's areas is listed, and the tab then draws the plan itself rather than its sketch, which would show the area again.
 - **`plan_image`** on a floor: a picture of the real plan under it (see [Floor pictures](#floor-pictures)).
-- **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics. The page gets an allowlist of the plan: floors, rooms (id, name, area, outline, measured, outdoor), openings by their drawing fields, each floor's `plan_image` (to administrators only), and the settings north, wall sizes, grid and units. Placements are sent once, as their own list (see [Devices](#devices)). Anything else, a NeonPlan plan's surroundings, presence and energy included, stays in Home Assistant.
+- **`osm_outline`** on the building: the house's outline from OpenStreetMap (see [House outline](#house-outline-from-openstreetmap)).
+- **`geo`** on the building: an optional anchor `{lat, lon}` for the origin. It's the home's location, so it is never sent to the page or included in exports or diagnostics. The page gets an allowlist of the plan: floors, rooms (id, name, area, outline, measured, outdoor), openings by their drawing fields, each floor's `plan_image` (to administrators only), the OpenStreetMap outline with its attribution, and the settings north, wall sizes, grid and units. Placements are sent once, as their own list (see [Devices](#devices)). Anything else, a NeonPlan plan's surroundings, presence and energy included, stays in Home Assistant.
 
 Fields AOD doesn't use (furniture, styles, roofs) are kept through AOD's saves.
 
@@ -237,6 +238,48 @@ AOD compares these with each area's configured neighbours and offers the differe
 - **No door:** two neighbours sit on one floor of the plan, and no door joins them. The plan may be missing a door, or they may not really be neighbours. Neighbours on different floors are never questioned, as stairs aren't drawn as doors. It is asked only once some door on the floor joins two areas, and every indoor area there with a neighbour on that floor has a door into another indoor room that isn't part of the same area. Until then the doors are still being drawn. Windows and doors to the outside don't count, even where the garden is drawn as a room.
 
 Nothing changes until you choose to apply a suggestion, which saves through the area's own settings and keeps neighbours mutual. A dismissed suggestion is remembered in AOD's own plan file, under `dismissed_neighbours`, and isn't offered again. This holds even while NeonPlan's plan is the one drawn.
+
+## House outline from OpenStreetMap
+
+An administrator can ask AOD to find the house on [OpenStreetMap](https://www.openstreetmap.org/copyright), as a starting point for drawing the plan. AOD's own plan keeps the one chosen:
+
+```json
+"osm_outline": {
+  "points": [[0.0, 0.0], [8.4, 0.0], [8.4, 6.2], [0.0, 6.2]],
+  "source": "OpenStreetMap",
+  "starting_point": true,
+  "north": 330.0,
+  "squared": true,
+  "holes_dropped": false
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `points` | The outer walls, in the plan's metres, from the top left of the outline's bounding box (so the plan's origin is that corner, and `geo` is where it is). |
+| `north` | The `settings.north` the outline was drawn with. `settings.north` is 0 when nobody set it; this one is known. |
+| `squared` | The walls have one clear direction, and `north` turns them square to the page, by no more than 45 degrees either way. Without one (a round building) the outline is drawn north up. |
+| `holes_dropped` | The building has courtyards, which aren't kept. |
+
+- Every corner of OpenStreetMap's outline is within 5 cm of the kept wall: only corners on a straight wall and tiny jogs are dropped.
+- Buildings under 10 m² or over 5,000 m², unclosed or self-crossing ones, and ones with a wall under 10 cm are left out.
+- Accepting an outline sets `osm_outline`, `settings.north` and `geo`. No room, opening or placement moves. Removing it takes all three off again, but leaves a `north` changed since.
+- The outline is attributed wherever it is sent: **© OpenStreetMap contributors**, with [its licence](https://www.openstreetmap.org/copyright). Anything that draws it must show both. OpenStreetMap data is under the [Open Database Licence](https://opendatacommons.org/licenses/odbl/).
+- It isn't part of the [Floor Plan API](floor-plan-api.md) document. Like any plan there, `geo` is given only once the plan has a floor.
+- While NeonPlan's plan is the one drawn, nothing can be looked up or accepted, and nothing is sent. An outline AOD kept before can still be removed.
+
+### Looking up your house: what is sent
+
+Nothing is sent unless an administrator says yes to that lookup. It never runs on a schedule or when Home Assistant starts, and a failed one isn't retried.
+
+| | |
+|---|---|
+| **What is sent** | A location (Home Assistant's home location, or a point you pick) and a request for the buildings within 50 m of it. The server also sees your internet address and which version of AOD is asking. No name, address or account. |
+| **To whom** | One public Overpass server, over HTTPS: `overpass.private.coffee` unless you give another. Its operator has their own privacy and logging practices. |
+| **When** | Once, each time you ask. |
+| **What is kept** | Only if you accept a building: its outline, north and the anchor, in AOD's plan file in Home Assistant (and so in its backups). The other buildings, their house numbers and names are held in memory until the next lookup or restart. |
+
+AOD never writes the location, the server's reply or the anchor to its logs or diagnostics. Home Assistant's own debug logging of `websocket_api`, if you turn it on, records every command from the page, including a point you pick.
 
 ## Version 1
 

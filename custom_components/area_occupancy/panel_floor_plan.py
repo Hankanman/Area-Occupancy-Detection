@@ -170,6 +170,11 @@ async def plan_change(hass: HomeAssistant) -> AsyncGenerator[dict[str, Any]]:
         yield await _load_building(hass)
 
 
+async def save_plan(hass: HomeAssistant, building: dict[str, Any]) -> None:
+    """Keep AOD's plan (inside ``plan_change``)."""
+    await _floor_plan_store(hass).async_save(building)
+
+
 async def save_pictures(hass: HomeAssistant, building: dict[str, Any]) -> bool:
     """Keep AOD's plan (inside ``plan_change``); False if disk didn't get it.
 
