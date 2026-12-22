@@ -8,22 +8,69 @@ export const GRID = 0.05;
 export const FINE = 0.01;
 /** How close a wall comes to another room's wall line before it lines up with it. */
 export const ALIGN = 0.1;
+/** How far past the end of a house wall it still counts as alongside. */
+const BESIDE = 0.5;
+/** The most a house wall leans and still counts as level or upright (2 degrees). */
+const LEAN = Math.tan((2 * Math.PI) / 180);
 
 const EPS = 1e-6;
 
 const mm = (v) => Math.round(v * 1000) / 1000 + 0;
 
 /**
- * A coordinate snapped: to the nearest of `lines` (other rooms' wall lines)
- * within ALIGN, else to the grid.
+ * The smallest shift within ALIGN that puts a spot's value on one of its
+ * lines, or null: each spot is [value, lines, margin], and a later one's line
+ * must be nearer by its margin to win.
  */
-export function snapTo(value, lines = [], grid = GRID) {
+function alignment(spots) {
   let best = null;
-  for (const line of lines) {
-    const gap = Math.abs(line - value);
-    if (gap <= ALIGN + EPS && (best === null || gap < Math.abs(best - value))) best = line;
+  for (const [value, lines, margin = 0] of spots) {
+    for (const line of lines) {
+      const gap = line - value;
+      if (Math.abs(gap) <= ALIGN + EPS && (best === null || Math.abs(gap) < Math.abs(best) - margin)) best = gap;
+    }
   }
-  return mm(best ?? Math.round(value / grid) * grid);
+  return best;
+}
+
+/**
+ * A coordinate snapped: onto a wall line within ALIGN, else to the grid. The
+ * nearer of `lines` (rooms') and `house` (the outline's, see houseLines) wins,
+ * a tie going to the room's.
+ */
+export function snapTo(value, lines = [], grid = GRID, house = []) {
+  const gap = alignment([
+    [value, lines],
+    [value, house, EPS],
+  ]);
+  return mm(gap === null ? Math.round(value / grid) * grid : value + gap);
+}
+
+/**
+ * The house outline's lines along `axis` (0: x, 1: z) where it really is, for
+ * something running from `lo` to `hi` the other way. A level or upright wall
+ * (or one leaning no more than LEAN) counts alongside its own length, giving
+ * where it is halfway along the stretch they share; a slanted one gives only
+ * its end corners, and only from right by them.
+ */
+export function houseLines(house, axis, lo, hi = lo) {
+  const other = 1 - axis;
+  const beside = (from, to, by) => lo <= to + by + EPS && hi >= from - by - EPS;
+  return house.flatMap((a, i) => {
+    const b = at(house, i + 1);
+    const off = Math.abs(a[axis] - b[axis]);
+    const run = b[other] - a[other];
+    if (run && off <= Math.abs(run) * LEAN) {
+      const [from, to] = [Math.min(a[other], b[other]), Math.max(a[other], b[other])];
+      if (!beside(from, to, BESIDE)) return [];
+      if (!off) return [a[axis]];
+      const middle = Math.min(to, Math.max(from, (Math.max(lo, from) + Math.min(hi, to)) / 2));
+      const value = a[axis] + ((b[axis] - a[axis]) * (middle - a[other])) / run;
+      // To the centimetre: a room slid along it steps now and then, never shivers.
+      return [mm(Math.round(value / FINE) * FINE)];
+    }
+    return [a, b].filter((c) => beside(c[other], c[other], ALIGN)).map((c) => c[axis]);
+  });
 }
 
 /** Every x and every z the other rooms' corners sit on, to line walls up with. */
@@ -218,21 +265,24 @@ export function newRoom(rooms, size = 3) {
 
 /**
  * The whole room moved by [x, z]. Each way, a wall coming within ALIGN of one
- * of the other rooms' lines goes onto it (the nearest, if several); otherwise
- * the room's near edge keeps to the grid. `free`: no lining up, a finer grid.
+ * of the other rooms' lines, or of the `house` outline where it runs alongside,
+ * goes onto it; otherwise the room's near edge keeps to the grid. `free`: no
+ * lining up, a finer grid.
  */
-export function moveRoom(points, by, lines, free = false) {
+export function moveRoom(points, by, lines, free = false, house = []) {
   const shift = [0, 1].map((axis) => {
+    const other = 1 - axis;
     const own = [...new Set(points.map((p) => p[axis]))];
-    let best = null;
-    if (!free) {
-      for (const from of own) {
-        for (const line of axis ? lines.zs : lines.xs) {
-          const gap = line - (from + by[axis]);
-          if (Math.abs(gap) <= ALIGN + EPS && (best === null || Math.abs(gap) < Math.abs(best))) best = gap;
-        }
-      }
-    }
+    // Each wall square to this axis, with how far it runs; else its corner,
+    // unless the wall before has it: a leaning house wall is read once, midway.
+    const walls = points.flatMap((p, i) => {
+      const square = same(p[axis], at(points, i + 1)[axis]);
+      if (!square && same(p[axis], at(points, i - 1)[axis])) return [];
+      const ends = square ? [p[other], at(points, i + 1)[other]] : [p[other]];
+      return [[p[axis] + by[axis], houseLines(house, axis, Math.min(...ends) + by[other], Math.max(...ends) + by[other]), EPS]];
+    });
+    const rooms = own.map((v) => [v + by[axis], axis ? lines.zs : lines.xs]);
+    const best = free ? null : alignment([...rooms, ...walls]);
     if (best !== null) return by[axis] + best;
     const edge = Math.min(...own);
     const grid = free ? FINE : GRID;
