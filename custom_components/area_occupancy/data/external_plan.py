@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final, Literal, cast
 
 from .floor_plan import clean_building
-from .plan_links import dicts
+from .plan_links import dicts, finite
 
 # The versions this reader knows: the Store's major version and the
 # building's own.
@@ -150,13 +150,17 @@ def _floor_under(
     return same[0] if len(same) == 1 else None
 
 
-def _raised(item: object, rise: float) -> object:
-    """A placement moved to a floor ``rise`` metres below the one it was on."""
-    if isinstance(item, dict):
-        placed = cast("dict[str, object]", item)
-        if isinstance(y := placed.get("y"), int | float):
-            return {**placed, "y": round(y + rise, 3)}
-    return cast("object", item)
+def _raised(item: object, rise: float | None) -> object:
+    """A placement moved to a floor ``rise`` metres below the one it was on.
+
+    Its height is unknown there when it was before, or when ``rise`` is.
+    """
+    if not isinstance(item, dict):
+        return item
+    placed = cast("dict[str, object]", item)
+    y = finite(placed.get("y"))
+    moved = None if y is None or rise is None else round(y + rise, 3)
+    return {**placed, "y": moved}
 
 
 def _without_layers(floors: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -167,12 +171,15 @@ def _without_layers(floors: list[dict[str, Any]]) -> list[dict[str, Any]]:
     that isn't clear they are left out rather than guessed.
     """
     kept = [f for f in floors if f["rooms"] or f.get("layer") is not True]
-    storeys = [f for f in kept if f["rooms"] and f.get("layer") is not True]
+    storeys = [f for f in floors if f.get("layer") is not True]
     for layer in floors:
         if layer["rooms"] or layer.get("layer") is not True:
             continue
         if (under := _floor_under(layer, storeys)) is not None:
-            rise = layer["elevation"] - under["elevation"]
+            known = not (
+                layer.get("elevation_assumed") or under.get("elevation_assumed")
+            )
+            rise = layer["elevation"] - under["elevation"] if known else None
             under["placements"] = [
                 *under["placements"],
                 *(_raised(item, rise) for item in layer["placements"]),

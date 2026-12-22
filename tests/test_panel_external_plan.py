@@ -309,6 +309,43 @@ def test_a_layers_devices_go_to_the_floor_it_sits_on(
     assert [p["y"] for p in porch] == ([] if height is None else [height])
 
 
+@pytest.mark.parametrize(
+    ("layer", "height"),
+    [
+        ({"elevation": 0}, 10**400),
+        ({"elevation": 0}, True),
+        ({"elevation": 0}, None),
+        # The layer's own height is unknown, so its devices' are too.
+        ({}, 2),
+    ],
+)
+def test_a_layers_device_of_unknown_height_stays_so(
+    layer: dict[str, Any], height: object
+) -> None:
+    store = nextfloor_store()
+    ground, trees = store["data"]["building"]["floors"]
+    ground["ha_floor"] = "ground"
+    trees.update({"ha_floor": "ground", **layer})
+    trees["placements"] = [{"entity_id": "light.porch", "x": 1, "z": 1, "y": height}]
+    read = parse_plan(store, NEXTFLOOR)
+    assert read.building
+    (floor,) = read.building["floors"]
+    (porch,) = [p for p in floor["placements"] if p["entity_id"] == "light.porch"]
+    assert porch["y"] is None
+
+
+def test_a_layers_devices_go_to_a_floor_with_no_rooms_yet() -> None:
+    store = nextfloor_store()
+    floors = store["data"]["building"]["floors"]
+    floors.append({"id": "loft", "ha_floor": "loft", "elevation": 5, "rooms": []})
+    floors[1].update({"ha_floor": "loft", "elevation": 5})
+    floors[1]["placements"] = [{"entity_id": "light.loft", "x": 1, "z": 1, "y": 2}]
+    read = parse_plan(store, NEXTFLOOR)
+    assert read.building
+    loft = next(f for f in read.building["floors"] if f["id"] == "loft")
+    assert [p["entity_id"] for p in loft["placements"]] == ["light.loft"]
+
+
 def test_neonplan_keeps_what_only_it_has() -> None:
     store = nextfloor_store()
     read = parse_plan(store, NEONPLAN)

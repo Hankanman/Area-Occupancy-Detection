@@ -82,7 +82,7 @@ A NextFloor *layer* without rooms (all the trees, say) isn't shown as a floor. I
 
 AOD reads that plan and **never changes it**. Change it where you drew it, and the tab shows the change the next time you open it. While it is shown there is no **Edit plan** or **Place devices**. If both have a plan, NeonPlan's is shown.
 
-The other tool's plan is used only while its integration is set up and not disabled. Remove or disable NeonPlan or NextFloor and the tab goes back to AOD's own plan (or the sketch), which you can edit, even though the other tool's saved file is still there. Add it again and its plan is shown again; the one you drew in AOD is kept. Nothing is copied from one to the other.
+The other tool's plan is used only while its integration is set up and not disabled. Once neither NeonPlan nor NextFloor is set up with a plan, the tab goes back to AOD's own plan (or the sketch), which you can edit, even though a removed tool's saved file is still there. Add the tool again and its plan is shown again; the one you drew in AOD is kept. Nothing is copied from one to the other.
 
 ### 4. Your house's outline from OpenStreetMap
 
