@@ -1467,6 +1467,8 @@ class AreaOccupancyPanel extends HTMLElement {
     if (el.hasAttribute("data-neighbour-suggestion")) {
       return `[data-neighbour-suggestion="${CSS.escape(el.dataset.neighbourSuggestion)}"][data-key="${CSS.escape(el.dataset.key)}"]`;
     }
+    // The question redrawn as its count changed: back to the safe answer.
+    if (el.closest?.(".plan-ask")) return '[data-plan-action="auto-keep"]';
     for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-check-area", "data-prompts-toggle", "data-neighbour-area"]) {
       if (el.hasAttribute(attr)) {
         const value = el.getAttribute(attr);

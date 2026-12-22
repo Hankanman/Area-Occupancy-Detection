@@ -336,7 +336,7 @@ const rule = (selector) => css.split("}").find((r) => r.split("{")[0].trim().end
 
 test("the list gives up room to the bar, which scrolls in itself, and the heading stays", () => {
   assert.match(rule(".panel"), /flex: 0 1 auto; min-height: 0; overflow-y: auto/);
-  assert.match(rule(".tray"), /min-height: min\(230px, 100%\)/);
+  assert.match(rule(".tray"), /min-height: min\(340px, 100%\)/);
   const el = tray();
   const bar = { scrollTop: 90, getBoundingClientRect: () => ({ top: 0 }) };
   el.shadowRoot.found.set(".panel", bar);

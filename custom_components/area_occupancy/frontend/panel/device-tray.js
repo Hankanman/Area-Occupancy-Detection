@@ -53,7 +53,7 @@ button { font: inherit; cursor: pointer; border-radius: var(--ha-border-radius-s
   background: transparent; color: var(--primary-color); min-height: 40px; padding: 6px 12px; }
 button.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); }
 input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
-.tray { display: flex; flex-direction: column; gap: var(--ha-space-2, 8px); flex: 1 0 0; min-height: min(230px, 100%); overflow-y: auto; }
+.tray { display: flex; flex-direction: column; gap: var(--ha-space-2, 8px); flex: 1 0 0; min-height: min(340px, 100%); overflow-y: auto; }
 .tray h3 { margin: 0; font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); }
 .filters { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); }
 .filters input { flex: 1 1 8em; min-width: 0; }

@@ -110,3 +110,13 @@ test("a room moved under the question is counted", () => {
   p.changed({ a: rect, b: rect }, ["a", "b"]);
   assert.match(p.says.textContent, /2 measurements and the saved places of 2 rooms/);
 });
+
+test("a question redrawn with a new count gives the focus back to the safe answer", () => {
+  const { panel } = page();
+  for (const inside of [true, false]) {
+    const button = { hasAttribute: () => false, matches: () => false, closest: (s) => (inside && s === ".plan-ask" ? {} : null) };
+    panel.shadowRoot.activeElement = button;
+    panel._content = { contains: () => true };
+    assert.equal(panel._focusedControl(), inside ? at("auto-keep") : null);
+  }
+});

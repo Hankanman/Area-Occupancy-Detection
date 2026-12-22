@@ -28,6 +28,8 @@ export const planStyle = sheet(`
 .floors[data-row] { display: flex; flex-direction: row-reverse; justify-content: flex-end;
   align-items: flex-start; gap: ${ROW_GAP_PX}px; }
 .floors[data-row] .floor + .floor { margin-block-start: 0; }
+/* Stacked, so a title's margin and the drop below it add up (fit()). */
+.floors[data-row] .floor { display: flex; flex-direction: column; }
 .floors[data-row] .plan { margin-block-start: calc(var(--lead, 0) * 1px); }
 .floor-title {
   display: flex; align-items: center; gap: var(--ha-space-2, 8px);
