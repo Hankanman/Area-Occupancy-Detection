@@ -47,6 +47,7 @@ from .data.floor_plan import (
     find_room,
     for_page,
     migrate_v1,
+    more_to_lose,
     named_floor,
     rects_of,
     remove_room,
@@ -662,6 +663,9 @@ _FLOOR_PLAN_RESKETCH_SCHEMA: VolDictType = {
     vol.Required("floor_id"): str,
     # Each room to reset, by id, with its new corners in metres.
     vol.Required("rooms"): vol.All({str: _OUTLINE}, vol.Length(min=1, max=500)),
+    # What the user was told would go: openings, and measured rooms, by id.
+    vol.Required("openings"): [str],
+    vol.Required("measured"): [str],
 }
 
 
@@ -675,9 +679,10 @@ async def ws_floor_plan_resketch_floor(
 ) -> None:
     """Put a floor's rooms back to the page's sketch (#930), in one save.
 
-    Their doors, windows and measurements go; everything else stays.
+    Their doors, windows and measurements go; everything else stays. Refused
+    if more would go than the page asked about.
     """
-    if await _own_plan(hass, connection, msg) is None:
+    if (coordinator := await _own_plan(hass, connection, msg)) is None:
         return
     outlines: dict[str, list[list[float]]] = {}
     for room_id, corners in msg["rooms"].items():
@@ -688,14 +693,24 @@ async def ws_floor_plan_resketch_floor(
             )
             return
         outlines[room_id] = points
+    tracked = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
+    code = "invalid_format"
     async with _floor_plan_lock(hass):
-        building, problem = resketch_floor(
-            await _load_building(hass), msg["floor_id"], outlines
-        )
+        before = await _load_building(hass)
+        building, problem = resketch_floor(before, msg["floor_id"], outlines, tracked)
+        if problem is None and more_to_lose(
+            before,
+            msg["floor_id"],
+            set(outlines),
+            set(msg["openings"]),
+            set(msg["measured"]),
+        ):
+            code = "more_to_lose"
+            problem = "More would be lost by now: check the list again."
         if problem is None:
             await _floor_plan_store(hass).async_save(building)
     if problem is not None:
-        connection.send_error(msg["id"], "invalid_format", problem)
+        connection.send_error(msg["id"], code, problem)
         return
     connection.send_result(msg["id"], {"floor_id": msg["floor_id"]})
 

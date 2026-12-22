@@ -32,8 +32,9 @@ import re
 from typing import Any, Final, cast
 
 from .plan_image import IMAGE_KEY, clean_image
+from .plan_links import dicts
 from .plan_openings import carry_openings
-from .plan_placements import carry_placements
+from .plan_placements import carry_placements, refit_placements
 from .plan_shapes import outline_problem
 
 PLAN_VERSION: Final = 1
@@ -709,15 +710,41 @@ def remove_room(
     return plan, room, gone
 
 
+def more_to_lose(
+    building: dict[str, Any],
+    floor_id: str,
+    room_ids: set[str],
+    openings: set[str],
+    measured: set[str],
+) -> bool:
+    """Whether re-sketching these rooms would lose more than was asked about."""
+    floors = [f for f in building["floors"] if f["id"] == floor_id]
+    return any(
+        r["id"] in room_ids - measured and r.get("measured")
+        for f in floors
+        for r in f["rooms"]
+    ) or any(
+        o.get("room_id") in room_ids
+        and isinstance(o.get("id"), str)
+        and o["id"] not in openings
+        for f in floors
+        for o in dicts(f["openings"])
+    )
+
+
 def resketch_floor(
-    building: dict[str, Any], floor_id: str, outlines: dict[str, list[list[float]]]
+    building: dict[str, Any],
+    floor_id: str,
+    outlines: dict[str, list[list[float]]],
+    tracked: set[str],
 ) -> tuple[dict[str, Any], str | None]:
     """The plan with some of a floor's rooms sketched afresh (#930).
 
-    Each room in ``outlines`` gets that outline and loses its measurements
-    and the doors and windows on its walls: they were on walls that no
-    longer exist. The floor's other rooms, theirs, and its devices stay.
-    All or nothing: the plan unchanged and what's wrong if any can't be.
+    Each room in ``outlines``, the first room of an area in ``tracked``
+    (AOD's), gets that outline and loses its measurements and the doors and
+    windows on its walls: they were on walls that no longer exist. Devices
+    in it keep their place within it; the floor's other rooms stay as they
+    are. All or nothing: the plan unchanged and what's wrong if any can't be.
     """
     plan = clean_building(building)
     floor = next((f for f in plan["floors"] if f["id"] == floor_id), None)
@@ -725,6 +752,13 @@ def resketch_floor(
         return clean_building(building), "No such floor"
     if not outlines or not set(outlines) <= {r["id"] for r in floor["rooms"]}:
         return clean_building(building), "Those rooms aren't all on that floor"
+    first = _first_rooms(plan)
+    if not set(outlines) <= {
+        r["id"]
+        for r in floor["rooms"]
+        if r["area_id"] in tracked and first[r["area_id"]] is r
+    }:
+        return clean_building(building), "Only a tracked area's room can be sketched"
     was = _outlines(floor)
     for room in floor["rooms"]:
         if room["id"] in outlines:
@@ -742,7 +776,7 @@ def resketch_floor(
             isinstance(o, dict) and cast("dict[str, Any]", o).get("room_id") in outlines
         )
     ]
-    floor["placements"] = carry_placements(floor["placements"], was, _outlines(floor))
+    floor["placements"] = refit_placements(floor["placements"], was, _outlines(floor))
     return plan, None
 
 

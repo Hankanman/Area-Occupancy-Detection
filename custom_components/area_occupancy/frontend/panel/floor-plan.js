@@ -255,6 +255,14 @@ class AodFloorPlan extends HTMLElement {
     if (this._plan) this._render();
   }
 
+  /** More would be lost than the question said: ask again, of the plan now. */
+  askAgain(floorId, seq) {
+    if (seq !== this._saveSeq || !this._outlines) return;
+    this._resketch = floorId;
+    this._focusAfter = `[data-resketch="keep"][data-floor-id="${CSS.escape(floorId)}"]`;
+    this._render();
+  }
+
   /** A new room was kept: pick it once the plan holding it arrives. */
   roomSaved(roomId, seq) {
     if (seq !== this._saveSeq) return;

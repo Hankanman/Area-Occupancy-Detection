@@ -2,15 +2,15 @@
 // sketch. The sums at the top have no DOM; the rest is the button in the
 // floor's title and its question, a layer of the drawn plan (DRAWN_LAYERS).
 
-import { layoutHome } from "./floor-layout.js";
+import { layoutHome, toSaved } from "./floor-layout.js";
 import { nextSave } from "./floor-plan-outline.js";
 import { escape } from "./floor-plan-shared.js";
+import { floorsOf } from "./floor-plan-sketch.js";
 import { overlaps } from "./outline-edit.js";
 import { bounds } from "./plan-geometry.js";
 import { goesWith } from "./room-edit.js";
 
 const cm = (m) => Math.round(m * 100) / 100;
-const corners = ({ x, y, w, h }) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(([a, b]) => [cm(a), cm(b)]);
 
 /** Each AOD area's first room, by area: the one the sketch would draw. */
 function sketchedRooms(plan) {
@@ -30,56 +30,96 @@ export function resetRooms(plan, floorId) {
 }
 
 /**
- * The floor's rooms as the sketch would draw them: {room_id: outline}, in
- * metres, starting where they start now. The other floors stay, and are where
- * its stairs are sketched to. Moved as one, by as little as clears them, if
- * they'd lie over a room that stays.
+ * The whole home as the Floor plan tab sketches it: {area_id: outline}, in
+ * metres, in the sketch's own frame. An area with a room on the plan is
+ * sketched on that room's floor.
+ */
+function sketch(plan, first) {
+  const areas = plan.areas.map((a) => (first.has(a.area_id) ? { ...a, floor_id: first.get(a.area_id).floor.ha_floor } : a));
+  const rects = Object.entries(toSaved(layoutHome(floorsOf({ ...plan, areas }), {})));
+  return Object.fromEntries(
+    rects.map(([id, [x, y, w, h]]) => [id, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(([a, b]) => [a / 100, b / 100])])
+  );
+}
+
+const middle = (points) => {
+  const b = bounds(points);
+  return [(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2];
+};
+
+/** The median; of an even number split in two, the one nearest to not moving. */
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const [low, high] = [sorted[(sorted.length - 1) >> 1], sorted[sorted.length >> 1]];
+  return cm(Math.min(high, Math.max(low, 0)));
+}
+
+/**
+ * Where the sketch's frame lies in the plan's: the median of how far rooms'
+ * middles are from where the sketch has them, so that a stray room doesn't
+ * count. The other floors' rooms say, so that floors stay stacked; with none
+ * of those, this floor's own.
+ */
+function anchor(first, drawn, floorId) {
+  const found = [...first]
+    .filter(([areaId]) => drawn[areaId])
+    .map(([areaId, { floor, room }]) => {
+      const [was, is] = [middle(drawn[areaId]), middle(room.points)];
+      return { here: floor.id === floorId, by: [is[0] - was[0], is[1] - was[1]] };
+    });
+  const others = found.filter((f) => !f.here);
+  return [0, 1].map((axis) => median((others.length ? others : found).map((f) => f.by[axis])));
+}
+
+const moved = (rooms, [dx, dz]) => rooms.map(([id, points]) => [id, points.map(([x, z]) => [cm(x + dx), cm(z + dz)])]);
+
+/** The rooms, shifted by as little as takes them off the ones that stay. */
+function clearOf(rooms, kept) {
+  const free = (there) => !there.some(([, p]) => kept.some((k) => overlaps(p, k.points)));
+  if (free(rooms)) return rooms;
+  // The least shift leaves a side of one room level with a corner of another,
+  // or doesn't move that way at all.
+  const shifts = (axis) => {
+    const sides = rooms.flatMap(([, p]) => [Math.min(...p.map((c) => c[axis])), Math.max(...p.map((c) => c[axis]))]);
+    const to = kept.flatMap((k) => k.points.flatMap((c) => sides.map((side) => Math.round((c[axis] - side) * 1000) / 10)));
+    return [...new Set([0, ...to.flatMap((v) => [Math.floor(v) / 100, Math.ceil(v) / 100])])];
+  };
+  const across = shifts(1);
+  const all = shifts(0).flatMap((dx) => across.map((dz) => [dx, dz]));
+  for (const by of all.sort((a, b) => Math.hypot(...a) - Math.hypot(...b))) {
+    const there = moved(rooms, by);
+    if (free(there)) return there;
+  }
+  return rooms; // the server refuses it, and says why
+}
+
+/**
+ * The floor's rooms as the sketch draws them: {room_id: outline}, in metres,
+ * put where the rest of the plan says the sketch lies, and clear of the rooms
+ * that stay.
  */
 export function resketched(plan, floorId) {
   const first = sketchedRooms(plan);
   const mine = resetRooms(plan, floorId);
   if (!mine.length) return {};
-  const at = bounds(mine.flatMap((r) => r.points));
-  const areaOf = new Map(plan.areas.map((a) => [a.area_id, a]));
-  const saved = {};
-  for (const [areaId, { floor, room }] of first) {
-    if (floor.id === floorId) continue;
-    const b = bounds(room.points);
-    saved[areaId] = [b.minX - at.minX, b.minZ - at.minZ, b.maxX - b.minX, b.maxZ - b.minZ].map((v) => v * 100);
-  }
-  const floors = (plan.building.floors || []).map((f) => ({
-    floor_id: f.id,
-    level: Number(f.elevation) || 0,
-    rooms: [...first.values()].filter((s) => s.floor === f).map((s) => areaOf.get(s.room.area_id)),
-  }));
-  const rects = layoutHome(floors.filter((f) => f.rooms.length), saved).get(floorId);
-  const found = mine.map((r) => [r.id, corners(rects[r.area_id])]);
-  const drawn = bounds(found.flatMap(([, p]) => p));
-  const moved = (dx, dz) => found.map(([id, p]) => [id, p.map(([x, z]) => [cm(x + dx), cm(z + dz)])]);
-
+  const drawn = sketch(plan, first);
+  const by = anchor(first, drawn, floorId);
   const resets = new Set(mine.map((r) => r.id));
   const kept = plan.building.floors.find((f) => f.id === floorId).rooms.filter((r) => !resets.has(r.id));
-  const start = [at.minX - drawn.minX, at.minZ - drawn.minZ];
-  const clear = (rooms) => !rooms.some(([, p]) => kept.some((k) => overlaps(p, k.points)));
-  const here = moved(...start);
-  if (clear(here)) return Object.fromEntries(here);
-  // To one side or another of a room that stays: the nearest that clears all.
-  const now = bounds(here.flatMap(([, p]) => p));
-  const shifts = kept
-    .map((k) => bounds(k.points))
-    .concat(bounds(kept.flatMap((k) => k.points)))
-    .flatMap((k) => [
-      [Math.ceil((k.maxX - now.minX) * 100) / 100, 0],
-      [Math.floor((k.minX - now.maxX) * 100) / 100, 0],
-      [0, Math.ceil((k.maxZ - now.minZ) * 100) / 100],
-      [0, Math.floor((k.minZ - now.maxZ) * 100) / 100],
-    ])
-    .sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
-  for (const [dx, dz] of shifts) {
-    const there = moved(start[0] + dx, start[1] + dz);
-    if (clear(there)) return Object.fromEntries(there);
-  }
-  return Object.fromEntries(here); // the server refuses it, and says why
+  return Object.fromEntries(clearOf(moved(mine.map((r) => [r.id, drawn[r.area_id]]), by), kept));
+}
+
+/** What re-sketching this floor would lose: its openings, and measured rooms. */
+function losses(plan, floorId) {
+  const mine = resetRooms(plan, floorId);
+  const ids = new Set(mine.map((r) => r.id));
+  const floor = plan.building.floors.find((f) => f.id === floorId);
+  return {
+    mine,
+    others: floor.rooms.length - mine.length,
+    openings: (floor.openings || []).filter((o) => ids.has(o.room_id)),
+    measured: mine.filter((r) => r.measured).map((r) => r.id),
+  };
 }
 
 /** The floor's own controls, beside its name while the plan is edited. */
@@ -88,21 +128,28 @@ export function floorControls(el, floor) {
   const mine = resetRooms(plan, floor.id);
   if (!mine.length) return "";
   const id = escape(floor.id);
+  // With a change of this page's own still on its way, the plan isn't whole.
+  const wait = el._kept?.size ? " disabled" : "";
   if (el._resketch !== floor.id) {
-    return `<button type="button" class="floor-action" data-resketch="ask" data-floor-id="${id}">Re-sketch this floor</button>`;
+    return `<button type="button" class="floor-action" data-resketch="ask" data-floor-id="${id}"${wait}>Re-sketch this floor</button>`;
   }
-  const stored = plan.building.floors.find((f) => f.id === floor.id);
-  const ids = new Set(mine.map((r) => r.id));
-  const doors = goesWith({ openings: (stored.openings || []).filter((o) => ids.has(o.room_id)).map((o) => ({ ...o, room_id: "" })) }, "");
-  const measured = mine.filter((r) => r.measured).length;
-  const gone = [doors, measured ? `${measured} room${measured === 1 ? "'s" : "s'"} measurements` : ""].filter(Boolean).join(", and ");
-  const others = stored.rooms.length - mine.length;
-  const text = `Put ${mine.length === 1 ? "this floor's room" : `this floor's ${mine.length} rooms`} back to the automatic sketch? ${
-    gone ? `You'll lose ${gone}.` : "Their shapes and places will be lost."
-  }${others ? " Other rooms on it stay as they are." : ""} This can't be undone.`;
-  return `<div class="resketch" role="alertdialog" aria-label="Re-sketch this floor?">
-      <span>${escape(text)}</span>
-      <button type="button" class="floor-action" data-resketch="go" data-floor-id="${id}">Re-sketch</button>
+  const { others, openings, measured } = losses(plan, floor.id);
+  const one = mine.length === 1;
+  const n = measured.length;
+  const doors = goesWith({ openings: openings.map((o) => ({ ...o, room_id: "" })) }, "");
+  const sizes = one ? "its measurements" : `${n} room${n === 1 ? "'s" : "s'"} measurements`;
+  const gone = [doors, n ? sizes : ""].filter(Boolean).join(", and ");
+  const name = plan.areas.find((a) => a.area_id === mine[0].area_id)?.area_name;
+  const text = [
+    `Put ${one ? name : `this floor's ${mine.length} rooms`} back to the automatic sketch?`,
+    gone ? `You'll lose ${gone}.` : one ? "Its shape and place will be lost." : "Their shapes and places will be lost.",
+    others ? "Other rooms on this floor stay as they are." : "",
+    plan.placements?.some((p) => p.floor_id === floor.id) ? `Devices in ${one ? "it move with it" : "these rooms move with them"}.` : "",
+    "This can't be undone.",
+  ].filter(Boolean).join(" ");
+  return `<div class="resketch" role="alertdialog" aria-label="Re-sketch this floor?" aria-describedby="resketch-says">
+      <span id="resketch-says">${escape(text)}</span>
+      <button type="button" class="floor-action" data-resketch="go" data-floor-id="${id}"${wait}>Re-sketch</button>
       <button type="button" class="floor-action" data-resketch="keep" data-floor-id="${id}">Keep</button>
     </div>`;
 }
@@ -116,14 +163,16 @@ function ask(el, floorId, asking) {
 
 function resketch(el, floorId) {
   const rooms = resketched(el._plan, floorId);
+  // What the question counted: the server refuses if there is more by now.
+  const { openings, measured } = losses(el._plan, floorId);
   el._resketch = el._outlineRoom = el._outlinePoints = el._removing = null;
-  for (const id of Object.keys(rooms)) el._kept?.delete(id);
   el._outlineCorner = el._outlineWall = el._opening = el._openingDraft = null;
   el._note = "";
   el._focusAfter = `[data-resketch="ask"][data-floor-id="${CSS.escape(floorId)}"]`;
-  nextSave(el);
+  const seq = nextSave(el);
   el._renderDrawn();
-  el.dispatchEvent(new CustomEvent("floor-resketch", { detail: { floor_id: floorId, rooms, seq: el._saveSeq }, bubbles: true, composed: true }));
+  const detail = { floor_id: floorId, rooms, openings: openings.map((o) => o.id), measured, seq };
+  el.dispatchEvent(new CustomEvent("floor-resketch", { detail, bubbles: true, composed: true }));
 }
 
 export const resketchLayer = {

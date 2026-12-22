@@ -19,6 +19,8 @@ from homeassistant.setup import async_setup_component
 
 SQUARE = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]
 APART = [[x + 10, z] for x, z in SQUARE]
+# A re-sketch of rooms with nothing on them to lose.
+NOTHING: dict[str, list[str]] = {"openings": [], "measured": []}
 
 
 async def test_any_area_can_be_put_on_the_plan_and_taken_off(
@@ -122,7 +124,10 @@ async def test_any_area_can_be_put_on_the_plan_and_taken_off(
     for command, more in (
         ("/save_outline", {"room_id": "room", "points": SQUARE}),
         ("/delete_room", {"room_id": "room"}),
-        ("/resketch_floor", {"floor_id": "f", "rooms": {"room": SQUARE}}),
+        (
+            "/resketch_floor",
+            {"floor_id": "f", "rooms": {"room": SQUARE}, **NOTHING},
+        ),
     ):
         reply = await call(command, reader, **more)
         assert reply["error"]["code"] == "unauthorized"
@@ -139,29 +144,47 @@ async def test_any_area_can_be_put_on_the_plan_and_taken_off(
     _ = neon_file.write_text(json.dumps(neonplan_store()))
     reply = await call("/delete_room", room_id="room")
     assert reply["error"]["code"] == "read_only"
-    reply = await call("/resketch_floor", floor_id="f", rooms={"room": SQUARE})
+    reply = await call(
+        "/resketch_floor", floor_id="f", rooms={"room": SQUARE}, **NOTHING
+    )
     assert reply["error"]["code"] == "read_only"
     assert "other_areas" not in (await call(""))["result"]
     neon_file.unlink()
 
-    # Sketched afresh in one save (#930), or refused and nothing changed.
+    # Sketched afresh in one save (#930), or refused and nothing changed: only
+    # a tracked area's room, here one put on the same floor for it.
     floor_id = (await call(""))["result"]["building"]["floors"][0]["id"]
-    far = [[x + 2000, z] for x, z in SQUARE]
-    for rooms in ({"room": SQUARE}, {"room": far}, {}, {"nope": APART}):
-        reply = await call("/resketch_floor", floor_id=floor_id, rooms=rooms)
-        assert reply["error"]["code"] == "invalid_format"
-    # Checked all together: the hall makes way for the cupboard.
+    mine = tracked[0]
+    beside = [[x + 20, z] for x, z in SQUARE]
     reply = await call(
-        "/resketch_floor", floor_id=floor_id, rooms={hall: APART, "room": SQUARE}
+        "/save_outline", area_id=mine, floor_id=floor_id, points=beside, measured=True
+    )
+    assert reply["success"], reply
+    window = {"room_id": mine, "edge": 0, "offset": 2, "width": 1, "type": "window"}
+    pane = (await call("/save_opening", opening=window))["result"]["opening"]["id"]
+    told = {"openings": [pane], "measured": [mine]}
+    before = (await call(""))["result"]["building"]
+    far = [[x + 2000, z] for x, z in SQUARE]
+    for rooms in ({mine: SQUARE}, {mine: far}, {}, {"nope": beside}, {"room": APART}):
+        reply = await call("/resketch_floor", floor_id=floor_id, rooms=rooms, **told)
+        assert reply["error"]["code"] == "invalid_format"
+    # More to lose than the page was told: nothing changes.
+    further = [[x + 30, z] for x, z in SQUARE]
+    for less in ({"openings": []}, {"measured": []}):
+        reply = await call(
+            "/resketch_floor", floor_id=floor_id, rooms={mine: further}, **told | less
+        )
+        assert reply["error"]["code"] == "more_to_lose"
+    assert (await call(""))["result"]["building"] == before
+    reply = await call(
+        "/resketch_floor", floor_id=floor_id, rooms={mine: further}, **told
     )
     assert reply["result"] == {"floor_id": floor_id}
     floor = (await call(""))["result"]["building"]["floors"][0]
-    assert {r["id"]: r["points"] for r in floor["rooms"]} == {
-        hall: APART,
-        "room": SQUARE,
-    }
-    assert floor["openings"] == []
-    opening = (await call("/save_opening", opening=door))["result"]["opening"]
+    reset = next(r for r in floor["rooms"] if r["id"] == mine)
+    assert (reset["points"], reset.get("measured")) == (further, None)
+    assert [o["id"] for o in floor["openings"]] == [opening["id"]]
+    assert (await call("/delete_room", room_id=mine))["success"]
 
     reply = await call("/delete_room", room_id="room")
     assert reply["result"] == {

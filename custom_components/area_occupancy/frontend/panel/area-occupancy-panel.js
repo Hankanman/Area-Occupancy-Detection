@@ -2848,9 +2848,18 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   /** Put a floor's rooms back to the sketch (#930), in one save. */
-  async _resketchFloor({ floor_id: floorId, rooms, seq }) {
+  async _resketchFloor({ floor_id: floorId, rooms, openings, measured, seq }) {
     if (!floorId || !rooms) return;
-    await this._changePlan({ type: FLOOR_PLAN_RESKETCH, floor_id: floorId, rooms }, seq);
+    // A door on a room that stays may have led into one that moves.
+    this._plan.reshaped = true;
+    let more = false;
+    await this._changePlan({ type: FLOOR_PLAN_RESKETCH, floor_id: floorId, rooms, openings, measured }, seq, undefined, (err) => {
+      this._plan.reshaped = false;
+      more = err.code === "more_to_lose";
+    });
+    if (!more) return;
+    await this._fetchPlan();
+    this._planElement()?.askAgain(floorId, seq);
   }
 
   /** Place a door or window, or keep a change to one; the server checks it. */
@@ -2867,7 +2876,7 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   /** Send one change from the plan's editors, then show the plan as saved. */
-  async _changePlan(message, seq, kept) {
+  async _changePlan(message, seq, kept, refused) {
     const state = this._plan;
     state.revision = (state.revision ?? 0) + 1;
     state.saving = (state.saving ?? 0) + 1;
@@ -2875,6 +2884,7 @@ class AreaOccupancyPanel extends HTMLElement {
       const reply = await this._hass.callWS(message);
       kept?.(reply);
     } catch (err) {
+      refused?.(err);
       // A change to one room is replaced by a later one; nothing else is.
       const replaced = message.type === FLOOR_PLAN_OUTLINE && Boolean(message.room_id);
       this._planElement()?.outlineRefused(errorText(err), seq, !replaced);

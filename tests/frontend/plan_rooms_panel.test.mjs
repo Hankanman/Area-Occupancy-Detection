@@ -143,3 +143,37 @@ test("focus still owed goes to the element that replaces this one", () => {
   const old = Object.assign(Object.create(Plan.prototype), { _owed: '[name="outdoor"]', shadowRoot: { activeElement: null } });
   assert.equal(old.selection.focus, '[name="outdoor"]');
 });
+
+test("re-sketching a floor sends what was counted, and is asked again if there's more", async () => {
+  const detail = { floor_id: "g", rooms: { a: [[0, 0], [1, 0], [1, 1]] }, openings: ["d"], measured: ["a"], seq: 7 };
+  const run = async (failure) => {
+    const panel = page();
+    let fetched = 0;
+    const asked = [];
+    panel.element.askAgain = (...args) => asked.push([fetched, ...args]);
+    panel._fetchPlan = async () => (fetched += 1);
+    const callWS = panel._hass.callWS;
+    panel._hass.callWS = async (message) => {
+      const reply = await callWS(message);
+      if (failure) throw failure;
+      return reply;
+    };
+    for (const fn of listening(panel).listeners["floor-resketch"]) fn({ detail });
+    await settle();
+    return { panel, asked };
+  };
+  const kept = await run(null);
+  const { seq: _, ...message } = detail;
+  assert.deepEqual(kept.panel.calls, [{ type: "area_occupancy/floor_plan/resketch_floor", ...message }]);
+  // The next fetch says which doors on other rooms now lead outside.
+  assert.equal(kept.panel._plan.reshaped, true);
+  assert.deepEqual([kept.asked, kept.panel.element.refused], [[], []]);
+  const more = await run({ code: "more_to_lose", message: "More would be lost." });
+  assert.equal(more.panel.element.refused[0][1], 7);
+  assert.equal(more.panel._plan.reshaped, false);
+  // Asked once the plan has been fetched again.
+  assert.deepEqual(more.asked, [[2, "g", 7]]);
+  const other = await run({ code: "invalid_format", message: "No." });
+  assert.equal(other.panel.element.refused[0][1], 7);
+  assert.deepEqual(other.asked, []);
+});
