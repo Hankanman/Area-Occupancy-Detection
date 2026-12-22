@@ -105,14 +105,6 @@ test("a drag saves where the device was dropped, held where it was taken", () =>
   assert.deepEqual(asked(el).at(-1), { do: "save", placement: { id: "p1", floor_id: "g", x: 2, z: 2 } });
 });
 
-test("dragged onto another floor's plan, the save names that floor", () => {
-  const el = element();
-  press(el, marker(el));
-  el.listeners.pointermove(at(144, 472));
-  el.listeners.pointerup(up);
-  assert.deepEqual(asked(el).at(-1).placement, { id: "p1", floor_id: "up", x: 2, z: 1 });
-});
-
 test("a drag let go off every plan puts the device back and saves nothing", () => {
   const el = element();
   const node = marker(el);

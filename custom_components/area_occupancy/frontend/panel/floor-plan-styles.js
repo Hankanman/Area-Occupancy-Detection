@@ -1,6 +1,5 @@
 // The floor plan's stylesheet: the sketch, the drawn plan and both editors.
 
-import { ROW_GAP_PX } from "./floor-plan-shared.js";
 import { sheet } from "./styles.js";
 
 const OCCUPIED = `var(--state-binary_sensor-occupancy-on-color, var(--state-binary_sensor-active-color, var(--state-active-color, #ffc107)))`;
@@ -21,16 +20,30 @@ export const planStyle = sheet(`
 .note { margin-block-end: var(--ha-space-3, 12px); padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
   border-radius: var(--ha-border-radius-md, 8px); font-size: var(--ha-font-size-s, 12px);
   background: color-mix(in srgb, var(--warning-color, #ffa600) 14%, transparent); color: var(--primary-text-color); }
-.floor + .floor { margin-block-start: var(--ha-space-6, 24px); }
-/* Wide enough for every floor at full size: side by side, the ground floor
-   first (row-reverse, as they're listed top floor first), each plan dropped
-   by its lead so the houses share rows and the stairs line up across. */
-.floors[data-row] { display: flex; flex-direction: row-reverse; justify-content: flex-end;
-  align-items: flex-start; gap: ${ROW_GAP_PX}px; }
-.floors[data-row] .floor + .floor { margin-block-start: 0; }
-/* Stacked, so a title's margin and the drop below it add up (fit()). */
-.floors[data-row] .floor { display: flex; flex-direction: column; }
-.floors[data-row] .plan { margin-block-start: calc(var(--lead, 0) * 1px); }
+/* One floor at a time (#940): its switcher beside it, top floor at the top,
+   or in a row above it on a narrow card. */
+.floor-view { display: flex; align-items: flex-start; gap: var(--ha-space-3, 12px); }
+.floors { flex: 1; min-width: 0; }
+.floor-tabs { display: flex; flex-direction: column; gap: var(--ha-space-1, 4px); flex: none; max-width: 14em; }
+.floor-tab { font: inherit; font-size: var(--ha-font-size-m, 14px); display: flex; align-items: center; gap: var(--ha-space-2, 8px);
+  min-height: 44px; min-width: 44px; padding: 4px 8px 4px 12px; cursor: pointer; text-align: start;
+  border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px);
+  background: var(--card-background-color, #fff); color: var(--primary-text-color); }
+.floor-tab[aria-selected="true"] { border-color: var(--primary-color); box-shadow: inset 0 0 0 1px var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 14%, var(--card-background-color, #fff)); font-weight: var(--ha-font-weight-medium, 500); }
+.floor-tab:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+.floor-tab > ha-icon { --mdc-icon-size: 20px; flex: none; color: var(--secondary-text-color); }
+.floor-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Someone on it: a figure in the occupied colour, its place always kept. */
+.floor-who { flex: none; display: flex; padding: 2px; border-radius: 50%; visibility: hidden; background: ${OCCUPIED};
+  color: #212121; --mdc-icon-size: 16px; }
+.floor-who ha-icon { display: flex; }
+.floor-tab[data-occupied] .floor-who { visibility: visible; }
+:host([narrow]) .floor-view { flex-direction: column; align-items: stretch; }
+:host([narrow]) .floor-tabs { flex-direction: row; flex-wrap: wrap; max-width: none; }
+:host([narrow]) .floor-title { flex-wrap: wrap; }
+:host([narrow]) .floor-tab { flex: 1 0 auto; justify-content: center; }
+:host([narrow]) .floor-name { flex: 0 1 auto; }
 .floor-title {
   display: flex; align-items: center; gap: var(--ha-space-2, 8px);
   font-size: var(--ha-font-size-l, 16px); font-weight: var(--ha-font-weight-medium, 500);

@@ -117,17 +117,9 @@ function onPointerDown(el, event) {
   node.focus({ preventScroll: true });
   pickDevice(el, id);
   const start = metres(el, event, placement.floor_id);
-  const home = { parent: node.parentElement, left: node.style.left, top: node.style.top };
+  const home = { left: node.style.left, top: node.style.top };
   let to = null;
   let moved = false;
-  const show = (parent, left, top) => {
-    // Re-attached only to change floors: it loses the focus.
-    if (node.parentElement !== parent) {
-      parent.append(node);
-      node.focus({ preventScroll: true });
-    }
-    Object.assign(node.style, { left, top });
-  };
   dragging(el, event, {
     move: (e) => {
       moved = true;
@@ -135,24 +127,20 @@ function onPointerDown(el, event) {
       // They belong to where it was.
       for (const handles of el.shadowRoot.querySelectorAll(".cone-handles")) handles.innerHTML = "";
       const at = start && planPoint(el, e.clientX, e.clientY);
-      // Off every floor it goes back where it was: removing is a button.
+      // Off the plan it goes back where it was: removing is a button.
       if (!at) {
         to = null;
-        show(home.parent, home.left, home.top);
+        Object.assign(node.style, home);
         return;
       }
-      // Held where it was taken, not jumped to its middle; on another floor, centred.
-      const same = at.floor_id === placement.floor_id;
-      to = {
-        floor_id: at.floor_id,
-        x: same ? mm(placement.x + at.x - start[0]) : at.x,
-        z: same ? mm(placement.z + at.z - start[1]) : at.z,
-      };
-      const origin = el._frames[at.floor_id];
-      show(at.plan.querySelector(".devices") ?? at.plan, `${(to.x - origin.x) * PX_PER_M}px`, `${(to.z - origin.z) * PX_PER_M}px`);
+      // Held where it was taken, not jumped to its middle. Another floor is
+      // chosen in its bar: only one is on screen.
+      to = { floor_id: placement.floor_id, x: mm(placement.x + at.x - start[0]), z: mm(placement.z + at.z - start[1]) };
+      const origin = el._frames[placement.floor_id];
+      Object.assign(node.style, { left: `${(to.x - origin.x) * PX_PER_M}px`, top: `${(to.z - origin.z) * PX_PER_M}px` });
     },
     drop: () => {
-      if (to && (to.x !== placement.x || to.z !== placement.z || to.floor_id !== placement.floor_id)) move(el, placement, to);
+      if (to && (to.x !== placement.x || to.z !== placement.z)) move(el, placement, to);
       else if (moved) el._renderDrawn();
     },
   });

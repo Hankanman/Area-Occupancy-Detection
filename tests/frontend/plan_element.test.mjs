@@ -58,22 +58,20 @@ test("the plan fetched after the saves replaces what was kept, and leaving forge
   assert.equal(el._kept.size, 0);
 });
 
-test("floors stay side by side for longer while shapes are edited", () => {
-  // Two floors 600 px wide: 0.6 of their size fits, under the 0.7 a row needs.
-  const fit = (outlines, row) => {
-    const el = element();
-    const plan = () => ({ dataset: { width: 600 }, style: { setProperty() {} } });
-    const plans = [plan(), plan()];
-    el.shadowRoot.querySelectorAll = () => plans;
-    el.clientWidth = 1200 * 0.62;
-    el._outlines = outlines;
-    el._row = row;
-    el._fit();
-    return el._row;
-  };
-  assert.equal(fit(true, true), true);
-  assert.equal(fit(false, true), false);
-  assert.equal(fit(true, false), false);
+test("the size stays while something is dragged", () => {
+  const el = element();
+  const plan = { dataset: { width: 600, height: 400 }, style: { setProperty() {} } };
+  el.shadowRoot.querySelectorAll = (selector) => (selector === ".plan" ? [plan] : []);
+  el.clientWidth = 600;
+  el._fit();
+  assert.equal(plan.dataset.scale, "1");
+  el.clientWidth = 450;
+  el._dragging = true;
+  el._fit();
+  assert.equal(plan.dataset.scale, "1");
+  el._dragging = false;
+  el._fit();
+  assert.equal(plan.dataset.scale, "0.75");
 });
 
 test("taken off the page mid-drag, it lets go", () => {

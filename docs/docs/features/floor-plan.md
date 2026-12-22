@@ -4,7 +4,7 @@ description: Draw your home on the Occupancy page, put your devices on it and se
 
 # The Floor Plan
 
-The **Floor plan** tab shows your home, one plan per floor, with each room coloured by who is in it now. You can shape the rooms, add doors and windows, put your devices where they really are and use them from there.
+The **Floor plan** tab shows your home, one floor at a time, with each room coloured by who is in it now. You can shape the rooms, add doors and windows, put your devices where they really are and use them from there.
 
 The plan doesn't change any probability. The one thing it can change is which rooms are [neighbours](adjacent-areas.md), and only when you press a button.
 
@@ -17,6 +17,12 @@ Open **Occupancy** in the Home Assistant sidebar and choose the **Floor plan** t
 
 Everyone signed in can look at the plan, open a room and use the devices on it. Only administrators can change the plan or place devices.
 
+## Floors
+
+With more than one floor, buttons beside the plan switch between them, highest at the top; on a narrow screen they are in a row above it. Each shows a figure while someone is on that floor. Arrow keys, Home and End move between them.
+
+Every floor is drawn at the same size and position, so stairs and outer walls stay put as you switch. The frame takes in every floor, so a large garden makes the house smaller on all of them. The page opens on the floor you last looked at in that browser, and on the ground floor the first time.
+
 ## Four ways to start
 
 ### 1. The automatic sketch
@@ -26,7 +32,7 @@ You don't have to do anything. The tab sketches your home from each area's Home 
 ![The automatic sketch of a three-floor home](../images/floor-plan-sketch.png)
 
 - Each room starts at the usual size for its kind. The sizes are not measurements.
-- Neighbours share a wall with a door in it. Stairs line up between floors.
+- Neighbours share a wall with a door in it. Stairs line up from one floor to the next.
 - Gardens go behind the house and driveways in front.
 - A dot runs between neighbours when someone moves from one into the other.
 - Without any neighbours set, the rooms stand apart.
@@ -211,7 +217,7 @@ Choose **Place devices**. The devices not yet on the plan are listed beside it (
 
 Areas with a room on the plan are listed first. Dragging near the top or bottom of the screen scrolls the page.
 
-To move a device, drag it, or focus it and use the arrow keys (5 cm, or 1 cm with **Shift**). Press Delete, or **Remove from the plan**, to take it off. Enter picks a device, and Enter again goes to its settings; Escape lets it go. A device dragged off every floor goes back where it was.
+To move a device, drag it, or focus it and use the arrow keys (5 cm, or 1 cm with **Shift**). Press Delete, or **Remove from the plan**, to take it off. Enter picks a device, and Enter again goes to its settings; Escape lets it go. A device dragged off the plan goes back where it was. To move one to another floor, select it and choose its **Floor**: it keeps the same position.
 
 ![Placing devices: the list, the selected device's settings and what each motion sensor can see](../images/floor-plan-placing.png)
 
@@ -311,7 +317,7 @@ A device with **no heading has no cone**, as nobody has said which way it faces 
 
 ![The floor plan on a phone](../images/floor-plan-phone.png){ width="300" }
 
-Floors are stacked, highest first. There is no pinch to zoom in the plan itself.
+The floor buttons are above the plan. A plan too wide to read at the screen's width scrolls sideways. There is no pinch to zoom in the plan itself.
 
 ## What's private
 

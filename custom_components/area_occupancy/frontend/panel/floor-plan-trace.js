@@ -12,6 +12,7 @@
 
 import { keptFloors, metres, nextSave } from "./floor-plan-outline.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
+import { goToFloor } from "./floor-plan-floors.js";
 import { FINE, GRID, overlaps, snapTo, wallLines } from "./outline-edit.js";
 import { bounds, contains, edgeDistance, notOnPlan } from "./plan-geometry.js";
 import { planFloor } from "./room-edit.js";
@@ -220,6 +221,15 @@ function redraw(el, focus, said) {
 const SURFACE = '[data-trace="surface"]';
 
 function start(el, floorId) {
+  // One drawing at a time, and the one begun may be out of sight: back to it
+  // rather than lose it.
+  const begun = el._trace;
+  if (begun?.points.length && begun.floor !== floorId) {
+    goToFloor(el, begun.floor);
+    el._note = "Finish or stop the room you're drawing on this floor first.";
+    redraw(el, SURFACE);
+    return;
+  }
   el._outlineRoom = el._outlinePoints = el._removing = el._resketch = null;
   el._outlineCorner = el._outlineWall = el._opening = el._openingDraft = null;
   el._pic = {};

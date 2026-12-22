@@ -184,6 +184,9 @@ export function drawnFloors(building, areas, haFloors = []) {
       );
       return {
         id: floor.id,
+        ha: floor.ha_floor || null,
+        // Metres up where the plan says, else the Home Assistant floor's level.
+        level: Number.isFinite(floor.elevation) ? floor.elevation : (ha?.level ?? null),
         name: ha?.name || floor.name || "",
         icon: ha?.icon || null,
         openings: floor.openings || [],
