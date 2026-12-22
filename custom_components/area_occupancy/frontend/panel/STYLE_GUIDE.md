@@ -181,6 +181,22 @@ the host (see the code above) and on `ha-top-app-bar-fixed`. The CSS then:
 
 The grid drops to one column on its own; that doesn't depend on `narrow`.
 
+### Touch and hover
+
+Wall tablets are touch screens (#1023).
+
+- **Under `(pointer: coarse)`, a control's tap area is at least 44px both
+  ways.** Grow the reach, not the control: an invisible `::after` with
+  `inset: min(0px, calc((100% - 44px) / 2))` on a `position: relative` host.
+  Reaches must not meet, so give the room where controls are close (a row's
+  `min-height`, a wider gap). An `overflow: hidden` parent clips a reach.
+  Nothing changes under a mouse.
+- **Every `:hover` rule goes under `@media (hover: hover)`**, or it sticks
+  after a tap. Focus styles don't.
+- **Tag pills** are as wide as their time, so the shorter one is drawn nearer
+  the front (`--z`; hover never raises one), and a tap anywhere in the row's
+  reach opens the pill nearest the finger (`nearestPill`).
+
 ### The Area tab
 
 `area-view.js` draws it (`areaLayoutHtml`): a column with the room's state,

@@ -860,7 +860,7 @@ export const timelineCss = `
   background: none; border: none; cursor: pointer;
   border-radius: var(--ha-border-radius-pill, 9999px);
 }
-.window-nav button:hover:not(:disabled) { background: color-mix(in srgb, var(--primary-text-color, #141414) 8%, transparent); }
+@media (hover: hover) { .window-nav button:hover:not(:disabled) { background: color-mix(in srgb, var(--primary-text-color, #141414) 8%, transparent); } }
 .window-nav button:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 1px; }
 .window-nav button:disabled { color: var(--disabled-text-color, #bdbdbd); cursor: default; }
 .nav-button { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; }
@@ -1040,6 +1040,27 @@ export const timelineCss = `
 .key.threshold { height: 0; border-block-start: 1px dashed var(--primary-text-color, #141414); }
 .key.threshold.clear { border-block-start-style: dotted; }
 .key.hold { height: 8px; background: var(--primary-color, #009ac7); opacity: .25; }
+
+/* A finger (#1023): each control reaches 44px both ways without growing, and
+   the rows and gaps make room so no two reaches meet */
+@media (pointer: coarse) {
+  /* Overflow would clip the reach, so the end buttons round themselves */
+  .range-picker { overflow: visible; }
+  .range-picker button:first-child { border-start-start-radius: inherit; border-end-start-radius: inherit; }
+  .range-picker button:last-child { border-start-end-radius: inherit; border-end-end-radius: inherit; }
+  .range-picker button { min-width: 44px; }
+  .range-picker button, .window-nav button, .series-toggle, .timeline-controls ha-button { position: relative; }
+  .range-picker button::after, .window-nav button::after, .series-toggle::after, .timeline-controls ha-button::after {
+    content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2));
+  }
+  .timeline-card .header-end { min-height: 44px; }
+  .timeline-card .card-header { padding-block: var(--ha-space-1, 4px) 0; }
+  /* Where the header's controls and the next ones wrap above each other */
+  :host([narrow]) .timeline-card .card-header { padding-block-end: var(--ha-space-1, 4px); }
+  .series-legend { row-gap: var(--ha-space-5, 20px); margin-block: var(--ha-space-5, 20px) 0; }
+  /* With no neighbouring rooms, "Was this right?" is what follows the key */
+  .series-legend ~ .prompts { margin-block-start: var(--ha-space-3, 12px); }
+}
 `;
 
 export const timelineStyle = sheet(timelineCss);

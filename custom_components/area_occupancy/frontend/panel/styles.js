@@ -138,6 +138,11 @@ details.help > summary {
 details.help > summary::-webkit-details-marker { display: none; }
 details.help > summary:focus-visible { outline: 2px solid var(--primary-color, #009ac7); }
 details.help ha-icon { --mdc-icon-size: 20px; }
+/* A finger's reach, the look unchanged */
+@media (pointer: coarse) {
+  details.help > summary { position: relative; }
+  details.help > summary::after { content: ""; position: absolute; inset: -6px; }
+}
 .help-text {
   position: absolute;
   inset-inline-end: 0;

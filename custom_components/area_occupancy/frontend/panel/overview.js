@@ -251,6 +251,8 @@ ha-card.area-tile.occupied {
 @media (pointer: coarse) {
   .timeline.strip-toggles { --row: 45px; }
   .home-timeline .series-toggle { min-height: 44px; }
+  /* Already tall, so the rows need no more room, and no tag row above */
+  .home-timeline .series-legend { row-gap: var(--ha-space-1, 4px); margin-block: var(--ha-space-3, 12px) 0; }
 }
 /* A phone has no width to spare for a column: the lines get their own height
    at the top, and below them each room has a full-width row for its name, which
