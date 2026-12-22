@@ -112,8 +112,9 @@ export function renderDrawn(el) {
     const origin = el._frames[floor.id];
     const { width, height } = origin;
     const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
-    // Listed top first, so the floor under this one is the next with walls.
-    const under = editing ? floors.slice(index + 1).find((lower) => lower.rooms.some((r) => !r.outdoor)) : null;
+    // Listed top first, so the floor under this one is the next lower with
+    // walls. One at the same height (floors with no level) isn't under it.
+    const under = editing ? floors.slice(index + 1).find((lower) => lower.elevation < floor.elevation && lower.rooms.some((r) => !r.outdoor)) : null;
     const view = { floor, under, px, origin, wall, editing };
     el._views.push(view);
     // The re-sketch question goes beside the plan, its button staying put.
@@ -324,8 +325,8 @@ const roomsLayer = {
 };
 
 /**
- * The walls of the floor below, to line this one's up with (#940): thin dashed
- * lines while shapes are edited. Only a picture: never named, coloured,
+ * The walls of the floor below, to line this one's up with (#940): a thin, faint
+ * line while shapes are edited. Only a picture: never named, coloured,
  * focused or pressed. Over the rooms, as their fill would hide a wall that's
  * slightly out, which is the one to see.
  */

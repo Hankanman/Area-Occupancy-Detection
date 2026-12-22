@@ -129,7 +129,7 @@ The doors in the sketch come with you, as [assumed doors](#assumed-doors).
 
 A change that would make walls cross, or overlap another room, is refused with the reason.
 
-While you edit, the walls of the floor below show as thin dashed lines, so you can line yours up with them. The floor below is the next one down that has rooms; gardens and other open ground are left out, and the lowest floor has nothing under it. The lines are only a picture: rooms don't snap to them and they can't be selected.
+While you edit, the walls of the floor below show as thin, faint lines, so you can line yours up with them. The floor below is the next one down that has rooms; gardens and other open ground are left out, and the lowest floor has nothing under it. The lines are only a picture: rooms don't snap to them and they can't be selected.
 
 ### Drawing a room by its corners
 

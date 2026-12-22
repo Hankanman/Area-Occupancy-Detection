@@ -6,7 +6,14 @@ const PANEL = "../../custom_components/area_occupancy/frontend/panel";
 globalThis.CSS ??= { escape: (v) => v };
 globalThis.HTMLElement ??= class {};
 globalThis.requestAnimationFrame ??= (run) => setImmediate(run);
+let css = "";
+globalThis.CSSStyleSheet ??= class {
+  replaceSync(text) {
+    css += text.replace(/\/\*[\s\S]*?\*\//g, "");
+  }
+};
 const { renderDrawn } = await import(`${PANEL}/floor-plan-drawn.js`);
+await import(`${PANEL}/floor-plan-styles.js`);
 
 const box = (x, z, w = 4, h = 3) => [[x, z], [x + w, z], [x + w, z + h], [x, z + h]];
 const room = (id, x, extra = {}) => ({ id, area_id: null, name: `Name of ${id}`, points: box(x, 0), ...extra });
@@ -64,4 +71,17 @@ test("a floor with a picture and no rooms yet is passed over for the walls under
   const shown = below([HOUSE[0], floor("first", 3, [], { plan_image: picture }), HOUSE[1]]);
   assert.notEqual(shown.first, "");
   assert.equal(shown.attic, shown.first);
+});
+
+test("a press goes through it to what's under", () => {
+  assert.match(css, /\.floor-below \{[^}]*pointer-events: none;[^}]*\}/);
+});
+
+test("floors at one height aren't under each other", () => {
+  const level = [floor("a", 0, [room("hall", 0)]), floor("b", 0, [room("bed", 1)])];
+  assert.deepEqual(Object.values(below(level)), ["", ""]);
+  // The one that is lower is found, past one at the same height.
+  const shown = below([...level, floor("cellar", -3, [room("store", 2)])]);
+  assert.notEqual(shown.a, "");
+  assert.equal(shown.a, shown.b);
 });

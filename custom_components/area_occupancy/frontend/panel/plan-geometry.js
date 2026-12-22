@@ -193,6 +193,7 @@ export function drawnFloors(building, areas, haFloors = []) {
       return {
         id: floor.id,
         ha: floor.ha_floor || null,
+        elevation: floor.elevation ?? 0,
         // The Home Assistant floor's level, as the sketch has it; else metres
         // up, where 0 is what a floor nobody levelled was given.
         level: ha?.level ?? (floor.elevation || null),

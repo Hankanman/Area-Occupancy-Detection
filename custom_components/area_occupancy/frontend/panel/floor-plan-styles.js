@@ -282,8 +282,8 @@ svg.names { position: absolute; inset: 0; overflow: visible; pointer-events: non
 .names .s-active text { stroke: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff)); }
 .names .s-still text, .names .s-occupied text { stroke: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff)); }
 /* The floor below, while shapes are edited: well under the walls being edited. */
-.floor-below { fill: none; stroke: var(--secondary-text-color); stroke-opacity: 0.6; stroke-width: calc(1px * var(--unzoom, 1));
-  stroke-dasharray: calc(4px * var(--unzoom, 1)) calc(3px * var(--unzoom, 1)); pointer-events: none; }
+.floor-below { fill: none; stroke: var(--secondary-text-color); stroke-opacity: 0.4; stroke-width: calc(1px * var(--unzoom, 1));
+  pointer-events: none; }
 /* Doors and windows. */
 .opening .cut { fill: var(--card-background-color, #fff); }
 .opening .leaf { stroke: var(--secondary-text-color); stroke-width: 2; stroke-linecap: round; }
