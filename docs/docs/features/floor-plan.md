@@ -163,7 +163,15 @@ While editing:
 
 A door that would overlap another, or is wider than its wall, is refused. When you reshape a room, its doors and windows stay on their walls, sensors included. If a door led to a room that no longer shares the wall, it is kept and you're told.
 
-A door is always drawn swung open, as on an architect's drawing. The **colour** says what the sensor says: orange is open, grey is shut (or no sensor). Outside the editor, select a door or window with a sensor to see the sensor's details.
+A door with a sensor follows it live:
+
+| A door looks | It means |
+|---|---|
+| Swung open, thick orange, the swing filled in | Open |
+| Closed: a solid bar in the wall, no swing | Shut |
+| Swung open, thin grey, a dashed swing (as on an architect's drawing) | No sensor, or the sensor is unavailable or unknown |
+
+A window works the same way: a thick bar when shut, two casements ajar when open, and a thin pane with no reading. A garage door is a solid bar when shut, shows its panel overhead when open, and is a dashed line with no reading. Outside the editor, select a door or window with a sensor to see the sensor's details.
 
 While NeonPlan's plan is shown, edit doors and windows in NeonPlan.
 
