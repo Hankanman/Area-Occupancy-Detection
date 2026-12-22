@@ -32,6 +32,8 @@ An open page takes another admin's change to the plan within seconds, and fetche
 
 **Hold** an icon (touch and hold, or press and hold the mouse), right-click it, or press **Shift+Enter** or the menu key, to open all of the device's entities beside it, with their states. Switches, lights, fans and media players can be worked there; select a row for anything else. Configuration and diagnostic entities are listed separately. Escape, a press outside, tabbing past either end or scrolling its icon out of sight closes it. A press that drifts, scrolls or lasts half a second is never a tap.
 
+**Choose what a tap does.** While placing devices, an admin can select a device and set **A tap** to **Automatic** (the table above), **Shows details**, or one of its lights, switches, fans, humidifiers, toggle helpers or media players. A chosen entity is worked even if the device has a lock or a door sensor, because you have said so; the hint under the choice says why Automatic doesn't. Locks, covers, valves and alarms can't be chosen. If the chosen entity is later removed, disabled, hidden or moved to another device, a tap shows its details, or all its entities where there is no one to show (a two-gang switch), until you choose again. The choice is kept on AOD's own plan only.
+
 ## Placing devices
 
 An admin can choose **Place devices** under the plan. A list of the devices not yet on it appears beside the plan (below it on a phone), grouped by area and then by kind, with a search box and a kind filter. Areas with a room on the plan come first.
@@ -52,7 +54,7 @@ Once devices have areas in Home Assistant, **Auto-place** puts each one that's i
 
 These positions are guesses, and are kept as guesses: their icons have a dashed outline, and anything reading the plan sees them marked. **Place in room** chooses a spot for you too, so it's marked the same way. Move a device to where it is, or select it and choose **It's right**.
 
-**Remove guesses** takes off the plan every guess that's still untouched. One you have moved, confirmed, or given a height, kind, heading, field of view or range stays, and so does anything another admin has done since.
+**Remove guesses** takes off the plan every guess that's still untouched. One you have moved, confirmed, or given a height, kind, heading, field of view, range or tap stays, and so does anything another admin has done since.
 
 ## What you can say about a device
 

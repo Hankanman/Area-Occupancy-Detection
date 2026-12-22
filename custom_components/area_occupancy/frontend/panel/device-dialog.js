@@ -77,7 +77,7 @@ export function beside(anchor, size, view) {
 }
 
 /** An entity's name without its device's, which heads the dialog. */
-function shortName(hass, entry, deviceName) {
+export function shortName(hass, entry, deviceName) {
   const full = String(hass.states[entry.entity_id]?.attributes?.friendly_name ?? entry.entity_id);
   return deviceName && full.startsWith(`${deviceName} `) ? full.slice(deviceName.length + 1) : full;
 }

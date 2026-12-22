@@ -8,6 +8,7 @@
 import { escape } from "./floor-plan-shared.js";
 import { dragging } from "./floor-plan-outline.js";
 import { deviceSelector, planPoint } from "./floor-plan-placements.js";
+import { tapParts } from "./tap-choice.js";
 import { KINDS, MAX_AUTO, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, parseNumber, planRooms, roomSpots, untouchedGuess, usualHeight } from "./placement-edit.js";
 import { sheet } from "./styles.js";
 
@@ -354,7 +355,9 @@ class AodDeviceTray extends HTMLElement {
     for (const [name, html] of parts) {
       if (this._parts.get(name) === html) continue;
       const slot = panel.querySelector(`[data-slot="${name}"]`);
-      if (!slot || this._holds(slot)) continue;
+      // A refused choice goes back even under the focus, which stays.
+      const forced = this._forced?.delete(name) && slot?.querySelector("select");
+      if (!slot || (!forced && this._holds(slot))) continue;
       const focused = slot.contains?.(root.activeElement);
       slot.innerHTML = html;
       this._parts.set(name, html);
@@ -390,6 +393,7 @@ class AodDeviceTray extends HTMLElement {
       ["fov", directional ? number("fov", ...assumed(p.fov, p.fov_default)) : ""],
       ["reach", directional ? number("reach", ...assumed(p.reach, p.reach_default)) : ""],
       ["heading", directional ? `<p class="hint">Heading 0 faces down the plan, 90 left.</p>` : ""],
+      ...tapParts(this.hass, p),
       ["actions", `<button type="button" name="remove">Remove from the plan</button> <button type="button" name="close">Close</button>`],
     ];
   }
@@ -407,8 +411,8 @@ class AodDeviceTray extends HTMLElement {
     const name = field.getAttribute("name");
     const id = field.dataset.device;
     if (!id) return;
-    if (name === "kind") {
-      this._ask({ do: "save", placement: { id, kind: field.value || null } });
+    if (name === "kind" || name === "tap") {
+      this._ask({ do: "save", placement: { id, [name]: field.value || null } });
       return;
     }
     const [label, min, max] = FIELDS[name];
@@ -538,7 +542,10 @@ class AodDeviceTray extends HTMLElement {
 
   /** Fields whose save was refused: draw them again, though the plan is the same. */
   forget(fields) {
-    for (const name of fields) this._parts?.delete(name);
+    for (const name of fields) {
+      this._parts?.delete(name);
+      (this._forced ??= new Set()).add(name);
+    }
   }
 
   /** A device picked on the plan: scroll its bar into the column, if it's below. */
@@ -656,7 +663,7 @@ export function syncDevices(page) {
   const plan = slot.previousElementSibling;
   if (plan) tray.toggleAttribute("below", slot.offsetTop > plan.offsetTop);
   const note = state.note ?? "";
-  Object.assign(tray, { data: state.data, unplaced: state.unplaced ?? null, placing: state.placing, picked: state.picked ?? null, holding: state.holding ?? null, note, busy: Boolean(state.auto) });
+  Object.assign(tray, { hass: page._hass, data: state.data, unplaced: state.unplaced ?? null, placing: state.placing, picked: state.picked ?? null, holding: state.holding ?? null, note, busy: Boolean(state.auto) });
   tray.render();
   // Once each: a refresh mustn't read the same note out again.
   if (state.say) tray.say(state.say);

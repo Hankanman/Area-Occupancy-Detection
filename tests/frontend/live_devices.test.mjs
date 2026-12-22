@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const panel = "../../custom_components/area_occupancy/frontend/panel";
-const { deviceEntries, faceEntities, look, tapAction, TAP_ACTIONS } = await import(`${panel}/live-devices.js`);
+const { deviceEntries, faceEntities, guardedBy, look, tappable, tapAction, TAP_ACTIONS } = await import(`${panel}/live-devices.js`);
 
 /**
  * A home of one device "d": each entity is an id, or [id, registry entry,
@@ -225,4 +225,74 @@ test("a light that is the device's main feature is switched, whatever is beside 
 test("a problem sensor leaves a smart plug switching", () => {
   const plug = home("switch.plug", ["binary_sensor.overheat", { entity_category: "diagnostic" }, "off", { device_class: "problem" }]);
   assert.equal(tapAction(plug, placed()).type, "run");
+});
+
+test("the user's choice of entity is worked, whatever the device is", () => {
+  const hass = home("switch.opener", "lock.latch", ["binary_sensor.door", {}, "off", { device_class: "garage_door" }]);
+  const tap = (value, more) => said(tapAction(hass, placed("door", { tap: value, ...more })));
+  assert.equal(tap(undefined), "info binary_sensor.door");
+  assert.equal(tap("switch.opener"), run("switch.opener"));
+  assert.deepEqual(faceEntities(hass, placed("door", { tap: "switch.opener" })), ["switch.opener"]);
+  assert.deepEqual(tappable(hass, placed()), ["switch.opener"]);
+  assert.equal(guardedBy(hass, placed()), "a lock");
+  assert.equal(guardedBy(home("switch.a", ["binary_sensor.d", {}, "off", { device_class: "garage_door" }]), placed()), "a garage door sensor");
+  assert.equal(guardedBy(home("switch.a"), placed()), "");
+});
+
+test("a choice never runs anything outside what a tap may switch", () => {
+  for (const domain of DOMAINS) {
+    const hass = home(`${domain}.a`, "switch.b");
+    const action = tapAction(hass, placed("other", { tap: `${domain}.a` }));
+    if (Object.hasOwn(TAP_ACTIONS, domain) && domain !== "media_player") assert.equal(action.type, "run", domain);
+    else assert.equal(action.type, "info", domain);
+  }
+});
+
+test("a choice that can't be used now opens details, never the automatic one", () => {
+  const info = (hass, tap) => {
+    const action = tapAction(hass, placed("other", { tap }));
+    assert.notEqual(action.type, "run", tap);
+    return said(action);
+  };
+  // "info", on a plug the automatic rule would switch.
+  assert.equal(info(home("switch.plug"), "info"), "info switch.plug");
+  assert.equal(info(home("switch.left", "switch.right"), "info"), "dialog");
+  // Removed, hidden, moved since, unavailable.
+  assert.equal(info(home("switch.plug"), "switch.gone"), "info switch.plug");
+  assert.equal(info(home("switch.plug", ["switch.hid", { hidden: true }]), "switch.hid"), "info switch.hid");
+  assert.equal(info(home("switch.plug", ["switch.moved", { device_id: "e" }]), "switch.moved"), "info switch.moved");
+  assert.equal(info(home("switch.plug", ["switch.off", {}, "unavailable"]), "switch.off"), "info switch.off");
+  // The device itself disabled or gone still comes first.
+  assert.equal(tapAction(home("switch.plug"), placed("other", { tap: "switch.plug", orphaned: true })).type, "dialog");
+  // The one entity placed, without a device.
+  const alone = home("switch.plug");
+  assert.equal(said(tapAction(alone, { id: "p", entity_id: "switch.plug", tap: "switch.plug" })), run("switch.plug"));
+});
+
+const { tapParts } = await import(`${panel}/tap-choice.js`);
+
+test("the bar offers automatic in words, details, and each thing a tap can work", () => {
+  const hass = home(
+    ["switch.socket", {}, "off", { friendly_name: "Gate Socket" }],
+    ["media_player.tv", {}, "idle", { friendly_name: "Gate <TV>", supported_features: 1 }],
+    ["media_player.mute", {}, "idle", { supported_features: 0 }],
+    "lock.latch"
+  );
+  hass.devices.d.name = "Gate";
+  const [[, select], [, hint]] = tapParts(hass, placed("other", { tap: "switch.socket" }));
+  const options = [...select.matchAll(/<option value="([^"]*)"( selected)?>([^<]*)<\/option>/g)].map((m) => [m[1], m[3], Boolean(m[2])]);
+  assert.deepEqual(options, [
+    ["", "Automatic (shows details)", false],
+    ["info", "Shows details", false],
+    ["switch.socket", "Switches Socket", true],
+    ["media_player.tv", "Plays or pauses &lt;TV&gt;", false],
+  ]);
+  assert.match(hint, /Automatic doesn&#39;t switch this: the device has a lock\./);
+  const [[, gone], [, why]] = tapParts(hass, placed("other", { tap: "info", tap_lost: true }));
+  assert.match(gone, /<option value="lost" selected>Chosen entity is gone<\/option>/);
+  assert.equal(gone.match(/ selected/g).length, 1, "so that Shows details is a change");
+  assert.match(why, /can&#39;t be used any more, so a tap shows details or all of the device&#39;s entities/);
+  assert.match(tapParts(home("switch.plug"), placed())[0][1], /Automatic \(switches switch\.plug\)/);
+  assert.equal(tapParts(home("switch.plug"), placed())[1][1], "");
+  for (const gone of [{ orphaned: true }, { disabled: true }]) assert.equal(tapParts(hass, placed("other", gone))[0][1], "");
 });

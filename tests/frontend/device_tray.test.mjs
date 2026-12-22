@@ -69,6 +69,8 @@ test("a field saves only itself, 1.5 or 1,5, and only emptied is it forgotten", 
   change(el, "fov", "");
   change(el, "kind", "presence");
   change(el, "kind", "");
+  change(el, "tap", "switch.a");
+  change(el, "tap", "");
   assert.deepEqual(el.sent.map((d) => d.placement), [
     { id: "p1", y: 1.5 },
     { id: "p1", y: 2.4 },
@@ -76,6 +78,8 @@ test("a field saves only itself, 1.5 or 1,5, and only emptied is it forgotten", 
     { id: "p1", fov: null },
     { id: "p1", kind: "presence" },
     { id: "p1", kind: null },
+    { id: "p1", tap: "switch.a" },
+    { id: "p1", tap: null },
   ]);
 });
 
@@ -568,4 +572,22 @@ test("after a redraw, focus on a button that has gone moves to the next one", ()
   p._plan.trayFocus = gone;
   syncDevices(p);
   assert.equal(p._plan.tray.focused, 1);
+});
+
+test("a refused choice is drawn again even while its select has the focus", () => {
+  const el = tray();
+  const select = { value: "switch.a", focus() {} };
+  const made = {};
+  const slot = (name) =>
+    (made[name] ??= { innerHTML: "", contains: (n) => n === select && name === "tap", querySelector: () => (name === "tap" ? select : null) });
+  const panelNode = { set innerHTML(_) {}, contains: () => true, querySelector: (s) => slot(/data-slot="(\w+)"/.exec(s)?.[1] ?? s) };
+  el.shadowRoot.found.set(".panel", panelNode);
+  el.shadowRoot.activeElement = select;
+  el._renderPanel();
+  slot("tap").innerHTML = "the refused choice";
+  el._renderPanel();
+  assert.equal(slot("tap").innerHTML, "the refused choice", "left alone while focused");
+  el.forget(["tap"]);
+  el._renderPanel();
+  assert.notEqual(slot("tap").innerHTML, "the refused choice");
 });
