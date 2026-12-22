@@ -132,7 +132,7 @@ export function openingBar(el) {
   return `
       <div class="editor openings-editor" role="group" aria-label="${escape(`${label} in ${roomName(el, room)}`)}">
         <div class="what">${label}, ${escape(roomName(el, room))}
-          <span class="hint">${placed.assumed ? "Assumed from your neighbour settings when the plan was made. Keep or change it to make it yours. " : ""}Drag it along its wall, or use the arrow keys.</span></div>
+          <span class="hint">${placed.assumed ? "Assumed from your neighbour settings when the plan was made. " : ""}Drag it along its wall.</span></div>
         <fieldset${waiting ? " disabled" : ""}>
           ${placed.assumed ? `<button type="button" data-opening-action="keep">Keep this door</button>` : ""}
           ${select("kind", "Type", Object.entries(KINDS).map(([k, { label }]) => option(k, label, kind)).join(""))}
@@ -176,7 +176,7 @@ function onPointerDown(el, event) {
   const node = event.target.closest?.(".o-opening");
   if (!node) {
     // A press on the shape editor's own handles: it takes over.
-    if (event.target.closest?.(".o-corner, .o-wall")) letGo(el);
+    if (event.target.closest?.(".o-corner, .o-reach[data-corner], .o-wall")) letGo(el);
     return false;
   }
   if (event.button !== 0) return true;
@@ -292,7 +292,7 @@ function onKey(el, event) {
       return true;
     }
     const picks = event.key === "Enter" || event.key === " ";
-    if ((picks && event.target.closest?.(".room")) || ((picks || event.key.startsWith("Arrow")) && event.target.closest?.(".o-wall, .o-corner"))) letGo(el);
+    if ((picks && event.target.closest?.(".room")) || ((picks || event.key.startsWith("Arrow")) && event.target.closest?.(".o-wall, .o-corner, .o-reach[data-corner]"))) letGo(el);
     return false;
   }
   const id = node.dataset.opening;
@@ -343,7 +343,8 @@ function handles(el, { floor, px, wall }) {
     const points = [corner(-half, pad), corner(half, pad), corner(half, -o.depth - pad), corner(-half, -o.depth - pad)];
     const label = `${o.assumed ? "Assumed door" : KINDS[kindOf(o)].label}, ${names.get(o.room_id)}, ${o.width.toFixed(2)} m wide`;
     return `<polygon class="o-opening${o.id === el._opening ? " selected" : ""}" data-opening="${escape(o.id)}" points="${points.join(" ")}"
-          tabindex="0" role="button" aria-label="${escape(label)}"><title>${escape(label)}</title></polygon>`;
+          tabindex="0" role="button" aria-label="${escape(label)}"><title>${escape(label)}</title></polygon>
+          <polygon class="o-opening o-reach" data-opening="${escape(o.id)}" points="${points.join(" ")}" aria-hidden="true"></polygon>`;
   });
   return `<g class="opening-edit">${shapes.join("")}</g>`;
 }

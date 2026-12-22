@@ -52,7 +52,7 @@ import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
 import { lost, unsaved } from "./floor-plan-trace.js";
 import { coverageOn, sighted, toggleCoverage } from "./floor-plan-coverage.js";
-import { devicesLayout, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
+import { DEVICES_SLOT, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
 import { mountOutline } from "./floor-plan-osm.js";
 import { partedDoors } from "./opening-edit.js";
 import { isDrawn } from "./plan-geometry.js";
@@ -3070,9 +3070,11 @@ class AreaOccupancyPanel extends HTMLElement {
     // Nothing left to lose, or no sketch any more: nothing to ask about.
     const losses = state.asking && admin && !drawn && !state.outlines && !state.devices ? this._arrangeLosses() : "";
     state.asking = Boolean(losses);
-    let actions = buttons.length ? `<div class="card-actions">${buttons.join("")}</div>` : "";
+    let ask = "";
     if (losses) {
-      actions = `<div class="card-actions plan-ask" role="alertdialog" aria-label="Sketch the plan again?" aria-describedby="plan-ask-says">
+      // The question stands for the buttons until it's answered.
+      buttons.length = 0;
+      ask = `<div class="plan-ask" role="alertdialog" aria-label="Sketch the plan again?" aria-describedby="plan-ask-says">
           <span id="plan-ask-says">${escape(this._arrangeQuestion(losses))}</span>
           <ha-button appearance="plain" data-plan-action="auto-go">Auto arrange</ha-button>
           <ha-button appearance="plain" data-plan-action="auto-keep">Keep</ha-button>
@@ -3083,17 +3085,20 @@ class AreaOccupancyPanel extends HTMLElement {
         <ha-card class="plan-card" tabindex="-1" role="region" aria-label="Floor plan">
           <div class="card-content">
             <h1 class="visually-hidden">Floor plan</h1>
-            ${!state.devices && drawn && fromNeon ? `<p class="secondary">To change this plan, edit it in NeonPlan 3D.</p>` : ""}
-            ${state.outlines ? `<ha-alert alert-type="info">Drag rooms, corners or walls (Shift: off square). Changes save for everyone at once, with no undo.</ha-alert>` : ""}
-            ${state.editing ? `<ha-alert alert-type="info">Drag a wall to resize, or a room onto another to swap them. Select a room to type its size. Saved for everyone.</ha-alert>` : ""}
-            ${state.saveError ? `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
-            ${noNeighbours ? `<ha-alert alert-type="info">No neighbours set, so rooms stand apart: add them in each area's Adjacent Areas.</ha-alert>` : ""}
-            ${admin && (state.outlines || (fromNeon && state.data.location_held)) ? "<div data-osm-slot></div>" : ""}
-            ${state.devices ? devicesLayout("<aod-floor-plan></aod-floor-plan>") : "<aod-floor-plan></aod-floor-plan>"}
+            <aod-floor-plan>
+              <div class="plan-actions" slot="actions">${buttons.join("")}</div>
+              ${state.saveError ? `<ha-alert slot="alert" alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
+              <div slot="ask">${ask}
+                ${noNeighbours ? `<ha-alert alert-type="info">No neighbours set, so rooms stand apart: add them in each area's Adjacent Areas.</ha-alert>` : ""}
+              </div>
+              ${fromNeon ? `<p class="secondary" slot="side">To change the plan, edit it in NeonPlan 3D.</p>` : ""}
+              ${state.outlines ? `<p class="secondary" slot="side">Changes save for everyone at once, with no undo.</p>` : ""}
+              ${admin && (state.outlines || (fromNeon && state.data.location_held)) ? `<div data-osm-slot slot="side"></div>` : ""}
+              ${state.devices ? DEVICES_SLOT : ""}
+              <div slot="side">${admin ? this._renderPlanSuggestions() : ""}</div>
+            </aod-floor-plan>
           </div>
-          ${actions}
         </ha-card>
-        ${admin ? this._renderPlanSuggestions() : ""}
       </div>`;
   }
 

@@ -32,7 +32,7 @@ const MAX_CORNERS = 200;
 /** A device this near a wall counts as in the room (metres). */
 const ON_WALL = 0.05;
 /** What's on the plan that no key or press reaches while a room is drawn. */
-const UNDER = ".room, .o-wall, .o-corner, .o-opening";
+const UNDER = ".room, .o-wall, .o-corner, .o-reach, .o-opening";
 
 const mm = (v) => Math.round(v * 1000) / 1000 + 0;
 const equal = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
@@ -219,6 +219,8 @@ function redraw(el, focus, said) {
 }
 
 const SURFACE = '[data-trace="surface"]';
+/** Further than any screen reaches round a plan (plan pixels). */
+const SURROUND = 20000;
 
 function start(el, floorId) {
   // One drawing at a time, and the one begun may be out of sight: back to it
@@ -411,7 +413,10 @@ function onKey(el, event) {
     const origin = el._frames[trace.floor];
     const from = trace.cursor ?? trace.points[trace.points.length - 1] ?? [origin.x + origin.width / PX_PER_M / 2, origin.z + origin.height / PX_PER_M / 2];
     const step = event.shiftKey ? FINE : STEP;
-    trace.cursor = [mm(from[0] + dx * step), mm(from[1] + dz * step)];
+    // Where the plan fits its space, no further than what's in view.
+    const low = el._fills ? [origin.x, origin.z] : [-Infinity, -Infinity];
+    const high = el._fills ? [origin.x + origin.width / PX_PER_M, origin.z + origin.height / PX_PER_M] : [Infinity, Infinity];
+    trace.cursor = [dx, dz].map((d, axis) => mm(Math.min(high[axis], Math.max(low[axis], from[axis] + d * step))));
     const to = aimFromKeys(el, event.shiftKey);
     showCross(el);
     preview(el, to);
@@ -478,8 +483,10 @@ function drawing(el, { floor, px, origin }) {
   const at = trace.points.map(px);
   const path = at.map((p) => p.join(",")).join(" ");
   const cross = trace.cursor ? px(trace.cursor) : null;
+  // Past the plan's frame where it fits the space, whose edges cut it off.
+  const past = el._fills ? SURROUND : 0;
   return `<g class="trace">
-      <rect class="t-surface" data-trace="surface" x="0" y="0" width="${origin.width}" height="${origin.height}" tabindex="0" role="application"
+      <rect class="t-surface" data-trace="surface" x="${-past}" y="${-past}" width="${origin.width + 2 * past}" height="${origin.height + 2 * past}" tabindex="0" role="application"
         aria-label="Draw the room's corners. Arrow keys move the crosshair, Enter places a corner, Backspace takes one back, Escape stops."></rect>
       <${trace.closed ? "polygon" : "polyline"} class="t-walls${trace.closed ? " closed" : ""}" points="${path}"></${trace.closed ? "polygon" : "polyline"}>
       <line class="t-next" x1="0" y1="0" x2="0" y2="0"></line>
@@ -530,10 +537,13 @@ function panel(el, floor) {
 }
 
 export const traceLayer = {
-  /** Space to draw beside the rooms there were: fixed while drawing. */
+  /**
+   * Stacked, space to draw beside the rooms there were. Elsewhere the frame
+   * stays as it is: the whole space round the plan can be drawn on.
+   */
   points(el, floor) {
     const trace = on(el, floor.id);
-    if (!trace || !floor.rooms.length) return [];
+    if (!trace || !floor.rooms.length || el._fills) return [];
     const b = bounds(floor.rooms.filter((r) => trace.rooms.includes(r.id)).flatMap((r) => r.points));
     return trace.rooms.length ? [[b.minX - SPACE, b.minZ - SPACE], [b.maxX + SPACE, b.maxZ + SPACE]] : [];
   },

@@ -77,7 +77,7 @@ function stopMoving(el) {
 export function moveBar(el) {
   if (!el._osmMove) return "";
   return `<div class="editor moving" role="group" tabindex="-1" aria-label="Move the outline">
-      <div class="what">Move the outline <span class="hint">Drag anywhere on the plan. Its walls line up with your rooms; hold Shift to move it freely. Arrow keys move it 5 cm, or 1 cm with Shift. Rooms don't move.</span></div>
+      <div class="what">Move the outline <span class="hint">Drag the plan, or use the arrow keys (Shift for finer steps).</span></div>
       <button type="button" data-osm-move="turn">Turn</button>
       <button type="button" data-osm-move="done">Done moving</button>
     </div>`;

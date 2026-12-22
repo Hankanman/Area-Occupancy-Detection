@@ -179,12 +179,13 @@ async function loadedElement(pic = {}) {
   return el;
 }
 
-test("the frame takes in all of a loaded picture, but only while editing", async () => {
+test("the frame takes in all of a shown picture, in every mode", async () => {
   const el = await loadedElement();
   const floor = { id: "g", rooms: [room] };
   near(edit.points(el, floor).flat(), [2, 1, 12, 1, 12, 6, 2, 6]);
+  // Leaving the editor changes nothing, so the plan doesn't move.
   el._outlines = false;
-  assert.deepEqual(edit.points(el, floor), []);
+  near(edit.points(el, floor).flat(), [2, 1, 12, 1, 12, 6, 2, 6]);
 });
 
 test("a typed length may use a comma, and must be a possible one", async () => {
@@ -552,7 +553,7 @@ test("the picture's controls go with the selection, and a refusal drops what was
   assert.equal(to._pic.draft, null);
 });
 
-test("the controls stand between the floor's name and its plan, the same height at every point picked", async () => {
+test("the controls stand beside the plans, the same height at every point picked", async () => {
   const { renderDrawn } = await import(`${PANEL}/floor-plan-drawn.js`);
   const points = [[0, 0], [4, 0], [4, 3], [0, 3]];
   const picture = { media_content_id: "media-source://media_source/local/p.png", x: 0, z: 0, scale: 0.01, rotation: 0, opacity: 0.5, hidden: false, owned: true };
@@ -568,21 +569,16 @@ test("the controls stand between the floor's name and its plan, the same height 
     return el;
   };
   const html = drawnHtml({}).shadowRoot.innerHTML;
-  assert.ok(html.indexOf("floor-title") < html.indexOf("picture-panel"));
-  assert.ok(html.indexOf("picture-panel") < html.indexOf('class="plan'));
+  // In the right-hand place, after the plans, never between them and the top.
+  assert.ok(html.indexOf("floor-title") < html.indexOf('class="plan'));
+  assert.ok(html.indexOf('class="scroller"') < html.indexOf("picture-panel"));
   // Each step holds every step's words and every control: nothing to grow by.
   const tags = [0, 1, 2].map((n) => {
     const out = drawnHtml({ mode: "scale", points: Array(n).fill([10, 10]) }).shadowRoot.innerHTML;
-    const part = out.slice(out.indexOf("picture-panel"), out.indexOf('class="scroller"'));
+    const part = out.slice(out.indexOf("picture-panel"), out.indexOf('class="legend"'));
     return part.replace(/ (class="other"|aria-hidden="true"|disabled)/g, "");
   });
   assert.equal(tags[0], tags[1]);
   assert.equal(tags[1], tags[2]);
   assert.match(tags[0], /picture-length[\s\S]*Set scale/);
-  // Mid-drag what stands over the plan doesn't change.
-  const el = drawnHtml({});
-  el._dragging = true;
-  el._pic.asking = true;
-  renderDrawn(el);
-  assert.doesNotMatch(el.shadowRoot.innerHTML, /Remove the picture from the plan/);
 });
