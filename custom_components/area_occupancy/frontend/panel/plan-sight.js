@@ -347,6 +347,7 @@ function sweep(v, walls, crossed, start, span, range) {
  *   `walls` and a room's `outdoor`.
  * - `sensor`: {x, z, rotation, fov, reach, kind}, as a placement is read.
  *   With no rotation (or no fov or reach) there is no cone: never a guess.
+ *   One that sees all round needs no rotation.
  * - `wall`: the outside walls' thickness, wallThickness(plan.building).
  *
  * One call does the floor's walls once for all its sensors.
@@ -356,14 +357,15 @@ export function coverages(floor, sensors, wall = 0.24) {
   const cut = new Map(); // the walls, by whether windows are open to the sensor
   return sensors.map((sensor) => {
     const { x, z, rotation, fov, reach, kind } = sensor || {};
-    if (![x, z, rotation, fov, reach].every(finite) || !(fov > 0) || !(reach > 0)) return null;
+    if (![x, z, fov, reach].every(finite) || !(fov > 0) || !(reach > 0)) return null;
+    const full = fov >= 360;
+    if (!full && !finite(rotation)) return null;
     const glass = SEES_THROUGH_GLASS.has(kind);
     if (!cut.has(glass)) {
       const walls = cutWalls(floor, plan, wall, glass);
       cut.set(glass, [walls, crossings(walls)]);
     }
-    const full = fov >= 360;
-    const facing = ((rotation + 90) * Math.PI) / 180;
+    const facing = (((finite(rotation) ? rotation : 0) + 90) * Math.PI) / 180;
     const v = viewpoint(plan, [x, z], [Math.cos(facing), Math.sin(facing)], full, wall);
     const span = full ? 2 * Math.PI : (fov * Math.PI) / 180;
     return sweep(v, ...cut.get(glass), facing - span / 2, span, reach);

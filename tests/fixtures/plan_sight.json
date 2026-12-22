@@ -283,10 +283,10 @@
       "expect": { "none": true }
     },
     {
-      "name": "no heading, no cone, even all round",
+      "name": "one that sees all round needs no heading",
       "floor": "room",
-      "sensor": { "x": 2, "z": 1, "fov": 360, "reach": 10, "kind": "presence" },
-      "expect": { "none": true }
+      "sensor": { "x": 2, "z": 1, "rotation": null, "fov": 360, "reach": 10, "kind": "presence" },
+      "expect": { "polygon": [[0, 0], [4, 0], [4, 3], [0, 3]] }
     },
     {
       "name": "no range, no cone",
