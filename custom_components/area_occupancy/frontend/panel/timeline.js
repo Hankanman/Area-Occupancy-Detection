@@ -451,23 +451,29 @@ function stripsHtml(bandSeries, areaName, named = true) {
     .join("");
 }
 
-const firstWord = (name) => name.trim().split(/\s+/)[0].toLowerCase();
-
 /**
- * A name too long for its place is cut at its end, but where another starts
- * with the same word ("Master Bedroom", "Master Bathroom") it's in two parts
- * and loses its start: the last word tells them apart.
+ * A name too long for its place is cut at its end, but where others start the
+ * same ("Master Bedroom", "Master Bathroom") it's in two parts and the start
+ * they share is cut first: what follows tells them apart.
  */
 function nameHtml(name, names) {
-  const alike = names.filter((other) => firstWord(other) === firstWord(name)).length > 1;
-  const [, head, tail] = (alike && /^(.*\S)\s+(\S+)$/.exec(name.trim())) || [null, "", name];
+  const words = (text) => text.trim().split(/\s+/);
+  const own = words(name);
+  const shared = (other) => {
+    const at = own.findIndex((word, i) => word.toLowerCase() !== words(other)[i]?.toLowerCase());
+    return at < 0 ? 0 : at;
+  };
+  const cut = Math.max(0, ...names.map(shared));
+  const [head, tail] = [own.slice(0, cut).join(" "), own.slice(cut).join(" ")];
   return `<span class="room-text" dir="auto">${head ? `<span class="name-head">${escape(head)}</span>&nbsp;` : ""}<span class="name-tail">${escape(tail)}</span></span>`;
 }
 
 /** Where the tooltip starts, in the plot's pixels: beside the cursor, and never off the chart. */
 export function tooltipStart(x, plot, before, tip) {
   const at = (x / 100) * plot;
-  const beside = x < 55 ? at + 12 : at - 12 - tip;
+  const [after, ahead] = [at + 12, at - 12 - tip];
+  // The usual side, unless only the other has room.
+  const beside = x < 55 ? (after > plot - tip && ahead >= -before ? ahead : after) : ahead < -before && after <= plot - tip ? after : ahead;
   return Math.max(-before, Math.min(plot - tip, beside));
 }
 

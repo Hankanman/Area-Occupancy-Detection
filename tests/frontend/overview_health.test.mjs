@@ -324,7 +324,7 @@ test("a long room name is cut rather than widening the page", () => {
   assert.match(rule(overviewCss, "\n.name-head"), /flex: 0 1000 auto/);
 });
 
-test("a name is cut before its last word only where rooms start alike", () => {
+test("a name is cut in the words it shares with another room, else at its end", () => {
   const p = homePanel();
   const html = p.card();
   assert.match(html, /<span class="room-text" dir="auto"><span class="name-tail">Study<\/span><\/span>/, "one word: no parts");
@@ -332,13 +332,21 @@ test("a name is cut before its last word only where rooms start alike", () => {
   const alike = homePanel("Master Bedroom", "master Bathroom").card();
   assert.match(alike, /<span class="name-head">Master<\/span>&nbsp;<span class="name-tail">Bedroom<\/span>/);
   assert.match(alike, /<span class="name-head">master<\/span>&nbsp;<span class="name-tail">Bathroom<\/span>/);
+  const middle = homePanel("Kids Front Bedroom", "Kids Back Bedroom").card();
+  assert.match(middle, /name-head">Kids<\/span>&nbsp;<span class="name-tail">Front Bedroom</);
+  assert.match(homePanel("Bedroom", "Bedroom 2").card(), /dir="auto"><span class="name-tail">Bedroom<[^]*name-head">Bedroom<\/span>&nbsp;<span class="name-tail">2</);
+  assert.doesNotMatch(homePanel("<b>x</b> One", "<b>x</b> Two").card(), /<b>/);
 });
 
 test("the tooltip stands beside the cursor, and never off the chart", () => {
   assert.equal(tooltipStart(10, 1000, 50, 160), 112);
   assert.equal(tooltipStart(80, 1000, 50, 160), 628);
-  assert.equal(tooltipStart(50, 200, 130, 160), 40, "no room after: ends with the plot");
-  assert.equal(tooltipStart(56, 200, 30, 260), -30, "no room before: starts with the chart");
+  assert.equal(tooltipStart(54, 340, 10, 160), 340 * 0.54 - 172, "only the side before has room");
+  assert.equal(tooltipStart(56, 400, 0, 160), 400 * 0.56 - 172);
+  assert.equal(tooltipStart(56, 280, 0, 100), 280 * 0.56 - 112);
+  assert.equal(tooltipStart(56, 500, 0, 200), 500 * 0.56 - 212);
+  assert.equal(tooltipStart(20, 200, 30, 190), 10, "room on neither side: ends with the plot");
+  assert.equal(tooltipStart(56, 200, 30, 230), -30, "or starts with the chart");
 });
 
 test("a name's button and its strip share a series number, so pointing picks it out", () => {

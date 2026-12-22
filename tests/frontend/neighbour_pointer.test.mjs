@@ -146,6 +146,28 @@ test("hovering a neighbour's strip reads that moment", () => {
   );
 });
 
+test("the tooltip is placed by the plot's room, and the names' beside it", () => {
+  const { panel, chart } = page();
+  const at = (hour, rects, direction = "ltr") => {
+    const real = globalThis.getComputedStyle;
+    globalThis.getComputedStyle = () => ({ direction });
+    const c = chart();
+    c.getBoundingClientRect = () => rects.whole;
+    c.querySelector = (s) => (s === ".tooltip" ? c.tooltip : { getBoundingClientRect: () => rects.plot });
+    panel._hoverAt = start + hour * HOUR;
+    panel._applyHover();
+    globalThis.getComputedStyle = real;
+    return c.tooltip.style.insetInlineStart;
+  };
+  const wide = { whole: { left: 0, right: 1100 }, plot: { left: 100, right: 1100, width: 1000 } };
+  assert.equal(at(1, wide), "112px");
+  assert.equal(at(9, wide), "688px");
+  // 200px wide, on neither side of a 200px plot's middle: into the names' 90px.
+  const slim = { whole: { left: 0, right: 290 }, plot: { left: 90, right: 290, width: 200 } };
+  assert.equal(at(6, slim), "-90px");
+  assert.equal(at(6, { whole: slim.whole, plot: { left: 0, right: 200, width: 200 } }, "rtl"), "-90px");
+});
+
 test("dragging on a neighbour's strip selects that period", () => {
   const { fire, opened } = page();
   const captured = fire("pointerdown", "neighbour-strip", 200);
