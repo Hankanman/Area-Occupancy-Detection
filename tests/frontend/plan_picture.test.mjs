@@ -147,7 +147,7 @@ test("a saved room keeps its press: the picture's layers leave the rest alone", 
   el._outlines = false;
   assert.equal(edit.click(el, press({}, 0, 0)), false);
   assert.equal(edit.title(el, { id: "g" }), "");
-  assert.equal(edit.below(el, { id: "g" }), "");
+  assert.equal(edit.above(el, { id: "g" }), "");
 });
 
 test("the frame takes in the whole picture while the plan is edited", () => {
@@ -297,7 +297,7 @@ test("a floor with no room offers a picture, even on a home with nothing drawn",
 test("a refusal shows among the picture's own controls", () => {
   const el = element({ open: "g" });
   el._note = "Couldn't save <that>";
-  assert.match(edit.below(el, { id: "g" }), /class="picture-note">Couldn&#39;t save &lt;that&gt;<|class="picture-note">Couldn't save &lt;that&gt;</);
+  assert.match(edit.above(el, { id: "g" }), /class="picture-note">Couldn&#39;t save &lt;that&gt;<|class="picture-note">Couldn't save &lt;that&gt;</);
 });
 
 // --- What the review's breakages showed was unproved (#941) ---
@@ -307,7 +307,7 @@ const settled = () => new Promise((done) => setTimeout(done, 5));
 
 test("a floor's name is escaped wherever it is written", () => {
   const el = element({ open: "g" });
-  assert.match(edit.below(el, { id: "g", name: "<img>" }), /aria-label="Picture under &lt;img&gt;"/);
+  assert.match(edit.above(el, { id: "g", name: "<img>" }), /aria-label="Picture under &lt;img&gt;"/);
   el._plan = { source: "aod", areas: [], floors: [], building: { floors: [] } };
   el._hass.floors = { up: { floor_id: "up", name: "<b>Up" } };
   const chips = edit.foot(el, []);
@@ -319,7 +319,7 @@ test("NeonPlan's plan takes no picture and no edits to one", () => {
   const el = element({ open: "g" });
   el._plan.source = "neonplan";
   assert.equal(edit.title(el, { id: "g" }), "");
-  assert.equal(edit.below(el, { id: "g" }), "");
+  assert.equal(edit.above(el, { id: "g" }), "");
   assert.equal(edit.foot(el, []), "");
   assert.equal(edit.click(el, press({ "[data-pic-action]": node({ picAction: "remove", floorId: "g" }) }, 0, 0)), false);
   assert.deepEqual(el.sent, []);
@@ -416,12 +416,12 @@ test("an upload stays on its way though the controls are closed, until it settle
   let answer;
   const result = uploading(el, () => new Promise((done) => (answer = done)));
   const again = element({ open: "g" });
-  assert.match(edit.below(again, { id: "g" }), /Uploading…/);
+  assert.match(edit.above(again, { id: "g" }), /Uploading…/);
   await settled();
   answer({ ok: false, status: 409, json: async () => ({ message: "No room for it" }) });
   assert.equal(await result, "No room for it");
   delete globalThis.document;
-  assert.doesNotMatch(edit.below(again, { id: "g" }), /Uploading…/);
+  assert.doesNotMatch(edit.above(again, { id: "g" }), /Uploading…/);
   assert.match(el._focusAfter, /data-pic="file"/);
 });
 
@@ -469,7 +469,7 @@ test("a point is dragged to where it's let go, and its grab scales with the zoom
 
 test("points picked on a picture go when someone else replaces it", () => {
   const el = element({ open: "g", mode: "scale", points: [[1, 1]], of: "media-source://media_source/local/old.png" });
-  edit.below(el, { id: "g" });
+  edit.above(el, { id: "g" });
   assert.deepEqual([el._pic.mode, el._pic.points], [null, []]);
 });
 
@@ -550,4 +550,39 @@ test("the picture's controls go with the selection, and a refusal drops what was
   to._pic.draft = { floor: "g", changes: { x: 9 } };
   to.outlineRefused("No", to._saveSeq);
   assert.equal(to._pic.draft, null);
+});
+
+test("the controls stand between the floor's name and its plan, the same height at every point picked", async () => {
+  const { renderDrawn } = await import(`${PANEL}/floor-plan-drawn.js`);
+  const points = [[0, 0], [4, 0], [4, 3], [0, 3]];
+  const picture = { media_content_id: "media-source://media_source/local/p.png", x: 0, z: 0, scale: 0.01, rotation: 0, opacity: 0.5, hidden: false, owned: true };
+  const floor = { id: "g", ha_floor: "g", name: "Ground", rooms: [{ id: "a", area_id: "a", name: "A", points }], openings: [], plan_image: picture };
+  const drawnHtml = (more) => {
+    const el = {
+      _plan: { source: "aod", areas: [{ area_id: "a", area_name: "A" }], floors: [], building: { floors: [floor] }, placements: [] },
+      _outlines: true, _pic: { open: "g", ...more }, _frames: {}, _images: new Map(), _note: "", _hass: { states: {}, floors: {}, callWS: () => new Promise(() => {}) },
+      shadowRoot: { innerHTML: "", activeElement: null, querySelector: () => null, querySelectorAll: () => [] },
+      _fit() {}, _update() {},
+    };
+    renderDrawn(el);
+    return el;
+  };
+  const html = drawnHtml({}).shadowRoot.innerHTML;
+  assert.ok(html.indexOf("floor-title") < html.indexOf("picture-panel"));
+  assert.ok(html.indexOf("picture-panel") < html.indexOf('class="plan'));
+  // Each step holds every step's words and every control: nothing to grow by.
+  const tags = [0, 1, 2].map((n) => {
+    const out = drawnHtml({ mode: "scale", points: Array(n).fill([10, 10]) }).shadowRoot.innerHTML;
+    const part = out.slice(out.indexOf("picture-panel"), out.indexOf('class="scroller"'));
+    return part.replace(/ (class="other"|aria-hidden="true"|disabled)/g, "");
+  });
+  assert.equal(tags[0], tags[1]);
+  assert.equal(tags[1], tags[2]);
+  assert.match(tags[0], /picture-length[\s\S]*Set scale/);
+  // Mid-drag what stands over the plan doesn't change.
+  const el = drawnHtml({});
+  el._dragging = true;
+  el._pic.asking = true;
+  renderDrawn(el);
+  assert.doesNotMatch(el.shadowRoot.innerHTML, /Remove the picture from the plan/);
 });

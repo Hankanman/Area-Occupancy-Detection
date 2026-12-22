@@ -28,6 +28,8 @@ export const planStyle = sheet(`
 .floors[data-row] { display: flex; flex-direction: row-reverse; justify-content: flex-end;
   align-items: flex-start; gap: ${ROW_GAP_PX}px; }
 .floors[data-row] .floor + .floor { margin-block-start: 0; }
+/* Stacked, so a title's margin and the drop below it add up (fit()). */
+.floors[data-row] .floor { display: flex; flex-direction: column; }
 .floors[data-row] .plan { margin-block-start: calc(var(--lead, 0) * 1px); }
 .floor-title {
   display: flex; align-items: center; gap: var(--ha-space-2, 8px);
@@ -178,11 +180,29 @@ svg.drawn { display: block; overflow: visible; }
   stroke: var(--secondary-text-color); stroke-width: 1; }
 .opening .glass { stroke: var(--primary-color); stroke-width: 1.5; }
 .opening .garage { stroke: var(--secondary-text-color); stroke-width: 2; stroke-dasharray: 6 4; }
+.opening .bar { stroke: var(--secondary-text-color); stroke-width: 4; }
+.opening .sector { stroke: none; fill: var(--warning-color, #ff9800); fill-opacity: 0.25; }
+.opening .casement { stroke: var(--primary-color); stroke-width: 3; stroke-linecap: round; }
+.opening .overhead { fill: none; stroke: var(--secondary-text-color); stroke-width: 2; stroke-dasharray: 6 4; }
+/* No reading shows the drawing as a plan has it; shut and open add their own. */
+.opening .bar, .opening .sector, .opening .casement, .opening .overhead { display: none; }
+.opening.is-shut .bar, .opening.is-open .sector, .opening.is-open .casement, .opening.is-open .overhead { display: inline; }
+.opening.is-shut .leaf, .opening.is-shut .swing, .opening.is-shut .glass, .opening.is-shut .garage,
+.opening.is-open .glass, .opening.is-open .garage { display: none; }
+.opening .hit { fill: transparent; }
 .opening[data-entity] { cursor: pointer; }
 .opening[data-entity]:focus { outline: none; }
 .opening[data-entity]:focus-visible .leaf, .opening[data-entity]:focus-visible .frame { stroke: var(--primary-color); stroke-width: 3; }
-.opening.is-open .leaf, .opening.is-open .glass, .opening.is-open .garage { stroke: var(--warning-color, #ff9800); stroke-width: 3; }
-.opening.is-open .swing { stroke: var(--warning-color, #ff9800); opacity: 1; }
+.opening[data-entity]:focus-visible .bar { stroke: var(--primary-color); stroke-width: 6; }
+.opening.is-open .leaf, .opening.is-open .casement, .opening.is-open .overhead { stroke: var(--warning-color, #ff9800); stroke-width: 3; }
+.opening.is-open .swing { stroke: var(--warning-color, #ff9800); stroke-width: 1.5; stroke-dasharray: none; opacity: 1; }
+.legend .k-opening { width: 16px; height: 14px; fill: none; }
+.legend .k-opening .leaf { stroke: var(--secondary-text-color); stroke-width: 1.5; }
+.legend .k-opening .swing { stroke: var(--secondary-text-color); stroke-width: 1; stroke-dasharray: 2 2; }
+.legend .k-opening .bar { stroke: var(--secondary-text-color); stroke-width: 4; }
+.legend .k-opening .open { stroke: var(--warning-color, #ff9800); stroke-width: 2.5; }
+.legend .k-opening .arc { stroke-width: 1.5; }
+.legend .k-opening .sector { fill: var(--warning-color, #ff9800); fill-opacity: 0.25; }
 /* Rooms AOD doesn't track (stairs, a pantry): the house, not a reading. */
 .room.untracked path { fill: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
 .room.untracked .name { font-weight: normal; fill: var(--secondary-text-color); }
@@ -290,7 +310,12 @@ svg.picture { pointer-events: none; }
 .picture-edit .o-point:focus-visible .o-dot { fill-opacity: 0.45; stroke-width: 3; }
 .picture-edit .o-name { font-family: inherit; font-size: 13px; font-weight: 700; fill: var(--primary-color); text-anchor: middle;
   paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 4px; pointer-events: none; }
-.picture-panel { margin-block: var(--ha-space-2, 8px) 0; }
+/* Over the plan, as wide as it: its words mustn't widen the floor's column. */
+.picture-panel { width: 0; min-width: 100%; box-sizing: border-box; margin-block-end: var(--ha-space-3, 12px); }
+.picture-panel .steps { display: grid; }
+.picture-panel .steps > span { grid-area: 1 / 1; }
+.picture-panel .steps > .other { visibility: hidden; }
+.editor button:disabled { opacity: 0.5; cursor: default; }
 .picture-panel input[type="file"] { width: auto; max-width: 100%; height: auto; }
 .picture-panel input[type="range"] { width: 10em; padding: 0; border: 0; }
 .editor label.check input { width: 18px; height: 18px; }

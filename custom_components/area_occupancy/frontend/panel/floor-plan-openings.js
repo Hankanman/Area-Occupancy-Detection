@@ -6,29 +6,44 @@ import { placeOpenings } from "./plan-geometry.js";
 
 /** States of a door or window sensor (or a garage door's cover) that mean open. */
 const OPEN_STATES = new Set(["on", "open", "opening", "closing"]);
-/** States that say nothing about the door: neither open nor shut. */
-const NO_STATE = new Set([undefined, "unavailable", "unknown"]);
+/** And shut. Anything else says nothing: neither open nor shut. */
+const SHUT_STATES = new Set(["off", "closed"]);
 
 /**
  * A placed door or window (placeOpenings) as SVG, `px` mapping metres to
  * pixels. The cut clears the wall across its width; a door adds its leaf
  * and swing, a window its frame and glass, a garage door a dashed line.
+ *
+ * Each also holds what it looks like when its sensor says shut (a bar in the
+ * wall) or open (the swing filled in, a window's casements, a garage door's
+ * panel); floor-plan-styles.js shows the parts for `is-open`, `is-shut` or,
+ * with neither, no reading. Told apart by shape, not only by colour.
  */
 function openingSvg(o, px, room, editing) {
   const at = (base, along, into) => [base[0] + o.u[0] * along + o.n[0] * into, base[1] + o.u[1] * along + o.n[1] * into];
   const pt = (p) => px(p).map((v) => v.toFixed(1)).join(",");
   const half = o.width / 2;
+  const line = (kind, a, b) => {
+    const [from, to] = [px(a), px(b)];
+    return `<line class="${kind}" x1="${from[0]}" y1="${from[1]}" x2="${to[0]}" y2="${to[1]}"></line>`;
+  };
+  // Shut: in the wall, across the gap.
+  const bar = line("bar", at(o.c, -half, -o.depth / 2), at(o.c, half, -o.depth / 2));
   // A hair into each room, to clear the rooms' own edges too.
   const lip = 0.02;
   const cut = [at(o.c, -half, lip), at(o.c, half, lip), at(o.c, half, -o.depth - lip), at(o.c, -half, -o.depth - lip)];
   let body = "";
   if (o.type === "window") {
     const face = [at(o.c, -half, 0), at(o.c, half, 0), at(o.c, half, -o.depth), at(o.c, -half, -o.depth)];
+    // Open: a casement from each side, ajar into the room.
+    const ajar = (side) => line("casement", at(o.c, side * half, 0), at(o.c, side * half * (1 - Math.cos(0.7)), half * Math.sin(0.7)));
     body = `<polygon class="frame" points="${face.map(pt).join(" ")}"></polygon>
-      <line class="glass" x1="${px(at(o.c, -half, -o.depth / 2))[0]}" y1="${px(at(o.c, -half, -o.depth / 2))[1]}" x2="${px(at(o.c, half, -o.depth / 2))[0]}" y2="${px(at(o.c, half, -o.depth / 2))[1]}"></line>`;
+      ${line("glass", at(o.c, -half, -o.depth / 2), at(o.c, half, -o.depth / 2))}${bar}${ajar(-1)}${ajar(1)}`;
   } else if (o.type === "garage") {
-    const [a, b] = [px(at(o.c, -half, -o.depth / 2)), px(at(o.c, half, -o.depth / 2))];
-    body = `<line class="garage" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"></line>`;
+    // Open: up and over, its panel overhead inside.
+    const panel = [at(o.c, -half, 0), at(o.c, -half, 0.4), at(o.c, half, 0.4), at(o.c, half, 0)];
+    body = `${line("garage", at(o.c, -half, -o.depth / 2), at(o.c, half, -o.depth / 2))}${bar}
+      <polyline class="overhead" points="${panel.map(pt).join(" ")}"></polyline>`;
   } else if (o.style !== "passage") {
     // The leaf drawn open, square to the wall, on the side it swings to;
     // its arc runs from the leaf's end back to the frame it closes on.
@@ -44,9 +59,18 @@ function openingSvg(o, px, room, editing) {
       const [H, E, S] = [px(hinge), px(end), px(shut)];
       const r = Math.hypot(E[0] - H[0], E[1] - H[1]);
       const cross = (E[0] - H[0]) * (S[1] - H[1]) - (E[1] - H[1]) * (S[0] - H[0]);
-      body += `<line class="leaf" x1="${H[0]}" y1="${H[1]}" x2="${E[0]}" y2="${E[1]}"></line>
-        <path class="swing" d="M${E[0]},${E[1]} A${r},${r} 0 0 ${cross > 0 ? 1 : 0} ${S[0]},${S[1]}"></path>`;
+      const arc = `A${r},${r} 0 0 ${cross > 0 ? 1 : 0} ${S[0]},${S[1]}`;
+      body += `<path class="sector" d="M${H[0]},${H[1]} L${E[0]},${E[1]} ${arc} Z"></path>
+        <line class="leaf" x1="${H[0]}" y1="${H[1]}" x2="${E[0]}" y2="${E[1]}"></line>
+        <path class="swing" d="M${E[0]},${E[1]} ${arc}"></path>`;
     }
+    body += bar;
+  }
+  // With a sensor to press for, the same to press whatever it shows: a shut
+  // door between rooms is only a line.
+  if (o.contact && !editing) {
+    const hit = [at(o.c, -half, 0.12), at(o.c, half, 0.12), at(o.c, half, -o.depth - 0.12), at(o.c, -half, -o.depth - 0.12)];
+    body += `<polygon class="hit" points="${hit.map(pt).join(" ")}"></polygon>`;
   }
   const kind = o.type === "window" ? "Window" : o.type === "garage" ? "Garage door" : o.style === "passage" ? "Opening" : "Door";
   const name = room ? `${kind}, ${room}` : kind;
@@ -61,9 +85,10 @@ function updateOpenings(el) {
   if (!states) return;
   for (const node of el.shadowRoot.querySelectorAll(".opening[data-entity]")) {
     const state = states[node.dataset.entity]?.state;
-    const open = OPEN_STATES.has(state);
+    const [open, shut] = [OPEN_STATES.has(state), SHUT_STATES.has(state)];
     node.classList.toggle("is-open", open);
-    node.setAttribute("aria-label", `${node.dataset.name}: ${NO_STATE.has(state) ? "unknown" : open ? "open" : "shut"}`);
+    node.classList.toggle("is-shut", shut);
+    node.setAttribute("aria-label", `${node.dataset.name}: ${open ? "open" : shut ? "shut" : "unknown"}`);
   }
 }
 
@@ -74,6 +99,18 @@ function openSensor(el, event) {
   if (!sensor) return false;
   el.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: sensor.dataset.entity }, bubbles: true, composed: true }));
   return true;
+}
+
+const icon = (body) => `<svg class="k-opening" viewBox="0 0 16 14" aria-hidden="true">${body}</svg>`;
+
+/** The key to a door's three looks, where any has a sensor to tell them apart. */
+export function openingLegend(building) {
+  const floors = building?.floors || [];
+  if (!floors.some((f) => (f.openings || []).some((o) => o.contact && o.style !== "passage"))) return "";
+  const swung = `M2,12 L2,2 A10,10 0 0 1 12,12`;
+  return `<span>${icon(`<path class="sector" d="${swung} Z"></path><path class="open" d="M2,12 L2,2"></path><path class="open arc" d="M2,2 A10,10 0 0 1 12,12"></path>`)}Open</span>
+        <span>${icon(`<path class="bar" d="M2,12 L14,12"></path>`)}Shut</span>
+        <span>${icon(`<path class="leaf" d="M2,12 L2,2"></path><path class="swing" d="M2,2 A10,10 0 0 1 12,12"></path>`)}No sensor reading</span>`;
 }
 
 export const openingsLayer = {

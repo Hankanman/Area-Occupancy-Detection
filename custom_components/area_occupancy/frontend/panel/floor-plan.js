@@ -159,6 +159,15 @@ class AodFloorPlan extends HTMLElement {
       // And a device's icon stays one size.
       plan.style.setProperty("--unzoom", String(1 / scale));
     }
+    // Controls open over one plan of a row drop the others as far, so the
+    // houses still share rows.
+    const floors = plans.map((plan) => plan.closest?.(".floor"));
+    const open = row ? floors.findIndex((f) => f?.querySelector(":scope > .picture-panel")) : -1;
+    const drop = open < 0 ? 0 : plans[open].parentElement.offsetTop - floors[open].querySelector(":scope > .picture-panel").offsetTop;
+    plans.forEach((plan, i) => {
+      const scroller = plan.parentElement;
+      if (scroller) scroller.style.marginBlockStart = drop && i !== open ? `${drop}px` : "";
+    });
     // The cones' handles keep apart in screen pixels, so the zoom moves them.
     layoutHandles(this);
   }

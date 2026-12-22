@@ -33,7 +33,11 @@ const style = sheet(`
 :host { display: flex; flex-direction: column; gap: var(--ha-space-3, 12px); height: calc(100vh - 280px); min-height: 440px; overflow-y: auto;
   color: var(--primary-text-color); font-size: var(--ha-font-size-m, 14px); }
 .box { border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px); padding: var(--ha-space-3, 12px); }
-.panel { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-3, 12px); align-items: end; flex: none; }
+/* Beside the plan the column is one window high. The list gives up room to the
+   picked device's bar, which scrolls in itself when that isn't enough: the
+   column never scrolls the list's heading away. */
+.panel { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-3, 12px); align-items: end;
+  flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 [data-slot] { display: contents; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
 .what { flex-basis: 100%; font-weight: var(--ha-font-weight-medium, 500); overflow-wrap: anywhere; }
@@ -49,11 +53,13 @@ button { font: inherit; cursor: pointer; border-radius: var(--ha-border-radius-s
   background: transparent; color: var(--primary-color); min-height: 40px; padding: 6px 12px; }
 button.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); }
 input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
-.tray { display: flex; flex-direction: column; gap: var(--ha-space-2, 8px); flex: 1 0 0; min-height: min(360px, 100%); }
+.tray { display: flex; flex-direction: column; gap: var(--ha-space-2, 8px); flex: 1 0 0; min-height: min(340px, 100%); overflow-y: auto; }
 .tray h3 { margin: 0; font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); }
 .filters { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); }
 .filters input { flex: 1 1 8em; min-width: 0; }
 .auto { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); }
+.ask { flex-basis: 100%; }
+.ask span { display: block; }
 [aria-disabled="true"] { opacity: 0.5; cursor: progress; }
 .list { overflow-y: auto; flex: 1; min-height: 0; overscroll-behavior: contain; }
 h4 { margin: var(--ha-space-3, 12px) 0 var(--ha-space-1, 4px); font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); }
@@ -78,7 +84,7 @@ li { display: flex; align-items: stretch; }
 /* Below the plan: the bar comes first, the list lets the page scroll on past
    its ends, and "Placing" stays on screen while the plan is pressed. */
 :host([below]) { height: auto; min-height: 0; overflow: visible; }
-:host([below]) .panel { order: -1; }
+:host([below]) .panel { order: -1; flex: none; overflow: visible; }
 :host([below]) .tray { flex: none; height: 70vh; min-height: 320px; }
 :host([below]) .list { overscroll-behavior: auto; }
 :host([below]) .place { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 30; border-inline-start: 0;
@@ -109,7 +115,10 @@ class AodDeviceTray extends HTMLElement {
         <div class="filters"><input type="search" placeholder="Search" aria-label="Search devices">
           <select aria-label="Kind"></select></div>
         <div class="auto"><button type="button" class="primary" name="auto" hidden></button>
-          <button type="button" name="guesses" hidden></button><p class="hint" hidden></p></div>
+          <button type="button" name="guesses" hidden></button><p class="hint" hidden></p>
+          <div class="ask" role="alertdialog" aria-label="Remove guesses?" aria-describedby="ask-says" hidden>
+            <span id="ask-says"></span><button type="button" name="guesses-go">Remove</button>
+            <button type="button" name="guesses-keep">Keep</button></div></div>
         <div class="list"></div></div>
       <div class="panel box"></div>`;
     this.filter = { search: "", kind: "" };
@@ -188,6 +197,7 @@ class AodDeviceTray extends HTMLElement {
   /**
    * "Auto-place" and "Remove guesses". The buttons are kept and changed in
    * place, so the focus stays on one; a busy one is only marked disabled.
+   * While removing is asked about, the question stands where they were.
    */
   _renderAuto() {
     const root = this.shadowRoot;
@@ -201,15 +211,23 @@ class AodDeviceTray extends HTMLElement {
       node.hidden = !visible;
       node.setAttribute?.("aria-disabled", String(Boolean(this.busy)));
     };
-    const focused = [auto, guesses].find((node) => node === root.activeElement);
+    const ask = root.querySelector(".auto .ask");
+    if (!count) this.asking = false;
+    const focused = [auto, guesses].find((node) => node === root.activeElement) ?? (ask?.contains(root.activeElement) ? ask : null);
     set(auto, this.busy ? "Working…" : eligible > MAX_AUTO ? `Auto-place ${MAX_AUTO} of ${devices(eligible)}` : `Auto-place ${devices(eligible)}`, eligible || this.busy);
     set(guesses, `Remove ${count} guess${count === 1 ? "" : "es"}`, count);
     const left = shown.length - eligible;
     const hint = root.querySelector(".auto p");
     hint.hidden = !eligible;
+    if (ask) ask.hidden = !this.asking;
+    if (this.asking) {
+      auto.hidden = guesses.hidden = hint.hidden = true;
+      const one = count === 1;
+      ask.querySelector("span").textContent = `Remove ${count} guess${one ? "" : "es"}? ${one ? "That device comes" : "Those devices come"} off the plan and back to the list. Devices you've placed, changed or marked as right stay. This can't be undone.`;
+    }
     hint.textContent = `Into their rooms, spread out, and marked as guesses.${left ? ` ${devices(left)} shown ${left === 1 ? "has" : "have"} no room to go in, or ${left === 1 ? "is" : "are"} partly placed.` : ""}`;
     // Hiding the focused one would drop the focus on the page.
-    if (focused?.hidden) {
+    if (!this.asking && focused?.hidden) {
       const other = [auto, guesses].find((node) => !node.hidden);
       if (other) other.focus({ preventScroll: true });
       else this.focusSearch();
@@ -444,13 +462,31 @@ class AodDeviceTray extends HTMLElement {
     const name = button.getAttribute("name");
     if (button.getAttribute("aria-disabled") === "true") return;
     if (name === "auto") this._autoPlace();
-    else if (name === "guesses") this._ask({ do: "remove-guesses" });
+    else if (name === "guesses") this._askGuesses(true);
+    else if (name === "guesses-keep") this._askGuesses(false);
+    else if (name === "guesses-go") this._removeGuesses();
     else if (name === "confirm") this._ask({ do: "save", placement: { id: this.picked, estimated: false } });
     else if (name === "cancel") this._ask({ do: "hold", device: null });
     else if (name === "close") this._ask({ do: "close" });
     else if (name === "remove") this._ask({ do: "delete", id: this.picked });
     else if (name === "usual") this._ask({ do: "save", placement: { id: this.picked, y: Number(button.dataset.height) } });
     else if (name === "put") this.putInRoom(this.shadowRoot.querySelector('select[name="room"]')?.value);
+  }
+
+  /** The safe answer has the focus, and what asked gets it back. */
+  _askGuesses(asking) {
+    this.asking = asking;
+    this.render();
+    this.shadowRoot.querySelector(`.auto [name="${asking ? "guesses-keep" : "guesses"}"]`)?.focus({ preventScroll: true });
+  }
+
+  _removeGuesses() {
+    this.asking = false;
+    this._ask({ do: "remove-guesses" });
+    this.render();
+    const auto = this.shadowRoot.querySelector('.auto [name="auto"]');
+    if (auto && !auto.hidden) auto.focus({ preventScroll: true });
+    else this.focusSearch();
   }
 
   _choose(device) {
@@ -475,6 +511,11 @@ class AodDeviceTray extends HTMLElement {
   }
 
   _onKey(event) {
+    if (event.key === "Escape" && this.asking) {
+      event.preventDefault();
+      this._askGuesses(false);
+      return;
+    }
     if (event.key !== "Escape" || this.holding || !this.picked || !event.target.closest(".panel")) return;
     event.preventDefault();
     this._ask({ do: "close" });
@@ -558,9 +599,10 @@ class AodDeviceTray extends HTMLElement {
     }
   }
 
-  /** A device picked on the plan: scroll its bar into the column, if it's below. */
+  /** A device picked on the plan: its bar from the top, in the column if it's below. */
   showBar() {
     const panel = this.shadowRoot.querySelector(".panel");
+    panel.scrollTop = 0;
     this.scrollTop += panel.getBoundingClientRect().top - this.getBoundingClientRect().top;
   }
 
@@ -670,9 +712,11 @@ export function syncDevices(page) {
     const plan = page._planElement();
     return plan ? planPoint(plan, x, y) : null;
   };
-  // Below the plan when the two don't fit side by side.
+  // Below the plan when the two don't fit side by side. Told by where they
+  // start across: the column is sticky, so how far down it is says nothing
+  // once the page has scrolled.
   const plan = slot.previousElementSibling;
-  if (plan) tray.toggleAttribute("below", slot.offsetTop > plan.offsetTop);
+  if (plan) tray.toggleAttribute("below", slot.offsetLeft === plan.offsetLeft);
   const note = state.note ?? "";
   Object.assign(tray, { hass: page._hass, data: state.data, unplaced: state.unplaced ?? null, placing: state.placing, picked: state.picked ?? null, holding: state.holding ?? null, note, busy: Boolean(state.auto) });
   tray.render();

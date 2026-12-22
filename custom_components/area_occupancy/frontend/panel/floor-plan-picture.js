@@ -151,8 +151,8 @@ function handles(el, floorId, px) {
     </g>`;
 }
 
-const button = (floorId, action, label, plain = true) =>
-  `<button type="button"${plain ? ' class="plain"' : ""} data-pic-action="${action}" ${key(floorId, action)}>${label}</button>`;
+const button = (floorId, action, label, plain = true, more = "") =>
+  `<button type="button"${plain ? ' class="plain"' : ""} data-pic-action="${action}" ${key(floorId, action)}${more}>${label}</button>`;
 
 const fileInput = (floorId, label) =>
   `<label>${label}<input type="file" name="picture-file" accept="${TYPES.join(",")}" ${key(floorId, "file")}></label>`;
@@ -161,7 +161,7 @@ const panel = (floorId, floorName, title, hint, rest) =>
   `<div class="editor picture-panel" role="group" tabindex="-1" aria-label="${escape(`Picture under ${floorName || "the plan"}`)}" ${key(floorId, "panel")}>
       <div class="what">${title}<span class="hint">${hint}</span></div>${rest}</div>`;
 
-/** The open floor's controls, under its plan. */
+/** The open floor's controls, between its name and its plan. */
 export function controls(el, floor) {
   if (!openOn(el, floor.id)) return "";
   const id = floor.id;
@@ -197,18 +197,20 @@ export function controls(el, floor) {
   }
   if (mode === "scale" || mode === "straighten") {
     const scaling = mode === "scale";
-    const next =
-      points.length < 2
-        ? `Press ${points.length ? "the other end" : scaling ? "one end of a wall you've measured" : "one end of a wall"} on the picture.`
-        : scaling
-          ? "Type the length between A and B. Drag a point to adjust it, or focus it and use the arrow keys."
-          : "Say which way the line from A to B should run.";
-    let act = "";
-    if (points.length === 2) {
-      act = scaling
-        ? `<label>Length (m)<input name="picture-length" type="text" inputmode="decimal" autocomplete="off" ${key(id, "length")}></label>${button(id, "apply", "Set scale", false)}`
-        : `${button(id, "level", "Make level", false)}${button(id, "upright", "Make upright", false)}`;
-    }
+    // A point is picked by pressing the plan, under these controls: they are
+    // the same height at every step, or the plan would move between presses.
+    // So each step's words hold their place, and what can't be done yet is
+    // there but off.
+    const steps = [
+      `Press one end of a wall${scaling ? " you've measured" : ""} on the picture.`,
+      "Press the other end on the picture.",
+      scaling ? "Type the length between A and B. Drag a point to adjust it, or focus it and use the arrow keys." : "Say which way the line from A to B should run.",
+    ];
+    const next = `<span class="steps">${steps.map((s, i) => `<span${i === points.length ? "" : ' class="other" aria-hidden="true"'}>${s}</span>`).join("")}</span>`;
+    const off = points.length < 2 ? " disabled" : "";
+    const act = scaling
+      ? `<label>Length (m)<input name="picture-length" type="text" inputmode="decimal" autocomplete="off" ${key(id, "length")}${off}></label>${button(id, "apply", "Set scale", false, off)}`
+      : `${button(id, "level", "Make level", false, off)}${button(id, "upright", "Make upright", false, off)}`;
     return make(scaling ? "Set the scale" : "Straighten", next, `${act}${button(id, "cancel", "Cancel")}`);
   }
   const hint = entry?.failed && !size
@@ -634,7 +636,7 @@ export const pictureEditLayer = {
     if (!editable(el)) return "";
     return `<button type="button" class="floor-action" data-pic-action="toggle" data-pic="toggle" data-floor-id="${escape(floor.id)}" aria-expanded="${el._pic?.open === floor.id}">Picture</button>`;
   },
-  below: controls,
+  above: controls,
   foot: bare,
   click: whileEditing(onClick),
   change: whileEditing(onChange),

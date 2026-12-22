@@ -108,6 +108,8 @@ export const layoutCss = `
 
 .section + .section { margin-top: var(--ha-space-8, 32px); }
 
+/* What Auto arrange asks before it forgets, where its button was */
+.plan-ask span { display: block; max-width: 70ch; padding: var(--ha-space-2, 8px); }
 /* The floor plan's neighbour suggestions (#934), under the plan */
 ha-card.plan-suggestions { display: block; margin-block-start: var(--ha-space-4, 16px); }
 .plan-suggestion {

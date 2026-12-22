@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 globalThis.CSS ??= { escape: (s) => String(s) };
+let css = "";
 globalThis.CSSStyleSheet ??= class {
-  replaceSync() {}
+  replaceSync(text) {
+    css += text.replace(/\/\*[\s\S]*?\*\//g, "");
+  }
 };
 const windowListeners = {};
 globalThis.addEventListener = (type, fn) => (windowListeners[type] ??= new Set()).add(fn);
@@ -314,6 +317,34 @@ const page = (state = {}) => {
   return p;
 };
 
+test("the column is below the plan only when it starts where the plan does", () => {
+  const below = (slotAt, planAt) => {
+    const p = page();
+    const slot = p._content.querySelector();
+    Object.assign(slot, slotAt, { previousElementSibling: planAt });
+    p._plan.tray.toggleAttribute = (name, on) => (p.below = on);
+    syncDevices(p);
+    return p.below;
+  };
+  assert.equal(below({ offsetLeft: 0, offsetTop: 900 }, { offsetLeft: 0, offsetTop: 100 }), true);
+  // Side by side, stuck to the top of a scrolled page: still beside it.
+  assert.equal(below({ offsetLeft: 800, offsetTop: 500 }, { offsetLeft: 0, offsetTop: 100 }), false);
+});
+
+/** The rules of the column's own stylesheet that a selector has. */
+const rule = (selector) => css.split("}").find((r) => r.split("{")[0].trim().endsWith(selector))?.split("{")[1] ?? "";
+
+test("the list gives up room to the bar, which scrolls in itself, and the heading stays", () => {
+  assert.match(rule(".panel"), /flex: 0 1 auto; min-height: 0; overflow-y: auto/);
+  assert.match(rule(".tray"), /min-height: min\(340px, 100%\)/);
+  const el = tray();
+  const bar = { scrollTop: 90, getBoundingClientRect: () => ({ top: 0 }) };
+  el.shadowRoot.found.set(".panel", bar);
+  Object.assign(el, { scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }) });
+  el.showBar();
+  assert.equal(bar.scrollTop, 0, "another device's bar starts at its top");
+});
+
 test("a device put down shows as on its way until the plan has it, or it is refused", async () => {
   const p = page();
   const at = { floor_id: "g", x: 1, z: 2 };
@@ -516,12 +547,47 @@ test("the buttons ask to auto-place what's shown, remove guesses, or keep one", 
   const el = tray({ render() {}, unplaced: [LAMP, { device_id: "there", area_id: "hall", kind: "light" }], data: { ...DATA, placements: [{ ...PIR, device_id: "there", estimated: true }] } });
   click(el, "auto");
   click(el, "guesses");
+  assert.equal(el.sent.length, 1, "asked about first");
+  click(el, "guesses-go");
   click(el, "confirm");
   const [auto, guesses, confirm] = el.sent;
   assert.deepEqual(auto.places.map((p) => p.device_id), ["d9"]);
   assert.equal(auto.note, "");
   assert.deepEqual(guesses, { do: "remove-guesses" });
   assert.deepEqual(confirm, { do: "save", placement: { id: "p1", estimated: false } });
+});
+
+test("removing guesses is asked about, with what goes and what stays", () => {
+  const guessed = (id) => ({ ...PIR, id, device_id: id, estimated: true });
+  const el = tray({ data: { ...DATA, placements: [guessed("a"), guessed("b"), PIR] } });
+  const { auto, guesses, hint } = autoRow(el);
+  const [says, keep] = [{}, { focused: 0, focus() { this.focused += 1; } }];
+  const ask = { hidden: true, contains: () => false, querySelector: () => says };
+  el.shadowRoot.found.set(".auto .ask", ask).set('.auto [name="guesses-keep"]', keep);
+  el.render = () => el._renderAuto();
+  el.render();
+  assert.equal(ask.hidden, true);
+  click(el, "guesses");
+  assert.deepEqual(el.sent, []);
+  assert.deepEqual([ask.hidden, auto.hidden, guesses.hidden, hint.hidden, keep.focused], [false, true, true, true, 1]);
+  assert.equal(says.textContent, "Remove 2 guesses? Those devices come off the plan and back to the list. Devices you've placed, changed or marked as right stay. This can't be undone.");
+  // Escape keeps them, and what asked has the focus back.
+  let stopped = false;
+  el.listeners.keydown({ key: "Escape", preventDefault: () => (stopped = true), target: { closest: () => null } });
+  assert.deepEqual([stopped, ask.hidden, guesses.hidden, guesses.focused, el.sent], [true, true, false, 1, []]);
+  // So does Keep.
+  click(el, "guesses");
+  click(el, "guesses-keep");
+  assert.deepEqual([ask.hidden, guesses.focused, el.sent], [true, 2, []]);
+  click(el, "guesses");
+  click(el, "guesses-go");
+  assert.deepEqual(el.sent, [{ do: "remove-guesses" }]);
+  assert.equal(ask.hidden, true);
+  // The guesses gone from under the question: it goes too.
+  click(el, "guesses");
+  el.data = DATA;
+  el.render();
+  assert.deepEqual([el.asking, ask.hidden], [false, true]);
 });
 
 test("place in room saves its spot as a guess", () => {

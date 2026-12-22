@@ -5,7 +5,7 @@ import { liveLayer } from "./floor-plan-live.js";
 import { guideFloors, osmLayer, outlineLegend } from "./floor-plan-osm.js";
 import { moveBar, moving, osmMoveLayer } from "./floor-plan-osm-move.js";
 import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-plan-opening-edit.js";
-import { openingsLayer } from "./floor-plan-openings.js";
+import { openingLegend, openingsLayer } from "./floor-plan-openings.js";
 import { focusedDevice, placementsLayer } from "./floor-plan-placements.js";
 import { focusedHandle, keptFloors, outlineBar, outlineLayer } from "./floor-plan-outline.js";
 import { pictureEditLayer, pictureLayer } from "./floor-plan-picture.js";
@@ -86,9 +86,14 @@ export function renderDrawn(el) {
     const title = floor.name || controls
       ? `<div class="floor-title">${floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${escape(floor.name)}${controls}</div>`
       : "";
+    // Like the bar over the plans, what stands above one stays as it is
+    // mid-drag: another height would move the plan under the pointer.
+    const stands = el._dragging ? (el._above?.get(floor.id) ?? "") : DRAWN_LAYERS.map((layer) => layer.above?.(el, floor) ?? "").join("");
+    (el._above ??= new Map()).set(floor.id, stands);
     return `
         <section class="floor">
           ${title}
+          ${stands}
           <div class="scroller">
             <div class="plan${el._osmMove ? " osm-moving" : ""}" data-floor="${escape(floor.id)}" data-width="${width}" style="width:${width}px; height:${height}px">
               <svg class="drawn${floor.picture && !floor.picture.hidden ? ` with-picture${el._pic?.open === floor.id ? " tracing" : ""}` : ""}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
@@ -134,6 +139,7 @@ export function renderDrawn(el) {
         <span><i class="k-hold"></i>Staying occupied</span>
         ${untracked ? `<span><i class="k-untracked"></i>Not tracked by Area Occupancy</span>` : ""}
         ${outdoor ? `<span><i class="k-outdoor"></i>Outdoor</span>` : ""}
+        ${openingLegend(plan.building)}
         ${coverageLegend(el)}
         ${outlineLegend(plan.building)}
         <span class="scale">${plan.source === "neonplan" ? "From NeonPlan 3D, to scale" : "To scale"}</span>
@@ -278,8 +284,8 @@ const roomsLayer = {
  * - `margin(floor, wall)`: metres it needs drawn round the floor's rooms.
  * - `points(el, floor)`: places ([x, z] metres) the floor's frame must take
  *   in besides its rooms.
- * - `title(el, floor)` and `below(el, floor)`: controls beside the floor's
- *   name and under its plan.
+ * - `title(el, floor)`, `above(el, floor)` and `below(el, floor)`: controls
+ *   beside the floor's name, between it and the plan, and under the plan.
  * - `foot(el, floors)`: controls under all the floors drawn, while editing.
  * - `focus(el)`: a selector for what should have focus now, or null.
  * - `update(el)`: the live areas (el._live) changed, or the plan was redrawn.
