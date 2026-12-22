@@ -17,7 +17,7 @@ import { addSection, roomControls, roomEditLayer } from "./floor-plan-rooms.js";
 import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
 import { traceLayer } from "./floor-plan-trace.js";
 import { HOME_FLOOR } from "./room-edit.js";
-import { bounds, drawnBy, drawnFloors, notOnPlan, pathOf, shownPlain, wallThickness } from "./plan-geometry.js";
+import { bounds, drawnBy, drawnFloors, notOnPlan, pathOf, shownPlain, wallStrokes, wallThickness } from "./plan-geometry.js";
 
 /** The boxes whose typing a redraw must keep. */
 const TYPED = ["length", "opening-width", "room-name", "add-name", "picture-length", "picture-rotation", "trace-name"];
@@ -289,13 +289,16 @@ const groundLayer = {
   },
 };
 
-/** The walls under the rooms: every indoor outline drawn a wall thick. */
+/**
+ * The walls under the rooms, drawn a wall thick either side of their lines.
+ * All in one path: paths laid over each other darken their soft edges where
+ * they overlap, which shows as little steps along a wall (#1013).
+ */
 const wallsLayer = {
   svg(el, { floor, origin, wall }) {
-    return `<g class="walls" style="stroke-width:${2 * wall * PX_PER_M}px">${floor.rooms
-      .filter((r) => !r.outdoor)
-      .map((room) => `<path d="${pathOf(room.points, origin, PX_PER_M)}"></path>`)
-      .join("")}</g>`;
+    const lines = wallStrokes(floor.rooms.filter((r) => !r.outdoor).map((r) => r.points));
+    const d = lines.map(({ points, closed }) => pathOf(points, origin, PX_PER_M, closed)).join(" ");
+    return `<g class="walls" style="stroke-width:${2 * wall * PX_PER_M}px">${d ? `<path d="${d}"></path>` : ""}</g>`;
   },
 };
 
