@@ -1564,7 +1564,9 @@ class AreaOccupancyPanel extends HTMLElement {
     const focused = this._focusNext ?? this._focusedControl();
     this._focusNext = null;
     // How closely the plan is looked at outlives the element, not the visit.
-    this._plan.zoomed = this._tab === "plan" ? (this._planElement()?.zoomed ?? this._plan.zoomed) : null;
+    // An element's own word goes, unzoomed (null) too.
+    const shown = this._planElement();
+    this._plan.zoomed = this._tab !== "plan" ? null : shown ? shown.zoomed : this._plan.zoomed;
     // The outline editor's selection, carried to the element that replaces it.
     const selection = this._plan.outlines ? (this._planElement()?.selection ?? this._plan.selection) : null;
     if (this._plan.outlines && this._planElement()) this._plan.selection = selection;
@@ -3123,7 +3125,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const plan = this._planElement();
     // Once it's removed, what was picked and typed can't be asked of it.
     if (plan && this._plan.outlines) this._plan.selection = plan.selection;
-    this._plan.zoomed = plan?.zoomed ?? null;
+    if (plan) this._plan.zoomed = plan.zoomed;
     if (plan) plan.remove(); // the fast path in _renderContent no longer applies
     this._renderContent();
   }

@@ -25,6 +25,7 @@ globalThis.CSS ??= { escape: (s) => String(s) };
 const panel = "../../custom_components/area_occupancy/frontend/panel";
 await import(`${panel}/area-occupancy-panel.js`);
 await import(`${panel}/floor-plan.js`);
+const { layoutTiles } = await import(`${panel}/floor-plan-labels.js`);
 const { sketchPointerDown } = await import(`${panel}/floor-plan-sketch.js`);
 const Panel = defined.get("area-occupancy-panel");
 const Plan = defined.get("aod-floor-plan");
@@ -98,4 +99,66 @@ test("a wall drag is given back to a second finger too", () => {
   } finally {
     [globalThis.addEventListener, globalThis.removeEventListener] = [add, remove];
   }
+});
+
+test("a zoom dismissed stays dismissed, and leaving the tab forgets it", () => {
+  const state = { data: null, coverageDraft: {}, zoomed: { ...LOOKED } };
+  const shown = { zoomed: null, remove() {} };
+  const page = Object.assign(Object.create(Panel.prototype), { _tab: "plan", _plan: state, _planElement: () => shown, _renderContent() {} });
+  // The element is unzoomed: what the page held before is not brought back.
+  page._renderPlanFrame();
+  assert.equal(state.zoomed, null);
+  // A redraw of the whole page, with the element there and after it's gone.
+  const content = () => {
+    state.zoomed = { ...LOOKED };
+    try {
+      page._renderContent = Panel.prototype._renderContent;
+      page._renderContent();
+    } catch {
+      // Only the line that carries the zoom is under test.
+    }
+    return state.zoomed;
+  };
+  Object.assign(page, { _content: { style: {} }, _body: {}, _data: {}, _renderNotice: () => "", _planFrameKey: () => "", _focusedControl: () => null });
+  Object.defineProperty(page, "shadowRoot", { value: { activeElement: null } });
+  assert.equal(content(), null);
+  page._planElement = () => null;
+  assert.deepEqual(content(), LOOKED);
+  page._tab = "overview";
+  assert.equal(content(), null);
+});
+
+test("the element's keys reach the zoom", () => {
+  const made = new Plan();
+  made._drawn = false;
+  made._fitted = 0.5;
+  const looked = { dataset: { scale: "0.5", floor: "g" }, getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+  const box = { querySelector: () => looked, getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) };
+  made.shadowRoot.querySelector = (s) => (s.endsWith(".scroller") ? box : null);
+  let scaled = 0;
+  Object.assign(made, { _applyScale: (s) => (scaled = s), _settleZoom() {}, toggleAttribute() {}, hasAttribute: () => false, _origin: {} });
+  Object.assign(looked, { style: {} });
+  Object.assign(box, { style: {} });
+  made._onKey({ key: "+", target: { closest: (s) => (s === ".floors" ? {} : null) }, preventDefault() {} });
+  assert.equal(scaled, 0.8);
+});
+
+test("a sketch tile too small to read on a phone drops its name too", () => {
+  const name = { hidden: false, scrollWidth: 80, clientWidth: 20 };
+  const tile = {
+    scrollHeight: 10, clientHeight: 40,
+    querySelector: (s) => (s === ".name" ? name : null),
+    closest: () => ({ style: { getPropertyValue: () => "1" } }),
+  };
+  const el = { hasAttribute: (a) => a === "stacked", shadowRoot: { querySelectorAll: () => [tile] } };
+  layoutTiles(el);
+  assert.equal(name.hidden, true);
+  // Cut short but readable, it stays; so does any name on a desktop.
+  name.clientWidth = 60;
+  layoutTiles(el);
+  assert.equal(name.hidden, false);
+  name.clientWidth = 20;
+  el.hasAttribute = () => false;
+  layoutTiles(el);
+  assert.equal(name.hidden, false);
 });

@@ -443,6 +443,9 @@ but a change to the plan itself:
 - Zoom is a larger CSS `zoom` on the floors and a scroll of their boxes, so
   pointer maths reads the plan's own box. It is kept as a place in metres:
   redraws, floors and modes show the same spot; leaving the tab forgets it.
+  Stacked and zoomed, the box grows downwards with the plan, as it is pinched,
+  up to what the screen has below it and never under the buttons' 144px; the
+  point pinched stays put, with room left under the plan if that takes it.
   A second finger or a pan is never a tap, a hold or a drag. Zoom buttons are
   44px, hidden with a mouse on a wide screen until zoomed.
 - The skeleton is built once and only its parts are redrawn, so the column's

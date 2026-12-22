@@ -134,7 +134,8 @@ class AodFloorPlan extends HTMLElement {
 
   _fit() {
     const width = this.clientWidth;
-    if (!width) return;
+    // Mid-pinch the zoomed box grows: nothing to fit until the fingers lift.
+    if (!width || this._pinching) return;
     // A phone on its side is as wide as a tablet, but too low to fill.
     const short = shortScreen(this);
     this.toggleAttribute?.("short", short);
@@ -196,8 +197,7 @@ class AodFloorPlan extends HTMLElement {
 
   /** The boxes' height and what's looked at, and the zoom buttons. */
   _placeZoom() {
-    const plan = this.shadowRoot.querySelector(".plan");
-    if (plan) placeZoom(this, Number(plan.dataset.height), this.hasAttribute?.("stacked"));
+    if (this.shadowRoot.querySelector(".plan")) placeZoom(this);
   }
 
   /** What's looked at, to hand to the element that replaces this one. */

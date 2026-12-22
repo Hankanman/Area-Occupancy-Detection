@@ -330,7 +330,7 @@ A device with **no heading has no cone**, as nobody has said which way it faces 
 | Move about          | Drag with one finger                    | Drag, or the wheel                    |
 | See the whole plan  | The button under **−**, or double-tap   | **0**                                 |
 
-Unzoomed, a finger on the plan scrolls the page as usual. The zoom and the place you're looking at stay as you change floors or modes, and are forgotten when you leave the tab. On a wide screen with a mouse the buttons only appear once you have zoomed.
+Unzoomed, a finger on the plan scrolls the page as usual. On a phone the plan's space grows as you zoom, as far as the bottom of the screen; the spot you pinched stays where it was, so drag to bring the rest into view. The zoom and the place you're looking at stay as you change floors or modes, and are forgotten when you leave the tab. On a wide screen with a mouse the buttons only appear once you have zoomed.
 
 ## On a phone
 

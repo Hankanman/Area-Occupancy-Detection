@@ -9,7 +9,7 @@ globalThis.CSSStyleSheet ??= class {
   replaceSync() {}
 };
 globalThis.HTMLElement ??= class {};
-const { MAX_SCALE, fitScale, placeZoom, sizeIcons, wireZoom, zoomKey, zoomScale, zoomTo } = await import(`${PANEL}/floor-plan-zoom.js`);
+const { MAX_SCALE, fitScale, placeZoom, shortScreen, sizeIcons, wireZoom, zoomKey, zoomScale, zoomTo } = await import(`${PANEL}/floor-plan-zoom.js`);
 const { layoutLabels } = await import(`${PANEL}/floor-plan-labels.js`);
 
 /** Listeners by type, as the window's and the shadow root's. */
@@ -24,8 +24,9 @@ function listeners() {
 }
 
 /**
- * A plan of 1000 by 800 in a box 500 by 400 at (0, 100), so it fits at half
- * size; the box scrolls as far as the plan is larger than it.
+ * A plan of 1000 by 800 in a box 500 wide at (0, 100), 400 high unless sized,
+ * so it fits at half size; the box scrolls as far as the plan (and the room
+ * left under it) is larger than it.
  */
 function card(more = {}) {
   const scroller = {
@@ -43,13 +44,14 @@ function card(more = {}) {
       return this._top;
     },
     set scrollTop(v) {
-      this._top = Math.max(0, Math.min(800 * scale() - 400, v));
+      this._top = Math.max(0, Math.min((800 + (parseFloat(plan.style.marginBlockEnd) || 0)) * scale() - tall(), v));
     },
     querySelector: () => plan,
     querySelectorAll: () => [],
-    getBoundingClientRect: () => ({ left: 0, top: 100, width: 500, height: 400 }),
+    getBoundingClientRect: () => ({ left: 0, top: 100, width: 500, height: tall() }),
   };
-  const plan = { dataset: { floor: "g", scale: "0.5" }, getBoundingClientRect: () => ({ left: -scroller._left, top: 100 - scroller._top }) };
+  const tall = () => parseFloat(scroller.style.height) || 400;
+  const plan = { style: {}, dataset: { floor: "g", scale: "0.5", height: "800" }, getBoundingClientRect: () => ({ left: -scroller._left, top: 100 - scroller._top }) };
   const scale = () => Number(plan.dataset.scale);
   const root = {
     ...listeners(),
@@ -139,18 +141,22 @@ test("a redraw, another frame and another floor show the same place", () => {
   const looked = under(made, [250, 300]);
   // A new scroller starts at the start.
   scroller._left = scroller._top = 0;
-  placeZoom(el, 800, false);
+  placeZoom(el);
   near(under(made, [250, 300]), looked);
   // The frame grew a metre to the left: the same metres are in the middle.
   el._frames.g = { x: -3, z: -1 };
-  placeZoom(el, 800, false);
+  placeZoom(el);
   near(under(made, [250, 300]), [looked[0] + 72, looked[1]]);
   // Stacked, the box keeps the fitted height; unzoomed it isn't scrolled.
-  placeZoom(el, 800, true);
+  el.toggleAttribute("stacked", true);
+  el._zoom = null;
+  plan.dataset.scale = "0.5";
+  placeZoom(el);
   assert.equal(scroller.style.height, "400px");
   el._zoom = null;
   plan.dataset.scale = "0.5";
-  placeZoom(el, 800, false);
+  el.toggleAttribute("stacked", false);
+  placeZoom(el);
   assert.deepEqual([scroller.style.height, scroller.scrollLeft, scroller.scrollTop], ["", 0, 0]);
 });
 
@@ -347,4 +353,204 @@ test("a name there's no space for on a phone is left out, and comes back", () =>
   plan.dataset.scale = "0.1";
   layoutLabels(el);
   assert.equal(name.style.display, "");
+});
+
+test("stacked and zoomed, the box grows with the plan and the pinched point stays", () => {
+  const made = card({ _tall: 600 });
+  const { el, plan, scroller } = made;
+  el.toggleAttribute("stacked", true);
+  const tall = () => parseFloat(scroller.style.height);
+  // Fitted: the box is the plan's height, and the button column would spill.
+  placeZoom(el);
+  assert.equal(tall(), 400);
+  // Low in the box, so there's far more above than below.
+  const was = under(made, [250, 450]);
+  zoomTo(el, 0.6, [250, 450]);
+  assert.equal(tall(), 480);
+  near(under(made, [250, 450]), was);
+  // No higher than the screen has below the plan.
+  zoomTo(el, 1.5, [250, 450]);
+  assert.equal(tall(), 600);
+  near(under(made, [250, 450]), was);
+  // Room is left under a plan shorter than what the point needs, and no more.
+  assert.equal(plan.style.marginBlock, "0");
+  zoomTo(el, 0.6, [250, 450]);
+  near(under(made, [250, 450]), was);
+  assert.equal(parseFloat(plan.style.marginBlockEnd), scroller.scrollTop / 0.6);
+  // Never lower than the buttons need, on a short wide plan.
+  plan.dataset.height = "100";
+  el._tall = 60;
+  zoomTo(el, 0.9, [250, 110]);
+  assert.equal(tall(), 144);
+  // Unzoomed it's the fit's again, with nothing left under the plan.
+  zoomTo(el, 0, [250, 110]);
+  assert.deepEqual([scroller.style.height, plan.style.marginBlock, scroller.scrollTop], ["50px", "", 0]);
+});
+
+/** A box that says where it was told to scroll, and a button column. */
+function focusing(bar, { coarse = false } = {}) {
+  const made = card();
+  const { el, scroller, root } = made;
+  const focused = [];
+  const zoomer = { display: bar };
+  const plus = { parentNode: zoomer, focus: () => focused.push("plus") };
+  scroller.focus = () => focused.push("plan");
+  const query = root.querySelector;
+  root.querySelector = (s) => (s === '[data-zoom="in"]' ? plus : query(s));
+  return { ...made, focused, zoomer, scroller, el, coarse };
+}
+
+test("the focus on a button that goes moves to one that's there, or the plan", () => {
+  const style = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = (node) => ({ display: node.display });
+  try {
+    for (const [bar, key, to] of [["flex", "0", ["plus"]], ["none", "-", ["plan"]], ["flex", "+", []]]) {
+      const made = focusing(bar);
+      zoomTo(made.el, 0.8, [200, 300]);
+      made.root.activeElement = { dataset: { zoom: "out" } };
+      // With the focus on a button the keys work all the same.
+      const target = { closest: (s) => (s === ".floors" || s.includes(".zoomer") ? {} : null) };
+      assert.equal(zoomKey(made.el, { key, target, preventDefault() {} }), true);
+      assert.deepEqual(made.focused, to, `${bar} ${key}`);
+    }
+  } finally {
+    globalThis.getComputedStyle = style;
+  }
+});
+
+test("a wheel's notch is a step, not a leap, and a pinch's small ones pass whole", () => {
+  const made = card();
+  const { el, plan, root, scroller } = made;
+  wireZoom(el);
+  const target = { closest: (s) => (s === ".floors" ? {} : null) };
+  const wheel = (more) => {
+    const event = { target, clientX: 200, clientY: 300, deltaX: 0, deltaY: 0, ctrlKey: true, deltaMode: 0, preventDefault: () => (event.prevented = true), ...more };
+    root.fire("wheel", event);
+    return event;
+  };
+  // Unzoomed, a plain wheel is the page's.
+  assert.equal(wheel({ ctrlKey: false, deltaY: 100 }).prevented, undefined);
+  wheel({ deltaY: -120 });
+  near([Number(plan.dataset.scale)], [0.5 * Math.exp(0.25)]);
+  wheel({ deltaY: -4 });
+  near([Number(plan.dataset.scale)], [0.5 * Math.exp(0.29)]);
+  // Three lines, as Firefox says a notch.
+  wheel({ deltaY: -3, deltaMode: 1 });
+  near([Number(plan.dataset.scale)], [0.5 * Math.exp(0.54)]);
+  // Zoomed, a plain wheel moves about, and the place is remembered.
+  const [left, x] = [scroller.scrollLeft, el._zoom.x];
+  assert.equal(wheel({ ctrlKey: false, deltaX: 2, deltaMode: 1 }).prevented, true);
+  assert.equal(scroller.scrollLeft, left + 32);
+  near([el._zoom.x], [x + 32 / el._zoom.scale / 72]);
+});
+
+test("a scroll the browser made, as for focus, is remembered", () => {
+  const made = card();
+  const { el, scroller, root } = made;
+  wireZoom(el);
+  zoomTo(el, 1.5, [250, 300]);
+  const x = el._zoom.x;
+  scroller.scrollLeft += 72 * 1.5;
+  root.fire("scroll", { target: scroller });
+  near([el._zoom.x], [x + 1]);
+});
+
+/** A node that keeps one of each listener, as the DOM does. */
+function node() {
+  const all = listeners();
+  return { ...all, closest: (s) => (s === ".floors" ? {} : null) };
+}
+
+test("two fingers on one node are held until both have left it", () => {
+  const { el, root } = card();
+  wireZoom(el);
+  for (const end of ["touchend", "touchcancel"]) {
+    const on = node();
+    // The second finger's touch is kept from the page as it lands.
+    const start = (n) => {
+      let stopped = false;
+      root.fire("touchstart", { target: on, touches: Array(n), stopPropagation: () => (stopped = true), preventDefault() {} });
+      assert.equal(stopped, n > 1);
+    };
+    const touch = (left) => {
+      const event = { touches: [1, 2], cancelable: true, stopPropagation: () => (event.stopped = true), preventDefault: () => (event.prevented = true) };
+      on.fire("touchmove", event);
+      return Boolean(event.prevented && event.stopped) === left;
+    };
+    start(1);
+    start(2);
+    assert.equal(on.count("touchmove"), 1);
+    assert.ok(touch(true), "two fingers are neither a scroll nor the page's");
+    on.fire(end, { targetTouches: [1], currentTarget: on });
+    assert.ok(touch(true), "one still down");
+    on.fire(end, { targetTouches: [], currentTarget: on });
+    assert.deepEqual([on.count("touchmove"), on.count("touchend"), on.count("touchcancel")], [0, 0, 0]);
+  }
+  // Unzoomed, one finger is left to scroll the page; zoomed, the plan's.
+  const on = node();
+  let stopped = 0;
+  const one = { touches: [1], stopPropagation: () => (stopped += 1) };
+  root.fire("touchstart", { target: on, ...one });
+  assert.equal(stopped, 0);
+  el._zoom = {};
+  on.fire("touchmove", one);
+  assert.equal(stopped, 1);
+});
+
+test("a press on a zoom button starts no gesture, and reaches no one else", () => {
+  onWindow((window) => {
+    const { el, root } = card();
+    wireZoom(el);
+    const target = { closest: (s) => (s === ".zoomer" || s === ".floors" ? {} : null) };
+    let stopped = false;
+    root.fire("pointerdown", { target, pointerId: 1, button: 0, isPrimary: true, stopPropagation: () => (stopped = true) });
+    assert.deepEqual([stopped, window.count("pointermove")], [true, 0]);
+  });
+});
+
+test("unzoomed only + shows, and at the limit it says it can't", () => {
+  const made = card();
+  const { el, root } = made;
+  const buttons = ["in", "out", "all"].map((zoom) => ({ dataset: { zoom }, set: {}, setAttribute(k, v) { this.set[k] = v; } }));
+  const bar = { style: {}, querySelectorAll: () => buttons };
+  const space = { append() {}, querySelector: () => bar, getBoundingClientRect: () => ({ left: 0, top: 0, right: 500, bottom: 400 }) };
+  const query = root.querySelector;
+  root.querySelector = (s) => (s === ".floors" ? space : query(s));
+  const was = globalThis.document;
+  globalThis.document = {};
+  try {
+    const shown = () => buttons.filter((b) => !b.hidden).map((b) => b.dataset.zoom);
+    placeZoom(el);
+    assert.deepEqual(shown(), ["in"]);
+    zoomTo(el, 99, [200, 300], { settle: false });
+    placeZoom(el);
+    assert.deepEqual([shown(), buttons[0].set["aria-disabled"]], [["in", "out", "all"], "true"]);
+  } finally {
+    globalThis.document = was;
+  }
+});
+
+test("a phone on its side is short, and the screen is measured with the bars showing", () => {
+  const probe = { style: {}, clientHeight: 0, remove() {} };
+  const was = [globalThis.document, globalThis.getComputedStyle, globalThis.matchMedia, globalThis.innerHeight];
+  globalThis.document = { createElement: () => probe };
+  globalThis.getComputedStyle = () => ({ paddingBlockEnd: "20px" });
+  const el = { shadowRoot: { append() {} } };
+  const at = (height, coarse) => {
+    probe.clientHeight = height + 20;
+    globalThis.matchMedia = () => ({ matches: coarse });
+    return shortScreen(el);
+  };
+  try {
+    assert.deepEqual([at(390, true), at(720, true), at(390, false)], [true, false, false]);
+    assert.match(probe.style.cssText, /height:100svh.*safe-area-inset-bottom/);
+    // The browser's small height less the safe area, not the window's.
+    globalThis.innerHeight = 900;
+    probe.clientHeight = 720;
+    const space = { getBoundingClientRect: () => ({ top: 200 }) };
+    assert.equal(fitScale(el, [500, 952], 800, space, true), 0.5);
+    assert.equal(el._tall, 476);
+  } finally {
+    [globalThis.document, globalThis.getComputedStyle, globalThis.matchMedia, globalThis.innerHeight] = was;
+  }
 });

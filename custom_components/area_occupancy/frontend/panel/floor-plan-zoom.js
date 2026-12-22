@@ -20,6 +20,10 @@ const CLOSEST = 4;
 const MIN_HEIGHT = 200;
 /** A screen lower than this, held in the fingers, is a phone on its side. */
 const SHORT = 500;
+/** Stacked and zoomed, the box is never lower than the column of buttons. */
+const BUTTONS_TALL = 144;
+/** The most one step of a wheel zooms by (a notch is 100 or more; a pinch far less). */
+const WHEEL_STEP = 25;
 /** How far a press moves before it pans; two taps this near are a double one. */
 const SLOP = 10;
 const DOUBLE_MS = 300;
@@ -60,6 +64,8 @@ export function fitScale(el, [width, height], room, space, stacked) {
     const seen = screen(el);
     // The browser's own height less what's above the plan and the safe area.
     tall = seen.height ? Math.max(MIN_HEIGHT, seen.height - seen.safe - pageTop(space) - 4) : 0;
+    // How high a zoomed plan's box may grow.
+    el._tall = tall;
   }
   return Math.min(MAX_SCALE, room / width, tall ? tall / height : MAX_SCALE);
 }
@@ -82,11 +88,33 @@ function originOf(el, plan) {
   return { x: origin?.x ?? 0, z: origin?.y ?? 0 };
 }
 
-/** Scroll so a point of the plan (its own px) is at a point of the window. */
-function bring(scroller, plan, [px, py], [x, y], scale) {
+/**
+ * The box a floor is looked at through. Stacked it's as high as the fitted
+ * plan; zoomed it grows with the plan, downwards, to what the screen has below
+ * it, so it never jumps. Beside the right-hand place it fills its space.
+ */
+function sizeBox(el, scroller, plan, scale) {
+  const stacked = el.hasAttribute?.("stacked");
+  const height = Number(plan.dataset.height);
+  const high = el._zoom ? Math.max(BUTTONS_TALL, Math.min(height * scale, el._tall || 0)) : height * el._fitted;
+  scroller.style.height = stacked ? `${high}px` : "";
+  Object.assign(plan.style, { alignSelf: stacked && el._zoom ? "flex-start" : "", marginBlock: stacked && el._zoom ? "0" : "" });
+  return stacked && el._zoom ? high : 0;
+}
+
+/**
+ * Scroll so a point of the plan (its own px) is at a point of the window.
+ * Stacked, a plan no higher than its box has nothing to scroll: room is left
+ * under it, as much as keeps the point there.
+ */
+function bring(el, scroller, plan, [px, py], [x, y], scale) {
+  const high = sizeBox(el, scroller, plan, scale);
+  // CSS `zoom` scales a margin too.
+  if (high) plan.style.marginBlockEnd = `${high / scale}px`;
   const at = plan.getBoundingClientRect();
   scroller.scrollLeft += at.left + px * scale - x;
   scroller.scrollTop += at.top + py * scale - y;
+  if (high) plan.style.marginBlockEnd = `${Math.max(0, high + scroller.scrollTop - Number(plan.dataset.height) * scale) / scale}px`;
 }
 
 const middle = (node) => {
@@ -107,18 +135,19 @@ function remember(el) {
 }
 
 /** After each fit: the boxes' height, the place looked at, and the buttons. */
-export function placeZoom(el, height, stacked) {
+export function placeZoom(el) {
   el.toggleAttribute?.("zoomed", Boolean(el._zoom));
   for (const scroller of el.shadowRoot.querySelectorAll(".floor .scroller")) {
-    // Stacked, the box keeps the fitted height, and the plan moves inside it.
-    scroller.style.height = stacked ? `${height * el._fitted}px` : "";
     const plan = scroller.querySelector(".plan");
     if (!plan) continue;
     if (!el._zoom) {
+      sizeBox(el, scroller, plan, el._fitted);
       scroller.scrollLeft = scroller.scrollTop = 0;
     } else if (el._zoom.x !== undefined) {
       const origin = originOf(el, plan);
-      bring(scroller, plan, [(el._zoom.x - origin.x) * PX_PER_M, (el._zoom.z - origin.z) * PX_PER_M], middle(scroller), el._zoom.scale);
+      // The box first: its middle is where the place goes.
+      sizeBox(el, scroller, plan, el._zoom.scale);
+      bring(el, scroller, plan, [(el._zoom.x - origin.x) * PX_PER_M, (el._zoom.z - origin.z) * PX_PER_M], middle(scroller), el._zoom.scale);
     }
   }
   buttons(el);
@@ -181,9 +210,10 @@ export function zoomTo(el, scale, [x, y], { to = [x, y], point, settle = true } 
   el.toggleAttribute?.("zoomed", Boolean(el._zoom));
   el._applyScale(el._zoom ? next : el._fitted, settle);
   if (el._zoom) {
-    bring(scroller, plan, spot, to, next);
+    bring(el, scroller, plan, spot, to, next);
     remember(el);
   } else {
+    sizeBox(el, scroller, plan, el._fitted);
     scroller.scrollLeft = scroller.scrollTop = 0;
   }
   if (settle) el._settleZoom();
@@ -194,24 +224,28 @@ const step = (el, factor) => {
   if (box) zoomTo(el, (el._zoom?.scale ?? el._fitted) * factor, middle(box));
 };
 
-function act(el, action) {
-  if (action === "in") step(el, 1.6);
-  else if (action === "out") step(el, 1 / 1.6);
-  else {
-    const plus = el.shadowRoot.activeElement?.dataset?.zoom;
-    step(el, 0);
-    // The button pressed is gone: the one left has the focus.
-    if (plus) el.shadowRoot.querySelector('[data-zoom="in"]')?.focus({ preventScroll: true });
-  }
+/** A step of zoom, the focus kept if it was on a button that goes. */
+function press(el, factor) {
+  const had = el.shadowRoot.activeElement?.dataset?.zoom;
+  step(el, factor);
+  if (!had || el._zoom) return;
+  // Unzoomed only "+" is left, and with a mouse on a wide screen not that.
+  const plus = el.shadowRoot.querySelector('[data-zoom="in"]');
+  if (plus && globalThis.getComputedStyle?.(plus.parentNode).display !== "none") return plus.focus({ preventScroll: true });
+  const box = floorBox(el);
+  if (box) box.tabIndex = -1;
+  box?.focus({ preventScroll: true });
 }
+
+const FACTORS = { in: 1.6, out: 1 / 1.6, all: 0 };
 
 /** + - 0 with the focus on the plan; the trace editor keeps its keys. */
 export function zoomKey(el, event) {
   const factor = { "+": 1.6, "=": 1.6, "-": 1 / 1.6, 0: 0 }[event.key];
   if (factor === undefined || event.ctrlKey || event.metaKey || event.altKey || el._trace) return false;
-  if (!event.target.closest?.(".floors") || event.target.closest("input, select, textarea, .zoomer")) return false;
+  if (!event.target.closest?.(".floors") || event.target.closest("input, select, textarea")) return false;
   event.preventDefault();
-  step(el, factor);
+  press(el, factor);
   return true;
 }
 
@@ -239,6 +273,7 @@ export function wireZoom(el) {
     const point = at && [(centre[0] - at.left) / now, (centre[1] - at.top) / now];
     Object.assign(gesture, { pinched: true, moved: true, point, spread, scale: el._zoom?.scale ?? el._fitted });
     swallow = true;
+    el._pinching = true;
   };
   const move = (event) => {
     if (!fingers.has(event.pointerId) || !gesture) return;
@@ -268,6 +303,7 @@ export function wireZoom(el) {
     for (const [type, fn] of Object.entries(listeners)) globalThis.removeEventListener(type, fn, true);
     const done = gesture;
     gesture = null;
+    el._pinching = false;
     if (!done) return;
     if (done.pinched) el._settleZoom();
     else if (event.type === "pointerup" && !done.moved && event.pointerType !== "mouse" && !done.acts && !el._trace) {
@@ -284,7 +320,7 @@ export function wireZoom(el) {
     // A first finger means any press remembered was never let go of.
     if (event.isPrimary !== false) {
       fingers.clear();
-      swallow = false;
+      swallow = el._pinching = false;
     }
     fingers.set(event.pointerId, [event.clientX, event.clientY]);
     for (const [type, fn] of Object.entries(listeners)) globalThis.addEventListener(type, fn, true);
@@ -303,19 +339,25 @@ export function wireZoom(el) {
   // The browser mustn't take two fingers for a scroll or a zoom of the page,
   // nor Home Assistant a pan for the swipe that opens its sidebar.
   // On the node touched: a redraw may take it off the page mid-gesture.
+  const hold = (e) => {
+    if (e.touches.length < 2 && !el._zoom) return;
+    e.stopPropagation();
+    if (e.touches.length > 1 && e.cancelable) e.preventDefault();
+  };
+  // Gone with the last finger on the node, however it left.
+  const lifted = (e) => {
+    if (e.targetTouches.length) return;
+    e.currentTarget.removeEventListener("touchmove", hold);
+    for (const type of ["touchend", "touchcancel"]) e.currentTarget.removeEventListener(type, lifted);
+  };
   root.addEventListener(
     "touchstart",
     (event) => {
       if (!event.target.closest?.(".floors")) return;
-      const hold = (e) => {
-        if (e.touches.length < 2 && !el._zoom) return;
-        e.stopPropagation();
-        if (e.touches.length > 1 && e.cancelable) e.preventDefault();
-      };
       hold(event);
-      const node = event.target;
-      node.addEventListener("touchmove", hold, { passive: false });
-      node.addEventListener("touchend", () => node.removeEventListener("touchmove", hold), { once: true });
+      // Adding one already there does nothing: one of each a node.
+      event.target.addEventListener("touchmove", hold, { passive: false });
+      for (const type of ["touchend", "touchcancel"]) event.target.addEventListener(type, lifted);
     },
     { capture: true, passive: false }
   );
@@ -325,7 +367,7 @@ export function wireZoom(el) {
       const button = event.target.closest?.("[data-zoom]");
       if (button) {
         event.stopPropagation();
-        if (button.getAttribute("aria-disabled") !== "true") act(el, button.dataset.zoom);
+        if (button.getAttribute("aria-disabled") !== "true") press(el, FACTORS[button.dataset.zoom]);
       } else if (swallow && event.detail !== 0 && event.target.closest?.(".floors")) {
         event.stopPropagation();
         event.preventDefault();
@@ -339,16 +381,19 @@ export function wireZoom(el) {
     (event) => {
       if (!event.target.closest?.(".floors") || !(event.ctrlKey || el._zoom)) return;
       event.preventDefault();
+      // Lines or pages, from some browsers, not pixels.
+      const unit = [1, 16, 100][event.deltaMode] ?? 1;
       if (event.ctrlKey) {
-        zoomTo(el, (el._zoom?.scale ?? el._fitted) * Math.exp(-event.deltaY / 100), [event.clientX, event.clientY], { settle: false });
+        const by = Math.max(-WHEEL_STEP, Math.min(WHEEL_STEP, event.deltaY * unit));
+        zoomTo(el, (el._zoom?.scale ?? el._fitted) * Math.exp(-by / 100), [event.clientX, event.clientY], { settle: false });
         clearTimeout(settle);
         settle = setTimeout(() => el._settleZoom(), 150);
         return;
       }
       const box = floorBox(el);
       if (!box) return;
-      box.scrollLeft += event.deltaX;
-      box.scrollTop += event.deltaY;
+      box.scrollLeft += event.deltaX * unit;
+      box.scrollTop += event.deltaY * unit;
       remember(el);
     },
     { passive: false }
