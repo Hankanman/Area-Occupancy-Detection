@@ -612,7 +612,8 @@ export const pictureEditLayer = {
   points(el, floor) {
     const picture = pictureOf(el, floor.id);
     const bare = !floor.rooms.length;
-    if (!bare && !(editable(el) && picture && !picture.hidden)) return [];
+    // In the frame in every mode it's shown in, so no mode changes the frame.
+    if (!bare && !(picture && !picture.hidden)) return [];
     const size = sizeOf(picture);
     if (size) return corners(picture, size.width, size.height);
     return bare && picture ? [[picture.x, picture.z], [picture.x + 5, picture.z + 5]] : [];

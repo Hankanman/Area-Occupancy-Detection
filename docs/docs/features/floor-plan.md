@@ -17,6 +17,10 @@ Open **Occupancy** in the Home Assistant sidebar and choose the **Floor plan** t
 
 Everyone signed in can look at the plan, open a room and use the devices on it. Only administrators can change the plan or place devices.
 
+## The screen
+
+On a wide screen the whole floor is fitted to the space below the tabs, with no page scrolling. One row of buttons stands above the plan, with **Done** first while you are in a mode. Everything else is in a column on its right: the key, the rooms not on the plan, the settings of whatever you have selected, the device list, a picture's controls, the drawing panel and every question that wants an answer. A long column scrolls by itself. The plan stays the same size and in the same place while you change floors or modes. It changes only when the plan itself does, for instance when a room is moved past its edge or a picture is added.
+
 ## Floors
 
 With more than one floor, buttons beside the plan switch between them, highest at the top; on a narrow screen they are in a row above it. Each shows a figure while someone is on that floor. Arrow keys, Home and End move between them.
@@ -53,7 +57,7 @@ A change that would leave two neighbours without a wall for their door is refuse
 If you have a drawing of your home (an estate agent's plan, a scan, a photo of a sketch or a screenshot), put it under a floor and draw the rooms over it.
 
 1. Choose **Edit plan**.
-2. Press **Picture** beside the floor's name. The picture's controls open under the floor's name, over its plan.
+2. Press **Picture** beside the floor's name. The picture's controls open in the column on the right.
 3. Press **Choose a picture** and pick a PNG, JPEG or WebP file. A PDF can't be used: take a screenshot of the page instead. SVG isn't accepted, as it can hold scripts.
 4. Press **Set scale**, then press the two ends of a wall you have measured. Type its **Length (m)** and press **Set scale**. A longer wall gives a more accurate result.
 5. If it is crooked, press **Straighten**, then two points along a wall, then **Make level** or **Make upright**. You can also type the **Rotation (°)**.
@@ -64,7 +68,7 @@ If you have a drawing of your home (an estate agent's plan, a scan, a photo of a
 
 **Opacity** fades the picture, **Hide** takes it out of view, **Replace** swaps the file and **Remove…** takes it off the plan, asking first. With the keyboard: Enter adds a point, the arrow keys move a point or the picture (more finely with **Shift**) and Escape steps back.
 
-A floor with no rooms on the plan yet is listed under the plan, so you can start by tracing. A photo taken at an angle won't scale evenly, and AOD can't straighten it by its corners: photograph the plan square on, or use a scan.
+A floor with no rooms on the plan yet is listed beside the plan, so you can start by tracing. A photo taken at an angle won't scale evenly, and AOD can't straighten it by its corners: photograph the plan square on, or use a scan.
 
 Read [what's private](#whats-private) before you upload one. While a picture is showing, administrators see the plan as it is rather than the sketch. Pictures are for AOD's own plan, not one from NeonPlan 3D.
 
@@ -131,7 +135,7 @@ You can also pick an area whose room on that floor isn't measured yet: your outl
 
 ### Rooms without sensors, gardens and garages
 
-While editing, the list under the plan offers:
+While editing, the column beside the plan offers:
 
 - your AOD areas that aren't on the plan (**Add to the plan**);
 - **Other areas**: any other Home Assistant area, such as a utility room or the garden;
@@ -198,7 +202,7 @@ A plan you were already drawing before this gains no assumed doors.
 
 ### Neighbour suggestions
 
-Where the doors on the plan disagree with the neighbours set in your areas, an administrator sees a **Doors and neighbours** card under the plan:
+Where the doors on the plan disagree with the neighbours set in your areas, an administrator sees a **Doors and neighbours** card beside the plan:
 
 - **A door joins two areas that aren't neighbours.** **Make neighbours** sets them as neighbours, on both sides.
 - **Two neighbours on the same floor have no door between them.** Usually the plan is missing a door or an opening: add it (in NeonPlan, if that's your plan) and the suggestion goes. If they really aren't neighbours, **Not neighbours** clears it on both sides.
@@ -317,7 +321,7 @@ A device with **no heading has no cone**, as nobody has said which way it faces 
 
 ![The floor plan on a phone](../images/floor-plan-phone.png){ width="300" }
 
-The floor buttons are above the plan. A plan too wide to read at the screen's width scrolls sideways, and opens on the house rather than the garden; once you have scrolled it, it stays where you put it. There is no pinch to zoom in the plan itself.
+The floor buttons are above the plan, and what stands in the right-hand column on a wide screen is under it, with the selected thing's controls kept at the bottom of the screen. A plan too wide to read at the screen's width scrolls sideways, and opens on the house rather than the garden; once you have scrolled it, it stays where you put it. There is no pinch to zoom in the plan itself.
 
 ## What's private
 

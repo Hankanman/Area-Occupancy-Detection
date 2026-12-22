@@ -317,18 +317,16 @@ const page = (state = {}) => {
   return p;
 };
 
-test("the column is below the plan only when it starts where the plan does", () => {
-  const below = (slotAt, planAt) => {
+test("the column is below the plan when the frame is stacked", () => {
+  const below = (stacked) => {
     const p = page();
-    const slot = p._content.querySelector();
-    Object.assign(slot, slotAt, { previousElementSibling: planAt });
+    p._planElement = () => ({ hasAttribute: () => stacked });
     p._plan.tray.toggleAttribute = (name, on) => (p.below = on);
     syncDevices(p);
     return p.below;
   };
-  assert.equal(below({ offsetLeft: 0, offsetTop: 900 }, { offsetLeft: 0, offsetTop: 100 }), true);
-  // Side by side, stuck to the top of a scrolled page: still beside it.
-  assert.equal(below({ offsetLeft: 800, offsetTop: 500 }, { offsetLeft: 0, offsetTop: 100 }), false);
+  assert.equal(below(true), true);
+  assert.equal(below(false), false);
 });
 
 /** The rules of the column's own stylesheet that a selector has. */

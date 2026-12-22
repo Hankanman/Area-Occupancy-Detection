@@ -108,10 +108,15 @@ export const layoutCss = `
 
 .section + .section { margin-top: var(--ha-space-8, 32px); }
 
-/* What Auto arrange asks before it forgets, where its button was */
-.plan-ask span { display: block; max-width: 70ch; padding: var(--ha-space-2, 8px); }
-/* The floor plan's neighbour suggestions (#934), under the plan */
-ha-card.plan-suggestions { display: block; margin-block-start: var(--ha-space-4, 16px); }
+/* The floor plan's right-hand place (#1023): the page's own parts of it. */
+ha-card.plan-card > .card-content { padding: var(--ha-space-3, 12px) var(--ha-space-4, 16px); }
+.plan-ask span { display: block; padding-block: var(--ha-space-2, 8px); }
+[slot="ask"] ha-alert { display: block; margin-block-end: var(--ha-space-2, 8px); }
+p[slot="side"] { margin: 0; }
+/* Its neighbour suggestions (#934) */
+ha-card.plan-suggestions { display: block; }
+[slot="side"] .plan-suggestion { flex-wrap: wrap; }
+[slot="side"] .plan-suggestion-actions { flex-basis: 100%; }
 .plan-suggestion {
   display: flex;
   align-items: center;
@@ -123,8 +128,6 @@ ha-card.plan-suggestions { display: block; margin-block-start: var(--ha-space-4,
 .plan-suggestion-text { flex: 1; min-width: 0; }
 .plan-suggestion-text .secondary { display: block; color: var(--secondary-text-color, #5e5e5e); }
 .plan-suggestion-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: none; }
-:host([narrow]) .plan-suggestion { flex-wrap: wrap; }
-:host([narrow]) .plan-suggestion-actions { flex-basis: 100%; }
 /* The overview's home timeline, above the areas */
 .home-timeline { margin-block-end: var(--ha-space-6, 24px); }
 :host([narrow]) .section + .section { margin-top: var(--ha-space-6, 24px); }

@@ -51,7 +51,7 @@ import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
 import { lost, unsaved } from "./floor-plan-trace.js";
 import { coverageOn, sighted, toggleCoverage } from "./floor-plan-coverage.js";
-import { devicesLayout, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
+import { DEVICES_SLOT, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
 import { mountOutline } from "./floor-plan-osm.js";
 import { partedDoors } from "./opening-edit.js";
 import { isDrawn } from "./plan-geometry.js";
@@ -3163,42 +3163,35 @@ class AreaOccupancyPanel extends HTMLElement {
     // Nothing left to lose, or no sketch any more: nothing to ask about.
     const losses = state.asking && admin && !drawn && !state.outlines && !state.devices ? this._arrangeLosses() : "";
     state.asking = Boolean(losses);
-    let actions = buttons.length ? `<div class="card-actions">${buttons.join("")}</div>` : "";
+    // The way out of a mode is always first, in one place.
+    buttons.sort((a, b) => b.includes(">Done<") - a.includes(">Done<"));
+    let ask = "";
     if (losses) {
-      actions = `<div class="card-actions plan-ask" role="alertdialog" aria-label="Sketch the plan again?" aria-describedby="plan-ask-says">
+      // The question stands for the buttons until it's answered.
+      buttons.length = 0;
+      ask = `<div class="plan-ask" role="alertdialog" aria-label="Sketch the plan again?" aria-describedby="plan-ask-says">
           <span id="plan-ask-says">${escape(this._arrangeQuestion(losses))}</span>
           <ha-button appearance="plain" data-plan-action="auto-go">Auto arrange</ha-button>
           <ha-button appearance="plain" data-plan-action="auto-keep">Keep</ha-button>
         </div>`;
     }
+    if (state.saveError) ask += `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>`;
     return `
       <div class="section">
         <ha-card class="plan-card" tabindex="-1">
-          <div class="card-header">Floor plan</div>
           <div class="card-content">
-            <p class="secondary">
-              ${
-                state.devices
-                  ? `Put each device where it is in your home. Drag it from the list, or select it there and
-              then press the plan. Only what you say is saved: a height or heading left empty stays unknown.`
-                  : drawn
-                  ? `Your home as drawn${fromNeon ? " in NeonPlan 3D" : ""}, each room coloured by who's in it now.
-              Select a room for its details.${fromNeon ? " To change the plan, edit it in NeonPlan 3D; it shows here when you next open this tab." : ""}`
-                  : `Each room, coloured by who's in it now; a dot runs along a door
-              when someone moves through. Rooms are a typical size for their
-              kind until you measure them. Select a room for its details.`
-              }
-            </p>
-            ${state.outlines ? `<ha-alert alert-type="info">Drag a room to move it. Select it to drag its corners and walls. They stay square unless you hold Shift, and line up with the rooms next to them. Each change is checked and saved for everyone; one that would cross a wall or overlap another room is refused, with the reason. Select a wall to put a door or window on it, and link a door to its sensor to see it open and shut here. A selected room can be marked as outdoors or removed, and rooms are added from under the plan; that never changes which areas Area Occupancy tracks.</ha-alert>` : ""}
-            ${state.editing ? `<ha-alert alert-type="info">Drag a wall to resize the rooms either side of it. Select a room to type in its measured width and depth; a measured room keeps its size. Drag a room onto another, or focus it and use the arrow keys, to swap the two. Changes that would part neighbours are refused. The plan is saved for everyone.</ha-alert>` : ""}
-            ${state.saveError ? `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
-            ${noNeighbours ? `<ha-alert alert-type="info">No area has neighbours set, so the rooms stand apart. Set them in each area's options under Adjacent Areas.</ha-alert>` : ""}
-            ${admin && (state.outlines || (fromNeon && state.data.location_held)) ? "<div data-osm-slot></div>" : ""}
-            ${state.devices ? devicesLayout("<aod-floor-plan></aod-floor-plan>") : "<aod-floor-plan></aod-floor-plan>"}
+            <aod-floor-plan>
+              <div class="plan-actions" slot="actions">${buttons.join("")}</div>
+              <div slot="ask">${ask}
+                ${noNeighbours ? `<ha-alert alert-type="info">No area has neighbours set, so the rooms stand apart. Set them in each area's options under Adjacent Areas.</ha-alert>` : ""}
+              </div>
+              ${fromNeon ? `<p class="secondary" slot="side">To change the plan, edit it in NeonPlan 3D.</p>` : ""}
+              ${admin && (state.outlines || (fromNeon && state.data.location_held)) ? `<div data-osm-slot slot="side"></div>` : ""}
+              ${state.devices ? DEVICES_SLOT : ""}
+              <div slot="side">${admin ? this._renderPlanSuggestions() : ""}</div>
+            </aod-floor-plan>
           </div>
-          ${actions}
         </ha-card>
-        ${admin ? this._renderPlanSuggestions() : ""}
       </div>`;
   }
 

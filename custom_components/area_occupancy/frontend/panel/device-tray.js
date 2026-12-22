@@ -28,13 +28,13 @@ const FIELDS = {
   reach: "Range (m)",
 };
 
-const HINT = `<p class="hint">Drag a device from the list onto the plan, or select it and then press the plan. Select one on the plan to change it; drag it, or use the arrow keys, to move it.</p>`;
+const HINT = `<p class="hint">Drag a device onto the plan, or select it and press the plan.</p>`;
 
 const style = sheet(`
-:host { display: flex; flex-direction: column; gap: var(--ha-space-3, 12px); height: calc(100vh - 280px); min-height: 440px; overflow-y: auto;
+:host { display: flex; flex-direction: column; gap: var(--ha-space-3, 12px); height: 100%; min-height: 440px; overflow-y: auto;
   color: var(--primary-text-color); font-size: var(--ha-font-size-m, 14px); }
 .box { border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px); padding: var(--ha-space-3, 12px); }
-/* Beside the plan the column is one window high. The list gives up room to the
+/* Beside the plan the column is as high as it. The list gives up room to the
    picked device's bar, which scrolls in itself when that isn't enough: the
    column never scrolls the list's heading away. */
 .panel { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-3, 12px); align-items: end;
@@ -634,12 +634,8 @@ if (!customElements.get("aod-device-tray")) customElements.define("aod-device-tr
 
 // --- The page's side of it (area-occupancy-panel.js) ---
 
-/** The plan and the column it goes in: side by side, or one under the other. */
-export const devicesLayout = (plan) =>
-  `<div style="display:flex; flex-wrap:wrap; align-items:flex-start; gap:var(--ha-space-4, 16px)">
-     <div style="flex:999 1 560px; min-width:0">${plan}</div>
-     <div data-device-tray style="flex:1 1 320px; min-width:0; position:sticky; inset-block-start:var(--ha-space-2, 8px)"></div>
-   </div>`;
+/** Where the column goes: the plan's right-hand place (below it when stacked). */
+export const DEVICES_SLOT = `<div data-device-tray slot="side"></div>`;
 
 /** What the plan element is to show of the editor's state. */
 export function planState(state, plan) {
@@ -726,11 +722,9 @@ export function syncDevices(page) {
     const plan = page._planElement();
     return plan ? planPoint(plan, x, y) : null;
   };
-  // Below the plan when the two don't fit side by side. Told by where they
-  // start across: the column is sticky, so how far down it is says nothing
-  // once the page has scrolled.
-  const plan = slot.previousElementSibling;
-  if (plan) tray.toggleAttribute("below", slot.offsetLeft === plan.offsetLeft);
+  // Below the plan when the two don't fit side by side.
+  const stacked = page._planElement()?.hasAttribute?.("stacked");
+  if (stacked !== undefined) tray.toggleAttribute("below", stacked);
   const note = state.note ?? "";
   Object.assign(tray, { hass: page._hass, data: state.data, unplaced: state.unplaced ?? null, placing: state.placing, picked: state.picked ?? null, holding: state.holding ?? null, note, busy: Boolean(state.auto) });
   tray.render();

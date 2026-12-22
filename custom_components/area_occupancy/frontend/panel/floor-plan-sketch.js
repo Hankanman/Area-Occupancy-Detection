@@ -3,7 +3,9 @@
 // element holds the state (el._layouts, el._selected, ...).
 
 import { GAP, PX_PER_M, box, centre, escape, roomState } from "./floor-plan-shared.js";
+import { MARGIN } from "./floor-plan-drawn.js";
 import { floorView, floorsUpdate, focusedTab, hideElsewhere, houseMiddle } from "./floor-plan-floors.js";
+import { paint } from "./floor-plan-frame.js";
 import {
   DOOR_WIDTH,
   MIN_ROOM_SIDE,
@@ -44,12 +46,15 @@ export function renderSketch(el) {
   el._rects = {};
   for (const rects of layouts.values()) Object.assign(el._rects, rects);
   // Every floor has the same frame, so flipping keeps stairs and outer walls
-  // where they are.
+  // where they are, and it is the drawn plan's, so editing doesn't move them.
   const all = Object.values(el._rects);
-  const left = all.length ? Math.min(...all.map((r) => r.x)) : 0;
-  const top = all.length ? Math.min(...all.map((r) => r.y)) : 0;
-  const width = all.length ? (Math.max(...all.map((r) => r.x + r.w)) - left) * PX_PER_M : 0;
-  const height = all.length ? (Math.max(...all.map((r) => r.y + r.h)) - top) * PX_PER_M : 0;
+  const spots = [...all.flatMap((r) => [[r.x, r.y], [r.x + r.w, r.y + r.h]]), ...(plan.building?.osm_outline?.points ?? [])];
+  // To the centimetre, as they're saved and then drawn.
+  const [xs, ys] = [0, 1].map((axis) => spots.map((p) => Math.round(p[axis] * 100) / 100));
+  const left = all.length ? Math.min(...xs) - MARGIN : 0;
+  const top = all.length ? Math.min(...ys) - MARGIN : 0;
+  const width = all.length ? (Math.max(...xs) + MARGIN - left) * PX_PER_M : 0;
+  const height = all.length ? (Math.max(...ys) + MARGIN - top) * PX_PER_M : 0;
   const indoors = floors.flatMap((f) => {
     const kind = kinds(f.rooms);
     return f.rooms.filter((r) => kind.get(r.area_id) !== "outdoor" && el._rects[r.area_id]).map((r) => el._rects[r.area_id]);
@@ -68,6 +73,7 @@ export function renderSketch(el) {
     }))
   );
   const tab = focusedTab(el);
+  let tools = "";
 
   const html = floors.map((floor) => {
     const rects = layouts.get(floor.floor_id) || {};
@@ -155,13 +161,11 @@ export function renderSketch(el) {
       })
       .join("");
     // Only looked at, its tab has named it already.
-    const title = floor.name && (floors.length < 2 || el._editing)
-      ? `<div class="floor-title">${floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${escape(floor.name)}</div>`
-      : "";
+    if (floor.name && (floors.length < 2 || el._editing)) {
+      tools += `<div class="floor-title" ${view.aside(floor.floor_id)}>${floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${escape(floor.name)}</div>`;
+    }
     return `
         <section class="floor" ${view.section(floor.floor_id)}>
-          <div class="floor-head">${title}</div>
-          <div class="floor-body">
           <div class="scroller">
             <div class="plan" data-floor="${escape(floor.floor_id)}" data-width="${width}" data-height="${height}" style="width:${width}px; height:${height}px">
               <svg class="links" width="${width}" height="${height}" aria-hidden="true">${lines.join("")}</svg>
@@ -169,7 +173,6 @@ export function renderSketch(el) {
               ${handles ? `<svg class="links handles" width="${width}" height="${height}" aria-hidden="true">${handles}</svg>` : ""}
               <svg class="links pulses" width="${width}" height="${height}" aria-hidden="true"></svg>
             </div>
-          </div>
           </div>
         </section>`;
   });
@@ -183,11 +186,7 @@ export function renderSketch(el) {
     : arranged
       ? "Arranged by hand; sizes are typical, not measured"
       : "Sizes are typical for each kind of room, not measured";
-  el.shadowRoot.innerHTML = `
-      <div class="note" role="status">${escape(el._note || "")}</div>
-      ${editorForm(el, nameOf, measuredSet)}
-      <div class="floor-view">${view.tabs}<div class="floors">${html.join("")}</div></div>
-      <div class="legend">
+  const key = `<div class="legend">
         <span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Someone moving</span>
         <span><i class="tile s-still" style="position:static;width:14px;height:10px;padding:0"></i>Someone still, or occupied</span>
         <span><i class="tile" style="position:static;width:14px;height:10px;padding:0"></i>Empty</span>
@@ -199,6 +198,14 @@ export function renderSketch(el) {
         ${html.some((h) => h.includes('class="link"')) ? `<span><i class="k-link"></i>Neighbours it couldn't give a door</span>` : ""}
         <span class="scale">${escape(scale)}</span>
       </div>`;
+  const help = el._editing ? `<p class="help">Drag a wall to resize, or a room onto another to swap them. Select a room to measure it.</p>` : "";
+  paint(el, {
+    bar: tools,
+    view: `<div class="floor-view">${view.tabs}<div class="floors">${html.join("")}</div></div>`,
+    note: `<div class="note" role="status">${escape(el._note || "")}</div>`,
+    mid: editorForm(el, nameOf, measuredSet) || help,
+    foot: key,
+  });
   el._fit();
   el._update();
   hideElsewhere(el);

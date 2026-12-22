@@ -310,6 +310,27 @@ answer for a window no longer on show is dropped. Strips stop at the last
 fetch once it is over two minutes old or the refresh failed; a graph
 frozen by a failed refresh asks for the rooms up to the same moment.
 
+#### Floor plan tab
+
+One frame for every mode (`floor-plan-frame.js`): a 40px row of controls,
+then the plan, then a 280–360px column. Nothing may move or resize the plan
+but a change to the plan itself:
+
+- New controls, panels, notices and questions go in the column (`note`,
+  `mid`, `foot`, or the page's `side` and `ask` slots), never above or below
+  the plan. It scrolls by itself. At most one short line of help, for what is
+  picked.
+- The mode's way out is **Done**, first in the row.
+- The frame takes the rooms of all floors plus `MARGIN`, the same in every
+  mode, and is scaled to the space, at most `MAX_SCALE`. Under `STACK` px
+  wide it stacks and the page scrolls; the picked thing's controls stick to
+  the foot.
+- The skeleton is built once and only its parts are redrawn, so the column's
+  scroll and the slotted content survive.
+- Icons keep off a room's name (`floor-plan-labels.js`): the label moves
+  first, then drops its figure; only then are icons drawn aside, never while
+  placing. No stored position changes.
+
 #### Home timeline (Overview)
 
 The same graph at the top of the Overview, for the whole home

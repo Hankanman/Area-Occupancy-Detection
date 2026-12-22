@@ -9,9 +9,9 @@
 import { escape } from "./floor-plan-shared.js";
 
 export const STORE = "area-occupancy-floor";
-/** A plan shrinks this far to fit; below, it scrolls, as text can't be read. */
+/** Stacked, a plan shrinks this far to fit; below, it scrolls, as text can't be read. */
 export const MIN_SCALE = 0.55;
-const MAX_SCALE = 1.5;
+export const MAX_SCALE = 1.5;
 /** Of the window's height: the app bar, the card's words and the floor's name. */
 const CHROME = 320;
 /** A short window doesn't shrink a plan past this: it scrolls down instead. */
@@ -97,7 +97,9 @@ export function floorView(el, floors) {
     const panel = many ? ` role="tabpanel" id="floor-panel-${i}" aria-labelledby="floor-tab-${i}"` : "";
     return `data-floor-panel="${escape(id)}"${panel}${many && id !== el._floor ? " hidden" : ""}`;
   };
-  return { tabs, section };
+  // What goes with a floor elsewhere in the frame: shown and hidden with it.
+  const aside = (id) => `data-floor-panel="${escape(id)}"${many && id !== el._floor ? " hidden" : ""}`;
+  return { tabs, section, aside };
 }
 
 /** Whether anyone is on each floor, from the live areas, without a redraw. */
@@ -128,13 +130,13 @@ function subject(el) {
 export const isShown = (el, floorId) => !el._floor || floorId === el._floor;
 
 /**
- * The bar over the plans belongs to its room's floor: out of sight while
- * another is shown, keeping its place (and what's typed in it).
+ * The picked thing's bar belongs to its room's floor: out of sight while
+ * another is shown, keeping what's typed in it.
  */
 export function hideElsewhere(el) {
   const floor = subject(el);
   for (const bar of el.shadowRoot.querySelectorAll(".editor:not(.trace-panel, .picture-panel, .moving)")) {
-    bar.style.visibility = floor && floor !== el._floor ? "hidden" : "";
+    bar.style.display = floor && floor !== el._floor ? "none" : "";
   }
 }
 
@@ -274,8 +276,9 @@ export function floorKey(el, event) {
 }
 
 /**
- * How large a floor is drawn: as wide as its column and as tall as the window
- * allow, within what stays readable.
+ * How large a floor is drawn on a stacked card, which may scroll: as wide as
+ * the card and as tall as the window allow, within what stays readable. Beside
+ * the right-hand place it always fits the space it has instead.
  */
 export function fitScale(width, height, room, viewport) {
   const tall = viewport ? Math.max(SHORT_SCALE, (viewport - CHROME) / height) : MAX_SCALE;

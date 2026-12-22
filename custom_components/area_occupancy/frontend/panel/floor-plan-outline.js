@@ -114,11 +114,11 @@ function outlineHandles(el, floor, px) {
 /** What can be done to the selected room, or how to start. */
 export function outlineBar(el, addButtons, roomControls = "") {
   const target = outlineTarget(el);
+  // A drawing or a picture's controls have their own words.
+  if (!target && (el._trace || el._pic?.open)) return "";
   if (!target) {
     return `<div class="editor" role="group" tabindex="-1" aria-label="Room outlines">
-        <span class="hint long">Drag a room to move it, or select it to change its shape. Double-click a wall to add a corner, or a corner to remove it.
-        Select one of its walls to add a door or window, or one already there to change it.
-        Add rooms from under the plan.</span></div>`;
+        <span class="hint long">Select a room, door or window to change it, or drag a room to move it.</span></div>`;
   }
   const { room, points } = target;
   const name = el._plan.areas.find((a) => a.area_id === room.area_id)?.area_name ?? room.name;
@@ -127,7 +127,7 @@ export function outlineBar(el, addButtons, roomControls = "") {
   return `
       <div class="editor" role="group" tabindex="-1" aria-label="${escape(`Shape of ${name}`)}">
         <div class="what">${escape(name)}
-          <span class="hint">${room.measured ? "Measured" : "Estimated"} · ${points.length} corners. Drag the room to move it, or select a wall to type its length.</span></div>
+          <span class="hint">${room.measured ? "Measured" : "Estimated"} · ${points.length} corners. Select a wall to type its length.</span></div>
         ${
         length !== null
           ? `<label>Wall ${wall + 1} (m)<input name="length" type="number" inputmode="decimal" min="0.1" max="100" step="0.01" value="${length.toFixed(2)}"></label>

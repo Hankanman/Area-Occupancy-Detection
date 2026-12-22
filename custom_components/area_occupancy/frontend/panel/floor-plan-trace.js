@@ -219,6 +219,8 @@ function redraw(el, focus, said) {
 }
 
 const SURFACE = '[data-trace="surface"]';
+/** Further than any screen reaches round a plan (plan pixels). */
+const SURROUND = 20000;
 
 function start(el, floorId) {
   // One drawing at a time, and the one begun may be out of sight: back to it
@@ -478,8 +480,10 @@ function drawing(el, { floor, px, origin }) {
   const at = trace.points.map(px);
   const path = at.map((p) => p.join(",")).join(" ");
   const cross = trace.cursor ? px(trace.cursor) : null;
+  // Past the plan's frame where it fits the space, whose edges cut it off.
+  const past = el._fills ? SURROUND : 0;
   return `<g class="trace">
-      <rect class="t-surface" data-trace="surface" x="0" y="0" width="${origin.width}" height="${origin.height}" tabindex="0" role="application"
+      <rect class="t-surface" data-trace="surface" x="${-past}" y="${-past}" width="${origin.width + 2 * past}" height="${origin.height + 2 * past}" tabindex="0" role="application"
         aria-label="Draw the room's corners. Arrow keys move the crosshair, Enter places a corner, Backspace takes one back, Escape stops."></rect>
       <${trace.closed ? "polygon" : "polyline"} class="t-walls${trace.closed ? " closed" : ""}" points="${path}"></${trace.closed ? "polygon" : "polyline"}>
       <line class="t-next" x1="0" y1="0" x2="0" y2="0"></line>
@@ -530,10 +534,13 @@ function panel(el, floor) {
 }
 
 export const traceLayer = {
-  /** Space to draw beside the rooms there were: fixed while drawing. */
+  /**
+   * Stacked, space to draw beside the rooms there were. Elsewhere the frame
+   * stays as it is: the whole space round the plan can be drawn on.
+   */
   points(el, floor) {
     const trace = on(el, floor.id);
-    if (!trace || !floor.rooms.length) return [];
+    if (!trace || !floor.rooms.length || el._fills) return [];
     const b = bounds(floor.rooms.filter((r) => trace.rooms.includes(r.id)).flatMap((r) => r.points));
     return trace.rooms.length ? [[b.minX - SPACE, b.minZ - SPACE], [b.maxX + SPACE, b.maxZ + SPACE]] : [];
   },

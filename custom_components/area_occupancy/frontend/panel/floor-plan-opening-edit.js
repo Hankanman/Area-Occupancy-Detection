@@ -132,7 +132,7 @@ export function openingBar(el) {
   return `
       <div class="editor openings-editor" role="group" aria-label="${escape(`${label} in ${roomName(el, room)}`)}">
         <div class="what">${label}, ${escape(roomName(el, room))}
-          <span class="hint">${placed.assumed ? "Assumed from your neighbour settings when the plan was made. Keep or change it to make it yours. " : ""}Drag it along its wall, or use the arrow keys.</span></div>
+          <span class="hint">${placed.assumed ? "Assumed from your neighbour settings when the plan was made. " : ""}Drag it along its wall.</span></div>
         <fieldset${waiting ? " disabled" : ""}>
           ${placed.assumed ? `<button type="button" data-opening-action="keep">Keep this door</button>` : ""}
           ${select("kind", "Type", Object.entries(KINDS).map(([k, { label }]) => option(k, label, kind)).join(""))}
