@@ -97,6 +97,8 @@ class AodFloorPlan extends HTMLElement {
 
   disconnectedCallback() {
     this._resize.disconnect();
+    // Taken off the page, it's never told the pointer went: let go here.
+    this._cancelDrag?.();
   }
 
   _fit() {

@@ -113,6 +113,8 @@ test("a second finger puts the room back, and moves nothing", () => {
   const points = el._outlinePoints;
   el.listeners.pointermove(at("a", 400, 400, { ...finger, pointerId: 2 }));
   el.listeners.pointerup({ pointerId: 2 });
+  el.listeners.pointercancel({ pointerId: 2 });
+  el.listeners.lostpointercapture({ pointerId: 2 });
   assert.deepEqual([el._outlinePoints, el._dragging], [points, true]);
   assert.equal(drawnEvent(el, "pointerdown", at("a", 200, 200, { ...finger, pointerId: 2 })), true);
   assert.deepEqual([el.sent, el._outlinePoints, el._dragging, el.listeners], [[], null, false, {}]);
@@ -134,8 +136,15 @@ test("a room can't be dragged out of its floor's frame", () => {
   const el = element();
   layer.pointerdown(el, at("a", 72, 72));
   el.listeners.pointermove(at("a", 5000, -5000));
-  assert.deepEqual(el._outlinePoints[0], [9, -1]); // held a metre in: the pointer stops at 10, 0
+  assert.deepEqual(el._outlinePoints, square(8.5, -1.5)); // its middle stops at 10, 0
   el.listeners.pointercancel(up);
+  // The same, whichever end it's held by.
+  for (const x of [5, 210]) {
+    layer.pointerdown(el, at("a", x, 72));
+    el.listeners.pointermove(at("a", -5000, 5000));
+    assert.deepEqual(el._outlinePoints, square(-1.5, 8.5));
+    el.listeners.pointercancel(up);
+  }
 });
 
 test("a room lines up with the others' walls, and Shift moves it finely", () => {

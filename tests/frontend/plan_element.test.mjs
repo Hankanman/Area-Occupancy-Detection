@@ -8,7 +8,9 @@ globalThis.CSS ??= { escape: (s) => String(s) };
 globalThis.CSSStyleSheet ??= class {
   replaceSync() {}
 };
-globalThis.ResizeObserver ??= class {};
+globalThis.ResizeObserver ??= class {
+  disconnect() {}
+};
 globalThis.HTMLElement = class {
   attachShadow() {
     this.shadowRoot = { addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] };
@@ -72,4 +74,14 @@ test("floors stay side by side for longer while shapes are edited", () => {
   assert.equal(fit(true, true), true);
   assert.equal(fit(false, true), false);
   assert.equal(fit(true, false), false);
+});
+
+test("taken off the page mid-drag, it lets go", () => {
+  const el = element();
+  let letGo = 0;
+  el._cancelDrag = () => (letGo += 1);
+  el.disconnectedCallback();
+  el._cancelDrag = null;
+  el.disconnectedCallback();
+  assert.equal(letGo, 1);
 });

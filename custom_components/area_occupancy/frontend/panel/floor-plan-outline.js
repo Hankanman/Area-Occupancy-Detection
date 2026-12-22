@@ -177,14 +177,29 @@ export function metres(el, event, floorId) {
 }
 
 /**
- * The same, kept inside the floor's frame: a room dragged further would be
- * out of sight. Dropped at the edge, it leaves a wider frame for the next drag.
+ * The same, kept inside the floor's frame: a corner or wall dragged further
+ * would be out of sight. Dropped at the edge, it leaves a wider frame for the
+ * next drag.
  */
 function inFrame(el, event, floorId) {
   const to = metres(el, event, floorId);
   const { x, z, width, height } = el._frames[floorId] ?? {};
   if (!to || !width) return to;
   return [Math.min(x + width / PX_PER_M, Math.max(x, to[0])), Math.min(z + height / PX_PER_M, Math.max(z, to[1]))];
+}
+
+/**
+ * How far a room may go: its middle stays inside the floor's frame, whichever
+ * end it's held by, so it's never lost from sight.
+ */
+function middleInFrame(el, floorId, points, by) {
+  const frame = el._frames[floorId];
+  return ["x", "z"].map((side, axis) => {
+    const own = points.map((p) => p[axis]);
+    const middle = (Math.min(...own) + Math.max(...own)) / 2;
+    const size = (axis ? frame.height : frame.width) / PX_PER_M;
+    return Math.min(frame[side] + size - middle, Math.max(frame[side] - middle, by[axis]));
+  });
 }
 
 /** Other rooms' wall lines on the floor being edited, to line up with. */
@@ -213,9 +228,9 @@ function roomPointer(el, event) {
   let moved = false;
   dragging(el, event, {
     move(e) {
-      const to = inFrame(el, e, floorId);
+      const to = metres(el, e, floorId);
       if (!to) return;
-      const by = [to[0] - start[0], to[1] - start[1]];
+      const by = middleInFrame(el, floorId, from, [to[0] - start[0], to[1] - start[1]]);
       if (!moved) {
         moved = true;
         select(el, id);
