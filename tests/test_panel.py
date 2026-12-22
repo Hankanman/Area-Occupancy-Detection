@@ -100,6 +100,10 @@ def test_area_overview_says_whether_this_hour_is_learned(
     assert area_overview(hass, area)["prior_learned"] is False
 
     slot = (area.prior.day_of_week, area.prior.time_slot)
+    other = (slot[0], (slot[1] + 1) % 24)
+    area.prior.publish_time_priors({other: (0.4, 1)})
+    assert area_overview(hass, area)["prior_learned"] is False
+
     area.prior.publish_time_priors({slot: (0.4, 1)})
     assert area_overview(hass, area)["prior_learned"] is True
 

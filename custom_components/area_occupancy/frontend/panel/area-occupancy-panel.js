@@ -235,7 +235,7 @@ const helpHtml = (key, about, inner, open) =>
 
 /** A card header with help at its end; `extra` sits before the help. */
 const headerHtml = (title, help, extra = "") =>
-  `<div class="card-header"><h1 class="card-title">${escape(title)}</h1><span class="header-end">${extra}${help}</span></div>`;
+  `<div class="card-header"><h2 class="card-title">${escape(title)}</h2><span class="header-end">${extra}${help}</span></div>`;
 
 // Why a sensor's likelihoods weren't learned, in plain words (the codes are
 // db/correlation.py's and data/likelihood_statistics.py's).
@@ -468,10 +468,13 @@ class AreaOccupancyPanel extends HTMLElement {
     // A tablet woken up shows the plan as it is now.
     this._onVisible = () => document.visibilityState === "visible" && this._refreshPlan();
     globalThis.document?.addEventListener?.("visibilitychange", this._onVisible);
+    this._onEscape = (event) => this._escapeHelp(event);
+    globalThis.addEventListener?.("keydown", this._onEscape);
   }
 
   disconnectedCallback() {
     globalThis.document?.removeEventListener?.("visibilitychange", this._onVisible);
+    globalThis.removeEventListener?.("keydown", this._onEscape);
     const unsubscribe = this._unsubscribe;
     this._unsubscribe = null;
     if (unsubscribe) {
@@ -1233,6 +1236,13 @@ class AreaOccupancyPanel extends HTMLElement {
     this._content.addEventListener("click", (event) => this._onClick(event));
     // On the whole page, ahead of the tabs: a click there closes a help too.
     this.shadowRoot.addEventListener?.("click", (event) => this._closeHelp(event), true);
+    // So does focus moving on from inside it. Its own text takes no focus
+    // (and may hand it to what holds the help), and a redraw moves it nowhere.
+    this.shadowRoot.addEventListener?.("focusout", (event) => {
+      const help = event.target.closest?.("details.help[open]");
+      const to = event.relatedTarget;
+      if (help && to && !help.contains(to) && !to.contains?.(help)) this._shutHelp(help);
+    });
     // Remember what is open: HA's expansion panels say so with
     // expanded-changed; <details> with toggle, which doesn't bubble.
     const remember = (key, open) => {
@@ -1336,12 +1346,6 @@ class AreaOccupancyPanel extends HTMLElement {
     this._content.addEventListener("focusout", () => this._focusSeries(null));
     this._content.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") this._onClick(event);
-      // Escape closes a card's help and leaves focus on its button.
-      const help = event.key === "Escape" && event.target.closest?.("details.help[open]");
-      if (help) {
-        help.open = false;
-        help.querySelector("summary").focus();
-      }
     });
     // The floor plan: a room opens its area; a moved room is saved.
     this._content.addEventListener("area-select", (event) => {
@@ -1530,9 +1534,14 @@ class AreaOccupancyPanel extends HTMLElement {
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
       }
     }
-    // A details fold's summary: found again by its fold's stable key.
-    const fold = el.matches("summary") ? el.parentElement?.closest("details[data-key]") : null;
-    if (fold) return `details[data-key="${CSS.escape(fold.dataset.key)}"] > summary`;
+    // A details fold's summary, or a link inside one: found again by the
+    // fold's stable key.
+    const link = el.matches("a[href]");
+    const fold = link || el.matches("summary") ? el.parentElement?.closest("details[data-key]") : null;
+    if (fold) {
+      const what = link ? ` a[href="${CSS.escape(el.getAttribute("href"))}"]` : " > summary";
+      return `details[data-key="${CSS.escape(fold.dataset.key)}"]${what}`;
+    }
     return null;
   }
 
@@ -1600,7 +1609,7 @@ class AreaOccupancyPanel extends HTMLElement {
       const error = this._home.error;
       timeline = `
         <ha-card class="span-all timeline-card">
-          <h1 class="card-header"><span>Home timeline</span></h1>
+          <h2 class="card-header"><span>Home timeline</span></h2>
           <div class="card-content">${
             error
               ? `<ha-alert alert-type="error" title="Could not load the home">${escape(error)}</ha-alert>`
@@ -1833,9 +1842,9 @@ class AreaOccupancyPanel extends HTMLElement {
       : `<p class="caption">Nothing is reporting presence.</p>`;
     // On the area's own tab the room tabs already name it: heard, not shown.
     const header = linkToDetail
-      ? `<h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h1>`
+      ? `<h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>`
       : "";
-    const hiddenTitle = linkToDetail ? "" : `<h2 class="visually-hidden">${escape(area.area_name)}</h2>`;
+    const hiddenTitle = linkToDetail ? "" : `<h1 class="visually-hidden">${escape(area.area_name)}</h1>`;
     return `
       <ha-card class="${extraClass}">
         ${header}
@@ -1944,7 +1953,7 @@ class AreaOccupancyPanel extends HTMLElement {
       title = "Timeline",
       probabilityLabel,
       helpKey = "timeline",
-      help = "Each on/off sensor has a strip, shaded while it was active. Select a key entry to show or hide it; numeric sensors are each on their own scale (their range ± 30%). Double-click the graph to zoom in. Drag across it, or use Tag a period, to record what really happened: accuracy is then also checked against you, which catches someone sitting still.",
+      help = "Each on/off sensor has a strip, shaded while it was active. Select a key entry to show or hide it; numeric sensors are each on their own scale (with 30% room above and below). Double-click the graph to zoom in. Drag across it, or use Tag a period, to record what really happened: accuracy is then also checked against you, which catches someone sitting still.",
     } = options;
     const state = this._timeline;
     const current = state.key === this._timelineKey(source);
@@ -2304,7 +2313,7 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     return `
       <ha-card>
-        <h1 class="card-header">Behaviour</h1>
+        <h2 class="card-header">Behaviour</h2>
         <div class="card-content">
           <dl class="facts">
             ${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}
@@ -2332,9 +2341,9 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!t) {
       return `
         <ha-card class="span-all">
-          <h1 class="card-header">Room tracker</h1>
+          <h2 class="card-header">Room tracker</h2>
           <div class="card-content">
-            <p class="secondary">Not started: it needs motion sensors or media players.</p>
+            <p class="secondary">Not started yet: it starts on the next update.</p>
             ${outcome}
           </div>
           <div class="card-actions">${button}</div>
@@ -2496,7 +2505,7 @@ class AreaOccupancyPanel extends HTMLElement {
       .join("");
     return `
       <ha-card class="span-all">
-        <h1 class="card-header">All details</h1>
+        <h2 class="card-header">All details</h2>
         <div class="card-content details">
           ${panels}
         </div>
@@ -2616,16 +2625,17 @@ class AreaOccupancyPanel extends HTMLElement {
     const data = this._insights.accuracy.data;
     return `
       <section class="section">
-        <h2 class="visually-hidden">Accuracy</h2>
+        <h1 class="visually-hidden">Accuracy</h1>
         ${this._staleNotice("accuracy")}
         ${this._thresholdNotice()}
+        <p class="caption">Scored against motion and sleep sensors, which can miss someone sitting still. Tag a period on an area's timeline to check it yourself.</p>
         <div class="cards">${(data.areas || []).map((a) => this._accuracyCard(a, data.today)).join("")}</div>
       </section>`;
   }
 
   _accuracyCard(area, today) {
     const month = area.last_month || {};
-    const header = `<h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h1>`;
+    const header = `<h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>`;
     if (!month.days) {
       return `
         <ha-card>
@@ -2683,7 +2693,7 @@ class AreaOccupancyPanel extends HTMLElement {
    */
   _checkedByYou(area) {
     const c = area.checked_by_you;
-    // No tags: said once in the tab's intro, not on every card (#824).
+    // Never tagged: the tab's one line says how, not every card (#824).
     if (!c) return "";
     const mins = (seconds) => {
       const m = (Number(seconds) || 0) / 60;
@@ -2698,7 +2708,7 @@ class AreaOccupancyPanel extends HTMLElement {
       ? `<p class="caption checked-by-you">Also ${Number(a.tags)} accepted suggestion${Number(a.tags) === 1 ? "" : "s"}${Number(a.checked_seconds) > 0 ? `, ${escape(mins(a.checked_seconds))}` : ""}, not counted above.</p>`
       : "";
     if (tags === 0) {
-      return `<p class="caption checked-by-you">Checked by you: no tags of your own yet.</p>${accepted}`;
+      return `<p class="caption checked-by-you">Checked by you: none of your own tags in the last month.</p>${accepted}`;
     }
     return `
       <div class="checked-by-you">
@@ -3223,10 +3233,10 @@ class AreaOccupancyPanel extends HTMLElement {
       <div class="section">
         <ha-card class="plan-card" tabindex="-1" role="region" aria-label="Floor plan">
           <div class="card-content">
-            <h2 class="visually-hidden">Floor plan</h2>
-            ${state.devices ? `<p class="secondary">Drag a device onto the plan, or select it and press the plan.</p>` : drawn && fromNeon ? `<p class="secondary">To change this plan, edit it in NeonPlan 3D.</p>` : ""}
+            <h1 class="visually-hidden">Floor plan</h1>
+            ${!state.devices && drawn && fromNeon ? `<p class="secondary">To change this plan, edit it in NeonPlan 3D.</p>` : ""}
             ${state.outlines ? `<ha-alert alert-type="info">Drag rooms, corners or walls (Shift: off square). Changes save for everyone at once, with no undo.</ha-alert>` : ""}
-            ${state.editing ? `<ha-alert alert-type="info">Drag a wall to resize, or a room onto another to swap them. Saved for everyone.</ha-alert>` : ""}
+            ${state.editing ? `<ha-alert alert-type="info">Drag a wall to resize, or a room onto another to swap them. Select a room to type its size. Saved for everyone.</ha-alert>` : ""}
             ${state.saveError ? `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
             ${noNeighbours ? `<ha-alert alert-type="info">No neighbours set, so rooms stand apart: add them in each area's Adjacent Areas.</ha-alert>` : ""}
             ${admin && (state.outlines || (fromNeon && state.data.location_held)) ? "<div data-osm-slot></div>" : ""}
@@ -3373,7 +3383,7 @@ class AreaOccupancyPanel extends HTMLElement {
     status = this._thresholdNotice() + status;
     return `
       <section class="section">
-        <h2 class="visually-hidden">Health</h2>
+        <h1 class="visually-hidden">Health</h1>
         ${this._staleNotice("health")}
         <div class="cards">
           ${status}
@@ -3387,7 +3397,7 @@ class AreaOccupancyPanel extends HTMLElement {
   _healthCard(area) {
     return `
       <ha-card>
-        <h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h1>
+        <h1 class="card-header" data-area="${escape(area.area_name)}" role="button" tabindex="0">${escape(area.area_name)}</h2>
         <div class="card-content">
           <ul class="drivers">${area.issues.map((issue) => this._issueRow(issue, area)).join("")}</ul>
         </div>
@@ -3437,7 +3447,7 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!problems.length) return "";
     return `
       <ha-card class="span-all">
-        <h1 class="card-header">Room tracker</h1>
+        <h2 class="card-header">Room tracker</h2>
         <div class="card-content">
           <ul class="drivers">${problems
             .map(
@@ -3478,7 +3488,7 @@ class AreaOccupancyPanel extends HTMLElement {
       .join("");
     return `
       <ha-card class="span-all">
-        ${headerHtml("Learning", helpHtml("learning", "learning", "Sensors learned counts those that have learned how they behave when the area is occupied and when it's empty; motion and sleep sensors are what they learn from, so they aren't counted. Problems shown here are also listed under <a href=\"/config/repairs\" data-navigate>Repairs</a>.", this._open))}
+        ${headerHtml("Learning", helpHtml("learning", "learning", "Sensors learned counts those that have learned how they behave when the area is occupied and when it's empty; motion and sleep sensors are what they learn from, so they aren't counted. The issues on this tab are also listed under <a href=\"/config/repairs\" data-navigate>Repairs</a>.", this._open))}
         <div class="card-content">
           <div class="table-scroll"><table class="data-table">
             <thead><tr><th>Area</th><th>Sensors learned</th><th>Routine</th><th class="wide">Last checked</th></tr></thead>
@@ -3524,12 +3534,40 @@ class AreaOccupancyPanel extends HTMLElement {
   /** A click outside an open help closes it. */
   _closeHelp(event) {
     const path = event.composedPath?.() ?? [];
-    for (const help of this._content?.querySelectorAll?.("details.help[open]") ?? []) {
-      if (path.includes(help)) continue;
-      help.open = false;
-      // Forgotten now: the click may redraw the card before `toggle` fires.
-      this._open.delete(help.dataset.key);
+    for (const help of this._openHelps()) {
+      if (!path.includes(help)) this._shutHelp(help);
     }
+  }
+
+  _openHelps() {
+    return [...(this._content?.querySelectorAll?.("details.help[open]") ?? [])];
+  }
+
+  _shutHelp(help) {
+    help.open = false;
+    // Forgotten now: a redraw may come before `toggle` fires.
+    this._open.delete(help.dataset.key);
+  }
+
+  /**
+   * Escape closes any open help, unless a dialog is up or something else took
+   * the key: a drag stops it on the way here, the rest prevent its default,
+   * some only after this hears it, so look once it has been round them all.
+   */
+  _escapeHelp(event) {
+    if (event.key !== "Escape" || this._sheet?.isConnected || this._tagEditor?.isConnected) return;
+    // From the panel, or with the focus nowhere; never from HA's own dialogs.
+    const from = event.composedPath();
+    const nowhere = from[0] === globalThis.document?.body;
+    if (!nowhere && !from.includes(this)) return;
+    const focus = this.shadowRoot.activeElement;
+    setTimeout(() => {
+      if (event.defaultPrevented) return;
+      for (const help of this._openHelps()) {
+        if (!focus || help.contains(focus)) help.querySelector("summary").focus();
+        this._shutHelp(help);
+      }
+    });
   }
 
   _onClick(event) {
