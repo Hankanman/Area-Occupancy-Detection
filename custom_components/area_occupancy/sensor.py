@@ -99,6 +99,11 @@ class AreaOccupancySensorBase(
 class PriorsSensor(AreaOccupancySensorBase):
     """Combined sensor for all priors."""
 
+    # Only the All Areas and floor sensors have "areas": every area's priors,
+    # so any one area moving gave the recorder the whole list again (#894).
+    # Each area's own prior sensor keeps its history.
+    _unrecorded_attributes: frozenset[str] = frozenset({"areas"})
+
     def __init__(
         self,
         area_handle: AreaDeviceHandle | None = None,
@@ -330,6 +335,10 @@ class EvidenceSensor(AreaOccupancySensorBase):
 
 class DecaySensor(AreaOccupancySensorBase):
     """Decay status sensor for area occupancy."""
+
+    # Each entry's decay moves on every refresh (#894). The average is the
+    # state, so its history is kept.
+    _unrecorded_attributes: frozenset[str] = frozenset({"decaying"})
 
     def __init__(
         self,

@@ -144,7 +144,7 @@ These entities provide insight into the internal calculations and are useful for
     *   **Description:** Indicates the progress of the probability decay when active. `0.0` means decay is not active. A value increasing towards `100.0` suggests decay is in progress. (100% likely corresponds to reaching the minimum probability limit or the configured decay window duration).
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
-    *   **Attributes:** `decaying`: the sensors now fading, each with its `id`, `decay` and `half_life`.
+    *   **Attributes:** `decaying`: the sensors now fading, each with its `id`, `decay` and `half_life` (excluded from the recorder; the state keeps the history).
 
 ## All Areas Aggregation Device
 
@@ -184,6 +184,7 @@ The "All Areas" device creates the following entities (using `all_areas` instead
     *   **Description:** How often anyone is in any included area at this time of the week, before considering current sensor evidence. Learned from the combined occupancy history of all included areas (each hourly analysis). Until the first analysis after startup, the highest area prior stands in.
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
+    *   **Attributes:** `areas`: each included area's priors. The floor sensors have it too. Excluded from the recorder; enable an area's own Prior Probability sensor to keep its history.
     *   **Use Case:** Useful for understanding overall occupancy patterns across your home.
 
 *   **`sensor.all_areas_decay_status` (All Areas Decay Status)**
@@ -192,6 +193,7 @@ The "All Areas" device creates the following entities (using `all_areas` instead
     *   **Description:** Average decay status across all areas. Indicates the overall progress of probability decay when activity decreases.
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
+    *   **Attributes:** `decaying`, as for the per-area sensor, with each entry's `area`. The floor sensors have it too. Excluded from the recorder.
     *   **Use Case:** Helps understand when overall occupancy is decreasing across multiple areas.
 
 *   **`sensor.all_areas_presence_confidence` (All Areas Presence Confidence)**
