@@ -11,6 +11,7 @@ import { scroller } from "./floor-plan-frame.js";
 import { dragging } from "./floor-plan-outline.js";
 import { drawnFloors, shownPlain } from "./plan-geometry.js";
 import { deviceSelector, planPoint } from "./floor-plan-placements.js";
+import { NARROW_SCREEN, makeSheet, useSheets } from "./phone-sheet.js";
 import { tapParts } from "./tap-choice.js";
 import { KINDS, LIMITS, MAX_AUTO, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, mainEntity, parseNumber, planRooms, roomSpots, untouchedGuess, usualHeight } from "./placement-edit.js";
 import { sheet } from "./styles.js";
@@ -30,6 +31,8 @@ const FIELDS = {
 };
 
 const HINT = `<p class="hint">Drag a device onto the plan, or select it and press the plan.</p>`;
+// Nothing can be dragged out of a sheet.
+const SHEET_HINT = `<p class="hint">Choose a device, then press the plan where it is.</p>`;
 
 const style = sheet(`
 :host { display: flex; flex-direction: column; gap: var(--ha-space-3, 12px);
@@ -101,6 +104,23 @@ li { display: flex; align-items: stretch; }
 :host([below]) .list { flex: 1; min-height: 0; overflow-y: auto; }
 :host([below]) .place { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 30; border-inline-start: 0;
   border-block-start: 3px solid var(--primary-color); background: var(--card-background-color, #fff); box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.2); }
+/* A narrow screen (#940): the list is in a bottom sheet, and a bar at the foot
+   of the screen opens it, or names the device being placed. */
+:host([sheets]) .tray { flex: 1; height: auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  border: 0; border-radius: 0; padding-block-start: 0; }
+:host([sheets]) .list { flex: none; overflow: visible; }
+:host([sheets]) .grip { display: none; }
+.tray .head { position: sticky; inset-block-start: 0; z-index: 1; display: flex; align-items: center; gap: var(--ha-space-2, 8px);
+  padding-block-start: var(--ha-space-4, 16px); background: var(--ha-bottom-sheet-surface-background, var(--card-background-color, #fff)); }
+.head h3 { flex: 1; }
+.head button { min-width: 44px; min-height: 44px; }
+.tray > * { flex: none; }
+.dock { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 30; box-sizing: border-box;
+  padding: var(--ha-space-2, 8px); padding-block-end: calc(var(--ha-space-2, 8px) + var(--safe-area-inset-bottom, 0px));
+  background: var(--card-background-color, #fff); border-block-start: 1px solid var(--divider-color); box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.2); }
+.dock > button { width: 100%; min-height: 44px; }
+:host([sheets]) .dock .place { position: static; padding: 0; border: 0; box-shadow: none; }
+.dock .place label { flex: 1 1 10em; min-width: 0; }
 `);
 
 const option = (value, label, chosen) => `<option value="${escape(value)}"${value === chosen ? " selected" : ""}>${escape(label)}</option>`;
@@ -149,11 +169,81 @@ class AodDeviceTray extends HTMLElement {
 
   connectedCallback() {
     globalThis.addEventListener?.("keydown", this._escape);
+    // Turning a phone or resizing a window crosses the breakpoint.
+    this._narrowness ??= globalThis.matchMedia?.(NARROW_SCREEN);
+    this._narrowness?.addEventListener("change", (this._turned ??= () => this.render()));
   }
 
   disconnectedCallback() {
     globalThis.removeEventListener?.("keydown", this._escape);
+    this._narrowness?.removeEventListener("change", this._turned);
     this._cancelDrag?.();
+    // A dialog taken off the page is no longer modal: don't leave it open.
+    if (this._sheet) this._sheet.open = false;
+  }
+
+  /** The list into a bottom sheet on a narrow screen, and back. */
+  _arrange() {
+    const on = useSheets();
+    if (on === Boolean(this._sheet)) return;
+    const root = this.shadowRoot;
+    const tray = root.querySelector(".tray");
+    const heading = tray.querySelector("h3");
+    tray.querySelector(".place")?.remove();
+    this.toggleAttribute("sheets", on);
+    this._key = undefined;
+    if (!on) {
+      tray.querySelector(".head").replaceWith(heading);
+      root.querySelector(".panel").before(tray);
+      this._sheet.remove();
+      this._dock.remove();
+      this._sheet = this._dock = null;
+      return;
+    }
+    const head = document.createElement("div");
+    head.className = "head";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.name = "dismiss";
+    close.textContent = "Close";
+    heading.before(head);
+    head.append(heading, close);
+    this._sheet = makeSheet("Devices to place");
+    // Not the search box: a phone would raise its keyboard over the list.
+    this._sheet.addEventListener("after-show", () => close.focus({ preventScroll: true }));
+    this._sheet.addEventListener("closed", () => this._dockFocus());
+    this._sheet.append(tray);
+    this._dock = document.createElement("div");
+    this._dock.className = "dock";
+    this._dockKey = undefined;
+    root.append(this._sheet, this._dock);
+  }
+
+  _shut() {
+    if (this._sheet) this._sheet.open = false;
+  }
+
+  _dockFocus() {
+    this._dock?.querySelector("select, button")?.focus({ preventScroll: true });
+  }
+
+  /** The bar: the way into the list, or the device being placed. */
+  _renderDock() {
+    const key = this.holding ? JSON.stringify([this.holding.device_id, this.refused || ""]) : "";
+    if (this._dockKey !== key) {
+      const focused = this._dock.contains(this.shadowRoot.activeElement);
+      const room = this._dock.querySelector("select")?.value;
+      const warn = this.refused ? `<p class="warn">${escape(this.refused)}</p>` : "";
+      this._dock.innerHTML = this.holding
+        ? `<div class="place" data-for="${escape(this.holding.device_id)}">${warn}${this._placeControls()}</div>`
+        : `<button type="button" class="primary" name="devices" aria-haspopup="dialog"></button>`;
+      this._dockKey = key;
+      const select = this._dock.querySelector("select");
+      if (room && select && this.refused) select.value = room;
+      if (focused) this._dockFocus();
+    }
+    const open = this._dock.querySelector('[name="devices"]');
+    if (open) open.textContent = this.unplaced ? `Devices to place (${this.available().length})` : "Finding devices…";
   }
 
   _ask(detail) {
@@ -192,6 +282,7 @@ class AodDeviceTray extends HTMLElement {
   /** Draw what changed. Nothing is redrawn under a finger that's dragging. */
   render() {
     if (this._dragging || !this.data) return;
+    this._arrange();
     this._renderPanel();
     this._renderList();
     // Not until the list is in: it says how many.
@@ -246,6 +337,8 @@ class AodDeviceTray extends HTMLElement {
     const short = Math.min(shown.length, MAX_AUTO) - places.length;
     const left = shown.length - places.length;
     const note = !left ? "" : short ? `${left} left: some rooms have no free spot.` : `${left} left: ${MAX_AUTO} at a time.`;
+    // What it did, or why not, is on the plan and under it.
+    this._shut();
     if (places.length) this._ask({ do: "auto", places, note });
     else {
       this.refused = note || "There is nothing to auto-place.";
@@ -322,6 +415,7 @@ class AodDeviceTray extends HTMLElement {
    * after it, without rebuilding the list: nothing moves under the pointer.
    */
   _markHolding() {
+    if (this._sheet) return this._renderDock();
     const root = this.shadowRoot;
     const list = root.querySelector(".list");
     if (!list.querySelector) return;
@@ -372,7 +466,7 @@ class AodDeviceTray extends HTMLElement {
     if (this._key !== key) this.refused = "";
     const said = this.refused || this.note;
     const note = said ? `<p class="warn">${escape(said)}</p>` : "";
-    const parts = [["note", note], ...(placement ? this._deviceParts(placement) : [["hint", HINT]])];
+    const parts = [["note", note], ...(placement ? this._deviceParts(placement) : [["hint", this._sheet ? SHEET_HINT : HINT]])];
     if (this._key !== key) {
       const focused = panel.contains?.(root.activeElement);
       this._key = key;
@@ -489,6 +583,8 @@ class AodDeviceTray extends HTMLElement {
     if (name === "auto") this._autoPlace();
     else if (name === "guesses") this._askGuesses(true);
     else if (name === "guesses-keep") this._askGuesses(false);
+    else if (name === "devices") this._sheet.open = true;
+    else if (name === "dismiss") this._shut();
     else if (name === "guesses-go") this._removeGuesses();
     else if (name === "confirm") this._ask({ do: "save", placement: { id: this.picked, estimated: false } });
     else if (name === "cancel") this._ask({ do: "hold", device: null });
@@ -507,6 +603,7 @@ class AodDeviceTray extends HTMLElement {
 
   _removeGuesses() {
     this.asking = false;
+    this._shut();
     this._ask({ do: "remove-guesses" });
     this.render();
     const auto = this.shadowRoot.querySelector('.auto [name="auto"]');
@@ -516,6 +613,8 @@ class AodDeviceTray extends HTMLElement {
 
   _choose(device) {
     const same = !device || this.holding?.device_id === device.device_id;
+    // Out of the way, so the plan can be pressed.
+    this._shut();
     this._ask({ do: "hold", device: same ? null : device });
   }
 
@@ -558,6 +657,8 @@ class AodDeviceTray extends HTMLElement {
       return;
     }
     this._pressed = false;
+    // Nothing can be dragged from a sheet onto the plan under it.
+    if (this._sheet) return;
     const grip = event.target.closest?.(".grip");
     const source = grip ?? (event.pointerType === "mouse" ? event.target.closest?.(".row") : null);
     if (!source || event.button !== 0) return;
@@ -640,6 +741,8 @@ class AodDeviceTray extends HTMLElement {
   }
 
   focusSearch() {
+    // Shut away in its sheet, the search box can't have it.
+    if (this._sheet && !this._sheet.open) return this._dockFocus();
     this.shadowRoot.querySelector('input[type="search"]')?.focus({ preventScroll: true });
   }
 }
@@ -695,7 +798,7 @@ function restoreFocus(page) {
     if (!id) return;
     // Only from where it was parked: never taken from something else in use.
     const at = state.tray?.shadowRoot.activeElement;
-    if (!at || at.type === "search") page._planElement()?.shadowRoot.querySelector(deviceSelector(id))?.focus({ preventScroll: true });
+    if (!at || at.type === "search" || at.name === "devices") page._planElement()?.shadowRoot.querySelector(deviceSelector(id))?.focus({ preventScroll: true });
   });
 }
 
@@ -739,6 +842,8 @@ export function syncDevices(page) {
   // Below the plan when the two don't fit side by side.
   const stacked = page._planElement()?.hasAttribute?.("stacked");
   if (stacked !== undefined) tray.toggleAttribute("below", stacked);
+  // Room at the foot of the page for the bar that opens the sheet.
+  page._planElement()?.toggleAttribute?.("docked", useSheets());
   const note = state.note ?? "";
   Object.assign(tray, { hass: page._hass, data: state.data, unplaced: state.unplaced ?? null, placing: state.placing, picked: state.picked ?? null, holding: state.holding ?? null, note, busy: Boolean(state.auto) });
   tray.render();

@@ -27,6 +27,8 @@ export const planStyle = sheet(`
 ::slotted([slot="alert"]) { position: sticky; inset-block-start: 0; z-index: 5; flex: none; background: var(--card-background-color, #fff); }
 .picked { display: contents; }
 :host([stacked]) { height: auto; min-height: 0; }
+/* Nothing is left under the device bar at the foot of a narrow screen. */
+:host([docked]) { padding-block-end: calc(64px + var(--safe-area-inset-bottom, 0px)); }
 /* Room for two rows of buttons is kept, and more taken if it takes more. */
 :host([stacked]) .bar { height: auto; min-height: 88px; flex-wrap: wrap; align-content: center; row-gap: 4px; overflow: visible; white-space: normal; }
 :host([stacked][slim]) .bar { height: auto; min-height: 0; }

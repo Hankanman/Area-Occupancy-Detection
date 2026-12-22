@@ -6,6 +6,7 @@
 import { callEntity, moreInfo, refusal } from "./live-actions.js";
 import { actionFor, deviceEntries, domainOf, isDisabled, stateText, TAP_ACTIONS } from "./live-devices.js";
 import { escape } from "./floor-plan-shared.js";
+import { dropSheet, makeSheet, useSheets } from "./phone-sheet.js";
 import { describe, kindInfo } from "./placement-edit.js";
 
 const GAP = 8;
@@ -42,6 +43,10 @@ ha-switch { flex: none; margin-inline-end: var(--ha-space-2, 8px); }
 [hidden] { display: none; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 ha-alert { display: block; margin-block-start: var(--ha-space-2, 8px); }
+/* On a narrow screen the sheet is the box (#940): this only fills it. */
+:host([data-sheet]) { position: static; min-height: 0; border: 0; border-radius: 0; box-shadow: none; background: none; }
+:host([data-sheet]) header { padding-block-start: var(--ha-space-4, 16px); }
+:host([data-sheet]) [data-close] { min-width: 44px; min-height: 44px; }
 `;
 
 /** The dialog that's open: one at a time. */
@@ -206,7 +211,8 @@ function focusWhenDrawn(control) {
 function onKey(dialog, event) {
   // A key held down doesn't work a control over and over.
   if (event.repeat && (event.key === "Enter" || event.key === " ")) return event.preventDefault();
-  if (event.key !== "Tab") return;
+  // A sheet keeps Tab within itself.
+  if (event.key !== "Tab" || dialog.sheet) return;
   const controls = [...dialog.root.querySelectorAll(CONTROLS)];
   if (dialog.root.activeElement !== controls.at(event.shiftKey ? 0 : -1)) return;
   event.preventDefault();
@@ -233,8 +239,8 @@ function onClick(dialog, event) {
   else if (found("info")) {
     const { el } = dialog;
     // Back to the icon first, so Home Assistant's dialog returns focus there.
-    closeDialog(el, true);
-    moreInfo(el, found("info").dataset.info);
+    const entity = found("info").dataset.info;
+    closeDialog(el, true, () => moreInfo(el, entity));
   }
 }
 
@@ -250,6 +256,8 @@ function watch(dialog, node) {
 }
 
 function place(dialog) {
+  // A sheet is at the foot of the screen, whatever the icon does.
+  if (dialog.sheet) return;
   const node = anchorOf(dialog.el, dialog.id);
   if (!node) return;
   watch(dialog, node);
@@ -289,22 +297,26 @@ export function openDialog(el, id) {
   if (open?.el === el && open.id === id) return;
   closeDialog();
   if (!el._hass || !placementOf(el, id)) return;
+  const sheet = useSheets() ? makeSheet(describe(placementOf(el, id)).name) : null;
   const host = document.createElement("div");
   host.className = "aod-device-dialog";
-  host.setAttribute("role", "dialog");
-  host.setAttribute("popover", "manual");
+  if (sheet) host.setAttribute("data-sheet", "");
+  else {
+    host.setAttribute("role", "dialog");
+    host.setAttribute("popover", "manual");
+  }
   const root = host.attachShadow({ mode: "open" });
-  const sheet = new CSSStyleSheet();
-  sheet.replaceSync(css);
-  root.adoptedStyleSheets = [sheet];
-  const dialog = { el, id, host, root, signature: "", shown: new Map(), placed: null };
+  const styles = new CSSStyleSheet();
+  styles.replaceSync(css);
+  root.adoptedStyleSheets = [styles];
+  const dialog = { el, id, host, sheet, root, signature: "", shown: new Map(), placed: null };
   root.addEventListener("click", (e) => onClick(dialog, e));
   root.addEventListener("keydown", (e) => onKey(dialog, e));
   // Focus taken elsewhere takes the dialog with it. Not into its own plan: after
   // a touch hold the browser focuses the icon pressed, seen from here as `el`.
   host.addEventListener("focusout", (e) => {
     const to = e.relatedTarget;
-    if (open === dialog && to && to !== host && to !== el) closeDialog(el);
+    if (open === dialog && !sheet && to && to !== host && to !== el) closeDialog(el);
   });
   root.addEventListener("change", (e) => {
     const toggle = e.target.closest?.("[data-toggle]");
@@ -323,8 +335,11 @@ export function openDialog(el, id) {
     event.stopPropagation();
     closeDialog(el, true);
   };
-  document.addEventListener("pointerdown", outside, true);
-  document.addEventListener("keydown", key, true);
+  // A sheet sees to Escape and the press outside it.
+  if (!sheet) {
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", key, true);
+  }
   dialog.dispose = () => {
     dialog.seen?.disconnect();
     document.removeEventListener("pointerdown", outside, true);
@@ -333,12 +348,19 @@ export function openDialog(el, id) {
   open = dialog;
   // Beside the plan, so it inherits the theme and a redraw leaves it alone.
   const parent = el.getRootNode();
-  (parent === document ? document.body : parent).append(host);
+  (parent === document ? document.body : parent).append(sheet ?? host);
+  sheet?.append(host);
   update(dialog);
-  host.setAttribute("aria-label", describe(placementOf(el, id)).name);
-  host.showPopover?.();
-  place(dialog);
-  focusDialog(el);
+  if (sheet) {
+    sheet.addEventListener("closed", () => open === dialog && closeDialog(el, true));
+    sheet.addEventListener("after-show", () => focusDialog(el));
+    sheet.open = true;
+  } else {
+    host.setAttribute("aria-label", describe(placementOf(el, id)).name);
+    host.showPopover?.();
+    place(dialog);
+    focusDialog(el);
+  }
   // Follows the icon as the page scrolls, and goes when the plan does.
   const follow = () => {
     if (open !== dialog) return;
@@ -353,15 +375,23 @@ export function focusDialog(el) {
   if (open?.el === el && !open.root.activeElement) open.root.querySelector("[data-close]")?.focus({ preventScroll: true });
 }
 
-/** Close the dialog (this plan's, or any); `refocus`: back to its icon. */
-export function closeDialog(el, refocus = false) {
+/**
+ * Close the dialog (this plan's, or any); `refocus`: back to its icon. `then`
+ * runs once it's out of the way.
+ */
+export function closeDialog(el, refocus = false, then = null) {
   if (!open || (el && open.el !== el)) return;
-  const { host, id, dispose } = open;
+  const { host, sheet, id, dispose } = open;
   const plan = open.el;
   open = null;
   dispose();
+  const gone = () => {
+    if (refocus) anchorOf(plan, id)?.focus({ preventScroll: true });
+    then?.();
+  };
+  if (sheet) return dropSheet(sheet, gone);
   host.remove();
-  if (refocus) anchorOf(plan, id)?.focus({ preventScroll: true });
+  gone();
 }
 
 /** Home Assistant's states changed. */
