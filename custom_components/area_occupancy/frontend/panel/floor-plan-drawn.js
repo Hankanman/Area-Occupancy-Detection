@@ -99,7 +99,9 @@ export function renderDrawn(el) {
     const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
     const view = { floor, px, origin, wall, editing };
     const controls = editing ? floorControls(el, floor) + DRAWN_LAYERS.map((layer) => layer.title?.(el, floor) ?? "").join("") : "";
-    const title = floor.name || controls
+    // Only looked at, its tab has named it already.
+    const named = floor.name && (floors.length < 2 || editing || el.devices);
+    const title = named || controls
       ? `<div class="floor-title">${floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${escape(floor.name)}${controls}</div>`
       : "";
     // Like the bar over the plans, what stands above one stays as it is

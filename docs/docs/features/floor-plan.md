@@ -317,7 +317,7 @@ A device with **no heading has no cone**, as nobody has said which way it faces 
 
 ![The floor plan on a phone](../images/floor-plan-phone.png){ width="300" }
 
-The floor buttons are above the plan. A plan too wide to read at the screen's width scrolls sideways. There is no pinch to zoom in the plan itself.
+The floor buttons are above the plan. A plan too wide to read at the screen's width scrolls sideways, and opens on the house rather than the garden; once you have scrolled it, it stays where you put it. There is no pinch to zoom in the plan itself.
 
 ## What's private
 

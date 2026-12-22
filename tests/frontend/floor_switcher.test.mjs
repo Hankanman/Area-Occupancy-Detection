@@ -7,7 +7,7 @@ const PANEL = "../../custom_components/area_occupancy/frontend/panel";
 globalThis.CSS ??= { escape: (v) => v };
 globalThis.HTMLElement ??= class {};
 globalThis.requestAnimationFrame ??= (run) => setImmediate(run);
-const { STORE, chooseFloor, fitScale, floorKey, floorsUpdate, hideElsewhere, showFloor } = await import(`${PANEL}/floor-plan-floors.js`);
+const { STORE, chooseFloor, fitScale, floorKey, floorsUpdate, hideElsewhere, placeView, showFloor, viewScrolled } = await import(`${PANEL}/floor-plan-floors.js`);
 const { renderDrawn } = await import(`${PANEL}/floor-plan-drawn.js`);
 const { traceLayer } = await import(`${PANEL}/floor-plan-trace.js`);
 
@@ -116,10 +116,11 @@ function card() {
   const tabs = [node({ floorTab: "u" }), node({ floorTab: "g" })];
   const panels = [node({ floorPanel: "u" }), node({ floorPanel: "g" })];
   const bar = node({});
-  const scrollers = { u: { scrollLeft: 0 }, g: { scrollLeft: 120 } };
+  const scrollers = { u: { scrollLeft: 0, clientWidth: 300 }, g: { scrollLeft: 120, clientWidth: 300 } };
   const el = {
     _floors: [floor("u", 1, { ha: "first" }), floor("g", 0, { ha: "ground" })],
     _floor: "g",
+    _view: { x: 120, y: 0, free: false, width: 300 },
     _drawn: true,
     _outlines: true,
     _outlineRoom: "kitchen",
@@ -193,4 +194,53 @@ test("a room drawn on another floor isn't lost to a second drawing", () => {
   assert.match(el._note, /Finish or stop the room/);
   assert.equal(el._floor, "g");
   assert.equal(drawnAgain, 1);
+});
+
+/** A shown scroller 300 wide over a plan 700, its indoor room from 400 to 600. */
+function scrolling(more = {}) {
+  let left = 0;
+  const box = (x, w) => ({ left: x - left, right: x + w - left, top: 0, bottom: 100 });
+  const scroller = {
+    clientWidth: 300,
+    scrollTop: 0,
+    get scrollLeft() {
+      return left;
+    },
+    set scrollLeft(v) {
+      left = Math.max(0, Math.min(400, v));
+    },
+    querySelectorAll: () => [{ getBoundingClientRect: () => box(400, 200) }],
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 300, height: 100 }),
+  };
+  const el = { _view: null, shadowRoot: { querySelector: () => scroller }, ...more };
+  return { el, scroller };
+}
+
+test("a plan too wide opens on the house, and stays where the user scrolls it", () => {
+  const { el, scroller } = scrolling();
+  placeView(el);
+  assert.equal(scroller.scrollLeft, 350);
+  // A redraw makes a new scroller at the start: it's put back.
+  scroller.scrollLeft = 0;
+  placeView(el);
+  assert.equal(scroller.scrollLeft, 350);
+  scroller.scrollLeft = 20;
+  viewScrolled(el, { target: scroller });
+  assert.equal(el._view.free, false);
+  scroller.clientWidth = 280;
+  scroller.scrollLeft = 0;
+  placeView(el);
+  assert.equal(scroller.scrollLeft, 20);
+});
+
+test("the card's own scrolling isn't the user's, and nothing is centred mid-edit", () => {
+  const { el, scroller } = scrolling();
+  placeView(el);
+  viewScrolled(el, { target: scroller });
+  assert.equal(el._view.free, true);
+  el._outlines = true;
+  scroller.clientWidth = 200;
+  scroller.scrollLeft = 0;
+  placeView(el);
+  assert.equal(scroller.scrollLeft, 350);
 });

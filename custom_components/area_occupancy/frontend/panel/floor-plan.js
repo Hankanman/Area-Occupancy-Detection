@@ -29,7 +29,7 @@ import { drawnEvent, drawnStates, drawnUpdate, renderDrawn } from "./floor-plan-
 import { focusedHandle } from "./floor-plan-outline.js";
 import { startMoving } from "./floor-plan-osm-move.js";
 import { GAP, PX_PER_M, centre, roomState } from "./floor-plan-shared.js";
-import { NARROW, fitScale, floorClick, floorKey, goToFloor, showFloor } from "./floor-plan-floors.js";
+import { NARROW, fitScale, floorClick, floorKey, goToFloor, placeView, showFloor, viewScrolled } from "./floor-plan-floors.js";
 import { floorsOf, renderSketch, sketchClick, sketchKey, sketchPointerDown, updateSketch } from "./floor-plan-sketch.js";
 import { liveStyle } from "./floor-plan-live-styles.js";
 import { planStyle } from "./floor-plan-styles.js";
@@ -87,6 +87,9 @@ class AodFloorPlan extends HTMLElement {
     this._frames = {}; // floor id -> where the drawn floor starts, in metres
     this._floor = null; // the floor shown
     this._floors = []; // every floor drawn (floor-plan-floors.js)
+    this._view = null; // where a plan wider than the card is scrolled to
+    // A scroll doesn't bubble: caught on its way down.
+    this.shadowRoot.addEventListener("scroll", (e) => viewScrolled(this, e), true);
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
     this.shadowRoot.addEventListener("input", (e) => this._onInput(e));
@@ -148,6 +151,7 @@ class AodFloorPlan extends HTMLElement {
     }
     // The cones' handles keep apart in screen pixels, so the zoom moves them.
     layoutHandles(this);
+    placeView(this);
   }
 
   /** The floor_plan command's result: floors, areas, saved rooms. */
@@ -238,6 +242,8 @@ class AodFloorPlan extends HTMLElement {
       pic: this._pic,
       trace: this._trace,
       moving: this._osmMove,
+      // Edit plan's own: the plain view's plan has another frame.
+      view: this._outlines ? this._view : null,
     };
   }
 
@@ -258,6 +264,7 @@ class AodFloorPlan extends HTMLElement {
     this._pic = value.pic ?? {};
     this._trace = value.trace ?? null;
     this._osmMove = Boolean(value.moving);
+    this._view = value.view ?? null;
   }
 
   /**

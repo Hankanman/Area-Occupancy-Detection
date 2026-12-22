@@ -135,8 +135,7 @@ export function goToFloor(el, id) {
 /** Show a floor of the plan as drawn now. */
 export function showFloor(el, id) {
   if (!el._floors?.some((f) => f.id === id)) return;
-  // A plan wider than the card stays where it was scrolled to, across floors.
-  const across = el.shadowRoot.querySelector(".floor:not([hidden]) .scroller")?.scrollLeft;
+  const flips = el._floor !== id;
   goToFloor(el, id);
   for (const panel of el.shadowRoot.querySelectorAll("[data-floor-panel]")) panel.hidden = panel.dataset.floorPanel !== id;
   for (const tab of el.shadowRoot.querySelectorAll(".floor-tab")) {
@@ -144,9 +143,59 @@ export function showFloor(el, id) {
     tab.setAttribute("aria-selected", String(on));
     tab.tabIndex = on ? 0 : -1;
   }
-  const scroller = el.shadowRoot.querySelector(".floor:not([hidden]) .scroller");
-  if (scroller && across !== undefined) scroller.scrollLeft = across;
+  // A plan wider than the card stays where it was scrolled to, across
+  // floors. But the first flip opens on the house too, until it's scrolled.
+  const first = flips && el._view?.free;
+  if (first) el._view.free = false;
+  lookAt(el, first);
   hideElsewhere(el);
+}
+
+const shownScroller = (el) => el.shadowRoot.querySelector(".floor:not([hidden]) .scroller");
+
+/** Scroll the shown floor to the middle of its indoor rooms. */
+function centre(scroller) {
+  let rooms = [...scroller.querySelectorAll(".room:not(.outdoor), .tile:not(.k-outdoor)")];
+  if (!rooms.length) rooms = [...scroller.querySelectorAll(".room, .tile")];
+  if (!rooms.length) return;
+  const boxes = rooms.map((r) => r.getBoundingClientRect());
+  const seen = scroller.getBoundingClientRect();
+  for (const [scroll, low, high, size] of [["scrollLeft", "left", "right", "width"], ["scrollTop", "top", "bottom", "height"]]) {
+    const middle = (Math.min(...boxes.map((b) => b[low])) + Math.max(...boxes.map((b) => b[high]))) / 2;
+    scroller[scroll] += middle - (seen[low] + seen[size] / 2);
+  }
+}
+
+/** Put the shown floor where the card was looking, or on its house. */
+function lookAt(el, onHouse) {
+  const scroller = shownScroller(el);
+  if (!scroller?.clientWidth) return;
+  if (onHouse) centre(scroller);
+  else [scroller.scrollLeft, scroller.scrollTop] = [el._view?.x ?? 0, el._view?.y ?? 0];
+  // Read back: the browser keeps it within what there is to scroll.
+  el._view = { free: false, ...el._view, x: scroller.scrollLeft, y: scroller.scrollTop, width: scroller.clientWidth };
+}
+
+/**
+ * After each fit: a plan wider than its scroller opens on the house, and a
+ * redraw keeps where it was. Only an untouched plan being looked at is
+ * centred again, when its width changes.
+ */
+export function placeView(el) {
+  const width = shownScroller(el)?.clientWidth;
+  if (!width) return;
+  const fresh = !el._view;
+  const again = el._view?.free && el._view.width !== width && !el._outlines && !el._dragging;
+  if (fresh) el._view = { free: true };
+  lookAt(el, fresh || again);
+}
+
+/** A scroll the card didn't make: the user's, so it stays theirs. */
+export function viewScrolled(el, event) {
+  const scroller = event.target;
+  if (!el._view || scroller !== shownScroller(el)) return;
+  if (Math.abs(scroller.scrollLeft - el._view.x) <= 1 && Math.abs(scroller.scrollTop - el._view.y) <= 1) return;
+  Object.assign(el._view, { x: scroller.scrollLeft, y: scroller.scrollTop, free: false });
 }
 
 /** Show the floor something is on, before focus goes to it. */

@@ -148,7 +148,8 @@ export function renderSketch(el) {
         return `<line class="handle ${w.vertical ? "v" : "h"}" data-wall="${i}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"></line>`;
       })
       .join("");
-    const title = floor.name
+    // Only looked at, its tab has named it already.
+    const title = floor.name && (floors.length < 2 || el._editing)
       ? `<div class="floor-title">${floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${escape(floor.name)}</div>`
       : "";
     return `

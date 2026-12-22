@@ -40,10 +40,13 @@ export const planStyle = sheet(`
 .floor-who ha-icon { display: flex; }
 .floor-tab[data-occupied] .floor-who { visibility: visible; }
 :host([narrow]) .floor-view { flex-direction: column; align-items: stretch; }
-:host([narrow]) .floor-tabs { flex-direction: row; flex-wrap: wrap; max-width: none; }
+:host([narrow]) .floor-tabs { flex-direction: row; flex-wrap: wrap; max-width: none; padding-block-start: 4px; }
 :host([narrow]) .floor-title { flex-wrap: wrap; }
-:host([narrow]) .floor-tab { flex: 1 0 auto; justify-content: center; }
+/* Each its own width, a wrapped one too; the figure sits on the corner, so
+   four short names share a phone's row. */
+:host([narrow]) .floor-tab { position: relative; flex: 0 0 auto; justify-content: center; padding-inline: 8px; }
 :host([narrow]) .floor-name { flex: 0 1 auto; }
+:host([narrow]) .floor-who { position: absolute; inset-block-start: -6px; inset-inline-end: -4px; --mdc-icon-size: 12px; }
 .floor-title {
   display: flex; align-items: center; gap: var(--ha-space-2, 8px);
   font-size: var(--ha-font-size-l, 16px); font-weight: var(--ha-font-weight-medium, 500);
@@ -62,7 +65,8 @@ export const planStyle = sheet(`
 .scroller { overflow-x: auto; padding-block-end: var(--ha-space-2, 8px); }
 /* A plan is a map, not text: left to right in every language, so the tiles
    and the SVG walls agree. The names inside still read in their own direction. */
-.plan { position: relative; direction: ltr; }
+/* In the middle of the space beside the switcher, when narrower than it. */
+.plan { position: relative; direction: ltr; margin-inline: auto; }
 .tile .name, .tile .state { unicode-bidi: plaintext; }
 svg.links { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
 /* Pulses run over the tiles (and a dragged one). */
