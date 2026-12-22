@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { layoutTiles } from "../../custom_components/area_occupancy/frontend/panel/floor-plan-labels.js";
+globalThis.CSS ??= { escape: (s) => String(s) };
+const panel = "../../custom_components/area_occupancy/frontend/panel";
+const { layoutTiles } = await import(`${panel}/floor-plan-labels.js`);
+const { renderSketch } = await import(`${panel}/floor-plan-sketch.js`);
 
 /**
  * A tile `width` px wide whose text is 6 px a letter: on one line, or wrapped
@@ -66,4 +69,25 @@ test("a long word is never broken: the first name and how many more", () => {
 test("where not even that fits, the icon alone", () => {
   assert.deepEqual(fit(["Waschmaschinenraum"], 60), ["", false]);
   assert.deepEqual(fit(["Waschmaschinenraum", "Office"], 60), ["", false]);
+});
+
+test("the tile is described with every name, and the line takes its own direction", () => {
+  const area = (area_id, area_name, floor_id, neighbours) => ({ area_id, area_name, floor_id, neighbours, purpose: "social" });
+  const el = {
+    _plan: {
+      floors: [{ floor_id: "g", level: 0 }, { floor_id: "up", level: 1 }],
+      areas: [area("hall", "Hall", "g", ["a", "b"]), area("a", "Attic", "up", ["hall"]), area("b", "Box room", "up", ["hall"])],
+      rooms: {},
+    },
+    _origin: {},
+    _walls: {},
+    _fit() {},
+    _update() {},
+    shadowRoot: { querySelector: () => null, querySelectorAll: () => [] },
+  };
+  renderSketch(el);
+  const html = el.shadowRoot.innerHTML;
+  const hall = html.slice(html.indexOf('data-area-id="hall"'), html.indexOf("</div>", html.indexOf('data-area-id="hall"')));
+  assert.match(hall, /aria-description="Next to Attic, Box room on another floor"/);
+  assert.match(html, /<span dir="auto" data-full="Attic, Box room"/);
 });

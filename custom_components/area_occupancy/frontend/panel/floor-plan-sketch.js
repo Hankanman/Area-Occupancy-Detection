@@ -122,7 +122,7 @@ export function renderSketch(el) {
         const room = b.height - 62;
         const stairsLine = elsewhere.length && room >= 16;
         const stairs = stairsLine
-          ? `<div class="stairs" title="${stairsTitle}"><ha-icon icon="mdi:stairs"></ha-icon><span data-full="${escape(upDown)}" data-first="${escape(nameOf.get(elsewhere[0]))}" data-more="${elsewhere.length - 1}">${escape(upDown)}</span></div>`
+          ? `<div class="stairs" title="${stairsTitle}"><ha-icon icon="mdi:stairs"></ha-icon><span dir="auto" data-full="${escape(upDown)}" data-first="${escape(nameOf.get(elsewhere[0]))}" data-more="${elsewhere.length - 1}">${escape(upDown)}</span></div>`
           : "";
         const stairsIcon =
           elsewhere.length && !stairsLine ? `<ha-icon class="stairs-icon" icon="mdi:stairs" title="${stairsTitle}"></ha-icon>` : "";
