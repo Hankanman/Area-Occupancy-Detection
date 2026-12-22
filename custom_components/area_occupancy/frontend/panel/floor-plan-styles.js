@@ -291,6 +291,7 @@ svg.picture { pointer-events: none; }
 .device.selected .device-icon { color: var(--text-primary-color, #fff); }
 .device.dragging { cursor: grabbing; z-index: 4; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); }
 /* While rooms are edited they're only a reminder, and out of the way. */
+.device.pending { opacity: 0.5; }
 .devices.faded .device { opacity: 0.35; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
   .room path { transition: none; }

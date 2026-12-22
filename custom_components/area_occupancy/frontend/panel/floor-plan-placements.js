@@ -5,8 +5,8 @@
 // the plan is pressed. Changes are asked of the page as "plan-device" events.
 
 import { escape, PX_PER_M } from "./floor-plan-shared.js";
-import { metres } from "./floor-plan-outline.js";
-import { describe, kindInfo, mainEntity } from "./placement-edit.js";
+import { dragging, metres } from "./floor-plan-outline.js";
+import { describe, kindInfo, mainEntity, mm } from "./placement-edit.js";
 
 /** An arrow key's step, and with Shift (m). */
 const STEP = 0.05;
@@ -41,8 +41,6 @@ const find = (el, id) => {
 
 const ask = (el, detail) => el.dispatchEvent(new CustomEvent("plan-device", { detail, bubbles: true, composed: true }));
 
-const mm = (v) => Math.round(v * 100) / 100;
-
 function marker(el, placement, px) {
   const [x, y] = px([placement.x, placement.z]);
   const { name, problem } = describe(placement);
@@ -57,12 +55,20 @@ function marker(el, placement, px) {
       ${facing}<ha-icon class="device-icon" icon="${icon}"></ha-icon></${tag}>`;
 }
 
+/** A device just put down, shown while its save is on its way. */
+function ghost({ device, at, id }, el, floorId, px) {
+  if (at.floor_id !== floorId || (el._plan?.placements || []).some((p) => p.id === id)) return "";
+  const [x, y] = px([at.x, at.z]);
+  return `<span class="device pending" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px" aria-hidden="true">
+      <ha-icon class="device-icon" icon="${kindInfo(device.kind).icon}"></ha-icon></span>`;
+}
+
 /** Each device's own icon, once Home Assistant's states say which. */
 function updateIcons(el) {
   if (!el._hass) return;
   // Looked up once: this runs on every state change, and a home can have hundreds.
   const placed = new Map((el._plan?.placements || []).map((p) => [p.id, p]));
-  for (const node of el.shadowRoot.querySelectorAll(".device:not(.gone)")) {
+  for (const node of el.shadowRoot.querySelectorAll(".device:not(.gone, .pending)")) {
     const placement = placed.get(node.dataset.device);
     const state = placement && el._hass.states[mainEntity(el._hass, placement)];
     if (!state) continue;
@@ -78,6 +84,9 @@ function updateIcons(el) {
 
 /** The floor and place under a point of the window, or null off the plan. */
 export function planPoint(el, clientX, clientY) {
+  // Covered (by the page's header, say) is off the plan, whatever is behind.
+  const hit = el.shadowRoot.elementFromPoint?.(clientX, clientY);
+  if (hit !== undefined && !hit?.closest?.(".plan")) return null;
   for (const plan of el.shadowRoot.querySelectorAll(".plan")) {
     // What shows of it: a plan wider than the card scrolls.
     const [box, seen] = [plan.getBoundingClientRect(), plan.parentElement.getBoundingClientRect()];
@@ -117,64 +126,49 @@ function onPointerDown(el, event) {
   const id = node.dataset.device;
   const placement = find(el, id);
   if (!placement) return true;
-  // Picked without a redraw: taking away what a finger is on would leave the
-  // browser free to scroll instead.
-  pickDevice(el, id);
+  // Focused first, so a number being typed in the bar is saved before the bar
+  // changes. Then picked without a redraw: taking away what a finger is on
+  // would leave the browser free to scroll instead.
   node.focus({ preventScroll: true });
-  const [fromX, fromY] = [event.clientX, event.clientY];
+  pickDevice(el, id);
   const start = metres(el, event, placement.floor_id);
   const home = { parent: node.parentElement, left: node.style.left, top: node.style.top };
   let to = null;
-  el.setPointerCapture(event.pointerId);
-  el._dragging = true;
-  const onMove = (e) => {
-    // A press that hasn't gone anywhere isn't a move.
-    if (!to && Math.hypot(e.clientX - fromX, e.clientY - fromY) < 5) return;
-    const at = planPoint(el, e.clientX, e.clientY);
-    if (!at || !start) return;
-    // Held where it was taken, not jumped to its middle; on another floor, centred.
-    const same = at.floor_id === placement.floor_id;
-    to = {
-      floor_id: at.floor_id,
-      x: same ? mm(placement.x + at.x - start[0]) : at.x,
-      z: same ? mm(placement.z + at.z - start[1]) : at.z,
-    };
-    const origin = el._frames[at.floor_id];
-    // Re-attached only to change floors: it loses the focus Escape goes to.
-    const layer = at.plan.querySelector(".devices") ?? at.plan;
-    if (node.parentElement !== layer) {
-      layer.append(node);
+  let moved = false;
+  const show = (parent, left, top) => {
+    // Re-attached only to change floors: it loses the focus.
+    if (node.parentElement !== parent) {
+      parent.append(node);
       node.focus({ preventScroll: true });
     }
-    node.style.left = `${(to.x - origin.x) * PX_PER_M}px`;
-    node.style.top = `${(to.z - origin.z) * PX_PER_M}px`;
-    node.classList.add("dragging");
+    Object.assign(node.style, { left, top });
   };
-  const stop = () => {
-    el.removeEventListener("pointermove", onMove);
-    el.removeEventListener("pointerup", onUp);
-    el.removeEventListener("pointercancel", onCancel);
-    el.removeEventListener("lostpointercapture", onCancel);
-    el._dragging = false;
-    el._cancelDevice = null;
-  };
-  const onCancel = () => {
-    if (!el._dragging) return;
-    stop();
-    home.parent.append(node);
-    Object.assign(node.style, { left: home.left, top: home.top });
-    el._renderDrawn();
-  };
-  const onUp = () => {
-    stop();
-    if (to && (to.x !== placement.x || to.z !== placement.z || to.floor_id !== placement.floor_id)) move(el, placement, to);
-    else if (to) el._renderDrawn();
-  };
-  el.addEventListener("pointermove", onMove);
-  el.addEventListener("pointerup", onUp);
-  el.addEventListener("pointercancel", onCancel);
-  el.addEventListener("lostpointercapture", onCancel);
-  el._cancelDevice = onCancel;
+  dragging(el, event, {
+    move: (e) => {
+      moved = true;
+      node.classList.add("dragging");
+      const at = start && planPoint(el, e.clientX, e.clientY);
+      // Off every floor it goes back where it was: removing is a button.
+      if (!at) {
+        to = null;
+        show(home.parent, home.left, home.top);
+        return;
+      }
+      // Held where it was taken, not jumped to its middle; on another floor, centred.
+      const same = at.floor_id === placement.floor_id;
+      to = {
+        floor_id: at.floor_id,
+        x: same ? mm(placement.x + at.x - start[0]) : at.x,
+        z: same ? mm(placement.z + at.z - start[1]) : at.z,
+      };
+      const origin = el._frames[at.floor_id];
+      show(at.plan.querySelector(".devices") ?? at.plan, `${(to.x - origin.x) * PX_PER_M}px`, `${(to.z - origin.z) * PX_PER_M}px`);
+    },
+    drop: () => {
+      if (to && (to.x !== placement.x || to.z !== placement.z || to.floor_id !== placement.floor_id)) move(el, placement, to);
+      else if (moved) el._renderDrawn();
+    },
+  });
   return true;
 }
 
@@ -200,16 +194,6 @@ const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], Arrow
 
 function onKey(el, event) {
   if (!el.devices) return false;
-  if (el._cancelDevice) {
-    if (event.key === "Escape") el._cancelDevice();
-    event.preventDefault();
-    return true;
-  }
-  if (event.key === "Escape" && el.holding) {
-    event.preventDefault();
-    ask(el, { do: "hold", device: null });
-    return true;
-  }
   const node = event.target.closest?.("button.device");
   const placement = node && find(el, node.dataset.device);
   if (!placement) return false;
@@ -240,6 +224,7 @@ export const placementsLayer = {
   html(el, { floor, px }) {
     return `<div class="devices${el.devices ? " placing" : ""}${el._outlines ? " faded" : ""}">${placementsOn(el, floor.id)
       .map((p) => marker(el, p, px))
+      .concat((el.devices ? (el.pending ?? []) : []).map((entry) => ghost(entry, el, floor.id, px)))
       .join("")}</div>`;
   },
   states: updateIcons,

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const panel = "../../custom_components/area_occupancy/frontend/panel";
-const { filterDevices, freeSpots, groupDevices, mainEntity, usualHeight } = await import(`${panel}/placement-edit.js`);
+const { filterDevices, freeSpots, groupDevices, kindInfo, mainEntity, mm, parseNumber, usualHeight } = await import(`${panel}/placement-edit.js`);
 const { contains, edgeDistance } = await import(`${panel}/plan-geometry.js`);
 const { isDrawn } = await import(`${panel}/plan-geometry.js`);
 
@@ -114,4 +114,30 @@ test("a sketch with a device placed is drawn, or the device couldn't be seen", (
   };
   assert.equal(isDrawn(plan), false);
   assert.equal(isDrawn({ ...plan, placements: [{ id: "p" }] }), true);
+});
+
+test("a slanted sliver and a huge room are both quick, and nothing is outside", () => {
+  const turn = (points, a) => points.map(([x, z]) => [mm(x * Math.cos(a) - z * Math.sin(a)), mm(x * Math.sin(a) + z * Math.cos(a))]);
+  const rect = (w, h) => [[0, 0], [w, 0], [w, h], [0, h]];
+  for (const [points, count] of [[turn(rect(12, 0.03), Math.PI / 4), 10], [rect(500, 500), 500], [turn(rect(60, 40), 0.3), 3]]) {
+    const start = performance.now();
+    const spots = freeSpots(points, [], count);
+    assert.ok(performance.now() - start < 1500, `${performance.now() - start} ms`);
+    assert.equal(spots.length, count);
+    assert.ok(spots.every(([x, z]) => contains(points, x, z) || edgeDistance(points, x, z) < 0.002));
+  }
+});
+
+test("a number is digits with one point or comma, or nothing", () => {
+  assert.deepEqual(["1.5", "1,5", " -90 ", "2", ""].map(parseNumber), [1.5, 1.5, -90, 2, null]);
+  for (const typed of ["1e3", "--3", "1e", "1,5,0", ".5", "5.", "abc", "NaN"]) assert.equal(parseNumber(typed), undefined, typed);
+});
+
+test("a kind named like an object's own property is just an unknown kind", () => {
+  const hass = { states: {}, entities: { a: { device_id: "d", entity_id: "light.a" } } };
+  for (const kind of ["constructor", "__proto__", "toString"]) {
+    assert.equal(mainEntity(hass, { device_id: "d", kind }), null);
+    assert.equal(typeof kindInfo(kind).label, "string");
+    assert.equal(usualHeight(kind, {}), null);
+  }
 });

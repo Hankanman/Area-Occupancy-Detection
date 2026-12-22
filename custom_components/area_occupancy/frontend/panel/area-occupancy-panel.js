@@ -49,7 +49,7 @@ import { connectionLost, errorText } from "./errors.js";
 import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
 import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
-import { devicesLayout, onPlanDevice, planState, syncDevices } from "./device-tray.js";
+import { devicesLayout, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
 import { partedDoors } from "./opening-edit.js";
 import { isDrawn } from "./plan-geometry.js";
 import "./config.js";
@@ -1385,6 +1385,7 @@ class AreaOccupancyPanel extends HTMLElement {
       accuracy: () => this._renderAccuracy(),
       health: () => this._renderHealth(),
     }[this._tab] ?? (() => this._renderOverview());
+    holdFocus(this);
     // Redrawing replaces every control, so keyboard focus would fall back to
     // the page: note which control had it and give it to its replacement.
     const focused = this._focusedControl();
@@ -2731,6 +2732,10 @@ class AreaOccupancyPanel extends HTMLElement {
         // A room just reshaped may have left a door leading nowhere.
         if (state.reshaped && state.data) data.notice = partedDoors(state.data, data);
         state.reshaped = false;
+        // The first device placed turns the sketch into the drawn plan: said once.
+        if (state.devices && state.data && !state.data.drawn && data.drawn && data.placements?.length) {
+          state.note = data.notice = "The plan is now drawn as it is, not sketched: devices need rooms that stay put.";
+        }
         state.data = data;
         // Nothing is saved from a drawn plan: an old save's error is moot.
         if (data.drawn) state.saveError = null;
@@ -2811,7 +2816,8 @@ class AreaOccupancyPanel extends HTMLElement {
     const state = this._plan;
     state[mode] = !state[mode];
     state.editing = false;
-    state.selection = state.picked = state.holding = state.unplacedFor = null;
+    state.selection = state.picked = state.holding = state.unplacedFor = state.unplaced = state.focus = null;
+    state.pending = [];
     state.note = "";
     if (state[mode] && state.data && !state.data.drawn) {
       const rooms = this._planElement()?.rooms;

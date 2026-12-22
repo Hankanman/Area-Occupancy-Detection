@@ -70,7 +70,7 @@ export function mainEntity(hass, placement) {
   if (placement.entity_id) return hass?.states?.[placement.entity_id] ? placement.entity_id : null;
   if (!placement.device_id || !hass?.entities) return null;
   const ids = byDevice(hass.entities).get(placement.device_id) ?? [];
-  for (const [domain, classes] of MAIN[placement.kind] ?? []) {
+  for (const [domain, classes] of Object.hasOwn(MAIN, placement.kind) ? MAIN[placement.kind] : []) {
     const found = ids.find((id) => id.startsWith(`${domain}.`) && hass.states[id] && (!classes || classes.includes(hass.states[id].attributes?.device_class)));
     if (found) return found;
   }
@@ -137,20 +137,45 @@ export function groupDevices(devices, areaName, onPlan) {
     .sort((a, b) => rank(a.area_id) - rank(b.area_id) || a.name.localeCompare(b.name));
 }
 
-const mm = (v) => Math.round(v * 1000) / 1000;
+/** A length or place in metres, to the millimetre: the plan's one rounding. */
+export const mm = (v) => Math.round(v * 1000) / 1000;
+
+/** A typed number: "1.5" or "1,5". Null when empty, undefined when it isn't one. */
+export function parseNumber(text) {
+  const typed = String(text).trim();
+  if (!typed) return null;
+  return /^-?\d+([.,]\d+)?$/.test(typed) ? Number(typed.replace(",", ".")) : undefined;
+}
 
 /** How far from the walls to keep, widest first: a narrow room takes less. */
-const MARGINS = [0.35, 0.2, 0.08, 0.02];
+const MARGINS = [0.35, 0.2, 0.08, 0.02, 0.005];
 
-/** Grid points inside the outline, at least `margin` from its walls. */
-function inside(points, step, margin) {
+/** The most grid points looked at, however big or slanted the room. */
+export const MAX_CELLS = 4000;
+
+/** Places to choose from, [x, z, metres from a wall], each measured once. */
+function candidates(points, count) {
   const box = bounds(points);
+  const [width, depth] = [box.maxX - box.minX, box.maxZ - box.minZ];
+  const step = Math.max(Math.min(0.25, Math.sqrt(polygonArea(points) / (4 * count + 16))), Math.sqrt((width * depth) / MAX_CELLS), Math.max(width, depth) / 1000, 0.02);
   const found = [];
+  const offer = (x, z) => {
+    if (contains(points, x, z)) found.push([x, z, edgeDistance(points, x, z)]);
+  };
   for (let x = box.minX + step / 2; x < box.maxX; x += step) {
-    for (let z = box.minZ + step / 2; z < box.maxZ; z += step) {
-      if (contains(points, x, z) && edgeDistance(points, x, z) >= margin) found.push([x, z]);
-    }
+    for (let z = box.minZ + step / 2; z < box.maxZ; z += step) offer(x, z);
   }
+  if (found.length >= count * 2) return found;
+  // A sliver the grid steps over: look just inside each wall as well.
+  points.forEach(([ax, az], i) => {
+    const [bx, bz] = points[(i + 1) % points.length];
+    const length = Math.hypot(bx - ax, bz - az);
+    const n = Math.min(200, Math.ceil(length / 0.1));
+    for (let k = 0; k < n && length; k += 1) {
+      const t = (k + 0.5) / n;
+      for (const side of [0.01, -0.01]) offer(ax + (bx - ax) * t - (side * (bz - az)) / length, az + (bz - az) * t + (side * (bx - ax)) / length);
+    }
+  });
   return found;
 }
 
@@ -161,13 +186,11 @@ function inside(points, step, margin) {
  */
 export function freeSpots(points, taken, count) {
   if (count < 1 || !points || points.length < 3) return [];
-  let step = Math.max(0.02, Math.min(0.25, Math.sqrt(polygonArea(points) / (4 * count + 16))));
+  const all = candidates(points, count);
   let spots = [];
-  for (let tries = 0; tries < 6 && spots.length < count; tries += 1, step /= 2) {
-    for (const margin of MARGINS) {
-      spots = inside(points, step, margin);
-      if (spots.length >= count * 2) break;
-    }
+  for (const margin of MARGINS) {
+    spots = all.filter((spot) => spot[2] >= margin);
+    if (spots.length >= count * 2) break;
   }
   // The room's middle is a candidate too: an empty room's first goes there.
   const middle = labelPoint(points);

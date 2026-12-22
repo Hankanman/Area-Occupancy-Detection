@@ -1,5 +1,5 @@
 // The column beside the plan (frontend/panel/device-tray.js, #936): what each
-// control asks for, and what the page then saves.
+// control asks for, what a refresh may draw over, and what the page saves.
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -7,15 +7,17 @@ globalThis.CSS ??= { escape: (s) => String(s) };
 globalThis.CSSStyleSheet ??= class {
   replaceSync() {}
 };
-const nodes = () => new Map();
+const windowListeners = {};
+globalThis.addEventListener = (type, fn) => (windowListeners[type] ??= new Set()).add(fn);
+globalThis.removeEventListener = (type, fn) => windowListeners[type]?.delete(fn);
 globalThis.HTMLElement = class {
   attachShadow() {
-    const found = nodes();
     this.listeners = {};
+    this.hosts = {};
     this.shadowRoot = {
-      found,
+      found: new Map(),
       activeElement: null,
-      querySelector: (selector) => found.get(selector) ?? null,
+      querySelector: (selector) => this.shadowRoot.found.get(selector) ?? null,
       addEventListener: (type, fn) => (this.listeners[type] = fn),
     };
     return this.shadowRoot;
@@ -23,37 +25,52 @@ globalThis.HTMLElement = class {
   dispatchEvent(e) {
     this.sent.push(e.detail);
   }
+  addEventListener(type, fn) {
+    this.hosts[type] = fn;
+  }
+  removeEventListener(type) {
+    delete this.hosts[type];
+  }
+  setPointerCapture() {}
 };
 let Tray;
 globalThis.customElements = { get: () => undefined, define: (_, cls) => (Tray = cls) };
 
 const panel = "../../custom_components/area_occupancy/frontend/panel";
-const { onPlanDevice } = await import(`${panel}/device-tray.js`);
+const { holdFocus, onPlanDevice, planState, syncDevices } = await import(`${panel}/device-tray.js`);
 
 const SQUARE = [[0, 0], [4, 0], [4, 4], [0, 4]];
-const PIR = { id: "p1", floor_id: "g", x: 2, z: 2, y: null, room_id: "r", kind: "motion", kind_default: true, fov: 110, fov_default: true, reach: 7, reach_default: true, rotation: null };
+const PIR = { id: "p1", device_id: "d1", floor_id: "g", x: 2, z: 2, y: null, room_id: "r", name: "Hall PIR", kind: "motion", kind_default: true, fov: 110, fov_default: true, reach: 7, reach_default: true, rotation: null };
 const DATA = { areas: [], building: { floors: [{ id: "g", height: 2.5, rooms: [{ id: "r", area_id: "hall", points: SQUARE }] }] }, placements: [PIR] };
+const LAMP = { device_id: "d9", area_id: "hall", kind: "light", name: "Lamp" };
 
 const tray = (more = {}) => {
   const el = new Tray();
   el.sent = [];
-  return Object.assign(el, { data: DATA, picked: "p1", unplaced: [{ device_id: "d9", area_id: "hall", kind: "light" }] }, more);
+  return Object.assign(el, { data: DATA, picked: "p1", unplaced: [LAMP] }, more);
 };
 
-const change = (el, name, value, id = "p1") => el.listeners.change({ target: { value, dataset: { device: id }, type: "number", getAttribute: () => name, closest: () => null } });
+const field = (name, value, id = "p1") => ({ value, defaultValue: "", dataset: { device: id }, type: "text", getAttribute: () => name, closest: () => null });
+const change = (el, name, value) => {
+  const node = field(name, value);
+  el.listeners.change({ target: node });
+  return node;
+};
 const click = (el, name, more = {}) => {
   const button = { dataset: {}, classList: { contains: () => false }, getAttribute: () => name, ...more };
   el.listeners.click({ target: { closest: () => button } });
 };
 
-test("a field saves only itself, and emptied it is forgotten", () => {
+test("a field saves only itself, 1.5 or 1,5, and only emptied is it forgotten", () => {
   const el = tray({ render() {} });
-  change(el, "y", "2,4");
+  change(el, "y", "1,5");
+  change(el, "y", " 2.4 ");
   change(el, "rotation", "-90");
   change(el, "fov", "");
   change(el, "kind", "presence");
   change(el, "kind", "");
   assert.deepEqual(el.sent.map((d) => d.placement), [
+    { id: "p1", y: 1.5 },
     { id: "p1", y: 2.4 },
     { id: "p1", rotation: 270 },
     { id: "p1", fov: null },
@@ -62,86 +79,328 @@ test("a field saves only itself, and emptied it is forgotten", () => {
   ]);
 });
 
-test("a number out of range is refused with why, and nothing sent", () => {
+test("what isn't a number, or is out of range, is refused with why and nothing sent", () => {
   const el = tray({ render() {} });
+  for (const typed of ["--3", "1e", "3e0", "1.5.2", "2 m", "0x10", "Infinity", "1."]) {
+    const node = change(el, "y", typed);
+    assert.equal(el.note, "Height takes a number, such as 1.5. It hasn't been changed.", typed);
+    assert.equal(node.value, typed);
+  }
   change(el, "fov", "5");
   assert.equal(el.note, "Field of view goes from 10 to 360.");
+  change(el, "y", "21");
+  change(el, "y", "-1");
+  change(el, "reach", "51");
   assert.deepEqual(el.sent, []);
+});
+
+test("a saved field is clean again, so a refresh may draw over it", () => {
+  const el = tray({ render() {} });
+  const node = change(el, "rotation", "-90");
+  assert.deepEqual([node.value, node.defaultValue], ["270", "270"]);
+  assert.equal(el._holds({ querySelector: () => node }), false);
+  assert.equal(el._holds({ querySelector: () => ({ value: "2", defaultValue: "" }) }), true);
+  const focused = { value: "", defaultValue: "" };
+  el.shadowRoot.activeElement = focused;
+  assert.equal(el._holds({ querySelector: () => focused }), true);
+  assert.equal(el._holds({ querySelector: () => null }), false);
+});
+
+/** The bar as the tray draws it: each part's slot, its field as typed in. */
+function bar(el) {
+  const slots = new Map();
+  const panelNode = {
+    contains: () => false,
+    set innerHTML(html) {
+      slots.clear();
+      for (const part of html.split('<div data-slot="').slice(1)) {
+        const name = part.slice(0, part.indexOf('"'));
+        const slot = {
+          typed: null,
+          innerHTML: part.slice(part.indexOf(">") + 1),
+          contains: () => false,
+          querySelector: () => slot.typed,
+        };
+        slots.set(name, slot);
+      }
+    },
+    querySelector: (selector) => slots.get(selector.match(/data-slot="(\w+)"/)?.[1]) ?? null,
+  };
+  el.shadowRoot.found.set(".panel", panelNode);
+  return slots;
+}
+
+test("a slow reply never replaces the field being typed in, but the rest follows", () => {
+  const el = tray();
+  const slots = bar(el);
+  el._renderPanel();
+  const typed = { value: "270", defaultValue: "" };
+  slots.get("rotation").typed = typed;
+  const before = slots.get("rotation").innerHTML;
+  el.data = { ...DATA, placements: [{ ...PIR, rotation: 205, y: 2, name: "Renamed" }] };
+  el._renderPanel();
+  assert.equal(slots.get("rotation").innerHTML, before);
+  assert.match(slots.get("what").innerHTML, /Renamed/);
+  assert.match(slots.get("y").innerHTML, /value="2"/);
+  // Saved: the next draw brings it up to date.
+  typed.defaultValue = "270";
+  el._renderPanel();
+  assert.match(slots.get("rotation").innerHTML, /value="205"/);
+  // Another device is another bar.
+  el.picked = null;
+  el._renderPanel();
+  assert.deepEqual([...slots.keys()], ["note", "hint"]);
 });
 
 test("what's assumed shows as assumed, never as a value", () => {
   const el = tray();
-  const html = el._devicePanel(PIR);
-  assert.match(html, /name="fov"[^>]*value="" placeholder="110, assumed"/);
-  assert.match(html, /name="reach"[^>]*value="" placeholder="7, assumed"/);
-  assert.match(html, /name="y"[^>]*value="" placeholder="not said"/);
-  assert.match(html, /Motion \(assumed\)/);
-  assert.match(html, /data-height="2.2">Use the usual 2.2 m/);
-  // Said by the user, it is a value and nothing is suggested.
-  const said = el._devicePanel({ ...PIR, y: 2, fov: 90, fov_default: false, kind_default: false });
+  const html = (p) => el._deviceParts(p).map(([, part]) => part).join("");
+  assert.match(html(PIR), /name="fov"[^>]*value="" placeholder="110, assumed"/);
+  assert.match(html(PIR), /name="reach"[^>]*value="" placeholder="7, assumed"/);
+  assert.match(html(PIR), /name="y"[^>]*value="" placeholder="not said"/);
+  assert.match(html(PIR), /Motion \(assumed\)/);
+  assert.match(html(PIR), /data-height="2.2">Use the usual 2.2 m/);
+  assert.doesNotMatch(html(PIR), /type="number"/);
+  const said = html({ ...PIR, y: 2, fov: 90, fov_default: false, kind_default: false });
   assert.match(said, /name="fov"[^>]*value="90"/);
   assert.doesNotMatch(said, /Use the usual|\(assumed\)/);
-  // A light faces no way.
-  assert.doesNotMatch(el._devicePanel({ ...PIR, kind: "light", fov: null, reach: null }), /name="rotation"/);
+  assert.doesNotMatch(html({ ...PIR, kind: "light", fov: null, reach: null }), /name="rotation"/);
 });
 
-test("the usual height, Remove and Place in room ask for just that", () => {
+const HOSTILE = '<img src=x onerror=alert(1)>';
+
+test("names are escaped everywhere they are drawn", () => {
+  const el = tray({ areaName: () => HOSTILE, holding: { ...LAMP, name: HOSTILE } });
+  const device = { ...LAMP, name: HOSTILE, manufacturer: HOSTILE, device_id: '"d' };
+  const slots = bar(el);
+  el.note = HOSTILE;
+  el.holding = null;
+  el.data = { ...DATA, placements: [{ ...PIR, name: HOSTILE, orphaned: true }] };
+  el._renderPanel();
+  const drawn = [
+    el._listHtml([device], new Map()),
+    ((el.holding = device), el._placeControls()),
+    slots.get("note").innerHTML,
+    slots.get("what").innerHTML,
+  ];
+  for (const html of drawn) {
+    assert.doesNotMatch(html, /<img/);
+    assert.match(html, /&lt;img/);
+  }
+});
+
+test("what's on the plan, or on its way there, is off the list even if the list is older", () => {
+  const unplaced = [{ device_id: "d1" }, { device_id: "d9" }, { device_id: "d8" }, { device_id: "d7" }];
+  const data = { ...DATA, placements: [PIR, { id: "p2", device_id: "d7", entity_id: "light.one" }] };
+  const el = tray({ data, unplaced, pending: [{ device: { device_id: "d8" } }] });
+  // One entity of a device placed leaves the device to place.
+  assert.deepEqual(el.available().map((d) => d.device_id), ["d9", "d7"]);
+});
+
+test("the usual height, Remove, Close and Place in room ask for just that", () => {
   const el = tray();
   click(el, "usual", { dataset: { height: "2.2" } });
   click(el, "remove");
-  el.holding = el.unplaced[0];
+  click(el, "close");
+  el.holding = LAMP;
   el.putInRoom("r");
-  const [usual, remove, place] = el.sent;
+  const [usual, remove, close, place] = el.sent;
   assert.deepEqual(usual, { do: "save", placement: { id: "p1", y: 2.2 } });
   assert.deepEqual(remove, { do: "delete", id: "p1" });
+  assert.deepEqual(close, { do: "close" });
   assert.deepEqual([place.do, place.device.device_id, place.at.floor_id], ["place", "d9", "g"]);
-  // Not on the device already in the middle.
   assert.ok(Math.hypot(place.at.x - 2, place.at.z - 2) > 1);
 });
 
-test("a row picks by key even straight after a drag, not by the drag's own click", () => {
-  const el = tray({ _dragged: true });
-  const row = { dataset: { device: "d9" }, classList: { contains: (c) => c === "row" } };
-  const press = (detail) => el.listeners.click({ detail, target: { closest: () => row } });
+test("no free spot in the room is said, and nothing sent", () => {
+  const data = { ...DATA, building: { floors: [{ id: "g", rooms: [{ id: "r", area_id: "hall", points: [[0, 0], [0.001, 0], [0.001, 0.001]] }] }] }, placements: [] };
+  const el = tray({ data, holding: LAMP, render() {} });
+  data.placements = Array.from({ length: 4 }, () => ({ floor_id: "g", x: 0.001, z: 0 })).concat({ floor_id: "g", x: 0, z: 0 });
+  el.putInRoom("r");
+  assert.deepEqual(el.sent, []);
+  assert.match(el.note, /no free spot/);
+});
+
+const row = (id) => ({ dataset: { device: id }, classList: { contains: (c) => c === "row" } });
+
+test("a key picks a row even after a mouse press; a followed press's click doesn't", () => {
+  const el = tray({ _pressed: true });
+  const press = (detail) => el.listeners.click({ detail, target: { closest: () => row("d9") } });
   press(1);
   assert.deepEqual(el.sent, []);
   press(0);
-  assert.deepEqual(el.sent, [{ do: "hold", device: el.unplaced[0] }]);
+  assert.deepEqual(el.sent, [{ do: "hold", device: LAMP }]);
+  el.holding = LAMP;
+  press(0);
+  assert.deepEqual(el.sent.at(-1), { do: "hold", device: null });
 });
 
-/** The page, its saves caught: `reply` settles each. */
-const page = () => {
+/** A press on a row, through the plan's own drag helper. */
+function press(el, more = {}) {
+  el.listeners.pointerdown({ pointerType: "mouse", button: 0, pointerId: 1, clientX: 0, clientY: 0, preventDefault() {}, target: { closest: (s) => (s === ".row" ? row("d9") : null) }, ...more });
+}
+
+test("pressing a row picks it, dragging it places it, and Escape or a second finger cancels", () => {
+  globalThis.document = { createElement: () => ({ style: {}, classList: { toggle() {} }, remove() {} }) };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.innerHeight = 1000;
+  const el = tray({ render() {}, at: () => ({ floor_id: "g", x: 1, z: 3 }) });
+  el.shadowRoot.append = () => {};
+  press(el);
+  el.hosts.pointerup({ pointerId: 1 });
+  assert.deepEqual(el.sent.pop(), { do: "hold", device: LAMP });
+
+  press(el);
+  el.hosts.pointermove({ pointerId: 1, clientX: 300, clientY: 300 });
+  el.hosts.pointerup({ pointerId: 1 });
+  assert.deepEqual(el.sent.pop(), { do: "place", device: LAMP, at: { floor_id: "g", x: 1, z: 3 } });
+
+  for (const cancel of [
+    () => [...windowListeners.keydown].at(-1)({ key: "Escape", preventDefault() {}, stopPropagation() {} }),
+    () => press(el),
+    () => el.disconnectedCallback(),
+  ]) {
+    press(el);
+    el.hosts.pointermove({ pointerId: 1, clientX: 300, clientY: 300 });
+    cancel();
+    assert.equal(el._cancelDrag, null);
+    assert.equal(el.hosts.pointerup, undefined);
+    assert.deepEqual(el.sent, []);
+  }
+  delete globalThis.requestAnimationFrame;
+});
+
+test("Escape stops Placing wherever the focus is, and only while placing", () => {
+  const el = tray();
+  el.connectedCallback();
+  const escape = () => [...windowListeners.keydown].at(-1)({ key: "Escape", preventDefault() {} });
+  escape();
+  assert.deepEqual(el.sent, []);
+  el.holding = LAMP;
+  escape();
+  assert.deepEqual(el.sent, [{ do: "hold", device: null }]);
+  el.disconnectedCallback();
+  assert.equal(windowListeners.keydown.has(el._escape), false);
+});
+
+/** The page, its saves and listings caught. */
+const page = (state = {}) => {
+  const listed = [];
+  const slot = { append: (t) => (t.parentElement = slot), previousElementSibling: null };
   const p = {
-    _plan: { devices: true, data: DATA },
+    _plan: { devices: true, data: DATA, ...state },
     changes: [],
+    listed,
     _planElement: () => null,
-    _content: { querySelector: () => null },
+    _content: { querySelector: () => slot },
+    _hass: { areas: {}, callWS: () => new Promise((resolve) => listed.push(resolve)) },
     _changePlan: (message, seq, kept, refused) => p.changes.push({ message, kept, refused }),
   };
+  const el = tray();
+  el.render = () => {};
+  el.said = [];
+  el.say = (text) => el.said.push(text);
+  el.focused = 0;
+  el.focusSearch = () => (el.focused += 1);
+  p._plan.tray = el;
   return p;
 };
 
-test("the page saves a placing as the device and where it was put, no more", () => {
+test("a device put down shows as on its way until the plan has it, or it is refused", async () => {
   const p = page();
-  onPlanDevice(p, { do: "hold", device: { device_id: "d9" } });
-  onPlanDevice(p, { do: "place", device: { device_id: "d9", kind: "light" }, at: { floor_id: "g", x: 1, z: 2 } });
-  assert.deepEqual(p.changes[0].message, { type: "area_occupancy/floor_plan/save_placement", placement: { device_id: "d9", floor_id: "g", x: 1, z: 2 } });
+  const at = { floor_id: "g", x: 1, z: 2 };
+  onPlanDevice(p, { do: "place", device: LAMP, at });
+  assert.deepEqual(p.changes[0].message, { type: "area_occupancy/floor_plan/save_placement", placement: { device_id: "d9", ...at } });
+  assert.equal(p._plan.pending.length, 1);
   assert.equal(p._plan.holding, null);
+  assert.equal(p._plan.tray.focused, 1);
   p.changes[0].kept({ placement: { id: "new" } });
-  // Picked, so its bar shows once the plan holding it arrives.
-  assert.equal(p._plan.picked, "new");
+  assert.deepEqual([p._plan.picked, p._plan.focus, p._plan.say], ["new", "new", "Lamp placed."]);
+  syncDevices(p);
+  assert.equal(p._plan.pending.length, 1);
+  p._plan.data = { ...DATA, placements: [PIR, { id: "new", device_id: "d9" }] };
+  syncDevices(p);
+  assert.equal(p._plan.pending.length, 0);
+
+  onPlanDevice(p, { do: "place", device: LAMP, at });
+  p.changes[1].refused("That device is disabled");
+  assert.deepEqual([p._plan.pending.length, p._plan.note], [0, "That device is disabled"]);
 });
 
-test("the page sends a move and a removal, and shows why one was refused", () => {
+test("the list is fetched once for each plan, and an old reply is dropped", async () => {
   const p = page();
+  syncDevices(p);
+  syncDevices(p);
+  assert.equal(p.listed.length, 1);
+  p._plan.data = { ...DATA };
+  syncDevices(p);
+  p.listed[1]({ devices: ["new"] });
+  p.listed[0]({ devices: ["old"] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(p._plan.unplaced, ["new"]);
+});
+
+test("a picked device that's gone is dropped, but not while a save is on its way", () => {
+  const p = page({ picked: "new", saving: 1 });
+  syncDevices(p);
+  assert.equal(p._plan.picked, "new");
+  p._plan.saving = 0;
+  syncDevices(p);
+  assert.equal(p._plan.picked, null);
+});
+
+test("moves, removals and Placing are said; a refusal shows why", () => {
+  const p = page({ picked: "p1" });
+  onPlanDevice(p, { do: "hold", device: LAMP });
+  assert.match(p._plan.tray.said.at(-1), /^Placing Lamp\./);
+  onPlanDevice(p, { do: "save", placement: { id: "p1", x: 3, z: 1, floor_id: "g" } });
+  p.changes[0].kept({});
+  assert.equal(p._plan.say, "Hall PIR moved.");
+  p._plan.say = "";
   onPlanDevice(p, { do: "save", placement: { id: "p1", y: 2 } });
+  p.changes[1].kept({});
+  assert.equal(p._plan.say, "");
   onPlanDevice(p, { do: "delete", id: "p1" });
-  assert.deepEqual(p.changes.map((c) => c.message), [
-    { type: "area_occupancy/floor_plan/save_placement", placement: { id: "p1", y: 2 } },
-    { type: "area_occupancy/floor_plan/delete_placement", placement_id: "p1" },
-  ]);
-  p.changes[0].refused("That height isn't possible");
+  assert.deepEqual(p.changes[2].message, { type: "area_occupancy/floor_plan/delete_placement", placement_id: "p1" });
+  p.changes[2].kept({});
+  assert.equal(p._plan.say, "Hall PIR removed from the plan.");
+  assert.equal(p._plan.tray.focused, 1);
+  p.changes[1].refused("That height isn't possible");
   assert.equal(p._plan.note, "That height isn't possible");
   onPlanDevice(p, { do: "pick", id: null });
   assert.equal(p._plan.note, "");
+});
+
+test("Close keeps the keyboard on the device closed", () => {
+  const p = page({ picked: "p1" });
+  let focused = "";
+  p._planElement = () => ({ style: {}, _renderDrawn() {}, shadowRoot: { querySelector: (s) => ({ focus: () => (focused = s) }) } });
+  p._plan.tray.shadowRoot.activeElement = { type: "search" };
+  onPlanDevice(p, { do: "close" });
+  assert.equal(p._plan.picked, null);
+  assert.match(focused, /data-device="p1"/);
+});
+
+test("focus held before the card is replaced goes back to the same controls", () => {
+  const p = page();
+  let count = 0;
+  const node = { isConnected: true, focus: () => (count += 1) };
+  p._plan.tray.shadowRoot.activeElement = node;
+  p._planElement = () => ({ shadowRoot: { activeElement: { dataset: { device: "p1" } } } });
+  holdFocus(p);
+  assert.deepEqual([p._plan.trayFocus, p._plan.focus], [node, "p1"]);
+  p._planElement = () => null;
+  syncDevices(p);
+  assert.equal(count, 1);
+  assert.equal(p._plan.trayFocus, null);
+});
+
+test("the plan is told what is picked, held and on its way only while placing", () => {
+  const state = { devices: true, picked: "p1", holding: LAMP, pending: [1] };
+  const plan = { style: {} };
+  planState(state, plan);
+  assert.deepEqual([plan.devices, plan.picked, plan.holding, plan.pending, plan.style.cursor], [true, "p1", LAMP, [1], "crosshair"]);
+  planState({ ...state, devices: false }, plan);
+  assert.deepEqual([plan.devices, plan.picked, plan.holding, plan.pending, plan.style.cursor], [false, null, null, [], ""]);
 });

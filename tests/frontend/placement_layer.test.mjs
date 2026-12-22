@@ -5,7 +5,7 @@ import test from "node:test";
 
 globalThis.CSS ??= { escape: (s) => String(s) };
 const panel = "../../custom_components/area_occupancy/frontend/panel";
-const { placementsLayer: layer } = await import(`${panel}/floor-plan-placements.js`);
+const { placementsLayer: layer, planPoint } = await import(`${panel}/floor-plan-placements.js`);
 
 const PIR = { id: "p1", floor_id: "g", x: 1, z: 1, kind: "motion", name: "Hall PIR" };
 
@@ -80,13 +80,14 @@ const event = (matches, more = {}) => ({
 
 const asked = (el) => el.sent.map(([, detail]) => detail);
 const press = (el, node, x = 72, y = 72) => layer.pointerdown(el, event({ "button.device": node }, { clientX: x, clientY: y }));
-const at = (clientX, clientY) => ({ clientX, clientY });
+const at = (clientX, clientY) => ({ clientX, clientY, pointerId: 1 });
+const up = { pointerId: 1 };
 
 test("a press picks a device without redrawing; a jog of a few pixels saves nothing", () => {
   const el = element();
   assert.equal(press(el, marker(el)), true);
   el.listeners.pointermove(at(75, 74));
-  el.listeners.pointerup();
+  el.listeners.pointerup(up);
   assert.deepEqual(asked(el), [{ do: "pick", id: "p1" }]);
   assert.equal(el.draws, 0);
   assert.equal(el._dragging, false);
@@ -100,7 +101,7 @@ test("a drag saves where the device was dropped, held where it was taken", () =>
   // Followed without redrawing what the finger is on.
   assert.equal(el.draws, 0);
   assert.equal(node.style.left, "144px");
-  el.listeners.pointerup();
+  el.listeners.pointerup(up);
   assert.deepEqual(asked(el).at(-1), { do: "save", placement: { id: "p1", floor_id: "g", x: 2, z: 2 } });
 });
 
@@ -108,32 +109,54 @@ test("dragged onto another floor's plan, the save names that floor", () => {
   const el = element();
   press(el, marker(el));
   el.listeners.pointermove(at(144, 472));
-  el.listeners.pointerup();
+  el.listeners.pointerup(up);
   assert.deepEqual(asked(el).at(-1).placement, { id: "p1", floor_id: "up", x: 2, z: 1 });
 });
 
-test("a drag cancelled, or let go off every plan where it never was on one, saves nothing", () => {
+test("a drag let go off every plan puts the device back and saves nothing", () => {
   const el = element();
   const node = marker(el);
   el.plans[0].getBoundingClientRect = () => ({ left: 0, right: 288, top: 0, bottom: 288, width: 288 });
   press(el, node);
+  el.listeners.pointermove(at(152, 144));
   el.listeners.pointermove(at(1000, 1000));
-  el.listeners.pointerup();
-  press(el, node);
-  el.listeners.pointermove(at(144, 144));
-  layer.key(el, event({}, { key: "Escape" }));
+  assert.equal(node.style.left, "72px");
+  el.listeners.pointerup(up);
   assert.deepEqual(asked(el).filter((d) => d.do !== "pick"), []);
+  assert.equal(el.draws, 1);
 });
 
-test("a dragged icon keeps the focus, so Escape reaches it, across floors too", () => {
+test("over something that covers the plan is off it", () => {
+  const el = element();
+  el.shadowRoot.elementFromPoint = (x) => (x > 100 ? { closest: () => null } : { closest: () => el.plans[0] });
+  assert.equal(planPoint(el, 152, 144), null);
+  assert.equal(planPoint(el, 72, 72).floor_id, "g");
+});
+
+test("a drag cancelled saves nothing", () => {
+  const el = element();
+  press(el, marker(el));
+  el.listeners.pointermove(at(144, 144));
+  el.listeners.pointercancel(up);
+  assert.deepEqual(asked(el).filter((d) => d.do !== "pick"), []);
+  assert.equal(el._cancelDrag, null);
+});
+
+test("the icon is focused before the bar is asked to change", () => {
   const el = element();
   const node = marker(el);
+  el.dispatchEvent = (e) => el.sent.push([e.type, { ...e.detail, focused: Boolean(node.focused) }]);
   press(el, node);
-  el.listeners.pointermove(at(152, 144));
-  assert.equal(node.focused, true);
-  el.listeners.pointermove(at(144, 472));
-  assert.equal(node.parentElement, el.plans[1].devices);
-  assert.equal(node.focused, true);
+  assert.equal(asked(el)[0].focused, true);
+});
+
+test("a device on its way is drawn faded until the plan has it", () => {
+  const view = { floor: { id: "g" }, px: ([x, z]) => [x * 72, z * 72] };
+  const pending = [{ id: "new", device: { kind: "light" }, at: { floor_id: "g", x: 1, z: 2 } }];
+  const el = element({ pending });
+  assert.match(layer.html(el, view), /class="device pending" style="left:72.0px;top:144.0px"/);
+  el._plan = { placements: [{ ...PIR, id: "new" }] };
+  assert.doesNotMatch(layer.html(el, view), /pending/);
 });
 
 test("arrow keys move a device 5 cm, 1 with Shift; Delete takes it off", () => {
