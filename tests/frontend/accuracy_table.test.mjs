@@ -334,7 +334,21 @@ test("Use N% hands focus to the row's details button while busy and once gone", 
   assert.equal(p._focusTarget(content(null), selector), toggle);
 });
 
-test("a refused threshold asks for focus back on its button", async () => {
+/** The page's own focus: `where` maps the panel to what has it, inside HA's nested roots. */
+function pageFocus(t, where) {
+  const body = {};
+  globalThis.document = {
+    body,
+    get activeElement() {
+      const inner = where(body);
+      return inner === body ? body : { shadowRoot: { activeElement: inner } };
+    },
+  };
+  t.after(() => delete globalThis.document);
+}
+
+test("a refused threshold asks for focus back on its button", async (t) => {
+  pageFocus(t, (body) => body);
   for (const [moved, expected] of [[false, '[data-set-threshold="study"]'], [true, undefined]]) {
     const p = panel([room()], {
       callService: async () => {
@@ -347,4 +361,23 @@ test("a refused threshold asks for focus back on its button", async () => {
     await new Promise((done) => setImmediate(done));
     assert.equal(p._focusNext, expected);
   }
+});
+
+test("a refused threshold leaves focus that has gone elsewhere in Home Assistant", async (t) => {
+  let focus;
+  pageFocus(t, (body) => focus ?? body);
+  const p = panel([room()], {
+    callService: async () => {
+      p.shadowRoot.activeElement = null;
+      focus = { id: "sidebar" };
+      throw new Error("no");
+    },
+  });
+  p.shadowRoot = { activeElement: { dataset: { setThreshold: "study" } } };
+  focus = p;
+  assert.equal(p._focusLeft(), false, "in the panel");
+  click(p, "[data-set-threshold]", { setThreshold: "study", value: "71" });
+  await new Promise((done) => setImmediate(done));
+  assert.equal(p._focusLeft(), true, "in the sidebar");
+  assert.equal(p._focusNext, undefined);
 });

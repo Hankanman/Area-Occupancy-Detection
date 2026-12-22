@@ -908,7 +908,7 @@ class AreaOccupancyPanel extends HTMLElement {
     for (const name of Object.keys(INSIGHTS)) this._fetchInsight(name, true);
     // Refused: back to the button that asked, unless the focus has moved on.
     const on = held ? this.shadowRoot.activeElement : null;
-    if (held && this._thresholdError && (!on || on.dataset?.accToggle === `acc-${areaId}`)) {
+    if (held && this._thresholdError && !this._focusLeft() && (!on || on.dataset?.accToggle === `acc-${areaId}`)) {
       this._focusNext = `[data-set-threshold="${CSS.escape(areaId)}"]`;
     }
     this._renderContent();
@@ -1481,7 +1481,7 @@ class AreaOccupancyPanel extends HTMLElement {
       // Next frame: a new ha-card renders its slot asynchronously, and its
       // children can't take focus until they are rendered.
       requestAnimationFrame(() => {
-        if (this.shadowRoot.activeElement) return; // focus moved on meanwhile
+        if (this.shadowRoot.activeElement || this._focusLeft()) return; // focus moved on meanwhile
         let target = this._focusTarget(content, focused);
         // A control the redraw disabled (› or Now on reaching the live
         // window) can't take focus: keep it in the same group instead.
@@ -1498,6 +1498,13 @@ class AreaOccupancyPanel extends HTMLElement {
       this._applyDrag();
       this._focusSeries(this._focusIndex ?? null);
     }
+  }
+
+  /** Whether something outside this page has the focus, such as HA's sidebar. */
+  _focusLeft() {
+    let active = document.activeElement;
+    while (active && active !== this && active.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+    return Boolean(active && active !== this && active !== document.body);
   }
 
   /**
