@@ -384,10 +384,11 @@ export function wireZoom(el) {
   const listeners = { pointermove: move, pointerup: end, pointercancel: end };
 
   const down = (event) => {
-    // A finger down stops the slide where it is.
-    if (event.target.closest?.(".floors")) halt(el);
     if (event.target.closest?.(".zoomer")) return event.stopPropagation();
     if (!event.target.closest?.(".floors") || (event.pointerType === "mouse" && event.button !== 0)) return;
+    // A finger down stops the slide where it is, until it lifts: one on a
+    // button, or another mouse button, isn't followed, and lets it finish.
+    halt(el);
     // A first finger means any press remembered was never let go of.
     if (event.isPrimary !== false) {
       fingers.clear();

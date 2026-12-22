@@ -653,6 +653,25 @@ test("with reduced motion the plan goes there at once", () => {
   }
 });
 
+test("a press on a zoom button, or with another mouse button, lets the slide finish", () => {
+  for (const more of [
+    { target: { closest: (s) => (s === ".zoomer" || s === ".floors" ? {} : null) } },
+    { pointerType: "mouse", button: 2 },
+  ]) {
+    frames.clear();
+    onWindow((window) => {
+      const made = pinched(window);
+      made.lift();
+      draw(1000);
+      draw(1060);
+      assert.ok(blank(made) > 0);
+      made.root.fire("pointerdown", { ...finger(made, 1, [200, 300]), stopPropagation() {}, ...more });
+      draw(1200);
+      assert.equal(blank(made), 0);
+    });
+  }
+});
+
 test("a finger stops the slide, pans no further into the room, and it goes on after", () => {
   frames.clear();
   onWindow((window) => {
