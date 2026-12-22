@@ -14,6 +14,7 @@
 - [Frequently Asked Questions](#frequently-asked-questions)
 - [Advanced Customization](#advanced-customization)
 - [Conclusion](#conclusion)
+- [Presence Simulation](#presence-simulation-empty-house-lights)
 
 ## Introduction
 
@@ -238,3 +239,38 @@ The **Smart Lighting Control** blueprint provides a flexible and efficient way t
 If you have any questions or need further assistance, feel free to reach out to the Home Assistant community or consult the official documentation.
 
 Happy automating!
+
+## Presence Simulation (empty-house lights)
+
+`presence_simulation.yaml` makes an empty house look lived in. While everyone is away and it's dark, it switches a room's lights on and off by the weekly pattern Area Occupancy Detection has learned for that room (the [`get_time_priors`](https://hankanman.github.io/Area-Occupancy-Detection/features/services/) service). It needs Home Assistant 2025.4 or later.
+
+### Set up
+
+1. Import the blueprint: **Settings** > **Automations & scenes** > **Blueprints** > **Import Blueprint**, with `https://github.com/Hankanman/Area-Occupancy-Detection/blob/main/blueprints/presence_simulation.yaml`.
+2. For each room, create a **Text** helper (**Settings** > **Devices & services** > **Helpers**), for example `input_text.sim_lounge`. The defaults are fine.
+3. Create one automation from the blueprint for each room, choosing the room, its lights and its helper. Never share a helper between two automations.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Away | Home zone | Nobody is home while the zone counts 0 people, or while a switch or sensor you choose is on |
+| Dark below this sun elevation | 2° | No lights while the sun is higher than this |
+| Earliest / latest time on | 06:00 / 23:00 | A bedroom is occupied all night, but its lights aren't on |
+| Shortest time on or off | 20 minutes | Each decision holds for one to two times this |
+| Weeks of learning needed | 2 | Hours of the week learned from fewer weeks leave the lights off |
+
+### How it behaves
+
+- When everyone leaves, it waits a random while (up to the shortest time) before doing anything.
+- Each decision switches the lights on with the learned chance for that hour, and holds for a random time, so changes don't fall on the hour.
+- After the latest time, or once it's light, the lights go off at the next decision rather than all at once.
+- When somebody comes home, it switches off the lights it switched on. A light that was already on is never touched.
+- A light somebody else switches (a guest, a wall switch, another automation) is left alone until you come home or the evening is over.
+- A new install, or a room that hasn't learned that hour yet, stays dark. The service reports 50% before anything is learned, which the blueprint ignores.
+- A light going unavailable and coming back, as after a restart, is not taken for somebody using it.
+- If you turn the automation off while the house is empty, its lights stay as they are.
+
+### What Area Occupancy learns from these lights
+
+- **Priors (the weekly pattern) don't learn from lights.** "Occupied" is taught by motion, presence, media and sleep sensors only, so the simulation doesn't feed itself. A motion sensor that a lamp sets off would be taught, though.
+- **A light set up as an appliance** is still evidence: it raises the room's live probability while the simulation has it on. The sensor likelihoods and fusion weights also see it on in an empty room, and slowly trust it less. Illuminance sensors see the light too.
+- **Being away doesn't pause learning on its own.** Only the integration's **away mode entity** does: while it is on, the priors count neither occupied nor empty time. For a holiday, set one and choose the same entity as **Away** here. It pauses the priors, not the likelihoods.

@@ -1,0 +1,290 @@
+blueprint:
+  name: Presence simulation from Area Occupancy
+  description: >
+    While everyone is away and it's dark, switch one room's lights by the weekly
+    pattern Area Occupancy Detection has learned for it, so the house looks
+    lived in. Make one automation per room, each with its own text helper.
+  domain: automation
+  homeassistant:
+    min_version: "2025.4.0"
+  input:
+    area:
+      name: Room
+      description: The room whose learned pattern to follow.
+      selector:
+        area:
+          entity:
+            integration: area_occupancy
+    lights:
+      name: Lights
+      description: The lights (or smart plugs) in that room to switch, together.
+      selector:
+        entity:
+          domain:
+            - light
+            - switch
+          multiple: true
+    memory:
+      name: Memory helper
+      description: >
+        A text helper (Settings, Devices & services, Helpers, Text) used by this
+        automation only. It remembers which lights were switched on here, so
+        that only those are switched off again, also after a restart.
+      selector:
+        entity:
+          domain: input_text
+    away:
+      name: Away
+      description: >
+        Nobody is home while this zone counts 0 people, or while this switch or
+        sensor is on. If you use Area Occupancy's away mode entity, choose it
+        here: learning is then paused too.
+      default: zone.home
+      selector:
+        entity:
+          domain:
+            - zone
+            - input_boolean
+            - binary_sensor
+    sun_elevation:
+      name: Dark below this sun elevation
+      description: Degrees above the horizon. 0 is sunset, negative is later.
+      default: 2
+      selector:
+        number:
+          min: -12
+          max: 15
+          step: 0.5
+          unit_of_measurement: "°"
+    earliest:
+      name: Earliest time on
+      description: >
+        No lights are switched on before this. A bedroom is occupied all night,
+        but its lights aren't on.
+      default: "06:00:00"
+      selector:
+        time:
+    latest:
+      name: Latest time on
+      description: >
+        No lights are switched on after this; those that are on go off within
+        twice the shortest time below. May be after midnight.
+      default: "23:00:00"
+      selector:
+        time:
+    min_minutes:
+      name: Shortest time on or off
+      description: >
+        The lights are decided afresh every one to two times this many minutes.
+      default: 20
+      selector:
+        number:
+          min: 1
+          max: 120
+          unit_of_measurement: min
+    min_weeks:
+      name: Weeks of learning needed
+      description: >
+        An hour of the week learned from fewer weeks than this leaves the lights
+        off.
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 8
+          unit_of_measurement: weeks
+
+mode: queued
+max: 20
+max_exceeded: silent
+
+variables:
+  area: !input area
+  lights: !input lights
+  memory: !input memory
+  away: !input away
+  sun_elevation: !input sun_elevation
+  earliest: !input earliest
+  latest: !input latest
+  min_minutes: !input min_minutes
+  min_weeks: !input min_weeks
+
+triggers:
+  - trigger: time_pattern
+    minutes: "/1"
+    id: tick
+  - trigger: homeassistant
+    event: start
+    id: tick
+  - trigger: state
+    entity_id: !input away
+    id: away
+  # Only real on/off changes: a light dropping off the network and coming back,
+  # or being restored after a restart, isn't somebody using it.
+  - trigger: state
+    entity_id: !input lights
+    from: "on"
+    to: "off"
+    id: light
+  - trigger: state
+    entity_id: !input lights
+    from: "off"
+    to: "on"
+    id: light
+
+# The memory helper reads "<when to decide next>|<one character per light>",
+# or is empty while somebody is home. 1: switched on here. x: somebody used it,
+# leave it alone. 0: neither.
+conditions:
+  - condition: template
+    value_template: >
+      {% set stored = states(memory) %}
+      {% set active = '|' in stored %}
+      {% set gone = is_state(away, 'on') or
+         (away.startswith('zone.') and is_state(away, '0')) %}
+      {% if trigger.id | default('tick') == 'light' or not gone %}
+        {{ active }}
+      {% else %}
+        {{ not active or now().timestamp() >= stored.split('|')[0] | float(0) }}
+      {% endif %}
+
+actions:
+  - variables:
+      stored: "{{ states(memory) }}"
+      active: "{{ '|' in stored }}"
+      gone: >
+        {{ is_state(away, 'on') or
+           (away.startswith('zone.') and is_state(away, '0')) }}
+      due: "{{ '|' in stored and stored.split('|')[0] | float(0) }}"
+      marks: >
+        {% set old = stored.split('|')[1] if '|' in stored else '' %}
+        {% set ns = namespace(marks='') %}
+        {% for light in lights %}
+          {% set ns.marks = ns.marks ~ (old[loop.index0:loop.index] or '0') %}
+        {% endfor %}
+        {{ "m" ~ ns.marks }}
+      held: >
+        {% set ns = namespace(held=[]) %}
+        {% for light in lights %}
+          {% if marks[loop.index] == '1' and is_state(light, 'on') %}
+            {% set ns.held = ns.held + [light] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.held }}
+  - choose:
+      # Somebody else switched one of the lights.
+      - conditions: "{{ trigger.id | default('tick') == 'light' }}"
+        sequence:
+          - condition: template
+            value_template: >
+              {% set mark = marks[lights.index(trigger.entity_id) + 1] %}
+              {{ active and
+                 ((trigger.to_state.state == 'off' and mark == '1') or
+                  (trigger.to_state.state == 'on' and mark == '0')) }}
+          - action: input_text.set_value
+            target:
+              entity_id: !input memory
+            data:
+              value: >
+                {% set at = lights.index(trigger.entity_id) + 1 %}
+                {{ stored.split('|')[0] }}|{{ marks[1:at] }}x{{ marks[at + 1:] }}
+      # Somebody is home: switch off what was switched on here, and forget.
+      - conditions: "{{ not gone }}"
+        sequence:
+          - condition: template
+            value_template: "{{ active }}"
+          # Forget first, so these changes aren't taken for somebody's.
+          - action: input_text.set_value
+            target:
+              entity_id: !input memory
+            data:
+              value: ""
+          - condition: template
+            value_template: "{{ held | count > 0 }}"
+          - action: homeassistant.turn_off
+            target:
+              entity_id: "{{ held }}"
+      # Everyone has just left: wait a random while before the first decision.
+      - conditions: "{{ not active }}"
+        sequence:
+          - action: input_text.set_value
+            target:
+              entity_id: !input memory
+            data:
+              value: >
+                {{ (now().timestamp() + 60 * range(1, min_minutes | int + 1) | random) | int
+                }}|{% for light in lights %}0{% endfor %}
+      # Time to decide again.
+      - conditions: "{{ now().timestamp() >= due | float(0) }}"
+        sequence:
+          - variables:
+              dark: >
+                {% set time = now().strftime('%H:%M:%S') %}
+                {% set in_hours = (earliest <= time < latest) if earliest <= latest
+                   else (time >= earliest or time < latest) %}
+                {{ in_hours and
+                   state_attr('sun.sun', 'elevation') | float(90) < sun_elevation }}
+              chance: 0
+          - if: "{{ dark }}"
+            then:
+              - action: area_occupancy.get_time_priors
+                data:
+                  area_id: !input area
+                response_variable: priors
+              - variables:
+                  # A new install reports 50% for every hour: only follow hours
+                  # that have been learned.
+                  chance: >
+                    {% set room = priors['areas'].values() | list | first %}
+                    {% set slot = room['current_slot'] %}
+                    {% set learned = room['global_prior'] is not none and
+                       room['data_points'].get(slot, 0) >= min_weeks %}
+                    {{ room['slots_baseline'].get(slot, 0) if learned else 0 }}
+          - variables:
+              wanted: "{{ range(0, 10000) | random < chance | float(0) * 10000 }}"
+              switch_on: >
+                {% set ns = namespace(found=[]) %}
+                {% for light in lights %}
+                  {% if wanted and marks[loop.index] != 'x' and is_state(light, 'off') %}
+                    {% set ns.found = ns.found + [light] %}
+                  {% endif %}
+                {% endfor %}
+                {{ ns.found }}
+              switch_off: "{{ held if not wanted else [] }}"
+              new_marks: >
+                {% set ns = namespace(marks='') %}
+                {% for light in lights %}
+                  {% set mark = marks[loop.index] %}
+                  {# Out of hours a new evening starts: forget who used what. #}
+                  {% if not dark and mark == 'x' %}
+                    {% set mark = '0' %}
+                  {% endif %}
+                  {% if mark != 'x' %}
+                    {% if light in switch_on %}
+                      {% set mark = '1' %}
+                    {% elif light in switch_off %}
+                      {% set mark = '0' %}
+                    {% endif %}
+                  {% endif %}
+                  {% set ns.marks = ns.marks ~ mark %}
+                {% endfor %}
+                {{ "m" ~ ns.marks }}
+          # Write before switching, so these changes are recognised as ours.
+          - action: input_text.set_value
+            target:
+              entity_id: !input memory
+            data:
+              value: >
+                {% set low = min_minutes | int %}
+                {{ (now().timestamp() + 60 * range(low, 2 * low + 1) | random) | int
+                }}|{{ new_marks[1:] }}
+          - if: "{{ switch_on | count > 0 }}"
+            then:
+              - action: homeassistant.turn_on
+                target:
+                  entity_id: "{{ switch_on }}"
+          - if: "{{ switch_off | count > 0 }}"
+            then:
+              - action: homeassistant.turn_off
+                target:
+                  entity_id: "{{ switch_off }}"
