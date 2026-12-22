@@ -451,7 +451,7 @@ function panel(el, floor) {
     const { off, redraw: again } = choicesFor(el._plan, floor.id);
     const picked = again.find((r) => `room:${r.id}` === trace.what);
     const outside = picked ? leftOutside(el._plan.placements, planFloor(el._plan.building, floor.id)?.id, planFloor(el._plan.building, floor.id)?.rooms.find((r) => r.id === picked.id).points, trace.points) : 0;
-    const devices = outside ? ` ${outside} device${outside === 1 ? "" : "s"} will be outside it.` : "";
+    const devices = outside ? ` ${outside} device${outside === 1 ? "" : "s"} will be outside it, and no longer count${outside === 1 ? "s" : ""} as in this room.` : "";
     const group = (label, options) => (options ? `<optgroup label="${label}">${options}</optgroup>` : "");
     body = `<div class="what">What is this room?</div>
       <label>Area<select name="trace-what">

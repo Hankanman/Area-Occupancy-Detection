@@ -319,9 +319,9 @@ test("replacing a room says how many of its devices will be outside", () => {
   assert.equal(leftOutside(placements, "g", square, now), 2);
   const el = element(closed({ what: "room:k", points: now }));
   el._plan.placements = placements;
-  assert.match(traceLayer.below(el, { id: "g" }), /2 devices will be outside it/);
+  assert.match(traceLayer.below(el, { id: "g" }), /2 devices will be outside it, and no longer count as in this room\./);
   el._plan.placements = placements.slice(0, 2);
-  assert.match(traceLayer.below(el, { id: "g" }), /1 device will be outside it/);
+  assert.match(traceLayer.below(el, { id: "g" }), /1 device will be outside it, and no longer counts as in this room\./);
   el._plan.placements = [];
   assert.doesNotMatch(traceLayer.below(el, { id: "g" }), /outside it/);
 });
@@ -383,4 +383,90 @@ test("a lost connection is said in words to whoever shows the refusal", async ()
   };
   await Page.prototype._changePlan.call(page, { type: "x" }, 1);
   assert.match(said, /connection to Home Assistant dropped/);
+});
+
+// --- Breakages the review found unproved (#942) ---
+
+test("another save's refusal isn't taken as the drawing's, and Done ends it", async () => {
+  const Plan = await elements();
+  const el = Object.assign(new Plan(), { _render() {}, _outlines: true });
+  el._trace = closed({ seq: 7, sent: {} });
+  el.outlineRefused("No", 8);
+  assert.deepEqual([el._trace.note, el._trace.sent], [undefined, {}]);
+  el.outlines = false;
+  assert.equal(el._trace, null);
+});
+
+test("a redrawn room closes the drawing too, and `traced` doesn't reach the server", async () => {
+  await elements();
+  await import(`${PANEL}/area-occupancy-panel.js`);
+  const Page = globalThis.customElements.get("area-occupancy-panel");
+  const [saved, sent] = [[], []];
+  const page = {
+    _plan: {},
+    _planElement: () => ({ roomSaved: (...args) => saved.push(args) }),
+    _changePlan: async (message, seq, keep) => (sent.push(message), keep({ room_id: "k" })),
+  };
+  await Page.prototype._saveOutline.call(page, { room_id: "k", points: square, traced: true, seq: 3 });
+  assert.deepEqual(saved, [["k", 3]]);
+  assert.ok(!("traced" in sent[0]));
+  // A shape dragged in the editor keeps its own selection and focus.
+  await Page.prototype._saveOutline.call(page, { room_id: "k", points: square, seq: 4 });
+  assert.equal(saved.length, 1);
+});
+
+test("a corner pressed near another room's wall goes onto it", () => {
+  const el = fresh();
+  press(el, 2.08, 4);
+  assert.deepEqual(el._trace.points, [[2, 4]]);
+});
+
+test("a closed outline takes no more corners, and a key's click places none", () => {
+  const el = element(closed());
+  press(el, 8, 8);
+  assert.equal(el._trace.points.length, 3);
+  const open = fresh();
+  press(open, 8, 8, { detail: 0 });
+  assert.equal(open._trace.points.length, 0);
+});
+
+test("a typed name survives a redraw, and a press on the drawing stops at it", () => {
+  const el = element(closed({ name: "" }));
+  const field = { value: "Pant", getAttribute: () => "trace-name" };
+  const event = on({ '[name="trace-name"]': field });
+  assert.equal(traceLayer.input(el, event), true);
+  assert.match(traceLayer.below(el, { id: "g" }), /value="Pant"/);
+  const list = ".room, .o-wall, .o-corner, .o-opening";
+  assert.equal(traceLayer.pointerdown(el, on({ [`${SURFACE}, ${list}`]: {} })), true);
+  assert.equal(traceLayer.pointerdown(el, on({})), false);
+});
+
+test("Enter held down does nothing more", () => {
+  const el = fresh();
+  key(el, "ArrowRight");
+  key(el, "Enter", { repeat: true });
+  assert.equal(el._trace.points.length, 0);
+});
+
+test("the first corner catches a press only from three corners up", () => {
+  const el = fresh();
+  press(el, 0, 3);
+  press(el, 2, 5, { shiftKey: true });
+  press(el, 0.12, 3.12, { shiftKey: true });
+  assert.deepEqual([el._trace.closed, el._trace.points.at(-1)], [false, [0.12, 3.12]]);
+});
+
+test("how near the first corner closes follows the zoom", () => {
+  for (const [scale, closes] of [["1", false], ["0.5", true]]) {
+    const el = fresh();
+    const find = el.shadowRoot.querySelector;
+    el.shadowRoot.querySelector = (s) => {
+      const node = find(s);
+      if (s.startsWith(".plan")) node.dataset.scale = scale;
+      return node;
+    };
+    for (const [x, z] of [[0, 3], [2, 3], [2, 5]]) press(el, x, z);
+    press(el, 0.3, 3.0, { shiftKey: true });
+    assert.equal(el._trace.closed, closes, scale);
+  }
 });
