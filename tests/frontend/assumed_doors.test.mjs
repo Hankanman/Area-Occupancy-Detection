@@ -147,5 +147,9 @@ test("Auto arrange says it forgets the doors deleted", async () => {
   await import(`${panel}/area-occupancy-panel.js`);
   const losses = (data) => Object.assign(Object.create(defined.get("area-occupancy-panel").prototype), { _plan: { data } })._arrangeLosses();
   assert.equal(losses({}), "");
-  assert.match(losses({ decided_doors: [["hall", "lounge"]] }), /which assumed doors not to draw/);
+  assert.match(losses({ decided_doors: [["hall", "lounge"]] }), /^your choice of which assumed doors to leave out$/);
+  assert.equal(
+    losses({ rooms: { hall: [0, 0, 1, 1], lounge: [0, 0, 1, 1] }, measured: ["hall"], decided_doors: [["hall", "lounge"]] }),
+    "1 measurement, the saved places of 2 rooms and your choice of which assumed doors to leave out"
+  );
 });

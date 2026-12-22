@@ -3071,10 +3071,11 @@ class AreaOccupancyPanel extends HTMLElement {
     const measured = data?.measured?.length ?? 0;
     const n = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
     // It forgets the deleted assumed doors too (#1013): they come back.
-    const deleted = data?.decided_doors?.length ? "the record of which assumed doors not to draw" : "";
+    const deleted = data?.decided_doors?.length ? "your choice of which assumed doors to leave out" : "";
     return [measured ? n(measured, "measurement") : "", rooms ? `the saved place${rooms === 1 ? "" : "s"} of ${n(rooms, "room")}` : "", deleted]
       .filter(Boolean)
-      .join(" and ");
+      .join(", ")
+      .replace(/, ([^,]*)$/, " and $1");
   }
 
   _arrangeQuestion(losses) {
