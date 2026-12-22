@@ -27,6 +27,10 @@ from custom_components.area_occupancy.panel_osm import (
     USER_AGENT,
     ws_osm_forget,
 )
+from homeassistant.components.met.const import (
+    DEFAULT_HOME_LATITUDE as DEFAULT_LAT,
+    DEFAULT_HOME_LONGITUDE as DEFAULT_LON,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -38,11 +42,16 @@ LOOKUP = f"{DOMAIN}/floor_plan/osm_lookup"
 def _reply(number: str = "7") -> dict[str, Any]:
     frame = Frame(LAT, LON)
     corners = [(-4, -3), (4, -3), (4, 3), (-4, 3), (-4, -3)]
-    geometry = [
-        dict(zip(("lat", "lon"), frame.to_degrees(*c), strict=True)) for c in corners
-    ]
-    tags = {"building": "house", "addr:housenumber": number}
-    return {"elements": [{"type": "way", "tags": tags, "geometry": geometry}]}
+    ring = [list(reversed(frame.to_degrees(*c))) for c in corners]
+    return {
+        "osm_type": "way",
+        "category": "building",
+        "type": "house",
+        "name": "",
+        "address": {"house_number": number, "road": "Nowhere Road", "postcode": "ZZ1"},
+        "extratags": {},
+        "geojson": {"type": "Polygon", "coordinates": [ring]},
+    }
 
 
 @pytest.fixture
@@ -80,34 +89,46 @@ async def test_look_up_accept_and_remove(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.DEBUG, "custom_components.area_occupancy")
-    aioclient_mock.post(DEFAULT_SERVER, json=_reply())
+    aioclient_mock.get(DEFAULT_SERVER, json=_reply())
+    assert DEFAULT_SERVER == "https://nominatim.openstreetmap.org/reverse"
     # Loading the plan sends nothing.
     await send(f"{DOMAIN}/floor_plan")
     assert aioclient_mock.call_count == 0
 
     reply = await send(LOOKUP, consent=True)
     assert aioclient_mock.call_count == 1
-    _, url, data, headers = aioclient_mock.mock_calls[0]
-    assert str(url) == DEFAULT_SERVER
-    assert "(around:60,-42.1235,-123.6543)" in data["data"]
-    # The exact place is nowhere in what was sent.
-    sent = f"{url} {data} {headers}"
-    assert "42.12345" not in sent
-    assert "123.6543" + "2" not in sent
+    method, url, data, headers = aioclient_mock.mock_calls[0]
+    assert method == "GET"
+    assert str(url.with_query(None)) == DEFAULT_SERVER
+    assert data is None
+    assert dict(url.query) == {
+        "lat": "-42.12346",
+        "lon": "-123.65432",
+        "format": "jsonv2",
+        "zoom": "18",
+        "layer": "address",
+        "polygon_geojson": "1",
+        "extratags": "1",
+        "addressdetails": "1",
+    }
     assert headers == {"User-Agent": USER_AGENT}
     assert USER_AGENT.startswith("AreaOccupancyDetection/")
     result = reply["result"]
     assert result["attribution"] == "© OpenStreetMap contributors"
-    (candidate,) = result["candidates"]
+    candidate = result["building"]
     assert candidate["house_number"] == "7"
-    assert candidate["candidate_id"] == 0
     assert "anchor" not in candidate
-    assert "-42." not in json.dumps(reply)
+    # The corners to draw on the map, as latitude and longitude.
+    assert len(candidate["outline"]) == len(candidate["points"])
+    for lat, lon in candidate["outline"]:
+        assert (lat, lon) == pytest.approx((LAT, LON), abs=0.0002)
+    # Of the address, only the number goes on.
+    assert "Nowhere" not in json.dumps(reply)
+    assert "ZZ1" not in json.dumps(reply)
 
     reply = await send(
         f"{DOMAIN}/floor_plan/osm_accept",
         lookup_id=result["lookup_id"],
-        candidate_id=0,
     )
     assert reply["result"]["outline"]["attribution"]
     building = (await send(f"{DOMAIN}/floor_plan"))["result"]["building"]
@@ -138,6 +159,7 @@ async def test_look_up_accept_and_remove(
     assert aioclient_mock.call_count == 1
     assert "42.12" not in caplog.text
     assert "123.65" not in caplog.text
+    assert "Nowhere" not in caplog.text
 
 
 @pytest.mark.parametrize("consent", [{}, {"consent": False}])
@@ -155,7 +177,7 @@ async def test_only_an_admin_may(
     hass_admin_user.groups = []
     for type_, more in (
         (LOOKUP, {"consent": True}),
-        (f"{DOMAIN}/floor_plan/osm_accept", {"lookup_id": "x", "candidate_id": 0}),
+        (f"{DOMAIN}/floor_plan/osm_accept", {"lookup_id": "x"}),
         (f"{DOMAIN}/floor_plan/osm_remove", {}),
     ):
         assert (await send(type_, **more))["error"]["code"] == "unauthorized"
@@ -169,25 +191,25 @@ async def test_a_neonplan_plan_is_left_alone(send: Any, aioclient_mock: Any) -> 
     ):
         for type_, more in (
             (LOOKUP, {"consent": True}),
-            (f"{DOMAIN}/floor_plan/osm_accept", {"lookup_id": "x", "candidate_id": 0}),
+            (f"{DOMAIN}/floor_plan/osm_accept", {"lookup_id": "x"}),
         ):
             assert (await send(type_, **more))["error"]["code"] == "read_only"
     assert aioclient_mock.call_count == 0
 
 
 async def test_a_picked_point_and_server(send: Any, aioclient_mock: Any) -> None:
-    server = "https://overpass.example.test/api/interpreter"
-    aioclient_mock.post(server, json=_reply())
+    server = "https://nominatim.example.test/reverse"
+    aioclient_mock.get(server, json=_reply())
     reply = await send(LOOKUP, consent=True, server=server, latitude=LAT, longitude=LON)
     assert reply["success"]
-    assert str(aioclient_mock.mock_calls[0][1]) == server
+    assert str(aioclient_mock.mock_calls[0][1].with_query(None)) == server
 
 
 @pytest.mark.parametrize(
     ("more", "code"),
     [
-        ({"server": "http://overpass.example.test/"}, "invalid_server"),
-        ({"server": "https://user:pw@overpass.example.test/"}, "invalid_server"),
+        ({"server": "http://nominatim.example.test/"}, "invalid_server"),
+        ({"server": "https://user:pw@nominatim.example.test/"}, "invalid_server"),
         ({"server": "https://"}, "invalid_server"),
         ({"server": "https://[bad"}, "invalid_server"),
         ({"server": 4}, "invalid_server"),
@@ -205,15 +227,6 @@ async def test_bad_input_sends_nothing(
     assert aioclient_mock.call_count == 0
 
 
-async def test_no_home_location(
-    hass: HomeAssistant, send: Any, aioclient_mock: Any
-) -> None:
-    hass.config.latitude = hass.config.longitude = 0
-    reply = await send(LOOKUP, consent=True)
-    assert reply["error"]["code"] == "no_home_location"
-    assert aioclient_mock.call_count == 0
-
-
 @pytest.mark.parametrize(
     ("answer", "code"),
     [
@@ -221,20 +234,17 @@ async def test_no_home_location(
         ({"exc": TimeoutError()}, "cannot_connect"),
         ({"status": 302}, "cannot_connect"),
         ({"status": 500, "text": f"{LAT}"}, "cannot_connect"),
+        ({"status": 403}, "server_busy"),
         ({"status": 429}, "server_busy"),
-        ({"status": 504}, "server_busy"),
-        ({"text": "<html>"}, "unreadable_reply"),
+        # What a broken server answers, with a 200.
+        ({"text": "<html>Internal error</html>"}, "unreadable_reply"),
         ({"text": "[" * 100_000}, "unreadable_reply"),
-        ({"json": {"no": "elements"}}, "unreadable_reply"),
-        # Valid JSON, so only its size can refuse it.
-        (
-            {"json": {"elements": [], "pad": "x" * MAX_REPLY_BYTES}},
-            "unreadable_reply",
-        ),
-        ({"json": {"elements": []}}, "nothing_found"),
-        ({"json": {"elements": [], "remark": "runtime error"}}, "server_busy"),
-        # Buildings or not, a remark means some are missing.
-        ({"json": {**_reply(), "remark": "runtime error"}}, "server_busy"),
+        ({"json": []}, "unreadable_reply"),
+        ({"json": {"error": {"code": 400}}}, "unreadable_reply"),
+        # Valid JSON and a house, so only its size can refuse it.
+        ({"json": {**_reply(), "pad": "x" * MAX_REPLY_BYTES}}, "unreadable_reply"),
+        ({"json": {"error": "Unable to geocode"}}, "nothing_found"),
+        ({"json": {**_reply(), "category": "highway"}}, "nothing_found"),
     ],
 )
 async def test_failures_are_plain_and_not_retried(
@@ -244,7 +254,7 @@ async def test_failures_are_plain_and_not_retried(
     answer: dict[str, Any],
     code: str,
 ) -> None:
-    aioclient_mock.post(DEFAULT_SERVER, **answer)
+    aioclient_mock.get(DEFAULT_SERVER, **answer)
     reply = await send(LOOKUP, consent=True)
     assert reply["error"]["code"] == code
     assert "42" not in reply["error"]["message"].replace("429", "")
@@ -264,35 +274,90 @@ async def test_one_lookup_at_a_time(
 
 async def test_a_stale_choice_is_refused(send: Any, aioclient_mock: Any) -> None:
     accept = f"{DOMAIN}/floor_plan/osm_accept"
-    reply = await send(accept, lookup_id="x", candidate_id=0)
-    assert reply["error"]["code"] == "not_found"
-    aioclient_mock.post(DEFAULT_SERVER, json=_reply())
+    assert (await send(accept, lookup_id="x"))["error"]["code"] == "not_found"
+    aioclient_mock.get(DEFAULT_SERVER, json=_reply())
     lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
-    for more in (
-        {"lookup_id": "x", "candidate_id": 0},
-        {"lookup_id": lookup_id, "candidate_id": 1},
-    ):
-        assert (await send(accept, **more))["error"]["code"] == "not_found"
-    # -1 would be the last of the list.
-    reply = await send(accept, lookup_id=lookup_id, candidate_id=-1)
-    assert reply["error"]["code"] == "invalid_format"
+    assert (await send(accept, lookup_id="x"))["error"]["code"] == "not_found"
     # A second lookup replaces the first.
     newer = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
-    reply = await send(accept, lookup_id=lookup_id, candidate_id=0)
+    reply = await send(accept, lookup_id=lookup_id)
     assert reply["error"]["code"] == "not_found"
-    assert (await send(accept, lookup_id=newer, candidate_id=0))["success"]
+    assert (await send(accept, lookup_id=newer))["success"]
     # Once accepted, nothing is held.
-    reply = await send(accept, lookup_id=newer, candidate_id=0)
+    reply = await send(accept, lookup_id=newer)
     assert reply["error"]["code"] == "not_found"
+
+
+async def test_the_same_spot_is_asked_about_once(
+    send: Any, aioclient_mock: Any
+) -> None:
+    aioclient_mock.get(DEFAULT_SERVER, json=_reply())
+    first = (await send(LOOKUP, consent=True))["result"]
+    # The same to about a metre, so the same request.
+    again = await send(LOOKUP, consent=True, latitude=LAT - 0.000001, longitude=LON)
+    assert again["result"]["building"] == first["building"]
+    assert aioclient_mock.call_count == 1
+    assert (await send(ACCEPT, lookup_id=again["result"]["lookup_id"]))["success"]
+    # Accepting is being done: nothing is kept.
+    await send(LOOKUP, consent=True)
+    assert aioclient_mock.call_count == 2
+    # So is Cancel.
+    await send(FORGET)
+    await send(LOOKUP, consent=True)
+    assert aioclient_mock.call_count == 3
+    # Another server is another question.
+    other = "https://nominatim.example.test/reverse"
+    aioclient_mock.get(other, json=_reply())
+    await send(LOOKUP, consent=True, server=other)
+    assert aioclient_mock.call_count == 4
+
+
+async def test_nothing_found_is_remembered_and_leaves_nothing_to_accept(
+    send: Any, aioclient_mock: Any
+) -> None:
+    server = "https://nominatim.example.test/reverse"
+    aioclient_mock.get(DEFAULT_SERVER, json=_reply())
+    aioclient_mock.get(server, json={"error": "Unable to geocode"})
+    lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
+    for _ in range(2):
+        reply = await send(LOOKUP, consent=True, server=server)
+        assert reply["error"]["code"] == "nothing_found"
+    assert aioclient_mock.call_count == 2
+    assert (await send(ACCEPT, lookup_id=lookup_id))["error"]["code"] == "not_found"
+
+
+@pytest.mark.parametrize("home", [(0, 0), (DEFAULT_LAT, DEFAULT_LON)])
+async def test_a_home_nobody_set_is_not_looked_up(
+    hass: HomeAssistant, send: Any, aioclient_mock: Any, home: tuple[float, float]
+) -> None:
+    hass.config.latitude, hass.config.longitude = home
+    reply = await send(LOOKUP, consent=True)
+    assert reply["error"]["code"] == "no_home_location"
+    assert aioclient_mock.call_count == 0
+    # A click on the map is still a place to ask about.
+    aioclient_mock.get(DEFAULT_SERVER, json=_reply())
+    assert (await send(LOOKUP, consent=True, latitude=LAT, longitude=LON))["success"]
+
+
+async def test_requests_are_a_second_apart(send: Any, aioclient_mock: Any) -> None:
+    aioclient_mock.get(DEFAULT_SERVER, json=_reply())
+    with patch(
+        "custom_components.area_occupancy.panel_osm.asyncio.sleep", AsyncMock()
+    ) as sleep:
+        await send(LOOKUP, consent=True)
+        sleep.assert_not_awaited()
+        await send(LOOKUP, consent=True, latitude=LAT + 0.001, longitude=LON)
+    sleep.assert_awaited_once()
+    assert 0 < sleep.await_args_list[0].args[0] <= 1
 
 
 async def test_remove_works_under_neonplan_and_forgets_the_lookup(
     send: Any, aioclient_mock: Any
 ) -> None:
-    aioclient_mock.post(DEFAULT_SERVER, json=_reply())
+    aioclient_mock.get(DEFAULT_SERVER, json=_reply())
     accept = f"{DOMAIN}/floor_plan/osm_accept"
     lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
-    assert (await send(accept, lookup_id=lookup_id, candidate_id=0))["success"]
+    assert (await send(accept, lookup_id=lookup_id))["success"]
     lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
     with patch(
         "custom_components.area_occupancy.panel_floor_plan._neonplan",
@@ -301,28 +366,28 @@ async def test_remove_works_under_neonplan_and_forgets_the_lookup(
         assert (await send(f"{DOMAIN}/floor_plan/osm_remove"))["success"]
     building = (await send(f"{DOMAIN}/floor_plan"))["result"]["building"]
     assert "osm_outline" not in building
-    reply = await send(accept, lookup_id=lookup_id, candidate_id=0)
+    reply = await send(accept, lookup_id=lookup_id)
     assert reply["error"]["code"] == "not_found"
 
 
 async def test_redirects_are_not_followed(send: Any) -> None:
     session = Mock()
-    session.post.side_effect = aiohttp.ClientError
+    session.get.side_effect = aiohttp.ClientError
     with patch(
         "custom_components.area_occupancy.panel_osm.async_get_clientsession",
         return_value=session,
     ):
         assert (await send(LOOKUP, consent=True))["error"]["code"] == "cannot_connect"
-    session.post.assert_called_once()
-    assert session.post.call_args.kwargs["allow_redirects"] is False
-    assert session.post.call_args.kwargs["timeout"].total == 30
+    session.get.assert_called_once()
+    assert session.get.call_args.kwargs["allow_redirects"] is False
+    assert session.get.call_args.kwargs["timeout"].total == 30
 
 
 @pytest.mark.parametrize(
     ("command", "more"),
     [
         (LOOKUP, {"consent": True}),
-        (f"{DOMAIN}/floor_plan/osm_accept", {"lookup_id": "x", "candidate_id": 0}),
+        (f"{DOMAIN}/floor_plan/osm_accept", {"lookup_id": "x"}),
         (f"{DOMAIN}/floor_plan/osm_remove", {}),
         (f"{DOMAIN}/floor_plan/osm_forget", {}),
     ],
@@ -353,10 +418,10 @@ FORGET = f"{DOMAIN}/floor_plan/osm_forget"
 
 
 async def test_cancel_drops_the_held_lookup(send: Any, aioclient_mock: Any) -> None:
-    aioclient_mock.post(DEFAULT_SERVER, json=_reply())
+    aioclient_mock.get(DEFAULT_SERVER, json=_reply())
     lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
     assert (await send(FORGET))["success"]
-    reply = await send(ACCEPT, lookup_id=lookup_id, candidate_id=0)
+    reply = await send(ACCEPT, lookup_id=lookup_id)
     assert reply["error"]["code"] == "not_found"
 
 
@@ -370,22 +435,22 @@ async def test_cancel_while_looking_keeps_nothing(
 
     with patch("custom_components.area_occupancy.panel_osm._fetch", fetch):
         lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
-    reply = await send(ACCEPT, lookup_id=lookup_id, candidate_id=0)
+    reply = await send(ACCEPT, lookup_id=lookup_id)
     assert reply["error"]["code"] == "not_found"
 
 
 async def test_a_held_lookup_is_dropped_after_ten_minutes(
     hass: HomeAssistant, send: Any, aioclient_mock: Any
 ) -> None:
-    aioclient_mock.post(DEFAULT_SERVER, json=_reply())
+    aioclient_mock.get(DEFAULT_SERVER, json=_reply())
     lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=590))
     await hass.async_block_till_done()
-    assert hass.data[f"{DOMAIN}_osm_lookup"][0] == lookup_id
+    assert hass.data[f"{DOMAIN}_osm_lookup"].lookup_id == lookup_id
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=601))
     await hass.async_block_till_done()
     assert f"{DOMAIN}_osm_lookup" not in hass.data
-    reply = await send(ACCEPT, lookup_id=lookup_id, candidate_id=0)
+    reply = await send(ACCEPT, lookup_id=lookup_id)
     assert reply["error"]["code"] == "not_found"
 
 
@@ -393,7 +458,7 @@ async def test_a_held_lookup_is_dropped_after_ten_minutes(
 async def test_under_neonplan_an_admin_is_told_a_position_is_held(
     send: Any, aioclient_mock: Any, hass_admin_user: Any, admin: bool
 ) -> None:
-    aioclient_mock.post(DEFAULT_SERVER, json=_reply())
+    aioclient_mock.get(DEFAULT_SERVER, json=_reply())
     neon = patch(
         "custom_components.area_occupancy.panel_floor_plan._neonplan",
         AsyncMock(return_value=NeonPlanRead({"floors": []})),
@@ -401,7 +466,7 @@ async def test_under_neonplan_an_admin_is_told_a_position_is_held(
     with neon:
         assert "location_held" not in (await send(f"{DOMAIN}/floor_plan"))["result"]
     lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
-    assert (await send(ACCEPT, lookup_id=lookup_id, candidate_id=0))["success"]
+    assert (await send(ACCEPT, lookup_id=lookup_id))["success"]
     if not admin:
         hass_admin_user.groups = []
     with neon:
@@ -409,3 +474,14 @@ async def test_under_neonplan_an_admin_is_told_a_position_is_held(
     assert result.get("location_held", False) is admin
     # A flag, never the place.
     assert "-42." not in json.dumps(result)
+
+
+async def test_a_lookup_that_fails_leaves_nothing_to_accept(
+    send: Any, aioclient_mock: Any
+) -> None:
+    server = "https://nominatim.example.test/reverse"
+    aioclient_mock.get(DEFAULT_SERVER, json=_reply())
+    aioclient_mock.get(server, status=500)
+    lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
+    assert not (await send(LOOKUP, consent=True, server=server))["success"]
+    assert (await send(ACCEPT, lookup_id=lookup_id))["error"]["code"] == "not_found"

@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 
-from custom_components.area_occupancy.data import osm_outline
 from custom_components.area_occupancy.data.floor_plan import (
     MAX_ROOM_POINTS,
     OSM_ATTRIBUTION,
@@ -23,7 +22,6 @@ from custom_components.area_occupancy.data.floor_plan import (
 )
 from custom_components.area_occupancy.data.osm_geometry import (
     Frame,
-    area,
     contains_origin,
     simplify,
     square_north,
@@ -31,10 +29,10 @@ from custom_components.area_occupancy.data.osm_geometry import (
 )
 from custom_components.area_occupancy.data.osm_outline import (
     Candidate,
-    build_query,
-    candidates,
     parse_reply,
+    pick_building,
     remove_outline_from,
+    request_params,
     set_outline_from,
 )
 
@@ -42,27 +40,39 @@ from custom_components.area_occupancy.data.osm_outline import (
 SEA = (-42.0, -123.0)
 
 
-def _places(
+def _ring(
     corners: list[tuple[float, float]], at: tuple[float, float] = SEA
-) -> list[dict[str, float]]:
-    """Metres (east, north) of ``at`` as Overpass geometry."""
+) -> list[list[float]]:
+    """Metres (east, north) of ``at`` as a closed GeoJSON ring."""
     frame = Frame(*at)
-    return [
-        dict(zip(("lat", "lon"), frame.to_degrees(*c), strict=True)) for c in corners
-    ]
+    return [list(reversed(frame.to_degrees(*c))) for c in [*corners, corners[0]]]
+
+
+def _reply(
+    *rings: list[list[float]], multi: bool = False, **more: Any
+) -> dict[str, Any]:
+    """A reverse reply for a house: its rings are a Polygon's, or one a part."""
+    geometry: dict[str, Any] = (
+        {"type": "MultiPolygon", "coordinates": [[r] for r in rings]}
+        if multi
+        else {"type": "Polygon", "coordinates": list(rings)}
+    )
+    return {
+        "osm_type": "way",
+        "category": "building",
+        "type": "house",
+        "name": "",
+        "address": {"house_number": "7", "road": "Nowhere Road", "postcode": "ZZ1"},
+        "extratags": None,
+        "geojson": geometry,
+        **more,
+    }
 
 
 def _way(
-    corners: list[tuple[float, float]],
-    at: tuple[float, float] = SEA,
-    tags: dict[str, Any] | None = None,
+    corners: list[tuple[float, float]], at: tuple[float, float] = SEA
 ) -> dict[str, Any]:
-    geometry = _places([*corners, corners[0]], at)
-    return {
-        "type": "way",
-        "tags": {"building": "yes", **(tags or {})},
-        "geometry": geometry,
-    }
+    return _reply(_ring(corners, at))
 
 
 def _box(
@@ -86,12 +96,16 @@ def _bearing(
     return [(e * c + n * s, n * c - e * s) for e, n in corners]
 
 
-def _find(
-    elements: list[dict[str, Any]], at: tuple[float, float] = SEA
-) -> list[Candidate]:
-    footprints = parse_reply({"elements": elements})
-    assert footprints is not None
-    return candidates(footprints, *at)
+def _one(reply: object, at: tuple[float, float] = SEA) -> Candidate | None:
+    found = parse_reply(reply)
+    assert found is not None
+    return pick_building(found, *at)
+
+
+def _find(reply: object) -> list[Candidate]:
+    """The building as a list: of one, or of none."""
+    building = _one(reply)
+    return [] if building is None else [building]
 
 
 def _vincenty(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -177,14 +191,6 @@ def test_projection_directions_south_of_the_equator_and_across_180() -> None:
     assert east == pytest.approx(21.5, abs=0.1)
 
 
-def test_query_asks_for_buildings_with_their_geometry() -> None:
-    query = build_query(-42.0, -123.5)
-    assert query.startswith("[out:json][timeout:20]")
-    assert 'way["building"](around:60,-42.0000,-123.5000);' in query
-    assert 'relation["building"](around:60,-42.0000,-123.5000);' in query
-    assert query.endswith("out geom;")
-
-
 @pytest.mark.parametrize("north", [0.0, 90.0])
 def test_north_is_where_north_points_clockwise_from_up(north: float) -> None:
     # With north at 90 it points right: a place due north is drawn right.
@@ -194,7 +200,7 @@ def test_north_is_where_north_points_clockwise_from_up(north: float) -> None:
 
 def test_a_turned_house_is_squared_with_the_smallest_turn() -> None:
     # A house whose long walls run 30 degrees east of north.
-    (found,) = _find([_way(_bearing(_box(6, 12), 30))])
+    (found,) = _find(_way(_bearing(_box(6, 12), 30)))
     # North points 30 degrees anticlockwise from up, not 60 clockwise.
     assert found.north == pytest.approx(330, abs=0.01)
     assert found.squared
@@ -202,15 +208,15 @@ def test_a_turned_house_is_squared_with_the_smallest_turn() -> None:
         pytest.approx(p, abs=0.002) for p in [[0, 0], [0, 12], [6, 0], [6, 12]]
     ]
     assert found.area_m2 == pytest.approx(72, abs=0.1)
-    assert found.contains_point
     # North up, the picker's view, the far end of the house is to the right.
-    top = min(found.map_points, key=lambda p: p[1])
-    assert top[0] > 0
+    frame = Frame(*SEA)
+    east, _ = max((frame.to_metres(*p) for p in found.outline), key=lambda p: p[1])
+    assert east > 0
 
 
 def test_the_anchor_is_the_plans_origin() -> None:
     corners = _bearing(_box(6, 12), 30)
-    (found,) = _find([_way(corners)])
+    (found,) = _find(_way(corners))
     east, north = Frame(*SEA).to_metres(*found.anchor)
     ((x, z),) = turn([(east, north)], found.north)
     drawn = [[a - x, b - z] for a, b in turn(corners, found.north)]
@@ -227,7 +233,7 @@ def test_a_round_building_has_no_direction(sides: int) -> None:
         for i in range(sides)
     ]
     assert square_north(ring) is None
-    (found,) = _find([_way(ring)])
+    (found,) = _find(_way(ring))
     assert (found.north, found.squared) == (0.0, False)
 
 
@@ -264,51 +270,6 @@ def test_simplify_never_moves_a_wall_far() -> None:
         assert abs(y - (ay + (by - ay) * (x - ax) / (bx - ax))) <= 0.06
 
 
-def test_relation_parts_are_joined_and_courtyards_dropped() -> None:
-    a, b, c, d = _places(_box(20, 16))
-    hole = _box(4, 4)
-
-    def member(role: str, *path: dict[str, float]) -> dict[str, Any]:
-        return {"type": "way", "role": role, "geometry": list(path)}
-
-    relation: dict[str, Any] = {
-        "type": "relation",
-        "tags": {"building": "house", "type": "multipolygon", "name": "Sea House"},
-        "members": [
-            member("outer", a, b),
-            # Out of order and backwards.
-            member("outer", a, d),
-            member("outer", c, b),
-            member("outer", c, d),
-            member("inner", *_places([*hole, hole[0]])),
-            {"type": "node", "role": "admin_centre"},
-        ],
-    }
-    (found,) = _find([relation])
-    assert len(found.points) == 4
-    assert found.area_m2 == pytest.approx(320, abs=0.1)
-    assert found.holes_dropped
-    assert found.name == "Sea House"
-
-    # A missing side leaves no building.
-    relation["members"] = relation["members"][:3]
-    assert _find([relation]) == []
-
-
-def test_candidates_nearest_first_with_the_one_around_the_point_first() -> None:
-    found = _find(
-        [
-            _way(_box(6, 6, east=30), tags={"addr:housenumber": "3"}),
-            _way(_box(6, 6, east=5), tags={"addr:housenumber": "2"}),
-            # Around the point, though its walls are further than number 2's.
-            _way(_box(30, 30), tags={"addr:housenumber": "1"}),
-        ]
-    )
-    assert [c.house_number for c in found] == ["1", "2", "3"]
-    assert [c.contains_point for c in found] == [True, False, False]
-    assert found[1].distance_m == pytest.approx(2)
-
-
 def _comb(teeth: int) -> list[tuple[float, float]]:
     """A simple outline with four corners a tooth, all of them real."""
     ring: list[tuple[float, float]] = [(0.0, 0.0), (teeth * 1.0, 0.0)]
@@ -318,9 +279,9 @@ def _comb(teeth: int) -> list[tuple[float, float]]:
 
 
 def test_no_more_corners_than_a_plan_holds() -> None:
-    assert len(_find([_way(_comb(40))])[0].points) <= MAX_ROOM_POINTS
+    assert len(_find(_way(_comb(40)))[0].points) <= MAX_ROOM_POINTS
     assert len(simplify(_comb(60), 0.1)) > MAX_ROOM_POINTS
-    assert _find([_way(_comb(60))]) == []
+    assert _find(_way(_comb(60))) == []
 
 
 @pytest.mark.parametrize(
@@ -334,59 +295,8 @@ def test_no_more_corners_than_a_plan_holds() -> None:
 def test_a_small_step_or_chamfer_does_not_lose_the_house(
     ring: list[tuple[float, float]],
 ) -> None:
-    (found,) = _find([_way([(e - 5, n - 4) for e, n in ring])])
+    (found,) = _find(_way([(e - 5, n - 4) for e, n in ring]))
     assert len(found.points) == 4
-
-
-def test_a_building_mapped_twice_is_listed_once() -> None:
-    way = _way(_box(8, 6), tags={"addr:housenumber": "4"})
-    ring = way["geometry"]
-    relation = {
-        "type": "relation",
-        "tags": {"building": "yes", "name": "Sea House"},
-        "members": [
-            {"type": "way", "role": "outer", "geometry": ring[2:] + ring[1:3]},
-            {"type": "way", "role": "inner", "geometry": ring},
-        ],
-    }
-    (found,) = _find([way, relation])
-    assert (found.house_number, found.name) == ("4", "Sea House")
-    assert found.holes_dropped
-
-
-def test_rings_that_touch_at_a_node_come_apart() -> None:
-    # Two squares sharing one corner, in halves and out of order.
-    a, b, c, d = _places([(0, 0), (-6, 0), (-6, -6), (0, -6)])
-    e, f, g = _places([(6, 0), (6, 6), (0, 6)])
-    members = [
-        {"type": "way", "role": "outer", "geometry": part}
-        for part in ([b, a, e], [f, g, a], [b, c, d], [e, f], [d, a])
-    ]
-    relation = {"type": "relation", "tags": {"building": "yes"}, "members": members}
-    assert [len(c.points) for c in _find([relation])] == [4, 4]
-
-
-def test_a_list_over_its_limit_is_dropped_not_cut() -> None:
-    geometry = _places([*_box(6, 6), _box(6, 6)[0]])
-    # Cut at the limit, each of these would still read as the building.
-    long_way = {
-        "type": "way",
-        "tags": {"building": "yes"},
-        "geometry": [*geometry, *[geometry[0]] * 500],
-    }
-    member = {"type": "way", "role": "outer", "geometry": geometry}
-    many_members = {
-        "type": "relation",
-        "tags": {"building": "yes"},
-        "members": [member, *[{"type": "node"}] * 100],
-    }
-    assert parse_reply({"elements": [long_way, many_members]}) == []
-
-
-def test_an_unclosed_way_is_refused() -> None:
-    way = _way(_box(6, 6))
-    way["geometry"] = way["geometry"][:-1]
-    assert parse_reply({"elements": [way]}) == []
 
 
 @pytest.mark.parametrize(
@@ -409,8 +319,8 @@ def test_contains_origin(ring: list[tuple[float, float]], inside: bool) -> None:
 
 def test_remove_puts_north_back() -> None:
     before = clean_building({"settings": {"north": 123.0}})
-    (first,) = _find([_way(_bearing(_box(6, 12), 30))])
-    (second,) = _find([_way(_bearing(_box(6, 12), 10))])
+    (first,) = _find(_way(_bearing(_box(6, 12), 30)))
+    (second,) = _find(_way(_bearing(_box(6, 12), 10)))
     plan = set_outline_from(set_outline_from(before, first), second)
     removed = remove_outline_from(plan)
     assert removed is not None
@@ -418,7 +328,7 @@ def test_remove_puts_north_back() -> None:
 
 
 def test_the_page_gets_only_the_outlines_allowed_keys() -> None:
-    (found,) = _find([_way(_box(6, 12))])
+    (found,) = _find(_way(_box(6, 12)))
     plan = set_outline_from(empty_building(), found)
     plan["osm_outline"]["anchor"] = [1, 2]
     assert set(for_page(plan)["osm_outline"]) == {
@@ -433,98 +343,6 @@ def test_the_page_gets_only_the_outlines_allowed_keys() -> None:
     }
 
 
-def test_unusable_shapes_are_left_out() -> None:
-    unclosed = _way(_box(6, 6))
-    unclosed["geometry"] = unclosed["geometry"][:-1]
-    # Lopsided, so its area is well over the smallest kept.
-    crossed = [(0.0, 0.0), (20.0, 10.0), (20.0, 0.0), (0.0, 4.0)]
-    assert area(crossed) > 50
-    bow = _way(crossed)
-    not_a_building = _way(_box(6, 6))
-    not_a_building["tags"] = {"building": "no"}
-    assert (
-        _find(
-            [
-                unclosed,
-                bow,
-                not_a_building,
-                _way(_box(2, 2)),
-                _way(_box(150, 150)),
-                _way(_comb(60)),
-                _way(_box(6, 6, east=900)),
-            ]
-        )
-        == []
-    )
-
-
-def test_the_far_side_of_the_earth_is_not_near() -> None:
-    footprints = parse_reply({"elements": [_way(_box(8, 8), at=(0.0, 150.0))]})
-    assert footprints
-    assert candidates(footprints, 0.0, -30.0) == []
-
-
-@pytest.mark.parametrize("reply", [None, 3, "x", [], {}, {"elements": {}}])
-def test_not_an_overpass_reply(reply: object) -> None:
-    assert parse_reply(reply) is None
-
-
-def test_hostile_replies_never_raise() -> None:
-    nan, huge = math.nan, 10**400
-    good = _places([*_box(6, 6), _box(6, 6)[0]])
-    bad_nodes: list[object] = [
-        None,
-        "x",
-        {"lat": nan, "lon": 1},
-        {"lat": huge, "lon": 1},
-        {"lat": True, "lon": 1},
-        {"lat": 1},
-        {"lat": 91, "lon": 1},
-    ]
-    elements: list[object] = [
-        None,
-        4,
-        {"type": "way", "tags": [], "geometry": good},
-        {"type": "way", "tags": {"building": ["x"]}, "geometry": "x"},
-        {"type": ["way"], "tags": {"building": "yes"}},
-        {"type": "way", "tags": {"building": "yes"}, "geometry": good * 500},
-        {"type": "relation", "tags": {"building": "yes"}, "members": [None, 3] * 999},
-        {
-            "type": "relation",
-            "tags": {"building": "yes"},
-            "members": [{"type": "way", "role": [], "geometry": [{}]}],
-        },
-        *(
-            {"type": "way", "tags": {"building": "yes"}, "geometry": [*good, bad]}
-            for bad in bad_nodes
-        ),
-    ]
-    footprints = parse_reply({"elements": elements})
-    assert footprints is not None
-    # Only the building whose value is odd but whose way can't be read is out.
-    assert candidates(footprints, *SEA) == []
-    assert len(parse_reply({"elements": [_way(_box(6, 6))] * 100_000}) or []) == 500
-
-
-def test_labels_are_bounded_and_printable() -> None:
-    (found,) = _find(
-        [
-            _way(
-                _box(6, 6),
-                tags={"name": "A\x00\ud800" + "b" * 200, "addr:housenumber": 7},
-            )
-        ]
-    )
-    assert found.name == "A" + "b" * 63
-    assert found.house_number is None
-    assert json.dumps(found.name).encode()
-
-
-def test_no_more_than_the_most_candidates() -> None:
-    elements = [_way(_box(4, 4, east=i)) for i in range(40)]
-    assert len(_find(elements)) == osm_outline.MAX_CANDIDATES
-
-
 def test_the_outline_survives_cleaning_and_moves_no_room() -> None:
     building = empty_building()
     building["floors"] = [
@@ -535,7 +353,7 @@ def test_the_outline_survives_cleaning_and_moves_no_room() -> None:
         }
     ]
     before = clean_building(building)
-    (found,) = _find([_way(_bearing(_box(6, 12), 30))])
+    (found,) = _find(_way(_bearing(_box(6, 12), 30)))
     plan = set_outline_from(before, found)
     assert plan["floors"] == before["floors"]
     assert plan["settings"]["north"] == found.north
@@ -566,20 +384,6 @@ def test_a_damaged_outline_is_dropped(outline: object) -> None:
     assert "osm_outline" not in clean_building({"osm_outline": outline})
 
 
-def test_only_buildings_within_reach_of_the_exact_place() -> None:
-    found = _find([_way(_box(4, 4, east=51.9)), _way(_box(4, 4, east=52.1))])
-    assert [c.distance_m for c in found] == [49.9]
-
-
-def test_the_circle_asked_for_covers_the_one_wanted() -> None:
-    """Rounding moves the point, never further than the wider circle allows."""
-    for lat in (0.00005, -42.12345, 59.99995):
-        query = build_query(lat, -123.65435)
-        radius, sent_lat, sent_lon = query.split("around:")[1].split(")")[0].split(",")
-        moved = _vincenty((lat, -123.65435), (float(sent_lat), float(sent_lon)))
-        assert moved + 50 <= float(radius)
-
-
 def _world(plan: dict[str, Any], point: list[float]) -> tuple[float, float]:
     """A point of the plan as a latitude and longitude."""
     ((east, north),) = turn([(point[0], point[1])], plan["settings"]["north"])
@@ -587,7 +391,7 @@ def _world(plan: dict[str, Any], point: list[float]) -> tuple[float, float]:
 
 
 def test_the_outline_is_centred_on_the_lowest_rooms_and_the_anchor_follows() -> None:
-    (found,) = _find([_way(_bearing(_box(6, 12), 30))])
+    (found,) = _find(_way(_bearing(_box(6, 12), 30)))
 
     def room(room_id: str, x: float, z: float, **more: Any) -> dict[str, Any]:
         points = [[x, z], [x + 4, z], [x + 4, z + 2], [x, z + 2]]
@@ -617,3 +421,156 @@ def test_the_outline_is_centred_on_the_lowest_rooms_and_the_anchor_follows() -> 
     for old, new in zip(before, after, strict=True):
         # The same corner of the house is still at the same place on Earth.
         assert _world(plan, new) == pytest.approx(_world(bare, old), abs=3e-7)
+
+
+def test_the_request_is_for_the_building_at_the_point_to_a_metre() -> None:
+    assert request_params(-42.1234567, -123.5) == {
+        "lat": "-42.12346",
+        "lon": "-123.50000",
+        "format": "jsonv2",
+        "zoom": "18",
+        "layer": "address",
+        "polygon_geojson": "1",
+        "extratags": "1",
+        "addressdetails": "1",
+    }
+
+
+def test_a_house_is_taken_with_its_number_and_nothing_else_of_the_address() -> None:
+    found = parse_reply(_way(_box(8, 6)))
+    assert found is not None
+    assert (found.house_number, found.name) == ("7", None)
+    assert "Nowhere" not in repr(found)
+    assert "ZZ1" not in repr(found)
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        # An office in a building, as Downing Street comes back.
+        {"category": "office", "extratags": {"building": "yes"}},
+        {"category": "building", "extratags": {}},
+    ],
+)
+def test_what_counts_as_a_building(more: dict[str, Any]) -> None:
+    assert _find(_reply(_ring(_box(8, 6)), **more))
+
+
+def _nowhere() -> dict[str, Any]:
+    """Replies that hold no building to show."""
+    line = {"type": "LineString", "coordinates": _ring(_box(8, 6))}
+    point = {"type": "Point", "coordinates": [-123.0, -42.0]}
+    pitch = _reply(_ring(_box(8, 6)), category="leisure", type="pitch")
+    return {
+        "open sea": {"error": "Unable to geocode"},
+        "a street": {**_way(_box(8, 6)), "geojson": line},
+        "a restaurant": {**_way(_box(8, 6)), "geojson": point},
+        "a football pitch": pitch,
+        "tagged as no building": {**pitch, "extratags": {"building": "no"}},
+        "too small": _way(_box(2, 2)),
+        "too large": _way(_box(150, 150)),
+        "too far": _way(_box(6, 6, east=60)),
+        "the far side of the Earth": _way(_box(8, 8), at=(42.0, 57.0)),
+        "an unclosed ring": _reply(_ring(_box(8, 6))[:-1]),
+        "a self-crossing one": _way([(0, 0), (20, 10), (20, 0), (0, 4)]),
+        "no rings": _reply(),
+    }
+
+
+@pytest.mark.parametrize("kind", list(_nowhere()))
+def test_what_is_not_a_house_is_nothing_found(kind: str) -> None:
+    assert _find(_nowhere()[kind]) == []
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [None, 3, "x", [], {}, {"error": {"code": 500}}, {"geojson": "x"}],
+)
+def test_not_a_reverse_reply(reply: object) -> None:
+    assert parse_reply(reply) is None
+
+
+def test_of_several_parts_the_one_around_the_point_else_the_nearest() -> None:
+    def parts(*boxes: list[tuple[float, float]]) -> dict[str, Any]:
+        return _reply(*(_ring(b) for b in boxes), multi=True)
+
+    near, around = _box(6, 6, east=8), _box(30, 30)
+    (found,) = _find(parts(near, around))
+    assert found.area_m2 == pytest.approx(900, abs=0.5)
+    (found,) = _find(parts(_box(6, 6, east=30), _box(8, 8, east=12)))
+    assert found.area_m2 == pytest.approx(64, abs=0.1)
+    # One too small for a house is passed over.
+    (found,) = _find(parts(_box(2, 2), near))
+    assert found.area_m2 == pytest.approx(36, abs=0.1)
+
+
+def test_within_reach_of_the_point() -> None:
+    assert _find(_way(_box(4, 4, east=51.9)))
+    assert _find(_way(_box(4, 4, east=52.1))) == []
+    # Far walls, but the point is inside them.
+    assert _find(_way(_box(60, 80, east=0)))
+
+
+def test_courtyards_are_dropped_and_said() -> None:
+    hole = _ring(_box(4, 4))
+    (found,) = _find(_reply(_ring(_box(20, 16)), hole))
+    assert (found.area_m2, found.holes_dropped) == (pytest.approx(320, abs=0.1), True)
+    assert not _find(_way(_box(20, 16)))[0].holes_dropped
+
+
+def test_labels_are_bounded_and_printable() -> None:
+    (found,) = _find(
+        _reply(
+            _ring(_box(6, 6)),
+            name="A\x00\ud800" + "b" * 200,
+            address={"house_number": 7},
+        )
+    )
+    assert found.name == "A" + "b" * 63
+    assert found.house_number is None
+    assert json.dumps(found.name).encode()
+    (found,) = _find(_reply(_ring(_box(6, 6)), address={"house_name": "Sea House"}))
+    assert found.name == "Sea House"
+
+
+def test_a_ring_over_its_limit_is_dropped_not_cut() -> None:
+    ring = _ring(_box(6, 6))
+    # Cut at the limit and closed, it would still read as the building.
+    assert _find(_reply([*[ring[0]] * 500, *ring[1:]])) == []
+    assert _find(_reply(*[ring] * 101, multi=True)) == []
+
+
+def test_hostile_replies_never_raise() -> None:
+    nan, huge = math.nan, 10**400
+    good = _ring(_box(6, 6))
+    bad: list[object] = [
+        None,
+        "x",
+        [],
+        [1],
+        [nan, 1],
+        [huge, 1],
+        [True, 1],
+        [181, 1],
+        [1, 91],
+        {"lat": 1},
+    ]
+    geometries: list[object] = [
+        {},
+        {"type": ["Polygon"]},
+        {"type": "Polygon"},
+        {"type": "Polygon", "coordinates": "x"},
+        {"type": "Polygon", "coordinates": [None]},
+        {"type": "MultiPolygon", "coordinates": [None, 3, [[]]]},
+        *({"type": "Polygon", "coordinates": [[*good, b, good[0]]]} for b in bad),
+    ]
+    for geometry in geometries:
+        reply = {**_way(_box(6, 6)), "geojson": geometry, "address": [], "name": 3}
+        assert _find(reply) == []
+    for more in ({"extratags": "x", "category": ["building"]}, {"address": None}):
+        _find({**_way(_box(6, 6)), **more})
+
+
+def test_the_far_side_of_the_earth_is_not_near() -> None:
+    # On the equator the other side projects onto the point itself.
+    assert _one(_way(_box(8, 8), at=(0.0, 30.0)), at=(0.0, -150.0)) is None

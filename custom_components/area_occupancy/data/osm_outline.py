@@ -1,4 +1,4 @@
-"""Buildings from an Overpass reply, as outlines for the floor plan (#948). Pure.
+"""The building in a Nominatim reply, as an outline for the floor plan (#948). Pure.
 
 The reply is a stranger's data: anything malformed is left out, never raised.
 See docs/docs/technical/floor-plan-format.md.
@@ -6,7 +6,7 @@ See docs/docs/technical/floor-plan-format.md.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import math
 from typing import Any, Final, cast
 
@@ -30,23 +30,20 @@ from .osm_geometry import (
 )
 from .plan_shapes import MIN_EDGE, outline_problem
 
+# Further than this from the point asked about, it isn't the house.
 SEARCH_RADIUS: Final = 50
-# The server is sent the place rounded (about 11 m), and asked for a circle
-# wide enough that nothing within SEARCH_RADIUS of the exact place is missed:
-# rounding moves it 7.9 m at the most.
-SENT_DECIMALS: Final = 4
-_ASKED_RADIUS: Final = 60
+# The server is sent the place rounded, to about 1 m: any coarser and a
+# terrace answers with next door.
+SENT_DECIMALS: Final = 5
 # A corner this close to the straight wall without it says nothing. No less
 # than the shortest wall a plan holds, or a small step drops the whole house.
 SIMPLIFY_TOLERANCE: Final = MIN_EDGE
-MAX_CANDIDATES: Final = 20
 _MIN_AREA: Final = 10.0
 _MAX_AREA: Final = 5000.0
 # No corner of a building near the point is further off than this.
 _MAX_REACH: Final = 1000.0
 # Bounds on the work a reply can ask for.
-_MAX_ELEMENTS: Final = 500
-_MAX_MEMBERS: Final = 100
+_MAX_PARTS: Final = 100
 _MAX_NODES: Final = 400
 _MAX_LABEL: Final = 64
 
@@ -56,27 +53,33 @@ type _Path = list[tuple[float, float]]
 
 @dataclass(frozen=True)
 class Footprint:
-    """One outer ring of one building, as OpenStreetMap has it."""
+    """One part of the building: its outer walls."""
 
     ring: _Path
-    house_number: str | None
-    name: str | None
     holes_dropped: bool
 
 
 @dataclass(frozen=True)
+class Found:
+    """What a reply holds that could be the house."""
+
+    # Empty when what was found isn't a building with an outline.
+    parts: list[Footprint]
+    house_number: str | None
+    name: str | None
+
+
+@dataclass(frozen=True)
 class Candidate:
-    """A building the user can pick."""
+    """The building the user is asked about."""
 
     # On its own plan: square to the page, from the top left of its box.
     points: list[list[float]]
-    # North up, around the searched point: to show the candidates together.
-    map_points: list[list[float]]
+    # The same corners as [latitude, longitude], to draw on a map.
+    outline: list[list[float]]
     north: float
     squared: bool
     area_m2: float
-    distance_m: float
-    contains_point: bool
     house_number: str | None
     name: str | None
     holes_dropped: bool
@@ -84,15 +87,18 @@ class Candidate:
     anchor: tuple[float, float]
 
 
-def build_query(lat: float, lon: float) -> str:
-    """The Overpass QL for the buildings around a point, with their geometry."""
-    place = f"{lat:.{SENT_DECIMALS}f},{lon:.{SENT_DECIMALS}f}"
-    around = f"(around:{_ASKED_RADIUS},{place})"
-    return (
-        "[out:json][timeout:20][maxsize:16777216];"
-        f'(way["building"]{around};relation["building"]{around};);'
-        "out geom;"
-    )
+def request_params(lat: float, lon: float) -> dict[str, str]:
+    """What Nominatim's ``reverse`` is asked: the building at a point."""
+    return {
+        "lat": f"{lat:.{SENT_DECIMALS}f}",
+        "lon": f"{lon:.{SENT_DECIMALS}f}",
+        "format": "jsonv2",
+        "zoom": "18",
+        "layer": "address",
+        "polygon_geojson": "1",
+        "extratags": "1",
+        "addressdetails": "1",
+    }
 
 
 def _mapping(value: object) -> dict[str, Any]:
@@ -114,50 +120,37 @@ def _degrees(value: object, limit: float) -> float | None:
     return float(value) if -limit <= value <= limit else None
 
 
-def _path(geometry: object) -> _Path | None:
-    """A way's places, or None if any of them can't be read."""
+def _ring(positions: object) -> _Path | None:
+    """A closed GeoJSON ring's places, or None if it can't be read."""
     path: _Path = []
-    for node in _list(geometry, _MAX_NODES):
-        lat = _degrees(_mapping(node).get("lat"), 90)
-        lon = _degrees(_mapping(node).get("lon"), 180)
+    for raw in _list(positions, _MAX_NODES):
+        # GeoJSON says longitude first.
+        position = _list(raw, 3)
+        if len(position) < 2:
+            return None
+        lon, lat = _degrees(position[0], 180), _degrees(position[1], 90)
         if lat is None or lon is None:
             return None
         path.append((lat, lon))
-    return path if len(path) >= 2 else None
+    return path if len(path) >= 4 and path[0] == path[-1] else None
 
 
-def _loops(chain: _Path) -> list[_Path]:
-    """A closed chain's simple rings: rings that touch at a node come apart."""
-    loops: list[_Path] = []
-    walked: _Path = []
-    for place in chain:
-        if place not in walked:
-            walked.append(place)
-            continue
-        at = walked.index(place)
-        if len(walked) - at >= 3:
-            loops.append(walked[at:])
-        del walked[at + 1 :]
-    return loops
-
-
-def _rings(parts: list[_Path]) -> list[_Path]:
-    """The closed rings the parts make, in whatever order and direction."""
-    rings: list[_Path] = []
-    left = list(parts)
-    while left:
-        chain = list(left.pop(0))
-        while chain[0] != chain[-1] and len(chain) <= _MAX_NODES:
-            for i, part in enumerate(left):
-                if chain[-1] in (part[0], part[-1]):
-                    chain += (part if part[0] == chain[-1] else part[::-1])[1:]
-                    del left[i]
-                    break
-            else:
-                break
-        if chain[0] == chain[-1] and len(chain) <= _MAX_NODES:
-            rings.extend(_loops(chain))
-    return rings
+def _footprints(geometry: dict[str, Any]) -> list[Footprint]:
+    """The outer walls in a Polygon or MultiPolygon; nothing from the rest."""
+    kind = geometry.get("type")
+    coordinates: object = geometry.get("coordinates")
+    if kind == "Polygon":
+        polygons: list[Any] = [coordinates]
+    elif kind == "MultiPolygon":
+        polygons = _list(coordinates, _MAX_PARTS)
+    else:
+        return []
+    found: list[Footprint] = []
+    for polygon in polygons:
+        rings = _list(polygon, _MAX_PARTS)
+        if rings and (ring := _ring(rings[0])) is not None:
+            found.append(Footprint(ring, len(rings) > 1))
+    return found
 
 
 def _label(value: object) -> str | None:
@@ -167,48 +160,33 @@ def _label(value: object) -> str | None:
     return "".join(c for c in value if c.isprintable()).strip()[:_MAX_LABEL] or None
 
 
-def parse_reply(reply: object) -> list[Footprint] | None:
-    """The reply's building footprints, or None if it isn't an Overpass reply."""
-    elements = _mapping(reply).get("elements")
-    if not isinstance(elements, list):
+def parse_reply(reply: object) -> Found | None:
+    """What a ``reverse`` reply holds, or None if it isn't one.
+
+    Only the outline, the house number and the name are taken: the rest of
+    the address is never kept.
+    """
+    result = _mapping(reply)
+    # Its answer for open sea, or anywhere else with nothing mapped.
+    if result.get("error") == "Unable to geocode":
+        return Found([], None, None)
+    geometry: object = result.get("geojson")
+    if not isinstance(geometry, dict):
         return None
-    found: list[Footprint] = []
-    for raw in cast("list[object]", elements)[:_MAX_ELEMENTS]:
-        element = _mapping(raw)
-        tags = _mapping(element.get("tags"))
-        if tags.get("building") in (None, "no"):
-            continue
-        parts: list[_Path] = []
-        holes = False
-        if element.get("type") == "way":
-            path = _path(element.get("geometry"))
-            # It has to close by itself: ``_rings`` drops one that doesn't.
-            if path is not None:
-                parts.append(path)
-        elif element.get("type") == "relation":
-            for item in _list(element.get("members"), _MAX_MEMBERS):
-                member = _mapping(item)
-                if member.get("type") != "way":
-                    continue
-                if member.get("role") == "inner":
-                    holes = True
-                elif member.get("role") in ("outer", ""):
-                    path = _path(member.get("geometry"))
-                    if path is not None:
-                        parts.append(path)
-        found.extend(
-            Footprint(
-                ring,
-                _label(tags.get("addr:housenumber")),
-                _label(tags.get("name")) or _label(tags.get("addr:housename")),
-                holes,
-            )
-            for ring in _rings(parts)
-        )
-    return found
+    tagged: object = _mapping(result.get("extratags")).get("building")
+    # A football pitch is a polygon too.
+    building = result.get("category") == "building" or tagged not in (None, "no")
+    address = _mapping(result.get("address"))
+    return Found(
+        _footprints(cast("dict[str, Any]", geometry)) if building else [],
+        _label(address.get("house_number")),
+        _label(result.get("name")) or _label(address.get("house_name")),
+    )
 
 
-def _candidate(footprint: Footprint, frame: Frame, world: Ring) -> Candidate | None:
+def _candidate(
+    footprint: Footprint, found: Found, frame: Frame, world: Ring
+) -> Candidate | None:
     """The footprint as a plan outline, or None if it can't be one."""
     ring = simplify(world, SIMPLIFY_TOLERANCE)
     size = area(ring)
@@ -228,24 +206,22 @@ def _candidate(footprint: Footprint, frame: Frame, world: Ring) -> Candidate | N
     lat, lon = frame.to_degrees(east, north_of)
     return Candidate(
         points=points,
-        map_points=[[to_mm(x), to_mm(z)] for x, z in turn(ring, 0.0)],
+        outline=[[round(d, 7) for d in frame.to_degrees(*p)] for p in ring],
         north=north,
         squared=squared is not None,
         area_m2=round(size, 1),
-        distance_m=round(distance_from_origin(ring), 1),
-        contains_point=contains_origin(ring),
-        house_number=footprint.house_number,
-        name=footprint.name,
+        house_number=found.house_number,
+        name=found.name,
         holes_dropped=footprint.holes_dropped,
         anchor=(round(lat, 7), round(lon, 7)),
     )
 
 
-def candidates(footprints: list[Footprint], lat: float, lon: float) -> list[Candidate]:
-    """The buildings around a point: any it is inside first, then nearest."""
+def pick_building(found: Found, lat: float, lon: float) -> Candidate | None:
+    """The part holding the point, else the nearest within reach; or None."""
     frame = Frame(lat, lon)
     near: list[tuple[bool, float, int, Footprint, Ring]] = []
-    for index, footprint in enumerate(footprints):
+    for index, footprint in enumerate(found.parts):
         # The far side of the Earth projects near too, so check through it first.
         if any(frame.chord(*p) > _MAX_REACH for p in footprint.ring):
             continue
@@ -263,22 +239,10 @@ def candidates(footprints: list[Footprint], lat: float, lon: float) -> list[Cand
         inside = contains_origin(world)
         if inside or distance <= SEARCH_RADIUS:
             near.append((not inside, distance, index, footprint, world))
-    # By outline: one building is often both a way and a relation.
-    found: dict[frozenset[tuple[float, ...]], Candidate] = {}
     for *_, footprint, world in sorted(near, key=lambda item: item[:3]):
-        if (candidate := _candidate(footprint, frame, world)) is None:
-            continue
-        outline = frozenset(tuple(point) for point in candidate.map_points)
-        if (same := found.get(outline)) is not None:
-            found[outline] = replace(
-                same,
-                house_number=same.house_number or candidate.house_number,
-                name=same.name or candidate.name,
-                holes_dropped=same.holes_dropped or candidate.holes_dropped,
-            )
-        elif len(found) < MAX_CANDIDATES:
-            found[outline] = candidate
-    return list(found.values())
+        if (candidate := _candidate(footprint, found, frame, world)) is not None:
+            return candidate
+    return None
 
 
 def _middle(points: list[list[float]]) -> tuple[float, float]:
