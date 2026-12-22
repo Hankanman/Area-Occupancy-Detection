@@ -22,17 +22,15 @@ from custom_components.area_occupancy.data.floor_plan import (
 )
 from custom_components.area_occupancy.data.osm_geometry import (
     Frame,
-    contains_origin,
     simplify,
     square_north,
     turn,
 )
 from custom_components.area_occupancy.data.osm_outline import (
-    Candidate,
-    parse_reply,
-    pick_building,
+    MAX_SENT_CORNERS,
+    Outline,
+    outline_from_corners,
     remove_outline_from,
-    request_params,
     set_outline_from,
 )
 
@@ -40,39 +38,16 @@ from custom_components.area_occupancy.data.osm_outline import (
 SEA = (-42.0, -123.0)
 
 
-def _ring(
-    corners: list[tuple[float, float]], at: tuple[float, float] = SEA
-) -> list[list[float]]:
-    """Metres (east, north) of ``at`` as a closed GeoJSON ring."""
-    frame = Frame(*at)
-    return [list(reversed(frame.to_degrees(*c))) for c in [*corners, corners[0]]]
-
-
-def _reply(
-    *rings: list[list[float]], multi: bool = False, **more: Any
-) -> dict[str, Any]:
-    """A reverse reply for a house: its rings are a Polygon's, or one a part."""
-    geometry: dict[str, Any] = (
-        {"type": "MultiPolygon", "coordinates": [[r] for r in rings]}
-        if multi
-        else {"type": "Polygon", "coordinates": list(rings)}
-    )
-    return {
-        "osm_type": "way",
-        "category": "building",
-        "type": "house",
-        "name": "",
-        "address": {"house_number": "7", "road": "Nowhere Road", "postcode": "ZZ1"},
-        "extratags": None,
-        "geojson": geometry,
-        **more,
-    }
-
-
 def _way(
     corners: list[tuple[float, float]], at: tuple[float, float] = SEA
 ) -> dict[str, Any]:
-    return _reply(_ring(corners, at))
+    """Corners as metres (east, north) of ``at``, as the page sends them."""
+    return {
+        "latitude": at[0],
+        "longitude": at[1],
+        "corners": [[east, -north] for east, north in corners],
+        "holes_dropped": False,
+    }
 
 
 def _box(
@@ -96,16 +71,10 @@ def _bearing(
     return [(e * c + n * s, n * c - e * s) for e, n in corners]
 
 
-def _one(reply: object, at: tuple[float, float] = SEA) -> Candidate | None:
-    found = parse_reply(reply)
-    assert found is not None
-    return pick_building(found, *at)
-
-
-def _find(reply: object) -> list[Candidate]:
-    """The building as a list: of one, or of none."""
-    building = _one(reply)
-    return [] if building is None else [building]
+def _find(sent: dict[str, Any]) -> list[Outline]:
+    """The outline as a list: of one, or of none."""
+    found = outline_from_corners(**sent)
+    return [] if found is None else [found]
 
 
 def _vincenty(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -207,11 +176,6 @@ def test_a_turned_house_is_squared_with_the_smallest_turn() -> None:
     assert sorted(found.points) == [
         pytest.approx(p, abs=0.002) for p in [[0, 0], [0, 12], [6, 0], [6, 12]]
     ]
-    assert found.area_m2 == pytest.approx(72, abs=0.1)
-    # North up, the picker's view, the far end of the house is to the right.
-    frame = Frame(*SEA)
-    east, _ = max((frame.to_metres(*p) for p in found.outline), key=lambda p: p[1])
-    assert east > 0
 
 
 def test_the_anchor_is_the_plans_origin() -> None:
@@ -297,24 +261,6 @@ def test_a_small_step_or_chamfer_does_not_lose_the_house(
 ) -> None:
     (found,) = _find(_way([(e - 5, n - 4) for e, n in ring]))
     assert len(found.points) == 4
-
-
-@pytest.mark.parametrize(
-    ("ring", "inside"),
-    [
-        (_box(4, 4), True),
-        (_box(4, 4, east=10), False),
-        (_box(4, 4, east=-10), False),
-        (_box(4, 4, north=10), False),
-        # A U opening upwards, the point in its mouth.
-        (
-            [(-3, -3), (3, -3), (3, 3), (2, 3), (2, -2), (-2, -2), (-2, 3), (-3, 3)],
-            False,
-        ),
-    ],
-)
-def test_contains_origin(ring: list[tuple[float, float]], inside: bool) -> None:
-    assert contains_origin(ring) is inside
 
 
 def test_remove_puts_north_back() -> None:
@@ -423,154 +369,66 @@ def test_the_outline_is_centred_on_the_lowest_rooms_and_the_anchor_follows() -> 
         assert _world(plan, new) == pytest.approx(_world(bare, old), abs=3e-7)
 
 
-def test_the_request_is_for_the_building_at_the_point_to_a_metre() -> None:
-    assert request_params(-42.1234567, -123.5) == {
-        "lat": "-42.12346",
-        "lon": "-123.50000",
-        "format": "jsonv2",
-        "zoom": "18",
-        "layer": "address",
-        "polygon_geojson": "1",
-        "extratags": "1",
-        "addressdetails": "1",
-    }
-
-
-def test_a_house_is_taken_with_its_number_and_nothing_else_of_the_address() -> None:
-    found = parse_reply(_way(_box(8, 6)))
-    assert found is not None
-    assert (found.house_number, found.name) == ("7", None)
-    assert "Nowhere" not in repr(found)
-    assert "ZZ1" not in repr(found)
+def test_repeated_and_closing_corners_are_dropped() -> None:
+    a, b, c, d = _box(8, 6)
+    (found,) = _find(_way([a, a, b, c, d, a]))
+    assert len(found.points) == 4
 
 
 @pytest.mark.parametrize(
-    "more",
+    "corners",
     [
-        # An office in a building, as Downing Street comes back.
-        {"category": "office", "extratags": {"building": "yes"}},
-        {"category": "building", "extratags": {}},
+        _box(2, 2),
+        _box(150, 150),
+        [(0, 0), (20, 10), (20, 0), (0, 4)],
+        _box(8, 6, east=1001),
+        _box(8, 6)[:2],
     ],
 )
-def test_what_counts_as_a_building(more: dict[str, Any]) -> None:
-    assert _find(_reply(_ring(_box(8, 6)), **more))
+def test_what_cannot_be_a_house_is_refused(
+    corners: list[tuple[float, float]],
+) -> None:
+    assert _find(_way(corners)) == []
 
 
-def _nowhere() -> dict[str, Any]:
-    """Replies that hold no building to show."""
-    line = {"type": "LineString", "coordinates": _ring(_box(8, 6))}
-    point = {"type": "Point", "coordinates": [-123.0, -42.0]}
-    pitch = _reply(_ring(_box(8, 6)), category="leisure", type="pitch")
-    return {
-        "open sea": {"error": "Unable to geocode"},
-        "a street": {**_way(_box(8, 6)), "geojson": line},
-        "a restaurant": {**_way(_box(8, 6)), "geojson": point},
-        "a football pitch": pitch,
-        "tagged as no building": {**pitch, "extratags": {"building": "no"}},
-        "too small": _way(_box(2, 2)),
-        "too large": _way(_box(150, 150)),
-        "too far": _way(_box(6, 6, east=60)),
-        "the far side of the Earth": _way(_box(8, 8), at=(42.0, 57.0)),
-        "an unclosed ring": _reply(_ring(_box(8, 6))[:-1]),
-        "a self-crossing one": _way([(0, 0), (20, 10), (20, 0), (0, 4)]),
-        "no rings": _reply(),
-    }
+def test_courtyards_are_said() -> None:
+    (found,) = _find({**_way(_box(8, 6)), "holes_dropped": True})
+    assert found.holes_dropped
 
 
-@pytest.mark.parametrize("kind", list(_nowhere()))
-def test_what_is_not_a_house_is_nothing_found(kind: str) -> None:
-    assert _find(_nowhere()[kind]) == []
+def test_more_corners_than_the_most_sent_are_refused() -> None:
+    # A wall in small steps: simplifies to a box, but only up to the limit.
+    def box(extra: int) -> dict[str, Any]:
+        wall = [(i * 20 / extra, 0.0) for i in range(extra)]
+        return _way([*wall, (20, 0), (20, 10), (0, 10)])
+
+    assert _find(box(MAX_SENT_CORNERS - 3))
+    assert _find(box(MAX_SENT_CORNERS - 2)) == []
 
 
-@pytest.mark.parametrize(
-    "reply",
-    [None, 3, "x", [], {}, {"error": {"code": 500}}, {"geojson": "x"}],
-)
-def test_not_a_reverse_reply(reply: object) -> None:
-    assert parse_reply(reply) is None
-
-
-def test_of_several_parts_the_one_around_the_point_else_the_nearest() -> None:
-    def parts(*boxes: list[tuple[float, float]]) -> dict[str, Any]:
-        return _reply(*(_ring(b) for b in boxes), multi=True)
-
-    near, around = _box(6, 6, east=8), _box(30, 30)
-    (found,) = _find(parts(near, around))
-    assert found.area_m2 == pytest.approx(900, abs=0.5)
-    (found,) = _find(parts(_box(6, 6, east=30), _box(8, 8, east=12)))
-    assert found.area_m2 == pytest.approx(64, abs=0.1)
-    # One too small for a house is passed over.
-    (found,) = _find(parts(_box(2, 2), near))
-    assert found.area_m2 == pytest.approx(36, abs=0.1)
-
-
-def test_within_reach_of_the_point() -> None:
-    assert _find(_way(_box(4, 4, east=51.9)))
-    assert _find(_way(_box(4, 4, east=52.1))) == []
-    # Far walls, but the point is inside them.
-    assert _find(_way(_box(60, 80, east=0)))
-
-
-def test_courtyards_are_dropped_and_said() -> None:
-    hole = _ring(_box(4, 4))
-    (found,) = _find(_reply(_ring(_box(20, 16)), hole))
-    assert (found.area_m2, found.holes_dropped) == (pytest.approx(320, abs=0.1), True)
-    assert not _find(_way(_box(20, 16)))[0].holes_dropped
-
-
-def test_labels_are_bounded_and_printable() -> None:
-    (found,) = _find(
-        _reply(
-            _ring(_box(6, 6)),
-            name="A\x00\ud800" + "b" * 200,
-            address={"house_number": 7},
-        )
-    )
-    assert found.name == "A" + "b" * 63
-    assert found.house_number is None
-    assert json.dumps(found.name).encode()
-    (found,) = _find(_reply(_ring(_box(6, 6)), address={"house_name": "Sea House"}))
-    assert found.name == "Sea House"
-
-
-def test_a_ring_over_its_limit_is_dropped_not_cut() -> None:
-    ring = _ring(_box(6, 6))
-    # Cut at the limit and closed, it would still read as the building.
-    assert _find(_reply([*[ring[0]] * 500, *ring[1:]])) == []
-    assert _find(_reply(*[ring] * 101, multi=True)) == []
-
-
-def test_hostile_replies_never_raise() -> None:
+def test_hostile_input_is_refused_without_raising() -> None:
     nan, huge = math.nan, 10**400
-    good = _ring(_box(6, 6))
+    good = _way(_box(8, 6))
     bad: list[object] = [
         None,
         "x",
+        {},
         [],
         [1],
+        [1, 2, 3],
         [nan, 1],
         [huge, 1],
         [True, 1],
-        [181, 1],
-        [1, 91],
-        {"lat": 1},
+        [math.inf, 1],
+        "ab",
     ]
-    geometries: list[object] = [
-        {},
-        {"type": ["Polygon"]},
-        {"type": "Polygon"},
-        {"type": "Polygon", "coordinates": "x"},
-        {"type": "Polygon", "coordinates": [None]},
-        {"type": "MultiPolygon", "coordinates": [None, 3, [[]]]},
-        *({"type": "Polygon", "coordinates": [[*good, b, good[0]]]} for b in bad),
-    ]
-    for geometry in geometries:
-        reply = {**_way(_box(6, 6)), "geojson": geometry, "address": [], "name": 3}
-        assert _find(reply) == []
-    for more in ({"extratags": "x", "category": ["building"]}, {"address": None}):
-        _find({**_way(_box(6, 6)), **more})
-
-
-def test_the_far_side_of_the_earth_is_not_near() -> None:
-    # On the equator the other side projects onto the point itself.
-    assert _one(_way(_box(8, 8), at=(0.0, 30.0)), at=(0.0, -150.0)) is None
+    for corner in bad:
+        assert _find({**good, "corners": [*good["corners"], corner]}) == []
+    others: list[object] = [None, "x", {}, 3]
+    for corners in others:
+        assert _find({**good, "corners": corners}) == []
+    for key, limit in (("latitude", 91), ("longitude", 181)):
+        for value in (None, "1", True, nan, huge, limit, -limit):
+            assert _find({**good, key: value}) == []
+    for value in (None, 0, 1, "no"):
+        assert _find({**good, "holes_dropped": value}) == []

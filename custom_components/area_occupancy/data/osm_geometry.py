@@ -1,4 +1,4 @@
-"""The geometry of a building found on OpenStreetMap (#948). Pure.
+"""The geometry of a building from OpenStreetMap (#948). Pure.
 
 Rings are corners in order, the first not repeated. In the world they are
 metres ``(east, north)`` of a point; on the plan ``(x, z)``, x right and z
@@ -65,10 +65,6 @@ class Frame:
             sum(a * b for a, b in zip(offset, east, strict=True)),
             sum(a * b for a, b in zip(offset, north, strict=True)),
         )
-
-    def chord(self, lat: float, lon: float) -> float:
-        """The straight-line distance to a place, through the Earth if need be."""
-        return math.dist(_ecef(self.lat, self.lon), _ecef(lat, lon))
 
     def to_degrees(self, east: float, north: float) -> tuple[float, float]:
         """The latitude and longitude this far from the frame's point."""
@@ -165,20 +161,6 @@ def simplify(ring: Ring, tolerance: float) -> Ring:
 def area(ring: Ring) -> float:
     """The area enclosed, whichever way round."""
     return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in edges(ring))) / 2
-
-
-def contains_origin(ring: Ring) -> bool:
-    """Whether the point the ring is measured from is inside it (even-odd)."""
-    inside = False
-    for (ax, ay), (bx, by) in edges(ring):
-        if (ay > 0) != (by > 0) and ax - ay * (bx - ax) / (by - ay) > 0:
-            inside = not inside
-    return inside
-
-
-def distance_from_origin(ring: Ring) -> float:
-    """How far the nearest wall is from the point the ring is measured from."""
-    return min(_to_segment((0.0, 0.0), a, b) for a, b in edges(ring))
 
 
 def origin_at_corner(ring: Sequence[tuple[float, float]]) -> tuple[float, float]:
