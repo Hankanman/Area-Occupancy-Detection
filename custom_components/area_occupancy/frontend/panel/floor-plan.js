@@ -86,6 +86,7 @@ class AodFloorPlan extends HTMLElement {
     this._trace = null; // the room being drawn (floor-plan-trace.js)
     this._osmMove = false; // "Move the outline" is on
     this._osmDraft = null; // the outline as moved, until the plan holds it
+    this._osmBefore = null; // the same, from before the drag under way
     this._frames = {}; // floor id -> where the drawn floor starts, in metres
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
@@ -287,6 +288,8 @@ class AodFloorPlan extends HTMLElement {
     if (moved !== undefined) this._kept.delete(moved);
     if (!latest && !partial && moved === undefined) return;
     this._addingTo = null;
+    // A drag of the outline must not go back to a move that was refused.
+    if (latest) this._osmBefore = null;
     // Mid-drag, or after a later change, what's drawn is newer: only say why.
     if (latest && !this._dragging) {
       if (this._opening === "") {

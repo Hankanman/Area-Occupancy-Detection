@@ -19,14 +19,17 @@ const mm = (v) => Math.round(v * 1000);
  */
 export function moved(points, dx, dz, turns = 0) {
   const ints = points.map(([x, z]) => [mm(x), mm(z)]);
-  const [cx, cz] = [0, 1].map((axis) => {
+  // Twice the middle, so half a millimetre is exact. With one odd side the
+  // corners round one way, and the next turn undoes it: turns never creep.
+  const [mx, mz] = [0, 1].map((axis) => {
     const own = ints.map((p) => p[axis]);
-    return Math.floor((Math.min(...own) + Math.max(...own)) / 2);
+    return Math.min(...own) + Math.max(...own);
   });
+  const half = turns % 2 && (mx + mz) % 2 ? (mx % 2 ? -1 : 1) : 0;
   return ints.map(([x, z]) => {
-    let [u, v] = [x - cx, z - cz];
+    let [u, v] = [2 * x - mx, 2 * z - mz];
     for (let i = 0; i < turns; i += 1) [u, v] = [-v, u];
-    return [(u + cx + mm(dx)) / 1000, (v + cz + mm(dz)) / 1000];
+    return [((u + mx + half) / 2 + mm(dx)) / 1000, ((v + mz + half) / 2 + mm(dz)) / 1000];
   });
 }
 
@@ -88,7 +91,8 @@ function drag(el, event) {
   event.preventDefault();
   const floor = keptFloors(el).find((f) => f.id === floorId);
   const lines = wallLines((floor?.rooms ?? []).map((r) => r.points));
-  const before = el._osmDraft;
+  // Kept on the element: a move refused meanwhile is dropped from here too.
+  el._osmBefore = el._osmDraft;
   let by = [0, 0];
   dragging(el, event, {
     move(e) {
@@ -102,10 +106,10 @@ function drag(el, event) {
       el._renderDrawn();
     },
     cancel() {
-      el._osmDraft = before;
+      el._osmDraft = el._osmBefore;
     },
     drop() {
-      el._osmDraft = before;
+      el._osmDraft = el._osmBefore;
       commit(el, by);
     },
   });

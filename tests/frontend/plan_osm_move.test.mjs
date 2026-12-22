@@ -122,6 +122,31 @@ test("Escape during a drag puts it back, and sends nothing", () => {
   assert.deepEqual(el.sent, []);
 });
 
+test("a move refused during a drag isn't put back by Escape, nor moved on from", async () => {
+  globalThis.HTMLElement ??= class {};
+  globalThis.CSSStyleSheet ??= class {
+    replaceSync() {}
+  };
+  const defined = new Map();
+  globalThis.customElements ??= { get: (n) => defined.get(n), define: (n, c) => defined.set(n, c), whenDefined: () => new Promise(() => {}) };
+  await import(`${panel}/floor-plan.js`);
+  const refuse = customElements.get("aod-floor-plan").prototype.outlineRefused;
+  const during = () => {
+    const el = element({ _osmMove: true, _kept: new Map(), _render() {} });
+    key(el, "ArrowRight");
+    layer.pointerdown(el, at(100, 100));
+    el.listeners.pointermove(at(300, 100));
+    refuse.call(el, "No.", el.sent[0][1].seq);
+    return el;
+  };
+  const escaped = during();
+  for (const fn of [...keys]) fn({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+  assert.deepEqual([shownOutline(escaped), escaped._note], [HOUSE, "No."]);
+  const dropped = during();
+  dropped.listeners.pointerup(up);
+  assert.deepEqual(dropped.sent[1][1].points, HOUSE);
+});
+
 test("arrow keys move it 5 cm, 1 cm with Shift, and Escape ends the mode", () => {
   const el = element();
   assert.equal(key(el, "ArrowLeft").taken, false);
@@ -145,8 +170,15 @@ test("Turn is a quarter about the middle, as the server does it, and Done ends t
   layer.click(el, { target: target(Object.assign(["[data-osm-move]"], { action: "turn" })) });
   assert.deepEqual([el.sent[0][1].turns, el.sent[0][1].dx, el.sent[0][1].dz], [1, 0, 0]);
   assert.deepEqual(shownOutline(el), [[8, 0], [8, 8], [2, 8], [2, 0]]);
-  // An odd millimetre: the middle rounds down, as the server's does.
-  assert.deepEqual(moved([[0, 0], [8, 0], [8, 5.001], [0, 5.001]], 0, 0, 1), [[6.5, -1.5], [6.5, 6.5], [1.499, 6.5], [1.499, -1.5]]);
+  // An odd millimetre rounds as the server's does, and turns never creep.
+  assert.deepEqual(moved([[0, 0], [8, 0], [8, 5.001], [0, 5.001]], 0, 0, 1), [[6.501, -1.499], [6.501, 6.501], [1.5, 6.501], [1.5, -1.499]]);
+  for (const [w, d] of [[8, 5.001], [8.001, 5], [8.001, 5.001], [8, 5]]) {
+    const was = moved(box(-3, 1, w, d), 0, 0);
+    let now = was;
+    for (let i = 0; i < 40; i += 1) now = moved(now, 0, 0, 1);
+    assert.deepEqual(now, was);
+    assert.deepEqual(moved(was, 0, 0, 2), moved(moved(was, 0, 0, 1), 0, 0, 1));
+  }
   layer.click(el, { target: target(Object.assign(["[data-osm-move]"], { action: "done" })) });
   assert.equal(el._osmMove, false);
 });
