@@ -6,11 +6,13 @@
 // The state is el._trace, which goes with the selection to the element that
 // replaces this one: {floor, rooms (ids there at the start), points and
 // free (which corners were placed with Shift), cursor (metres), closed, what
-// (the choice made), name, note, seq, sent}.
+// (the choice made), name, note, seq, drawn (the corners as pressed, when
+// closing slid one), sent}. `sent` is the plan it was sent from; "lost" while
+// a dropped connection leaves it unknown whether it was saved, "unsure" after.
 
 import { keptFloors, metres, nextSave } from "./floor-plan-outline.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
-import { FINE, GRID, snapTo, wallLines } from "./outline-edit.js";
+import { FINE, GRID, overlaps, snapTo, wallLines } from "./outline-edit.js";
 import { bounds, contains, edgeDistance, notOnPlan } from "./plan-geometry.js";
 import { planFloor } from "./room-edit.js";
 
@@ -63,18 +65,46 @@ const upright = (a, b) => Math.abs(a[0] - b[0]) < 1e-6;
 /** Whether the wall that closes the outline is at an angle. */
 export const slanted = (points) => points.length > 2 && !level(points[0], points[points.length - 1]) && !upright(points[0], points[points.length - 1]);
 
+const side = (p, q, r) => Math.sign(Math.round(((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])) * 1e6));
+const between = (p, a, b) => side(a, b, p) === 0 && [0, 1].every((i) => p[i] >= Math.min(a[i], b[i]) - 1e-9 && p[i] <= Math.max(a[i], b[i]) + 1e-9);
+
+/** Whether an outline's walls cross, touch or run back over each other, as the server judges it. */
+export function crosses(points) {
+  const n = points.length;
+  const edge = (i) => [points[i], points[(i + 1) % n]];
+  for (let i = 0; i < n; i += 1) {
+    for (let j = i + 1; j < n; j += 1) {
+      const [a, b] = edge(i);
+      const [c, d] = edge(j);
+      // Neighbours share a corner, and may only meet there.
+      if (j === i + 1 ? between(d, a, b) || between(a, c, d) : i === 0 && j === n - 1 ? between(c, a, b) || between(b, c, d) : false) return true;
+      if (j === i + 1 || (i === 0 && j === n - 1)) continue;
+      const across = side(c, d, a) * side(c, d, b) < 0 && side(a, b, c) * side(a, b, d) < 0;
+      if (across || between(a, c, d) || between(b, c, d) || between(c, a, b) || between(d, a, b)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The corners with the last one slid along its own wall, to square up the
  * closing one. Left alone when that's too far, when its wall is at an angle,
- * or when it was placed freely (`free`).
+ * when it was placed freely (`free`), when it sits on a wall line of one of
+ * the `others` rooms, or when sliding would cross a wall or a room.
  */
-export function squared(points, free = false) {
+export function squared(points, free = false, others = []) {
   if (free || !slanted(points)) return points;
   const [first, before, last] = [points[0], points[points.length - 2], points[points.length - 1]];
   const axis = level(before, last) ? 0 : upright(before, last) ? 1 : null;
   if (axis === null || Math.abs(last[axis] - first[axis]) > SLIDE) return points;
+  // Put there to meet that room: moving it would leave a gap.
+  const lines = wallLines(others);
+  if ((axis ? lines.zs : lines.xs).some((line) => Math.abs(line - last[axis]) < 1e-6)) return points;
   const to = last.map((v, i) => (i === axis ? first[i] : v));
-  return points.some((p) => equal(p, to)) ? points : [...points.slice(0, -1), to];
+  if (points.some((p) => equal(p, to))) return points;
+  const slid = [...points.slice(0, -1), to];
+  if (crosses(slid) && !crosses(points)) return points;
+  return others.some((other) => overlaps(slid, other) && !overlaps(points, other)) ? points : slid;
 }
 
 /** How many devices are in the room as it is that the new outline leaves out. */
@@ -91,10 +121,21 @@ export function recheck(trace, plan) {
   Object.assign(trace, { what: "", note: "The area you chose isn't free any more. Choose another, or type a name." });
 }
 
-/** Whether the outline sent is on the plan: its reply may have found no one. */
+/** The room holding the outline sent, if it's on the plan: its reply may have found no one. */
 export const kept = (trace, plan) =>
-  Boolean(trace.sent) &&
-  (planFloor(plan.building, trace.floor)?.rooms || []).some((r) => r.points.length === trace.points.length && r.points.every((p, i) => equal(p, trace.points[i])));
+  trace.sent
+    ? (planFloor(plan.building, trace.floor)?.rooms || []).find((r) => r.points.length === trace.points.length && r.points.every((p, i) => equal(p, trace.points[i])))
+    : undefined;
+
+/** The connection dropped as the room was saved: say so, and hold it until that's known. */
+export function lost(trace) {
+  Object.assign(trace, { sent: "lost", note: "The connection to Home Assistant dropped. Checking whether the room was saved once it's back." });
+}
+
+/** Looked again, and the room isn't there: offer to send it again. */
+export function unsaved(trace) {
+  Object.assign(trace, { sent: "unsure", note: "The connection dropped, and the room isn't on the plan. Try again." });
+}
 
 /**
  * What a traced outline can be on a floor: the areas with no room yet that
@@ -152,7 +193,7 @@ export function stop(el, note = "") {
 const editable = (el) => Boolean(el._outlines) && el._plan?.source !== "neonplan";
 const on = (el, floorId) => (el._trace?.floor === floorId ? el._trace : null);
 /** Sent, with no answer and no new plan since: nothing else may be done to it. */
-const waiting = (el) => Boolean(el._trace?.sent) && el._trace.sent === el._plan;
+const waiting = (el) => Boolean(el._trace?.sent) && (el._trace.sent === el._plan || el._trace.sent === "lost");
 const rooms = (el) => keptFloors(el).find((f) => f.id === el._trace.floor)?.rooms || [];
 
 /** The next corner if pressed at `at`: the first one, when it's on that. */
@@ -198,7 +239,8 @@ function close(el) {
     redraw(el, SURFACE);
     return;
   }
-  Object.assign(trace, { closed: true, cursor: null, note: "", points: squared(trace.points, trace.free[trace.points.length - 1]) });
+  const points = squared(trace.points, trace.free[trace.points.length - 1], rooms(el).map((r) => r.points));
+  Object.assign(trace, { closed: true, cursor: null, note: "", drawn: points === trace.points ? null : trace.points, points });
   redraw(el, 'select[name="trace-what"]', `${trace.points.length} corners. Now choose what the room is.`);
   // The bar may be a screen's height down: bring it, and what has focus, up.
   setTimeout(() => {
@@ -230,7 +272,8 @@ function place(el, at, free) {
 
 function takeBack(el) {
   const trace = el._trace;
-  if (trace.closed) Object.assign(trace, { closed: false, note: "" });
+  // Back to the corners as they were pressed.
+  if (trace.closed) Object.assign(trace, { closed: false, note: "", points: trace.drawn ?? trace.points, drawn: null });
   else {
     trace.points = trace.points.slice(0, -1);
     if (trace.cursor) trace.cursor = trace.points[trace.points.length - 1] ?? trace.cursor;

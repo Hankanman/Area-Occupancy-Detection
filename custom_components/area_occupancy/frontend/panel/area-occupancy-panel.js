@@ -49,6 +49,7 @@ import { connectionLost, errorText } from "./errors.js";
 import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
 import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
+import { lost, unsaved } from "./floor-plan-trace.js";
 import { coverageOn, sighted, toggleCoverage } from "./floor-plan-coverage.js";
 import { devicesLayout, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
 import { partedDoors } from "./opening-edit.js";
@@ -432,6 +433,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const stopWaiting = this._stopWaitingForReconnect;
     this._stopWaitingForReconnect = null;
     if (stopWaiting) stopWaiting();
+    this._stopCheckingDrawn?.();
   }
 
   // --- Data ---
@@ -2885,10 +2887,48 @@ class AreaOccupancyPanel extends HTMLElement {
   async _saveOutline({ seq, traced, ...room }) {
     if (!Array.isArray(room.points)) return;
     this._plan.reshaped = true;
-    await this._changePlan({ type: FLOOR_PLAN_OUTLINE, ...room, measured: Boolean(room.measured) }, seq, (reply) => {
-      // A drawn room is done with once it's kept, a redrawn one too (#942).
-      if (traced || !room.room_id) this._planElement()?.roomSaved(reply.room_id, seq);
-    });
+    await this._changePlan(
+      { type: FLOOR_PLAN_OUTLINE, ...room, measured: Boolean(room.measured) },
+      seq,
+      (reply) => {
+        // A drawn room is done with once it's kept, a redrawn one too (#942).
+        if (traced || !room.room_id) this._planElement()?.roomSaved(reply.room_id, seq);
+      },
+      // A drawing whose reply was lost may still have been saved: look first.
+      (_text, err) => traced && connectionLost(err) && this._checkDrawn(seq)
+    );
+  }
+
+  /**
+   * The connection dropped as a drawn room was saved (#942). Once it's back,
+   * fetch the plan: the editor finishes if the room is there, and otherwise
+   * offers to try again. True when that's in hand.
+   */
+  _checkDrawn(seq) {
+    const drawing = () => {
+      const trace = (this._planElement()?.selection ?? this._plan.selection)?.trace;
+      return trace?.seq === seq ? trace : null;
+    };
+    const connection = this._hass.connection;
+    if (!drawing() || !connection) return false;
+    lost(drawing());
+    this._planElement()?._renderDrawn();
+    const stop = () => {
+      connection.removeEventListener("ready", onReady);
+      this._stopCheckingDrawn = null;
+    };
+    const onReady = async () => {
+      stop();
+      await this._fetchPlan();
+      const trace = drawing();
+      if (!trace) return;
+      unsaved(trace);
+      this._planElement()?._renderDrawn();
+    };
+    this._stopCheckingDrawn?.();
+    this._stopCheckingDrawn = stop;
+    connection.addEventListener("ready", onReady);
+    return true;
   }
 
   async _deleteRoom({ room_id: roomId, seq }) {

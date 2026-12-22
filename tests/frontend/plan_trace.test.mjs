@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const PANEL = "../../custom_components/area_occupancy/frontend/panel";
-const { choicesFor, ended, kept, leftOutside, nextCorner, recheck, slanted, squared, tracedRoom, traceLayer } = await import(`${PANEL}/floor-plan-trace.js`);
+const { choicesFor, crosses, ended, kept, leftOutside, nextCorner, recheck, slanted, squared, tracedRoom, traceLayer } = await import(`${PANEL}/floor-plan-trace.js`);
 const none = { xs: [], zs: [] };
 
 globalThis.CSS = { escape: (v) => v };
@@ -343,9 +343,9 @@ test("while it's saving, neither Stop, Escape nor another drawing drops it", () 
 test("a drawing's reply that found no one is read off the plan", () => {
   const plan = PLAN();
   const trace = closed({ sent: {}, points: square });
-  assert.equal(kept(trace, plan), true);
-  assert.equal(kept({ ...trace, sent: null }, plan), false);
-  assert.equal(kept({ ...trace, points: outline }, plan), false);
+  assert.equal(kept(trace, plan).id, "k");
+  assert.equal(kept({ ...trace, sent: null }, plan), undefined);
+  assert.equal(kept({ ...trace, points: outline }, plan), undefined);
 });
 
 test("a late reply never touches a newer drawing", async () => {
@@ -469,4 +469,95 @@ test("how near the first corner closes follows the zoom", () => {
     press(el, 0.3, 3.0, { shiftKey: true });
     assert.equal(el._trace.closed, closes, scale);
   }
+});
+
+// --- Second pass of the review (#942) ---
+
+test("a corner put on a neighbour's wall line isn't slid off it", () => {
+  const found = [[6.8, 0], [9, 0], [9, 2], [6.43, 2]];
+  assert.deepEqual(squared(found).at(-1), [6.8, 2]);
+  const kitchen = [[3, 0], [6.43, 0], [6.43, 4], [3, 4]];
+  assert.equal(squared(found, false, [kitchen]), found);
+  // By its own axis: a line the other way doesn't hold it.
+  assert.deepEqual(squared(found, false, [[[1, 2], [2, 2], [2, 3]]]).at(-1), [6.8, 2]);
+});
+
+test("a slide that would cross a wall or a room isn't made", () => {
+  const u = [[7, 0], [5, 0], [5, 1], [7.1, 1], [7.1, 1.5], [5, 1.5], [5, 2], [7.3, 2]];
+  assert.equal(crosses(u), false);
+  assert.equal(squared(u), u);
+  const notch = [[7, 0], [9, 0], [9, 2], [7.4, 2]];
+  const inTheWay = [[7.02, 1.5], [7.1, 1.5], [7.1, 1.7]];
+  assert.equal(squared(notch, false, [inTheWay]), notch);
+  assert.deepEqual(squared(notch, false, [[[20, 20], [21, 20], [21, 21]]]).at(-1), [7, 2]);
+});
+
+test("walls that cross, touch or run back are told from ones that don't", () => {
+  assert.equal(crosses([[0, 0], [2, 0], [2, 2], [0, 2]]), false);
+  assert.equal(crosses([[0, 0], [2, 2], [2, 0], [0, 2]]), true);
+  assert.equal(crosses([[0, 0], [2, 0], [1, 0]]), true); // back over itself
+  assert.equal(crosses([[1, 0], [0, 0], [2, 0]]), true); // flat, the first corner in the middle
+  assert.equal(crosses([[0, 0], [4, 0], [4, 2], [2, 0], [0, 2]]), true); // a corner on a wall
+});
+
+test("closing looks at the floor's rooms, and Back to drawing gives the corner back", () => {
+  const el = fresh();
+  for (const [x, z] of [[3, 3], [5, 3], [5, 5]]) press(el, x, z);
+  press(el, 3.3, 5);
+  press(el, 3, 3);
+  assert.deepEqual(el._trace.points.at(-1), [3, 5]);
+  button(el, "back");
+  assert.deepEqual([el._trace.closed, el._trace.points.at(-1)], [false, [3.3, 5]]);
+  // The last corner on a neighbour's line: k ends at x = 2.
+  const next = fresh();
+  for (const [x, z] of [[2.3, 3], [4, 3], [4, 5]]) press(next, x, z);
+  press(next, 2.02, 5);
+  press(next, 2.3, 3);
+  assert.deepEqual([next._trace.closed, next._trace.points.at(-1)], [true, [2, 5]]);
+});
+
+/** The page's side of a dropped connection: its socket, and what a fetch brings. */
+async function dropped({ saved }) {
+  const Plan = await elements();
+  await import(`${PANEL}/area-occupancy-panel.js`);
+  const Page = globalThis.customElements.get("area-occupancy-panel");
+  const el = Object.assign(new Plan(), { _render() {}, _renderDrawn() {}, _outlines: true });
+  el.plan = PLAN();
+  el._trace = closed({ what: "", name: "Pantry", seq: 5, sent: el._plan });
+  const socket = {};
+  const page = Object.create(Page.prototype);
+  Object.assign(page, {
+    _plan: {},
+    _hass: { connection: { addEventListener: (_t, f) => (socket.ready = f), removeEventListener: () => (socket.ready = null) }, callWS: async () => Promise.reject({ error: { code: 3 } }) },
+    _planElement: () => el,
+    _fetchPlan: async () => {
+      if (!socket.back) return;
+      const data = PLAN();
+      if (saved) data.building.floors[0].rooms.push(room("p", null, outline));
+      el.plan = data;
+    },
+  });
+  await page._saveOutline({ floor_id: "g", points: outline, name: "Pantry", add: true, traced: true, seq: 5 });
+  return { el, socket };
+}
+
+test("a lost connection holds the drawing until the plan is looked at again", async () => {
+  const { el, socket } = await dropped({ saved: true });
+  assert.equal(el._trace.sent, "lost");
+  assert.match(el._trace.note, /Checking whether the room was saved/);
+  assert.match(traceLayer.below(el, { id: "g" }), /data-trace="add" disabled/);
+  socket.back = true;
+  await socket.ready();
+  // It was saved: finished as if the reply had come, the room picked.
+  assert.deepEqual([el._trace, el._outlineRoom, el._note], [null, "p", ""]);
+  assert.equal(socket.ready, null);
+});
+
+test("only a room that isn't there is offered again", async () => {
+  const { el, socket } = await dropped({ saved: false });
+  socket.back = true;
+  await socket.ready();
+  assert.match(el._trace.note, /isn't on the plan\. Try again/);
+  assert.doesNotMatch(traceLayer.below(el, { id: "g" }), /data-trace="add" disabled/);
+  assert.deepEqual(el._trace.points, outline);
 });

@@ -179,8 +179,13 @@ class AodFloorPlan extends HTMLElement {
     const why = plan !== this._plan && this._trace && plan ? ended(this._trace, plan) : "";
     if (why) stop(this, why);
     if (plan !== this._plan && this._trace && plan) {
-      if (kept(this._trace, plan)) this._trace = null;
-      else recheck(this._trace, plan);
+      const room = kept(this._trace, plan);
+      if (room) {
+        // As if the reply had come: done, and the room picked.
+        this._trace = null;
+        [this._outlineRoom, this._outlineCorner, this._outlineWall] = [room.id, null, null];
+        this._note = "";
+      } else recheck(this._trace, plan);
     }
     // A plan is only handed over once every save is in.
     if (plan !== this._plan) this._kept.clear();
