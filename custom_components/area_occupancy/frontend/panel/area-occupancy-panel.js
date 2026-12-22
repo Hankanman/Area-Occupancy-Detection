@@ -29,7 +29,7 @@
  */
 
 import { panelStyles } from "./styles.js";
-import { factHtml, overviewStyle, summaryHtml } from "./overview.js";
+import { factHtml, fitTiles, overviewStyle, summaryHtml } from "./overview.js";
 import { healthStyle, problemsHtml } from "./health.js";
 import {
   DEFAULT_RANGE,
@@ -1233,6 +1233,8 @@ class AreaOccupancyPanel extends HTMLElement {
     this._appBar = this.shadowRoot.querySelector("ha-top-app-bar-fixed");
     this._pageTabs = this.shadowRoot.querySelector(".page-tabs");
     this._content = this.shadowRoot.querySelector(".content");
+    // A change of width (the sidebar, a turned tablet) can cut a tile's name.
+    if (globalThis.ResizeObserver) new ResizeObserver(() => fitTiles(this._content)).observe(this._content);
     // What a refresh redraws; the area tabs sit beside it and stay put.
     this._body = this._content.querySelector(".body");
     this._areaPicker = null;
@@ -1497,7 +1499,11 @@ class AreaOccupancyPanel extends HTMLElement {
     content.style.minHeight = `${content.offsetHeight}px`;
     this._body.innerHTML = notice ?? render();
     this._syncAreaPicker(!notice && this._tab === "area");
-    requestAnimationFrame(() => requestAnimationFrame(() => (content.style.minHeight = "")));
+    // Once the new cards have laid out, their names can be measured too.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      content.style.minHeight = "";
+      fitTiles(content);
+    }));
     const plan = this._planElement();
     if (plan) this._fillPlan(plan, selection);
     syncDevices(this);
@@ -1737,7 +1743,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const probability = percent(area.probability);
     const { threshold: onLevel } = levels(area);
     const chip = (icon, text) =>
-      `<ha-label class="status${occupied ? " occupied" : ""}" dense><ha-icon slot="icon" icon="${icon}"></ha-icon><span class="chip-text">${text}</span></ha-label>`;
+      `<ha-label class="status${occupied ? " occupied" : ""}" dense title="${text}"><ha-icon slot="icon" icon="${icon}"></ha-icon><span class="chip-text">${text}</span></ha-label>`;
     const status = occupied ? chip("mdi:account", "Occupied") : chip("mdi:account-off-outline", "Clear");
     // Held open by a closed door, or between the two levels: said ahead of
     // why, where it can't squeeze the room's name.
@@ -1770,7 +1776,7 @@ class AreaOccupancyPanel extends HTMLElement {
         ? `Usually ${percent(area.prior)}% occupied at this time`
         : "";
     const why = held.length
-      ? `${held.map(([text]) => `<span class="tile-held">${text}</span>`).join("")}${cause ? `<span class="tile-cause">${cause}</span>` : ""}`
+      ? `${held.map(([text, title]) => `<span class="tile-held" title="${title}">${text}</span>`).join("")}${cause ? `<span class="tile-cause">${cause}</span>` : ""}`
       : cause;
     const whyTitle = [...held.map(([, title]) => title), drivers.map((d) => d.name).join(", ")].filter(Boolean).join(". ");
     return `
@@ -2213,7 +2219,14 @@ class AreaOccupancyPanel extends HTMLElement {
     return hidden;
   }
 
+  /** A room's probability line whose room is hidden: there is nothing to show. */
+  _roomHidden(entityId) {
+    const series = (this._timelineModel?.series || []).find((s) => s.sensor.entity_id === entityId);
+    return this._seriesChoices[series?.sensor.room] === false;
+  }
+
   _toggleSeries(entityId) {
+    if (this._roomHidden(entityId)) return;
     const hidden = this._hiddenSeries();
     this._seriesChoices[entityId] = hidden.has(entityId);
     this._saveSeriesChoices();
@@ -2225,6 +2238,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const ids = (this._timelineModel?.series || [])
       .filter((s) => s.sensor.input_type === inputType)
       .map((s) => s.sensor.entity_id);
+    if (ids.length && ids.every((id) => this._roomHidden(id))) return;
     const show = ids.every((id) => hidden.has(id));
     for (const id of ids) this._seriesChoices[id] = show;
     this._saveSeriesChoices();
@@ -3416,16 +3430,16 @@ class AreaOccupancyPanel extends HTMLElement {
     // One plain sentence and the fix (#824); the full reasoning on hover.
     const plain = ISSUE_PLAIN[issue.issue_type]?.(issue, area);
     const fix = issue.issue_type === "prior_above_threshold" ? this._thresholdButton(area.area_id, issue.suggested_threshold) : "";
-    const since = Number(issue.duration_hours) > 0 ? ` · for ${escape(hoursText(issue.duration_hours))}` : "";
+    const since = Number(issue.duration_hours) > 0 ? ` · for ${hoursText(issue.duration_hours)}` : "";
     // The text is the control, beside the fix's button rather than round it.
     const more = sensor
-      ? ` role="button" tabindex="0" data-more="${escape(`${issue.entity_id}|${issue.issue_type}`)}" aria-label="${escape(`More info: ${name}, ${kind}. ${plain || issue.details}`)}"`
+      ? ` role="button" tabindex="0" data-more="${escape(`${issue.entity_id}|${issue.issue_type}`)}" aria-label="${escape(`More info: ${name}, ${kind}${since}. ${plain || issue.details}`)}"`
       : "";
     return `
       <li class="driver"${sensor ? ` data-entity="${escape(issue.entity_id)}"` : ""}>
         ${icon}
         <div class="driver-text"${more}>
-          <div class="issue-head"><span class="driver-name">${escape(name)}</span><span class="driver-type">${escape(kind)}${since}</span></div>
+          <div class="issue-head"><span class="driver-name">${escape(name)}</span><span class="driver-type">${escape(`${kind}${since}`)}</span></div>
           <div class="issue-details" title="${escape(issue.details)}">${escape(plain || issue.details)}</div>
         </div>
         ${fix ? `<div class="issue-fix">${fix}</div>` : ""}

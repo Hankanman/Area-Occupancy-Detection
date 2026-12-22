@@ -21,7 +21,8 @@ globalThis.CSS ??= { escape: (s) => String(s) };
 const dir = "../../custom_components/area_occupancy/frontend/panel/";
 await import(`${dir}area-occupancy-panel.js`);
 const Panel = defined.get("area-occupancy-panel");
-const { overviewCss } = await import(`${dir}overview.js`);
+const { fitTiles, overviewCss, overviewStyle } = await import(`${dir}overview.js`);
+const { healthStyle } = await import(`${dir}health.js`);
 
 const HOSTILE = `<img src=x onerror="alert(1)">`;
 
@@ -90,15 +91,18 @@ test("a tile holds the same parts occupied or clear, with no blank line", () => 
   }
   assert.match(busy, /<span class="chip-text">Occupied<\/span>/);
   // Held is said ahead of why, where it can't squeeze the name.
-  assert.match(busy, /tile-why held"[^>]*><span class="tile-held">Door closed<\/span><span class="tile-cause">From motion<\/span>/);
+  assert.match(busy, /tile-why held"[^>]*><span class="tile-held" title="Wasp in Box[^"]*">Door closed<\/span><span class="tile-cause">From motion<\/span>/);
   assert.equal((busy.match(/<ha-label/g) || []).length, 1);
-  assert.match(p._areaTile(area({ occupied: true, tracker: { holding: true } })), /<span class="tile-held">Holding<\/span><\/div>/);
+  assert.match(p._areaTile(area({ occupied: true, tracker: { holding: true } })), /<span class="tile-held" title="Below the switch-on level[^"]*">Holding<\/span><\/div>/);
   // Held words keep their width; only the reason may be cut.
   assert.match(overviewCss, /\.tile-held \{[^}]*flex: none;[^}]*nowrap/);
-  assert.doesNotMatch(overviewCss, /\.tile-why\.held \{[^}]*wrap/);
   assert.match(overviewCss, /\.tile-cause \{[^}]*text-overflow: ellipsis/);
+  // Too little room for a useful part of the reason: it wraps out of sight.
+  assert.match(overviewCss, /\.tile-why\.held \{[^}]*flex-wrap: wrap;[^}]*max-height/);
+  assert.match(overviewCss, /\.tile-doing \+ \.tile-why\.held \{ max-height: 1\.3em; \}/);
+  assert.match(overviewCss, /\.tile-cause \{ flex: 1 1 6em;/);
   assert.match(busy, /aria-label="Study: occupied, 80%, door closed"/);
-  assert.match(clear, /<span class="chip-text">Clear<\/span>/);
+  assert.match(clear, /title="Clear">.*<span class="chip-text">Clear<\/span>/);
   assert.match(clear, /<div class="tile-about"><\/div>/);
   assert.doesNotMatch(clear, /tile-why|&nbsp;/);
   assert.match(p._areaTile(area({ prior_learned: true, prior: 0.2 })), /tile-why[^>]*>Usually 20% occupied at this time/);
@@ -265,7 +269,7 @@ test("an issue with a sensor opens its more-info by click, Enter or Space", () =
   const controls = html.match(/<div class="driver-text" role="button" tabindex="0"[^>]*>/g);
   assert.equal(controls.length, 1, "a learning issue has nothing to open");
   assert.match(controls[0], /data-more="binary_sensor\.study_motion\|stuck_active"/);
-  assert.match(controls[0], /aria-label="More info: Study motion, Motion · Stuck on\. On for a day"/);
+  assert.match(controls[0], /aria-label="More info: Study motion, Motion · Stuck on · for 26 h\. On for a day"/);
   const opened = [];
   const p = panel({ _moreInfo: (id) => opened.push(id) });
   const row = { dataset: { entity: "binary_sensor.study_motion" } };
@@ -281,4 +285,111 @@ test("an issue with a sensor opens its more-info by click, Enter or Space", () =
   const el = { hasAttribute: (a) => a === "data-more", getAttribute: () => "x|y" };
   const focused = panel({ shadowRoot: { activeElement: el }, _content: { contains: () => true } });
   assert.equal(focused._focusedControl(), '[data-more="x|y"]');
+});
+
+/** The declarations of the first rule written as `selector`. */
+const rule = (css, selector) => css.slice(css.indexOf(`${selector} {`)).match(/\{([^}]*)\}/)[1];
+
+test("an occupied tile is tinted and ringed", () => {
+  assert.match(panel()._areaTile(area({ occupied: true })), /<ha-card class="area-tile occupied"/);
+  assert.doesNotMatch(panel()._areaTile(area()), /area-tile occupied/);
+  const tint = rule(overviewCss, "\nha-card.area-tile.occupied");
+  assert.match(tint, /border-color: var\(--state-binary_sensor-occupancy-on-color/);
+  assert.match(tint, /background: color-mix\(in srgb, var\(--state-binary_sensor-occupancy-on-color/);
+  // After the hover rule, so a pointer over the tile leaves the ring.
+  assert.ok(overviewCss.indexOf("ha-card.area-tile:hover") < overviewCss.indexOf("ha-card.area-tile.occupied"));
+});
+
+test("every tile row is one height, whatever its rooms are doing", () => {
+  assert.match(rule(overviewCss, "\n.tiles"), /grid-auto-rows: 1fr/);
+  assert.match(rule(overviewCss, "\n.tile-about"), /[^-]height: calc\(var\(--ha-font-size-m[^;]*var\(--ha-font-size-s[^;]*;\s*overflow: hidden/);
+});
+
+test("on a narrow timeline each name's row is its button, and ends where the band starts", () => {
+  const phone = overviewCss.slice(overviewCss.indexOf("@container (max-width: 500px) {"));
+  assert.ok(phone.startsWith("@container"), "the 500px query");
+  assert.match(phone, /--name: 32px; --row: 48px/);
+  assert.match(rule(phone, ".strip-toggles .strip-toggle"), /width: 100%;.*height: var\(--name\);/);
+  assert.match(rule(phone, ".strip-toggles .band"), /border-block-start: var\(--name\) solid transparent/);
+  assert.match(rule(phone, ".strip-toggles .strip-slot"), /display: block/);
+  assert.match(rule(phone, ".strip-toggles .lanes"), /inset-block-start: var\(--lines\)/);
+});
+
+test("a long room name is cut rather than widening the page", () => {
+  assert.match(rule(overviewCss, "\n.strip-toggles .strip-names"), /grid-template-columns: minmax\(0, 1fr\);\s*min-width: 0/);
+  assert.match(rule(overviewCss, "\n.room-text"), /text-overflow: ellipsis/);
+});
+
+test("a name's button and its strip share a series number, so pointing picks it out", () => {
+  const html = homePanel().card();
+  for (const i of [0, 1]) {
+    const index = strip(html, `binary_sensor.room_${i}`).match(/data-series-index="(\d+)"/)[1];
+    assert.equal(index, String(i));
+    assert.match(html, new RegExp(`class="strip" data-series="${index}"`));
+  }
+});
+
+test("with no room shown the probability key is off and stores nothing", () => {
+  globalThis.localStorage = { store: {}, setItem(k, v) { this.store[k] = v; } };
+  const p = homePanel();
+  const group = () => p.card().match(/<button[^>]*data-series-group="probability"[^>]*>/)[0];
+  assert.doesNotMatch(group(), /disabled/);
+  press(p, "binary_sensor.room_0");
+  assert.doesNotMatch(group(), /disabled/);
+  press(p, "binary_sensor.room_1");
+  assert.match(group(), /disabled\s+aria-pressed="false"/);
+  const stored = localStorage.store["area-occupancy-timeline-series"];
+  p._toggleSeriesGroup("probability");
+  assert.equal(localStorage.store["area-occupancy-timeline-series"], stored);
+  assert.doesNotMatch(stored, /"sensor\.room_[01]"/);
+});
+
+test("a one-room home's probability key is off while its room is hidden", () => {
+  globalThis.localStorage = { store: {}, setItem(k, v) { this.store[k] = v; } };
+  const p = homePanel();
+  p._home.data.areas = p._home.data.areas.slice(0, 1);
+  p._timeline.key = p._timelineKey(p._timelineSource());
+  const key = () => p.card().match(/<button[^>]*data-series-toggle="sensor\.room_0"[^>]*>/)[0];
+  assert.doesNotMatch(key(), /disabled/);
+  press(p, "binary_sensor.room_0");
+  assert.match(key(), /disabled/);
+  press(p, "sensor.room_0");
+  assert.doesNotMatch(localStorage.store["area-occupancy-timeline-series"], /"sensor\.room_0"/);
+});
+
+test("measuring a tile drops the chip's word for a cut name, and an activity for held words", () => {
+  const tile = ({ nameWidth, wordBottom }) => {
+    const classes = new Set(["icon-only", "held-tight"]);
+    const word = { getBoundingClientRect: () => ({ bottom: wordBottom }) };
+    const why = { getBoundingClientRect: () => ({ bottom: 20 }), querySelectorAll: () => [word] };
+    return {
+      classes,
+      classList: { add: (c) => classes.add(c), remove: (...c) => c.forEach((x) => classes.delete(x)) },
+      querySelector: (s) => (s === ".tile-name" ? { scrollWidth: nameWidth, clientWidth: 100 } : why),
+    };
+  };
+  const tiles = [tile({ nameWidth: 100, wordBottom: 20 }), tile({ nameWidth: 140, wordBottom: 40 })];
+  fitTiles({ querySelectorAll: () => tiles });
+  assert.deepEqual([...tiles[0].classes], [], "one that fits again gets both back");
+  assert.deepEqual([...tiles[1].classes], ["icon-only", "held-tight"]);
+  assert.match(overviewCss, /\.area-tile\.icon-only \.chip-text \{ display: none; \}/);
+  assert.match(overviewCss, /\.area-tile\.held-tight \.tile-doing \{ display: none; \}/);
+});
+
+test("the panel adopts the Overview's and Health's styles, ahead of the fallback", () => {
+  const root = { querySelector: () => null, addEventListener() {}, set innerHTML(v) {} };
+  Panel.prototype.attachShadow = function () {
+    Object.defineProperty(this, "shadowRoot", { value: root, configurable: true });
+    return root;
+  };
+  try {
+    new Panel();
+  } catch {
+    // The rest of the constructor needs a real page; the sheets are set first.
+  }
+  delete Panel.prototype.attachShadow;
+  const sheets = root.adoptedStyleSheets;
+  for (const sheet of [overviewStyle, healthStyle]) {
+    assert.ok(sheets.indexOf(sheet) >= 0 && sheets.indexOf(sheet) < sheets.length - 1);
+  }
 });

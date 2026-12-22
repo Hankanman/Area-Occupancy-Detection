@@ -631,8 +631,11 @@ export function timelineHtml(
   // The home's per-room probability lines share one key entry (#824): one
   // per room filled a phone screen.
   const grouped = model.series.filter((s) => s.sensor.input_type === "probability");
+  // A room's probability goes with its room: with none shown there is nothing
+  // for the key to do.
+  const roomHidden = (s) => Boolean(s.sensor.room) && hidden.has(s.sensor.room);
   const group = grouped.length > 1
-    ? `<button type="button" class="series-toggle" data-series-group="probability"
+    ? `<button type="button" class="series-toggle" data-series-group="probability"${grouped.every(roomHidden) ? " disabled" : ""}
         aria-pressed="${grouped.some((s) => !hidden.has(s.sensor.entity_id))}"
         title="Each room's probability, as a line in the room's colour on the same 0–100% scale">
         <span class="key line" style="--c: var(--secondary-text-color, #5e5e5e)"></span><span>Each room's probability</span></button>`
@@ -644,7 +647,7 @@ export function timelineHtml(
       const on = !hidden.has(s.sensor.entity_id);
       const scaled = s.numeric && !s.sensor.percent ? " · on its own scale (its range ± 30%)" : "";
       return `<button type="button" class="series-toggle" data-series-toggle="${escape(s.sensor.entity_id)}"
-        data-series-index="${s.index}" aria-pressed="${on}" title="${escape(s.sensor.name)}${scaled}">
+        data-series-index="${s.index}" aria-pressed="${on}"${roomHidden(s) ? " disabled" : ""} title="${escape(s.sensor.name)}${scaled}">
         ${swatch(s)}<span>${escape(shortName(s.sensor.name, areaName))}</span></button>`;
     })
     .join("");

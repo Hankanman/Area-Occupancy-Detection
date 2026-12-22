@@ -33,7 +33,7 @@ export function sheet(cssText) {
 // The colour HA gives an "on" occupancy binary sensor: a theme may set the
 // device-class colour, else the binary_sensor active colour, else the global
 // active colour. Same fallback chain as HA's own state colouring.
-const OCCUPIED = `var(--state-binary_sensor-occupancy-on-color, var(--state-binary_sensor-active-color, var(--state-active-color, #ffc107)))`;
+export const OCCUPIED = `var(--state-binary_sensor-occupancy-on-color, var(--state-binary_sensor-active-color, var(--state-active-color, #ffc107)))`;
 
 export const hostCss = `
 :host {
@@ -689,11 +689,6 @@ export const insightCss = `
   color: var(--secondary-text-color, #5e5e5e);
   white-space: normal;
 }
-.driver .issue-since {
-  font-size: var(--ha-font-size-s, 12px);
-  color: var(--secondary-text-color, #5e5e5e);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 ha-icon.driver-icon { color: var(--state-icon-color, var(--secondary-text-color, #5e5e5e)); }
 

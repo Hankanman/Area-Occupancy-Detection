@@ -201,12 +201,22 @@ Values are `dir="ltr"` in effect, so "81–100%" reads the same in any layout.
 
 Three parts, in the same places whether the room is occupied or clear: name
 and state chip; the figure with what it's doing and why beside it; the meter.
-`grid-auto-rows: 1fr` keeps every tile one size. A clear room with no learned
-hour says nothing rather than leave a blank line. Door closed and holding are
-words ahead of why, not more chips, so the name keeps its width; they are
-never cut, the reason after them is. On a phone
-the name takes a line, the chip (with its word) sits beside the figure and why
-goes under the meter.
+An occupied tile is tinted and ringed in the occupancy colour, to be seen from
+across a room. `grid-auto-rows: 1fr` and a fixed height for the words
+(`.tile-about`) keep one height per width and text size, whatever the rooms
+are doing. A clear room with no learned hour says nothing.
+
+Door closed and holding are words ahead of why, not more chips. They are never
+cut; the reason after them is shown only where a useful part (6em) fits.
+
+`fitTiles` measures what CSS can't: where a name would be cut the chip shows
+its icon alone, and where the held words can't share a line with an activity,
+the activity makes way. It runs after a redraw has laid out and on resize. On
+a phone the name takes a line, the chip sits beside the figure and why goes
+under the meter.
+
+The summary's two tighter wordings are queried in `em`, so they follow Home
+Assistant's text size.
 
 ## Area tab and shared parts
 
@@ -379,7 +389,12 @@ hover, drag and zoom read it as before, in either direction.
 
 A column costs too much on a phone (a container under 500px): there the lines
 have their own height at the top of the plot (`.line-area`), and under it each
-strip (`.lanes`) has its room's name on a slim line above its band.
+room (`.lanes`) has a full-width 32px row for its name above its band. That row
+is the button and stops where the band starts, so a tap on data reads the graph.
+It is under 44px on purpose: 44px rows made the plot 700px rather than 592px.
+
+A room's probability line goes with its room. With no room shown, the "Each
+room's probability" key (or a one-room home's own) is disabled.
 
 ### Text, empty, loading, notices
 
