@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 globalThis.CSS ??= { escape: (s) => String(s) };
+let css = "";
 globalThis.CSSStyleSheet ??= class {
-  replaceSync() {}
+  replaceSync(text) {
+    css += text.replace(/\/\*[\s\S]*?\*\//g, "");
+  }
 };
 const windowListeners = {};
 globalThis.addEventListener = (type, fn) => (windowListeners[type] ??= new Set()).add(fn);
@@ -313,6 +316,34 @@ const page = (state = {}) => {
   p._plan.tray = el;
   return p;
 };
+
+test("the column is below the plan only when it starts where the plan does", () => {
+  const below = (slotAt, planAt) => {
+    const p = page();
+    const slot = p._content.querySelector();
+    Object.assign(slot, slotAt, { previousElementSibling: planAt });
+    p._plan.tray.toggleAttribute = (name, on) => (p.below = on);
+    syncDevices(p);
+    return p.below;
+  };
+  assert.equal(below({ offsetLeft: 0, offsetTop: 900 }, { offsetLeft: 0, offsetTop: 100 }), true);
+  // Side by side, stuck to the top of a scrolled page: still beside it.
+  assert.equal(below({ offsetLeft: 800, offsetTop: 500 }, { offsetLeft: 0, offsetTop: 100 }), false);
+});
+
+/** The rules of the column's own stylesheet that a selector has. */
+const rule = (selector) => css.split("}").find((r) => r.split("{")[0].trim().endsWith(selector))?.split("{")[1] ?? "";
+
+test("the list gives up room to the bar, which scrolls in itself, and the heading stays", () => {
+  assert.match(rule(".panel"), /flex: 0 1 auto; min-height: 0; overflow-y: auto/);
+  assert.match(rule(".tray"), /min-height: min\(230px, 100%\)/);
+  const el = tray();
+  const bar = { scrollTop: 90, getBoundingClientRect: () => ({ top: 0 }) };
+  el.shadowRoot.found.set(".panel", bar);
+  Object.assign(el, { scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }) });
+  el.showBar();
+  assert.equal(bar.scrollTop, 0, "another device's bar starts at its top");
+});
 
 test("a device put down shows as on its way until the plan has it, or it is refused", async () => {
   const p = page();

@@ -33,7 +33,11 @@ const style = sheet(`
 :host { display: flex; flex-direction: column; gap: var(--ha-space-3, 12px); height: calc(100vh - 280px); min-height: 440px; overflow-y: auto;
   color: var(--primary-text-color); font-size: var(--ha-font-size-m, 14px); }
 .box { border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px); padding: var(--ha-space-3, 12px); }
-.panel { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-3, 12px); align-items: end; flex: none; }
+/* Beside the plan the column is one window high. The list gives up room to the
+   picked device's bar, which scrolls in itself when that isn't enough: the
+   column never scrolls the list's heading away. */
+.panel { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-3, 12px); align-items: end;
+  flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 [data-slot] { display: contents; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
 .what { flex-basis: 100%; font-weight: var(--ha-font-weight-medium, 500); overflow-wrap: anywhere; }
@@ -49,7 +53,7 @@ button { font: inherit; cursor: pointer; border-radius: var(--ha-border-radius-s
   background: transparent; color: var(--primary-color); min-height: 40px; padding: 6px 12px; }
 button.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); }
 input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
-.tray { display: flex; flex-direction: column; gap: var(--ha-space-2, 8px); flex: 1 0 0; min-height: min(360px, 100%); }
+.tray { display: flex; flex-direction: column; gap: var(--ha-space-2, 8px); flex: 1 0 0; min-height: min(230px, 100%); overflow-y: auto; }
 .tray h3 { margin: 0; font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); }
 .filters { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); }
 .filters input { flex: 1 1 8em; min-width: 0; }
@@ -80,7 +84,7 @@ li { display: flex; align-items: stretch; }
 /* Below the plan: the bar comes first, the list lets the page scroll on past
    its ends, and "Placing" stays on screen while the plan is pressed. */
 :host([below]) { height: auto; min-height: 0; overflow: visible; }
-:host([below]) .panel { order: -1; }
+:host([below]) .panel { order: -1; flex: none; overflow: visible; }
 :host([below]) .tray { flex: none; height: 70vh; min-height: 320px; }
 :host([below]) .list { overscroll-behavior: auto; }
 :host([below]) .place { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 30; border-inline-start: 0;
@@ -595,9 +599,10 @@ class AodDeviceTray extends HTMLElement {
     }
   }
 
-  /** A device picked on the plan: scroll its bar into the column, if it's below. */
+  /** A device picked on the plan: its bar from the top, in the column if it's below. */
   showBar() {
     const panel = this.shadowRoot.querySelector(".panel");
+    panel.scrollTop = 0;
     this.scrollTop += panel.getBoundingClientRect().top - this.getBoundingClientRect().top;
   }
 
@@ -707,9 +712,11 @@ export function syncDevices(page) {
     const plan = page._planElement();
     return plan ? planPoint(plan, x, y) : null;
   };
-  // Below the plan when the two don't fit side by side.
+  // Below the plan when the two don't fit side by side. Told by where they
+  // start across: the column is sticky, so how far down it is says nothing
+  // once the page has scrolled.
   const plan = slot.previousElementSibling;
-  if (plan) tray.toggleAttribute("below", slot.offsetTop > plan.offsetTop);
+  if (plan) tray.toggleAttribute("below", slot.offsetLeft === plan.offsetLeft);
   const note = state.note ?? "";
   Object.assign(tray, { hass: page._hass, data: state.data, unplaced: state.unplaced ?? null, placing: state.placing, picked: state.picked ?? null, holding: state.holding ?? null, note, busy: Boolean(state.auto) });
   tray.render();
