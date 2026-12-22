@@ -84,7 +84,7 @@ Bermuda gives each device you track an **Area** sensor, whose state is the name 
 1. In that area's **Custom Sensors**, add the device's Area sensor (something like `sensor.alex_phone_area`) to **Custom Binary Sensors**.
 2. Under **Custom Binary Active States**, enter the room's name exactly as Bermuda shows it, such as `Office`, and remove `on`. If the room has other custom sensors that report `on`, keep it.
 
-AOD then counts the phone as a sign of somebody in the Office while it's there, and as a weak sign against while it's in another room. When Bermuda can't place the phone, the sensor is unknown and AOD ignores it.
+AOD then counts the phone as a sign of somebody in the Office while it's there. In another room, or when Bermuda can't place it, the phone adds nothing: it's never evidence that the Office is empty.
 
 Pitfalls:
 
@@ -294,8 +294,8 @@ AOD decides whether the room is in use, and Magic Areas decides what to do about
 
 In the area's Magic Areas options:
 
-1. Make sure it has AOD's occupancy sensor (something like `binary_sensor.office_occupancy_status`). Magic Areas finds it by itself if AOD's device is in the Home Assistant area. If it isn't, add the sensor to **Include entities**.
-2. Add the room's own motion, occupancy and presence sensors to **Exclude entities**. Magic Areas then ignores them completely; AOD still uses them.
+1. Make sure it has AOD's occupancy sensor (something like `binary_sensor.office_occupancy_status`). Magic Areas finds it by itself if AOD's device is in the Home Assistant area. If it isn't, add the sensor to **Include entities to this area**.
+2. Add the room's own motion, occupancy and presence sensors to **Exclude entities from being analyzed**, and take them out of **Include entities to this area** if they're there. Magic Areas then ignores them completely; AOD still uses them.
 3. If AOD uses the room's media players, take `media_player` out of **Platforms to be used for presence sensing**.
 4. Set **Clear timeout** to `0`. AOD already holds the room after movement stops, and a timeout adds to that hold.
 5. For bedrooms, choose AOD's [sleeping sensor](../features/sleep-presence.md) as the **Sleep state entity**.
