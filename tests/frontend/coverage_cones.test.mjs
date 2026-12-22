@@ -391,7 +391,7 @@ test("no two handles, nor a handle and the icon, share a grab, wherever the sens
           for (let i = 0; i < all.length; i += 1) {
             for (let j = i + 1; j < all.length; j += 1) {
               const gap = Math.hypot(all[i].x - all[j].x, all[i].y - all[j].y) / unzoom;
-              assert.ok(gap >= all[i].r + 14, `${[x, z, rotation, fov, reach, unzoom]}: ${gap.toFixed(1)} px`);
+              assert.ok(gap >= all[i].r + 18 - 1e-6, `${[x, z, rotation, fov, reach, unzoom]}: ${gap.toFixed(1)} px`);
             }
           }
           for (const s of spots) assert.ok(s.x >= 16 * unzoom - 1e-6 && s.x <= 432 - 16 * unzoom + 1e-6 && s.y >= 16 * unzoom - 1e-6 && s.y <= 432 - 16 * unzoom + 1e-6);
@@ -421,4 +421,39 @@ test("Home and End go to the lowest and highest, the heading excepted", () => {
   assert.deepEqual(press("reach", "End"), { id: "p1", reach: 50 });
   assert.equal(press("rotation", "Home"), undefined);
   assert.equal(press("rotation", "End"), undefined);
+});
+
+test("saving the field of view leaves the range assumed, and the spoken values say which is", () => {
+  const el = element([{ ...PIR, fov_default: true, reach_default: true }], { picked: "p1" });
+  const spoken = () => [...cones.handlesHtml(el, "g").matchAll(/aria-valuetext="([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(spoken(), ["0 degrees", "90 degrees, assumed", "2 metres, assumed"]);
+  cones.coneKey(el, event(handleNode("fov"), { key: "ArrowUp" }));
+  const now = findPlacement(el, "p1");
+  assert.deepEqual([now.fov_default, now.reach_default], [false, true]);
+  assert.deepEqual(spoken(), ["0 degrees", "95 degrees", "2 metres, assumed"]);
+});
+
+test("a door or window added to a wall is noticed by the cones", () => {
+  const first = cones.conesOf(floor(), 0.24, [PIR])[0].points;
+  const opened = { ...floor(), openings: [{ room_id: "r", edge: 2, offset: 2, width: 1, type: "door" }] };
+  assert.notEqual(cones.conesOf(opened, 0.24, [PIR])[0].points, first);
+});
+
+test("a drag that comes back to where it began saves nothing", () => {
+  const { el } = drag("reach", [2, 3.5]);
+  el.listeners.pointermove(screen(2, 2));
+  el.listeners.pointerup(up);
+  assert.deepEqual(saves(el), []);
+});
+
+test("a right button's press doesn't drag", () => {
+  const el = element([PIR], { picked: "p1", plan: planNode() });
+  const node = handleNode("reach");
+  assert.equal(cones.conePointerDown(el, event(node, { ...screen(2, 3), button: 2 })), true);
+  assert.equal(el.listeners.pointermove, undefined);
+  assert.equal(node.focused, false);
+});
+
+test("no cone legend while rooms are edited", () => {
+  assert.equal(cones.coverageLegend(element([PIR], { _outlines: true })), "");
 });

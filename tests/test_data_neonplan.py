@@ -242,6 +242,7 @@ def test_the_page_gets_free_standing_walls_for_sensor_coverage() -> None:
         {"id": "w_4", "a": [0, 0]},
         {"id": 7, "a": [3, 3], "b": [4, 3]},
         {"id": {"secret": 1}, "a": [3, 4], "b": [4, 4]},
+        {"id": "w" * 65, "a": [3, 5], "b": [4, 5]},
         {"id": "w_5", "a": [0, 0], "b": [5000, 0]},
         "not a wall",
     ]
@@ -256,6 +257,7 @@ def test_the_page_gets_free_standing_walls_for_sensor_coverage() -> None:
         {"id": "w_1", "a": [0.0, 1.0], "b": [2.0, 1.0]},
         {"a": [3.0, 3.0], "b": [4.0, 3.0]},
         {"a": [3.0, 4.0], "b": [4.0, 4.0]},
+        {"a": [3.0, 5.0], "b": [4.0, 5.0]},
     ]
     assert "wall_heights" not in ground
     assert read.building == before

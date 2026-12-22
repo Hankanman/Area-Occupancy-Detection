@@ -127,7 +127,7 @@ export function renderDrawn(el) {
         <span><i class="k-hold"></i>Staying occupied</span>
         ${untracked ? `<span><i class="k-untracked"></i>Not tracked by Area Occupancy</span>` : ""}
         ${outdoor ? `<span><i class="k-outdoor"></i>Outdoor</span>` : ""}
-        ${editing ? "" : coverageLegend(el)}
+        ${coverageLegend(el)}
         <span class="scale">${plan.source === "neonplan" ? "From NeonPlan 3D, to scale" : "To scale"}</span>
       </div>`;
   el._fit();

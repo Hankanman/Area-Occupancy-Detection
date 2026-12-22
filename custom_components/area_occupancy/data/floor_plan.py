@@ -46,6 +46,8 @@ MAX_COORD: Final = 1000.0
 MAX_ROOM_POINTS: Final = 200
 # Free-standing walls sent to the page: far more than a home has.
 MAX_PAGE_WALLS: Final = 1000
+# NeonPlan's ids are a few characters; a longer one isn't sent.
+MAX_WALL_ID: Final = 64
 # The floor of the areas on no Home Assistant floor. HA slugifies floor
 # ids with underscores, so a hyphen keeps this one from meeting a floor
 # the user named "Home".
@@ -272,7 +274,11 @@ def _page_walls(raw: object) -> list[dict[str, Any]]:
             continue
         # One without a usable id still blocks: no opening can name it.
         ident = source.get("id")
-        named = {"id": ident} if isinstance(ident, str) and ident else {}
+        named = (
+            {"id": ident}
+            if isinstance(ident, str) and 0 < len(ident) <= MAX_WALL_ID
+            else {}
+        )
         out.append({**named, "a": ends[0], "b": ends[1]})
         if len(out) == MAX_PAGE_WALLS:
             break

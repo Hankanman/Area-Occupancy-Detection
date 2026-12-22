@@ -127,7 +127,7 @@ export function coneStates(el) {
 
 /** What the legend says of the cones, when there are devices to have them. */
 export function coverageLegend(el) {
-  const list = el.coverage ? (el._plan?.placements || []).filter(sighted) : [];
+  const list = el.coverage && !el._outlines ? (el._plan?.placements || []).filter(sighted) : [];
   if (!list.length) return "";
   const unsaid = list.some((p) => !said(p) && !full(p));
   return `<span><i class="k-cone"></i>What a sensor can see</span>
@@ -176,7 +176,7 @@ export function handleSpots(p, origin) {
 // and how near the frame's edge a handle's middle may come.
 const ICON = 16;
 const GRAB = 14;
-const APART = 1;
+const APART = 4;
 const EDGE = 16;
 
 /**
