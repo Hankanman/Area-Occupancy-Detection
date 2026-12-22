@@ -573,3 +573,21 @@ test("after a redraw, focus on a button that has gone moves to the next one", ()
   syncDevices(p);
   assert.equal(p._plan.tray.focused, 1);
 });
+
+test("a refused choice is drawn again even while its select has the focus", () => {
+  const el = tray();
+  const select = { value: "switch.a", focus() {} };
+  const made = {};
+  const slot = (name) =>
+    (made[name] ??= { innerHTML: "", contains: (n) => n === select && name === "tap", querySelector: () => (name === "tap" ? select : null) });
+  const panelNode = { set innerHTML(_) {}, contains: () => true, querySelector: (s) => slot(/data-slot="(\w+)"/.exec(s)?.[1] ?? s) };
+  el.shadowRoot.found.set(".panel", panelNode);
+  el.shadowRoot.activeElement = select;
+  el._renderPanel();
+  slot("tap").innerHTML = "the refused choice";
+  el._renderPanel();
+  assert.equal(slot("tap").innerHTML, "the refused choice", "left alone while focused");
+  el.forget(["tap"]);
+  el._renderPanel();
+  assert.notEqual(slot("tap").innerHTML, "the refused choice");
+});

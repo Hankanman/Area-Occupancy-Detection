@@ -288,7 +288,10 @@ test("the bar offers automatic in words, details, and each thing a tap can work"
     ["media_player.tv", "Plays or pauses &lt;TV&gt;", false],
   ]);
   assert.match(hint, /Automatic doesn&#39;t switch this: the device has a lock\./);
-  assert.match(tapParts(hass, placed("other", { tap: "info", tap_lost: true }))[1][1], /can&#39;t be used any more/);
+  const [[, gone], [, why]] = tapParts(hass, placed("other", { tap: "info", tap_lost: true }));
+  assert.match(gone, /<option value="lost" selected>Chosen entity is gone<\/option>/);
+  assert.equal(gone.match(/ selected/g).length, 1, "so that Shows details is a change");
+  assert.match(why, /can&#39;t be used any more, so a tap shows details or all of the device&#39;s entities/);
   assert.match(tapParts(home("switch.plug"), placed())[0][1], /Automatic \(switches switch\.plug\)/);
   assert.equal(tapParts(home("switch.plug"), placed())[1][1], "");
   for (const gone of [{ orphaned: true }, { disabled: true }]) assert.equal(tapParts(hass, placed("other", gone))[0][1], "");

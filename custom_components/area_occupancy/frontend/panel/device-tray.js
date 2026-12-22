@@ -355,7 +355,9 @@ class AodDeviceTray extends HTMLElement {
     for (const [name, html] of parts) {
       if (this._parts.get(name) === html) continue;
       const slot = panel.querySelector(`[data-slot="${name}"]`);
-      if (!slot || this._holds(slot)) continue;
+      // A refused choice goes back even under the focus, which stays.
+      const forced = this._forced?.delete(name) && slot?.querySelector("select");
+      if (!slot || (!forced && this._holds(slot))) continue;
       const focused = slot.contains?.(root.activeElement);
       slot.innerHTML = html;
       this._parts.set(name, html);
@@ -540,7 +542,10 @@ class AodDeviceTray extends HTMLElement {
 
   /** Fields whose save was refused: draw them again, though the plan is the same. */
   forget(fields) {
-    for (const name of fields) this._parts?.delete(name);
+    for (const name of fields) {
+      this._parts?.delete(name);
+      (this._forced ??= new Set()).add(name);
+    }
   }
 
   /** A device picked on the plan: scroll its bar into the column, if it's below. */

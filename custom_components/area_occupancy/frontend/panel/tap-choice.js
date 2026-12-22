@@ -19,17 +19,21 @@ export function tapParts(hass, placement) {
   const ids = tappable(hass, placement);
   // A chosen entity with no state just now stays listed, as what is stored.
   if (placement.tap && placement.tap !== "info" && !ids.includes(placement.tap)) ids.push(placement.tap);
-  const options = [["", `Automatic (${words})`], ["info", "Shows details"], ...ids.map((id) => [id, `${verb(id)[0].toUpperCase()}${verb(id).slice(1)} ${named(id)}`])]
-    .map(([value, label]) => `<option value="${escape(value)}"${value === (placement.tap ?? "") ? " selected" : ""}>${escape(label)}</option>`)
+  const options = [["", `Automatic (${words})`], ["info", "Shows details"], ...ids.map((id) => [id, `${verb(id)[0].toUpperCase()}${verb(id).slice(1)} ${named(id)}`])];
+  // A lost choice is its own line, so that picking anything else is a change.
+  if (placement.tap_lost) options.unshift(["lost", "Chosen entity is gone"]);
+  const picked = placement.tap_lost ? "lost" : (placement.tap ?? "");
+  const listed = options
+    .map(([value, label]) => `<option value="${escape(value)}"${value === picked ? " selected" : ""}>${escape(label)}</option>`)
     .join("");
   const guard = guardedBy(hass, placement);
   const hint = placement.tap_lost
-    ? "The entity chosen for a tap can't be used any more, so a tap shows details."
+    ? "The entity chosen for a tap can't be used any more, so a tap shows details or all of the device's entities."
     : guard && ids.length
       ? `Automatic doesn't switch this: the device has ${guard}.`
       : "";
   return [
-    ["tap", `<label>A tap<select name="tap" data-device="${escape(placement.id)}">${options}</select></label>`],
+    ["tap", `<label>A tap<select name="tap" data-device="${escape(placement.id)}">${listed}</select></label>`],
     ["tapHint", hint ? `<p class="hint">${escape(hint)}</p>` : ""],
   ];
 }

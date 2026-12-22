@@ -785,6 +785,22 @@ def test_a_tap_is_one_of_the_devices_own_things_to_switch(
     assert resolve_tap(hass, {"tap": "switch.nothing"}, before)[1] == "No such entity"
 
 
+def test_a_tap_never_takes_our_own_or_another_domain(hass: HomeAssistant) -> None:
+    device, _ = _opener(hass)
+    ours = _entry(hass, DOMAIN)
+    own = _sensor(hass, ours, "mine", device, domain="switch")
+    before = {"id": "a", "device_id": device}
+
+    said = resolve_tap(hass, {"tap": own.entity_id}, before)[1]
+    assert said is not None
+    assert "own entities" in said
+    # One that reached the store some other way is told as lost.
+    latch = er.async_get(hass).async_get_entity_id("lock", "hue", "latch")
+    plan = _plan({"id": "a", "device_id": device, "x": 1, "z": 1, "tap": latch})
+    view = placements_view(hass, plan)[0]
+    assert (view["tap"], view["tap_lost"]) == ("info", True)
+
+
 def test_a_tap_is_forgotten_with_what_it_was_chosen_for(hass: HomeAssistant) -> None:
     device, made = _opener(hass)
     before = {"id": "a", "device_id": device, "tap": made["relay"].entity_id}
