@@ -1,0 +1,89 @@
+// Devices on the plan as things to use (#937): a layer of the drawn plan, above
+// the placements layer whose icons it works on. In the plain view only (never
+// while rooms are edited or devices placed) each icon shows its live state, and
+// a tap runs the device's default action.
+
+import { faceEntities, look, tapAction } from "./live-devices.js";
+import { callEntity, moreInfo, notify } from "./live-actions.js";
+
+const live = (el) => !el.devices && !el._outlines;
+const nodeOf = (el, event) => (live(el) ? (event.target.closest?.("button.device") ?? null) : null);
+const placementOf = (el, id) => (el._plan?.placements || []).find((p) => p.id === id);
+
+/** What each icon last showed, to touch only those whose states changed. */
+const shown = new WeakMap();
+
+function paint(el) {
+  const hass = el._hass;
+  if (!hass?.states || !live(el)) return;
+  let placed;
+  for (const node of el.shadowRoot.querySelectorAll(".device:not(.gone)")) {
+    const before = shown.get(node);
+    const same =
+      before?.ids.length && before.entities === hass.entities && before.ids.every((id, i) => hass.states[id] === before.states[i]);
+    if (same) continue;
+    placed ??= new Map((el._plan?.placements || []).map((p) => [p.id, p]));
+    const placement = placed.get(node.dataset.device);
+    if (!placement) continue;
+    const ids = faceEntities(hass, placement);
+    shown.set(node, { entities: hass.entities, ids, states: ids.map((id) => hass.states[id]) });
+    show(node, look(hass, placement, ids));
+  }
+}
+
+function show(node, face) {
+  node.classList.toggle("on", Boolean(face?.active));
+  node.classList.toggle("moving", Boolean(face?.moving));
+  node.classList.toggle("unavailable", Boolean(face?.unavailable));
+  if (face?.colour) node.style.setProperty("--live", face.colour);
+  else node.style.removeProperty("--live");
+  let badge = node.querySelector(".badge");
+  if (face?.badge) {
+    if (!badge) {
+      badge = node.ownerDocument.createElement("span");
+      badge.className = "badge";
+      badge.setAttribute("aria-hidden", "true");
+      node.append(badge);
+    }
+    badge.textContent = face.badge;
+  } else badge?.remove();
+  // The name with its state, for a screen reader and the pointer.
+  node.dataset.label ??= node.getAttribute("aria-label") ?? "";
+  const label = face ? `${node.dataset.label}: ${face.text}` : node.dataset.label;
+  node.setAttribute("aria-label", label);
+  node.setAttribute("title", label);
+}
+
+/** The device's default action, or what stands in for one. */
+function tap(el, id) {
+  const placement = placementOf(el, id);
+  const hass = el._hass;
+  if (!placement || !hass) return;
+  const action = tapAction(hass, placement);
+  if (action.type === "run") {
+    callEntity(hass, action.domain, action.service, action.entity_id).catch((err) => notify(el, hass, action.entity_id, err));
+  } else if (action.type === "info") moreInfo(el, action.entity_id);
+}
+
+function onClick(el, event) {
+  const node = nodeOf(el, event);
+  if (!node) return false;
+  tap(el, node.dataset.device);
+  return true;
+}
+
+function onKey(el, event) {
+  const node = nodeOf(el, event);
+  if (!node) return false;
+  if (event.key !== "Enter" && event.key !== " ") return false;
+  // A key held down doesn't switch a light over and over.
+  if (event.repeat) event.preventDefault();
+  return true;
+}
+
+export const liveLayer = {
+  svg: () => "",
+  states: paint,
+  click: onClick,
+  key: onKey,
+};

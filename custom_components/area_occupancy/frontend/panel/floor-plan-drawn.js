@@ -1,5 +1,6 @@
 // The drawn plan (#970): the stored plan to scale, built up in layers.
 
+import { liveLayer } from "./floor-plan-live.js";
 import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-plan-opening-edit.js";
 import { openingsLayer } from "./floor-plan-openings.js";
 import { focusedDevice, placementsLayer } from "./floor-plan-placements.js";
@@ -31,9 +32,10 @@ export function renderDrawn(el) {
     typing && TYPED.includes(typing.name) && typing.value !== typing.defaultValue
       ? { name: typing.name, value: typing.value, wall: el._outlineWall, opening: el._opening, room: el._outlineRoom }
       : null;
-  // `_owed`: focus sent somewhere that couldn't take it yet.
+  // `_owed`: focus sent somewhere that couldn't take it yet. Devices keep it
+  // in the plain view too, where they're buttons (#937).
   const due = editing ? DRAWN_LAYERS.map((layer) => layer.focus?.(el)).find(Boolean) : null;
-  const focusAfter = typed ? null : due ?? el._focusAfter ?? (editing ? (focusedHandle(el) ?? el._owed) : el.devices ? (focusedDevice(el) ?? el._owed) : null);
+  const focusAfter = typed ? null : due ?? el._focusAfter ?? (editing ? (focusedHandle(el) ?? el._owed) : (focusedDevice(el) ?? (el.devices ? el._owed : null)));
   el._focusAfter = null;
   // The room and the opening being edited, as they're being drawn.
   const shaped = el._outlinePoints
@@ -277,9 +279,10 @@ const roomsLayer = {
  *
  * The editors stay on top: while they are on, the shape editor takes every key
  * and press the door and window editor above it leaves. Devices (#936) are
- * above them all, as their events are only theirs while devices are placed.
+ * above them all, as their events are only theirs while devices are placed;
+ * using them in the plain view (#937) is the layer over that.
  */
-export const DRAWN_LAYERS = [pictureLayer, groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer];
+export const DRAWN_LAYERS = [pictureLayer, groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer];
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {

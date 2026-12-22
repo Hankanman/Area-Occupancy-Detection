@@ -26,6 +26,7 @@ import { drawnEvent, drawnStates, drawnUpdate, renderDrawn } from "./floor-plan-
 import { focusedHandle } from "./floor-plan-outline.js";
 import { ROW_GAP_PX, centre, roomState } from "./floor-plan-shared.js";
 import { renderSketch, sketchClick, sketchKey, sketchPointerDown, updateSketch } from "./floor-plan-sketch.js";
+import { liveStyle } from "./floor-plan-live-styles.js";
 import { planStyle } from "./floor-plan-styles.js";
 import { isDrawn } from "./plan-geometry.js";
 
@@ -46,7 +47,7 @@ const DRAG_HANDLES = ".o-opening, .o-wall, .o-corner, .o-point, .o-picture.movin
 class AodFloorPlan extends HTMLElement {
   constructor() {
     super();
-    this.attachShadow({ mode: "open" }).adoptedStyleSheets = [planStyle];
+    this.attachShadow({ mode: "open" }).adoptedStyleSheets = [planStyle, liveStyle];
     this._plan = null;
     this._live = new Map(); // area_id -> overview area
     this._lastOccupied = new Map(); // area_id -> ms it was last seen occupied
