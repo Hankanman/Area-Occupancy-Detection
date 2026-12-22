@@ -7,9 +7,15 @@ const PANEL = "../../custom_components/area_occupancy/frontend/panel";
 globalThis.CSS ??= { escape: (v) => v };
 globalThis.HTMLElement ??= class {};
 globalThis.requestAnimationFrame ??= (run) => setImmediate(run);
-const { STORE, chooseFloor, fitScale, floorKey, floorsUpdate, hideElsewhere, placeView, showFloor, viewScrolled } = await import(`${PANEL}/floor-plan-floors.js`);
+const { STORE, chooseFloor, fitScale, floorKey, floorsUpdate, hideElsewhere, houseMiddle, placeView, showFloor, viewScrolled } = await import(`${PANEL}/floor-plan-floors.js`);
 const { renderDrawn } = await import(`${PANEL}/floor-plan-drawn.js`);
 const { traceLayer } = await import(`${PANEL}/floor-plan-trace.js`);
+const { renderSketch } = await import(`${PANEL}/floor-plan-sketch.js`);
+const { outlineLayer } = await import(`${PANEL}/floor-plan-outline.js`);
+const { openingEditLayer } = await import(`${PANEL}/floor-plan-opening-edit.js`);
+const { roomEditLayer } = await import(`${PANEL}/floor-plan-rooms.js`);
+const { resketchLayer } = await import(`${PANEL}/floor-plan-resketch.js`);
+const { pictureEditLayer } = await import(`${PANEL}/floor-plan-picture.js`);
 
 const floor = (id, level, more = {}) => ({ id, ha: id, name: id, level, areas: [], ...more });
 const HOUSE = [floor("loft", 2), floor("first", 1), floor("ground", 0), floor("cellar", -1)];
@@ -18,8 +24,11 @@ test("first the ground floor, else the lowest; then the one remembered", () => {
   assert.equal(chooseFloor(HOUSE, null, []), "ground");
   assert.equal(chooseFloor([floor("first", 1), floor("half", 0.5)], null, []), "half");
   assert.equal(chooseFloor([floor("cellar", -1), floor("deep", -2)], null, []), "deep");
-  // No levels at all: they're listed top floor first, "No floor" last.
-  assert.equal(chooseFloor([floor("a", null), floor("b", null), floor("__no_floor__", null)], null, []), "b");
+  // No level counts as 0, after one that says 0, then by name. Areas on no
+  // floor never win.
+  assert.equal(chooseFloor([floor("b", null), floor("a", null), floor("__no_floor__", null)], null, []), "a");
+  assert.equal(chooseFloor([floor("a", null), floor("z", 0)], null, []), "z");
+  assert.equal(chooseFloor([floor("up", 1), floor("unsaid", null)], null, []), "unsaid");
   assert.equal(chooseFloor(HOUSE, null, ["first", "first"]), "first");
   // The sketch knows a floor by Home Assistant's id, the drawn plan by its own.
   assert.equal(chooseFloor([floor("f1", 1, { ha: "first" }), floor("f0", 0, { ha: "ground" })], null, ["first", "first"]), "f1");
@@ -148,10 +157,10 @@ test("arrow keys, Home and End flip, keep the scroll and leave the bar with its 
   assert.equal(tabs[0].focused, true);
   assert.equal(scrollers.u.scrollLeft, 120);
   // The room picked is downstairs: its bar is out of sight, and still picked.
-  assert.equal(bar.style.visibility, "hidden");
+  assert.equal(bar.style.display, "none");
   press(0, "End");
   assert.equal(el._floor, "g");
-  assert.equal(bar.style.visibility, "");
+  assert.equal(bar.style.display, "");
   assert.equal(el._outlineRoom, "kitchen");
   press(1, "Home");
   assert.equal(el._floor, "u");
@@ -196,23 +205,22 @@ test("a room drawn on another floor isn't lost to a second drawing", () => {
   assert.equal(drawnAgain, 1);
 });
 
-/** A shown scroller 300 wide over a plan 700, its indoor room from 400 to 600. */
+/** A shown scroller 300 wide over a plan 700, the house's middle at 500. */
 function scrolling(more = {}) {
   let left = 0;
-  const box = (x, w) => ({ left: x - left, right: x + w - left, top: 0, bottom: 100 });
+  const plan = { dataset: { scale: "1" }, getBoundingClientRect: () => ({ left: -left }) };
   const scroller = {
     clientWidth: 300,
-    scrollTop: 0,
     get scrollLeft() {
       return left;
     },
     set scrollLeft(v) {
       left = Math.max(0, Math.min(400, v));
     },
-    querySelectorAll: () => [{ getBoundingClientRect: () => box(400, 200) }],
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: 300, height: 100 }),
+    querySelector: () => plan,
+    getBoundingClientRect: () => ({ left: 0, width: 300 }),
   };
-  const el = { _view: null, shadowRoot: { querySelector: () => scroller }, ...more };
+  const el = { _view: null, _house: 500, shadowRoot: { querySelector: () => scroller, querySelectorAll: () => [] }, ...more };
   return { el, scroller };
 }
 
@@ -243,4 +251,128 @@ test("the card's own scrolling isn't the user's, and nothing is centred mid-edit
   scroller.scrollLeft = 0;
   placeView(el);
   assert.equal(scroller.scrollLeft, 350);
+});
+
+test("a flip never moves the view: floors stay on top of each other", () => {
+  const { el, scroller } = scrolling({ _floors: [floor("u", 1), floor("g", 0)], _floor: "g" });
+  placeView(el);
+  // Another floor's scroller starts at the start, and its rooms are elsewhere.
+  scroller.scrollLeft = 0;
+  el._house = 200;
+  showFloor(el, "u");
+  assert.equal(scroller.scrollLeft, 350);
+  // Before the first fit a flip mustn't count as having placed the view.
+  el._view = null;
+  showFloor(el, "g");
+  assert.equal(el._view, null);
+});
+
+const box = (minX, minZ, w, d) => ({ minX, minZ, maxX: minX + w, maxZ: minZ + d });
+
+test("the view's middle is the house's, not pulled off by a shed", () => {
+  const house = [box(0, 0, 5, 4), box(5, 0, 3, 4), box(1, 0.5, 3, 3)];
+  assert.equal(houseMiddle(house), 4);
+  assert.equal(houseMiddle([box(20, 9, 3, 2), ...house]), 4);
+  assert.equal(houseMiddle([]), null);
+});
+
+test("both renderers say where the house is, across every floor", () => {
+  const { el } = drawn();
+  // Kitchen 0 to 4 and bedroom 1 to 4; the garden doesn't count.
+  assert.equal(el._house, (2 - el._frame.x) * 72);
+});
+
+test("the sketch and the drawn plan open on the same floor", () => {
+  const homes = [
+    { levels: { g: null, f: null }, want: "Downstairs" },
+    { levels: { g: null, f: 1 }, want: "Downstairs" },
+    { levels: { g: 0, f: null, c: -1 }, want: "Downstairs" },
+    { levels: { g: null, f: null, c: -1 }, want: "Downstairs", home: true },
+  ];
+  const names = { g: "Downstairs", f: "Upstairs", c: "Cellar" };
+  // Nothing remembered, as on a first visit.
+  globalThis.localStorage = { getItem: () => "[]", setItem() {} };
+  for (const { levels, home } of homes) {
+    const floors = Object.entries(levels).map(([floor_id, level]) => ({ floor_id, name: names[floor_id], level }));
+    const areas = [...Object.keys(levels), ...(home ? [null] : [])].map((id, i) => ({
+      area_id: `a${i}`, area_name: `a${i}`, neighbours: [], floor_id: id, icon: null, purpose: "social",
+    }));
+    // As the server stores them: no level is 0 metres up, and "aod-home"
+    // for areas on no floor.
+    const building = {
+      floors: areas.map((a, i) => ({
+        id: a.floor_id ?? "aod-home",
+        ha_floor: a.floor_id,
+        name: a.floor_id ? names[a.floor_id] : "Home",
+        elevation: (levels[a.floor_id] ?? 0) * 2.5,
+        rooms: [room(a.area_id, square(i * 5, 0))],
+        openings: [],
+      })),
+    };
+    const sketch = fakeCard({ plan: { source: "aod", areas, floors, neighbours: {}, rooms: {}, building: { floors: [] } } });
+    renderSketch(sketch);
+    const plan = fakeCard({ plan: { source: "aod", areas, floors, neighbours: {}, placements: [], building } });
+    renderDrawn(plan);
+    const shown = (el) => el._floors.find((f) => f.id === el._floor).name;
+    assert.deepEqual([shown(sketch), shown(plan)], ["Downstairs", "Downstairs"], JSON.stringify(levels));
+  }
+  delete globalThis.localStorage;
+});
+
+/** A card the renderers can draw into. */
+function fakeCard({ plan }) {
+  return {
+    _plan: plan, _frames: {}, _origin: {}, _walls: {}, _rects: {}, _live: new Map(), _saveSeq: 0, _fit() {}, _update() {},
+    _hass: { states: {}, user: { is_admin: true } },
+    shadowRoot: { activeElement: null, contains: () => false, querySelector: () => null, querySelectorAll: () => [] },
+  };
+}
+
+/** A key pressed on a room of the floor shown. */
+function key(name) {
+  return { key: name, target: { matches: () => false, closest: () => null }, preventDefault() {} };
+}
+
+test("a key acts only on what's on the floor shown", () => {
+  const building = {
+    floors: [
+      { id: "g", rooms: [room("kitchen", square(0, 0))], openings: [{ id: "door", room_id: "kitchen", edge: 0, offset: 2, width: 0.8, type: "door" }] },
+      { id: "u", rooms: [], openings: [] },
+    ],
+  };
+  const cases = {
+    drawing: [traceLayer, { _trace: { floor: "g", points: square(0, 0), rooms: [] } }, (el) => el._trace],
+    backspace: [traceLayer, { _trace: { floor: "g", points: square(0, 0), rooms: [], free: [], closed: false } }, (el) => el._trace.points.length, "Backspace"],
+    room: [outlineLayer, { _outlineRoom: "kitchen" }, (el) => el._outlineRoom],
+    door: [openingEditLayer, { _opening: "door" }, (el) => el._opening],
+    removing: [roomEditLayer, { _removing: "kitchen", _outlineRoom: "kitchen" }, (el) => el._removing],
+    resketch: [resketchLayer, { _resketch: "g" }, (el) => el._resketch],
+    picture: [pictureEditLayer, { _pic: { open: "g", mode: "scale" } }, (el) => el._pic.mode],
+  };
+  for (const [what, [layer, state, read, press = "Escape"]] of Object.entries(cases)) {
+    const make = (shown) =>
+      Object.assign(fakeCard({ plan: { source: "aod", areas: [], floors: [], neighbours: {}, placements: [], building } }), {
+        _outlines: true, _floor: shown, _renderDrawn() {}, ...structuredClone(state),
+      });
+    const away = make("u");
+    const before = structuredClone(read(away));
+    layer.key(away, key(press));
+    assert.deepEqual(read(away), before, `${what}, out of sight`);
+    const here = make("g");
+    layer.key(here, key(press));
+    assert.notDeepEqual(read(here), before, `${what}, shown`);
+  }
+});
+
+test("another floor says where the room is being drawn, and goes back to it", () => {
+  const { el, panels } = card();
+  Object.assign(el, { _trace: { floor: "g", points: square(0, 0), rooms: [] }, _floor: "u" });
+  panels[1].hidden = true;
+  assert.match(traceLayer.above(el, { id: "u" }), /You're drawing a room on g\.[\s\S]*data-trace="show"/);
+  assert.equal(traceLayer.above(el, { id: "g" }), "");
+  let focused = false;
+  el.shadowRoot.querySelector = (selector) => (selector === '[data-trace="surface"]' ? { focus: () => (focused = true) } : null);
+  const button = { closest: (selector) => (selector === "[data-trace]" ? { dataset: { trace: "show" } } : null) };
+  traceLayer.click(el, { target: button });
+  assert.deepEqual([el._floor, focused, el._trace.points.length], ["g", true, 4]);
 });

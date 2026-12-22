@@ -12,7 +12,7 @@
 
 import { keptFloors, metres, nextSave } from "./floor-plan-outline.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
-import { goToFloor } from "./floor-plan-floors.js";
+import { goToFloor, isShown, showFloor } from "./floor-plan-floors.js";
 import { FINE, GRID, overlaps, snapTo, wallLines } from "./outline-edit.js";
 import { bounds, contains, edgeDistance, notOnPlan } from "./plan-geometry.js";
 import { planFloor } from "./room-edit.js";
@@ -365,6 +365,11 @@ function onClick(el, event) {
   const button = event.target.closest?.("[data-trace]");
   if (!button) return Boolean(event.target.closest?.(".trace-panel"));
   const action = button.dataset.trace;
+  if (action === "show" && trace) {
+    showFloor(el, trace.floor);
+    el.shadowRoot.querySelector(SURFACE)?.focus({ preventScroll: true });
+    return true;
+  }
   // Until the answer is in, the drawing sent stays as it is.
   if (waiting(el)) return true;
   if (action === "start") start(el, button.dataset.floorId);
@@ -382,7 +387,7 @@ const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], Arrow
 
 function onKey(el, event) {
   const trace = el._trace;
-  if (!trace || !editable(el)) return false;
+  if (!trace || !editable(el) || !isShown(el, trace.floor)) return false;
   const typing = event.target.matches?.("input, select");
   const surface = event.target.closest?.(SURFACE);
   if (event.key === "Escape") {
@@ -542,6 +547,14 @@ export const traceLayer = {
     if (!editable(el)) return "";
     const here = on(el, floor.id);
     return `<button type="button" class="floor-action" data-trace="${here ? "stop" : "start"}" data-floor-id="${escape(floor.id)}"${waiting(el) ? " disabled" : ""}>${here ? "Stop drawing" : "Draw a room"}</button>`;
+  },
+  /** On the other floors, why their rooms don't answer, and the way back. */
+  above(el, floor) {
+    const trace = el._trace;
+    if (!trace || !editable(el) || trace.floor === floor.id) return "";
+    const name = el._floors?.find((f) => f.id === trace.floor)?.name || "another floor";
+    return `<div class="trace-elsewhere">You're drawing a room on ${escape(name)}.
+      <button type="button" class="floor-action" data-trace="show">Show it</button></div>`;
   },
   below: panel,
   click: onClick,

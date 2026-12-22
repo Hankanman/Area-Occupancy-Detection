@@ -185,8 +185,9 @@ export function drawnFloors(building, areas, haFloors = []) {
       return {
         id: floor.id,
         ha: floor.ha_floor || null,
-        // Metres up where the plan says, else the Home Assistant floor's level.
-        level: Number.isFinite(floor.elevation) ? floor.elevation : (ha?.level ?? null),
+        // The Home Assistant floor's level, as the sketch has it; else metres
+        // up, where 0 is what a floor nobody levelled was given.
+        level: ha?.level ?? (floor.elevation || null),
         name: ha?.name || floor.name || "",
         icon: ha?.icon || null,
         openings: floor.openings || [],
@@ -210,6 +211,9 @@ export function drawnFloors(building, areas, haFloors = []) {
       };
     });
 }
+
+/** Whether the plan shows a drawn floor when it isn't being edited. */
+export const shownPlain = (floor) => floor.rooms.length > 0 || !floor.picture?.hidden;
 
 /** How thick the plan's outside walls are, in metres (NeonPlan's own setting, else a typical 24 cm). */
 export const wallThickness = (building) => Math.min(0.6, Math.max(0.05, Number(building?.settings?.wall_exterior) || 0.24));

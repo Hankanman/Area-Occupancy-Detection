@@ -2,6 +2,7 @@
 // the pointer, clicks and keys that reshape a room. Outline geometry is
 // outline-edit.js; the element holds the state (el._outline*).
 
+import { isShown } from "./floor-plan-floors.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
 import {
   FINE,
@@ -477,7 +478,7 @@ function outlineKey(el, event) {
     outlineClick(el, event);
     return;
   }
-  if (event.key === "Escape" && target) {
+  if (event.key === "Escape" && target && isShown(el, target.floor.id)) {
     event.preventDefault();
     el._focusAfter = `.room[data-room-id="${CSS.escape(target.room.id)}"]`;
     el._outlineRoom = null;

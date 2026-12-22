@@ -8,7 +8,7 @@
 import { escape, redraft } from "./floor-plan-shared.js";
 import { coverageOn } from "./floor-plan-coverage.js";
 import { dragging } from "./floor-plan-outline.js";
-import { drawnFloors } from "./plan-geometry.js";
+import { drawnFloors, shownPlain } from "./plan-geometry.js";
 import { deviceSelector, planPoint } from "./floor-plan-placements.js";
 import { tapParts } from "./tap-choice.js";
 import { KINDS, LIMITS, MAX_AUTO, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, parseNumber, planRooms, roomSpots, untouchedGuess, usualHeight } from "./placement-edit.js";
@@ -404,7 +404,8 @@ class AodDeviceTray extends HTMLElement {
       (!p.kind_default && p.kind && !Object.hasOwn(KINDS, p.kind) ? option(p.kind, info.label, p.kind) : "");
     // One floor shows at a time, so another is chosen here rather than
     // dragged to.
-    const floors = drawnFloors(this.data.building, this.data.areas, this.data.floors);
+    // Only floors the plan shows: nothing is moved out of sight.
+    const floors = drawnFloors(this.data.building, this.data.areas, this.data.floors).filter((f) => shownPlain(f) || f.id === p.floor_id);
     const onFloor = floors.length > 1
       ? `<label>Floor<select name="floor_id" data-device="${escape(p.id)}">${floors.map((f) => option(f.id, f.name || "Unnamed floor", p.floor_id)).join("")}</select></label>`
       : "";
@@ -831,6 +832,9 @@ export function onPlanDevice(page, detail) {
     syncDevices(page);
     const moved = "x" in detail.placement;
     const name = named(placed(detail.placement.id));
+    // A floor without a place is the tray's Floor choice.
+    const to = !moved && detail.placement.floor_id;
+    const floor = to && (drawnFloors(state.data.building, state.data.areas, state.data.floors).find((f) => f.id === to)?.name || "another floor");
     const pending = (state.pending ??= new Set());
     pending.add(detail.placement);
     change(
@@ -838,6 +842,7 @@ export function onPlanDevice(page, detail) {
       () => {
         pending.delete(detail.placement);
         if (moved) state.say = `${name} moved.`;
+        else if (to) state.say = `${name} moved to ${floor}.`;
       },
       () => {
         pending.delete(detail.placement);

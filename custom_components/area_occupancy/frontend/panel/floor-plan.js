@@ -88,6 +88,7 @@ class AodFloorPlan extends HTMLElement {
     this._floor = null; // the floor shown
     this._floors = []; // every floor drawn (floor-plan-floors.js)
     this._view = null; // where a plan wider than the card is scrolled to
+    this._house = null; // the house's middle, across, in the plan's pixels
     // A scroll doesn't bubble: caught on its way down.
     this.shadowRoot.addEventListener("scroll", (e) => viewScrolled(this, e), true);
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));

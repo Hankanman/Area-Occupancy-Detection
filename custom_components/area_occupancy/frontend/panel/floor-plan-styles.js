@@ -30,7 +30,9 @@ export const planStyle = sheet(`
   border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px);
   background: var(--card-background-color, #fff); color: var(--primary-text-color); }
 .floor-tab[aria-selected="true"] { border-color: var(--primary-color); box-shadow: inset 0 0 0 1px var(--primary-color);
-  background: color-mix(in srgb, var(--primary-color) 14%, var(--card-background-color, #fff)); font-weight: var(--ha-font-weight-medium, 500); }
+  background: color-mix(in srgb, var(--primary-color) 14%, var(--card-background-color, #fff));
+  /* Looks bolder without growing: a wider tab would shift the plan beside it. */
+  text-shadow: 0.4px 0 0 currentColor; }
 .floor-tab:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
 .floor-tab > ha-icon { --mdc-icon-size: 20px; flex: none; color: var(--secondary-text-color); }
 .floor-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -56,6 +58,7 @@ export const planStyle = sheet(`
   min-height: 32px; padding: 4px 8px; cursor: pointer; border: 0; background: none; color: var(--primary-color);
   border-radius: var(--ha-border-radius-sm, 4px); }
 .floor-action:disabled { opacity: 0.5; cursor: default; }
+.trace-elsewhere { font-size: var(--ha-font-size-m, 14px); color: var(--secondary-text-color); margin-block-end: var(--ha-space-2, 8px); }
 .floor-action:hover:enabled { background: var(--secondary-background-color); }
 .floor-action:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 .floor-title:has(.resketch) { flex-wrap: wrap; }

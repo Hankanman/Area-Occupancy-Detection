@@ -1,7 +1,7 @@
 // The drawn plan (#970): the stored plan to scale, built up in layers.
 
 import { coverageLegend } from "./floor-plan-coverage.js";
-import { floorView, floorsUpdate, focusedTab, hideElsewhere, revealFloor } from "./floor-plan-floors.js";
+import { floorView, floorsUpdate, focusedTab, hideElsewhere, houseMiddle, revealFloor } from "./floor-plan-floors.js";
 import { liveLayer } from "./floor-plan-live.js";
 import { guideFloors, osmLayer, outlineLegend } from "./floor-plan-osm.js";
 import { moveBar, moving, osmMoveLayer } from "./floor-plan-osm-move.js";
@@ -14,7 +14,7 @@ import { floorControls, resketchLayer } from "./floor-plan-resketch.js";
 import { addSection, roomControls, roomEditLayer } from "./floor-plan-rooms.js";
 import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
 import { traceLayer } from "./floor-plan-trace.js";
-import { bounds, drawnFloors, notOnPlan, pathOf, wallThickness } from "./plan-geometry.js";
+import { bounds, drawnFloors, notOnPlan, pathOf, shownPlain, wallThickness } from "./plan-geometry.js";
 
 /** The boxes whose typing a redraw must keep. */
 const TYPED = ["length", "opening-width", "room-name", "add-name", "picture-length", "picture-rotation", "trace-name"];
@@ -53,7 +53,7 @@ export function renderDrawn(el) {
   const building = editing ? { ...plan.building, floors: withDraft(el, shaped) } : plan.building;
   // A floor kept only for a hidden picture has nothing to show outside the editor.
   const floors = guideFloors(
-    drawnFloors(building, plan.areas, plan.floors).filter((f) => editing || f.rooms.length || !f.picture?.hidden),
+    drawnFloors(building, plan.areas, plan.floors).filter((f) => editing || shownPlain(f)),
     plan.building
   );
   // The outside walls, drawn outward from the outlines, and the room they
@@ -79,6 +79,10 @@ export function renderDrawn(el) {
     el._frame = { x: all.minX, z: all.minZ, width: (all.maxX - all.minX) * PX_PER_M, height: (all.maxZ - all.minZ) * PX_PER_M };
   }
   for (const floor of floors) el._frames[floor.id] = el._frame;
+  const all = floors.flatMap((f) => f.rooms);
+  const indoors = all.filter((r) => !r.outdoor);
+  const middle = houseMiddle((indoors.length ? indoors : all).map((r) => bounds(r.points)));
+  el._house = middle === null ? null : (middle - el._frame.x) * PX_PER_M;
   const shown = floorView(
     el,
     floors.map((floor) => ({

@@ -41,11 +41,21 @@ function remember(floor) {
   }
 }
 
-/** The ground floor (the lowest at level 0 or above), else the lowest. */
+/** Where areas on no floor go: the sketch's group, and the drawn plan's. */
+const NO_FLOORS = new Set(["__no_floor__", "aod-home"]);
+
+/**
+ * The ground floor: the lowest at level 0 or above, else the lowest. A floor
+ * with no level counts as 0, after one that says 0; then by name, so the
+ * sketch and the drawn plan agree whatever order they list floors in.
+ */
 function ground(floors) {
-  const levelled = floors.filter((f) => typeof f.level === "number").sort((a, b) => a.level - b.level);
-  if (levelled.length) return levelled.find((f) => f.level >= 0) ?? levelled[0];
-  return floors.filter((f) => f.id !== "__no_floor__").at(-1) ?? floors[0];
+  const real = floors.filter((f) => !NO_FLOORS.has(f.id));
+  const at = (f) => f.level ?? 0;
+  const order = (real.length ? real : [...floors]).sort(
+    (a, b) => at(a) - at(b) || (a.level == null) - (b.level == null) || String(a.name).localeCompare(String(b.name))
+  );
+  return order.find((f) => at(f) >= 0) ?? order[0];
 }
 
 /**
@@ -114,14 +124,17 @@ function subject(el) {
   return el._editing && el._selected ? el._floorOf.get(el._selected) : null;
 }
 
+/** Whether a floor is the one shown: a key only acts on what can be seen. */
+export const isShown = (el, floorId) => !el._floor || floorId === el._floor;
+
 /**
- * The bar over the plans belongs to its room's floor: out of sight while
- * another is shown, keeping its place (and what's typed in it).
+ * The bar over the plans belongs to its room's floor: gone while another is
+ * shown, with what's typed in it kept.
  */
 export function hideElsewhere(el) {
   const floor = subject(el);
   for (const bar of el.shadowRoot.querySelectorAll(".editor:not(.trace-panel, .picture-panel, .moving)")) {
-    bar.style.visibility = floor && floor !== el._floor ? "hidden" : "";
+    bar.style.display = floor && floor !== el._floor ? "none" : "";
   }
 }
 
@@ -135,7 +148,6 @@ export function goToFloor(el, id) {
 /** Show a floor of the plan as drawn now. */
 export function showFloor(el, id) {
   if (!el._floors?.some((f) => f.id === id)) return;
-  const flips = el._floor !== id;
   goToFloor(el, id);
   for (const panel of el.shadowRoot.querySelectorAll("[data-floor-panel]")) panel.hidden = panel.dataset.floorPanel !== id;
   for (const tab of el.shadowRoot.querySelectorAll(".floor-tab")) {
@@ -143,37 +155,50 @@ export function showFloor(el, id) {
     tab.setAttribute("aria-selected", String(on));
     tab.tabIndex = on ? 0 : -1;
   }
-  // A plan wider than the card stays where it was scrolled to, across
-  // floors. But the first flip opens on the house too, until it's scrolled.
-  const first = flips && el._view?.free;
-  if (first) el._view.free = false;
-  lookAt(el, first);
+  // A plan wider than the card stays where it was scrolled to, so floors
+  // stay exactly on top of each other.
+  if (el._view) lookAt(el, false);
   hideElsewhere(el);
+}
+
+/** Boxes this close (metres) are one building. */
+const JOINED = 1;
+
+/**
+ * The middle, across, of the house: of the rooms' boxes on every floor, the
+ * group that touch with the most floor in it, so a shed down the garden
+ * doesn't pull the view off it. Null with no rooms.
+ */
+export function houseMiddle(boxes) {
+  let groups = [];
+  for (const b of boxes) {
+    const near = (g) => g.some((o) => b.minX - o.maxX <= JOINED && o.minX - b.maxX <= JOINED && b.minZ - o.maxZ <= JOINED && o.minZ - b.maxZ <= JOINED);
+    groups = [...groups.filter((g) => !near(g)), [b, ...groups.filter(near).flat()]];
+  }
+  const area = (g) => g.reduce((sum, b) => sum + (b.maxX - b.minX) * (b.maxZ - b.minZ), 0);
+  const house = groups.sort((a, b) => area(b) - area(a))[0];
+  return house ? (Math.min(...house.map((b) => b.minX)) + Math.max(...house.map((b) => b.maxX))) / 2 : null;
 }
 
 const shownScroller = (el) => el.shadowRoot.querySelector(".floor:not([hidden]) .scroller");
 
-/** Scroll the shown floor to the middle of its indoor rooms. */
-function centre(scroller) {
-  let rooms = [...scroller.querySelectorAll(".room:not(.outdoor), .tile:not(.k-outdoor)")];
-  if (!rooms.length) rooms = [...scroller.querySelectorAll(".room, .tile")];
-  if (!rooms.length) return;
-  const boxes = rooms.map((r) => r.getBoundingClientRect());
+/** Scroll to the house: el._house, in the plan's own pixels. */
+function centre(el, scroller) {
+  const plan = scroller.querySelector(".plan");
+  if (!plan || el._house == null) return;
   const seen = scroller.getBoundingClientRect();
-  for (const [scroll, low, high, size] of [["scrollLeft", "left", "right", "width"], ["scrollTop", "top", "bottom", "height"]]) {
-    const middle = (Math.min(...boxes.map((b) => b[low])) + Math.max(...boxes.map((b) => b[high]))) / 2;
-    scroller[scroll] += middle - (seen[low] + seen[size] / 2);
-  }
+  const at = plan.getBoundingClientRect().left + el._house * (Number(plan.dataset.scale) || 1);
+  scroller.scrollLeft += at - (seen.left + seen.width / 2);
 }
 
-/** Put the shown floor where the card was looking, or on its house. */
+/** Put the shown floor where the card was looking, or on the house. */
 function lookAt(el, onHouse) {
   const scroller = shownScroller(el);
   if (!scroller?.clientWidth) return;
-  if (onHouse) centre(scroller);
-  else [scroller.scrollLeft, scroller.scrollTop] = [el._view?.x ?? 0, el._view?.y ?? 0];
+  if (onHouse) centre(el, scroller);
+  else scroller.scrollLeft = el._view.x ?? 0;
   // Read back: the browser keeps it within what there is to scroll.
-  el._view = { free: false, ...el._view, x: scroller.scrollLeft, y: scroller.scrollTop, width: scroller.clientWidth };
+  el._view = { ...el._view, x: scroller.scrollLeft, width: scroller.clientWidth };
 }
 
 /**
@@ -194,8 +219,8 @@ export function placeView(el) {
 export function viewScrolled(el, event) {
   const scroller = event.target;
   if (!el._view || scroller !== shownScroller(el)) return;
-  if (Math.abs(scroller.scrollLeft - el._view.x) <= 1 && Math.abs(scroller.scrollTop - el._view.y) <= 1) return;
-  Object.assign(el._view, { x: scroller.scrollLeft, y: scroller.scrollTop, free: false });
+  if (Math.abs(scroller.scrollLeft - el._view.x) <= 1) return;
+  Object.assign(el._view, { x: scroller.scrollLeft, free: false });
 }
 
 /** Show the floor something is on, before focus goes to it. */

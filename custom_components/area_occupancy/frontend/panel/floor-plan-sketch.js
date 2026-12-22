@@ -3,7 +3,7 @@
 // element holds the state (el._layouts, el._selected, ...).
 
 import { GAP, PX_PER_M, box, centre, escape, roomState } from "./floor-plan-shared.js";
-import { floorView, floorsUpdate, focusedTab, hideElsewhere } from "./floor-plan-floors.js";
+import { floorView, floorsUpdate, focusedTab, hideElsewhere, houseMiddle } from "./floor-plan-floors.js";
 import {
   DOOR_WIDTH,
   MIN_ROOM_SIDE,
@@ -50,6 +50,12 @@ export function renderSketch(el) {
   const top = all.length ? Math.min(...all.map((r) => r.y)) : 0;
   const width = all.length ? (Math.max(...all.map((r) => r.x + r.w)) - left) * PX_PER_M : 0;
   const height = all.length ? (Math.max(...all.map((r) => r.y + r.h)) - top) * PX_PER_M : 0;
+  const indoors = floors.flatMap((f) => {
+    const kind = kinds(f.rooms);
+    return f.rooms.filter((r) => kind.get(r.area_id) !== "outdoor" && el._rects[r.area_id]).map((r) => el._rects[r.area_id]);
+  });
+  const middle = houseMiddle((indoors.length ? indoors : all).map((r) => ({ minX: r.x, maxX: r.x + r.w, minZ: r.y, maxZ: r.y + r.h })));
+  el._house = middle === null ? null : (middle - left) * PX_PER_M;
   const view = floorView(
     el,
     floors.map((f) => ({
