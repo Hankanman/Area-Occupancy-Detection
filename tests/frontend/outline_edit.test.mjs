@@ -221,6 +221,8 @@ test("rooms overlap only when one is inside the other's walls", () => {
   assert.equal(overlaps(RECT, shifted(RECT, 4, 3)), false); // corner to corner
   assert.equal(overlaps(RECT, shifted(RECT, 3.9, 0)), true); // level, slightly in
   assert.equal(overlaps(RECT, shifted(RECT, 2, 1)), true); // corners across
+  assert.equal(overlaps(RECT, shifted(RECT, 3.99, 0)), true); // a centimetre in, level: Shift's step
+  assert.equal(overlaps(RECT, shifted(RECT, 3.9995, 0)), false); // a rounding error isn't one
   assert.equal(overlaps(RECT, RECT), true);
   assert.equal(overlaps(RECT, [...RECT].reverse()), true); // whichever way round it's listed
   const small = [[1, 1], [2, 1], [2, 2], [1, 2]];

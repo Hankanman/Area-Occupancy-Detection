@@ -4,7 +4,7 @@
 // the opening as being changed until its save comes back (el._openingDraft).
 
 import { escape, PX_PER_M } from "./floor-plan-shared.js";
-import { metres, nextSave, outlineTarget } from "./floor-plan-outline.js";
+import { dragging, keptFloors, metres, nextSave, outlineTarget } from "./floor-plan-outline.js";
 import { FINE, GRID } from "./outline-edit.js";
 import { KINDS, alongWall, contactChoices, freePlace, kindOf, slide } from "./opening-edit.js";
 import { placeOpenings, wallThickness } from "./plan-geometry.js";
@@ -26,7 +26,7 @@ export function withDraft(el, floors) {
 /** The opening picked, where it is drawn: {stored, placed, room, floor}. */
 function openingTarget(el) {
   if (el._opening === null || el._opening === undefined || !el._plan?.building) return null;
-  for (const floor of withDraft(el, el._plan.building.floors || [])) {
+  for (const floor of withDraft(el, keptFloors(el))) {
     const stored = (floor.openings || []).find((o) => o.id === el._opening);
     if (!stored) continue;
     const placed = placeOpenings(floor, wallThickness(el._plan.building)).find((o) => o.id === el._opening);
@@ -191,33 +191,20 @@ function onPointerDown(el, event) {
   let offset = placed.offset;
   // An earlier change still being saved, to go back to if this isn't a move.
   const held = el._openingDraft;
-  el.setPointerCapture(event.pointerId);
-  el._dragging = true;
-  const onMove = (e) => {
+  const move = (e) => {
     const at = metres(el, e, floorId);
     if (!at) return;
     const by = (at[0] - start[0]) * placed.u[0] + (at[1] - start[1]) * placed.u[1];
-    // A press that hasn't gone anywhere isn't a move.
+    // Dragged off the wall, not along it: that isn't a move.
     if (offset === placed.offset && Math.abs(by) * PX_PER_M < 3) return;
     offset = slide(placed.length, placed.width, placed.offset + by, e.shiftKey ? FINE : GRID);
     el._openingDraft = { ...stored, offset };
     el._renderDrawn();
   };
-  const stop = () => {
-    el.removeEventListener("pointermove", onMove);
-    el.removeEventListener("pointerup", onUp);
-    el.removeEventListener("pointercancel", onCancel);
-    el.removeEventListener("lostpointercapture", onCancel);
-    el._dragging = false;
-  };
-  const onCancel = () => {
-    if (!el._dragging) return;
-    stop();
+  const cancel = () => {
     el._openingDraft = held;
-    el._renderDrawn();
   };
-  const onUp = () => {
-    stop();
+  const drop = () => {
     if (offset !== placed.offset) {
       saveOpening(el, stored, { offset }, handle(id));
     } else {
@@ -226,10 +213,7 @@ function onPointerDown(el, event) {
       el._renderDrawn();
     }
   };
-  el.addEventListener("pointermove", onMove);
-  el.addEventListener("pointerup", onUp);
-  el.addEventListener("pointercancel", onCancel);
-  el.addEventListener("lostpointercapture", onCancel);
+  dragging(el, event, { move, drop, cancel });
   // Shown as picked without a redraw: taking away what a finger is on, before
   // its touchstart, would leave the browser free to scroll instead.
   for (const other of el.shadowRoot.querySelectorAll(".o-opening.selected")) other.classList.remove("selected");

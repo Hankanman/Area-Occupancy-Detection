@@ -250,7 +250,7 @@ function inside(points, [x, z]) {
     const [bx, bz] = at(points, i + 1);
     const len = Math.hypot(bx - ax, bz - az) || 1;
     const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / (len * len)));
-    if (Math.hypot(x - ax - t * (bx - ax), z - az - t * (bz - az)) < 0.002) return false;
+    if (Math.hypot(x - ax - t * (bx - ax), z - az - t * (bz - az)) < 0.001) return false;
     if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) odd = !odd;
   }
   return odd;
@@ -272,13 +272,13 @@ export function overlaps(a, b) {
     }
   }
   // No walls crossing: one may hold the other, or they may line up exactly.
-  // Points along each outline, a little inside it, tell.
+  // Points along each outline, a little inside it (3 mm), tell.
   const probes = (points) => {
     const sign = Math.sign(points.reduce((sum, p, i) => sum + p[0] * at(points, i + 1)[1] - at(points, i + 1)[0] * p[1], 0));
     return points.map((p, i) => {
       const q = at(points, i + 1);
       const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
-      return [(p[0] + q[0]) / 2 - (sign * (q[1] - p[1]) * 0.01) / len, (p[1] + q[1]) / 2 + (sign * (q[0] - p[0]) * 0.01) / len];
+      return [(p[0] + q[0]) / 2 - (sign * (q[1] - p[1]) * 0.003) / len, (p[1] + q[1]) / 2 + (sign * (q[0] - p[0]) * 0.003) / len];
     });
   };
   return probes(a).some((p) => inside(b, p)) || probes(b).some((p) => inside(a, p));

@@ -1,0 +1,75 @@
+// The floor plan element's own state while rooms are edited
+// (frontend/panel/floor-plan.js): saves on their way, refusals, and its fit.
+import assert from "node:assert/strict";
+import test from "node:test";
+
+let Plan = null;
+globalThis.CSS ??= { escape: (s) => String(s) };
+globalThis.CSSStyleSheet ??= class {
+  replaceSync() {}
+};
+globalThis.ResizeObserver ??= class {};
+globalThis.HTMLElement = class {
+  attachShadow() {
+    this.shadowRoot = { addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] };
+    return this.shadowRoot;
+  }
+};
+globalThis.customElements = { get: () => undefined, define: (name, cls) => name === "aod-floor-plan" && (Plan = cls) };
+await import("../../custom_components/area_occupancy/frontend/panel/floor-plan.js");
+
+const element = () => {
+  const el = new Plan();
+  el.renders = 0;
+  el._render = () => (el.renders += 1);
+  el.outlines = true;
+  el._plan = { areas: [], building: { floors: [] } };
+  return el;
+};
+
+test("a refusal puts back the room it was about, even after another was moved", () => {
+  const el = element();
+  el._kept.set("a", { points: [[0, 0]], seq: 1 });
+  el._kept.set("b", { points: [[1, 1]], seq: 2 });
+  el._saveSeq = 2;
+  el.outlineRefused("It overlaps Hall.", 1);
+  assert.deepEqual([[...el._kept.keys()], el._note], [["b"], "It overlaps Hall."]);
+});
+
+test("a refusal of a room moved again since is moot", () => {
+  const el = element();
+  el._kept.set("a", { points: [[0, 0]], seq: 2 });
+  el._saveSeq = 2;
+  el.outlineRefused("It overlaps Hall.", 1);
+  assert.deepEqual([[...el._kept.keys()], el._note], [["a"], ""]);
+});
+
+test("the plan fetched after the saves replaces what was kept, and leaving forgets it", () => {
+  const el = element();
+  el._kept.set("a", { points: [[0, 0]], seq: 1 });
+  el.plan = el._plan; // the same one again: nothing new
+  assert.equal(el._kept.size, 1);
+  el.plan = { ...el._plan };
+  assert.equal(el._kept.size, 0);
+  el._kept.set("a", { points: [[0, 0]], seq: 1 });
+  el.outlines = false;
+  assert.equal(el._kept.size, 0);
+});
+
+test("floors stay side by side for longer while shapes are edited", () => {
+  // Two floors 600 px wide: 0.6 of their size fits, under the 0.7 a row needs.
+  const fit = (outlines, row) => {
+    const el = element();
+    const plan = () => ({ dataset: { width: 600 }, style: { setProperty() {} } });
+    const plans = [plan(), plan()];
+    el.shadowRoot.querySelectorAll = () => plans;
+    el.clientWidth = 1200 * 0.62;
+    el._outlines = outlines;
+    el._row = row;
+    el._fit();
+    return el._row;
+  };
+  assert.equal(fit(true, true), true);
+  assert.equal(fit(false, true), false);
+  assert.equal(fit(true, false), false);
+});

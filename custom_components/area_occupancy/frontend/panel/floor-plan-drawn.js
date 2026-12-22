@@ -2,7 +2,7 @@
 
 import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-plan-opening-edit.js";
 import { openingsLayer } from "./floor-plan-openings.js";
-import { firstRooms, focusedHandle, outlineBar, outlineLayer } from "./floor-plan-outline.js";
+import { firstRooms, focusedHandle, keptFloors, outlineBar, outlineLayer } from "./floor-plan-outline.js";
 import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
 import { drawnFloors, notOnPlan, pathOf, planBounds, wallThickness } from "./plan-geometry.js";
 
@@ -27,17 +27,13 @@ export function renderDrawn(el) {
   const focusAfter = typed ? null : el._focusAfter ?? (editing ? focusedHandle(el) : null);
   el._focusAfter = null;
   // The room and the opening being edited, as they're being drawn.
-  const shaped =
-    editing && el._outlinePoints
-      ? {
-          ...plan.building,
-          floors: plan.building.floors.map((f) => ({
-            ...f,
-            rooms: f.rooms.map((r) => (r.id === el._outlineRoom ? { ...r, points: el._outlinePoints } : r)),
-          })),
-        }
-      : plan.building;
-  const building = editing ? { ...shaped, floors: withDraft(el, shaped.floors) } : shaped;
+  const shaped = el._outlinePoints
+    ? keptFloors(el).map((f) => ({
+        ...f,
+        rooms: f.rooms.map((r) => (r.id === el._outlineRoom ? { ...r, points: el._outlinePoints } : r)),
+      }))
+    : keptFloors(el);
+  const building = editing ? { ...plan.building, floors: withDraft(el, shaped) } : plan.building;
   const floors = drawnFloors(building, plan.areas, plan.floors);
   const editable = editing ? new Set([...firstRooms(plan).values()].map((r) => r.id)) : new Set();
   // The outside walls, drawn outward from the outlines, and the room they
@@ -230,6 +226,12 @@ export const DRAWN_LAYERS = [wallsLayer, roomsLayer, openingsLayer, outlineLayer
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {
+  // Another finger down mid-drag: a pinch, not a drag. It goes back.
+  if (type === "pointerdown" && el._cancelDrag) {
+    event.preventDefault();
+    el._cancelDrag();
+    return true;
+  }
   for (let i = DRAWN_LAYERS.length - 1; i >= 0; i -= 1) {
     if (DRAWN_LAYERS[i][type]?.(el, event)) return true;
   }

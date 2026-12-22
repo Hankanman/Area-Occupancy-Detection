@@ -69,6 +69,7 @@ class AodFloorPlan extends HTMLElement {
     // The door or window picked (its id), and it as changed until saved.
     this._opening = null;
     this._openingDraft = null;
+    this._kept = new Map(); // rooms changed, until the plan holding them comes
     this._outlineBad = false; // dragged onto another room, right now
     this._selectAfter = null; // an area given a new room: picked when it arrives
     this._frames = {}; // floor id -> where the drawn floor starts, in metres
@@ -110,7 +111,9 @@ class AodFloorPlan extends HTMLElement {
     // between floors aren't zoomed, so they come off the width first.
     const gaps = ROW_GAP_PX * (plans.length - 1);
     const rowScale = Math.min(1, (width - gaps) / widths.reduce((sum, w) => sum + w, 0));
-    const row = plans.length > 1 && rowScale >= ROW_SCALE;
+    // While shapes are edited they stay side by side for longer: a room
+    // dropped a little wider mustn't send every floor somewhere else.
+    const row = plans.length > 1 && rowScale >= (this._outlines && this._row ? MIN_SCALE : ROW_SCALE);
     // Side by side, each floor is drawn from its own left edge (see
     // floor-plan-sketch.js), so draw again when that changes. Trimmed floors
     // are never wider than shared-edge ones, so this settles in one more pass.
@@ -149,6 +152,8 @@ class AodFloorPlan extends HTMLElement {
         this._selectAfter = null;
       }
     }
+    // A plan is only handed over once every save is in.
+    if (plan !== this._plan) this._kept.clear();
     this._plan = plan;
     this._render();
   }
@@ -160,6 +165,7 @@ class AodFloorPlan extends HTMLElement {
     this._outlines = on;
     this._outlineRoom = null;
     this._outlinePoints = null;
+    this._kept.clear();
     this._outlineCorner = this._outlineWall = null;
     this._opening = this._openingDraft = null;
     this._note = "";
@@ -206,13 +212,15 @@ class AodFloorPlan extends HTMLElement {
 
   /**
    * The page couldn't keep an outline: put the room back, and say why. Only
-   * for the latest save: an outline refused after a later one was made is
-   * moot. `partial`: the save held only what changed (a door's), so a later
-   * one doesn't replace it, and its refusal is still news.
+   * for the latest save of a room: an outline refused after a later one of
+   * the same room is moot. `partial`: the save held only what changed (a
+   * door's), so a later one doesn't replace it, and its refusal is still news.
    */
   outlineRefused(message, seq, partial = false) {
     const latest = seq === undefined || seq === this._saveSeq;
-    if (!latest && !partial) return;
+    const [moved] = [...this._kept].find(([, kept]) => kept.seq === seq) ?? [];
+    if (moved !== undefined) this._kept.delete(moved);
+    if (!latest && !partial && moved === undefined) return;
     // Mid-drag, or after a later change, what's drawn is newer: only say why.
     if (latest && !this._dragging) {
       if (this._opening === "") {
