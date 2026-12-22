@@ -280,14 +280,6 @@ test("switching Edit off closes the question; asking again needs it on", () => {
   assert.deepEqual([el._resketch, el._focusAfter], ["ground", '[data-resketch="keep"][data-floor-id="ground"]']);
 });
 
-test("the question takes a line of its own under the floor's name", () => {
-  const css = readFileSync(new URL(`${panel}/floor-plan-styles.js`, import.meta.url), "utf8");
-  const [, rule] = css.match(/\n\.resketch \{([^}]*)\}/);
-  assert.match(rule, /flex-basis: 100%/);
-  // A widest size would clamp that, and let it sit beside the name.
-  assert.doesNotMatch(rule, /max-width/);
-});
-
 test("the floor's doors are sketched again with its rooms, and said so", () => {
   const plan = PLAN();
   const rooms = resketched(plan, "ground");

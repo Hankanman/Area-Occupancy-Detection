@@ -359,7 +359,7 @@ test("a late reply never touches a newer drawing", async () => {
 
 test("nothing under the drawing takes a key or a press, and Tab passes it by", () => {
   const el = fresh();
-  const list = ".room, .o-wall, .o-corner, .o-opening";
+  const list = ".room, .o-wall, .o-corner, .o-reach, .o-opening";
   const under = (extra) => on({ [list]: {}, [`${SURFACE}, ${list}`]: {} }, extra);
   for (const k of ["Enter", " ", "ArrowLeft", "Backspace", "Delete"]) assert.equal(traceLayer.key(el, under({ key: k })), true);
   assert.equal(traceLayer.key(el, under({ key: "Tab" })), false);
@@ -436,7 +436,7 @@ test("a typed name survives a redraw, and a press on the drawing stops at it", (
   const event = on({ '[name="trace-name"]': field });
   assert.equal(traceLayer.input(el, event), true);
   assert.match(traceLayer.below(el, { id: "g" }), /value="Pant"/);
-  const list = ".room, .o-wall, .o-corner, .o-opening";
+  const list = ".room, .o-wall, .o-corner, .o-reach, .o-opening";
   assert.equal(traceLayer.pointerdown(el, on({ [`${SURFACE}, ${list}`]: {} })), true);
   assert.equal(traceLayer.pointerdown(el, on({})), false);
 });

@@ -69,7 +69,7 @@ export function addSection(el) {
       ${row(
         "Another room:",
         `<input name="add-name" type="text" maxlength="100" placeholder="Name" aria-label="Name of the new room" value="${escape(el._addName ?? "")}">
-         ${select("add-floor", el._addFloor, "Floor for the new room")}
+         ${select("add-floor", el._addFloor ?? el._floor, "Floor for the new room")}
          <button type="button" class="chip add" data-add-named${held}><ha-icon icon="mdi:plus"></ha-icon><span>Add room</span></button>`
       )}
     </div>`;
@@ -102,7 +102,7 @@ function add(el, areaId) {
 function addByName(el) {
   if (waiting(el)) return;
   const typed = el.shadowRoot.querySelector('input[name="add-name"]')?.value ?? el._addName;
-  const fields = addNamed(asKept(el), typed, chosen(el._addFloor, floorChoices(el._plan)));
+  const fields = addNamed(asKept(el), typed, chosen(el._addFloor ?? el._floor, floorChoices(el._plan)));
   if (!fields) {
     el._note = "Give the new room a name.";
     el._focusAfter = 'input[name="add-name"]';

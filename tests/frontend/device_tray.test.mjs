@@ -317,32 +317,36 @@ const page = (state = {}) => {
   return p;
 };
 
-test("the column is below the plan only when it starts where the plan does", () => {
-  const below = (slotAt, planAt) => {
+test("the column is below the plan when the frame is stacked", () => {
+  const below = (stacked) => {
     const p = page();
-    const slot = p._content.querySelector();
-    Object.assign(slot, slotAt, { previousElementSibling: planAt });
+    p._planElement = () => ({ hasAttribute: () => stacked });
     p._plan.tray.toggleAttribute = (name, on) => (p.below = on);
     syncDevices(p);
     return p.below;
   };
-  assert.equal(below({ offsetLeft: 0, offsetTop: 900 }, { offsetLeft: 0, offsetTop: 100 }), true);
-  // Side by side, stuck to the top of a scrolled page: still beside it.
-  assert.equal(below({ offsetLeft: 800, offsetTop: 500 }, { offsetLeft: 0, offsetTop: 100 }), false);
+  assert.equal(below(true), true);
+  assert.equal(below(false), false);
 });
 
 /** The rules of the column's own stylesheet that a selector has. */
 const rule = (selector) => css.split("}").find((r) => r.split("{")[0].trim().endsWith(selector))?.split("{")[1] ?? "";
 
-test("the list gives up room to the bar, which scrolls in itself, and the heading stays", () => {
-  assert.match(rule(".panel"), /flex: 0 1 auto; min-height: 0; overflow-y: auto/);
-  assert.match(rule(".tray"), /min-height: min\(340px, 100%\)/);
+test("the column scrolls to the bar of a device picked on the plan, unless it is below", () => {
+  assert.match(rule(".panel"), /order: -1/);
   const el = tray();
-  const bar = { scrollTop: 90, getBoundingClientRect: () => ({ top: 0 }) };
-  el.shadowRoot.found.set(".panel", bar);
-  Object.assign(el, { scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }) });
+  const at = (top) => ({ getBoundingClientRect: () => ({ top }) });
+  const column = { scrollHeight: 900, clientHeight: 400, scrollTop: 300, ...at(100) };
+  el.shadowRoot.found.set(".panel", at(-150));
+  el.parentNode = column;
+  globalThis.getComputedStyle = () => ({ overflowY: "auto" });
+  el.hasAttribute = () => false;
   el.showBar();
-  assert.equal(bar.scrollTop, 0, "another device's bar starts at its top");
+  assert.equal(column.scrollTop, 50);
+  el.hasAttribute = () => true;
+  el.showBar();
+  assert.equal(column.scrollTop, 50);
+  delete globalThis.getComputedStyle;
 });
 
 test("a device put down shows as on its way until the plan has it, or it is refused", async () => {
@@ -700,4 +704,30 @@ test("the Floor choice shows where the device is, even on a floor the plan doesn
   assert.match(html, /<option value="x" selected>Cellar<\/option>/);
   // It isn't offered to a device that isn't there.
   assert.doesNotMatch(el._deviceParts(PIR).map(([, part]) => part).join(""), /Cellar/);
+});
+
+test("choosing a floor sends the floor and that the position is meant, nothing else", () => {
+  const el = tray({ render() {} });
+  change(el, "floor_id", "u");
+  assert.deepEqual(el.sent, [{ do: "save", placement: { id: "p1", floor_id: "u", estimated: false } }]);
+});
+
+test("the column beside the plan has one scroller, the hint above the list", () => {
+  assert.doesNotMatch(css, /min-height: 440px/);
+  assert.doesNotMatch(css, /(^|\n)\.(list|tray|panel) \{[^}]*overflow-y: auto/);
+  assert.match(css, /\.panel \{[^}]*order: -1/);
+});
+
+test("a CO2 sensor's row has CO2's icon, not the thermometer", () => {
+  const el = tray();
+  el.hass = {
+    entities: { "sensor.c": { entity_id: "sensor.c", device_id: "c" }, "sensor.t": { entity_id: "sensor.t", device_id: "t" } },
+    states: { "sensor.c": { attributes: { device_class: "carbon_dioxide" } }, "sensor.t": { attributes: { device_class: "temperature" } } },
+  };
+  assert.equal(el._rowIcon({ device_id: "c", kind: "environment" }), "mdi:molecule-co2");
+  assert.equal(el._rowIcon({ device_id: "t", kind: "environment" }), "mdi:thermometer");
+});
+
+test("the hidden kind headings stay inside the list", () => {
+  assert.match(css, /(^|\n)\.list \{ position: relative; \}/);
 });

@@ -2,6 +2,8 @@
 
 import { coverageLegend } from "./floor-plan-coverage.js";
 import { floorView, floorsUpdate, focusedTab, hideElsewhere, houseMiddle, revealFloor } from "./floor-plan-floors.js";
+import { paint, seeInSide, uncover } from "./floor-plan-frame.js";
+import { layoutLabels } from "./floor-plan-labels.js";
 import { liveLayer } from "./floor-plan-live.js";
 import { guideFloors, osmLayer, outlineLegend } from "./floor-plan-osm.js";
 import { moveBar, moving, osmMoveLayer } from "./floor-plan-osm-move.js";
@@ -20,8 +22,13 @@ import { bounds, drawnFloors, notOnPlan, pathOf, shownPlain, wallThickness } fro
 /** The boxes whose typing a redraw must keep. */
 const TYPED = ["length", "opening-width", "room-name", "add-name", "picture-length", "picture-rotation", "trace-name"];
 
-/** Space round the plan while it's edited, to drag a room into (metres). */
-const EDIT_MARGIN = 1.5;
+/**
+ * Space round the rooms (metres), the same in every mode so none moves the
+ * plan: room for the outside walls, a door swinging out, and a room dragged.
+ */
+export const MARGIN = 1;
+/** Round it while a room is drawn (#942): the one time the plan is refitted. */
+const DRAW_MARGIN = 3;
 
 /**
  * The stored plan as it is (#970): each floor's rooms as their own
@@ -35,9 +42,11 @@ export function renderDrawn(el) {
   // Redrawing replaces the handles: focus goes back to the same one. A
   // length, width or name being typed is kept too.
   const typing = editing ? el.shadowRoot.activeElement : null;
+  // The new room's name is redrawn with what was typed, so it looks unchanged
+  // the second time: its caret is kept all the same.
   const typed =
-    typing && TYPED.includes(typing.name) && typing.value !== typing.defaultValue
-      ? { name: typing.name, value: typing.value, wall: el._outlineWall, opening: el._opening, room: el._outlineRoom }
+    typing && TYPED.includes(typing.name) && (typing.value !== typing.defaultValue || (typing.name === "add-name" && !el._focusAfter))
+      ? { name: typing.name, value: typing.value, caret: [typing.selectionStart, typing.selectionEnd], wall: el._outlineWall, opening: el._opening, room: el._outlineRoom }
       : null;
   // `_owed`: focus sent somewhere that couldn't take it yet. Devices keep it
   // in the plain view too, where they're buttons (#937).
@@ -52,13 +61,13 @@ export function renderDrawn(el) {
       }))
     : keptFloors(el);
   const building = editing ? { ...plan.building, floors: withDraft(el, shaped) } : plan.building;
+  const every = drawnFloors(building, plan.areas, plan.floors);
   // A floor kept only for a hidden picture has nothing to show outside the editor.
   const floors = guideFloors(
-    drawnFloors(building, plan.areas, plan.floors).filter((f) => editing || shownPlain(f)),
+    every.filter((f) => editing || shownPlain(f)),
     plan.building
   );
-  // The outside walls, drawn outward from the outlines, and the room they
-  // need round the plan.
+  // The outside walls, drawn outward from the outlines.
   const wall = wallThickness(plan.building);
   el._wall = wall;
   el._floorOf = new Map();
@@ -69,11 +78,11 @@ export function renderDrawn(el) {
   // stays put: one that followed the rooms would slide the plan about under
   // the pointer.
   if (floors.length && (!el._dragging || !el._frame)) {
-    const boxes = floors.map((floor) => {
-      // Devices may be outside every room: the frame holds them too. The
-      // margin takes the outside walls, and a door swinging out through one.
+    // Stacked, the frame grows round the corners instead (traceLayer.points).
+    const margin = Math.max(wall, el._trace && el._fills ? DRAW_MARGIN : MARGIN);
+    const boxes = guideFloors(every, plan.building).map((floor) => {
+      // Devices may be outside every room: the frame holds them too.
       const own = bounds([...floor.rooms.flatMap((r) => r.points), ...DRAWN_LAYERS.flatMap((layer) => layer.points?.(el, floor) ?? [])]);
-      const margin = Math.max(wall, ...DRAWN_LAYERS.map((layer) => layer.margin?.(floor, wall) ?? 0)) + (editing ? EDIT_MARGIN : el.devices ? 0.5 : 0);
       return [[own.minX - margin, own.minZ - margin], [own.maxX + margin, own.maxZ + margin]];
     });
     const all = bounds(boxes.flat());
@@ -99,25 +108,31 @@ export function renderDrawn(el) {
       ],
     }))
   );
+  el._views = [];
+  // Per floor, what goes in the row of controls and in the right-hand place.
+  let tools = "";
+  let beside = "";
   const html = floors.map((floor) => {
     const origin = el._frames[floor.id];
     const { width, height } = origin;
     const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
     const view = { floor, px, origin, wall, editing };
-    const controls = editing ? floorControls(el, floor) + DRAWN_LAYERS.map((layer) => layer.title?.(el, floor) ?? "").join("") : "";
-    // Only looked at, its tab has named it already.
-    const named = floor.name && (floors.length < 2 || editing || el.devices);
-    const title = named || controls
-      ? `<div class="floor-title">${floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${escape(floor.name)}${controls}</div>`
-      : "";
-    // Like the bar over the plans, what stands above one stays as it is
-    // mid-drag: another height would move the plan under the pointer.
-    const stands = el._dragging ? (el._above?.get(floor.id) ?? "") : DRAWN_LAYERS.map((layer) => layer.above?.(el, floor) ?? "").join("");
-    (el._above ??= new Map()).set(floor.id, stands);
+    el._views.push(view);
+    // The re-sketch question goes beside the plan, its button staying put.
+    const asked = editing && el._resketch === floor.id;
+    const own = editing ? floorControls(el, floor) : "";
+    const controls =
+      (asked ? `<button type="button" class="floor-action" disabled>Re-sketch this floor</button>` : own) +
+      (editing ? DRAWN_LAYERS.map((layer) => layer.title?.(el, floor) ?? "").join("") : "");
+    // With tabs, they name it.
+    const named = floor.name && floors.length < 2;
+    if (named || controls) {
+      tools += `<div class="floor-title" ${shown.aside(floor.id)}>${named && floor.icon ? `<ha-icon icon="${escape(floor.icon)}"></ha-icon>` : ""}${named ? escape(floor.name) : ""}${controls}</div>`;
+    }
+    const panels = (asked ? own : "") + DRAWN_LAYERS.map((layer) => (layer.above?.(el, floor) ?? "") + (layer.below?.(el, floor) ?? "")).join("");
+    if (panels) beside += `<div ${shown.aside(floor.id)}>${panels}</div>`;
     return `
         <section class="floor" ${shown.section(floor.id)}>
-          <div class="floor-head">${title}${stands}</div>
-          <div class="floor-body">
           <div class="scroller">
             <div class="plan${el._osmMove ? " osm-moving" : ""}" data-floor="${escape(floor.id)}" data-width="${width}" data-height="${height}" style="width:${width}px; height:${height}px">
               <svg class="drawn${floor.picture && !floor.picture.hidden ? ` with-picture${el._pic?.open === floor.id ? " tracing" : ""}` : ""}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
@@ -128,9 +143,8 @@ export function renderDrawn(el) {
               </svg>
               <svg class="links pulses" width="${width}" height="${height}" aria-hidden="true"></svg>
               ${DRAWN_LAYERS.map((layer) => layer.html?.(el, view) ?? "").join("")}
+              <svg class="names" width="${width}" height="${height}" aria-hidden="true"></svg>
             </div>
-          </div>
-          ${DRAWN_LAYERS.map((layer) => layer.below?.(el, floor) ?? "").join("")}
           </div>
         </section>`;
   });
@@ -145,17 +159,12 @@ export function renderDrawn(el) {
   const offplan = editing ? addSection(el) : listed;
   const untracked = floors.some((f) => f.rooms.some((r) => !r.area && !r.outdoor));
   const outdoor = floors.some((f) => f.rooms.some((r) => r.outdoor));
-  // The bar above the plan stays as it is mid-drag, for the same reason:
-  // another height would move the plan, and that would read as a drag.
-  if (!el._dragging) {
-    el._bar = editing ? `<div class="note" role="status">${escape(el._note || "")}</div>${moveBar(el) || openingBar(el) || outlineBar(el, addButtons(), roomControls(el))}` : "";
-  }
-  el.shadowRoot.innerHTML = `
-      ${el._bar ?? ""}
-      <div class="floor-view">${shown.tabs}<div class="floors">${html.join("")}</div></div>
-      ${editing ? DRAWN_LAYERS.map((layer) => layer.foot?.(el, floors) ?? "").join("") : ""}
-      ${offplan}
-      <div class="legend">
+  const bar = editing ? moveBar(el) || openingBar(el) || outlineBar(el, addButtons(), roomControls(el)) : "";
+  const foot = editing ? DRAWN_LAYERS.map((layer) => layer.foot?.(el, floors) ?? "").join("") : "";
+  // Placing devices, the right-hand place is the device list's alone.
+  const key = el.devices
+    ? ""
+    : `<div class="legend">
         <span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Someone moving</span>
         <span><i class="tile s-still" style="position:static;width:14px;height:10px;padding:0"></i>Someone still, or occupied</span>
         <span><i class="tile" style="position:static;width:14px;height:10px;padding:0"></i>Empty</span>
@@ -169,18 +178,27 @@ export function renderDrawn(el) {
         ${outlineLegend(plan.building)}
         <span class="scale">${plan.source === "neonplan" ? "From NeonPlan 3D, to scale" : "To scale"}</span>
       </div>`;
+  paint(el, {
+    bar: tools,
+    view: `<div class="floor-view">${shown.tabs}<div class="floors">${html.join("")}</div></div>`,
+    // A refusal's reason heads what's picked, and sticks in view.
+    mid: (editing ? `<div class="note" role="status">${escape(el._note || "")}</div>` : "") + bar + beside + foot,
+    foot: offplan + key,
+  });
   el._fit();
   drawnUpdate(el);
   drawnStates(el);
   hideElsewhere(el);
   el._owed = focusAfter;
   if (focusAfter) focusSoon(el, focusAfter);
+  uncover(el);
   const same = typed && typed.wall === el._outlineWall && typed.opening === el._opening && typed.room === el._outlineRoom;
   if (same) {
     const input = el.shadowRoot.querySelector(`input[name="${typed.name}"]`);
     if (input) {
       input.value = typed.value;
       input.focus({ preventScroll: true });
+      if (typed.caret[0] !== null && typed.caret[0] !== undefined) input.setSelectionRange?.(...typed.caret);
     }
   }
 }
@@ -203,6 +221,7 @@ function focusSoon(el, selector, tries = 4) {
     // Tried again below.
   }
   if (el.shadowRoot.activeElement === target || tries <= 0) {
+    seeInSide(el, target);
     el._owed = null;
     return;
   }
@@ -231,6 +250,8 @@ function updateRooms(el) {
     if (detail) detail.textContent = isRoom ? [state.label, pct].filter(Boolean).join(" · ") : pct;
     node.setAttribute("aria-label", `${node.dataset.areaName}: ${state.label}${pct ? `, ${pct}` : ""}`);
   }
+  // The words have changed width, perhaps.
+  layoutLabels(el);
 }
 
 /** One room: its outline, name and, if AOD tracks it, its figures. */
@@ -251,7 +272,7 @@ function roomSvg(el, { floor, px, origin, editing }, room) {
   const detail = tracked && room.size >= 2.5 ? `<text class="detail" x="${lx}" y="${ly + 16}"></text>` : "";
   const kind = `${tracked ? "" : " untracked"}${room.outdoor ? " outdoor" : ""}`;
   return `
-            <g class="room${kind}${editing && room.id === el._outlineRoom ? ` selected${el._outlineBad ? " bad" : ""}` : ""}"${attrs}${room.outdoor ? ` data-outdoor="true"` : ""}>
+            <g data-room="${escape(room.id)}" class="room${kind}${editing && room.id === el._outlineRoom ? ` selected${el._outlineBad ? " bad" : ""}` : ""}"${attrs}${room.outdoor ? ` data-outdoor="true"` : ""}>
               <title>${escape(room.name)}${tracked ? "" : " (not tracked by Area Occupancy)"}</title>
               <path d="${pathOf(room.points, origin, PX_PER_M)}"></path>
               <text class="name" x="${lx}" y="${detail ? ly - 2 : ly + 5}">${escape(room.name)}</text>
@@ -309,12 +330,12 @@ const roomsLayer = {
  *   of its own. `view` is {floor (from drawnFloors), px ([x, z] metres to
  *   pixels), origin, wall (thickness, metres), editing}.
  * - `html(el, view)`: markup over the SVG, for what isn't drawn in it.
- * - `margin(floor, wall)`: metres it needs drawn round the floor's rooms.
  * - `points(el, floor)`: places ([x, z] metres) the floor's frame must take
  *   in besides its rooms.
- * - `title(el, floor)`, `above(el, floor)` and `below(el, floor)`: controls
- *   beside the floor's name, between it and the plan, and under the plan.
- * - `foot(el, floors)`: controls under all the floors drawn, while editing.
+ * - `title(el, floor)`: the floor's buttons, in the row over the plan.
+ * - `above(el, floor)` and `below(el, floor)`: its panels, beside the plan.
+ * - `foot(el, floors)`: controls for all the floors, beside the plan, while
+ *   editing.
  * - `focus(el)`: a selector for what should have focus now, or null.
  * - `update(el)`: the live areas (el._live) changed, or the plan was redrawn.
  * - `states(el)`: Home Assistant's states (el._hass) changed, or a redraw.

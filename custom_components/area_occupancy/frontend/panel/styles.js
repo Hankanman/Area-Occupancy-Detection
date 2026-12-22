@@ -167,10 +167,15 @@ details.help ha-icon { --mdc-icon-size: 20px; }
   white-space: nowrap;
 }
 
-/* What Auto arrange asks before it forgets, where its button was */
-.plan-ask span { display: block; padding: var(--ha-space-2, 8px); }
-/* The floor plan's neighbour suggestions (#934), under the plan */
-ha-card.plan-suggestions { display: block; margin-block-start: var(--ha-space-4, 16px); }
+/* The floor plan's right-hand place (#1023): the page's own parts of it. */
+ha-card.plan-card > .card-content { padding: var(--ha-space-3, 12px) var(--ha-space-4, 16px); }
+.plan-ask span { display: block; padding-block: var(--ha-space-2, 8px); }
+[slot="ask"] ha-alert { display: block; margin-block-end: var(--ha-space-2, 8px); }
+p[slot="side"] { margin: 0; }
+/* Its neighbour suggestions (#934) */
+ha-card.plan-suggestions { display: block; }
+[slot="side"] .plan-suggestion { flex-wrap: wrap; }
+[slot="side"] .plan-suggestion-actions { flex-basis: 100%; }
 .plan-suggestion {
   display: flex;
   align-items: center;
@@ -182,8 +187,6 @@ ha-card.plan-suggestions { display: block; margin-block-start: var(--ha-space-4,
 .plan-suggestion-text { flex: 1; min-width: 0; }
 .plan-suggestion-text .secondary { display: block; color: var(--secondary-text-color, #5e5e5e); }
 .plan-suggestion-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: none; }
-:host([narrow]) .plan-suggestion { flex-wrap: wrap; }
-:host([narrow]) .plan-suggestion-actions { flex-basis: 100%; }
 :host([narrow]) .section + .section { margin-top: var(--ha-space-2, 8px); }
 `;
 
@@ -589,8 +592,6 @@ details.nested { margin-block: 2px; }
 /* ------------------------------------------------------------------ */
 /* Accuracy and health tabs                                           */
 /* ------------------------------------------------------------------ */
-const FALSE_ON = `var(--warning-color, #ffa600)`;
-const FALSE_OFF = `var(--error-color, #db4437)`;
 
 export const insightCss = `
 /* Headline figures: a big number over a short label */
@@ -614,75 +615,8 @@ export const insightCss = `
   font-size: var(--ha-font-size-s, 12px);
   color: var(--secondary-text-color, #5e5e5e);
 }
-.suggestion { display: flex; align-items: center; gap: var(--ha-space-3, 12px); margin-block-end: var(--ha-space-3, 12px); }
-.suggestion .caption { margin: 0; flex: 1; }
 .issue-fix { margin-block-start: var(--ha-space-2, 8px); }
 .history-note { margin-block-start: var(--ha-space-2, 8px); }
-.swatch {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  margin-inline-end: 4px;
-  vertical-align: baseline;
-}
-.swatch.false-on, .day-bars .false-on { background: ${FALSE_ON}; }
-.swatch.false-off, .day-bars .false-off { background: ${FALSE_OFF}; }
-
-/* Wrong minutes per day: one stacked column a day, oldest on the left */
-.day-chart {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 0 var(--ha-space-2, 8px);
-  font-size: var(--ha-font-size-s, 12px);
-  color: var(--secondary-text-color, #5e5e5e);
-  font-variant-numeric: tabular-nums;
-}
-.day-chart .y-axis {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  text-align: end;
-  height: 96px;
-}
-.day-bars {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 2px;
-  align-items: end;
-  height: 96px;
-  border-block-end: 1px solid var(--divider-color, #0000001f);
-}
-.day-bars .bar {
-  display: flex;
-  flex-direction: column-reverse;
-  height: 100%;
-}
-.day-bars .bar > div { min-height: 0; }
-.day-bars .bar > .false-off { border-radius: 0; }
-.day-bars .bar > :last-child { border-start-start-radius: 2px; border-start-end-radius: 2px; }
-.day-bars .bar.unscored, .swatch.unscored { background: repeating-linear-gradient(
-  135deg, transparent 0 3px, var(--divider-color, #0000001f) 3px 4px); }
-.swatch.unscored { box-shadow: inset 0 0 0 1px var(--divider-color, #0000001f); }
-/* A day with nothing wrong: a short tick on the baseline */
-.day-bars .bar.right > div, .swatch.right { background: var(--success-color, #43a047); }
-.day-bars .bar.right > div { height: 3px; }
-.day-chart .x-axis {
-  grid-column: 2;
-  display: flex;
-  justify-content: space-between;
-  margin-block-start: var(--ha-space-1, 4px);
-}
-.chart-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ha-space-1, 4px) var(--ha-space-4, 16px);
-  margin-block-start: var(--ha-space-3, 12px);
-  font-size: var(--ha-font-size-s, 12px);
-  color: var(--secondary-text-color, #5e5e5e);
-}
-
 /* Health: issue rows reuse .drivers; the details wrap under the name */
 .issue-details {
   font-size: var(--ha-font-size-s, 12px);
