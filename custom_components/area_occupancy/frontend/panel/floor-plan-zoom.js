@@ -22,6 +22,8 @@ const MIN_HEIGHT = 200;
 const SHORT = 500;
 /** Stacked and zoomed, the box is never lower than the column of buttons. */
 const BUTTONS_TALL = 144;
+/** How long the plan takes to slide over the room a pinch left under it (ms). */
+const SLIDE = 180;
 /** The most one step of a wheel zooms by (a notch is 100 or more; a pinch far less). */
 const WHEEL_STEP = 25;
 /** How far a press moves before it pans; two taps this near are a double one. */
@@ -114,7 +116,62 @@ function bring(el, scroller, plan, [px, py], [x, y], scale) {
   const at = plan.getBoundingClientRect();
   scroller.scrollLeft += at.left + px * scale - x;
   scroller.scrollTop += at.top + py * scale - y;
-  if (high) plan.style.marginBlockEnd = `${Math.max(0, high + scroller.scrollTop - Number(plan.dataset.height) * scale) / scale}px`;
+  if (high) trim(scroller, plan, scale, high);
+}
+
+/** How far a stacked box can scroll with nothing but the plan in it. */
+const furthest = (plan, scale, high) => Math.max(0, Number(plan.dataset.height) * scale - high);
+
+/** Leave under the plan only what holds it where it is now. */
+function trim(scroller, plan, scale, high = parseFloat(scroller.style.height)) {
+  plan.style.marginBlockEnd = `${Math.max(0, scroller.scrollTop - Number(plan.dataset.height) * scale + high) / scale}px`;
+}
+
+function halt(el) {
+  if (el._slide) globalThis.cancelAnimationFrame(el._slide);
+  el._slide = null;
+}
+
+/** No room left under any floor: each plan fills its box. */
+function tighten(el) {
+  halt(el);
+  el._loose = false;
+  if (!el._zoom || !el.hasAttribute?.("stacked")) return;
+  for (const scroller of el.shadowRoot.querySelectorAll(".floor .scroller")) {
+    const plan = scroller.querySelector(".plan");
+    if (!plan) continue;
+    const to = Math.min(scroller.scrollTop, furthest(plan, el._zoom.scale, parseFloat(scroller.style.height)));
+    plan.style.marginBlockEnd = "0px";
+    scroller.scrollTop = to;
+  }
+  remember(el);
+}
+
+/**
+ * The fingers are up: slide the plan down over the room that held the pinched
+ * point in place. It starts a frame on, so a drag just dropped is read first.
+ */
+function slide(el) {
+  halt(el);
+  const still = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  let from, began;
+  const frame = (now) => {
+    const scroller = floorBox(el);
+    const plan = scroller?.querySelector(".plan");
+    if (!el._zoom || !plan || !el.hasAttribute?.("stacked")) return tighten(el);
+    from ??= scroller.scrollTop;
+    began ??= now;
+    const high = parseFloat(scroller.style.height);
+    const to = Math.min(from, furthest(plan, el._zoom.scale, high));
+    const done = still || to === from ? 1 : Math.min(1, (now - began) / SLIDE);
+    if (done === 1) return tighten(el);
+    // Fast off the mark, gentle into place.
+    scroller.scrollTop = from + (to - from) * (1 - (1 - done) ** 2);
+    trim(scroller, plan, el._zoom.scale, high);
+    remember(el);
+    el._slide = globalThis.requestAnimationFrame(frame);
+  };
+  el._slide = globalThis.requestAnimationFrame(frame);
 }
 
 const middle = (node) => {
@@ -150,6 +207,7 @@ export function placeZoom(el) {
       bring(el, scroller, plan, [(el._zoom.x - origin.x) * PX_PER_M, (el._zoom.z - origin.z) * PX_PER_M], middle(scroller), el._zoom.scale);
     }
   }
+  if (!el._loose) tighten(el);
   buttons(el);
 }
 
@@ -208,6 +266,9 @@ export function zoomTo(el, scale, [x, y], { to = [x, y], point, settle = true } 
   const next = Math.min(closest(el), Math.max(el._fitted, scale));
   el._zoom = next > el._fitted * 1.01 ? { ...el._zoom, scale: next, x: undefined } : null;
   el.toggleAttribute?.("zoomed", Boolean(el._zoom));
+  halt(el);
+  // Mid-pinch there may be room under the plan; a step goes straight home.
+  el._loose = Boolean(el._zoom) && !settle;
   el._applyScale(el._zoom ? next : el._fitted, settle);
   if (el._zoom) {
     bring(el, scroller, plan, spot, to, next);
@@ -216,7 +277,10 @@ export function zoomTo(el, scale, [x, y], { to = [x, y], point, settle = true } 
     sizeBox(el, scroller, plan, el._fitted);
     scroller.scrollLeft = scroller.scrollTop = 0;
   }
-  if (settle) el._settleZoom();
+  if (settle) {
+    tighten(el);
+    el._settleZoom();
+  }
 }
 
 const step = (el, factor) => {
@@ -292,6 +356,8 @@ export function wireZoom(el) {
     if (box) {
       box.scrollLeft -= x - gesture.at[0];
       box.scrollTop -= y - gesture.at[1];
+      // Never further into what's spare.
+      if (el._loose) trim(box, box.querySelector(".plan"), el._zoom.scale);
       remember(el);
     }
     gesture.at = [x, y];
@@ -306,7 +372,10 @@ export function wireZoom(el) {
     el._pinching = false;
     if (!done) return;
     if (done.pinched) el._settleZoom();
-    else if (event.type === "pointerup" && !done.moved && event.pointerType !== "mouse" && !done.acts && !el._trace) {
+    // A pinch ended, or a finger that had stopped the slide is up again.
+    if (el._loose) slide(el);
+    if (done.pinched) return;
+    if (event.type === "pointerup" && !done.moved && event.pointerType !== "mouse" && !done.acts && !el._trace) {
       const again = tap && event.timeStamp - tap.at < DOUBLE_MS && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) < DOUBLE_PX;
       tap = again ? null : { at: event.timeStamp, x: event.clientX, y: event.clientY };
       if (again) zoomTo(el, el._zoom ? 0 : Math.max(el._fitted * 2.5, 1), [event.clientX, event.clientY]);
@@ -315,6 +384,8 @@ export function wireZoom(el) {
   const listeners = { pointermove: move, pointerup: end, pointercancel: end };
 
   const down = (event) => {
+    // A finger down stops the slide where it is.
+    if (event.target.closest?.(".floors")) halt(el);
     if (event.target.closest?.(".zoomer")) return event.stopPropagation();
     if (!event.target.closest?.(".floors") || (event.pointerType === "mouse" && event.button !== 0)) return;
     // A first finger means any press remembered was never let go of.
@@ -387,13 +458,17 @@ export function wireZoom(el) {
         const by = Math.max(-WHEEL_STEP, Math.min(WHEEL_STEP, event.deltaY * unit));
         zoomTo(el, (el._zoom?.scale ?? el._fitted) * Math.exp(-by / 100), [event.clientX, event.clientY], { settle: false });
         clearTimeout(settle);
-        settle = setTimeout(() => el._settleZoom(), 150);
+        settle = setTimeout(() => {
+          el._settleZoom();
+          if (el._loose) slide(el);
+        }, 150);
         return;
       }
       const box = floorBox(el);
       if (!box) return;
       box.scrollLeft += event.deltaX * unit;
       box.scrollTop += event.deltaY * unit;
+      if (el._loose) trim(box, box.querySelector(".plan"), el._zoom.scale);
       remember(el);
     },
     { passive: false }

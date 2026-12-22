@@ -444,8 +444,11 @@ but a change to the plan itself:
   pointer maths reads the plan's own box. It is kept as a place in metres:
   redraws, floors and modes show the same spot; leaving the tab forgets it.
   Stacked and zoomed, the box grows downwards with the plan, as it is pinched,
-  up to what the screen has below it and never under the buttons' 144px; the
-  point pinched stays put, with room left under the plan if that takes it.
+  up to what the screen has below it and never under the buttons' 144px. While
+  fingers are down the point between them stays put, even if that leaves room
+  under a plan cut off above. Once a pinch or wheel zoom settles, the plan
+  slides over that room in 180ms (at once with reduced motion; a finger stops
+  it). Buttons, keys and double tap go straight there, and panning can't reach it.
   A second finger or a pan is never a tap, a hold or a drag. Zoom buttons are
   44px, hidden with a mouse on a wide screen until zoomed.
 - The skeleton is built once and only its parts are redrawn, so the column's

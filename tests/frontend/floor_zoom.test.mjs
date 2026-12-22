@@ -12,6 +12,18 @@ globalThis.HTMLElement ??= class {};
 const { MAX_SCALE, fitScale, placeZoom, shortScreen, sizeIcons, wireZoom, zoomKey, zoomScale, zoomTo } = await import(`${PANEL}/floor-plan-zoom.js`);
 const { layoutLabels } = await import(`${PANEL}/floor-plan-labels.js`);
 
+/** The frames asked for and not yet drawn. */
+const frames = new Map();
+let frame = 0;
+globalThis.requestAnimationFrame = (run) => (frames.set((frame += 1), run), frame);
+globalThis.cancelAnimationFrame = (id) => frames.delete(id);
+/** Draw the frames asked for, as at `now` ms. */
+const draw = (now) => {
+  const due = [...frames.values()];
+  frames.clear();
+  due.forEach((run) => run(now));
+};
+
 /** Listeners by type, as the window's and the shadow root's. */
 function listeners() {
   const all = {};
@@ -363,18 +375,19 @@ test("stacked and zoomed, the box grows with the plan and the pinched point stay
   // Fitted: the box is the plan's height, and the button column would spill.
   placeZoom(el);
   assert.equal(tall(), 400);
-  // Low in the box, so there's far more above than below.
+  // Low in the box, so there's far more above than below; fingers still down.
   const was = under(made, [250, 450]);
-  zoomTo(el, 0.6, [250, 450]);
+  const pinched = (scale) => zoomTo(el, scale, [250, 450], { settle: false });
+  pinched(0.6);
   assert.equal(tall(), 480);
   near(under(made, [250, 450]), was);
   // No higher than the screen has below the plan.
-  zoomTo(el, 1.5, [250, 450]);
+  pinched(1.5);
   assert.equal(tall(), 600);
   near(under(made, [250, 450]), was);
   // Room is left under a plan shorter than what the point needs, and no more.
   assert.equal(plan.style.marginBlock, "0");
-  zoomTo(el, 0.6, [250, 450]);
+  pinched(0.6);
   near(under(made, [250, 450]), was);
   assert.equal(parseFloat(plan.style.marginBlockEnd), scroller.scrollTop / 0.6);
   // Never lower than the buttons need, on a short wide plan.
@@ -552,5 +565,171 @@ test("a phone on its side is short, and the screen is measured with the bars sho
     assert.equal(el._tall, 476);
   } finally {
     [globalThis.document, globalThis.getComputedStyle, globalThis.matchMedia, globalThis.innerHeight] = was;
+  }
+});
+
+/** A stacked plan just pinched low in its box: 70 px spare under it. */
+function pinched(window, more = {}) {
+  const made = card({ _tall: 600, ...more });
+  const { el, root } = made;
+  el.toggleAttribute("stacked", true);
+  placeZoom(el);
+  wireZoom(el);
+  root.fire("pointerdown", finger(made, 1, [220, 450]));
+  root.fire("pointerdown", finger(made, 2, [280, 450]));
+  window.fire("pointermove", finger(made, 1, [214, 450]));
+  window.fire("pointermove", finger(made, 2, [286, 450]));
+  made.lift = () => {
+    window.fire("pointerup", finger(made, 2, [286, 450]));
+    window.fire("pointerup", finger(made, 1, [214, 450]));
+  };
+  return made;
+}
+
+/** Room showing under a plan that has some of itself hidden above. */
+const blank = ({ plan, scroller }) =>
+  Math.max(0, scroller.scrollTop - Math.max(0, 800 * Number(plan.dataset.scale) - parseFloat(scroller.style.height)));
+
+/** What's remembered is what's in the middle of the box. */
+function middled(made) {
+  const { el, plan, scroller } = made;
+  const [x, y] = under(made, [250, 100 + parseFloat(scroller.style.height) / 2]);
+  near([el._zoom.x, el._zoom.z], [-2 + x / 72, -1 + y / 72]);
+}
+
+test("after a pinch the plan slides up over the room left under it", () => {
+  frames.clear();
+  onWindow((window) => {
+    const made = pinched(window);
+    const { el, plan, scroller } = made;
+    near([Number(plan.dataset.scale), blank(made)], [0.6, 70]);
+    made.lift();
+    // Nothing moves until a frame on: a drag just dropped is read where it was.
+    near([blank(made)], [70]);
+    draw(1000);
+    draw(1090);
+    assert.ok(blank(made) > 0 && blank(made) < 35, `eased, ${blank(made)}`);
+    draw(1180);
+    assert.deepEqual([blank(made), plan.style.marginBlockEnd, frames.size], [0, "0px", 0]);
+    middled(made);
+    // Neither a redraw, its boxes new, nor another floor brings it back.
+    scroller._left = scroller._top = 0;
+    placeZoom(el);
+    assert.deepEqual([blank(made), plan.style.marginBlockEnd], [0, "0px"]);
+    el._frames.g = { x: -3, z: -2 };
+    placeZoom(el);
+    assert.deepEqual([blank(made), plan.style.marginBlockEnd], [0, "0px"]);
+  });
+});
+
+test("a redraw during the slide lets it finish", () => {
+  frames.clear();
+  onWindow((window) => {
+    const made = pinched(window);
+    made.lift();
+    draw(1000);
+    draw(1090);
+    const left = blank(made);
+    placeZoom(made.el);
+    near([blank(made)], [left]);
+    draw(1180);
+    assert.equal(blank(made), 0);
+  });
+});
+
+test("with reduced motion the plan goes there at once", () => {
+  frames.clear();
+  const was = globalThis.matchMedia;
+  globalThis.matchMedia = (query) => ({ matches: query.includes("reduced-motion") });
+  try {
+    onWindow((window) => {
+      const made = pinched(window);
+      made.lift();
+      draw(1000);
+      assert.deepEqual([blank(made), frames.size], [0, 0]);
+    });
+  } finally {
+    globalThis.matchMedia = was;
+  }
+});
+
+test("a finger stops the slide, pans no further into the room, and it goes on after", () => {
+  frames.clear();
+  onWindow((window) => {
+    const made = pinched(window);
+    const { scroller, root } = made;
+    made.lift();
+    draw(1000);
+    draw(1060);
+    const left = blank(made);
+    assert.ok(left > 0);
+    root.fire("pointerdown", finger(made, 1, [200, 300]));
+    draw(2000);
+    assert.deepEqual([blank(made), frames.size], [left, 0]);
+    // Up, towards more of the room: none of it.
+    window.fire("pointermove", finger(made, 1, [200, 200]));
+    near([blank(made)], [left]);
+    // Down takes it away, and it can't be had again.
+    window.fire("pointermove", finger(made, 1, [200, 230]));
+    near([blank(made)], [Math.max(0, left - 30)]);
+    window.fire("pointermove", finger(made, 1, [200, 100]));
+    near([blank(made)], [Math.max(0, left - 30)]);
+    window.fire("pointerup", finger(made, 1, [200, 100]));
+    draw(3000);
+    draw(3200);
+    assert.deepEqual([blank(made), made.plan.style.marginBlockEnd], [0, "0px"]);
+    assert.ok(scroller.scrollTop >= 0);
+  });
+});
+
+test("buttons, keys and a double tap go straight to where nothing is spare", () => {
+  frames.clear();
+  onWindow((window) => {
+    const made = card({ _tall: 600 });
+    const { el, plan, root } = made;
+    el.toggleAttribute("stacked", true);
+    placeZoom(el);
+    wireZoom(el);
+    const straight = (what) => {
+      assert.ok(el._zoom, what);
+      assert.deepEqual([blank(made), plan.style.marginBlockEnd, frames.size], [0, "0px", 0], what);
+      middled(made);
+    };
+    const button = { closest: (s) => (s === "[data-zoom]" ? button : null), dataset: { zoom: "in" }, getAttribute: () => "false" };
+    root.fire("click", { target: button, stopPropagation() {} });
+    straight("button");
+    zoomKey(el, { key: "0", target: { closest: (s) => (s === ".floors" ? {} : null) }, preventDefault() {} });
+    zoomKey(el, { key: "+", target: { closest: (s) => (s === ".floors" ? {} : null) }, preventDefault() {} });
+    straight("key");
+    zoomTo(el, 0, [250, 300]);
+    for (const time of [1000, 1100]) {
+      root.fire("pointerdown", finger(made, 1, [200, 450], { on: "empty", time }));
+      window.fire("pointerup", { ...finger(made, 1, [200, 450], { on: "empty", time }), type: "pointerup" });
+    }
+    straight("double tap");
+  });
+});
+
+test("a wheel zoom slides into place once it has settled", () => {
+  frames.clear();
+  const was = [globalThis.setTimeout, globalThis.clearTimeout];
+  let later = null;
+  globalThis.setTimeout = (run) => ((later = run), 1);
+  globalThis.clearTimeout = () => {};
+  try {
+    const made = card({ _tall: 600 });
+    const { el, root } = made;
+    el.toggleAttribute("stacked", true);
+    placeZoom(el);
+    wireZoom(el);
+    const target = { closest: (s) => (s === ".floors" ? {} : null) };
+    root.fire("wheel", { target, clientX: 250, clientY: 450, deltaX: 0, deltaY: -25, ctrlKey: true, deltaMode: 0, preventDefault() {} });
+    assert.ok(blank(made) > 0);
+    later();
+    draw(1000);
+    draw(1200);
+    assert.equal(blank(made), 0);
+  } finally {
+    [globalThis.setTimeout, globalThis.clearTimeout] = was;
   }
 });
