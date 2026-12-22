@@ -1237,8 +1237,13 @@ class AreaOccupancyPanel extends HTMLElement {
     this._appBar = this.shadowRoot.querySelector("ha-top-app-bar-fixed");
     this._pageTabs = this.shadowRoot.querySelector(".page-tabs");
     this._content = this.shadowRoot.querySelector(".content");
-    // A change of width (the sidebar, a turned tablet) can cut a tile's name.
-    if (globalThis.ResizeObserver) new ResizeObserver(() => fitTiles(this._content)).observe(this._content);
+    // A change of width (the sidebar, a turned tablet) can cut a tile's name,
+    // and moves the moment pointed at on a timeline.
+    const refit = () => {
+      fitTiles(this._content);
+      this._applyHover();
+    };
+    if (globalThis.ResizeObserver) new ResizeObserver(refit).observe(this._content);
     // What a refresh redraws; the area tabs sit beside it and stay put.
     this._body = this._content.querySelector(".body");
     this._areaPicker = null;

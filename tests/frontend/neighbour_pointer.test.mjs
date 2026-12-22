@@ -79,7 +79,16 @@ function page() {
     _renderContent() {},
   });
   content.querySelector = (selector) => (selector === ".timeline" ? chart : element());
+  let resized;
+  const previousObserver = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    constructor(callback) {
+      resized = callback;
+    }
+    observe() {}
+  };
   panel._renderFrame();
+  globalThis.ResizeObserver = previousObserver;
   globalThis.document = previousDocument;
   delete panel._renderContent;
   const opened = [];
@@ -133,7 +142,7 @@ function page() {
     chart = newChart();
     panel._renderContent();
   };
-  return { panel, fire, refresh, opened, chart: () => chart };
+  return { panel, fire, refresh, opened, resize: () => resized(), chart: () => chart };
 }
 
 test("hovering a neighbour's strip reads that moment", () => {
@@ -166,6 +175,16 @@ test("the tooltip is placed by the plot's room, and the names' beside it", () =>
   const slim = { whole: { left: 0, right: 290 }, plot: { left: 90, right: 290, width: 200 } };
   assert.equal(at(6, slim), "-90px");
   assert.equal(at(6, { whole: slim.whole, plot: { left: 0, right: 200, width: 200 } }, "rtl"), "-90px");
+});
+
+test("the tooltip follows its moment when the page changes width", () => {
+  const { panel, chart, resize } = page();
+  panel._hoverAt = start + HOUR;
+  panel._applyHover();
+  assert.equal(chart().tooltip.style.insetInlineStart, "112px");
+  chart().getBoundingClientRect = () => ({ left: 0, right: 500, width: 500 });
+  resize();
+  assert.equal(chart().tooltip.style.insetInlineStart, "62px");
 });
 
 test("dragging on a neighbour's strip selects that period", () => {
