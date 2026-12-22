@@ -63,6 +63,7 @@ OVERVIEW_KEYS = {
     "threshold",
     "occupied",
     "prior",
+    "prior_learned",
     "decay",
     "held",
     "occupancy_entity_id",
@@ -88,6 +89,19 @@ def test_area_overview_carries_the_detected_activity(
             "id": "showering",
             "confidence": 0.771,
         }
+
+
+def test_area_overview_says_whether_this_hour_is_learned(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """The page says what's usual only for an hour with data behind it."""
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    area.prior.publish_time_priors({})
+    assert area_overview(hass, area)["prior_learned"] is False
+
+    slot = (area.prior.day_of_week, area.prior.time_slot)
+    area.prior.publish_time_priors({slot: (0.4, 1)})
+    assert area_overview(hass, area)["prior_learned"] is True
 
 
 def test_area_overview_lists_what_drives_the_area(
