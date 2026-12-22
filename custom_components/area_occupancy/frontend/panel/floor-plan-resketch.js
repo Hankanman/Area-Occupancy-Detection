@@ -171,7 +171,7 @@ function resketch(el, floorId) {
   el._focusAfter = `[data-resketch="ask"][data-floor-id="${CSS.escape(floorId)}"]`;
   const seq = nextSave(el);
   el._renderDrawn();
-  const detail = { floor_id: floorId, rooms, openings: openings.map((o) => o.id), measured, seq };
+  const detail = { floor_id: floorId, rooms, openings: openings.map((o) => o.id).filter((id) => typeof id === "string"), measured, seq };
   el.dispatchEvent(new CustomEvent("floor-resketch", { detail, bubbles: true, composed: true }));
 }
 

@@ -223,6 +223,13 @@ test("going ahead sends the floor in one save, with what was counted", () => {
   assert.ok(el.sent[1][1].seq > detail.seq);
 });
 
+test("an opening stored without an id doesn't stop it", () => {
+  const el = element();
+  floor(el._plan, "ground").openings.push({ room_id: "hall", edge: 1, offset: 1, width: 0.8, type: "door" });
+  resketchLayer.click(el, press("go"));
+  assert.deepEqual(el.sent[0][1].openings, ["d", "p", "w"]);
+});
+
 test("it waits for this page's own saves", () => {
   const el = element({ _kept: new Map([["hall", { seq: 1 }]]) });
   assert.match(question(el), /data-resketch="ask"[^>]* disabled/);
