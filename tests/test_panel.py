@@ -45,6 +45,7 @@ from custom_components.area_occupancy.panel_floor_plan import (
     _saved_rooms,
     floor_plan,
 )
+from custom_components.area_occupancy.panel_floor_plan_image import FloorPlanImageView
 from homeassistant.components import frontend
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -242,8 +243,9 @@ async def test_register_adds_the_sidebar_page(hass: HomeAssistant) -> None:
     ):
         await async_register_panel(hass)
 
-    view.assert_called_once()
-    assert isinstance(view.call_args.args[0], PanelFilesView)
+    files, pictures = (call.args[0] for call in view.call_args_list)
+    assert isinstance(files, PanelFilesView)
+    assert pictures is FloorPlanImageView
     kwargs = register.await_args.kwargs
     assert kwargs["frontend_url_path"] == PANEL_URL_PATH
     assert kwargs["webcomponent_name"] == PANEL_COMPONENT

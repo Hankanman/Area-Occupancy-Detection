@@ -107,6 +107,7 @@ from .diagnostics import area_snapshot
 from .floor_plan_api import ws_floor_plan_get
 from .panel_discover import ws_area_create, ws_discover
 from .panel_floor_plan import FLOOR_PLAN_COMMANDS
+from .panel_floor_plan_image import IMAGE_COMMANDS, FloorPlanImageView
 from .panel_house import ws_house, ws_house_save
 from .panel_setup import ws_area_setup, ws_area_setup_save
 from .utils import clamp_probability, evidence_value, logit
@@ -144,6 +145,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             ws_health,
             *FLOOR_PLAN_COMMANDS,
             ws_floor_plan_get,
+            *IMAGE_COMMANDS,
             ws_tags,
             ws_prompts,
             ws_prompts_summary,
@@ -173,6 +175,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     if not hass.data.get(_STATIC_KEY):
         # Every module in the directory: the entry module imports its siblings.
         hass.http.register_view(PanelFilesView(hass, base, panel_dir))
+        hass.http.register_view(FloorPlanImageView)
         hass.data[_STATIC_KEY] = True
 
     integration = await async_get_integration(hass, DOMAIN)

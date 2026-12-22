@@ -12,7 +12,8 @@
     "number",
     "frontend",
     "panel_custom",
-    "http"
+    "http",
+    "media_source"
   ],
   "documentation": "https://hankanman.github.io/Area-Occupancy-Detection",
   "integration_type": "device",

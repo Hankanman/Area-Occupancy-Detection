@@ -31,6 +31,7 @@ import math
 import re
 from typing import Any, Final, cast
 
+from .plan_image import IMAGE_KEY, clean_image
 from .plan_openings import carry_openings
 from .plan_placements import carry_placements
 from .plan_shapes import outline_problem
@@ -164,6 +165,12 @@ def _floor(raw: object) -> dict[str, Any] | None:
     # when saved, and reading skips one it can't place.
     for key in ("openings", "placements"):
         floor[key] = floor[key] if isinstance(floor.get(key), list) else []
+    # The picture under the floor (#941). Left out of _FLOOR_KEYS, so a
+    # floor with one is kept when its last room goes.
+    if IMAGE_KEY in floor:
+        image = clean_image(floor.pop(IMAGE_KEY))
+        if image is not None:
+            floor[IMAGE_KEY] = image
     return floor
 
 
