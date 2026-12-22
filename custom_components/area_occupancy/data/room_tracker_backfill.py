@@ -218,7 +218,7 @@ def replay(
             if doors
             else False
         )
-        present = {}
+        present: dict[str, bool | None] = {}
         for name, cursors in neighbours.items():
             readings = [cursor.advance(now) for cursor in cursors]
             present[name] = (
