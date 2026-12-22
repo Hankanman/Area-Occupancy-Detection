@@ -451,12 +451,16 @@ function stripsHtml(bandSeries, areaName, named = true) {
     .join("");
 }
 
+const firstWord = (name) => name.trim().split(/\s+/)[0].toLowerCase();
+
 /**
- * A name in two parts, so one too long for its place loses its start: rooms are
- * mostly told apart by the last word ("Master Bedroom", "Master Bathroom").
+ * A name too long for its place is cut at its end, but where another starts
+ * with the same word ("Master Bedroom", "Master Bathroom") it's in two parts
+ * and loses its start: the last word tells them apart.
  */
-function nameHtml(name) {
-  const [, head, tail] = /^(.*\S)\s+(\S+)$/.exec(name.trim()) || [null, "", name];
+function nameHtml(name, names) {
+  const alike = names.filter((other) => firstWord(other) === firstWord(name)).length > 1;
+  const [, head, tail] = (alike && /^(.*\S)\s+(\S+)$/.exec(name.trim())) || [null, "", name];
   return `<span class="room-text" dir="auto">${head ? `<span class="name-head">${escape(head)}</span>&nbsp;` : ""}<span class="name-tail">${escape(tail)}</span></span>`;
 }
 
@@ -472,13 +476,14 @@ export function tooltipStart(x, plot, before, tip) {
  * a button that shows or hides its own series.
  */
 function stripNamesHtml(bandSeries, areaName, hidden) {
+  const names = bandSeries.map((s) => shortName(s.sensor.name, areaName));
   const slots = bandSeries
-    .map((s) => {
+    .map((s, slot) => {
       const on = !hidden.has(s.sensor.entity_id);
       const mark = on ? swatch(s) : `<ha-icon icon="mdi:eye-off-outline"></ha-icon>`;
       return `<div class="strip-slot"><button type="button" class="strip-toggle" data-series-toggle="${escape(s.sensor.entity_id)}"
         data-series-index="${s.index}" aria-pressed="${on}" title="${on ? "Hide" : "Show"} ${escape(s.sensor.name)}">
-        <span class="room-name">${mark}${nameHtml(shortName(s.sensor.name, areaName))}</span></button></div>`;
+        <span class="room-name">${mark}${nameHtml(names[slot], names)}</span></button></div>`;
     })
     .join("");
   return `<div class="strip-names" role="group" aria-label="Rooms shown">${slots}</div>`;

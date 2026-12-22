@@ -263,7 +263,7 @@ ha-card.area-tile.occupied {
 /* On a phone the same column, narrower, so a home of many rooms stays short */
 @container (max-width: 500px) {
   .timeline.strip-toggles { --row: 26px; }
-  .strip-toggles .strip-toggle { max-width: min(7.5em, 28cqw); font-size: var(--ha-font-size-s, 12px); }
+  .strip-toggles .strip-toggle { max-width: min(8.5em, 28cqw); font-size: var(--ha-font-size-s, 12px); }
   .strip-toggles .room-name { gap: 4px; padding-inline: 2px 4px; }
 }
 `;

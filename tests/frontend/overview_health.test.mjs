@@ -110,8 +110,8 @@ test("a tile holds the same parts occupied or clear, with no blank line", () => 
 });
 
 /** A panel on the Overview with a home of two rooms and its history held. */
-function homePanel(first = "Study") {
-  const rooms = [first, HOSTILE].map((name, i) => ({
+function homePanel(first = "Study", second = HOSTILE) {
+  const rooms = [first, second].map((name, i) => ({
     area_name: name,
     occupancy_entity_id: `binary_sensor.room_${i}`,
     probability_entity_id: `sensor.room_${i}`,
@@ -310,7 +310,7 @@ test("a home of many rooms keeps a short timeline on a phone and by touch", () =
   const phone = overviewCss.slice(overviewCss.indexOf("@container (max-width: 500px) {"));
   assert.ok(phone.startsWith("@container"), "the 500px query");
   assert.match(phone, /--row: 26px/);
-  assert.match(phone, /\.strip-toggle \{ max-width: min\(7\.5em, 28cqw\);/);
+  assert.match(phone, /\.strip-toggle \{ max-width: min\(8\.5em, 28cqw\);/);
   assert.match(overviewCss, /@media \(pointer: coarse\) \{[^@]*--row: 30px/);
   // Later, so it wins on a phone's touch screen.
   assert.ok(overviewCss.indexOf("--row: 26px") > overviewCss.indexOf("--row: 30px"));
@@ -324,11 +324,14 @@ test("a long room name is cut rather than widening the page", () => {
   assert.match(rule(overviewCss, "\n.name-head"), /flex: 0 1000 auto/);
 });
 
-test("a name is cut before its last word, which tells rooms apart", () => {
+test("a name is cut before its last word only where rooms start alike", () => {
   const p = homePanel();
   const html = p.card();
   assert.match(html, /<span class="room-text" dir="auto"><span class="name-tail">Study<\/span><\/span>/, "one word: no parts");
-  assert.match(homePanel("Master Bedroom").card(), /<span class="name-head">Master<\/span>&nbsp;<span class="name-tail">Bedroom<\/span>/);
+  assert.match(homePanel("Master Bedroom").card(), /dir="auto"><span class="name-tail">Master Bedroom<\/span>/);
+  const alike = homePanel("Master Bedroom", "master Bathroom").card();
+  assert.match(alike, /<span class="name-head">Master<\/span>&nbsp;<span class="name-tail">Bedroom<\/span>/);
+  assert.match(alike, /<span class="name-head">master<\/span>&nbsp;<span class="name-tail">Bathroom<\/span>/);
 });
 
 test("the tooltip stands beside the cursor, and never off the chart", () => {
