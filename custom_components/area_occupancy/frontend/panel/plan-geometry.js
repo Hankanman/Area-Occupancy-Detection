@@ -137,6 +137,8 @@ export function labelPoint(points, avoid = []) {
 export function isDrawn(plan) {
   if (!plan?.building) return false;
   if (plan.source === "neonplan" || plan.areas_removed) return true;
+  // A floor's picture (#941), sent to admins only, lies under the drawn plan.
+  if ((plan.building.floors || []).some((f) => f.plan_image && !f.plan_image.hidden)) return true;
   const held = plan.rooms || {};
   const aod = new Set((plan.areas || []).map((a) => a.area_id));
   const seen = new Set();
@@ -168,11 +170,11 @@ export function drawnFloors(building, areas, haFloors = []) {
   const aod = new Map((areas || []).map((a) => [a.area_id, a]));
   const floorName = new Map((haFloors || []).map((f) => [f.floor_id, f]));
   return [...(building?.floors || [])]
-    .filter((f) => (f.rooms || []).length)
+    .filter((f) => (f.rooms || []).length || f.plan_image)
     .sort((a, b) => (b.elevation ?? 0) - (a.elevation ?? 0))
     .map((floor) => {
       const ha = floor.ha_floor ? floorName.get(floor.ha_floor) : null;
-      const order = [...floor.rooms].sort(
+      const order = [...(floor.rooms || [])].sort(
         (a, b) => Boolean(b.outdoor) - Boolean(a.outdoor) || (a.outdoor ? polygonArea(b.points) - polygonArea(a.points) : 0)
       );
       return {
@@ -180,6 +182,7 @@ export function drawnFloors(building, areas, haFloors = []) {
         name: ha?.name || floor.name || "",
         icon: ha?.icon || null,
         openings: floor.openings || [],
+        picture: floor.plan_image || null,
         rooms: order.map((room, i) => {
           const area = room.area_id ? aod.get(room.area_id) || null : null;
           const outdoor = room.outdoor === true;

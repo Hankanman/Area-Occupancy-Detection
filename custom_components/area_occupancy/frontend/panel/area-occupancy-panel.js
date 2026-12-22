@@ -1284,6 +1284,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._content.addEventListener("rooms-changed", (event) =>
       this._savePlan(event.detail?.rooms ?? {}, event.detail?.measured ?? [])
     );
+    this._content.addEventListener("picture-change", (event) => this._changePlan(event.detail.send, event.detail.seq));
     this._content.addEventListener("outline-save", (event) => this._saveOutline(event.detail ?? {}));
     this._content.addEventListener("opening-save", (event) => this._saveOpening(event.detail ?? {}));
     this._content.addEventListener("opening-delete", (event) => this._deleteOpening(event.detail ?? {}));
@@ -2881,7 +2882,8 @@ class AreaOccupancyPanel extends HTMLElement {
     state.revision = (state.revision ?? 0) + 1;
     state.saving = (state.saving ?? 0) + 1;
     try {
-      const reply = await this._hass.callWS(message);
+      // A function sends its own, as a picture's upload does (#941).
+      const reply = await (typeof message === "function" ? message() : this._hass.callWS(message));
       kept?.(reply);
     } catch (err) {
       refused?.(err);

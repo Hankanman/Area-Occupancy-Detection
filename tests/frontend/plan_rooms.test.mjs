@@ -93,7 +93,7 @@ test("the ground layer draws outdoor rooms; walls and the house leave them out",
   const floors = drawnFloors(el._plan.building, el._plan.areas);
   const floor = floors.find((f) => f.id === "ground");
   const view = { floor, px: (p) => p, origin: { x: 0, z: 0 }, wall: 0.24, editing: false };
-  const [ground, walls, rooms] = DRAWN_LAYERS.slice(0, 3).map((layer) => layer.svg(el, view));
+  const [ground, walls, rooms] = DRAWN_LAYERS.slice(1, 4).map((layer) => layer.svg(el, view));
   assert.match(ground, /untracked outdoor[\s\S]*Lawn/);
   assert.doesNotMatch(rooms, /Lawn/);
   assert.equal(walls.match(/<path/g).length, floor.rooms.length - 1);
@@ -101,7 +101,7 @@ test("the ground layer draws outdoor rooms; walls and the house leave them out",
   assert.doesNotMatch(ground + rooms, /data-room-id/);
   const hall = rooms.slice(rooms.indexOf('aria-label="Hallway"'));
   assert.doesNotMatch(hall, /class="detail"|data-area-id|tabindex/);
-  const editing = DRAWN_LAYERS[2].svg(el, { ...view, editing: true });
+  const editing = DRAWN_LAYERS[3].svg(el, { ...view, editing: true });
   for (const id of ["lounge", "lounge-2", "room", "hall"]) assert.match(editing, new RegExp(`data-room-id="${id}"`));
 });
 

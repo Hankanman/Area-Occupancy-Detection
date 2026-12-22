@@ -40,6 +40,7 @@ const DOUBLE_MS = 450;
 export function focusedHandle(el) {
   const node = el.shadowRoot.activeElement;
   if (!node) return null;
+  if (node.dataset?.pic) return `[data-pic="${node.dataset.pic}"][data-floor-id="${CSS.escape(node.dataset.floorId)}"]`;
   if (node.dataset?.corner !== undefined) return `.o-corner[data-corner="${node.dataset.corner}"]`;
   if (node.dataset?.wall !== undefined && node.classList.contains("o-wall")) return `.o-wall[data-wall="${node.dataset.wall}"]`;
   if (node.dataset?.opening !== undefined) return `.o-opening[data-opening="${CSS.escape(node.dataset.opening)}"]`;
