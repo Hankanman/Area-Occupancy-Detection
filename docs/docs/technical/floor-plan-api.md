@@ -77,7 +77,7 @@ Lowest first. Only `ha_floor_id` can be `null`.
 | `id`, `name` | The plan's floor. |
 | `ha_floor_id` | The Home Assistant floor it stands for, or `null`. |
 | `elevation` | Height of its floor level above the ground floor's; negative below. |
-| `elevation_assumed` | `true` in AOD's own plan, which works it out from the HA floor's level × 2.5 m. |
+| `elevation_assumed` | `true` in AOD's own plan, which works it out from the HA floor's level × 2.5 m, and when NeonPlan's file has none that can be used. |
 | `height` | Storey height. |
 | `height_assumed` | `true` when it is the default, 2.5 m. |
 

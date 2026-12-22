@@ -528,6 +528,37 @@ async def test_neonplans_plan_gives_the_same_document(
 
 
 @pytest.mark.usefixtures("services")
+@pytest.mark.parametrize("elevation", [None, 1e308, "2.8"])
+async def test_an_elevation_neonplan_does_not_say_is_assumed(
+    hass: HomeAssistant, home: dict[str, str], neon_file: Path, elevation: object
+) -> None:
+    stored = _neon(home)
+    stored["data"]["building"]["floors"][1]["elevation"] = elevation
+    _ = await hass.async_add_executor_job(neon_file.write_text, json.dumps(stored))
+    floors = {f["id"]: f for f in (await _get(hass))["floors"]}
+    assert floors["ground"]["elevation_assumed"] is False
+    assert floors["first"]["elevation"] == 0.0
+    assert floors["first"]["elevation_assumed"] is True
+
+
+@pytest.mark.usefixtures("services")
+@pytest.mark.parametrize(
+    ("height", "given"), [(2.1, 2.1), (0, None), (-1, None), (1e308, None)]
+)
+async def test_an_openings_height_is_a_size(
+    hass: HomeAssistant, hass_storage: dict[str, Any], height: float, given: object
+) -> None:
+    reply = await _floor_doc(
+        hass,
+        hass_storage,
+        [_room("a", _square(0, 0, 4, 4))],
+        _door(sill=0, height=height),
+    )
+    (opening,) = reply["openings"]
+    assert (opening["sill"], opening["height"]) == (0, given)
+
+
+@pytest.mark.usefixtures("services")
 async def test_an_unusable_neonplan_file_is_named(
     hass: HomeAssistant,
     home: dict[str, str],

@@ -99,7 +99,7 @@ def _floor(floor: Mapping[str, Any], own_plan: bool) -> dict[str, Any]:
         "ha_floor_id": floor["ha_floor"],
         "elevation": floor["elevation"],
         # AOD has nowhere to draw it: it is the HA floor's level in storeys.
-        "elevation_assumed": own_plan,
+        "elevation_assumed": own_plan or floor.get("elevation_assumed") is True,
         "height": floor["height"],
         "height_assumed": floor["height"] == DEFAULT_FLOOR_HEIGHT,
     }
@@ -149,7 +149,7 @@ def _openings(
             others = [r for r in rooms.values() if r is not room]
             far = room_beyond(item, room, others, reach) if room else None
         line = opening_line(item, outlines, walls)
-        sill, height = number(item.get("sill")), number(item.get("height"))
+        sill, height = number(item.get("sill")), _size(item.get("height"))
         contact = _entity(item.get("contact"))
         second = _entity(item.get("contact2")) if item.get("leaves") == 2 else None
         out.append(
