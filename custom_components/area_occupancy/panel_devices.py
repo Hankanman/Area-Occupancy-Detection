@@ -323,7 +323,10 @@ def placements_view(
                 kind = None
             private = registry.private(device) if device else ()
             if entry is not None:
-                own = entry.name or entry.original_name
+                # As Home Assistant shows it: "Motion" alone names nothing.
+                own = (state and state.attributes.get("friendly_name")) or (
+                    er.async_get_full_entity_name(hass, entry)
+                )
                 name = public_name(own, *private) or name
                 if device is None:
                     cls = entry.device_class or entry.original_device_class
@@ -340,6 +343,8 @@ def placements_view(
             fov, reach = SENSING_DEFAULTS.get(kind or "", (None, None))
             own_fov, own_reach = number(item.get("fov")), number(item.get("reach"))
             rotation = number(item.get("rotation"))
+            if rotation is not None:
+                rotation = round(rotation % 360.0, 3) % 360.0
             if neonplan and rotation == 0:
                 rotation = None
             room = rooms.get(room_at(outlines, x, z) or "")

@@ -25,7 +25,7 @@ import re
 from typing import Any, Final
 from uuid import uuid4
 
-from .plan_links import dicts
+from .plan_links import dicts, finite
 
 type Points = Sequence[Sequence[float]]
 type Outlines = Mapping[str, Points]
@@ -60,15 +60,8 @@ _RANGES: Final[dict[str, tuple[float, float, str]]] = {
 }
 
 
-def number(value: object) -> float | None:
-    """A finite number, or None; a bool is never one."""
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    try:
-        result = float(value)
-    except OverflowError:
-        return None
-    return result if math.isfinite(result) else None
+# Imported from here by those that read placements.
+number = finite
 
 
 def text(value: object) -> str | None:

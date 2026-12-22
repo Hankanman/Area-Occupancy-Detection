@@ -540,8 +540,9 @@ def test_names_and_models_lose_what_the_device_is_known_by(
     )
 
     assert [p["name"] for p in placements_view(hass, plan)] == [
-        "Glow",
-        "Strip",
+        # With the device's name, as Home Assistant shows an entity.
+        "Lamp Glow",
+        "Lamp Strip",
         "Loose",
     ]
     (listed,) = unplaced_devices(hass, _plan())

@@ -52,6 +52,7 @@ from .data.prompts import MAX_PROMPTS
 from .data.purpose import get_default_decay_half_life
 from .data.tags import ACTIVITIES, MAX_ACTIVITIES, MAX_NOTE_LENGTH, TagError, tag_store
 from .data.training_export import Point, RawArea, RawSensor, build_export
+from .floor_plan_api import GET_FLOOR_PLAN_SCHEMA, UnknownFloor, async_floor_plan
 from .panel import async_area_prompts, tagged_areas
 from .time_utils import to_local
 from .utils import get_coordinator
@@ -837,6 +838,24 @@ async def _get_forecast(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any
     return {"slot_minutes": DEFAULT_SLOT_MINUTES, "areas": areas}
 
 
+async def _get_floor_plan(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    """Return the floor plan document (#939).
+
+    The caller's user decides whether the home's location may be given; an
+    automation has none.
+    """
+    user_id = call.context.user_id
+    try:
+        return await async_floor_plan(
+            hass,
+            floor_id=call.data.get("floor_id"),
+            include_geo=call.data["include_geo"],
+            user=await hass.auth.async_get_user(user_id) if user_id else None,
+        )
+    except UnknownFloor as err:
+        raise ServiceValidationError(str(err)) from err
+
+
 async def _set_area_option(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
     """Service handler: change one area's tunables from an automation.
 
@@ -1032,6 +1051,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     async def handle_get_forecast(call: ServiceCall) -> dict[str, Any]:
         return await _get_forecast(hass, call)
 
+    async def handle_get_floor_plan(call: ServiceCall) -> dict[str, Any]:
+        return await _get_floor_plan(hass, call)
+
     async def handle_set_area_option(call: ServiceCall) -> dict[str, Any]:
         return await _set_area_option(hass, call)
 
@@ -1103,6 +1125,14 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     hass.services.async_register(
         DOMAIN,
+        "get_floor_plan",
+        handle_get_floor_plan,
+        schema=GET_FLOOR_PLAN_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+
+    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
+        DOMAIN,
         "set_area_option",
         handle_set_area_option,
         schema=SET_AREA_OPTION_SCHEMA,
@@ -1148,6 +1178,7 @@ def async_unload_services(hass: HomeAssistant) -> None:
         "export_training_data",
         "get_time_priors",
         "get_forecast",
+        "get_floor_plan",
         "set_area_option",
         "tag_area",
         "end_area_tag",

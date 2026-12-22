@@ -137,6 +137,10 @@ def _floor(raw: object) -> dict[str, Any] | None:
     floor["name"] = floor["name"] if isinstance(floor.get("name"), str) else floor["id"]
     elevation = _coord(floor.get("elevation"))
     floor["elevation"] = elevation if elevation is not None else 0.0
+    # Said by nobody: true or absent, for the public document (#939).
+    floor.pop("elevation_assumed", None)
+    if elevation is None:
+        floor["elevation_assumed"] = True
     height = _number(floor.get("height"))
     floor["height"] = (
         to_mm(height)

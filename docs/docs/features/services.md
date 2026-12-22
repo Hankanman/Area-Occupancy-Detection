@@ -160,6 +160,14 @@ hour, for any range up to 7 days. Response only. See
 [Occupancy Forecast](forecast.md) for the fields, the matching sensor and an
 automation.
 
+## `area_occupancy.get_floor_plan`
+
+Returns the home's floor plan as data: floors, rooms, doors and windows, placed
+devices and stairs. Response only, with an optional `floor_id`. The home's
+location is included only when an administrator asks with `include_geo: true`,
+never for an automation. See the [Floor Plan API](../technical/floor-plan-api.md)
+for every field and an example.
+
 ## `area_occupancy.export_config`
 
 Exports the complete integration configuration as YAML. This is useful for debugging, sharing your setup when reporting issues, or backing up your configuration.

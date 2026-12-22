@@ -155,7 +155,7 @@ def _read_neonplan_file(path: Path) -> tuple[float | None, object]:
         raw: object = json.loads(path.read_bytes())
     except FileNotFoundError:
         return None, None
-    except OSError, ValueError:
+    except OSError, ValueError, RecursionError:
         return None, _MALFORMED
     return mtime, _MALFORMED if raw is None else raw
 
@@ -177,6 +177,11 @@ async def _neonplan(hass: HomeAssistant) -> NeonPlanRead:
     else:
         _ = hass.data.pop(_NEONPLAN_CACHE, None)
     return read
+
+
+async def async_load_plans(hass: HomeAssistant) -> tuple[dict[str, Any], NeonPlanRead]:
+    """AOD's own plan and NeonPlan's, for the public document (#939)."""
+    return await _load_building(hass), await _neonplan(hass)
 
 
 def _saved_rooms(data: Any) -> dict[str, list[int]]:

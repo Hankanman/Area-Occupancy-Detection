@@ -1701,6 +1701,20 @@
                     "description": "How many to return."
                 }
             }
+        },
+        "get_floor_plan": {
+            "name": "Get floor plan",
+            "description": "The home's floor plan as data: floors, rooms, doors, windows, placed devices and stairs. Returns response data only.",
+            "fields": {
+                "floor_id": {
+                    "name": "Floor",
+                    "description": "Leave empty for every floor."
+                },
+                "include_geo": {
+                    "name": "Include location",
+                    "description": "Add the home's latitude and longitude, if the plan has them. Only for an administrator; never for an automation."
+                }
+            }
         }
     },
     "selector": {
