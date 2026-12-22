@@ -151,6 +151,7 @@ svg.handles { z-index: 2; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { display: inline-block; width: 14px; height: 10px; border-radius: 3px; border: 1px solid var(--divider-color); }
 .legend .k-wall { width: 14px; height: 0; border: none; border-block-start: 4px solid var(--primary-text-color); opacity: 0.55; border-radius: 0; }
+.legend .k-assumed { width: 14px; height: 0; border: none; border-block-start: 2px dashed var(--secondary-text-color); border-radius: 0; }
 .legend .k-door { width: 14px; height: 0; border: none; border-block-start: 3px dotted var(--primary-color); border-radius: 0; }
 .legend .k-out { background: color-mix(in srgb, var(--green-color, #4caf50) 12%, var(--card-background-color, #fff)); border-style: dashed; }
 .legend .k-shed { border-width: 2px; border-color: var(--secondary-text-color); }
@@ -190,6 +191,9 @@ svg.drawn { display: block; overflow: visible; }
 .opening.is-shut .leaf, .opening.is-shut .swing, .opening.is-shut .glass, .opening.is-shut .garage,
 .opening.is-open .glass, .opening.is-open .garage { display: none; }
 .opening .hit { fill: transparent; }
+/* A door the sketch guessed: dashed until somebody keeps or changes it. */
+.opening.assumed .leaf { stroke-dasharray: 4 4; }
+.opening.assumed .swing { opacity: 0.45; }
 .opening[data-entity] { cursor: pointer; }
 .opening[data-entity]:focus { outline: none; }
 .opening[data-entity]:focus-visible .leaf, .opening[data-entity]:focus-visible .frame { stroke: var(--primary-color); stroke-width: 3; }

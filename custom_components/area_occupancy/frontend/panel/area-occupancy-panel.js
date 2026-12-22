@@ -2888,9 +2888,11 @@ class AreaOccupancyPanel extends HTMLElement {
     // Done closes the outline's panel: the next lookup is asked for anew.
     this._osm = null;
     if (state[mode] && state.data && !state.data.drawn) {
-      const rooms = this._planElement()?.rooms;
+      const plan = this._planElement();
+      const rooms = plan?.rooms;
       if (rooms && Object.keys(rooms).length) {
-        await this._savePlan(rooms, state.data.measured ?? []);
+        // Its doors go with it, as guesses (#1013).
+        await this._savePlan(rooms, state.data.measured ?? [], { doors: plan.doors });
         // Not saved: the sketch stays as it was, and so does the button.
         if (state.saveError) {
           state[mode] = false;

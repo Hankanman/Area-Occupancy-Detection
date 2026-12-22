@@ -11,6 +11,11 @@ openings go with it (``carry_openings``); none is ever dropped, even if
 its new wall is too short for it, so a drag can't lose a door and its
 sensor.
 
+The sketch's doors come onto the plan as openings marked ``assumed``
+(``assume_doors``), with the two areas they were made ``between``: guesses,
+until a person changes, keeps or deletes one. That pair is then remembered,
+and never assumed again.
+
 ``building`` is a cleaned plan (clean_building) throughout, and is left
 alone: each change returns a new one.
 """
@@ -22,7 +27,7 @@ from dataclasses import dataclass
 import math
 from typing import Any, Final, cast
 
-from .plan_links import dicts, finite, signed_area, wall_reach
+from .plan_links import dicts, finite, room_beyond, signed_area, wall_reach
 
 type Points = Sequence[Sequence[float]]
 
@@ -46,6 +51,12 @@ MIN_OPENING: Final = 0.3
 MAX_OPENING: Final = 20.0
 # Further than this from the origin is no wall of a home.
 _FAR: Final = 1000.0
+
+# The pairs of areas whose assumed door a person has settled.
+DECIDED_KEY: Final = "decided_doors"
+# The page's sketch is in whole centimetres: a door's middle this close to a
+# wall is on it.
+_ON_WALL: Final = 0.02
 
 # Height of the bottom above the floor, and of the opening itself (m).
 # AOD's plan is flat, but NeonPlan's format needs both.
@@ -312,6 +323,9 @@ def set_opening(
             n += 1
 
     opening = {**(before or {}), **given, "id": opening_id}
+    if before is not None:
+        # Any change a person makes, and keeping it, makes a guess theirs.
+        _ = opening.pop("assumed", None), opening.pop("between", None)
     if any(finite(opening.get(k)) is None for k in ("offset", "width")) or not (
         opening.get("type") in OPENING_TYPES and "room_id" in opening
     ):
@@ -334,7 +348,8 @@ def set_opening(
         opening.get(k) == before.get(k)
         for k in ("room_id", "wall", "edge", "offset", "width")
     ):
-        return _with(building, opening_id, floor["id"], opening), opening, None
+        changed = _with(building, opening_id, floor["id"], opening)
+        return _decide(changed, before), opening, None
     width = opening["width"] = round(float(opening["width"]), 3)
     if width < MIN_OPENING:
         return building, None, f"It must be at least {MIN_OPENING * 100:.0f} cm wide"
@@ -352,18 +367,123 @@ def set_opening(
             name = _NAMES.get(str(item.get("type")), "another opening")
             return building, None, f"It overlaps {name} on the same wall"
 
-    return _with(building, opening_id, floor["id"], opening), opening, None
+    changed = _with(building, opening_id, floor["id"], opening)
+    return _decide(changed, before or {}), opening, None
 
 
 def remove_opening(building: dict[str, Any], opening_id: str) -> dict[str, Any] | None:
     """The plan without this door or window, or None if it isn't there."""
-    if not any(
-        o.get("id") == opening_id
-        for f in dicts(building.get("floors"))
-        for o in dicts(f.get("openings"))
-    ):
+    found = next(
+        (
+            o
+            for f in dicts(building.get("floors"))
+            for o in dicts(f.get("openings"))
+            if o.get("id") == opening_id
+        ),
+        None,
+    )
+    if found is None:
         return None
-    return _with(building, opening_id)
+    return _decide(_with(building, opening_id), found)
+
+
+def decided_doors(building: Mapping[str, Any]) -> list[list[str]]:
+    """The pairs of areas no door is to be assumed between again."""
+    raw: object = building.get(DECIDED_KEY)
+    if not isinstance(raw, list):
+        return []
+    pairs: list[list[str]] = []
+    for item in cast("list[object]", raw):
+        pair = cast("list[object]", item) if isinstance(item, list) else []
+        if len(pair) == 2 and all(isinstance(a, str) for a in pair):
+            pairs.append(cast("list[str]", pair))
+    return pairs
+
+
+def _decide(building: dict[str, Any], was: Mapping[str, Any]) -> dict[str, Any]:
+    """The plan remembering that a person has settled an assumed door."""
+    pair: object = was.get("between")
+    decided = decided_doors(building)
+    if was.get("assumed") is not True or not pair or pair in decided:
+        return building
+    return {**building, DECIDED_KEY: [*decided, pair]}
+
+
+def assume_doors(
+    building: dict[str, Any], doors: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """The plan with the sketch's doors on it, as openings marked assumed.
+
+    Each door is two ``areas``, the first the one whose wall it is in, its
+    middle ``x`` and ``z`` on the plan and its ``width``, in metres. One is
+    left out, and nothing said, if a person has settled that pair, the plan
+    already has an opening of its own between the two rooms, or it can't be
+    placed as any other opening would be.
+    """
+    decided = decided_doors(building)
+    for door in doors:
+        areas: list[str] = door["areas"]
+        pair = sorted(areas)
+        if pair[0] == pair[1] or pair in decided:
+            continue
+        building = _assume(building, areas, door["x"], door["z"], door["width"])
+    return building
+
+
+def _assume(
+    building: dict[str, Any], areas: list[str], x: float, z: float, width: float
+) -> dict[str, Any]:
+    # Each area's first room, as the sketch holds it.
+    first: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    for floor in building["floors"]:
+        for room in floor["rooms"]:
+            if room["area_id"] in areas:
+                _ = first.setdefault(room["area_id"], (floor, room))
+    if len(first) != 2:
+        return building
+    # A door to another floor's room is left out below: it leads elsewhere.
+    (floor, room), (_, other) = first[areas[0]], first[areas[1]]
+    reach = wall_reach(building)
+
+    def leads(item: Mapping[str, Any], frm: dict[str, Any]) -> object:
+        beyond = room_beyond(
+            item, frm, [r for r in floor["rooms"] if r is not frm], reach
+        )
+        return beyond["id"] if beyond else None
+
+    for item in dicts(floor["openings"]):
+        for one, two in ((room, other), (other, room)):
+            if item.get("room_id") == one["id"] and leads(item, one) == two["id"]:
+                return building
+    walls = [
+        (i, w) for i in range(len(room["points"])) if (w := _wall(room["points"], i))
+    ]
+    on = [
+        (abs(w.depth(x, z)), i, w.project(x, z))
+        for i, w in walls
+        if abs(w.depth(x, z)) <= _ON_WALL and 0 <= w.project(x, z) <= w.length
+    ]
+    if not on:
+        return building
+    _, edge, offset = min(on)
+    changed, opening, _ = set_opening(
+        building,
+        {
+            "room_id": room["id"],
+            "edge": edge,
+            "offset": round(offset, 3),
+            "width": width,
+            "type": "door",
+            "hinge": "left",
+            "swing": "in",
+            "leaves": 1,
+            "assumed": True,
+            "between": sorted(areas),
+        },
+    )
+    if opening is None or leads(opening, room) != other["id"]:
+        return building
+    return changed
 
 
 def _with(

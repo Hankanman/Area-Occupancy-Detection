@@ -43,7 +43,8 @@ const handle = (id) => `.o-opening[data-opening="${CSS.escape(id)}"]`;
 /** Draw the opening as changed, and ask the page to keep it. */
 function saveOpening(el, stored, changes, focus) {
   const isNew = stored.id === NEW;
-  el._openingDraft = { ...stored, ...changes };
+  // A person's change makes a guessed door theirs, as the server will have it.
+  el._openingDraft = { ...stored, ...changes, ...(stored.assumed ? { assumed: false } : {}) };
   el._opening = stored.id;
   el._note = "";
   el._focusAfter = focus ?? null;
@@ -126,11 +127,13 @@ export function openingBar(el) {
           : "") +
         select("swing", "Opens", option("in", `Into ${roomName(el, room)}`, placed.swing) + option("out", beyond ? `Into ${roomName(el, beyond)}` : "Outwards", placed.swing))
       : "";
+  const label = placed.assumed ? "Assumed door" : KINDS[kind].label;
   return `
-      <div class="editor openings-editor" role="group" aria-label="${escape(`${KINDS[kind].label} in ${roomName(el, room)}`)}">
-        <div class="what">${KINDS[kind].label}, ${escape(roomName(el, room))}
-          <span class="hint">Drag it along its wall, or use the arrow keys.</span></div>
+      <div class="editor openings-editor" role="group" aria-label="${escape(`${label} in ${roomName(el, room)}`)}">
+        <div class="what">${label}, ${escape(roomName(el, room))}
+          <span class="hint">${placed.assumed ? "Assumed from your neighbour settings. Keep or change it to make it yours. " : ""}Drag it along its wall, or use the arrow keys.</span></div>
         <fieldset${waiting ? " disabled" : ""}>
+          ${placed.assumed ? `<button type="button" data-opening-action="keep">Keep this door</button>` : ""}
           ${select("kind", "Type", Object.entries(KINDS).map(([k, { label }]) => option(k, label, kind)).join(""))}
           <label>Width (m)<input name="opening-width" type="number" inputmode="decimal" min="0.3" max="20" step="0.01" value="${Number(stored.width).toFixed(2)}"></label>
           <button type="button" class="plain" data-opening-action="width">Set width</button>
@@ -231,6 +234,10 @@ function onClick(el, event) {
   if (action) {
     if (action === "delete") removeOpening(el, el._opening);
     else if (action === "width") applyWidth(el);
+    else if (action === "keep") {
+      const target = openingTarget(el);
+      if (target) saveOpening(el, target.stored, {}, handle(el._opening));
+    }
     else {
       el._focusAfter = handle(el._opening);
       letGo(el);
@@ -333,7 +340,7 @@ function handles(el, { floor, px, wall }) {
     const corner = (along, into) => px([o.c[0] + o.u[0] * along + o.n[0] * into, o.c[1] + o.u[1] * along + o.n[1] * into]).map((v) => v.toFixed(1)).join(",");
     const half = o.width / 2;
     const points = [corner(-half, pad), corner(half, pad), corner(half, -o.depth - pad), corner(-half, -o.depth - pad)];
-    const label = `${KINDS[kindOf(o)].label}, ${names.get(o.room_id)}, ${o.width.toFixed(2)} m wide`;
+    const label = `${o.assumed ? "Assumed door" : KINDS[kindOf(o)].label}, ${names.get(o.room_id)}, ${o.width.toFixed(2)} m wide`;
     return `<polygon class="o-opening${o.id === el._opening ? " selected" : ""}" data-opening="${escape(o.id)}" points="${points.join(" ")}"
           tabindex="0" role="button" aria-label="${escape(label)}"><title>${escape(label)}</title></polygon>`;
   });

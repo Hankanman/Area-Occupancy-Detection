@@ -299,6 +299,7 @@ def _expected(home: dict[str, str]) -> dict[str, Any]:
                 "sill": 0.0,
                 "height": 2.0,
                 "vertical_assumed": True,
+                "assumed": False,
                 "sides": [
                     {"room_id": "hall", "area_id": "hall"},
                     {"room_id": "garden", "area_id": None},

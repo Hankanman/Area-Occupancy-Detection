@@ -72,10 +72,10 @@ function openingSvg(o, px, room, editing) {
     const hit = [at(o.c, -half, 0.12), at(o.c, half, 0.12), at(o.c, half, -o.depth - 0.12), at(o.c, -half, -o.depth - 0.12)];
     body += `<polygon class="hit" points="${hit.map(pt).join(" ")}"></polygon>`;
   }
-  const kind = o.type === "window" ? "Window" : o.type === "garage" ? "Garage door" : o.style === "passage" ? "Opening" : "Door";
+  const kind = o.assumed ? "Assumed door" : o.type === "window" ? "Window" : o.type === "garage" ? "Garage door" : o.style === "passage" ? "Opening" : "Door";
   const name = room ? `${kind}, ${room}` : kind;
   const link = o.contact ? ` data-entity="${escape(o.contact)}" data-name="${escape(name)}"${editing ? "" : ` tabindex="0" role="button"`}` : "";
-  return `<g class="opening o-${o.type}"${link}><title>${escape(name)}${o.contact ? ` · ${escape(o.contact)}` : ""}</title>
+  return `<g class="opening o-${o.type}${o.assumed ? " assumed" : ""}"${link}><title>${escape(name)}${o.contact ? ` · ${escape(o.contact)}` : ""}</title>
     <polygon class="cut" points="${cut.map(pt).join(" ")}"></polygon>${body}</g>`;
 }
 
@@ -101,16 +101,23 @@ function openSensor(el, event) {
   return true;
 }
 
+/** The key's entry for guessed doors, when a floor drawn has one. */
+export const assumedLegend = (floors, wall) =>
+  floors.some((floor) => placeOpenings(floor, wall).some((o) => o.assumed)) ? `<span><i class="k-assumed"></i>Assumed door</span>` : "";
+
 const icon = (body) => `<svg class="k-opening" viewBox="0 0 16 14" aria-hidden="true">${body}</svg>`;
 
 /** The key to a door's three looks, where any has a sensor to tell them apart. */
-export function openingLegend(building) {
-  const floors = building?.floors || [];
-  if (!floors.some((f) => (f.openings || []).some((o) => o.contact && o.style !== "passage"))) return "";
+export function openingLegend(building, states) {
+  const openings = (building?.floors || []).flatMap((f) => f.openings || []).filter((o) => o.style !== "passage");
+  if (!openings.some((o) => o.contact)) return "";
+  // A guess has its own entry: this one is for a door of the home's that says nothing.
+  const reads = (o) => OPEN_STATES.has(states?.[o.contact]?.state) || SHUT_STATES.has(states?.[o.contact]?.state);
+  const unread = openings.some((o) => !o.assumed && (o.type ?? "door") === "door" && !reads(o));
   const swung = `M2,12 L2,2 A10,10 0 0 1 12,12`;
   return `<span>${icon(`<path class="sector" d="${swung} Z"></path><path class="open" d="M2,12 L2,2"></path><path class="open arc" d="M2,2 A10,10 0 0 1 12,12"></path>`)}Open</span>
         <span>${icon(`<path class="bar" d="M2,12 L14,12"></path>`)}Shut</span>
-        <span>${icon(`<path class="leaf" d="M2,12 L2,2"></path><path class="swing" d="M2,2 A10,10 0 0 1 12,12"></path>`)}No sensor reading</span>`;
+        ${unread ? `<span>${icon(`<path class="leaf" d="M2,12 L2,2"></path><path class="swing" d="M2,2 A10,10 0 0 1 12,12"></path>`)}No sensor reading</span>` : ""}`;
 }
 
 export const openingsLayer = {

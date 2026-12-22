@@ -271,6 +271,7 @@ _PAGE_OPENING: Final = (
     "style",
     "contact",
     "sensor",
+    "assumed",
 )
 
 
@@ -586,6 +587,15 @@ def apply_rects(
         if (areas is None or area_id in areas) and _editor_rect(room) is not None
     }
     for floor in plan["floors"]:
+        # The sketch's guessed doors go with the sketch they came from: the
+        # page sends them afresh as it next leaves it.
+        floor["openings"] = [
+            o
+            for o in floor["openings"]
+            if not (
+                isinstance(o, dict) and cast("dict[str, Any]", o).get("assumed") is True
+            )
+        ]
         was = _outlines(floor)
         rooms: list[dict[str, Any]] = []
         for room in floor["rooms"]:
