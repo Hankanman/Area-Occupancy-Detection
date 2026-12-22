@@ -51,18 +51,34 @@ test("hover looks only where a pointer can hover", () => {
 test("a finger reaches each timeline control, and a mouse sees no change", () => {
   const coarse = (file) => split(source(file), "@media (pointer: coarse)");
   const { inside, rest } = coarse("timeline.js");
-  for (const control of [".range-picker button", ".window-nav button", ".series-toggle", ".timeline-controls ha-button"]) {
-    assert.ok(inside.includes(`${control}::after`), control);
+  const controls = [".range-picker button", ".window-nav button", ".series-toggle", ".timeline-controls ha-button"];
+  for (const control of controls) {
     assert.ok(!rest.includes(`${control}::after`), control);
   }
-  assert.match(inside, /inset: min\(0px, calc\(\(100% - 44px\) \/ 2\)\)/);
+  // Each reach hangs on its own control, and exists at all.
+  assert.ok(inside.includes(`${controls.join(", ")} { position: relative; }`));
+  const after = inside.slice(inside.indexOf(`${controls.map((c) => `${c}::after`).join(", ")} {`));
+  assert.match(after.slice(0, after.indexOf("}")), /content: ""; position: absolute; inset: min\(0px, calc\(\(100% - 44px\) \/ 2\)\)/);
   assert.match(inside, /\.range-picker \{ overflow: visible; \}/);
-  // The room the reaches need.
-  assert.match(inside, /\.window-nav \{ gap: var\(--ha-space-2, 8px\)/);
+  assert.match(inside, /\.range-picker button \{ min-width: 44px; \}/);
+  // The room the reaches need, and no more: no margin under the key.
+  // An arrow's reach spills 4px each side: just the gap beside it.
+  assert.match(rest, /\.window-nav \{[^}]*gap: var\(--ha-space-1, 4px\);/);
+  assert.match(rest, /\.nav-button \{[^}]*width: 36px; height: 36px;/);
   assert.match(inside, /\.header-end \{ min-height: 44px; \}/);
-  assert.match(inside, /\.series-legend \{ row-gap: var\(--ha-space-5, 20px\)/);
+  assert.match(inside, /\.series-legend \{ row-gap: var\(--ha-space-5, 20px\); margin-block: var\(--ha-space-5, 20px\) 0; \}/);
+  assert.match(inside, /\.series-legend ~ \.prompts \{ margin-block-start: var\(--ha-space-3, 12px\); \}/);
+  // Controls that wrap are 8px apart, on touch as with a mouse.
+  assert.match(rest, /\.timeline-controls \{[^}]*gap: var\(--ha-space-2, 8px\);/);
+  assert.doesNotMatch(inside, /\.timeline-controls \{[^}]*gap/);
+  // The home's keys are 44px already: its rows stay close.
+  assert.match(coarse("overview.js").inside, /\.home-timeline \.series-legend \{ row-gap: var\(--ha-space-1, 4px\); margin-block: var\(--ha-space-3, 12px\) 0; \}/);
   // The help's 32px and 6px each side.
-  assert.match(coarse("styles.js").inside, /details\.help > summary::after \{[^}]*inset: -6px/);
+  const help = coarse("styles.js").inside;
+  assert.match(help, /details\.help > summary \{ position: relative; \}/);
+  assert.match(help, /details\.help > summary::after \{ content: ""; position: absolute; inset: -6px; \}/);
+  // The pills' depths stay inside the row, under what opens over it.
+  assert.match(source("tags.js"), /\.tag-row \{[^}]*isolation: isolate;/);
 });
 
 const at = (minutes) => new Date(Date.UTC(2026, 11, 16, 0, minutes)).toISOString();
@@ -124,46 +140,81 @@ function panel() {
   made._renderFrame();
   delete globalThis.document;
   const opened = [];
+  const focused = [];
   Object.assign(made, {
     _content: content,
-    _tags: { list: [tag("long", 0, 600), tag("short", 600, 601)], suggestions: [] },
-    _openTagEditor: (draft) => opened.push(draft.tag_id),
+    _tags: {
+      list: [tag("long", 0, 600), tag("short", 600, 601)],
+      suggestions: [{ start: at(700), end: at(701), occupied: false }],
+      suggestionsArea: "study",
+    },
+    _timelineSource: () => ({ name: "Study", detail: { area_id: "study" } }),
+    _openTagEditor: (draft) => opened.push(draft.suggestion ? "suggested" : draft.tag_id),
+    _focusSeries: (index) => focused.push(index),
   });
-  const pills = [["long", box(0, 300)], ["short", box(300, 6)]].map(([id, rect]) => {
-    const pill = { dataset: { tagId: id }, getBoundingClientRect: () => rect };
-    pill.closest = (s) => (s === "[data-tag-id]" ? pill : s === ".timeline" ? row : null);
+  const pills = [["tagId", "long", box(0, 300)], ["tagId", "short", box(300, 6)], ["suggestion", "0", box(600, 6)]].map(([kind, id, rect]) => {
+    const pill = { dataset: { [kind]: id }, getBoundingClientRect: () => rect };
+    const own = kind === "tagId" ? "[data-tag-id]" : "[data-suggestion]";
+    pill.closest = (s) => (s === own ? pill : s === ".timeline-card" ? row : null);
     return pill;
   });
   row.querySelectorAll = () => pills;
-  /** A target that is no pill: `inside` the timeline or elsewhere. */
-  const other = (inside) => ({ closest: (s) => (inside && s === ".timeline" ? row : null) });
+  /** A target that is no pill, within each of `inside`. */
+  const other = (...inside) => ({ closest: (s) => (inside.includes(s) ? row : null) });
+  const card = () => other(".timeline-card");
+  /** A key of the legend or a strip's name, as its events see it. */
+  const key = (index, { visible = false } = {}) => {
+    const button = { dataset: { seriesIndex: index }, matches: (s) => (s === ":focus-visible" ? visible : false) };
+    button.closest = (s) => (s === "button[data-series-toggle][aria-pressed='true']" ? button : null);
+    return button;
+  };
+  const fire = (type, event) => {
+    for (const handler of listeners[type]) handler({ type, ...event });
+  };
   /** Press at `x`, `y` with `pointerType`, then click what the browser says. */
   const click = (target, x, y, pointerType, detail = 1) => {
     if (pointerType) {
-      for (const handler of listeners.pointerdown) handler({ target: other(true), pointerType, button: 0, clientX: x, clientY: y });
+      fire("pointerdown", { target: card(), pointerType, button: 0, clientX: x, clientY: y });
     }
     made._onClick({ type: "click", target, detail });
   };
-  return { click, opened, long: pills[0], other };
+  return { click, opened, long: pills[0], other, card, key, fire, focused };
 }
 
 test("a tap in the tag row's reach opens the pill nearest where the finger landed", () => {
-  const { click, opened, long, other } = panel();
+  const { click, opened, long, card } = panel();
   click(long, 296, 112, "touch"); // the browser says the long pill; the finger, the sliver
-  click(other(true), 320, 90, "touch"); // 10px above the row
-  click(other(true), 100, 134, "touch"); // and below, whatever the browser moved it to
-  assert.deepEqual(opened, ["short", "short", "long"]);
-  click(other(true), 296, 89, "touch");
-  click(other(true), 296, 135, "touch");
-  click(other(false), 296, 112, "touch"); // something over the timeline, such as its help
-  assert.equal(opened.length, 3);
+  click(card(), 320, 90, "touch"); // 10px above the row
+  click(card(), 100, 134, "touch"); // and below, on a key or whatever the browser moved it to
+  click(card(), 610, 112, "touch"); // a suggestion
+  assert.deepEqual(opened, ["short", "short", "long", "suggested"]);
+  click(card(), 296, 89, "touch");
+  click(card(), 296, 135, "touch");
+  assert.equal(opened.length, 4);
+});
+
+test("a tap on the help over the row, or outside the card, is left alone", () => {
+  const { click, opened, other } = panel();
+  click(other(".timeline-card", ".help, .help-text"), 296, 112, "touch");
+  click(other(), 296, 112, "touch"); // a tab the row has scrolled under
+  assert.deepEqual(opened, []);
 });
 
 test("a mouse and the keyboard open the pill they are on", () => {
-  const { click, opened, long, other } = panel();
+  const { click, opened, long, card } = panel();
   click(long, 296, 112, "mouse");
-  click(other(true), 320, 112, "mouse");
+  click(card(), 320, 112, "mouse");
   click(long, 296, 112, "touch");
   click(long, 0, 0, null, 0); // Enter on a focused pill, after a tap elsewhere
   assert.deepEqual(opened, ["long", "short", "long"]);
+});
+
+test("a finger on a key leaves the graph undimmed; hover and keyboard focus dim", () => {
+  const { key, fire, focused } = panel();
+  fire("pointerover", { target: key("2"), pointerType: "touch" });
+  fire("focusin", { target: key("2") }); // the focus a tap leaves
+  assert.deepEqual(focused, []);
+  fire("pointerover", { target: key("2"), pointerType: "mouse" });
+  fire("focusin", { target: key("3", { visible: true }) });
+  assert.deepEqual(focused, ["2", "3"]);
 });

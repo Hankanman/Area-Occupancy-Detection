@@ -1053,13 +1053,13 @@ export const timelineCss = `
   .range-picker button::after, .window-nav button::after, .series-toggle::after, .timeline-controls ha-button::after {
     content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2));
   }
-  .window-nav { gap: var(--ha-space-2, 8px); }
   .timeline-card .header-end { min-height: 44px; }
   .timeline-card .card-header { padding-block: var(--ha-space-1, 4px) 0; }
   /* Where the header's controls and the next ones wrap above each other */
   :host([narrow]) .timeline-card .card-header { padding-block-end: var(--ha-space-1, 4px); }
-  .timeline-controls { row-gap: var(--ha-space-3, 12px); }
-  .series-legend { row-gap: var(--ha-space-5, 20px); margin-block: var(--ha-space-5, 20px) var(--ha-space-3, 12px); }
+  .series-legend { row-gap: var(--ha-space-5, 20px); margin-block: var(--ha-space-5, 20px) 0; }
+  /* With no neighbouring rooms, "Was this right?" is what follows the key */
+  .series-legend ~ .prompts { margin-block-start: var(--ha-space-3, 12px); }
 }
 `;
 

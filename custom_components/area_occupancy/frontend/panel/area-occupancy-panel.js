@@ -1361,8 +1361,8 @@ class AreaOccupancyPanel extends HTMLElement {
     // Hovering (or focusing) a key entry picks its series out of the graph.
     const keyFocus = (event) => {
       const key = event.target.closest?.("button[data-series-toggle][aria-pressed='true']");
-      // A tap on a strip's name is a toggle, not a hover to keep the graph dimmed.
-      if (key?.matches?.(".strip-toggle") && (event.pointerType === "touch" || (event.type === "focusin" && !key.matches(":focus-visible")))) return;
+      // A tap on a key or a strip's name is a toggle, not a hover to keep the graph dimmed.
+      if (key && (event.pointerType === "touch" || (event.type === "focusin" && !key.matches(":focus-visible")))) return;
       this._focusSeries(key ? key.dataset.seriesIndex : null);
     };
     // Hovering (or focusing) a "Was this right?" row marks its moment on the tag band.
@@ -3590,9 +3590,11 @@ class AreaOccupancyPanel extends HTMLElement {
    */
   _tapped(event) {
     const at = this._tapAt;
-    // detail 0 is a keyboard's click, which means what it is on. Outside the
-    // timeline (an open help over it) a tap is not the row's.
-    if (!at || event.type !== "click" || event.detail === 0 || !event.target.closest(".timeline")) return event.target;
+    // detail 0 is a keyboard's click, which means what it is on. A tap is not
+    // the row's on an open help over it, or outside the card (a tab that the
+    // row has scrolled under). The legend's keys may sit outside .timeline.
+    const target = event.target;
+    if (!at || event.type !== "click" || event.detail === 0 || !target.closest(".timeline-card") || target.closest(".help, .help-text")) return target;
     const row = this._content.querySelector(".tag-row");
     const box = row?.getBoundingClientRect();
     if (!box || at.y < box.top - ROW_REACH || at.y > box.bottom + ROW_REACH) return event.target;
