@@ -108,6 +108,7 @@ Doors and windows.
 | `width` | Its width, no more than its wall's. |
 | `sill`, `height` | The height of its bottom above the floor, and its own. Each can be `null`. |
 | `vertical_assumed` | `true` in AOD's own plan, which fills in usual sizes for `sill` and `height`. |
+| `assumed` | `true` for a door AOD guessed from the areas' neighbour settings, which nobody has kept or changed. It says nothing about the real home, so don't infer neighbours from it. |
 | `sides` | Two of `{"room_id", "area_id"}`: the room whose wall it is on, then the room beyond. Any of the four can be `null`: both in the second when no room is drawn there, which is often outdoors but need not be. A door in a free-standing partition has the same room on both sides. |
 | `contact_entity_id` | The entity that says whether it is open, or `null` when the plan names none. NeonPlan may then pick one from the area for itself, which this document doesn't see. It may be a window handle sensor, whose states are more than on and off. |
 | `contact_inverted` | `true` when the contacts report the other way round (on means closed). |

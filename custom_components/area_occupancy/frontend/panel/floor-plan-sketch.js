@@ -12,6 +12,7 @@ import {
   moveWall,
   resizeRoom,
   sharedWall,
+  sketchDoor,
   swapRooms,
   walls,
 } from "./floor-layout.js";
@@ -61,8 +62,6 @@ export function renderSketch(el) {
     const height = (Math.max(...list.map((r) => r.y + r.h)) - origin.y) * PX_PER_M;
     const kindOf = kinds(floor.rooms);
     const floorIds = new Set(floor.rooms.map((r) => r.area_id));
-    const isNeighbour = (a, b) =>
-      floor.rooms.find((r) => r.area_id === a)?.neighbours.includes(b) || floor.rooms.find((r) => r.area_id === b)?.neighbours.includes(a);
     const ids = floor.rooms.map((r) => r.area_id);
     const lines = [];
     const px = (m, axis) => (m - origin[axis]) * PX_PER_M;
@@ -81,7 +80,7 @@ export function renderSketch(el) {
           const [x1, y1, x2, y2] = wall.vertical ? [at, s, at, e] : [s, at, e, at];
           return `<line class="${cls}" data-link="${escape(a)}|${escape(b)}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"></line>`;
         };
-        if (isNeighbour(a, b) && wall.to - wall.from >= DOOR_WIDTH - 1e-6) {
+        if (sketchDoor(floor.rooms, a, b, wall, plan.decided_doors)) {
           const mid = (start + end) / 2;
           const half = Math.min((DOOR_WIDTH * PX_PER_M) / 2, (end - start) / 2);
           lines.push(seg("wall", start, mid - half), seg("door", mid - half, mid + half), seg("wall", mid + half, end));

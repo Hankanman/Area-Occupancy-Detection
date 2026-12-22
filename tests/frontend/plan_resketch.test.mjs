@@ -22,7 +22,7 @@ globalThis.customElements = { get: () => undefined, define: (name, cls) => name 
 
 const panel = "../../custom_components/area_occupancy/frontend/panel";
 await import(`${panel}/floor-plan.js`);
-const { floorControls, resetRooms, resketchLayer, resketched } = await import(`${panel}/floor-plan-resketch.js`);
+const { floorControls, resetRooms, resketchLayer, resketched, resketchedDoors } = await import(`${panel}/floor-plan-resketch.js`);
 const { layoutHome, toSaved } = await import(`${panel}/floor-layout.js`);
 const { floorsOf } = await import(`${panel}/floor-plan-sketch.js`);
 const { renderDrawn } = await import(`${panel}/floor-plan-drawn.js`);
@@ -286,4 +286,24 @@ test("the question takes a line of its own under the floor's name", () => {
   assert.match(rule, /flex-basis: 100%/);
   // A widest size would clamp that, and let it sit beside the name.
   assert.doesNotMatch(rule, /max-width/);
+});
+
+test("the floor's doors are sketched again with its rooms, and said so", () => {
+  const plan = PLAN();
+  const rooms = resketched(plan, "ground");
+  const doors = resketchedDoors(plan, "ground", rooms);
+  const next = new Set(plan.areas.filter((a) => a.floor_id === "ground").map((a) => a.area_id));
+  assert.ok(doors.length);
+  for (const d of doors) assert.ok(d.areas.every((a) => next.has(a)), d.areas.join());
+  // Sent with the floor, deleted ones too: the server leaves those out.
+  const el = element({ _resketch: "ground" });
+  el._plan.decided_doors = [doors[0].areas];
+  resketchLayer.click(el, press("go"));
+  assert.deepEqual(el.sent[0][1].doors, resketchedDoors(el._plan, "ground", el.sent[0][1].rooms));
+  assert.equal(el.sent[0][1].doors.length, doors.length);
+  // A guess isn't counted as lost: it comes again.
+  const guessed = element({ _resketch: "ground" });
+  floor(guessed._plan, "ground").openings = [{ id: "g", room_id: "hall", type: "door", assumed: true }];
+  assert.doesNotMatch(question(guessed), /lose 1 door/);
+  assert.match(question(guessed), /assumed doors again, except where you deleted one/);
 });

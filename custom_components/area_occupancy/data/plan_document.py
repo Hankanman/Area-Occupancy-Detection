@@ -167,6 +167,8 @@ def _openings(
                 "height": height,
                 # AOD's editor never asks: it fills in usual sizes.
                 "vertical_assumed": own_plan and (sill, height) != (None, None),
+                # The whole door: guessed from the neighbour settings.
+                "assumed": item.get("assumed") is True,
                 "sides": [_side(room), _side(far)],
                 "contact_entity_id": contact,
                 # One setting for both leaves' sensors.

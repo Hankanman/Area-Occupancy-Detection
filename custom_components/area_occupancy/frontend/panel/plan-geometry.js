@@ -148,11 +148,12 @@ export function isDrawn(plan) {
   const seen = new Set();
   // The editor holds one rectangle per area: a second room of the same
   // area needs the drawn view too.
-  // The sketch has no doors of its own to show: one placed on a room it
-  // holds needs the drawn view, or it would vanish on leaving the editor.
+  // The sketch shows no opening a person has made: one on a room it holds
+  // needs the drawn view, or it would vanish on leaving the editor. Assumed
+  // doors are the sketch's own.
   // Only one that can be drawn, or there'd be nothing there to pick and delete.
   const wall = wallThickness(plan.building);
-  const doors = new Set((plan.building.floors || []).flatMap((f) => placeOpenings(f, wall).map((o) => o.room_id)));
+  const doors = new Set((plan.building.floors || []).flatMap((f) => placeOpenings(f, wall).filter((o) => !o.assumed).map((o) => o.room_id)));
   return (plan.building.floors || []).some((f) =>
     (f.rooms || []).some((r) => {
       if (!r.area_id || !aod.has(r.area_id)) return true;
@@ -282,6 +283,7 @@ export function placeOpenings(floor, wall) {
       width: w,
       room_id: o.room_id,
       contact: typeof o.contact === "string" && o.contact.includes(".") ? o.contact : null,
+      assumed: o.assumed === true,
       c,
       u,
       n,

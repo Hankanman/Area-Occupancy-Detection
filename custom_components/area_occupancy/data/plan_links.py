@@ -180,6 +180,10 @@ def _doors(
                 continue
             if kind not in _WALKABLE or opening.get("wall"):
                 continue
+            # A door the sketch guessed from the neighbour settings says
+            # nothing about them.
+            if opening.get("assumed") is True:
+                continue
             room = by_id.get(room_id)
             if room is None:
                 continue

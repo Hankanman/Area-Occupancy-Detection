@@ -72,10 +72,10 @@ function openingSvg(o, px, room, editing) {
     const hit = [at(o.c, -half, 0.12), at(o.c, half, 0.12), at(o.c, half, -o.depth - 0.12), at(o.c, -half, -o.depth - 0.12)];
     body += `<polygon class="hit" points="${hit.map(pt).join(" ")}"></polygon>`;
   }
-  const kind = o.type === "window" ? "Window" : o.type === "garage" ? "Garage door" : o.style === "passage" ? "Opening" : "Door";
+  const kind = o.assumed ? "Assumed door" : o.type === "window" ? "Window" : o.type === "garage" ? "Garage door" : o.style === "passage" ? "Opening" : "Door";
   const name = room ? `${kind}, ${room}` : kind;
   const link = o.contact ? ` data-entity="${escape(o.contact)}" data-name="${escape(name)}"${editing ? "" : ` tabindex="0" role="button"`}` : "";
-  return `<g class="opening o-${o.type}"${link}><title>${escape(name)}${o.contact ? ` · ${escape(o.contact)}` : ""}</title>
+  return `<g class="opening o-${o.type}${o.assumed ? " assumed" : ""}"${link}><title>${escape(name)}${o.contact ? ` · ${escape(o.contact)}` : ""}</title>
     <polygon class="cut" points="${cut.map(pt).join(" ")}"></polygon>${body}</g>`;
 }
 
@@ -100,6 +100,10 @@ function openSensor(el, event) {
   el.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: sensor.dataset.entity }, bubbles: true, composed: true }));
   return true;
 }
+
+/** The key's entry for guessed doors, when a floor drawn has one. */
+export const assumedLegend = (floors, wall) =>
+  floors.some((floor) => placeOpenings(floor, wall).some((o) => o.assumed)) ? `<span><i class="k-assumed"></i>Assumed door</span>` : "";
 
 const icon = (body) => `<svg class="k-opening" viewBox="0 0 16 14" aria-hidden="true">${body}</svg>`;
 

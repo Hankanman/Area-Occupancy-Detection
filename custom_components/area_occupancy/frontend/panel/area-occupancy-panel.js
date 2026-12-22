@@ -2888,9 +2888,11 @@ class AreaOccupancyPanel extends HTMLElement {
     // Done closes the outline's panel: the next lookup is asked for anew.
     this._osm = null;
     if (state[mode] && state.data && !state.data.drawn) {
-      const rooms = this._planElement()?.rooms;
+      const plan = this._planElement();
+      const rooms = plan?.rooms;
       if (rooms && Object.keys(rooms).length) {
-        await this._savePlan(rooms, state.data.measured ?? []);
+        // Its doors go with it, as guesses (#1013).
+        await this._savePlan(rooms, state.data.measured ?? [], { doors: plan.doors });
         // Not saved: the sketch stays as it was, and so does the button.
         if (state.saveError) {
           state[mode] = false;
@@ -2961,12 +2963,12 @@ class AreaOccupancyPanel extends HTMLElement {
   }
 
   /** Put a floor's rooms back to the sketch (#930), in one save. */
-  async _resketchFloor({ floor_id: floorId, rooms, openings, measured, seq }) {
+  async _resketchFloor({ floor_id: floorId, rooms, openings, measured, doors, seq }) {
     if (!floorId || !rooms) return;
     // A door on a room that stays may have led into one that moves.
     this._plan.reshaped = true;
     let more = false;
-    await this._changePlan({ type: FLOOR_PLAN_RESKETCH, floor_id: floorId, rooms, openings, measured }, seq, undefined, (_text, err) => {
+    await this._changePlan({ type: FLOOR_PLAN_RESKETCH, floor_id: floorId, rooms, openings, measured, doors }, seq, undefined, (_text, err) => {
       this._plan.reshaped = false;
       more = err.code === "more_to_lose";
     });
@@ -3068,9 +3070,12 @@ class AreaOccupancyPanel extends HTMLElement {
     const rooms = Object.keys(data?.rooms ?? {}).length;
     const measured = data?.measured?.length ?? 0;
     const n = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-    return [measured ? n(measured, "measurement") : "", rooms ? `the saved place${rooms === 1 ? "" : "s"} of ${n(rooms, "room")}` : ""]
+    // It forgets the deleted assumed doors too (#1013): they come back.
+    const deleted = data?.decided_doors?.length ? "your choice of which assumed doors to leave out" : "";
+    return [measured ? n(measured, "measurement") : "", rooms ? `the saved place${rooms === 1 ? "" : "s"} of ${n(rooms, "room")}` : "", deleted]
       .filter(Boolean)
-      .join(" and ");
+      .join(", ")
+      .replace(/, ([^,]*)$/, " and $1");
   }
 
   _arrangeQuestion(losses) {
@@ -3095,6 +3100,8 @@ class AreaOccupancyPanel extends HTMLElement {
   _autoArrange() {
     this._plan.editing = this._plan.asking = false;
     this._savePlan({}).then(() => {
+      // The server has forgotten the deleted doors: the sketch shows them now.
+      if (!this._plan.saveError) delete this._plan.data?.decided_doors;
       this._renderPlanFrame();
       this._focusPlanAction("auto");
     });

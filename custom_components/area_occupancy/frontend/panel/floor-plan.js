@@ -21,15 +21,15 @@
 // (floor-plan-openings.js, and floor-plan-outline.js's shape editor);
 // floor-plan-styles.js and floor-plan-shared.js serve them all.
 
-import { toSaved } from "./floor-layout.js";
+import { savedDoors, toSaved } from "./floor-layout.js";
 import { layoutHandles } from "./floor-plan-coverage.js";
 import { ended, kept, recheck, stop } from "./floor-plan-trace.js";
 import { drawnEvent, drawnStates, drawnUpdate, renderDrawn } from "./floor-plan-drawn.js";
 import { outlineOf } from "./floor-plan-osm.js";
 import { focusedHandle } from "./floor-plan-outline.js";
 import { startMoving } from "./floor-plan-osm-move.js";
-import { ROW_GAP_PX, centre, roomState } from "./floor-plan-shared.js";
-import { renderSketch, sketchClick, sketchKey, sketchPointerDown, updateSketch } from "./floor-plan-sketch.js";
+import { GAP, PX_PER_M, ROW_GAP_PX, centre, roomState } from "./floor-plan-shared.js";
+import { floorsOf, renderSketch, sketchClick, sketchKey, sketchPointerDown, updateSketch } from "./floor-plan-sketch.js";
 import { liveStyle } from "./floor-plan-live-styles.js";
 import { planStyle } from "./floor-plan-styles.js";
 import { isDrawn } from "./plan-geometry.js";
@@ -398,6 +398,11 @@ class AodFloorPlan extends HTMLElement {
   /** Every room's rectangle as drawn now, in centimetres: what "save" keeps. */
   get rooms() {
     return toSaved(this._layouts);
+  }
+
+  /** The sketch's doors on those rectangles, for leaving it (#1013). */
+  get doors() {
+    return savedDoors(floorsOf(this._plan), this.rooms, GAP / PX_PER_M, this._plan.decided_doors);
   }
 
   // --- Drawing ---

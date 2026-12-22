@@ -95,6 +95,18 @@ test("saying yes forgets the arrangement", async () => {
   assert.equal(p.focused.at(-1), at("auto"));
 });
 
+test("starting afresh, the sketch shows the deleted assumed doors again at once", async () => {
+  for (const refused of [false, true]) {
+    const p = page({ ...DATA, decided_doors: [["a", "b"]] });
+    if (refused) p.panel._hass.callWS = async () => Promise.reject({ message: "refused" });
+    p.panel._fetchPlan = async () => {};
+    p.press("auto");
+    p.press("auto-go");
+    await new Promise((done) => setImmediate(done));
+    assert.equal("decided_doors" in p.panel._plan.data, refused);
+  }
+});
+
 test("with nothing arranged or measured there's nothing to ask", async () => {
   const p = page({ ...DATA, rooms: {}, measured: [] });
   p.press("auto");

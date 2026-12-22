@@ -157,3 +157,20 @@ test("an open page fetches the plan again when it is saved, due or seen, but not
   assert.equal(heard, null);
   delete globalThis.document;
 });
+
+test("leaving the sketch saves its doors with its rooms, and only then", async () => {
+  const doors = [{ areas: ["a", "b"], x: 3, z: 1.5, width: 0.8 }];
+  const rooms = { a: [0, 0, 300, 300] };
+  for (const mode of ["outlines", "devices"]) {
+    for (const drawn of [false, true]) {
+      const panel = page({ data: { ...DATA, drawn, rooms } });
+      const sent = [];
+      panel._hass.callWS = async (message) => (sent.push(message), structuredClone(DATA));
+      panel._planElement = () => ({ rooms, doors });
+      panel._renderPlanFrame = () => {};
+      await panel._toggleOutlines(mode);
+      const saves = sent.filter((m) => m.type === "area_occupancy/floor_plan/save");
+      assert.deepEqual(saves.map((m) => m.doors), drawn ? [] : [doors], `${mode}, ${drawn}`);
+    }
+  }
+});

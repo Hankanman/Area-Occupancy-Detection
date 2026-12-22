@@ -71,6 +71,8 @@ from .data.plan_openings import (
     MAX_OPENING,
     OPENING_STYLES,
     OPENING_TYPES,
+    assume_doors,
+    decided_doors,
     remove_opening,
     set_opening,
 )
@@ -471,6 +473,9 @@ async def ws_floor_plan(
         result["areas_removed"] = True
     result["placements"] = placements_view(hass, building)
     result["source"] = "aod"
+    # Where the sketch must draw no door: a person has settled it (#1013).
+    if decided := decided_doors(building):
+        result["decided_doors"] = decided
     result["neighbour_suggestions"] = neighbour_suggestions(building, neighbours, skip)
     if connection.user.is_admin:
         result["other_areas"] = _other_areas(hass, coordinator, building)
@@ -479,6 +484,34 @@ async def ws_floor_plan(
         result["neonplan_reason"] = neon.reason
     connection.send_result(msg["id"], result)
 
+
+def finite(value: float) -> float:
+    """Refuse NaN and infinity, which pass a range check."""
+    if not math.isfinite(value):
+        raise vol.Invalid("must be a finite number")
+    return value
+
+
+def _not_bool(value: object) -> object:
+    # float(True) is 1.0: a length is never a yes or no.
+    if isinstance(value, bool):
+        raise vol.Invalid("must be a number")
+    return value
+
+
+NUMBER = vol.All(_not_bool, vol.Coerce(float), finite)
+
+# A door the sketch shows: whose wall it's in and where it leads, its middle
+# and width in metres.
+_SKETCH_DOOR: Final = vol.Schema(
+    {
+        vol.Required("areas"): vol.All([str], vol.Length(min=2, max=2)),
+        vol.Required("x"): NUMBER,
+        vol.Required("z"): NUMBER,
+        vol.Required("width"): vol.All(NUMBER, vol.Range(min=0, max=MAX_OPENING)),
+    }
+)
+_SKETCH_DOORS: Final = vol.All([_SKETCH_DOOR], vol.Length(max=1000))
 
 _RECT_CM = vol.All(
     [vol.All(int, vol.Range(min=0, max=_PLAN_LIMIT_CM))], vol.Length(min=4, max=4)
@@ -492,6 +525,11 @@ _FLOOR_PLAN_SAVE_SCHEMA: VolDictType = {
     vol.Optional("measured", default=list): vol.All([str], vol.Length(max=500)),
     # Let the sketch show areas taken off the plan again (#932).
     vol.Optional("forget_removed", default=False): bool,
+    # The doors the sketch shows, sent as the page leaves it for the drawn
+    # plan: they become openings marked assumed (#1013).
+    # Not sent is not the same as none: a save from the sketch leaves guesses
+    # that still fit.
+    vol.Optional("doors"): _SKETCH_DOORS,
 }
 
 
@@ -531,10 +569,16 @@ async def ws_floor_plan_save(
     shown = {a.config.area_id for a in coordinator.areas.values() if a.config.area_id}
     async with _floor_plan_lock(hass):
         building = apply_rects(
-            await _load_building(hass), rooms, measured, _plan_context(hass), shown
+            await _load_building(hass),
+            rooms,
+            measured,
+            _plan_context(hass),
+            shown,
+            new_guesses="doors" in msg,
         )
         if msg["forget_removed"]:
             _ = building.pop("removed_areas", None)
+        building = assume_doors(building, msg.get("doors", []))
         await _floor_plan_store(hass).async_save(building)
     connection.send_result(msg["id"], {"rooms": rooms, "measured": measured})
 
@@ -703,6 +747,8 @@ _FLOOR_PLAN_RESKETCH_SCHEMA: VolDictType = {
     # What the user was told would go: openings, and measured rooms, by id.
     vol.Required("openings"): [str],
     vol.Required("measured"): [str],
+    # The sketch's doors between those rooms, added as assumed ones (#1013).
+    vol.Optional("doors", default=list): _SKETCH_DOORS,
 }
 
 
@@ -716,7 +762,8 @@ async def ws_floor_plan_resketch_floor(
 ) -> None:
     """Put a floor's rooms back to the page's sketch (#930), in one save.
 
-    Their doors, windows and measurements go; everything else stays. Refused
+    Their doors, windows and measurements go, and the sketch's doors come as
+    assumed ones; everything else stays. Refused
     if more would go than the page asked about.
     """
     if (coordinator := await _own_plan(hass, connection, msg)) is None:
@@ -745,18 +792,12 @@ async def ws_floor_plan_resketch_floor(
             code = "more_to_lose"
             problem = "More would be lost by now: check the list again."
         if problem is None:
+            building = assume_doors(building, msg["doors"])
             await _floor_plan_store(hass).async_save(building)
     if problem is not None:
         connection.send_error(msg["id"], code, problem)
         return
     connection.send_result(msg["id"], {"floor_id": msg["floor_id"]})
-
-
-def finite(value: float) -> float:
-    """Refuse NaN and infinity, which pass a range check."""
-    if not math.isfinite(value):
-        raise vol.Invalid("must be a finite number")
-    return value
 
 
 _FLOOR_PLAN_OPENING_SCHEMA: VolDictType = {
@@ -844,14 +885,6 @@ async def ws_floor_plan_delete_opening(
 _ID = vol.All(str, vol.Length(min=1, max=255))
 
 
-def _not_bool(value: object) -> object:
-    # float(True) is 1.0: a length is never a yes or no.
-    if isinstance(value, bool):
-        raise vol.Invalid("must be a number")
-    return value
-
-
-NUMBER = vol.All(_not_bool, vol.Coerce(float), finite)
 # Set, or forgotten with null.
 _OPTIONAL_NUMBER = vol.Any(None, NUMBER)
 

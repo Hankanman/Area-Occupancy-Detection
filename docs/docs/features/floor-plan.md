@@ -96,8 +96,10 @@ Only the outline moves, never your rooms, doors or devices. **Remove the outline
 
 Choose **Edit plan**. The sketch is saved first, so every room on it can be reshaped. Each change is checked and saved for everyone straight away. **There is no undo.**
 
-!!! warning "Drawing begins with no doors"
-    The doors in the sketch are only part of the sketch. The plan you draw has **no doors until you add them**. Once your plan holds something the sketch can't show (a door or window, an outdoor room, a room that isn't a rectangle, a room that isn't one of your areas, a picture, a removed area or a placed device), the tab draws the plan **as it is**. The room sizes, probability bars and **Arrange rooms** of the sketch are no longer shown.
+The doors in the sketch come with you, as [assumed doors](#assumed-doors).
+
+!!! info "When the sketch gives way to your plan"
+    Once your plan holds something the sketch can't show (a door or window of your own, an outdoor room, a room that isn't a rectangle, a room that isn't one of your areas, a picture, a removed area or a placed device), the tab draws the plan **as it is**. The room sizes, probability bars and **Arrange rooms** of the sketch are no longer shown.
 
 - **Drag a room** to move it. Its walls line up with the rooms around it; hold **Shift** to place it freely. It turns red over another room, where it can't be left. By touch, select it first. Its doors and windows go with it.
 - **Select a room** to see its corners and the length of each wall.
@@ -149,7 +151,7 @@ After removing a tracked area, **Back to the sketch** returns to the sketch, wit
 - their doors and windows, with the sensors linked to them;
 - their measurements.
 
-Placed devices in those rooms move with them. Untracked rooms and other floors stay as they are. The sketch is put where the other floors say it lies, so one stray room comes back to the house. If there is more to lose by the time you confirm, nothing changes and you're asked again. **It can't be undone.**
+Neighbouring rooms get [assumed doors](#assumed-doors) again, except where you deleted one. Placed devices in those rooms move with them. Untracked rooms and other floors stay as they are. The sketch is put where the other floors say it lies, so one stray room comes back to the house. If there is more to lose by the time you confirm, nothing changes and you're asked again. **It can't be undone.**
 
 ## Doors and windows
 
@@ -175,6 +177,19 @@ A window works the same way: a thick bar when shut, two casements ajar when open
 
 While NeonPlan's plan is shown, edit doors and windows in NeonPlan.
 
+### Assumed doors
+
+The sketch puts a door between neighbouring rooms. Choosing **Edit plan** or **Place devices** saves those doors with the rooms, each in the same place, as an **assumed door**: drawn dashed, and listed in the key. It is a guess from your neighbour settings, not something AOD knows about your home. Changing a neighbour setting later doesn't change the assumed doors on a plan you've drawn.
+
+- **Keep this door**, or move or change it in any way, and it becomes a door of your own. Moving or reshaping a room doesn't.
+- **Delete** it and it stays deleted: no door is assumed between those two areas again, in the sketch or the plan, until you press **Auto arrange**.
+- An assumed door goes if its two rooms no longer meet at it, or if you put a door or window of your own between them.
+- Where you have already put a door or window between two rooms, none is assumed.
+- Assumed doors are ignored by [neighbour suggestions](#neighbour-suggestions).
+- With nothing else added, **Done** returns to the sketch.
+
+A plan you were already drawing before this gains no assumed doors.
+
 ### Neighbour suggestions
 
 Where the doors on the plan disagree with the neighbours set in your areas, an administrator sees a **Doors and neighbours** card under the plan:
@@ -182,7 +197,7 @@ Where the doors on the plan disagree with the neighbours set in your areas, an a
 - **A door joins two areas that aren't neighbours.** **Make neighbours** sets them as neighbours, on both sides.
 - **Two neighbours on the same floor have no door between them.** Usually the plan is missing a door or an opening: add it (in NeonPlan, if that's your plan) and the suggestion goes. If they really aren't neighbours, **Not neighbours** clears it on both sides.
 
-A missing door is only asked about once every indoor area on that floor with a neighbour there has a door into an indoor room outside that area, so a plan you're still drawing isn't questioned. A door, an opening or a garage door counts. Doors to the outside and windows don't, even where the garden is drawn as a room. There is also nothing to ask until at least one door on the floor joins two of your AOD areas.
+A missing door is only asked about once every indoor area on that floor with a neighbour there has a door into an indoor room outside that area, so a plan you're still drawing isn't questioned. A door, an opening or a garage door counts, but an [assumed door](#assumed-doors) doesn't. Doors to the outside and windows don't, even where the garden is drawn as a room. There is also nothing to ask until at least one door on the floor joins two of your AOD areas.
 
 Nothing changes until you choose. **Dismiss** stops a suggestion being offered again. Neighbours on different floors are never questioned. A door into a room AOD doesn't track, such as a landing, joins nothing, but two neighbours with doors into the same one are never questioned: people do walk between them. A hallway drawn as several rooms counts as one when doors join them, or when they share a Home Assistant area.
 
