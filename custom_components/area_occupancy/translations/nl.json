@@ -565,7 +565,7 @@
                     "edit_sensors": "Extra sensoren",
                     "edit_behavior": "Detectiegedrag",
                     "edit_area": "Alles bewerken (wizard)",
-                    "reset_learning_confirm": "Leren resetten",
+                    "reset_learning_confirm": "Geleerde gegevens resetten",
                     "remove_area_confirm": "Ruimte verwijderen",
                     "cancel_area_action": "Annuleren"
                 },
@@ -1024,9 +1024,9 @@
             },
             "reset_learning": {
                 "title": "Geleerde geschiedenis resetten?",
-                "description": "Dit wist de geleerde bezettingsgeschiedenis van de ruimte (priors, correlaties, intervallen en caches) zonder de ruimte of haar sensorconfiguratie te verwijderen. De volgende analyseronde begint opnieuw op te bouwen vanuit de huidige gegevens van de Home Assistant-recorder.\n\nGebruik dit als het gedrag van de ruimte verouderd is (bijv. omdat de kamer anders gebruikt wordt, of omdat je sensoren opnieuw hebt geconfigureerd en het oude leren in de weg zit).",
+                "description": "Dit wist de geleerde bezettingsgeschiedenis van de ruimte (priors, correlaties, intervallen en caches) zonder de ruimte of haar sensorconfiguratie te verwijderen. De volgende analyseronde begint de geschiedenis opnieuw op te bouwen vanuit de huidige gegevens van de Home Assistant-recorder.\n\nGebruik dit als het gedrag van de ruimte verouderd is (bijv. omdat de kamer anders gebruikt wordt, of omdat je sensoren opnieuw hebt geconfigureerd en de eerder geleerde gegevens in de weg zitten).",
                 "menu_options": {
-                    "confirm_reset_learning": "Ja, leren resetten",
+                    "confirm_reset_learning": "Ja, geleerde gegevens resetten",
                     "cancel_reset_learning": "Annuleren"
                 }
             },
@@ -1169,7 +1169,7 @@
                     "guests": "Gasten",
                     "socialising": "Gezelligheid",
                     "playing": "Spelen",
-                    "childcare": "Kinderopvang",
+                    "childcare": "Kinderen verzorgen",
                     "pets": "Huisdieren",
                     "exercising": "Sporten",
                     "hobby": "Hobby",
@@ -1234,7 +1234,7 @@
         },
         "backfill_room_tracker": {
             "name": "Ruimtetracker achteraf aanvullen",
-            "description": "Bouw de geschiedenis van de ruimtetracker opnieuw op vanuit de recorder en pas hem nu toe, zodat een kamer van verval naar haar tracker kan overstappen zonder een week aan live-geschiedenis af te wachten. De live-geschiedenis van een kamer blijft behouden als die al langer is.",
+            "description": "Bouw de geschiedenis van de ruimtetracker opnieuw op vanuit de recorder en train de tracker meteen, zodat een kamer van verval naar haar tracker kan overstappen zonder een week aan live-geschiedenis af te wachten. De live-geschiedenis van een kamer blijft behouden als die al langer is.",
             "fields": {
                 "area_id": {
                     "name": "Ruimte",
@@ -1421,7 +1421,7 @@
             "description": "Bij de laatste ronde is de correlatieanalyse mislukt voor de helft of meer van de correleerbare sensoren in **{area}**. Zonder correlaties vallen sensoren terug op standaardwaarschijnlijkheden en kan de integratie niet leren hoe betrouwbaar elke sensor in *jouw* installatie is.\n\n{details}\n\n**Wat je kunt doen:**\n- Open de gedownloade diagnose van de integratie en controleer bij elke entiteit het veld `analysis_error`\n- Veelvoorkomende oorzaken: te weinig historische gegevens (`too_few_samples`), geen bezette perioden om mee te vergelijken (`no_occupied_intervals`), of sensoren die nooit van status veranderen\n- Controleer of er bewegingssensoren zijn geconfigureerd en of die worden geactiveerd — zij zijn de grondwaarheid waarmee elke andere sensor wordt beoordeeld\n\nDeze melding verdwijnt vanzelf zodra genoeg sensoren de correlatieanalyse met succes afronden."
         },
         "pipeline_health_prior_above_threshold": {
-            "title": "{area} heeft geleerd dat het bijna altijd bezet is",
+            "title": "{area} is volgens de geleerde gegevens meestal bezet",
             "description": "**{area}** heeft geleerd dat het op bepaalde tijden zo vaak bezet is dat de basiswaarde nu de bezettingsdrempel bereikt.\n\n{details}\n\nDe basiswaarde wordt net onder de drempel gehouden, zodat de ruimte nog steeds een sensor nodig heeft om als bezet te worden getoond, maar de sensoren hebben dan weinig meer te beslissen. Meestal betekent dit dat de drempel te laag is voor deze kamer, of dat iets anders dan mensen, zoals huisdieren, de bewegingssensoren activeert. Ligt het aan de drempel, wijzig die dan via **Opnieuw configureren → Detectiegedrag** van de ruimte. Deze reparatiemelding verdwijnt vanzelf zodra de drempel hoog genoeg is."
         }
     },
@@ -1741,7 +1741,7 @@
                 "guests": "Gasten",
                 "socialising": "Gezelligheid",
                 "playing": "Spelen",
-                "childcare": "Kinderopvang",
+                "childcare": "Kinderen verzorgen",
                 "pets": "Huisdieren",
                 "exercising": "Sporten",
                 "hobby": "Hobby",
