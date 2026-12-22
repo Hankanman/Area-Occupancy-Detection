@@ -895,6 +895,7 @@ class AreaOccupancyPanel extends HTMLElement {
   /** Set an area's threshold through the same validated writer automations use. */
   async _setThreshold(areaId, value) {
     if (this._thresholdBusy) return;
+    const held = this.shadowRoot?.activeElement?.dataset?.setThreshold === areaId;
     this._thresholdBusy = areaId;
     this._thresholdError = null;
     this._renderContent();
@@ -905,6 +906,11 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     this._thresholdBusy = null;
     for (const name of Object.keys(INSIGHTS)) this._fetchInsight(name, true);
+    // Refused: back to the button that asked, unless the focus has moved on.
+    const on = held ? this.shadowRoot.activeElement : null;
+    if (held && this._thresholdError && (!on || on.dataset?.accToggle === `acc-${areaId}`)) {
+      this._focusNext = `[data-set-threshold="${CSS.escape(areaId)}"]`;
+    }
     this._renderContent();
   }
 
@@ -1450,7 +1456,8 @@ class AreaOccupancyPanel extends HTMLElement {
     holdFocus(this);
     // Redrawing replaces every control, so keyboard focus would fall back to
     // the page: note which control had it and give it to its replacement.
-    const focused = this._focusedControl();
+    const focused = this._focusNext ?? this._focusedControl();
+    this._focusNext = null;
     // The outline editor's selection, carried to the element that replaces it.
     const selection = this._plan.outlines ? (this._planElement()?.selection ?? this._plan.selection) : null;
     if (this._plan.outlines && this._planElement()) this._plan.selection = selection;
@@ -1475,7 +1482,7 @@ class AreaOccupancyPanel extends HTMLElement {
       // children can't take focus until they are rendered.
       requestAnimationFrame(() => {
         if (this.shadowRoot.activeElement) return; // focus moved on meanwhile
-        let target = content.querySelector(focused);
+        let target = this._focusTarget(content, focused);
         // A control the redraw disabled (› or Now on reaching the live
         // window) can't take focus: keep it in the same group instead.
         if (target?.disabled) {
@@ -1493,6 +1500,17 @@ class AreaOccupancyPanel extends HTMLElement {
     }
   }
 
+  /**
+   * The control to give focus back to. "Use N%" is disabled while it applies
+   * and gone once it has: its row's details button takes over.
+   */
+  _focusTarget(content, selector) {
+    const target = content.querySelector(selector);
+    const area = selector.match(/^\[data-set-threshold="(.*)"\]$/)?.[1];
+    if (area === undefined || (target && !target.disabled)) return target;
+    return content.querySelector(`[data-acc-toggle="acc-${area}"]`) ?? target;
+  }
+
   /** A selector for the content's focused control (by what it does), or null. */
   _focusedControl() {
     const el = this.shadowRoot.activeElement;
@@ -1503,7 +1521,7 @@ class AreaOccupancyPanel extends HTMLElement {
     // The question redrawn as its count changed: back to the safe answer, or
     // with nothing left to lose, and so no question, to its button.
     if (el.closest?.(".plan-ask")) return '[data-plan-action="auto-keep"], [data-plan-action="auto"]';
-    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-acc-toggle", "data-check-area", "data-prompts-toggle", "data-neighbour-area"]) {
+    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-acc-toggle", "data-set-threshold", "data-check-area", "data-prompts-toggle", "data-neighbour-area"]) {
       if (el.hasAttribute(attr)) {
         const value = el.getAttribute(attr);
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;

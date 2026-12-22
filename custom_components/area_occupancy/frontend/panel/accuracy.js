@@ -113,6 +113,8 @@ const suggestion = (area) => {
     : { value: suggested, percent: percent(suggested), threshold };
 };
 
+const fitted = (s) => `A threshold of ${s.percent}% would have fitted this month better than its ${s.threshold}%.`;
+
 const mins = (seconds) => {
   const m = (Number(seconds) || 0) / 60;
   return m >= 90 ? `${(m / 60).toFixed(1)} h` : m > 0 && m < 1 ? "under 1 min" : `${Math.round(m)} min`;
@@ -185,14 +187,20 @@ const detail = (area, days, top) => {
     .map((d) => {
       const text = !d.scored || d.right
         ? dayText(d)
-        : `<span aria-hidden="true">▲</span><span class="visually-hidden">occupied while empty</span> ${minutesText(d.on)} <span aria-hidden="true">▼</span><span class="visually-hidden">clear while someone was there</span> ${minutesText(d.off)}`;
+        : [
+            [d.on, "▲", "occupied while empty"],
+            [d.off, "▼", "clear while someone was there"],
+          ]
+            .filter(([minutes]) => minutes > 0)
+            .map(([minutes, mark, what]) => `<span aria-hidden="true">${mark}</span><span class="visually-hidden">${what}</span> ${minutesText(minutes)}`)
+            .join(" ");
       return `<li><span>${escape(shortDate(d.date))}</span> <span>${text}</span></li>`;
     })
     .join("");
   return `
     <p>Agreed with its motion sensors on ${plural(scored, "scored day")} this month. In all: ${totals(month)}.</p>
     ${unrated}
-    ${s ? `<p>A threshold of ${s.percent}% would have fitted this month better than its ${s.threshold}%.</p>` : ""}
+    ${s ? `<p>${fitted(s)}</p>` : ""}
     ${checkedByYou(area)}
     <h3>Each day</h3>
     <div class="acc-big" role="img" aria-label="Wrong time per day, listed below">
@@ -212,12 +220,15 @@ const row = (area, today, top, open, thresholdButton, index) => {
   const days = monthDays(area, today);
   const s = suggestion(area);
   const button = s ? thresholdButton(area.area_id, s.value) : "";
+  const you = taggedShort(area.checked_by_you);
+  // An empty line beside it keeps the row's three figures level.
+  const level = you ? `<span class="acc-you blank" aria-hidden="true">&nbsp;</span>` : "";
   const cell = (label, value, what) =>
     `<td role="cell" class="acc-figure"><span class="acc-label" aria-hidden="true">${label}</span>${
       !month.days || known(value)
         ? `<span class="value">${month.days ? rate(value) : "–"}</span>`
         : `<span class="value" title="Needs an hour of ${what} time before it is rated">–<span class="visually-hidden"> not rated yet</span></span>`
-    }</td>`;
+    }${level}</td>`;
   const chart = month.days
     ? `<div class="acc-bars" role="img" aria-label="Last ${CHART_DAYS} days: ${totals(month)}">${bars(days, top)}</div>`
     : `<span class="secondary">No data yet</span>`;
@@ -225,11 +236,11 @@ const row = (area, today, top, open, thresholdButton, index) => {
     ? ""
     : button
       ? `<span class="secondary acc-now">now ${s.threshold}%</span>${button}`
-      : `<span class="secondary">${s.percent}% fits better than ${s.threshold}%</span>`;
+      : `<span class="secondary" aria-hidden="true">${s.percent}% is better</span><span class="visually-hidden">${fitted(s)}</span>`;
   return `
     <tr role="row" class="acc-row">
       <th role="rowheader" scope="row" class="acc-name"><h2><button type="button" data-area="${name}" title="Open ${name}"><span>${name}</span></button></h2></th>
-      <td role="cell" class="acc-figure"><span class="acc-label" aria-hidden="true">Agreed</span><span class="value">${rate(month.days ? month.agreement : null)}</span><span class="acc-you">${escape(taggedShort(area.checked_by_you))}</span></td>
+      <td role="cell" class="acc-figure"><span class="acc-label" aria-hidden="true">Agreed</span><span class="value">${rate(month.days ? month.agreement : null)}</span><span class="acc-you">${escape(you)}</span></td>
       ${cell("▲ Of empty time", month.false_on_rate, "empty")}
       ${cell("▼ Of occupied time", month.false_off_rate, "occupied")}
       <td role="cell" class="acc-chart">${chart}</td>
@@ -247,18 +258,17 @@ export const accuracyHtml = (data, open, thresholdButton) => {
   const areas = data.areas || [];
   const top = chartTop(areas, data.today);
   return `
-    <p class="caption">Scored against motion and sleep sensors, which can miss someone sitting still. Tag a period on an area's timeline to check it yourself.</p>
     <ha-card>
       <div class="card-content acc">
         <table role="table" class="acc-table">
           <caption class="visually-hidden">Accuracy by room over the last month</caption>
-          <colgroup><col class="c-name"><col class="c-agreed"><col class="c-figure"><col class="c-figure"><col><col class="c-better"><col class="c-more"></colgroup>
+          <colgroup><col class="c-name"><col class="c-agreed"><col class="c-figure"><col class="c-figure"><col class="c-chart"><col class="c-better"><col class="c-more"></colgroup>
           <thead role="rowgroup"><tr role="row">
             <th role="columnheader" scope="col">Room</th>
             <th role="columnheader" scope="col">Agreed</th>
             <th role="columnheader" scope="col">▲ Of empty time, shown occupied</th>
             <th role="columnheader" scope="col">▼ Of occupied time, shown clear</th>
-            <th role="columnheader" scope="col">Wrong time, last ${CHART_DAYS} days</th>
+            <th role="columnheader" scope="col" class="acc-chart">Wrong time, last ${CHART_DAYS} days</th>
             <th role="columnheader" scope="col">Better threshold</th>
             <th role="columnheader" scope="col"><span class="visually-hidden">Details</span></th>
           </tr></thead>
@@ -271,6 +281,7 @@ export const accuracyHtml = (data, open, thresholdButton) => {
           <span><span class="swatch unscored"></span>No data</span>
           <span>Same scale: ${minutesText(top)} each way</span>
         </div>
+        <p class="caption acc-note">Scored against motion and sleep sensors, which can miss someone sitting still. Tag a period on an area's timeline to check it yourself.</p>
       </div>
     </ha-card>`;
 };
@@ -303,9 +314,18 @@ const stacked = `
   .acc-table tr.acc-detail:not([hidden]) { display: block; }
   .acc-table .acc-name { grid-column: 1 / 3; grid-row: 1; }
   .acc-table .acc-more { grid-column: 3; grid-row: 1; justify-self: end; }
-  .acc-table .acc-figure { text-align: start; }
+  /* Labels, figures and tag lines level across the three, however they wrap */
+  .acc-table .acc-figure {
+    display: grid; grid-row: 2 / span 3; grid-template-rows: subgrid;
+    row-gap: 0; align-content: start; text-align: start;
+  }
+  .acc-table .acc-chart { grid-row: 5; }
+  .acc-table .acc-better { grid-row: 6; }
   .acc-table .acc-label { display: block; }
-  .acc-table .acc-you { position: static; display: block; }
+  .acc-table .acc-you.blank { display: none; }
+  .acc-table .acc-chart { visibility: visible; font-size: inherit; }
+  .acc-table .acc-chart > * { display: revert; }
+  .acc-table .acc-chart > .acc-bars { display: grid; }
   .acc-table tbody tr.acc-row:first-child { border-block-start: 0; }
   .acc-table .acc-chart, .acc-table .acc-better { grid-column: 1 / -1; }
   .acc-table .acc-better > div { justify-content: flex-start; }
@@ -323,9 +343,9 @@ ha-card > .card-content.acc { padding: var(--ha-space-1, 4px) var(--ha-space-2, 
   font-variant-numeric: tabular-nums;
 }
 .acc-table .c-name { width: 17%; }
-.acc-table .c-agreed { width: 76px; }
+.acc-table .c-agreed { width: calc(76px * var(--ha-font-size-scale, 1)); }
 .acc-table .c-figure { width: 104px; }
-.acc-table .c-better { width: 160px; }
+.acc-table .c-better { width: calc(160px * var(--ha-font-size-scale, 1)); }
 .acc-table .c-more { width: 52px; }
 .acc-table thead th {
   text-align: start;
@@ -335,7 +355,15 @@ ha-card > .card-content.acc { padding: var(--ha-space-1, 4px) var(--ha-space-2, 
   line-height: var(--ha-line-height-condensed, 1.2);
   color: var(--secondary-text-color, #5e5e5e);
   padding: var(--ha-space-2, 8px) var(--ha-space-1, 4px);
+  /* The headings stay in view over a long list of rooms */
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--ha-card-background, var(--card-background-color, #fff));
+  box-shadow: inset 0 -1px var(--divider-color, #0000001f);
 }
+/* Tabbing back up mustn't leave the focus under them */
+.acc-table button, .acc-table ha-button { scroll-margin-block-start: 5em; }
 .acc-table .acc-row > * {
   height: 48px;
   padding: 1px var(--ha-space-1, 4px);
@@ -366,20 +394,18 @@ ha-card > .card-content.acc { padding: var(--ha-space-1, 4px) var(--ha-space-2, 
 .acc-more ha-icon { display: inline-block; transition: rotate var(--ha-animation-duration-normal, .25s); }
 .acc-more button[aria-expanded="true"] ha-icon { rotate: 180deg; }
 .acc-name button:focus-visible, .acc-more button:focus-visible { outline: 2px solid var(--primary-color, #009ac7); }
-.acc-figure .value { display: block; font-size: var(--ha-font-size-l, 16px); line-height: 20px; }
+.acc-figure .value { display: block; font-size: var(--ha-font-size-l, 16px); line-height: 1.25; }
 .acc-figure .unit { font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color, #5e5e5e); margin-inline-start: 1px; }
 .acc-you, .acc-label, .acc-better .secondary {
   font-size: var(--ha-font-size-s, 12px);
   line-height: var(--ha-line-height-condensed, 1.2);
   color: var(--secondary-text-color, #5e5e5e);
 }
-.acc-table td.acc-figure { position: relative; }
-.acc-you { position: absolute; inset-block-start: calc(50% + 8px); white-space: nowrap; }
+.acc-you { display: block; }
 .acc-label { display: none; }
 .acc-chart .secondary { font-size: var(--ha-font-size-s, 12px); }
 .acc-better > div { display: flex; align-items: center; justify-content: flex-end; gap: var(--ha-space-2, 8px); }
 .acc-better ha-button { flex: none; }
-.acc-better > div > .secondary { white-space: nowrap; }
 
 .acc-bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 1px; height: 36px; }
 .acc-bars .bar { display: flex; flex-direction: column; }
@@ -397,6 +423,7 @@ ha-card > .card-content.acc { padding: var(--ha-space-1, 4px) var(--ha-space-2, 
   opacity: 0.18;
 }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-inline-end: 4px; }
+.acc-note { margin: var(--ha-space-1, 4px) var(--ha-space-1, 4px) 0; }
 .acc-key {
   display: flex;
   flex-wrap: wrap;
@@ -443,16 +470,25 @@ ha-card > .card-content.acc { padding: var(--ha-space-1, 4px) var(--ha-space-2, 
   .acc-better ha-button { --ha-button-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .acc-more ha-icon { transition: none; } }
-/* A tablet with the sidebar open: give the chart the room. The threshold in
+/* Widths in em, so HA's larger text narrows the columns sooner.
+   A tablet with the sidebar open: give the chart the room. The threshold in
    use stays in the unfolded row, and for screen readers. */
-@container (max-width: 860px) {
+@container (max-width: 61em) {
   .acc-table .c-name { width: 16%; }
-  .acc-table .c-agreed { width: 72px; }
-  .acc-table .c-better { width: 104px; }
+  .acc-table .c-agreed { width: calc(72px * var(--ha-font-size-scale, 1)); }
+  .acc-table .c-better { width: calc(104px * var(--ha-font-size-scale, 1)); }
   .acc-now { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
+/* A small tablet with the sidebar open: keep the rows, and leave the chart
+   to the unfolded one */
+@container (max-width: 50em) {
+  .acc-table .c-name { width: auto; }
+  .acc-table .c-chart { width: 0; }
+  .acc-table .acc-chart { visibility: hidden; padding-inline: 0; font-size: 0; }
+  .acc-table .acc-chart > * { display: none; }
+}
 @media (max-width: 759px) {${stacked}}
-@container (max-width: 699px) {${stacked}}
+@container (max-width: 539px) {${stacked}}
 `;
 
 export const accuracyStyle = sheet(accuracyCss);

@@ -357,9 +357,14 @@ the fold, not to the row, or the page starts scrolling.
 - Chart: occupied while empty is above the line, clear while someone was there
   below it, so the two never rest on colour alone. **Every room shares one
   scale**, the worst day of either kind, and the key says what it is.
-- Narrow: at a panel width of 860px or less the threshold in use leaves the
-  row (screen readers still get it). Under 760px of screen, or 700px of card,
-  rows stack; the table roles are written out so the semantics survive that.
+- Narrow, by the card's width: at 61em or less the threshold in use leaves
+  the row (screen readers still get it); at 50em the chart does too (the
+  unfolded row has it). In em, so HA's larger text does this sooner. Under
+  760px of screen, or 540px of card, rows stack;
+  the table roles are written out so the semantics survive that.
+- The explanation and key sit under the table, so the card starts where the
+  other tabs' do. Column headings are sticky. Text may wrap and rows grow with
+  HA's larger font sizes: no `nowrap` or fixed line heights in a cell.
 
 ### Text, empty, loading, notices
 

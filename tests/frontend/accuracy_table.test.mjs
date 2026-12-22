@@ -4,9 +4,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 globalThis.CSSStyleSheet ??= class {
-  replaceSync() {}
+  replaceSync(css) {
+    this.css = css;
+  }
 };
-globalThis.HTMLElement ??= class {};
+globalThis.HTMLElement = class {
+  attachShadow() {
+    return (this.shadowRoot = {});
+  }
+};
+globalThis.CSS ??= { escape: (value) => String(value) };
 const defined = new Map();
 globalThis.customElements = {
   get: (name) => defined.get(name),
@@ -18,6 +25,7 @@ window.customCards = [];
 
 await import("../../custom_components/area_occupancy/frontend/panel/area-occupancy-panel.js");
 const Panel = defined.get("area-occupancy-panel");
+const { accuracyStyle } = await import("../../custom_components/area_occupancy/frontend/panel/accuracy.js");
 
 const day = (date, on = 0, off = 0, scored = 80000) => ({
   date,
@@ -133,6 +141,8 @@ test("the fold keeps the exact minutes, the sentence and every day", () => {
   assert.equal(items.length, 30);
   assert.match(items[0], /under 1 min/); // newest first: 20 Dec
   assert.match(items[1], /occupied while empty 2 h 5 min ▼clear while someone was there 40 min/);
+  assert.doesNotMatch(items[0], /▲|occupied while empty/); // only what went wrong
+  assert.match(items[0], /▼clear while someone was there under 1 min$/);
   assert.match(items[2], /right all day/);
   assert.match(items[29], /no data/);
 });
@@ -196,7 +206,7 @@ test("no button for a suggestion that changes nothing, or for a non-admin", () =
   assert.doesNotMatch(panel([same])._renderAccuracy(), /data-set-threshold|fits better|fitted this month/);
   const [row] = rows(panel([room()], { admin: false })._renderAccuracy());
   assert.doesNotMatch(row, /data-set-threshold/);
-  assert.match(text(row), /71% fits better than 50%/);
+  assert.match(row, /<span class="secondary" aria-hidden="true">71% is better<\/span><span class="visually-hidden">A threshold of 71% would have fitted this month better than its 50%\.<\/span>/);
 });
 
 test("applying a suggestion calls the same writer, and the offer goes once applied", async () => {
@@ -251,4 +261,90 @@ test("names and ids are escaped everywhere", () => {
   const html = panel([nasty, empty("<i>")])._renderAccuracy();
   assert.doesNotMatch(html, /<img|<b>|<i>/);
   assert.match(html, /data-area="&lt;img src=x onerror=&quot;a\(\)&quot;&gt;"/);
+});
+
+test("an older backend, which sends no suggestion_improves, keeps the offer", () => {
+  const area = room();
+  delete area.last_month.suggestion_improves;
+  assert.match(panel([area])._renderAccuracy(), /data-set-threshold="study"/);
+});
+
+test("a chart marks days with no data and days with nothing wrong", () => {
+  const [row] = rows(panel([room()])._renderAccuracy());
+  assert.equal(row.match(/class="bar unscored"/g).length, 27);
+  assert.equal(row.match(/class="bar right"/g).length, 1);
+  assert.equal(row.match(/class="bar"/g).length, 2);
+});
+
+test("tags with no checked periods are counted, not scored", () => {
+  const checked_by_you = { tags: 2, checked_seconds: 0, agreement: null, moments: 2, moments_agreed: 2 };
+  const html = panel([room({ checked_by_you })])._renderAccuracy();
+  const [row] = rows(html);
+  assert.match(row, /<span class="acc-you">2 tags<\/span>/);
+  assert.equal(row.match(/class="acc-you blank"/g).length, 2);
+  assert.match(text(folds(html)[0]), /– Right, checked by you: 2 tags · 2 of 2 moments right/);
+});
+
+test("a failed refresh keeps the table under a warning", () => {
+  const p = panel([room()]);
+  Object.assign(p._insights.accuracy, { error: "no <answer>", at: Date.now() });
+  const html = p._renderAccuracy();
+  assert.match(html, /title="Showing results from [^"]+">\s*The latest refresh failed: no &lt;answer&gt;/);
+  assert.match(html, /class="acc-row"/);
+});
+
+test("the panel adopts the table's styles", () => {
+  // Only the constructor's sheets are wanted, not the frame it then draws.
+  const frame = Panel.prototype._renderFrame;
+  Panel.prototype._renderFrame = () => {};
+  const p = new Panel();
+  Panel.prototype._renderFrame = frame;
+  assert.ok(p.shadowRoot.adoptedStyleSheets.includes(accuracyStyle));
+  assert.match(accuracyStyle.css, /\.acc-table/);
+});
+
+/** A focused control, as the panel reads it. */
+const control = (attribute, value) => ({
+  hasAttribute: (name) => name === attribute,
+  getAttribute: () => value,
+  matches: () => false,
+  closest: () => null,
+});
+
+test("a redraw finds the unfold button and Use N% again", () => {
+  for (const [attribute, value] of [["data-acc-toggle", "acc-study"], ["data-set-threshold", "study"]]) {
+    const p = panel([room()]);
+    p.shadowRoot = { activeElement: control(attribute, value) };
+    p._content = { contains: () => true };
+    assert.equal(p._focusedControl(), `[${attribute}="${value}"]`);
+  }
+});
+
+test("Use N% hands focus to the row's details button while busy and once gone", () => {
+  const p = panel([room()]);
+  const toggle = {};
+  const content = (button) => ({
+    querySelector: (s) =>
+      s === '[data-acc-toggle="acc-study"]' ? toggle : s === '[data-set-threshold="study"]' ? button : null,
+  });
+  const selector = '[data-set-threshold="study"]';
+  const ready = { disabled: false };
+  assert.equal(p._focusTarget(content(ready), selector), ready);
+  assert.equal(p._focusTarget(content({ disabled: true }), selector), toggle);
+  assert.equal(p._focusTarget(content(null), selector), toggle);
+});
+
+test("a refused threshold asks for focus back on its button", async () => {
+  for (const [moved, expected] of [[false, '[data-set-threshold="study"]'], [true, undefined]]) {
+    const p = panel([room()], {
+      callService: async () => {
+        p.shadowRoot.activeElement = { dataset: moved ? {} : { accToggle: "acc-study" } };
+        throw new Error("no");
+      },
+    });
+    p.shadowRoot = { activeElement: { dataset: { setThreshold: "study" } } };
+    click(p, "[data-set-threshold]", { setThreshold: "study", value: "71" });
+    await new Promise((done) => setImmediate(done));
+    assert.equal(p._focusNext, expected);
+  }
 });

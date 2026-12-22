@@ -43,8 +43,9 @@ behind it.
   updates at most every 15 s (area) or 60 s (the others). Live entity state
   comes from `hass.states`.
 - `styles.js` exports `panelStyles` (host, app bar tabs, layout, occupancy
-  widgets, area, insight (figures, day chart, data table), fallback), each
-  also as CSS text, and `sheet(cssText)`.
+  widgets, area, insight (figures, data table), fallback), each also as CSS
+  text, and `sheet(cssText)`. The Accuracy table and its day charts are in
+  `accuracy.js` (`accuracyStyle`).
 - Status colours: wrong-on `--warning-color`, wrong-off `--error-color`,
   right `--success-color`. Links to other HA pages carry `data-navigate` and
   go through `history.pushState` + `location-changed` (no reload).
