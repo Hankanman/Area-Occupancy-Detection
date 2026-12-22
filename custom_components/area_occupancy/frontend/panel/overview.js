@@ -47,6 +47,8 @@ export const overviewCss = `
   border-radius: var(--ha-border-radius-md, 8px);
 }
 .fact .value {
+  direction: ltr; /* "81–100%" and "4 of 9" read the same in any layout */
+  unicode-bidi: isolate;
   font-size: var(--ha-font-size-xl, 20px);
   line-height: var(--ha-line-height-condensed, 1.2);
   font-variant-numeric: tabular-nums;
@@ -58,8 +60,7 @@ export const overviewCss = `
 }
 .fact .label { color: var(--secondary-text-color, #5e5e5e); }
 a.fact:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 2px; }
-.to-check { margin-inline-start: auto; align-items: center; }
-.to-check ha-icon { --mdc-icon-size: 18px; color: var(--secondary-text-color, #5e5e5e); }
+.to-check { margin-inline-start: auto; }
 .to-check .label { color: var(--primary-color, #009ac7); }
 @media (hover: hover) { a.fact:hover .label { text-decoration: underline; color: var(--primary-color, #009ac7); } }
 a.fact:focus-visible .label { text-decoration: underline; color: var(--primary-color, #009ac7); }
@@ -81,13 +82,14 @@ a.fact:focus-visible .label { text-decoration: underline; color: var(--primary-c
   .home-summary .fact .value { font-size: var(--ha-font-size-l, 16px); }
   .home-summary .to-check { flex: 0 1 auto; min-width: 0; grid-template-columns: auto minmax(0, 1fr); }
   .to-check .label { overflow: hidden; text-overflow: ellipsis; }
-  .fact .more { display: none; }
+  .fact .with, .fact .more { display: none; }
 }
-/* A phone: two across, each number with its words wrapping beside it */
+/* A phone: two by two, each number over its words, the four lined up */
 @container (max-width: 600px) {
-  .home-summary .overview-line { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--ha-space-1, 4px) var(--ha-space-3, 12px); }
-  .home-summary .fact { display: flex; flex-wrap: wrap; align-content: center; column-gap: 0.35em; white-space: normal; }
-  .home-summary .to-check { margin: 0; flex-wrap: nowrap; align-items: center; }
+  .home-summary .overview-line { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; align-items: stretch; gap: var(--ha-space-1, 4px) var(--ha-space-3, 12px); }
+  .home-summary .fact { display: grid; grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); align-content: start; margin: 0; min-width: 0; white-space: normal; }
+  .fact .label { line-height: var(--ha-line-height-condensed, 1.2); }
+  .home-summary .overview-line { padding-block: 6px; }
   .to-check .label { overflow: visible; }
 }
 
@@ -151,6 +153,11 @@ ha-card.area-tile:focus-visible { outline: 2px solid var(--primary-color, #009ac
   overflow: hidden;
 }
 .tile-doing + .tile-why { -webkit-line-clamp: 1; line-clamp: 1; }
+/* Door closed and Holding are always whole, on one line; the reason is cut */
+.tile-why.held { display: flex; column-gap: 0.35em; }
+.tile-held { flex: none; white-space: nowrap; }
+.tile-held + .tile-held::before, .tile-held + .tile-cause::before { content: "· "; }
+.tile-cause { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .area-tile .meter { grid-area: meter; margin: 0; }
 /* A phone's half-width tiles: the name has a line to itself, so the state's
    word fits beside the figure, and why goes under the meter */
@@ -160,51 +167,75 @@ ha-card.area-tile:focus-visible { outline: 2px solid var(--primary-color, #009ac
 :host([narrow]) .tile-name { grid-area: name; }
 :host([narrow]) .tile-head ha-label { grid-area: chips; justify-self: end; }
 
-/* The home timeline: each strip's name shows and hides its room */
+/* The home timeline: the rooms' names in a column of their own before the
+   0-100% labels, showing and hiding their rooms, so no data is under a name */
 .home-timeline { margin-block-end: var(--ha-space-2, 8px); }
-.timeline.strip-toggles .plot {
-  --floor: 260px;
-  --row: 22px;
-  height: max(var(--floor), calc(var(--strips) * var(--row)));
+.home-timeline .card-content { container-type: inline-size; }
+.timeline.strip-toggles { --floor: 260px; --row: 22px; grid-template-columns: auto auto minmax(0, 1fr); }
+:host([narrow]) .timeline.strip-toggles { --floor: 200px; }
+.strip-toggles .strip-names {
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  padding-block-end: 1px; /* the plot's bottom rule */
 }
-:host([narrow]) .timeline.strip-toggles .plot { --floor: 200px; height: max(var(--floor), calc(var(--strips) * var(--row))); }
+.strip-toggles .plot, :host([narrow]) .strip-toggles .plot { height: max(var(--floor), calc(var(--strips) * var(--row))); }
+.lanes, .line-area { position: absolute; inset: 0; pointer-events: none; }
+/* Names end at the labels, so no gap opens between them and the plot */
+.strip-slot { display: flex; justify-content: flex-end; min-height: 0; }
 .strip-toggle {
   display: inline-flex;
   align-items: center;
-  height: 100%;
   min-width: 44px;
-  padding: 0 var(--ha-space-1, 4px);
+  max-width: 11em;
+  padding: 0;
   border: 0;
   background: none;
   font: inherit;
+  color: var(--primary-text-color, #141414);
   cursor: pointer;
-  pointer-events: auto;
 }
-/* On a plate, so the probability line can't run through a name */
-.strip-toggle .strip-name, :host([narrow]) .strip-toggle .strip-name {
+.room-name {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px var(--ha-space-2, 8px) 3px 6px;
+  max-width: 100%;
+  padding: 1px var(--ha-space-2, 8px) 1px 6px;
   border: 1px solid transparent;
   border-radius: var(--ha-border-radius-pill, 9999px);
-  background: color-mix(in srgb, var(--card-background-color, #fff) 92%, transparent);
-  text-shadow: none;
+  font-weight: var(--ha-font-weight-medium, 500);
+  line-height: 1.3;
 }
+.room-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .strip-toggle ha-icon { --mdc-icon-size: 14px; }
-.strip-toggle[aria-pressed="false"] .strip-name {
+.strip-toggle[aria-pressed="false"] .room-name {
   color: var(--secondary-text-color, #5e5e5e);
   border: 1px dashed var(--secondary-text-color, #5e5e5e);
 }
-.strip-toggle[aria-pressed="false"] .key { opacity: .3; }
 .strip-toggle:focus-visible { outline: none; }
-.strip-toggle:focus-visible .strip-name { outline: 2px solid var(--primary-color, #009ac7); }
-@media (hover: hover) { .strip-toggle:hover .strip-name { border-color: var(--secondary-text-color, #5e5e5e); } }
-/* Picking a room out leaves the other rooms' names readable */
-.timeline.strip-toggles.focusing .strip[data-series] { opacity: 1; }
+.strip-toggle:focus-visible .room-name { outline: 2px solid var(--primary-color, #009ac7); }
+@media (hover: hover) { .strip-toggle:hover .room-name { border-color: var(--secondary-text-color, #5e5e5e); } }
 @media (pointer: coarse) {
-  .timeline.strip-toggles .plot, :host([narrow]) .timeline.strip-toggles .plot { --row: 45px; }
+  .timeline.strip-toggles { --row: 45px; }
   .home-timeline .series-toggle { min-height: 44px; }
+}
+/* A phone has no width to spare for a column: the lines get their own height
+   at the top, and each room's name a slim line above its strip below them */
+@container (max-width: 500px) {
+  .timeline.strip-toggles { --lines: 160px; --name: 18px; --row: 36px; grid-template-columns: auto minmax(0, 1fr); }
+  .strip-toggles .strip-names {
+    grid-column: 2; grid-row: 1; align-self: end; z-index: 1;
+    height: calc(var(--strips) * var(--row)); padding: 0; pointer-events: none;
+  }
+  .strip-toggles .y-axis { grid-column: 1; grid-row: 1; margin-block-end: calc(var(--strips) * var(--row) - 0.6em); }
+  .strip-toggles .plot, :host([narrow]) .strip-toggles .plot { grid-column: 2; grid-row: 1; height: calc(var(--lines) + var(--strips) * var(--row)); }
+  .strip-toggles .line-area { inset-block-end: calc(var(--strips) * var(--row) + 4px); }
+  .strip-toggles .lanes { inset-block-start: var(--lines); }
+  .strip-toggles .band { border-block-start: var(--name) solid transparent; background-clip: padding-box; }
+  .strip-toggles .strip-toggle { align-items: flex-start; pointer-events: auto; max-width: 100%; }
+  .strip-toggles .room-name { line-height: 1; }
+  .strip-toggles .names-gutter { display: none; }
+  .strip-toggles .strip-slot { justify-content: flex-start; }
+  @media (pointer: coarse) { .timeline.strip-toggles { --row: 45px; } }
 }
 `;
 

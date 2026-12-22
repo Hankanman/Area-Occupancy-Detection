@@ -191,9 +191,11 @@ One `.fact` per answer (a value and a few words, a link where there is a tab
 for it), in one line: occupied now, agreement, learning progress, and at the
 end the moments to check. A fact that says nothing is left out (learning once
 every room has learned, checks when there are none); the end is where a late
-one lands, so nothing before it moves. Where the card is narrow, `.more` words
-are dropped (each fact's full wording is its tooltip) and the room's name is
-cut short; a phone takes two columns.
+one lands, so nothing before it moves. Where the card is narrow, `.kind`,
+`.with` and `.more` words are dropped (each fact's full wording is its
+tooltip) and the room's name is cut short. "This month" always stays: touch has
+no tooltip. A phone lines the facts up two by two, each value over its words.
+Values are `dir="ltr"` in effect, so "81–100%" reads the same in any layout.
 
 ### Room tiles
 
@@ -201,7 +203,8 @@ Three parts, in the same places whether the room is occupied or clear: name
 and state chip; the figure with what it's doing and why beside it; the meter.
 `grid-auto-rows: 1fr` keeps every tile one size. A clear room with no learned
 hour says nothing rather than leave a blank line. Door closed and holding are
-words ahead of why, not more chips, so the name keeps its width. On a phone
+words ahead of why, not more chips, so the name keeps its width; they are
+never cut, the reason after them is. On a phone
 the name takes a line, the chip (with its word) sits beside the figure and why
 goes under the meter.
 
@@ -365,12 +368,18 @@ module's `sensors` (`colour`, `percent`, `active_label`, `idle_label`,
 `keep_order`), so the module has no home-specific code. Range, paging and
 series choices are shared with the Area tab's timeline.
 
-With `stripToggles`, each strip's name is a button (swatch and name on a
-card-coloured plate, so the probability line can't run through it) that shows
-or hides the room's band; the key doesn't name the rooms again. A hidden room
-keeps its strip, with a dashed plate and an eye-off icon, so it comes back
-where it went. Strips are at least 22px high, 45px on `(pointer: coarse)`, so
-a home of many rooms makes a taller plot.
+With `stripToggles`, the strips' names leave the plot for a column of their
+own at its start, before the 0–100% labels, so no data is under a name and no
+line crosses one. Each is a button that shows or hides the room's band and its
+probability line; the key doesn't name the rooms again. A hidden room keeps its
+slot, with a dashed outline and an eye-off icon, so it comes back where it
+went. Strips are at least 22px high, 45px on `(pointer: coarse)`, so a home of
+many rooms makes a taller plot. The plot's width is still the time axis, so
+hover, drag and zoom read it as before, in either direction.
+
+A column costs too much on a phone (a container under 500px): there the lines
+have their own height at the top of the plot (`.line-area`), and under it each
+strip (`.lanes`) has its room's name on a slim line above its band.
 
 ### Text, empty, loading, notices
 
@@ -396,7 +405,9 @@ a home of many rooms makes a taller plot.
 Problems first, the learning table last. `health.js` draws one card with a row
 per room that has issues: its name (a link) beside its issues, each a line of
 name, kind and age over its sentence, with any fix at the end. Rooms without
-issues take no space.
+issues take no space. Where an issue names a sensor, its text is a
+`role="button"` that opens more-info (click, Enter or Space); the fix's button
+is beside it, never inside.
 
 ## Theme variables used
 

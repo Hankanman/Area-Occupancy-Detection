@@ -682,6 +682,8 @@ class AreaOccupancyPanel extends HTMLElement {
           active_range: [0, 100],
           percent: true,
           colour: i,
+          // Hidden with its room (see _hiddenSeries).
+          room: a.occupancy_entity_id,
         })),
     ];
     return {
@@ -1323,7 +1325,6 @@ class AreaOccupancyPanel extends HTMLElement {
     // Double-clicking the graph zooms in one step around that moment (#788).
     this._content.addEventListener("dblclick", (event) => {
       if (this._tab !== "area" && this._tab !== "overview") return;
-      if (event.target.closest?.(".strip-toggle")) return;
       const t = this._timeAt(event);
       const shorter = zoomInRange(this._range);
       if (t === null || !shorter) return;
@@ -1540,7 +1541,7 @@ class AreaOccupancyPanel extends HTMLElement {
     // The question redrawn as its count changed: back to the safe answer, or
     // with nothing left to lose, and so no question, to its button.
     if (el.closest?.(".plan-ask")) return '[data-plan-action="auto-keep"], [data-plan-action="auto"]';
-    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-check-area", "data-set-threshold", "data-prompts-toggle", "data-neighbour-area"]) {
+    for (const attr of ["data-series-toggle", "data-series-group", "data-tab", "data-range", "data-nav", "data-pick-date", "data-area", "data-check-area", "data-set-threshold", "data-more", "data-prompts-toggle", "data-neighbour-area"]) {
       if (el.hasAttribute(attr)) {
         const value = el.getAttribute(attr);
         return value ? `[${attr}="${CSS.escape(value)}"]` : `[${attr}]`;
@@ -1682,7 +1683,7 @@ class AreaOccupancyPanel extends HTMLElement {
       const stale = insight.error ? " (may be out of date)" : "";
       accuracy = {
         value: `${low === high ? low : `${low}–${high}`}<span class="unit">%</span>`,
-        label: `agreed with <span class="kind">motion </span>sensors<span class="more"> this month</span>${stale}`,
+        label: `agreed <span class="with">with <span class="kind">motion </span>sensors </span>this month${stale}`,
         title: `How often each area's occupied state agreed with its motion and sleep sensors within the last month (${scoredDays}), from the least to the most. Tags you add on an area's timeline give a truer score.${insight.error ? ` The latest refresh failed: ${insight.error}` : ""}`,
       };
     } else {
@@ -1700,7 +1701,7 @@ class AreaOccupancyPanel extends HTMLElement {
       ? `Each area learns its routine over its first week; the furthest along is on ${historyText({ history_days: furthest, engage_days: learning[0].tracker.engage_days })}`
       : "Each area learns its routine over its first week";
     const facts = [
-      factHtml(`${occupied}<span class="unit"> of ${total}</span>`, `occupied<span class="more"> now</span>`, "Areas occupied now"),
+      factHtml(`${occupied}<span class="unit"> of ${total}</span>`, "occupied now", "Areas occupied now"),
       factHtml(accuracy.value, accuracy.label, accuracy.title, "accuracy"),
     ];
     // Day one isn't a failure (#824): while no room has finished, say how far
@@ -1724,7 +1725,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const [busiest] = counts[0];
     const where = counts.length === 1 ? `in ${escape(busiest)}` : `most in ${escape(busiest)}`;
     return `<a href="#" class="fact to-check" data-check-area="${escape(busiest)}"
-      title="Moments from the last day AOD is least sure of. Saying what really happened teaches it your activities."><ha-icon icon="mdi:comment-question-outline"></ha-icon><span class="label">${total} <span class="more">moment${total === 1 ? "" : "s"} </span>to check, ${where}</span></a>`;
+      title="Moments from the last day AOD is least sure of. Saying what really happened teaches it your activities."><span class="value">${total}</span> <span class="label"><span class="more">moment${total === 1 ? "" : "s"} </span>to check, ${where}</span></a>`;
   }
 
   /**
@@ -1768,7 +1769,9 @@ class AreaOccupancyPanel extends HTMLElement {
         area.prior_learned
         ? `Usually ${percent(area.prior)}% occupied at this time`
         : "";
-    const why = [...held.map(([text]) => text), cause].filter(Boolean).join(" · ");
+    const why = held.length
+      ? `${held.map(([text]) => `<span class="tile-held">${text}</span>`).join("")}${cause ? `<span class="tile-cause">${cause}</span>` : ""}`
+      : cause;
     const whyTitle = [...held.map(([, title]) => title), drivers.map((d) => d.name).join(", ")].filter(Boolean).join(". ");
     return `
       <ha-card class="area-tile${occupied ? " occupied" : ""}" data-area="${escape(area.area_name)}" role="button" tabindex="0"
@@ -1779,7 +1782,7 @@ class AreaOccupancyPanel extends HTMLElement {
         </div>
         <span class="probability-value">${probability}<span class="unit">%</span></span>
         <div class="tile-about">${doing ? `<div class="tile-doing"><ha-icon icon="mdi:run"></ha-icon><span>${escape(doing)}</span></div>` : ""}${
-          why ? `<div class="caption tile-why" title="${escape(whyTitle)}">${why}</div>` : ""
+          why ? `<div class="caption tile-why${held.length ? " held" : ""}" title="${escape(whyTitle)}">${why}</div>` : ""
         }</div>
         <div class="meter${occupied ? " occupied" : ""}" role="meter" title="Occupied above ${percent(onLevel)}%"
              aria-label="Occupancy probability" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${probability}"
@@ -2196,12 +2199,16 @@ class AreaOccupancyPanel extends HTMLElement {
     this._fetchTimeline(true);
   }
 
-  /** Entity ids hidden from the timeline: numeric sensors unless shown, plus any turned off. */
+  /**
+   * Entity ids hidden from the timeline: numeric sensors unless shown, plus any
+   * turned off, and a room's probability line with its room.
+   */
   _hiddenSeries() {
     const hidden = new Set();
     for (const s of this._timelineModel?.series || []) {
       const choice = this._seriesChoices[s.sensor.entity_id];
-      if (choice === false || (choice === undefined && s.numeric)) hidden.add(s.sensor.entity_id);
+      const roomOff = this._seriesChoices[s.sensor.room] === false;
+      if (roomOff || choice === false || (choice === undefined && s.numeric)) hidden.add(s.sensor.entity_id);
     }
     return hidden;
   }
@@ -2266,7 +2273,7 @@ class AreaOccupancyPanel extends HTMLElement {
   _onPointer(event) {
     const layer = event.target.closest?.(TIME_LAYERS);
     const model = this._timelineModel;
-    if (!layer || !model || event.type === "pointerleave" || event.target.closest(".strip-toggle")) {
+    if (!layer || !model || event.type === "pointerleave") {
       if (this._hoverAt !== null) {
         this._hoverAt = null;
         this._applyHover();
@@ -3410,10 +3417,14 @@ class AreaOccupancyPanel extends HTMLElement {
     const plain = ISSUE_PLAIN[issue.issue_type]?.(issue, area);
     const fix = issue.issue_type === "prior_above_threshold" ? this._thresholdButton(area.area_id, issue.suggested_threshold) : "";
     const since = Number(issue.duration_hours) > 0 ? ` · for ${escape(hoursText(issue.duration_hours))}` : "";
+    // The text is the control, beside the fix's button rather than round it.
+    const more = sensor
+      ? ` role="button" tabindex="0" data-more="${escape(`${issue.entity_id}|${issue.issue_type}`)}" aria-label="${escape(`More info: ${name}, ${kind}. ${plain || issue.details}`)}"`
+      : "";
     return `
       <li class="driver"${sensor ? ` data-entity="${escape(issue.entity_id)}"` : ""}>
         ${icon}
-        <div class="driver-text">
+        <div class="driver-text"${more}>
           <div class="issue-head"><span class="driver-name">${escape(name)}</span><span class="driver-type">${escape(kind)}${since}</span></div>
           <div class="issue-details" title="${escape(issue.details)}">${escape(plain || issue.details)}</div>
         </div>
@@ -3783,7 +3794,11 @@ class AreaOccupancyPanel extends HTMLElement {
       return;
     }
     const row = event.target.closest("li[data-entity]");
-    if (row && event.type === "click") this._moreInfo(row.dataset.entity);
+    // A click anywhere on the row; Enter or Space on a control inside it.
+    if (row && (event.type === "click" || event.target.closest("[data-more]"))) {
+      event.preventDefault?.();
+      this._moreInfo(row.dataset.entity);
+    }
   }
 
   /**

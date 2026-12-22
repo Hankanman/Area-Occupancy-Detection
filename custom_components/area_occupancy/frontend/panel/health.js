@@ -56,7 +56,9 @@ export const healthCss = `
 .issue-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--ha-space-2, 8px); }
 .issue-head > * { min-width: 0; }
 .health-list .issue-details { line-height: var(--ha-line-height-condensed, 1.2); }
+.health-list [data-more]:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 2px; }
 @media (pointer: coarse) {
+  .health-list [data-more] { min-height: 44px; }
   .health-name { min-height: 44px; }
   .health-list .driver { min-height: 44px; }
   .health-list ha-button { --ha-button-height: 44px; }

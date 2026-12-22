@@ -435,26 +435,36 @@ function bandsHtml(series, model, slot, slots) {
 }
 
 /**
- * Faint rules between the strips, and each strip's name at its start. Given the
- * `hidden` ids, each name is a button that shows or hides its own series.
+ * Faint rules between the strips, and each strip's name at its start (`named`
+ * false where the names have a column of their own).
  */
-function stripsHtml(bandSeries, areaName, hidden = null) {
+function stripsHtml(bandSeries, areaName, named = true) {
   const slots = bandSeries.length;
   return bandSeries
     .map((s, slot) => {
       const top = (slot / slots) * 100;
-      let name = `<span class="strip-name">${escape(shortName(s.sensor.name, areaName))}</span>`;
-      if (hidden) {
-        const on = !hidden.has(s.sensor.entity_id);
-        const mark = on ? swatch(s) : `<ha-icon icon="mdi:eye-off-outline"></ha-icon>`;
-        name = `<button type="button" class="strip-toggle" data-series-toggle="${escape(s.sensor.entity_id)}"
-          data-series-index="${s.index}" aria-pressed="${on}" title="${on ? "Hide" : "Show"} ${escape(s.sensor.name)}">
-          <span class="strip-name">${mark}${escape(shortName(s.sensor.name, areaName))}</span></button>`;
-      }
+      const name = named ? `<span class="strip-name">${escape(shortName(s.sensor.name, areaName))}</span>` : "";
       return `<div class="strip" data-series="${s.index}" style="inset-block-start: ${top.toFixed(3)}%; height: ${(100 / slots).toFixed(3)}%">
         ${name}</div>`;
     })
     .join("");
+}
+
+/**
+ * The names of the strips as a column outside the plot, one slot a strip, each
+ * a button that shows or hides its own series.
+ */
+function stripNamesHtml(bandSeries, areaName, hidden) {
+  const slots = bandSeries
+    .map((s) => {
+      const on = !hidden.has(s.sensor.entity_id);
+      const mark = on ? swatch(s) : `<ha-icon icon="mdi:eye-off-outline"></ha-icon>`;
+      return `<div class="strip-slot"><button type="button" class="strip-toggle" data-series-toggle="${escape(s.sensor.entity_id)}"
+        data-series-index="${s.index}" aria-pressed="${on}" title="${on ? "Hide" : "Show"} ${escape(s.sensor.name)}">
+        <span class="room-name">${mark}<span class="room-text">${escape(shortName(s.sensor.name, areaName))}</span></span></button></div>`;
+    })
+    .join("");
+  return `<div class="strip-names" role="group" aria-label="Rooms shown">${slots}</div>`;
 }
 
 const localOffset = (t) => new Date(t).getTimezoneOffset() * 60e3;
@@ -575,8 +585,9 @@ export function timelineHtml(
     end = null,
     now = Date.now(),
     probabilityLabel = "Probability",
-    // Strip names show and hide their series (the home's rooms): a hidden one
-    // keeps its strip, and the key doesn't name them a second time.
+    // Strip names, in a column of their own, show and hide their series (the
+    // home's rooms): a hidden one keeps its strip, and the key doesn't name
+    // them a second time.
     stripToggles = false,
     tags = "", // the tag band (tags.js), under the time axis
     // Further rows on the same time axis (neighbours.js). With them, the key
@@ -598,7 +609,7 @@ export function timelineHtml(
   const bands = bandSeries
     .map((s, slot) => (hidden.has(s.sensor.entity_id) ? "" : bandsHtml(s, model, slot, bandSeries.length)))
     .join("");
-  const strips = stripsHtml(bandSeries, areaName, stripToggles ? hidden : null);
+  const strips = stripsHtml(bandSeries, areaName, !stripToggles);
   const lines = shown
     .filter((s) => s.numeric)
     .map(
@@ -669,12 +680,7 @@ export function timelineHtml(
       }
       return "";
     })()}`;
-  const body = `
-    <div class="timeline${stripToggles ? " strip-toggles" : ""}">
-      <div class="y-axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
-      <div class="plot"${stripToggles ? ` style="--strips: ${bandSeries.length}" role="group"` : ` role="img"`} aria-label="Occupancy probability and sensors over the last ${escape(model.range.label)}">
-        ${strips}
-        ${bands}
+  const marks = `
         <div class="gridline" style="inset-block-start: 50%"></div>
         ${holdBand}
         ${hasThreshold ? `<div class="threshold-line" style="inset-block-start: ${th}%"></div>` : ""}
@@ -682,12 +688,25 @@ export function timelineHtml(
           ${lines}
           <path class="probability-halo" d="${probability}"></path>
           <path class="probability-line" d="${probability}"></path>
-        </svg>
+        </svg>`;
+  // With names of their own, the strips and the lines are each a layer, so a
+  // narrow chart can set the strips below the lines.
+  const layers = stripToggles
+    ? `<div class="lanes">${strips}${bands}</div><div class="line-area">${marks}</div>`
+    : `${strips}${bands}${marks}`;
+  // The empty cells under the names and the 0-100% labels.
+  const gutter = stripToggles ? `<div></div><div class="names-gutter"></div>` : "<div></div>";
+  const body = `
+    <div class="timeline${stripToggles ? " strip-toggles" : ""}"${stripToggles ? ` style="--strips: ${bandSeries.length}"` : ""}>
+      ${stripToggles ? stripNamesHtml(bandSeries, areaName, hidden) : ""}
+      <div class="y-axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
+      <div class="plot" role="img" aria-label="Occupancy probability and sensors over the last ${escape(model.range.label)}">
+        ${layers}
         <div class="cursor"></div>
         <div class="tag-selection"></div>
         <div class="tooltip" role="status"></div>
       </div>
-      <div></div>
+      ${gutter}
       <div class="time-axis">${timeAxis(model, narrow)}</div>
       ${tags ? `<div></div>${tags}` : ""}
       ${under ? `<div class="timeline-key">${keyHtml}</div>${under}` : ""}

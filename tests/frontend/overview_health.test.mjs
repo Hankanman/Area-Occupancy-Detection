@@ -21,6 +21,7 @@ globalThis.CSS ??= { escape: (s) => String(s) };
 const dir = "../../custom_components/area_occupancy/frontend/panel/";
 await import(`${dir}area-occupancy-panel.js`);
 const Panel = defined.get("area-occupancy-panel");
+const { overviewCss } = await import(`${dir}overview.js`);
 
 const HOSTILE = `<img src=x onerror="alert(1)">`;
 
@@ -89,9 +90,13 @@ test("a tile holds the same parts occupied or clear, with no blank line", () => 
   }
   assert.match(busy, /<span class="chip-text">Occupied<\/span>/);
   // Held is said ahead of why, where it can't squeeze the name.
-  assert.match(busy, /tile-why[^>]*>Door closed · From motion</);
+  assert.match(busy, /tile-why held"[^>]*><span class="tile-held">Door closed<\/span><span class="tile-cause">From motion<\/span>/);
   assert.equal((busy.match(/<ha-label/g) || []).length, 1);
-  assert.match(p._areaTile(area({ occupied: true, tracker: { holding: true } })), /tile-why[^>]*>Holding</);
+  assert.match(p._areaTile(area({ occupied: true, tracker: { holding: true } })), /<span class="tile-held">Holding<\/span><\/div>/);
+  // Held words keep their width; only the reason may be cut.
+  assert.match(overviewCss, /\.tile-held \{[^}]*flex: none;[^}]*nowrap/);
+  assert.doesNotMatch(overviewCss, /\.tile-why\.held \{[^}]*wrap/);
+  assert.match(overviewCss, /\.tile-cause \{[^}]*text-overflow: ellipsis/);
   assert.match(busy, /aria-label="Study: occupied, 80%, door closed"/);
   assert.match(clear, /<span class="chip-text">Clear<\/span>/);
   assert.match(clear, /<div class="tile-about"><\/div>/);
@@ -159,15 +164,45 @@ test("the home's key names no room again, keeping the home and every room's line
   assert.doesNotMatch(legend, /data-series-toggle/);
   assert.match(legend, /probability"><\/span>Home/);
   assert.match(legend, /data-series-group="probability"/);
-  assert.match(html, /class="plot" style="--strips: 2" role="group"/);
+  assert.match(html, /class="timeline strip-toggles" style="--strips: 2"/);
   assert.doesNotMatch(html, /<img/);
   assert.match(html, /&lt;img/);
 });
 
-test("pointing at a strip's name reads no moment from the graph", () => {
-  const p = panel({ _hoverAt: 5, _timelineModel: {}, _applyHover() {} });
-  p._onPointer({ type: "pointermove", target: { closest: (s) => (s.includes(".plot") || s === ".strip-toggle" ? {} : null) } });
-  assert.equal(p._hoverAt, null);
+test("the rooms' names have a column of their own, leaving the plot's data clear", () => {
+  globalThis.localStorage = { setItem() {} };
+  const p = homePanel();
+  press(p, "binary_sensor.room_0");
+  const html = p.card();
+  const names = html.indexOf('class="strip-names"');
+  const plot = html.indexOf('class="plot"');
+  const axis = html.indexOf('class="time-axis"');
+  assert.ok(names > 0 && names < html.indexOf('class="y-axis"') && names < plot);
+  assert.equal((html.match(/class="strip-slot"/g) || []).length, 2, "a hidden room keeps its slot");
+  assert.equal((html.slice(names, plot).match(/<button/g) || []).length, 2);
+  assert.doesNotMatch(html.slice(plot, axis), /<button|room-name|strip-name|Study</);
+  // Two empty cells before the time labels keep them under the plot.
+  assert.match(html, /<div><\/div><div class="names-gutter"><\/div>\s*<div class="time-axis">/);
+  assert.match(overviewCss, /\.timeline\.strip-toggles \{[^}]*grid-template-columns: auto auto minmax\(0, 1fr\)/);
+  // A chart without toggles, as on the Area tab, keeps its names on the strips.
+  p._seriesChoices = {};
+  const plain = p._timelineCard(p._timelineSource(), {});
+  assert.match(plain, /class="strip-name">Study</);
+  assert.doesNotMatch(plain, /strip-names|class="lanes"/);
+});
+
+test("a hidden room's probability line goes with it", () => {
+  globalThis.localStorage = { setItem() {} };
+  const p = homePanel();
+  const lines = (html) => (html.match(/class="series-line"/g) || []).length;
+  p.card(); // the model the toggles read
+  p._toggleSeriesGroup("probability");
+  assert.equal(lines(p.card()), 2);
+  press(p, "binary_sensor.room_0");
+  assert.equal(lines(p.card()), 1);
+  assert.match(p.card(), /data-series-group="probability"\s+aria-pressed="true"/);
+  press(p, "binary_sensor.room_0");
+  assert.equal(lines(p.card()), 2);
 });
 
 const issue = (extra = {}) => ({
@@ -223,4 +258,27 @@ test("a redraw finds the focused control of either tab again", () => {
     const p = panel({ shadowRoot: { activeElement: el }, _content: { contains: () => true } });
     assert.equal(p._focusedControl(), `[${attr}="${value}"]`);
   }
+});
+
+test("an issue with a sensor opens its more-info by click, Enter or Space", () => {
+  const html = health([{ area_name: "Study", area_id: "study", issues: [issue(), issue({ issue_type: "prior_above_threshold", entity_id: null, suggested_threshold: 0.7 })] }]);
+  const controls = html.match(/<div class="driver-text" role="button" tabindex="0"[^>]*>/g);
+  assert.equal(controls.length, 1, "a learning issue has nothing to open");
+  assert.match(controls[0], /data-more="binary_sensor\.study_motion\|stuck_active"/);
+  assert.match(controls[0], /aria-label="More info: Study motion, Motion · Stuck on\. On for a day"/);
+  const opened = [];
+  const p = panel({ _moreInfo: (id) => opened.push(id) });
+  const row = { dataset: { entity: "binary_sensor.study_motion" } };
+  const on = (type, part) => {
+    let prevented = false;
+    p._onClick({ type, preventDefault: () => (prevented = true), target: { closest: (s) => (s === "li[data-entity]" ? row : s === part ? {} : null) } });
+    return prevented;
+  };
+  assert.ok(on("keydown", "[data-more]"), "Space mustn't scroll the page");
+  on("click", null);
+  on("keydown", null);
+  assert.deepEqual(opened, ["binary_sensor.study_motion", "binary_sensor.study_motion"]);
+  const el = { hasAttribute: (a) => a === "data-more", getAttribute: () => "x|y" };
+  const focused = panel({ shadowRoot: { activeElement: el }, _content: { contains: () => true } });
+  assert.equal(focused._focusedControl(), '[data-more="x|y"]');
 });
