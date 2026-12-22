@@ -660,8 +660,6 @@ details.nested { margin-block: 2px; }
 /* ------------------------------------------------------------------ */
 /* Accuracy and health tabs                                           */
 /* ------------------------------------------------------------------ */
-const FALSE_ON = `var(--warning-color, #ffa600)`;
-const FALSE_OFF = `var(--error-color, #db4437)`;
 
 export const insightCss = `
 /* Headline figures: a big number over a short label */
