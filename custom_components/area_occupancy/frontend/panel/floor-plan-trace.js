@@ -366,7 +366,7 @@ const option = (value, label, chosen) => `<option value="${escape(value)}"${valu
 function panel(el, floor) {
   const trace = on(el, floor.id);
   if (!trace || !editable(el)) return "";
-  const button = (action, label, plain = true) => `<button type="button" class="floor-action${plain ? "" : " primary"}" data-trace="${action}">${label}</button>`;
+  const button = (action, label, plain = true) => `<button type="button"${plain ? ' class="plain"' : ""} data-trace="${action}">${label}</button>`;
   const n = trace.points.length;
   let body;
   if (!trace.closed) {

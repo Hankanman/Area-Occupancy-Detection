@@ -250,7 +250,6 @@ svg.drawn { display: block; overflow: visible; }
 .trace-panel { margin-block: var(--ha-space-2, 8px) 0; }
 .trace-panel .what { flex-direction: column; align-items: flex-start; gap: 2px; }
 .trace-panel .replaces { flex-basis: 100%; }
-.trace-panel .floor-action.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); }
 .trace-note { flex-basis: 100%; color: var(--error-color, #db4437); }
 .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* A picture of the real plan under the floor (#941): the rooms let it show. */
