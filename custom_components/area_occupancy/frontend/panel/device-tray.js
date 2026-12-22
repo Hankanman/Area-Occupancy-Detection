@@ -117,6 +117,9 @@ li { display: flex; align-items: stretch; }
 .tray > * { flex: none; }
 .dock { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 30; box-sizing: border-box;
   padding: var(--ha-space-2, 8px); padding-block-end: calc(var(--ha-space-2, 8px) + var(--safe-area-inset-bottom, 0px));
+  /* A notch is on one side of the screen, whichever way the text reads. */
+  padding-left: calc(var(--ha-space-2, 8px) + var(--safe-area-inset-left, 0px));
+  padding-right: calc(var(--ha-space-2, 8px) + var(--safe-area-inset-right, 0px));
   background: var(--card-background-color, #fff); border-block-start: 1px solid var(--divider-color); box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.2); }
 .dock > button { width: 100%; min-height: 44px; }
 :host([sheets]) .dock .place { position: static; padding: 0; border: 0; box-shadow: none; }
@@ -128,6 +131,11 @@ const option = (value, label, chosen) => `<option value="${escape(value)}"${valu
 /** How near the window's edge a drag scrolls the page, and by how much. */
 const EDGE = 90;
 const SCROLL_STEP = 14;
+/** A second tap this soon is the first one's, however fast the sheet came up. */
+const DOUBLE_TAP_MS = 400;
+/** Longer than a sheet takes to slide up, should it never say it has. */
+const SLIDE_UP_MS = 700;
+const GONE = "The room chosen is no longer on the plan. Choose another.";
 
 class AodDeviceTray extends HTMLElement {
   constructor() {
@@ -171,13 +179,24 @@ class AodDeviceTray extends HTMLElement {
     globalThis.addEventListener?.("keydown", this._escape);
     // Turning a phone or resizing a window crosses the breakpoint.
     this._narrowness ??= globalThis.matchMedia?.(NARROW_SCREEN);
-    this._narrowness?.addEventListener("change", (this._turned ??= () => this.render()));
+    this._narrowness?.addEventListener(
+      "change",
+      (this._turned ??= () => {
+        this.render();
+        // Even when nothing may be redrawn just now.
+        this._reserve();
+      })
+    );
+    // The bar may wrap to more rows, or fewer: the room kept for it follows.
+    if (globalThis.ResizeObserver) this._sizes ??= new ResizeObserver(() => this._reserve());
+    if (this._dock) this._sizes?.observe(this._dock);
   }
 
   disconnectedCallback() {
     globalThis.removeEventListener?.("keydown", this._escape);
     this._narrowness?.removeEventListener("change", this._turned);
     this._cancelDrag?.();
+    this._sizes?.disconnect();
     // A dialog taken off the page is no longer modal: don't leave it open.
     if (this._sheet) this._sheet.open = false;
   }
@@ -195,6 +214,8 @@ class AodDeviceTray extends HTMLElement {
     if (!on) {
       tray.querySelector(".head").replaceWith(heading);
       root.querySelector(".panel").before(tray);
+      this._ready();
+      this._sizes?.disconnect();
       this._sheet.remove();
       this._dock.remove();
       this._sheet = this._dock = null;
@@ -210,13 +231,54 @@ class AodDeviceTray extends HTMLElement {
     head.append(heading, close);
     this._sheet = makeSheet("Devices to place");
     // Not the search box: a phone would raise its keyboard over the list.
-    this._sheet.addEventListener("after-show", () => close.focus({ preventScroll: true }));
-    this._sheet.addEventListener("closed", () => this._dockFocus());
+    this._shown = () => close.focus({ preventScroll: true });
+    this._sheet.addEventListener("after-show", () => this._readyIn(DOUBLE_TAP_MS - (Date.now() - this._opened)));
+    this._sheet.addEventListener("closed", () => {
+      this._ready();
+      this._dockFocus();
+    });
     this._sheet.append(tray);
     this._dock = document.createElement("div");
     this._dock.className = "dock";
     this._dockKey = undefined;
     root.append(this._sheet, this._dock);
+    this._sizes?.observe(this._dock);
+  }
+
+  /** Room at the foot of the plan for the bar, as high as it now is. */
+  _reserve() {
+    const plan = this.closest?.("aod-floor-plan");
+    if (!plan) return;
+    plan.toggleAttribute("docked", Boolean(this._dock));
+    const height = this._dock?.offsetHeight;
+    if (height) plan.style.setProperty("--aod-dock", `${height}px`);
+    else plan.style.removeProperty("--aod-dock");
+  }
+
+  /**
+   * Up comes the list: inert until it has stopped, or a second tap on the bar
+   * would pick whichever row slid under the finger.
+   */
+  _open() {
+    const tray = this.shadowRoot.querySelector(".tray");
+    tray.inert = true;
+    this._opened = Date.now();
+    this._readyIn(SLIDE_UP_MS);
+    this._sheet.open = true;
+  }
+
+  _readyIn(ms) {
+    clearTimeout(this._sliding);
+    this._sliding = setTimeout(() => this._ready() && this._shown(), Math.max(0, ms));
+  }
+
+  /** The list takes presses again. True if it wasn't. */
+  _ready() {
+    clearTimeout(this._sliding);
+    const tray = this.shadowRoot.querySelector(".tray");
+    if (!tray?.inert) return false;
+    tray.inert = false;
+    return true;
   }
 
   _shut() {
@@ -229,17 +291,24 @@ class AodDeviceTray extends HTMLElement {
 
   /** The bar: the way into the list, or the device being placed. */
   _renderDock() {
-    const key = this.holding ? JSON.stringify([this.holding.device_id, this.refused || ""]) : "";
+    const id = this.holding?.device_id ?? null;
+    // The rooms are in the controls: one added, renamed or removed redraws.
+    const controls = id ? this._placeControls() : "";
+    const chosen = this._dockFor === id ? this._dock.querySelector("select")?.value : "";
+    const kept = Boolean(chosen) && planRooms(this.data.building).some((r) => r.id === chosen);
+    if (this._dockFor !== id) this._gone = "";
+    else if (chosen && !kept) this.say((this._gone = GONE));
+    const said = this.refused || this._gone;
+    const key = id ? JSON.stringify([id, said, controls]) : "";
     if (this._dockKey !== key) {
       const focused = this._dock.contains(this.shadowRoot.activeElement);
-      const room = this._dock.querySelector("select")?.value;
-      const warn = this.refused ? `<p class="warn">${escape(this.refused)}</p>` : "";
-      this._dock.innerHTML = this.holding
-        ? `<div class="place" data-for="${escape(this.holding.device_id)}">${warn}${this._placeControls()}</div>`
+      const warn = said ? `<p class="warn">${escape(said)}</p>` : "";
+      this._dock.innerHTML = id
+        ? `<div class="place" data-for="${escape(id)}">${warn}${controls}</div>`
         : `<button type="button" class="primary" name="devices" aria-haspopup="dialog"></button>`;
       this._dockKey = key;
-      const select = this._dock.querySelector("select");
-      if (room && select && this.refused) select.value = room;
+      this._dockFor = id;
+      if (kept) this._dock.querySelector("select").value = chosen;
       if (focused) this._dockFocus();
     }
     const open = this._dock.querySelector('[name="devices"]');
@@ -287,6 +356,7 @@ class AodDeviceTray extends HTMLElement {
     this._renderList();
     // Not until the list is in: it says how many.
     if (this.unplaced) this._renderAuto();
+    this._reserve();
   }
 
   /**
@@ -583,7 +653,7 @@ class AodDeviceTray extends HTMLElement {
     if (name === "auto") this._autoPlace();
     else if (name === "guesses") this._askGuesses(true);
     else if (name === "guesses-keep") this._askGuesses(false);
-    else if (name === "devices") this._sheet.open = true;
+    else if (name === "devices") this._open();
     else if (name === "dismiss") this._shut();
     else if (name === "guesses-go") this._removeGuesses();
     else if (name === "confirm") this._ask({ do: "save", placement: { id: this.picked, estimated: false } });
@@ -842,8 +912,6 @@ export function syncDevices(page) {
   // Below the plan when the two don't fit side by side.
   const stacked = page._planElement()?.hasAttribute?.("stacked");
   if (stacked !== undefined) tray.toggleAttribute("below", stacked);
-  // Room at the foot of the page for the bar that opens the sheet.
-  page._planElement()?.toggleAttribute?.("docked", useSheets());
   const note = state.note ?? "";
   Object.assign(tray, { hass: page._hass, data: state.data, unplaced: state.unplaced ?? null, placing: state.placing, picked: state.picked ?? null, holding: state.holding ?? null, note, busy: Boolean(state.auto) });
   tray.render();

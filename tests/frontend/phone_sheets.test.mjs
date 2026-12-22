@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 globalThis.CSS = { escape: (s) => String(s) };
+let css = "";
 globalThis.CSSStyleSheet = class {
-  replaceSync() {}
+  replaceSync(text) {
+    css += text.replace(/\/\*[\s\S]*?\*\//g, "");
+  }
 };
 globalThis.requestAnimationFrame = () => 0;
 
@@ -61,7 +64,8 @@ class Node {
 let narrow = true;
 let registered = true;
 let Tray;
-globalThis.matchMedia = (query) => ({ matches: narrow && query === "(max-width: 870px)", addEventListener() {}, removeEventListener() {} });
+let turn = null;
+globalThis.matchMedia = (query) => ({ matches: narrow && query === "(max-width: 870px)", addEventListener: (_, fn) => (turn = fn), removeEventListener() {} });
 globalThis.customElements = {
   get: (name) => (registered && name === "ha-bottom-sheet" ? class {} : undefined),
   define: (name, cls) => name === "aod-device-tray" && (Tray = cls),
@@ -81,6 +85,10 @@ const panel = "../../custom_components/area_occupancy/frontend/panel";
 const { dropSheet, makeSheet, useSheets } = await import(`${panel}/phone-sheet.js`);
 await import(`${panel}/device-tray.js`);
 const { closeDialog, openDialog, updateDialog } = await import(`${panel}/device-dialog.js`);
+const trayCss = css;
+css = "";
+await import(`${panel}/floor-plan-styles.js`);
+const planCss = css;
 
 const LAMP = { device_id: "d9", area_id: "hall", kind: "light", name: "Lamp" };
 const DATA = { areas: [], building: { floors: [] }, placements: [] };
@@ -121,22 +129,44 @@ test("a dropped sheet is closed first, and only gone once it has", (t) => {
   assert.deepEqual([sheet.parent, gone], [null, 1]);
 });
 
+/** A bar that remembers what's drawn in it, its Room list included. */
+function fakeDock() {
+  let html = "";
+  let select = null;
+  const focus = { count: 0, focus: () => (focus.count += 1) };
+  const button = { textContent: "" };
+  return {
+    focus,
+    button,
+    offsetHeight: 61,
+    get innerHTML() {
+      return html;
+    },
+    set innerHTML(value) {
+      html = value;
+      const options = [...value.matchAll(/<option value="([^"]*)"( selected)?/g)];
+      select = value.includes("<select") ? { value: (options.find((o) => o[2]) ?? options[0])?.[1] ?? "" } : null;
+    },
+    contains: () => false,
+    querySelector: (s) => {
+      if (s === "select") return select;
+      if (s === '[name="devices"]') return html.includes('name="devices"') ? button : null;
+      return s === "select, button" ? focus : null;
+    },
+    remove() {},
+  };
+}
+
 /** A tray whose list is in a sheet, with a stand-in for its bar. */
 function sheeted(more = {}) {
   const el = new Tray();
   el.sent = [];
-  const focus = { count: 0, focus: () => (focus.count += 1) };
-  const button = { textContent: "" };
-  const dock = {
-    innerHTML: "",
-    contains: () => false,
-    querySelector: (s) => {
-      if (s === '[name="devices"]') return dock.innerHTML.includes('name="devices"') ? button : null;
-      return s === "select, button" ? focus : null;
-    },
-  };
-  Object.assign(el, { _sheet: { open: true }, _dock: dock, data: DATA, unplaced: [LAMP] }, more);
-  return Object.assign(el, { focus, button });
+  el.said = [];
+  const dock = fakeDock();
+  const list = { inert: false };
+  el.shadowRoot.querySelector = (s) => (s === ".tray" ? list : null);
+  Object.assign(el, { _sheet: { open: true }, _dock: dock, _shown: () => {}, say: (text) => el.said.push(text), data: DATA, unplaced: [LAMP] }, more);
+  return Object.assign(el, { focus: dock.focus, button: dock.button, list });
 }
 const press = (el, name, more = {}) =>
   el.listeners.click({ target: { closest: () => ({ dataset: {}, classList: { contains: () => false }, getAttribute: () => name, ...more }) } });
@@ -249,4 +279,160 @@ test("a held device's dialog is a sheet: nothing to place, nothing listened for 
   sheet.fire("closed");
   assert.deepEqual([sheet.parent, back], [null, 1]);
   closeDialog();
+});
+
+test("a sheet that never says it has closed still goes", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  globalThis.document = { createElement: (tag) => new Node(tag) };
+  const page = new Node();
+  const sheet = makeSheet("x");
+  page.append(sheet);
+  sheet.open = true;
+  let gone = 0;
+  dropSheet(sheet, () => (gone += 1));
+  t.mock.timers.tick(1000);
+  assert.deepEqual([sheet.parent, gone], [null, 1]);
+});
+
+test("a tray taken off the page shuts its sheet", () => {
+  const el = sheeted();
+  el.disconnectedCallback();
+  assert.equal(el._sheet.open, false);
+});
+
+/** A tray as `_arrange` makes it on a narrow screen. */
+function arranged() {
+  narrow = true;
+  globalThis.document = { createElement: (tag) => new Node(tag) };
+  const root = new Node();
+  const [tray, heading, aside] = [new Node(), new Node("h3"), new Node()];
+  [tray.className, aside.className] = ["tray", "panel"];
+  tray.append(heading);
+  root.append(tray, aside);
+  const el = new Tray();
+  Object.assign(el, { shadowRoot: root, toggleAttribute: () => {}, closest: () => null });
+  el._arrange();
+  let focused = 0;
+  tray.querySelector(".head").children[1].focus = () => (focused += 1);
+  return { el, tray, focused: () => focused };
+}
+
+test("the list takes no press until the sheet is up, so a double tap picks nothing", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { el, tray, focused } = arranged();
+  el._open();
+  assert.deepEqual([el._sheet.open, tray.inert], [true, true]);
+  // Up at once, as with reduced motion: still a double tap's time.
+  el._sheet.fire("after-show");
+  t.mock.timers.tick(399);
+  assert.equal(tray.inert, true);
+  t.mock.timers.tick(1);
+  assert.deepEqual([tray.inert, focused()], [false, 1]);
+  // Slower than that, it's ready as soon as it's up.
+  el._open();
+  t.mock.timers.tick(500);
+  assert.equal(tray.inert, true);
+  el._sheet.fire("after-show");
+  t.mock.timers.tick(0);
+  assert.deepEqual([tray.inert, focused()], [false, 2]);
+  // Should the sheet never say it's up.
+  el._open();
+  t.mock.timers.tick(699);
+  assert.equal(tray.inert, true);
+  t.mock.timers.tick(1);
+  assert.deepEqual([tray.inert, focused()], [false, 3]);
+  el._open();
+  el._sheet.fire("closed");
+  assert.equal(tray.inert, false);
+  t.mock.timers.tick(1000);
+  assert.equal(focused(), 3, "nothing is focused in a sheet that has gone");
+});
+
+const square = [[0, 0], [4, 0], [4, 4], [0, 4]];
+const planned = (...rooms) => ({ areas: [], placements: [], building: { floors: [{ id: "g", rooms: rooms.map(([id, name]) => ({ id, name, points: square })) }] } });
+
+test("the bar's Room list follows the plan, keeps the choice, and says when it has gone", () => {
+  const el = sheeted({ data: planned(["a", "Attic"], ["b", "Boot room"]), holding: LAMP });
+  el._renderDock();
+  el._dock.querySelector("select").value = "b";
+  el.data = planned(["a", "Loft"], ["b", "Boot room"], ["c", "Cellar"]);
+  el._renderDock();
+  assert.match(el._dock.innerHTML, />Loft<[\s\S]*>Cellar</);
+  assert.equal(el._dock.querySelector("select").value, "b");
+  assert.deepEqual(el.said, []);
+  el.data = planned(["a", "Loft"], ["c", "Cellar"]);
+  el._renderDock();
+  assert.doesNotMatch(el._dock.innerHTML, /Boot room/);
+  assert.match(el._dock.innerHTML, /class="warn">The room chosen is no longer on the plan/);
+  assert.equal(el.said.length, 1);
+  el._renderDock();
+  assert.match(el._dock.innerHTML, /class="warn"/, "it stays while this device is held");
+  el.holding = { ...LAMP, device_id: "d10" };
+  el._renderDock();
+  assert.doesNotMatch(el._dock.innerHTML, /class="warn"/);
+});
+
+/** The plan element the tray stands in. */
+function fakePlan() {
+  const attributes = new Set();
+  const props = new Map();
+  return {
+    attributes,
+    props,
+    toggleAttribute: (name, on) => (on ? attributes.add(name) : attributes.delete(name)),
+    style: { setProperty: (k, v) => props.set(k, v), removeProperty: (k) => props.delete(k) },
+  };
+}
+
+test("the plan keeps as much room as the bar is high, and follows it", () => {
+  const plan = fakePlan();
+  let resized = null;
+  globalThis.ResizeObserver = class {
+    constructor(fn) {
+      resized = fn;
+    }
+    observe() {}
+    disconnect() {}
+  };
+  const el = sheeted({ closest: (tag) => (tag === "aod-floor-plan" ? plan : null) });
+  el.connectedCallback();
+  el._reserve();
+  assert.deepEqual([plan.attributes.has("docked"), plan.props.get("--aod-dock")], [true, "61px"]);
+  el._dock.offsetHeight = 137;
+  resized();
+  assert.equal(plan.props.get("--aod-dock"), "137px");
+  assert.match(planCss, /:host\(\[docked\]\) \{ padding-block-end: var\(--aod-dock, 64px\); \}/);
+  delete globalThis.ResizeObserver;
+});
+
+test("crossing the breakpoint makes or gives back the room at once", () => {
+  const plan = fakePlan();
+  const el = sheeted({ closest: () => plan, data: null });
+  el.connectedCallback();
+  turn();
+  assert.ok(plan.attributes.has("docked"));
+  el._dock = el._sheet = null;
+  turn();
+  assert.deepEqual([plan.attributes.has("docked"), plan.props.has("--aod-dock")], [false, false]);
+});
+
+test("the bar stays clear of a notch at either side", () => {
+  for (const side of ["left", "right"]) assert.match(trayCss, new RegExp(`\\.dock \\{[^}]*padding-${side}: calc\\([^;]*--safe-area-inset-${side}`));
+});
+
+test("each drawing keeps the room, and a tray moved to a new card watches its bar again", () => {
+  const plan = fakePlan();
+  const watched = [];
+  globalThis.ResizeObserver = class {
+    observe(node) {
+      watched.push(node);
+    }
+    disconnect() {}
+  };
+  const el = sheeted({ closest: () => plan, _arrange() {}, _renderPanel() {}, _renderList() {}, _renderAuto() {} });
+  el.connectedCallback();
+  assert.deepEqual(watched, [el._dock]);
+  el.render();
+  assert.ok(plan.attributes.has("docked"));
+  delete globalThis.ResizeObserver;
 });
