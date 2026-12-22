@@ -41,7 +41,7 @@ const MIN_SCALE = 0.55;
 const ROW_SCALE = 0.7;
 
 /** What a finger drags in the editor, rather than scrolling the page. */
-const DRAG_HANDLES = ".o-opening, .o-wall, .o-corner, .o-point, .o-picture.moving, .room.selected[data-room-id]";
+const DRAG_HANDLES = ".o-opening, .o-wall, .o-corner, .o-point, .o-picture.moving, .room.selected[data-room-id], .device";
 
 class AodFloorPlan extends HTMLElement {
   constructor() {
@@ -89,7 +89,8 @@ class AodFloorPlan extends HTMLElement {
     this.shadowRoot.addEventListener(
       "touchstart",
       (e) => {
-        if (this._outlines && e.target.closest?.(DRAG_HANDLES)) e.preventDefault();
+        // Not while placing a held device: the tap on an icon is where it goes.
+        if ((this._outlines || (this.devices && !this.holding)) && e.target.closest?.(DRAG_HANDLES)) e.preventDefault();
       },
       { passive: false }
     );
@@ -139,6 +140,8 @@ class AodFloorPlan extends HTMLElement {
       // A wall's grab line stays a finger wide (28 px) on screen, however
       // far the plan is zoomed out.
       plan.style.setProperty("--handle-width", String(Math.max(14, 28 / scale)));
+      // And a device's icon stays one size.
+      plan.style.setProperty("--unzoom", String(1 / scale));
     }
   }
 
@@ -344,7 +347,7 @@ class AodFloorPlan extends HTMLElement {
       this.shadowRoot.innerHTML = "";
       return;
     }
-    this._drawn = this._outlines || (plan.drawn ?? isDrawn(plan));
+    this._drawn = this._outlines || this.devices || (plan.drawn ?? isDrawn(plan));
     if (this._drawn) {
       this._renderDrawn();
       return;

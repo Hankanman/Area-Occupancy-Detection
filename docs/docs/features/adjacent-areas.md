@@ -54,6 +54,8 @@ The Occupancy page's area view shows the shift as a change in the odds, under **
 
 If you've drawn your home in [NeonPlan 3D](https://github.com/Mastershort/neonplan3d), the page's **Floor plan** tab draws that plan as it is: each room's outline, its walls, doors and windows, one plan per floor, to scale. Rooms of your areas are coloured by who's in them now. A door or window linked to a contact sensor in NeonPlan shows open or shut, and selecting it opens the sensor. Area Occupancy only reads NeonPlan's plan, never changes it, and shows any change you make there the next time you open the tab.
 
+The plan can also show [where your devices are](floor-plan.md).
+
 #### Doors and neighbours
 
 The plan's doors show which rooms people walk between. Where they disagree with the neighbours set in your areas, an admin sees a **Doors and neighbours** card under the plan:

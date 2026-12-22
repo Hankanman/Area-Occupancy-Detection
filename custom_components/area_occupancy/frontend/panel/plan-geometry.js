@@ -139,6 +139,8 @@ export function isDrawn(plan) {
   if (plan.source === "neonplan" || plan.areas_removed) return true;
   // A floor's picture (#941), sent to admins only, lies under the drawn plan.
   if ((plan.building.floors || []).some((f) => f.plan_image && !f.plan_image.hidden)) return true;
+  // The sketch draws no devices: one placed needs the drawn view (#936).
+  if (plan.placements?.length) return true;
   const held = plan.rooms || {};
   const aod = new Set((plan.areas || []).map((a) => a.area_id));
   const seen = new Set();

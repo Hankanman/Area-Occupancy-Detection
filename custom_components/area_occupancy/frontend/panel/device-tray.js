@@ -1,0 +1,692 @@
+// Placing devices (#936): the column beside the floor plan, and how the page
+// joins it to the plan. The column holds the tray of devices not on the plan
+// yet and, under it, the picked device's bar, so the bar never moves a row
+// under the pointer. It is beside the plan (below it when there isn't the
+// width, with the bar first), never above, so nothing it shows can move the
+// plan either. It outlives the card's redraws, keeping the search and filter.
+
+import { escape } from "./floor-plan-shared.js";
+import { dragging } from "./floor-plan-outline.js";
+import { deviceSelector, planPoint } from "./floor-plan-placements.js";
+import { KINDS, areaRooms, describe, filterDevices, freeSpots, groupDevices, kindInfo, parseNumber, planRooms, usualHeight } from "./placement-edit.js";
+import { sheet } from "./styles.js";
+
+const UNPLACED = "area_occupancy/floor_plan/list_unplaced";
+const SAVE = "area_occupancy/floor_plan/save_placement";
+const DELETE = "area_occupancy/floor_plan/delete_placement";
+
+/** The bar's numbers: field, label, lowest, highest. */
+const FIELDS = {
+  y: ["Height (m)", 0, 20],
+  rotation: ["Heading (°)", 0, 360],
+  fov: ["Field of view (°)", 10, 360],
+  reach: ["Range (m)", 0.5, 50],
+};
+
+const HINT = `<p class="hint">Drag a device from the list onto the plan, or select it and then press the plan. Select one on the plan to change it; drag it, or use the arrow keys, to move it.</p>`;
+
+const style = sheet(`
+:host { display: flex; flex-direction: column; gap: var(--ha-space-3, 12px); height: calc(100vh - 280px); min-height: 440px; overflow-y: auto;
+  color: var(--primary-text-color); font-size: var(--ha-font-size-m, 14px); }
+.box { border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px); padding: var(--ha-space-3, 12px); }
+.panel { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px) var(--ha-space-3, 12px); align-items: end; flex: none; }
+[data-slot] { display: contents; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
+.what { flex-basis: 100%; font-weight: var(--ha-font-weight-medium, 500); overflow-wrap: anywhere; }
+.hint { flex-basis: 100%; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); margin: 0; font-weight: normal; }
+.warn { flex-basis: 100%; margin: 0; padding: var(--ha-space-2, 8px); border-radius: var(--ha-border-radius-sm, 4px);
+  background: color-mix(in srgb, var(--warning-color, #ffa600) 14%, transparent); }
+label { display: flex; flex-direction: column; gap: 4px; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
+input, select { font: inherit; font-size: var(--ha-font-size-m, 14px); height: 40px; box-sizing: border-box; padding: 6px 8px;
+  color: var(--primary-text-color); background: var(--card-background-color, transparent);
+  border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-sm, 4px); max-width: 100%; }
+input[inputmode="decimal"] { width: 8.5em; }
+button { font: inherit; cursor: pointer; border-radius: var(--ha-border-radius-sm, 4px); border: 1px solid transparent;
+  background: transparent; color: var(--primary-color); min-height: 40px; padding: 6px 12px; }
+button.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+.tray { display: flex; flex-direction: column; gap: var(--ha-space-2, 8px); flex: 1 0 0; min-height: min(360px, 100%); }
+.tray h3 { margin: 0; font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); }
+.filters { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); }
+.filters input { flex: 1 1 8em; min-width: 0; }
+.list { overflow-y: auto; flex: 1; min-height: 0; overscroll-behavior: contain; }
+h4 { margin: var(--ha-space-3, 12px) 0 var(--ha-space-1, 4px); font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); }
+h5 { margin: var(--ha-space-2, 8px) 0 0; font-size: var(--ha-font-size-s, 12px); font-weight: normal; color: var(--secondary-text-color); }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; align-items: stretch; }
+.place { display: flex; flex-wrap: wrap; gap: var(--ha-space-2, 8px); align-items: end; padding: var(--ha-space-2, 8px);
+  border-inline-start: 3px solid var(--primary-color); background: var(--secondary-background-color); }
+.place p { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+.row { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--ha-space-3, 12px); text-align: start;
+  color: var(--primary-text-color); min-height: 44px; -webkit-user-select: none; user-select: none; }
+.row ha-icon { flex: none; --mdc-icon-size: 20px; color: var(--state-icon-color, #44739e); }
+.row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row small { display: block; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; }
+.row:hover, .row[aria-pressed="true"] { background: var(--secondary-background-color); }
+.grip { flex: none; width: 44px; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none;
+  color: var(--secondary-text-color); -webkit-user-select: none; user-select: none; }
+.ghost { position: fixed; z-index: 20; pointer-events: none; translate: -50% -50%; display: flex; gap: 6px; align-items: center;
+  padding: 6px 12px; border-radius: 999px; white-space: nowrap; background: var(--card-background-color, #fff);
+  border: 2px solid var(--primary-color); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); }
+.ghost.off { border-style: dashed; opacity: 0.7; }
+/* Below the plan: the bar comes first, the list lets the page scroll on past
+   its ends, and "Placing" stays on screen while the plan is pressed. */
+:host([below]) { height: auto; min-height: 0; overflow: visible; }
+:host([below]) .panel { order: -1; }
+:host([below]) .tray { flex: none; height: 70vh; min-height: 320px; }
+:host([below]) .list { overscroll-behavior: auto; }
+:host([below]) .place { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 30; border-inline-start: 0;
+  border-block-start: 3px solid var(--primary-color); background: var(--card-background-color, #fff); box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.2); }
+`);
+
+const option = (value, label, chosen) => `<option value="${escape(value)}"${value === chosen ? " selected" : ""}>${escape(label)}</option>`;
+
+/** How near the window's edge a drag scrolls the page, and by how much. */
+const EDGE = 90;
+const SCROLL_STEP = 14;
+
+/** What scrolls the plan: its nearest scrollable ancestor, through slots. */
+function scroller(node) {
+  for (let n = node; n; n = n.assignedSlot ?? n.parentNode ?? n.host) {
+    if (n.scrollHeight > n.clientHeight && /auto|scroll/.test(getComputedStyle(n).overflowY)) return n;
+  }
+  return document.scrollingElement;
+}
+
+class AodDeviceTray extends HTMLElement {
+  constructor() {
+    super();
+    const root = this.attachShadow({ mode: "open" });
+    root.adoptedStyleSheets = [style];
+    root.innerHTML = `<p class="sr" role="status" aria-live="polite"></p>
+      <div class="tray box"><h3></h3>
+        <div class="filters"><input type="search" placeholder="Search" aria-label="Search devices">
+          <select aria-label="Kind"></select></div>
+        <div class="list"></div></div>
+      <div class="panel box"></div>`;
+    this.filter = { search: "", kind: "" };
+    this.areaName = (id) => id ?? "";
+    this.at = () => null;
+    root.addEventListener("input", (e) => {
+      if (e.target.type !== "search") return;
+      this.filter.search = e.target.value;
+      this.render();
+    });
+    root.addEventListener("change", (e) => this._onChange(e));
+    root.addEventListener("click", (e) => this._onClick(e));
+    root.addEventListener("keydown", (e) => this._onKey(e));
+    root.addEventListener("pointerdown", (e) => this._onPointerDown(e));
+    // The lesson of the door editor: without this a finger on a grip scrolls.
+    root.addEventListener("touchstart", (e) => e.target.closest?.(".grip") && e.preventDefault(), { passive: false });
+    // Escape stops "Placing" wherever the focus is, the plan and the page too.
+    this._escape = (e) => {
+      if (e.key !== "Escape" || !this.holding || e.defaultPrevented) return;
+      e.preventDefault();
+      this._ask({ do: "hold", device: null });
+    };
+  }
+
+  connectedCallback() {
+    globalThis.addEventListener?.("keydown", this._escape);
+  }
+
+  disconnectedCallback() {
+    globalThis.removeEventListener?.("keydown", this._escape);
+    this._cancelDrag?.();
+  }
+
+  _ask(detail) {
+    this.dispatchEvent(new CustomEvent("plan-device", { detail, bubbles: true, composed: true }));
+  }
+
+  /** Tell a screen reader, through the one live region. */
+  say(text) {
+    const region = this.shadowRoot.querySelector(".sr");
+    if (region && text) region.textContent = text;
+  }
+
+  _device(id) {
+    return this.available().find((d) => d.device_id === id) ?? null;
+  }
+
+  _placement() {
+    return (this.data?.placements || []).find((p) => p.id === this.picked) ?? null;
+  }
+
+  /**
+   * What is still to place. The list from the server may be older than the
+   * plan, or than a save on its way, so what's on either is left out.
+   */
+  available() {
+    const gone = new Set((this.placing ?? []).map((entry) => entry.device.device_id));
+    for (const p of this.data?.placements || []) if (!p.entity_id) gone.add(p.device_id);
+    return (this.unplaced || []).filter((d) => !gone.has(d.device_id));
+  }
+
+  /** The devices the search and filter show. */
+  shown() {
+    return filterDevices(this.available(), this.filter, this.areaName);
+  }
+
+  /** Draw what changed. Nothing is redrawn under a finger that's dragging. */
+  render() {
+    if (this._dragging || !this.data) return;
+    this._renderPanel();
+    this._renderList();
+  }
+
+  /** Called by dragging() after a cancelled drag. */
+  _renderDrawn() {
+    this.render();
+  }
+
+  _renderList() {
+    const root = this.shadowRoot;
+    const rooms = areaRooms(this.data.building);
+    const available = this.available();
+    const shown = this.shown();
+    const total = available.length;
+    const title = !this.unplaced
+      ? "Finding devices…"
+      : `${total} device${total === 1 ? "" : "s"} not on the plan${shown.length === total ? "" : `, ${shown.length} shown`}`;
+    const heading = root.querySelector(".tray h3");
+    if (heading.textContent !== title) heading.textContent = title;
+    const kinds = new Map();
+    for (const d of available) kinds.set(d.kind, (kinds.get(d.kind) ?? 0) + 1);
+    if (this.filter.kind && !kinds.has(this.filter.kind)) kinds.set(this.filter.kind, 0);
+    const select = root.querySelector(".filters select");
+    const options =
+      option("", "All kinds", this.filter.kind) +
+      [...kinds]
+        .sort((a, b) => kindInfo(a[0]).label.localeCompare(kindInfo(b[0]).label))
+        .map(([kind, n]) => option(kind, `${kindInfo(kind).label} (${n})`, this.filter.kind))
+        .join("");
+    // Compared with what was last written: rebuilding would close an open list,
+    // and lose the list's scroll.
+    if (this._options !== options) select.innerHTML = this._options = options;
+    const list = root.querySelector(".list");
+    const html = this._listHtml(shown, rooms) || (this.unplaced ? `<p class="hint">${total ? "Nothing matches." : "Every device is on the plan."}</p>` : "");
+    if (this._list !== html) {
+      const top = list.scrollTop;
+      list.innerHTML = this._list = html;
+      list.scrollTop = top;
+    }
+    this._markHolding();
+  }
+
+  _listHtml(shown, rooms) {
+    const row = (d) => {
+      const sub = [d.manufacturer, d.model].filter(Boolean).join(" ") + (d.placed_entities?.length ? " · partly placed" : "");
+      const name = d.name || kindInfo(d.kind).label;
+      return `<li>
+          <button type="button" class="row" data-device="${escape(d.device_id)}" aria-pressed="false">
+            <ha-icon icon="${kindInfo(d.kind).icon}"></ha-icon><span>${escape(name)}<small>${escape(sub)}</small></span></button>
+          <span class="grip" data-device="${escape(d.device_id)}" title="Drag onto the plan"><ha-icon icon="mdi:drag"></ha-icon></span></li>`;
+    };
+    return groupDevices(shown, this.areaName, (id) => rooms.has(id))
+      .map(
+        (area) => `<section class="area"><h4>${escape(area.name)}${area.area_id && !area.onPlan ? " (no room on the plan)" : ""}</h4>${area.kinds
+          .map((k) => `<h5>${escape(kindInfo(k.kind).label)}</h5><ul>${k.devices.map(row).join("")}</ul>`)
+          .join("")}</section>`
+      )
+      .join("");
+  }
+
+  /**
+   * The held device's row is marked, with "Room" and "Place in room" straight
+   * after it, without rebuilding the list: nothing moves under the pointer.
+   */
+  _markHolding() {
+    const root = this.shadowRoot;
+    const list = root.querySelector(".list");
+    if (!list.querySelector) return;
+    const id = this.holding?.device_id ?? null;
+    const rowOf = (device) => (device ? list.querySelector(`.row[data-device="${CSS.escape(device)}"]`) : null);
+    const old = list.querySelector(".place");
+    const row = rowOf(id);
+    if (old && old.dataset.for === id) return;
+    if (old) {
+      const focused = old.contains(root.activeElement);
+      const back = rowOf(old.dataset.for);
+      back?.setAttribute("aria-pressed", "false");
+      old.remove();
+      if (focused) (back ?? root.querySelector('input[type="search"]')).focus({ preventScroll: true });
+    }
+    if (!id) return;
+    row?.setAttribute("aria-pressed", "true");
+    // Filtered out of the list, it goes at the top instead.
+    if (row) row.parentElement.insertAdjacentHTML("afterend", `<li class="place" data-for="${escape(id)}">${this._placeControls()}</li>`);
+    else list.insertAdjacentHTML("afterbegin", `<div class="place" data-for="${escape(id)}">${this._placeControls()}</div>`);
+  }
+
+  _placeControls() {
+    const rooms = planRooms(this.data.building);
+    const own = areaRooms(this.data.building).get(this.holding.area_id);
+    const floors = new Set(rooms.map((r) => r.floor_id)).size;
+    const label = (r) => `${this.areaName(r.area_id) || r.name || "A room"}${floors > 1 && r.floor_name ? `, ${r.floor_name}` : ""}`;
+    return `<p>Placing ${escape(this.holding.name || kindInfo(this.holding.kind).label)}. Press the plan where it is, or choose a room.</p>
+      <label>Room<select name="room">${rooms.map((r) => option(r.id, label(r), own?.id ?? rooms[0]?.id)).join("")}</select></label>
+      <button type="button" class="primary" name="put">Place in room</button>
+      <button type="button" name="cancel">Cancel</button>`;
+  }
+
+  /** A field the user is in, or has typed in and not saved: leave it alone. */
+  _holds(slot) {
+    const field = slot.querySelector("input, select");
+    return Boolean(field && (field === this.shadowRoot.activeElement || (field.defaultValue !== undefined && field.value !== field.defaultValue)));
+  }
+
+  /** The bar, a part at a time, so a refresh changes only what may be changed. */
+  _renderPanel() {
+    const root = this.shadowRoot;
+    const panel = root.querySelector(".panel");
+    const placement = this.holding ? null : this._placement();
+    const key = placement?.id ?? "";
+    // A refusal of the column's own stays until the next change or another
+    // device: the page's note comes and goes with each refresh.
+    if (this._key !== key) this.refused = "";
+    const said = this.refused || this.note;
+    const note = said ? `<p class="warn">${escape(said)}</p>` : "";
+    const parts = [["note", note], ...(placement ? this._deviceParts(placement) : [["hint", HINT]])];
+    if (this._key !== key) {
+      const focused = panel.contains?.(root.activeElement);
+      this._key = key;
+      this._parts = new Map(parts);
+      panel.innerHTML = parts.map(([name, html]) => `<div data-slot="${name}">${html}</div>`).join("");
+      if (focused) this.focusSearch();
+      return;
+    }
+    for (const [name, html] of parts) {
+      if (this._parts.get(name) === html) continue;
+      const slot = panel.querySelector(`[data-slot="${name}"]`);
+      if (!slot || this._holds(slot)) continue;
+      const focused = slot.contains?.(root.activeElement);
+      slot.innerHTML = html;
+      this._parts.set(name, html);
+      // The button pressed has gone ("Use the usual"): on to what it filled in.
+      if (focused) (slot.querySelector("button, input, select") ?? panel.querySelector('[name="y"]'))?.focus({ preventScroll: true });
+    }
+  }
+
+  _deviceParts(p) {
+    const { name, problem } = describe(p);
+    const info = kindInfo(p.kind);
+    const floor = (this.data.building.floors || []).find((f) => f.id === p.floor_id);
+    const room = (floor?.rooms || []).find((r) => r.id === p.room_id);
+    const where = room ? `In ${this.areaName(room.area_id) || room.name || "a room"}` : "Not inside one room";
+    const usual = usualHeight(p.kind, floor);
+    const number = (field, value, placeholder) => `<label>${FIELDS[field][0]}<input name="${field}" type="text" inputmode="decimal" autocomplete="off"
+          value="${typeof value === "number" ? Number(value) : ""}" placeholder="${escape(placeholder)}" data-device="${escape(p.id)}"></label>`;
+    // What the user didn't say shows only as a placeholder, never as a value.
+    const assumed = (value, marked) => (marked ? [null, `${value}, assumed`] : [value, "not said"]);
+    const directional = info.directional || [p.rotation, p.fov, p.reach].some((v) => typeof v === "number");
+    const kinds = option("", p.kind_default ? `${info.label} (assumed)` : "Work it out", p.kind_default ? "" : p.kind) +
+      Object.entries(KINDS).map(([k, { label }]) => option(k, label, p.kind_default ? "" : p.kind)).join("") +
+      (!p.kind_default && p.kind && !Object.hasOwn(KINDS, p.kind) ? option(p.kind, info.label, p.kind) : "");
+    return [
+      ["what", `<div class="what">${escape(name)}<p class="hint">${escape(where)}</p></div>`],
+      ["problem", problem ? `<p class="warn">${escape(problem)}. It stays here until you remove it.</p>` : ""],
+      ["kind", `<label>Kind<select name="kind" data-device="${escape(p.id)}">${kinds}</select></label>`],
+      ["y", number("y", p.y, "not said")],
+      ["usual", typeof p.y !== "number" && usual !== null ? `<button type="button" name="usual" data-height="${usual}">Use the usual ${usual} m</button>` : ""],
+      ["rotation", directional ? number("rotation", p.rotation, "not said") : ""],
+      ["fov", directional ? number("fov", ...assumed(p.fov, p.fov_default)) : ""],
+      ["reach", directional ? number("reach", ...assumed(p.reach, p.reach_default)) : ""],
+      ["heading", directional ? `<p class="hint">Heading 0 faces down the plan, 90 left.</p>` : ""],
+      ["actions", `<button type="button" name="remove">Remove from the plan</button> <button type="button" name="close">Close</button>`],
+    ];
+  }
+
+  /** A field of the bar changed: only that one is saved; emptied, forgotten. */
+  _onChange(event) {
+    const field = event.target;
+    if (field.closest(".filters")) {
+      if (field.type !== "search") {
+        this.filter.kind = field.value;
+        this.render();
+      }
+      return;
+    }
+    const name = field.getAttribute("name");
+    const id = field.dataset.device;
+    if (!id) return;
+    if (name === "kind") {
+      this._ask({ do: "save", placement: { id, kind: field.value || null } });
+      return;
+    }
+    const [label, min, max] = FIELDS[name];
+    const what = label.replace(/ \(.*/, "");
+    let value = parseNumber(field.value);
+    if (name === "rotation" && typeof value === "number") value = ((value % 360) + 360) % 360;
+    if (value === undefined || (value !== null && !(value >= min && value <= max))) {
+      this.refused = value === undefined ? `${what} takes a number, such as 1.5. It hasn't been changed.` : `${what} goes from ${min} to ${max}.`;
+      this.say(this.refused);
+      this.render();
+      return;
+    }
+    this.refused = "";
+    // Saved, so a refresh may draw over it again.
+    field.value = field.defaultValue = value === null ? "" : String(value);
+    this._ask({ do: "save", placement: { id, [name]: value } });
+  }
+
+  _onClick(event) {
+    const button = event.target.closest?.("button");
+    if (!button) return;
+    if (button.classList.contains("row")) {
+      // A press that dragging() followed has been answered; a key's click
+      // (no detail) never has.
+      if (!(this._pressed && event.detail)) this._choose(this._device(button.dataset.device));
+      return;
+    }
+    const name = button.getAttribute("name");
+    if (name === "cancel") this._ask({ do: "hold", device: null });
+    else if (name === "close") this._ask({ do: "close" });
+    else if (name === "remove") this._ask({ do: "delete", id: this.picked });
+    else if (name === "usual") this._ask({ do: "save", placement: { id: this.picked, y: Number(button.dataset.height) } });
+    else if (name === "put") this.putInRoom(this.shadowRoot.querySelector('select[name="room"]')?.value);
+  }
+
+  _choose(device) {
+    const same = !device || this.holding?.device_id === device.device_id;
+    this._ask({ do: "hold", device: same ? null : device });
+  }
+
+  /** Place the held device in a room without pressing the plan. */
+  putInRoom(roomId) {
+    const room = planRooms(this.data.building).find((r) => r.id === roomId);
+    if (!room || !this.holding) return;
+    const taken = (this.data.placements || []).filter((p) => p.floor_id === room.floor_id).map((p) => [p.x, p.z]);
+    const [spot] = freeSpots(room.points, taken, 1);
+    if (spot) {
+      this._ask({ do: "place", device: this.holding, at: { floor_id: room.floor_id, x: spot[0], z: spot[1] } });
+      return;
+    }
+    this.refused = "There is no free spot left in that room. Press the plan where the device is instead.";
+    this.say(this.refused);
+    this.render();
+  }
+
+  _onKey(event) {
+    if (event.key !== "Escape" || this.holding || !this.picked || !event.target.closest(".panel")) return;
+    event.preventDefault();
+    this._ask({ do: "close" });
+  }
+
+  /**
+   * Drag from the tray onto the plan: with a mouse by the whole row, with a
+   * finger by the grip, so the list still scrolls.
+   */
+  _onPointerDown(event) {
+    // Another finger down mid-drag: a pinch, not a drag. It goes back.
+    if (this._cancelDrag) {
+      event.preventDefault();
+      this._cancelDrag();
+      return;
+    }
+    this._pressed = false;
+    const grip = event.target.closest?.(".grip");
+    const source = grip ?? (event.pointerType === "mouse" ? event.target.closest?.(".row") : null);
+    if (!source || event.button !== 0) return;
+    const device = this._device(source.dataset.device);
+    if (!device) return;
+    this._pressed = true;
+    let ghost = null;
+    let point = null;
+    // On a phone the plan is above the tray, often off screen: held near an
+    // edge, a drag scrolls the page to it.
+    let edge = 0;
+    let scrolling = null;
+    const scroll = () => {
+      if (edge) scroller(this).scrollBy(0, edge * SCROLL_STEP);
+      scrolling = requestAnimationFrame(scroll);
+    };
+    const end = () => {
+      cancelAnimationFrame(scrolling);
+      ghost?.remove();
+      ghost = null;
+    };
+    dragging(this, event, {
+      move: (e) => {
+        if (!ghost) {
+          ghost = document.createElement("div");
+          ghost.className = "ghost";
+          ghost.innerHTML = `<ha-icon icon="${kindInfo(device.kind).icon}"></ha-icon>${escape(device.name || kindInfo(device.kind).label)}`;
+          this.shadowRoot.append(ghost);
+          scroll();
+        }
+        point = [e.clientX, e.clientY];
+        edge = e.clientY < EDGE ? -1 : e.clientY > innerHeight - EDGE / 2 ? 1 : 0;
+        ghost.style.left = `${e.clientX}px`;
+        ghost.style.top = `${e.clientY}px`;
+        ghost.classList.toggle("off", !this.at(...point));
+      },
+      drop: () => {
+        const dragged = Boolean(point);
+        const at = dragged ? this.at(...point) : null;
+        end();
+        this.render();
+        if (at) this._ask({ do: "place", device, at: { floor_id: at.floor_id, x: at.x, z: at.z } });
+        // Not moved: a choice, as a click is.
+        else if (!dragged) this._choose(device);
+      },
+      cancel: end,
+    });
+  }
+
+  /** Fields whose save was refused: draw them again, though the plan is the same. */
+  forget(fields) {
+    for (const name of fields) this._parts?.delete(name);
+  }
+
+  /** A device picked on the plan: scroll its bar into the column, if it's below. */
+  showBar() {
+    const panel = this.shadowRoot.querySelector(".panel");
+    this.scrollTop += panel.getBoundingClientRect().top - this.getBoundingClientRect().top;
+  }
+
+  /** From a device on the plan to its bar, without Tab through the whole list. */
+  focusBar() {
+    this.shadowRoot.querySelector(".panel")?.querySelector("button, input, select")?.focus();
+  }
+
+  focusSearch() {
+    this.shadowRoot.querySelector('input[type="search"]')?.focus({ preventScroll: true });
+  }
+}
+
+if (!customElements.get("aod-device-tray")) customElements.define("aod-device-tray", AodDeviceTray);
+
+// --- The page's side of it (area-occupancy-panel.js) ---
+
+/** The plan and the column it goes in: side by side, or one under the other. */
+export const devicesLayout = (plan) =>
+  `<div style="display:flex; flex-wrap:wrap; align-items:flex-start; gap:var(--ha-space-4, 16px)">
+     <div style="flex:999 1 560px; min-width:0">${plan}</div>
+     <div data-device-tray style="flex:1 1 320px; min-width:0; position:sticky; inset-block-start:var(--ha-space-2, 8px)"></div>
+   </div>`;
+
+/** What the plan element is to show of the editor's state. */
+export function planState(state, plan) {
+  plan.devices = Boolean(state.devices);
+  plan.picked = state.devices ? (state.picked ?? null) : null;
+  plan.holding = state.devices ? (state.holding ?? null) : null;
+  plan.placing = state.devices ? (state.placing ?? []) : [];
+  plan.style.cursor = plan.holding ? "crosshair" : "";
+}
+
+/** Before the card is replaced: which of the column or plan had the focus. */
+export function holdFocus(page) {
+  const state = page._plan;
+  if (!state?.devices) return;
+  state.trayFocus = state.tray?.shadowRoot.activeElement ?? null;
+  const id = page._planElement()?.shadowRoot.activeElement?.dataset?.device;
+  if (id) state.focus = id;
+}
+
+/** A card's slot renders a frame or two after it is made. */
+const soon = (run) => (globalThis.requestAnimationFrame ? requestAnimationFrame(() => requestAnimationFrame(run)) : run());
+
+/**
+ * Give the focus back after a redraw, or on to the device just placed or
+ * closed: never leave it on the page's body.
+ */
+function restoreFocus(page) {
+  const state = page._plan;
+  const { trayFocus } = state;
+  const id = state.data.placements?.some((p) => p.id === state.focus) ? state.focus : null;
+  if (!trayFocus && !id) return;
+  state.trayFocus = null;
+  if (id) state.focus = null;
+  soon(() => {
+    if (trayFocus?.isConnected) trayFocus.focus({ preventScroll: true });
+    if (!id) return;
+    // Only from where it was parked: never taken from something else in use.
+    const at = state.tray?.shadowRoot.activeElement;
+    if (!at || at.type === "search") page._planElement()?.shadowRoot.querySelector(deviceSelector(id))?.focus({ preventScroll: true });
+  });
+}
+
+/** Hand the column what it shows, making it or moving it into the card first. */
+export function syncDevices(page) {
+  const state = page._plan;
+  const slot = state.devices ? page._content?.querySelector("[data-device-tray]") : null;
+  if (!slot || !state.data) return;
+  const tray = (state.tray ??= document.createElement("aod-device-tray"));
+  if (tray.parentElement !== slot) slot.append(tray);
+  if (state.unplacedFor !== state.data) {
+    // Each plan fetched may have changed what's left to place.
+    const fetched = (state.unplacedFor = state.data);
+    page._hass
+      .callWS({ type: UNPLACED })
+      .then((reply) => {
+        if (state.unplacedFor !== fetched) return;
+        state.unplaced = reply.devices;
+        state.listed = fetched;
+        syncDevices(page);
+      })
+      .catch((err) => {
+        if (state.unplacedFor !== fetched) return;
+        state.note = `Couldn't list the devices: ${err?.message ?? err}`;
+        state.listed = fetched;
+        syncDevices(page);
+      });
+  }
+  const placements = state.data.placements || [];
+  // On the plan now: no longer on its way.
+  state.placing = (state.placing ?? []).filter((entry) => !placements.some((p) => p.id === entry.id));
+  // Gone from the plan, or placed elsewhere: nothing left to have picked.
+  if (state.picked && !state.saving && !state.loading && !placements.some((p) => p.id === state.picked)) state.picked = null;
+  tray.areaName = (id) => page._hass.areas?.[id]?.name ?? state.data.areas.find((a) => a.area_id === id)?.area_name ?? "";
+  tray.at = (x, y) => {
+    const plan = page._planElement();
+    return plan ? planPoint(plan, x, y) : null;
+  };
+  // Below the plan when the two don't fit side by side.
+  const plan = slot.previousElementSibling;
+  if (plan) tray.toggleAttribute("below", slot.offsetTop > plan.offsetTop);
+  const note = state.note ?? "";
+  Object.assign(tray, { data: state.data, unplaced: state.unplaced ?? null, placing: state.placing, picked: state.picked ?? null, holding: state.holding ?? null, note });
+  tray.render();
+  // Once each: a refresh mustn't read the same note out again.
+  if (state.say) tray.say(state.say);
+  else if (note && note !== state.saidNote) tray.say(note);
+  state.saidNote = note;
+  state.say = "";
+  restoreFocus(page);
+}
+
+/** The plan and the column again, after a change to what's picked or held. */
+function refresh(page) {
+  const plan = page._planElement();
+  if (plan) {
+    planState(page._plan, plan);
+    if (!plan._dragging) plan._renderDrawn();
+  }
+  syncDevices(page);
+}
+
+/** On a phone the plan may be far above: bring the held device's floor on screen. */
+function showPlan(page, device) {
+  const plan = page._planElement();
+  if (!page._plan.tray?.hasAttribute?.("below") || !plan) return;
+  const room = areaRooms(page._plan.data.building).get(device.area_id);
+  const floor = room && plan.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(room.floor_id)}"]`);
+  (floor ?? plan).scrollIntoView({ block: "center" });
+}
+
+/** A device's name as it is said: a placement's, or one still in the list. */
+const named = (item) => (item ? item.name || kindInfo(item.kind).label : "The device");
+
+/** What the plan or the column asks for. */
+export function onPlanDevice(page, detail) {
+  const state = page._plan;
+  state.note = "";
+  const placed = (id) => (state.data?.placements || []).find((p) => p.id === id);
+  const change = (message, kept, failed) =>
+    page._changePlan(message, undefined, kept, (error) => {
+      state.note = error;
+      failed?.();
+      const plan = page._planElement();
+      if (plan) plan._drafts = null; // back where the server has it
+      refresh(page);
+      return true;
+    });
+  const { do: action } = detail;
+  if (action === "pick") {
+    state.picked = detail.id;
+    if (detail.id) state.holding = null;
+    const plan = page._planElement();
+    if (plan) planState(state, plan);
+    // No redraw of the plan: the press that picked may still be down.
+    syncDevices(page);
+    if (detail.id) state.tray?.showBar();
+  } else if (action === "edit") {
+    state.tray?.focusBar();
+  } else if (action === "close") {
+    state.focus = state.picked;
+    state.picked = null;
+    state.tray?.focusSearch();
+    refresh(page);
+  } else if (action === "hold") {
+    state.holding = detail.device;
+    if (detail.device) {
+      state.picked = null;
+      state.say = `Placing ${named(detail.device)}. Press the plan where it is, or choose a room.`;
+    }
+    refresh(page);
+    if (detail.device) showPlan(page, detail.device);
+  } else if (action === "place") {
+    const entry = { device: detail.device, at: detail.at };
+    state.holding = null;
+    (state.placing ??= []).push(entry);
+    // Parked in the search box until the plan shows it.
+    state.tray?.focusSearch();
+    refresh(page);
+    change(
+      { type: SAVE, placement: { device_id: detail.device.device_id, ...detail.at } },
+      (reply) => {
+        entry.id = state.picked = state.focus = reply.placement.id;
+        state.say = `${named(detail.device)} placed.`;
+        const plan = page._planElement();
+        if (plan) planState(state, plan);
+      },
+      () => (state.placing = state.placing.filter((one) => one !== entry))
+    );
+  } else if (action === "save") {
+    syncDevices(page);
+    const moved = "x" in detail.placement;
+    const name = named(placed(detail.placement.id));
+    change(
+      { type: SAVE, placement: detail.placement },
+      () => moved && (state.say = `${name} moved.`),
+      () => state.tray?.forget(Object.keys(detail.placement))
+    );
+  } else if (action === "delete" && detail.id) {
+    const name = named(placed(detail.id));
+    state.picked = null;
+    state.tray?.focusSearch();
+    refresh(page);
+    change({ type: DELETE, placement_id: detail.id }, () => (state.say = `${name} removed from the plan.`));
+  }
+}

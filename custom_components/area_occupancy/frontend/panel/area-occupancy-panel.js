@@ -49,6 +49,7 @@ import { connectionLost, errorText } from "./errors.js";
 import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
 import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
+import { devicesLayout, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
 import { partedDoors } from "./opening-edit.js";
 import { isDrawn } from "./plan-geometry.js";
 import "./config.js";
@@ -1290,6 +1291,7 @@ class AreaOccupancyPanel extends HTMLElement {
     this._content.addEventListener("opening-delete", (event) => this._deleteOpening(event.detail ?? {}));
     this._content.addEventListener("room-delete", (event) => this._deleteRoom(event.detail ?? {}));
     this._content.addEventListener("floor-resketch", (event) => this._resketchFloor(event.detail ?? {}));
+    this._content.addEventListener("plan-device", (event) => onPlanDevice(this, event.detail ?? {}));
     this._content.addEventListener("wa-tab-show", (event) => {
       if (!event.target.classList.contains("area-picker")) return;
       this._selectArea(event.detail?.name);
@@ -1369,10 +1371,12 @@ class AreaOccupancyPanel extends HTMLElement {
     // drag under way, the selection and the focus all carry on. A card that
     // should change waits until nothing is being dragged or typed.
     const sameFrame = this._plan.frameKey === this._planFrameKey();
-    if (current && (current.plan === this._plan.data || (this._plan.outlines && this._plan.data && (sameFrame || current.busy)))) {
+    const editingPlan = this._plan.outlines || this._plan.devices;
+    if (current && (current.plan === this._plan.data || (editingPlan && this._plan.data && (sameFrame || current.busy)))) {
       current.areas = this._data?.areas ?? [];
       if (current.plan !== this._plan.data) current.plan = this._plan.data;
       if (this._plan.outlines) this._plan.selection = current.selection;
+      syncDevices(this);
       return;
     }
     const render = {
@@ -1381,6 +1385,7 @@ class AreaOccupancyPanel extends HTMLElement {
       accuracy: () => this._renderAccuracy(),
       health: () => this._renderHealth(),
     }[this._tab] ?? (() => this._renderOverview());
+    holdFocus(this);
     // Redrawing replaces every control, so keyboard focus would fall back to
     // the page: note which control had it and give it to its replacement.
     const focused = this._focusedControl();
@@ -1395,6 +1400,7 @@ class AreaOccupancyPanel extends HTMLElement {
     requestAnimationFrame(() => requestAnimationFrame(() => (content.style.minHeight = "")));
     const plan = this._planElement();
     if (plan) this._fillPlan(plan, selection);
+    syncDevices(this);
     this._updateLiveProperties();
     // The timeline's SVG mirrors in a right-to-left layout (see timelineCss).
     // Read from the content, which is always rendered: a chart inside a
@@ -2726,6 +2732,10 @@ class AreaOccupancyPanel extends HTMLElement {
         // A room just reshaped may have left a door leading nowhere.
         if (state.reshaped && state.data) data.notice = partedDoors(state.data, data);
         state.reshaped = false;
+        // The first device placed turns the sketch into the drawn plan: said once.
+        if (state.devices && state.data && !state.data.drawn && data.drawn && data.placements?.length) {
+          state.note = data.notice = "The plan is now drawn as it is, not sketched: devices need rooms that stay put.";
+        }
         state.data = data;
         // Nothing is saved from a drawn plan: an old save's error is moot.
         if (data.drawn) state.saveError = null;
@@ -2802,18 +2812,20 @@ class AreaOccupancyPanel extends HTMLElement {
    * Into or out of editing room shapes (#931). A sketch not saved yet is
    * saved first, so every room it shows is on the plan to be reshaped.
    */
-  async _toggleOutlines() {
+  async _toggleOutlines(mode = "outlines") {
     const state = this._plan;
-    state.outlines = !state.outlines;
+    state[mode] = !state[mode];
     state.editing = false;
-    state.selection = null;
-    if (state.outlines && state.data && !state.data.drawn) {
+    state.selection = state.picked = state.holding = state.unplacedFor = state.unplaced = state.focus = null;
+    state.placing = [];
+    state.note = "";
+    if (state[mode] && state.data && !state.data.drawn) {
       const rooms = this._planElement()?.rooms;
       if (rooms && Object.keys(rooms).length) {
         await this._savePlan(rooms, state.data.measured ?? []);
         // Not saved: the sketch stays as it was, and so does the button.
         if (state.saveError) {
-          state.outlines = false;
+          state[mode] = false;
           this._renderPlanFrame();
           return;
         }
@@ -2847,7 +2859,7 @@ class AreaOccupancyPanel extends HTMLElement {
     // A door on a room that stays may have led into one that moves.
     this._plan.reshaped = true;
     let more = false;
-    await this._changePlan({ type: FLOOR_PLAN_RESKETCH, floor_id: floorId, rooms, openings, measured }, seq, undefined, (err) => {
+    await this._changePlan({ type: FLOOR_PLAN_RESKETCH, floor_id: floorId, rooms, openings, measured }, seq, undefined, (_text, err) => {
       this._plan.reshaped = false;
       more = err.code === "more_to_lose";
     });
@@ -2879,10 +2891,12 @@ class AreaOccupancyPanel extends HTMLElement {
       const reply = await (typeof message === "function" ? message() : this._hass.callWS(message));
       kept?.(reply);
     } catch (err) {
-      refused?.(err);
-      // A change to one room is replaced by a later one; nothing else is.
-      const replaced = message.type === FLOOR_PLAN_OUTLINE && Boolean(message.room_id);
-      this._planElement()?.outlineRefused(errorText(err), seq, !replaced);
+      // A caller that shows the refusal itself says so with true.
+      if (refused?.(errorText(err), err) !== true) {
+        // A change to one room is replaced by a later one; nothing else is.
+        const replaced = message.type === FLOOR_PLAN_OUTLINE && Boolean(message.room_id);
+        this._planElement()?.outlineRefused(errorText(err), seq, !replaced);
+      }
     } finally {
       state.saving -= 1;
     }
@@ -2932,25 +2946,32 @@ class AreaOccupancyPanel extends HTMLElement {
     const fromNeon = state.data.source === "neonplan";
     // Shapes are edited on AOD's own plan only; NeonPlan's is edited there.
     if (fromNeon) state.outlines = false;
+    // Devices are placed by admins, on AOD's own plan.
+    if (fromNeon || !admin) state.devices = false;
     const noNeighbours = !drawn && state.data.areas.every((a) => !a.neighbours.length);
     const buttons = [];
-    if (admin && !drawn && !state.outlines) {
+    if (admin && !drawn && !state.outlines && !state.devices) {
       buttons.push(
         `<ha-button appearance="plain" data-plan-action="arrange">${state.editing ? "Done" : "Arrange rooms"}</ha-button>`,
         `<ha-button appearance="plain" data-plan-action="auto"
             title="Forget the arrangement and any measurements, and sketch the plan again">Auto arrange</ha-button>`
       );
     }
-    if (admin && !fromNeon && !state.editing) {
+    if (admin && !fromNeon && !state.editing && !state.devices) {
       buttons.push(
         `<ha-button appearance="plain" data-plan-action="outlines"
             title="Give rooms any shape, and place doors and windows">${state.outlines ? "Done" : "Edit plan"}</ha-button>`
       );
     }
-    if (drawn && !fromNeon && !state.outlines && this._sketchHidden()) {
+    if (drawn && !fromNeon && !state.outlines && !state.devices && this._sketchHidden()) {
       buttons.push(
         `<ha-button appearance="plain" data-plan-action="sketch"
             title="Show every area again, in the sketch">Back to the sketch</ha-button>`
+      );
+    }
+    if (admin && !fromNeon && !state.editing && !state.outlines) {
+      buttons.push(
+        `<ha-button appearance="plain" data-plan-action="devices">${state.devices ? "Done" : "Place devices"}</ha-button>`
       );
     }
     const actions = buttons.length ? `<div class="card-actions">${buttons.join("")}</div>` : "";
@@ -2961,7 +2982,10 @@ class AreaOccupancyPanel extends HTMLElement {
           <div class="card-content">
             <p class="secondary">
               ${
-                drawn
+                state.devices
+                  ? `Put each device where it is in your home. Drag it from the list, or select it there and
+              then press the plan. Only what you say is saved: a height or heading left empty stays unknown.`
+                  : drawn
                   ? `Your home as drawn${fromNeon ? " in NeonPlan 3D" : ""}, each room coloured by who's in it now.
               Select a room for its details.${fromNeon ? " To change the plan, edit it in NeonPlan 3D; it shows here when you next open this tab." : ""}`
                   : `Each room, coloured by who's in it now; a dot runs along a door
@@ -2973,7 +2997,7 @@ class AreaOccupancyPanel extends HTMLElement {
             ${state.editing ? `<ha-alert alert-type="info">Drag a wall to resize the rooms either side of it. Select a room to type in its measured width and depth; a measured room keeps its size. Drag a room onto another, or focus it and use the arrow keys, to swap the two. Changes that would part neighbours are refused. The plan is saved for everyone.</ha-alert>` : ""}
             ${state.saveError ? `<ha-alert alert-type="warning" title="Couldn't save the layout">${escape(state.saveError)}</ha-alert>` : ""}
             ${noNeighbours ? `<ha-alert alert-type="info">No area has neighbours set, so the rooms stand apart. Set them in each area's options under Adjacent Areas.</ha-alert>` : ""}
-            <aod-floor-plan></aod-floor-plan>
+            ${state.devices ? devicesLayout("<aod-floor-plan></aod-floor-plan>") : "<aod-floor-plan></aod-floor-plan>"}
           </div>
           ${actions}
         </ha-card>
@@ -3241,6 +3265,7 @@ class AreaOccupancyPanel extends HTMLElement {
     // Areas next: a plan given its rooms then notes no movement.
     plan.areas = this._data?.areas ?? [];
     plan.outlines = Boolean(this._plan.outlines);
+    planState(this._plan, plan);
     plan.selection = selection;
     plan.plan = this._plan.data;
     plan.editing = this._plan.editing;
@@ -3371,6 +3396,8 @@ class AreaOccupancyPanel extends HTMLElement {
         this._toggleOutlines();
       } else if (planAction.dataset.planAction === "sketch") {
         this._restoreSketch();
+      } else if (planAction.dataset.planAction === "devices") {
+        this._toggleOutlines("devices");
       }
       return;
     }
