@@ -6,6 +6,7 @@ The home here is in open sea, and no request leaves the machine.
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 import json
 import logging
 from typing import Any
@@ -13,6 +14,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
@@ -23,9 +25,11 @@ from custom_components.area_occupancy.panel_osm import (
     DEFAULT_SERVER,
     MAX_REPLY_BYTES,
     USER_AGENT,
+    ws_osm_forget,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 LAT, LON = -42.123456, -123.654321
 LOOKUP = f"{DOMAIN}/floor_plan/osm_lookup"
@@ -320,6 +324,7 @@ async def test_redirects_are_not_followed(send: Any) -> None:
         (LOOKUP, {"consent": True}),
         (f"{DOMAIN}/floor_plan/osm_accept", {"lookup_id": "x", "candidate_id": 0}),
         (f"{DOMAIN}/floor_plan/osm_remove", {}),
+        (f"{DOMAIN}/floor_plan/osm_forget", {}),
     ],
 )
 async def test_an_unknown_key_is_named_but_its_value_never_logged(
@@ -341,3 +346,66 @@ async def test_a_consent_that_is_not_true_is_not_repeated(
     reply = await send(LOOKUP, consent=f"{LAT}")
     assert reply["error"]["code"] == "consent_required"
     assert "42.12" not in caplog.text
+
+
+ACCEPT = f"{DOMAIN}/floor_plan/osm_accept"
+FORGET = f"{DOMAIN}/floor_plan/osm_forget"
+
+
+async def test_cancel_drops_the_held_lookup(send: Any, aioclient_mock: Any) -> None:
+    aioclient_mock.post(DEFAULT_SERVER, json=_reply())
+    lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
+    assert (await send(FORGET))["success"]
+    reply = await send(ACCEPT, lookup_id=lookup_id, candidate_id=0)
+    assert reply["error"]["code"] == "not_found"
+
+
+async def test_cancel_while_looking_keeps_nothing(
+    hass: HomeAssistant, send: Any
+) -> None:
+    async def fetch(*_: object) -> bytes:
+        # Cancel arrives while the server is still answering.
+        ws_osm_forget(hass, Mock(), {"id": 1, "type": FORGET})
+        return json.dumps(_reply()).encode()
+
+    with patch("custom_components.area_occupancy.panel_osm._fetch", fetch):
+        lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
+    reply = await send(ACCEPT, lookup_id=lookup_id, candidate_id=0)
+    assert reply["error"]["code"] == "not_found"
+
+
+async def test_a_held_lookup_is_dropped_after_ten_minutes(
+    hass: HomeAssistant, send: Any, aioclient_mock: Any
+) -> None:
+    aioclient_mock.post(DEFAULT_SERVER, json=_reply())
+    lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=590))
+    await hass.async_block_till_done()
+    assert hass.data[f"{DOMAIN}_osm_lookup"][0] == lookup_id
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=601))
+    await hass.async_block_till_done()
+    assert f"{DOMAIN}_osm_lookup" not in hass.data
+    reply = await send(ACCEPT, lookup_id=lookup_id, candidate_id=0)
+    assert reply["error"]["code"] == "not_found"
+
+
+@pytest.mark.parametrize("admin", [True, False])
+async def test_under_neonplan_an_admin_is_told_a_position_is_held(
+    send: Any, aioclient_mock: Any, hass_admin_user: Any, admin: bool
+) -> None:
+    aioclient_mock.post(DEFAULT_SERVER, json=_reply())
+    neon = patch(
+        "custom_components.area_occupancy.panel_floor_plan._neonplan",
+        AsyncMock(return_value=NeonPlanRead({"floors": []})),
+    )
+    with neon:
+        assert "location_held" not in (await send(f"{DOMAIN}/floor_plan"))["result"]
+    lookup_id = (await send(LOOKUP, consent=True))["result"]["lookup_id"]
+    assert (await send(ACCEPT, lookup_id=lookup_id, candidate_id=0))["success"]
+    if not admin:
+        hass_admin_user.groups = []
+    with neon:
+        result = (await send(f"{DOMAIN}/floor_plan"))["result"]
+    assert result.get("location_held", False) is admin
+    # A flag, never the place.
+    assert "-42." not in json.dumps(result)

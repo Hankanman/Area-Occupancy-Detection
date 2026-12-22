@@ -41,6 +41,7 @@ from .const import (
 )
 from .data.floor_plan import (
     MAX_ROOM_POINTS,
+    OSM_OUTLINE_KEY,
     PlanContext,
     apply_rects,
     areas_taken_off,
@@ -448,6 +449,10 @@ async def ws_floor_plan(
         result["building"] = _named_by_ha(hass, for_page(neon.building))
         result["placements"] = placements_view(hass, neon.building, neonplan=True)
         result["source"] = "neonplan"
+        # AOD's own plan may still hold the home's position, from an outline:
+        # an admin is told so, never where, to be able to remove it.
+        if connection.user.is_admin and OSM_OUTLINE_KEY in building:
+            result["location_held"] = True
         result["revision"] = neon.revision
         result["neighbour_suggestions"] = neighbour_suggestions(
             neon.building, neighbours, skip

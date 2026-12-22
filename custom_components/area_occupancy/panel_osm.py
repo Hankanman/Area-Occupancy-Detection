@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict
+from datetime import datetime
 import json
 import secrets
 from typing import Any, Final, cast
@@ -22,8 +23,9 @@ from homeassistant.components import websocket_api
 
 # Typed upstream with probatio's ``All`` left generic (see panel.py).
 from homeassistant.components.websocket_api import websocket_command  # pyright: ignore[reportUnknownVariableType]
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HassJob, HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.typing import VolDictType
 
 from .const import DEVICE_SW_VERSION, DOMAIN
@@ -54,8 +56,12 @@ _TIMEOUT: Final = aiohttp.ClientTimeout(total=30)
 # Far more than the buildings within 50 m of anywhere.
 MAX_REPLY_BYTES: Final = 2 * 1024 * 1024
 _LOOKUP_LOCK: Final = f"{DOMAIN}_osm_lookup_lock"
-# The last lookup's buildings, in memory only, for one to be accepted.
+# The last lookup's buildings, in memory only, for one to be accepted: until
+# the page says it is done with them, or for this long.
 _LOOKUP: Final = f"{DOMAIN}_osm_lookup"
+_HELD_SECONDS: Final = 600
+# Counts Cancels, so a lookup still running keeps nothing.
+_CANCELLED: Final = f"{DOMAIN}_osm_cancelled"
 
 
 class LookupFailed(Exception):
@@ -166,6 +172,26 @@ def _listed(index: int, candidate: Candidate) -> dict[str, Any]:
     return {"candidate_id": index, **listed}
 
 
+def _forget(hass: HomeAssistant) -> None:
+    """Drop the last lookup's buildings."""
+    if held := hass.data.pop(_LOOKUP, None):
+        held[2]()
+
+
+def _hold(hass: HomeAssistant, lookup_id: str, found: list[Candidate]) -> None:
+    """Keep a lookup's buildings for a while."""
+    _forget(hass)
+
+    @callback
+    def expire(_: datetime) -> None:
+        _forget(hass)
+
+    cancel = async_call_later(
+        hass, _HELD_SECONDS, HassJob(expire, cancel_on_shutdown=True)
+    )
+    hass.data[_LOOKUP] = (lookup_id, found, cancel)
+
+
 def _known(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
@@ -250,7 +276,8 @@ async def ws_osm_lookup(
         connection.send_error(msg["id"], "in_progress", "A lookup is already running")
         return
     async with lock:
-        _ = hass.data.pop(_LOOKUP, None)
+        _forget(hass)
+        cancelled = hass.data.get(_CANCELLED, 0)
         try:
             server = msg.get("server", DEFAULT_SERVER)
             url = _server_url(server if isinstance(server, str) else "")
@@ -261,7 +288,8 @@ async def ws_osm_lookup(
             connection.send_error(msg["id"], err.code, err.message)
             return
         lookup_id = secrets.token_hex(8)
-        hass.data[_LOOKUP] = (lookup_id, found)
+        if hass.data.get(_CANCELLED, 0) == cancelled:
+            _hold(hass, lookup_id, found)
     connection.send_result(
         msg["id"],
         {
@@ -297,7 +325,7 @@ async def ws_osm_accept(
         return
     if not await _own_plan(hass, connection, msg):
         return
-    lookup_id, found = hass.data.get(_LOOKUP, (None, []))
+    lookup_id, found, _ = hass.data.get(_LOOKUP, (None, [], None))
     index: int = msg["candidate_id"]
     if msg["lookup_id"] != lookup_id or index >= len(found):
         connection.send_error(
@@ -308,7 +336,7 @@ async def ws_osm_accept(
         building = set_outline_from(plan, found[index])
         await save_plan(hass, building)
     # Nothing more needs the other buildings, their numbers or their anchors.
-    _ = hass.data.pop(_LOOKUP, None)
+    _forget(hass)
     connection.send_result(
         msg["id"],
         {"outline": outline_for_page(building[OSM_OUTLINE_KEY])},
@@ -338,7 +366,7 @@ async def ws_osm_remove(
     # Even while NeonPlan's plan is drawn: this only takes our own data away.
     if not _loaded(hass, connection, msg):
         return
-    _ = hass.data.pop(_LOOKUP, None)
+    _forget(hass)
     async with plan_change(hass) as plan:
         building = remove_outline_from(plan)
         if building is not None:
@@ -349,5 +377,30 @@ async def ws_osm_remove(
     connection.send_result(msg["id"], {})
 
 
+_FORGET_SCHEMA: VolDictType = cast(
+    "VolDictType",
+    {
+        vol.Required("type"): f"{DOMAIN}/floor_plan/osm_forget",
+        vol.Extra: object,
+    },
+)
+
+
+@websocket_command(_FORGET_SCHEMA)
+@websocket_api.require_admin
+@callback
+def ws_osm_forget(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Cancel: keep nothing of the last lookup, or of one still running."""
+    if not _known(connection, msg, _FORGET_SCHEMA):
+        return
+    hass.data[_CANCELLED] = hass.data.get(_CANCELLED, 0) + 1
+    _forget(hass)
+    connection.send_result(msg["id"], {})
+
+
 # Registered by panel.py with the rest of the page's commands.
-OSM_COMMANDS: Final = (ws_osm_lookup, ws_osm_accept, ws_osm_remove)
+OSM_COMMANDS: Final = (ws_osm_lookup, ws_osm_accept, ws_osm_remove, ws_osm_forget)

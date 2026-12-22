@@ -277,7 +277,7 @@ Nothing is sent unless an administrator says yes to that lookup. It never runs o
 | **What is sent** | A location (Home Assistant's home location, or a point you pick) rounded to 4 decimal places, about 11 m, and a request for the buildings within 60 m of that. Home Assistant then keeps those within 50 m of the exact place, and measures the distances from it. The server also sees your internet address and which version of AOD is asking. No name, address or account. |
 | **To whom** | One public Overpass server, over HTTPS: `overpass.private.coffee` unless you give another. Its operator has their own privacy and logging practices. |
 | **When** | Once, each time you ask. |
-| **What is kept** | Only if you accept a building: its outline, north and the anchor, in AOD's plan file in Home Assistant (and so in its backups). The other buildings, their house numbers and names are held in memory until you accept one, remove the outline, look again or restart. |
+| **What is kept** | Only if you accept a building: its outline, north and the anchor, in AOD's plan file in Home Assistant (and so in its backups). The other buildings, their house numbers and names are held in memory until you accept one, press Cancel, remove the outline, look again or restart, and for 10 minutes at the most. While NeonPlan's plan is the one drawn, the page tells an administrator that AOD still holds an outline, without where, so it can be removed. |
 
 AOD never writes the location, the server's reply or the anchor to its logs or diagnostics. Home Assistant's own debug logging of `websocket_api`, if you turn it on, records every command from the page and every reply to it: a point you pick, and the house numbers and names of nearby buildings.
 
