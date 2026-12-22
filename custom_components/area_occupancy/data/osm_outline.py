@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Final, cast
 
 from .floor_plan import (
+    MAX_COORD,
     MAX_ROOM_POINTS,
     OSM_OUTLINE_KEY,
     OSM_SOURCE,
@@ -165,6 +166,92 @@ def set_outline_from(building: dict[str, Any], found: Outline) -> dict[str, Any]
     }
     plan["settings"]["north"] = found.north
     plan["geo"] = {"lat": anchor[0], "lon": anchor[1]}
+    return plan
+
+
+def _mm(points: object) -> list[tuple[int, int]] | None:
+    """Corners in whole millimetres, so the page and the plan agree exactly."""
+    items = cast("list[object]", points) if isinstance(points, list) else None
+    if items is None or len(items) > MAX_ROOM_POINTS:
+        return None
+    out: list[tuple[int, int]] = []
+    for item in items:
+        pair = cast("list[object]", item) if isinstance(item, list) else []
+        if len(pair) != 2:
+            return None
+        x, z = _number(pair[0], MAX_COORD), _number(pair[1], MAX_COORD)
+        if x is None or z is None:
+            return None
+        out.append((round(x * 1000), round(z * 1000)))
+    return out
+
+
+def _turned(x: int, z: int, turns: int) -> tuple[int, int]:
+    """Quarter turns clockwise on the page (x right, z down) about (0, 0)."""
+    for _ in range(turns):
+        x, z = -z, x
+    return x, z
+
+
+class MoveError(Exception):
+    """Why an outline can't be moved: the error code the page is sent."""
+
+    code: str
+
+    def __init__(self, code: str, message: str) -> None:
+        """Keep the code beside the message."""
+        super().__init__(message)
+        self.code = code
+
+
+def move_outline_in(
+    building: dict[str, Any], seen: object, dx: object, dz: object, turns: object
+) -> dict[str, Any]:
+    """The plan with its outline shifted and turned. No room moves.
+
+    ``seen`` is the outline the move was made from. The turn is about the
+    middle of the box round it, and the shift comes after. North and the
+    anchor follow, so every corner stays at the same place on Earth.
+    """
+    plan = clean_building(building)
+    outline = plan.get(OSM_OUTLINE_KEY)
+    if outline is None:
+        raise MoveError("not_found", "The plan has no outline")
+    old = cast("list[tuple[int, int]]", _mm(outline["points"]))
+    if _mm(seen) != old:
+        raise MoveError("conflict", "The outline has changed since")
+    x, z = _number(dx, 2 * MAX_COORD), _number(dz, 2 * MAX_COORD)
+    quarter = not isinstance(turns, bool) and isinstance(turns, int)
+    if x is None or z is None or not quarter or not 0 <= cast("int", turns) <= 3:
+        raise MoveError("invalid_format", "Not a shift and quarter turns")
+    k = cast("int", turns)
+    sx, sz = round(x * 1000), round(z * 1000)
+    xs, zs = [p[0] for p in old], [p[1] for p in old]
+    cx, cz = (min(xs) + max(xs)) // 2, (min(zs) + max(zs)) // 2
+    moved = [_turned(px - cx, pz - cz, k) for px, pz in old]
+    points = [[(px + cx + sx) / 1000, (pz + cz + sz) / 1000] for px, pz in moved]
+    if any(abs(v) > MAX_COORD for point in points for v in point):
+        raise MoveError("invalid_outline", "That is off the edge of the plan")
+    north = outline.get("north")
+    north = north if isinstance(north, int | float) else plan["settings"]["north"]
+    turned_north = (north + 90 * k) % 360.0
+    if (geo := plan.get("geo")) is not None:
+        # Where the middle of the outline is on Earth, and the origin from
+        # there: measured from the house, so a long move bends nothing.
+        ((east, north_of),) = turn([(cx / 1000, cz / 1000)], north)
+        middle = Frame(geo["lat"], geo["lon"]).to_degrees(east, north_of)
+        ((east, north_of),) = turn([((cx + sx) / 1000, (cz + sz) / 1000)], turned_north)
+        lat, lon = Frame(*middle).to_degrees(-east, -north_of)
+        # Flat ground there isn't quite flat ground here: close the gap.
+        for _ in range(2):
+            gap = Frame(*middle).to_metres(*Frame(lat, lon).to_degrees(east, north_of))
+            lat, lon = Frame(lat, lon).to_degrees(-gap[0], -gap[1])
+        # Finer than a save's: move after move mustn't walk.
+        plan["geo"] = {**geo, "lat": round(lat, 9), "lon": round(lon, 9)}
+    # A north changed since is someone's own and stays.
+    if plan["settings"]["north"] == north % 360.0:
+        plan["settings"]["north"] = turned_north
+    plan[OSM_OUTLINE_KEY] = {**outline, "points": points, "north": turned_north}
     return plan
 
 

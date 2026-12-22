@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import random
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -14,7 +16,15 @@ import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.floor_plan import clean_building
 from custom_components.area_occupancy.data.neonplan import NeonPlanRead
+from custom_components.area_occupancy.data.osm_geometry import Frame, turn
+from custom_components.area_occupancy.data.osm_outline import (
+    move_outline_in,
+    outline_from_corners,
+    remove_outline_from,
+    set_outline_from,
+)
 from custom_components.area_occupancy.panel import async_register_panel
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -91,7 +101,12 @@ async def test_save_and_remove(send: Any, caplog: pytest.LogCaptureFixture) -> N
 
 async def test_only_an_admin_may(send: Any, hass_admin_user: Any) -> None:
     hass_admin_user.groups = []
-    for type_, more in ((SAVE, HOUSE), (REMOVE, {})):
+    commands: list[tuple[str, dict[str, Any]]] = [
+        (SAVE, HOUSE),
+        (REMOVE, {}),
+        (f"{DOMAIN}/floor_plan/osm_move", {"points": [], "dx": 1, "dz": 1}),
+    ]
+    for type_, more in commands:
         assert (await send(type_, **more))["error"]["code"] == "unauthorized"
 
 
@@ -158,3 +173,130 @@ async def test_under_neonplan_an_admin_is_told_a_position_is_held(
     assert result.get("location_held", False) is admin
     # A flag, never the place.
     assert "-42." not in json.dumps(result)
+
+
+MOVE = f"{DOMAIN}/floor_plan/osm_move"
+
+
+def _earth(plan: dict[str, Any], point: list[float]) -> tuple[float, float]:
+    """Where a corner of the plan is, as (latitude, longitude)."""
+    ((east, north),) = turn([(point[0], point[1])], plan["osm_outline"]["north"])
+    return Frame(plan["geo"]["lat"], plan["geo"]["lon"]).to_degrees(east, north)
+
+
+@pytest.mark.parametrize(
+    "home", [(LAT, LON), (0.0, 179.99999), (71.5, -40.0), (-55.0, -179.99999)]
+)
+def test_a_moved_and_turned_corner_stays_where_it_is_on_earth(
+    home: tuple[float, float],
+) -> None:
+    rng = random.Random(948)
+    found = outline_from_corners(
+        *home, [[0, 0], [9, 0], [9, 4], [5, 4], [5, 7.001], [0, 7.001]], False
+    )
+    assert found is not None
+    plan = set_outline_from(clean_building({}), found)
+    was = [_earth(plan, p) for p in plan["osm_outline"]["points"]]
+    north, turns_made = plan["settings"]["north"], 0
+    for _ in range(60):
+        k = rng.randrange(4)
+        turns_made += k
+        plan = move_outline_in(
+            plan,
+            plan["osm_outline"]["points"],
+            rng.uniform(-30, 30),
+            rng.uniform(-30, 30),
+            k,
+        )
+        frame = Frame(*home)
+        for point, place in zip(plan["osm_outline"]["points"], was, strict=True):
+            now = frame.to_metres(*_earth(plan, point))
+            assert math.dist(now, frame.to_metres(*place)) < 0.05
+        assert plan["settings"]["north"] == plan["osm_outline"]["north"]
+        expected = (north + 90 * turns_made) % 360
+        assert (plan["settings"]["north"] - expected + 180) % 360 - 180 == (
+            pytest.approx(0, abs=1e-6)
+        )
+
+
+def test_a_quarter_turn_is_about_the_middle_and_four_put_it_back() -> None:
+    found = outline_from_corners(
+        LAT, LON, [[0, 0], [8, 0], [8, 5.001], [0, 5.001]], False
+    )
+    assert found is not None
+    plan = set_outline_from(clean_building({}), found)
+    was = plan["osm_outline"]["points"]
+    once = move_outline_in(plan, was, 0, 0, 1)["osm_outline"]["points"]
+    xs, zs = [p[0] for p in once], [p[1] for p in once]
+    assert max(xs) - min(xs) == pytest.approx(5.001)
+    assert max(zs) - min(zs) == pytest.approx(8)
+    assert (max(xs) + min(xs)) / 2 == pytest.approx(4, abs=0.002)
+    # Clockwise on the page: the top left corner goes to the top right.
+    at = was.index(min(was))
+    assert once[at] == [max(xs), min(zs)]
+    for _ in range(4):
+        plan = move_outline_in(plan, plan["osm_outline"]["points"], 0, 0, 1)
+    # An odd millimetre in a width: the middle rounds, by no more than that.
+    for point, place in zip(plan["osm_outline"]["points"], was, strict=True):
+        assert point == pytest.approx(place, abs=0.003)
+
+
+def test_remove_after_a_turn_restores_the_north_before() -> None:
+    found = outline_from_corners(LAT, LON, HOUSE["corners"], False)
+    assert found is not None
+    plan = set_outline_from(clean_building({"settings": {"north": 33}}), found)
+    plan = move_outline_in(plan, plan["osm_outline"]["points"], 1, 1, 3)
+    assert plan["settings"]["north"] == (found.north + 270) % 360
+    removed = remove_outline_from(plan)
+    assert removed is not None
+    assert removed["settings"]["north"] == 33
+    # A north set by hand since is left alone, by a turn and by Remove.
+    plan["settings"]["north"] = 12.0
+    turned = move_outline_in(plan, plan["osm_outline"]["points"], 0, 0, 1)
+    assert turned["settings"]["north"] == 12
+    removed = remove_outline_from(turned)
+    assert removed is not None
+    assert removed["settings"]["north"] == 12
+
+
+async def test_move(send: Any) -> None:
+    assert (await send(MOVE, points=[], dx=1, dz=1))["error"]["code"] == "not_found"
+    await send(SAVE, **HOUSE)
+    start = (await send(f"{DOMAIN}/floor_plan"))["result"]["building"]
+    points = start["osm_outline"]["points"]
+    reply = await send(MOVE, points=points, dx=1.25, dz=-0.5)
+    moved = [[x + 1.25, z - 0.5] for x, z in points]
+    assert reply["result"]["outline"]["points"] == moved
+    assert reply["result"]["outline"]["attribution"]
+    building = (await send(f"{DOMAIN}/floor_plan"))["result"]["building"]
+    assert building["osm_outline"]["points"] == moved
+    assert [f["rooms"] for f in building["floors"]] == [
+        f["rooms"] for f in start["floors"]
+    ]
+    # Another admin's copy is out of date.
+    assert (await send(MOVE, points=points, dx=1, dz=0))["error"]["code"] == "conflict"
+    for bad in (
+        {"dx": "1", "dz": 0},
+        {"dx": 1},
+        {"dx": 1e12, "dz": 0},
+        {"dx": True, "dz": 0},
+        {"dx": 0, "dz": 0, "turns": 4},
+        {"dx": 0, "dz": 0, "turns": -1},
+        {"dx": 0, "dz": 0, "turns": 1.0},
+        {"dx": 0, "dz": 0, "turns": True},
+        {"dx": 0, "dz": 0, "secret": LAT},
+    ):
+        reply = await send(MOVE, points=moved, **bad)
+        assert reply["error"]["code"] == "invalid_format", bad
+        assert str(LAT) not in reply["error"]["message"]
+    reply = await send(MOVE, points=moved, dx=1500, dz=0)
+    assert reply["error"]["code"] == "invalid_outline"
+    for junk in (None, "x", [[1]], [["a", 0]], [[0, 0]] * 1000):
+        assert (await send(MOVE, points=junk, dx=1, dz=0))["error"][
+            "code"
+        ] == "conflict"
+    building = (await send(f"{DOMAIN}/floor_plan"))["result"]["building"]
+    assert building["osm_outline"]["points"] == moved
+    with _neonplan():
+        reply = await send(MOVE, points=moved, dx=1, dz=0)
+    assert reply["error"]["code"] == "read_only"

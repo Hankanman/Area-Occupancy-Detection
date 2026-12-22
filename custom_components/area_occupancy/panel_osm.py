@@ -22,6 +22,8 @@ from homeassistant.helpers.typing import VolDictType
 from .const import DOMAIN
 from .data.floor_plan import OSM_OUTLINE_KEY, outline_for_page
 from .data.osm_outline import (
+    MoveError,
+    move_outline_in,
     outline_from_corners,
     remove_outline_from,
     set_outline_from,
@@ -123,6 +125,50 @@ async def ws_osm_save(
     )
 
 
+_MOVE_SCHEMA: VolDictType = cast(
+    "VolDictType",
+    {
+        vol.Required("type"): f"{DOMAIN}/floor_plan/osm_move",
+        vol.Optional("points"): object,
+        vol.Optional("dx"): object,
+        vol.Optional("dz"): object,
+        vol.Optional("turns", default=0): object,
+        vol.Extra: object,
+    },
+)
+
+
+@websocket_command(_MOVE_SCHEMA)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_osm_move(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Line the outline up with the rooms: shift it, turn it by quarters."""
+    if not _known(connection, msg, _MOVE_SCHEMA):
+        return
+    if not await _own_plan(hass, connection, msg):
+        return
+    try:
+        async with plan_change(hass) as plan:
+            building = move_outline_in(
+                plan,
+                msg.get("points"),
+                msg.get("dx"),
+                msg.get("dz"),
+                msg["turns"],
+            )
+            await save_plan(hass, building)
+    except MoveError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(
+        msg["id"], {"outline": outline_for_page(building[OSM_OUTLINE_KEY])}
+    )
+
+
 _REMOVE_SCHEMA: VolDictType = cast(
     "VolDictType",
     {
@@ -157,4 +203,4 @@ async def ws_osm_remove(
 
 
 # Registered by panel.py with the rest of the page's commands.
-OSM_COMMANDS: Final = (ws_osm_save, ws_osm_remove)
+OSM_COMMANDS: Final = (ws_osm_save, ws_osm_move, ws_osm_remove)
