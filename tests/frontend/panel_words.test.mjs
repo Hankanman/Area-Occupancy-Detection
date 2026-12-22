@@ -109,10 +109,10 @@ test("a click outside closes a help for good, one inside doesn't", () => {
 
 test("a card's help stays open across a refresh", () => {
   const p = panel();
-  const detail = { weekly: {} };
-  assert.doesNotMatch(p._weekCard(detail), /data-key="help-week" open/);
+  p._section = "week";
+  assert.doesNotMatch(p._sectionHelp({}), /data-key="help-week" open/);
   p._open.add("help-week");
-  assert.match(p._weekCard(detail), /data-key="help-week" open/);
+  assert.match(p._sectionHelp({}), /data-key="help-week" open/);
 });
 
 /** A node that keeps its listeners and takes any child. */

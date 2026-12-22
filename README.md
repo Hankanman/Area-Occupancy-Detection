@@ -193,7 +193,7 @@ Key things to check in the logs:
 - Decay calculations.
 - Room tracker fits and engagement.
 
-The Occupancy page also shows each area's room tracker card and sensor health, which is often quicker than the logs.
+The Occupancy page also shows each area's room tracker (on the Area tab) and sensor health, which is often quicker than the logs.
 
 ## Support & Feedback
 

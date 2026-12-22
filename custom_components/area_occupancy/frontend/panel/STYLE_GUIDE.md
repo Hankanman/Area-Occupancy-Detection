@@ -150,7 +150,8 @@ the gap in the companion app. Register the panel with
 
 ### Words
 
-- **No title that repeats a tab** (the page's, or the room's on the Area tab).
+- **No title that repeats a tab** (the page's, or the room's or section's on
+  the Area tab).
   Keep it for screen readers: a `.visually-hidden` heading inside the card's
   content (not before it: HA pads `.card-content` differently when it isn't
   first).
@@ -179,6 +180,45 @@ the host (see the code above) and on `ha-top-app-bar-fixed`. The CSS then:
 - shrinks the drivers' evidence meters to 40px.
 
 The grid drops to one column on its own; that doesn't depend on `narrow`.
+
+### The Area tab
+
+`area-view.js` draws it (`areaLayoutHtml`): a column with the room's state,
+behaviour and the Settings and Sensors and rooms links, and beside it one
+section at a time (Timeline, the default; Sensors; Typical week; Room tracker;
+Details), chosen by a row of tabs (`role="tablist"`, arrows, Home and End).
+The section chosen stays across rooms and refreshes, and one a room has
+nothing for says so in a line (`emptySection`).
+
+- **The page doesn't scroll** where the screen is 560px tall or more: `fitArea`
+  gives the frame the height left under the app bar (`--area-height`), and
+  `.area-section` is the one scroller, the column only where the screen is too
+  short for it. Shorter (a phone on its side), the page scrolls.
+- **A redraw never replaces a scroller.** `updateArea` keeps the frame, the
+  column and the section, and puts the new cards in their `.area-fill`, which
+  holds its height until they have rendered. A replaced or emptied scroller
+  loses its place, flickers and drops a touch scroll. A change of room or
+  section starts at the top.
+- **Too narrow for two columns** (a panel under about 760px, by container
+  query, so a docked sidebar counts) it stacks and the page scrolls; the tabs
+  wrap.
+- A section's tab is its title: its card heading is only heard, and its help
+  sits at the end of the tabs' row (`_sectionHelp`). The timeline puts its
+  range and help in the row of its other controls (`inSection`), with "Accept
+  all 11" and Now shown only away from now.
+- A strip's name sits over the graph on a card-coloured plate, so it is kept
+  short: the room's name is dropped from it (`stripName`), except where that
+  would make two names in a room read alike. A long one is cut at the start
+  first, keeping the word that tells it from the others and any closing number
+  (`stripLabel`), with `dir="auto"` so right to left doesn't swap the parts.
+  The key and the tooltip have the whole name.
+- Links in: the Overview's "Moments to check" scrolls to "Was this right?";
+  Health opens Sensors for sensor problems, Room tracker for tracker ones.
+- Touch: tabs and links are 44px high on `(pointer: coarse)`; the tabs' hover
+  style only under `(hover: hover)`.
+- Its CSS is `areaViewCss` in `area-view.js`, adopted after the other sheets.
+- The typical week's colours run from 0% to 100% in every room, never
+  stretched to one room's own range.
 
 ## Overview contents
 
@@ -285,7 +325,7 @@ a 4px, 64px `.meter` (40px when narrow); inactive rows show it in
 
 ### Area timeline
 
-`timeline.js` draws the card at the top of the Area tab: **one graph** on a
+`timeline.js` draws the Area tab's Timeline section: **one graph** on a
 0–100% axis. The probability is the bold `--primary-color` line (the
 theme's accent; a card-coloured halo keeps it readable over the bands)
 above the dashed threshold.

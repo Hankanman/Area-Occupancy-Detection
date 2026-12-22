@@ -440,10 +440,11 @@ function bandsHtml(series, model, slot, slots) {
  */
 function stripsHtml(bandSeries, areaName, named = true) {
   const slots = bandSeries.length;
+  const names = stripNames(bandSeries.map((s) => s.sensor.name), areaName);
   return bandSeries
     .map((s, slot) => {
       const top = (slot / slots) * 100;
-      const name = named ? `<span class="strip-name">${escape(shortName(s.sensor.name, areaName))}</span>` : "";
+      const name = named ? `<span class="strip-name" dir="auto">${stripLabel(names[slot], names)}</span>` : "";
       return `<div class="strip" data-series="${s.index}" style="inset-block-start: ${top.toFixed(3)}%; height: ${(100 / slots).toFixed(3)}%">
         ${name}</div>`;
     })
@@ -542,6 +543,58 @@ export function shortName(name, areaName) {
   return areaName && text.toLowerCase().startsWith(prefix) && text.length > prefix.length
     ? text.slice(prefix.length)
     : text;
+}
+
+/**
+ * A strip's name, which sits over the graph: the room's name goes wherever it
+ * is in the sensor's ("Multisensor 1 Living Room Motion 1").
+ */
+export function stripName(name, areaName) {
+  const text = String(name ?? "");
+  if (!areaName) return text;
+  const room = areaName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`(^|\\s+)${room}(?=\\s|$)`, "gi"), "").trim() || text;
+}
+
+/** A room's strip names, the room's name kept where two would read the same. */
+function stripNames(names, areaName) {
+  let shown = names.map((name) => stripName(name, areaName));
+  // A name given back can match another's short one: look again until none do.
+  for (let changed = true; changed; ) {
+    const lower = shown.map((text) => text.toLowerCase());
+    const next = shown.map((text, i) =>
+      lower.indexOf(lower[i]) === lower.lastIndexOf(lower[i]) ? text : String(names[i] ?? "")
+    );
+    changed = next.some((text, i) => text !== shown[i]);
+    shown = next;
+  }
+  return shown;
+}
+
+/**
+ * A name in parts, so that cutting it keeps what tells it from the `others`.
+ * The start is cut first; the ending begins no later than the word that
+ * differs ("… zone 1 motion sensor") and is cut after it; a closing number
+ * or letter is never cut.
+ */
+function stripLabel(name, others) {
+  const words = name.split(/\s+/);
+  let kept = 2;
+  for (const other of others) {
+    const theirs = other.toLowerCase().split(/\s+/);
+    let same = 0;
+    while (same < words.length && words.at(-1 - same).toLowerCase() === theirs.at(-1 - same)) same++;
+    if (same < words.length) kept = Math.max(kept, same + 1);
+  }
+  let head = words.slice(0, -kept).join(" ");
+  // Too short to be worth cutting.
+  if (head.length < 5) head = "";
+  let tail = head ? ` ${words.slice(-kept).join(" ")}` : name;
+  const [, rest, end] = /^(.*\S)(\s+\S{1,3})$/.exec(tail) ?? [];
+  if (end) tail = rest;
+  if (!head && !end) return escape(name);
+  const part = (cls, text) => (text ? `<span class="strip-${cls}">${escape(text)}</span>` : "");
+  return part("head", head) + part("tail", tail) + part("end", end);
 }
 
 const swatch = (series) =>

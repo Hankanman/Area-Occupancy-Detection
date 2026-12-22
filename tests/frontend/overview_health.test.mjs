@@ -191,7 +191,7 @@ test("the rooms' names have a column of their own, leaving the plot's data clear
   // A chart without toggles, as on the Area tab, keeps its names on the strips.
   p._seriesChoices = {};
   const plain = p._timelineCard(p._timelineSource(), {});
-  assert.match(plain, /class="strip-name">Study</);
+  assert.match(plain, /class="strip-name"[^>]*>Study</);
   assert.doesNotMatch(plain, /strip-names|class="lanes"/);
 });
 
