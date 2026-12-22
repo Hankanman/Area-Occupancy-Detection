@@ -160,7 +160,8 @@ export function renderSketch(el) {
       : "";
     return `
         <section class="floor" ${view.section(floor.floor_id)}>
-          ${title}
+          <div class="floor-head">${title}</div>
+          <div class="floor-body">
           <div class="scroller">
             <div class="plan" data-floor="${escape(floor.floor_id)}" data-width="${width}" data-height="${height}" style="width:${width}px; height:${height}px">
               <svg class="links" width="${width}" height="${height}" aria-hidden="true">${lines.join("")}</svg>
@@ -168,6 +169,7 @@ export function renderSketch(el) {
               ${handles ? `<svg class="links handles" width="${width}" height="${height}" aria-hidden="true">${handles}</svg>` : ""}
               <svg class="links pulses" width="${width}" height="${height}" aria-hidden="true"></svg>
             </div>
+          </div>
           </div>
         </section>`;
   });

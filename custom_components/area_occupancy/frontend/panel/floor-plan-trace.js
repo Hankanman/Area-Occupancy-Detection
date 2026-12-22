@@ -546,15 +546,17 @@ export const traceLayer = {
   title(el, floor) {
     if (!editable(el)) return "";
     const here = on(el, floor.id);
+    // On another floor: why its rooms don't answer, and the way back.
+    if (el._trace && !here) {
+      const name = el._floors?.find((f) => f.id === el._trace.floor)?.name || "another floor";
+      const notice = `<span class="trace-elsewhere">You're drawing a room on ${escape(name)}.
+        <button type="button" class="floor-action" data-trace="show">Show it</button></span>`;
+      // With no corner yet there's nothing to lose: a drawing can start here.
+      // While one is being saved, the button shows as out of use.
+      if (el._trace.points.length && !waiting(el)) return notice;
+      return `${notice}<button type="button" class="floor-action" data-trace="start" data-floor-id="${escape(floor.id)}"${waiting(el) ? " disabled" : ""}>Draw a room</button>`;
+    }
     return `<button type="button" class="floor-action" data-trace="${here ? "stop" : "start"}" data-floor-id="${escape(floor.id)}"${waiting(el) ? " disabled" : ""}>${here ? "Stop drawing" : "Draw a room"}</button>`;
-  },
-  /** On the other floors, why their rooms don't answer, and the way back. */
-  above(el, floor) {
-    const trace = el._trace;
-    if (!trace || !editable(el) || trace.floor === floor.id) return "";
-    const name = el._floors?.find((f) => f.id === trace.floor)?.name || "another floor";
-    return `<div class="trace-elsewhere">You're drawing a room on ${escape(name)}.
-      <button type="button" class="floor-action" data-trace="show">Show it</button></div>`;
   },
   below: panel,
   click: onClick,

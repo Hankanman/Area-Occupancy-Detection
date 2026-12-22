@@ -128,13 +128,13 @@ function subject(el) {
 export const isShown = (el, floorId) => !el._floor || floorId === el._floor;
 
 /**
- * The bar over the plans belongs to its room's floor: gone while another is
- * shown, with what's typed in it kept.
+ * The bar over the plans belongs to its room's floor: out of sight while
+ * another is shown, keeping its place (and what's typed in it).
  */
 export function hideElsewhere(el) {
   const floor = subject(el);
   for (const bar of el.shadowRoot.querySelectorAll(".editor:not(.trace-panel, .picture-panel, .moving)")) {
-    bar.style.display = floor && floor !== el._floor ? "none" : "";
+    bar.style.visibility = floor && floor !== el._floor ? "hidden" : "";
   }
 }
 

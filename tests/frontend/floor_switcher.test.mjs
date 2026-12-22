@@ -5,6 +5,12 @@ import test from "node:test";
 
 const PANEL = "../../custom_components/area_occupancy/frontend/panel";
 globalThis.CSS ??= { escape: (v) => v };
+let styles = "";
+globalThis.CSSStyleSheet ??= class {
+  replaceSync(text) {
+    styles += text;
+  }
+};
 globalThis.HTMLElement ??= class {};
 globalThis.requestAnimationFrame ??= (run) => setImmediate(run);
 const { STORE, chooseFloor, fitScale, floorKey, floorsUpdate, hideElsewhere, houseMiddle, placeView, showFloor, viewScrolled } = await import(`${PANEL}/floor-plan-floors.js`);
@@ -157,10 +163,10 @@ test("arrow keys, Home and End flip, keep the scroll and leave the bar with its 
   assert.equal(tabs[0].focused, true);
   assert.equal(scrollers.u.scrollLeft, 120);
   // The room picked is downstairs: its bar is out of sight, and still picked.
-  assert.equal(bar.style.display, "none");
+  assert.equal(bar.style.visibility, "hidden");
   press(0, "End");
   assert.equal(el._floor, "g");
-  assert.equal(bar.style.display, "");
+  assert.equal(bar.style.visibility, "");
   assert.equal(el._outlineRoom, "kitchen");
   press(1, "Home");
   assert.equal(el._floor, "u");
@@ -368,11 +374,32 @@ test("another floor says where the room is being drawn, and goes back to it", ()
   const { el, panels } = card();
   Object.assign(el, { _trace: { floor: "g", points: square(0, 0), rooms: [] }, _floor: "u" });
   panels[1].hidden = true;
-  assert.match(traceLayer.above(el, { id: "u" }), /You're drawing a room on g\.[\s\S]*data-trace="show"/);
-  assert.equal(traceLayer.above(el, { id: "g" }), "");
+  const notice = /You're drawing a room on g\.[\s\S]*data-trace="show"/;
+  assert.match(traceLayer.title(el, { id: "u" }), notice);
+  assert.doesNotMatch(traceLayer.title(el, { id: "u" }), /data-trace="start"/);
+  assert.doesNotMatch(traceLayer.title(el, { id: "g" }), notice);
+  // No corner yet: a drawing can still start on this floor instead.
+  el._trace.points = [];
+  assert.match(traceLayer.title(el, { id: "u" }), /data-trace="start"/);
+  el._trace.points = square(0, 0);
   let focused = false;
   el.shadowRoot.querySelector = (selector) => (selector === '[data-trace="surface"]' ? { focus: () => (focused = true) } : null);
   const button = { closest: (selector) => (selector === "[data-trace]" ? { dataset: { trace: "show" } } : null) };
   traceLayer.click(el, { target: button });
   assert.deepEqual([el._floor, focused, el._trace.points.length], ["g", true, 4]);
+});
+
+const { planStyle } = await import(`${PANEL}/floor-plan-styles.js`);
+
+test("every floor lies in one place, so a flip moves nothing", () => {
+  // The hidden floors keep their size, unseen, and share the rows above the
+  // plan: the tallest sets where every plan starts.
+  const css = styles.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.ok(planStyle);
+  assert.match(css, /\.floor \{ grid-area: 1 \/ 1 \/ span 2;[^}]*grid-template-rows: subgrid/);
+  assert.match(css, /\.floor\[hidden\] \{ display: grid; visibility: hidden; \}/);
+  const { html } = drawn({ _outlines: true, _floor: "u", _trace: { floor: "g", points: square(0, 0), rooms: ["kitchen"], free: [] } });
+  assert.equal(html.match(/<div class="floor-head">/g).length, 2);
+  // The notice is in the title row, beside the floor's name.
+  assert.match(html, /<div class="floor-title">First(?:(?!<\/div>)[\s\S])*You're drawing a room on Ground\./);
 });

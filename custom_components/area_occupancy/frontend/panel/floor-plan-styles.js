@@ -23,7 +23,11 @@ export const planStyle = sheet(`
 /* One floor at a time (#940): its switcher beside it, top floor at the top,
    or in a row above it on a narrow card. */
 .floor-view { display: flex; align-items: flex-start; gap: var(--ha-space-3, 12px); }
-.floors { flex: 1; min-width: 0; }
+/* Every floor lies in one place, the others unseen: the tallest head among
+   them sets where all the plans start, so a flip moves nothing. */
+.floors { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+.floor { grid-area: 1 / 1 / span 2; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; }
+.floor[hidden] { display: grid; visibility: hidden; }
 .floor-tabs { display: flex; flex-direction: column; gap: var(--ha-space-1, 4px); flex: none; max-width: 14em; }
 .floor-tab { font: inherit; font-size: var(--ha-font-size-m, 14px); display: flex; align-items: center; gap: var(--ha-space-2, 8px);
   min-height: 44px; min-width: 44px; padding: 4px 8px 4px 12px; cursor: pointer; text-align: start;
@@ -58,7 +62,7 @@ export const planStyle = sheet(`
   min-height: 32px; padding: 4px 8px; cursor: pointer; border: 0; background: none; color: var(--primary-color);
   border-radius: var(--ha-border-radius-sm, 4px); }
 .floor-action:disabled { opacity: 0.5; cursor: default; }
-.trace-elsewhere { font-size: var(--ha-font-size-m, 14px); color: var(--secondary-text-color); margin-block-end: var(--ha-space-2, 8px); }
+.trace-elsewhere { font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-normal, 400); color: var(--secondary-text-color); }
 .floor-action:hover:enabled { background: var(--secondary-background-color); }
 .floor-action:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 .floor-title:has(.resketch) { flex-wrap: wrap; }

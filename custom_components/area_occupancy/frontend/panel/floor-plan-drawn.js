@@ -114,8 +114,8 @@ export function renderDrawn(el) {
     (el._above ??= new Map()).set(floor.id, stands);
     return `
         <section class="floor" ${shown.section(floor.id)}>
-          ${title}
-          ${stands}
+          <div class="floor-head">${title}${stands}</div>
+          <div class="floor-body">
           <div class="scroller">
             <div class="plan${el._osmMove ? " osm-moving" : ""}" data-floor="${escape(floor.id)}" data-width="${width}" data-height="${height}" style="width:${width}px; height:${height}px">
               <svg class="drawn${floor.picture && !floor.picture.hidden ? ` with-picture${el._pic?.open === floor.id ? " tracing" : ""}` : ""}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
@@ -129,6 +129,7 @@ export function renderDrawn(el) {
             </div>
           </div>
           ${DRAWN_LAYERS.map((layer) => layer.below?.(el, floor) ?? "").join("")}
+          </div>
         </section>`;
   });
   const listed = missing.length
