@@ -114,6 +114,8 @@ Pitfalls:
 
 ## Consumers of AOD
 
+Writing a template or another integration on top of AOD? See [For integrations and templates](../technical/for-integrations.md) for what you can rely on.
+
 ### Adaptive Lighting
 
 **Adds:** sleep lighting when you're asleep, and no adapting in empty rooms. **Direction:** AOD to [Adaptive Lighting](https://github.com/basnijholt/adaptive-lighting).
