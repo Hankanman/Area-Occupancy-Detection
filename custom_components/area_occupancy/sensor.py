@@ -311,7 +311,9 @@ class EvidenceSensor(AreaOccupancySensorBase):
                         "weight": entity.weight,
                         "state": entity.state,
                         "decaying": entity.decay.is_decaying,
-                        "decay_factor": entity.decay.decay_factor,
+                        # In tenths: the exact factor moves every tick, and each
+                        # change sends the whole list to every open page (#1042).
+                        "decay_factor": round(entity.decay.decay_factor, 1),
                         "health_status": _health_status(
                             entity.entity_id, entity.type.input_type
                         ),
