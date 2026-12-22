@@ -2934,11 +2934,12 @@ class AreaOccupancyPanel extends HTMLElement {
       const reply = await (typeof message === "function" ? message() : this._hass.callWS(message));
       kept?.(reply);
     } catch (err) {
+      const text = connectionLost(err) ? "The connection to Home Assistant dropped. Check the plan, then try again." : errorText(err);
       // A caller that shows the refusal itself says so with true.
-      if (refused?.(errorText(err), err) !== true) {
+      if (refused?.(text, err) !== true) {
         // A change to one room is replaced by a later one; nothing else is.
         const replaced = message.type === FLOOR_PLAN_OUTLINE && Boolean(message.room_id);
-        this._planElement()?.outlineRefused(errorText(err), seq, !replaced);
+        this._planElement()?.outlineRefused(text, seq, !replaced);
       }
     } finally {
       state.saving -= 1;

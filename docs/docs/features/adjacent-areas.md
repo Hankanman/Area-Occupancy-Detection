@@ -111,9 +111,9 @@ While a picture is showing, administrators see the plan drawn as it is rather th
 
 #### Drawing a room by its corners
 
-While the plan is edited, **Draw a room** beside a floor's name lets you trace a room, over a picture or without one. Press each corner in turn: a line follows the pointer and shows the wall's length. Walls stay square to the one before, and corners line up with walls and corners already there; hold **Shift** for any angle. Press the first corner, double-click or press Enter to finish. **Backspace** takes back the last corner and **Escape** stops.
+While the plan is edited, **Draw a room** beside a floor's name lets you trace a room, over a picture or without one. Press each corner in turn: a line follows the pointer and shows the wall's length. Walls stay square to the one before, and corners line up with walls and corners already there; hold **Shift** for any angle. Press the first corner, double-click or press Enter to finish; if the closing wall is then slightly off square, the last corner slides along its wall (up to half a metre, never one placed with Shift), and otherwise you're told the last wall is slanted. **Backspace** takes back the last corner and **Escape** stops.
 
-Then say what it is: an area that has no room yet, or a name for a room without an area. An area whose room on that floor is still the automatic sketch's can be picked too; the outline you drew replaces it, and its doors and windows move with its walls. If the outline overlaps another room, or can't be kept for another reason, your corners stay and the page says why.
+Then say what it is: an area that has no room yet, or a name for a room without an area. An area whose room on that floor isn't measured yet can be picked too; the outline you drew replaces it. Its doors and windows move with its walls; placed devices stay where they are, and you're told how many will be outside. If the outline overlaps another room, or can't be kept for another reason, your corners stay and the page says why.
 
 By touch, each tap is a corner and swiping still scrolls. With the keyboard, move the crosshair with the arrow keys (finer with Shift) and press Enter to place a corner; Enter again on the last corner, or on the first, finishes.
 

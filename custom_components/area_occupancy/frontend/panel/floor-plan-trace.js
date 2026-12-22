@@ -5,12 +5,13 @@
 //
 // The state is el._trace, which goes with the selection to the element that
 // replaces this one: {floor, rooms (ids there at the start), points and
-// cursor (metres), closed, what (the choice made), name, note, seq, sent}.
+// free (which corners were placed with Shift), cursor (metres), closed, what
+// (the choice made), name, note, seq, sent}.
 
 import { keptFloors, metres, nextSave } from "./floor-plan-outline.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
 import { FINE, GRID, snapTo, wallLines } from "./outline-edit.js";
-import { bounds, notOnPlan } from "./plan-geometry.js";
+import { bounds, contains, edgeDistance, notOnPlan } from "./plan-geometry.js";
 import { planFloor } from "./room-edit.js";
 
 /** A press this close to a corner (screen pixels) is that corner. */
@@ -21,6 +22,14 @@ const DOUBLE_MS = 450;
 const STEP = 0.1;
 /** Room round a floor's rooms to draw the next one in (metres). */
 const SPACE = 3;
+/** How far the last corner slides to square up the closing wall (metres). */
+const SLIDE = 0.5;
+/** The server's own limit on a room's corners. */
+const MAX_CORNERS = 200;
+/** A device this near a wall counts as in the room (metres). */
+const ON_WALL = 0.05;
+/** What's on the plan that no key or press reaches while a room is drawn. */
+const UNDER = ".room, .o-wall, .o-corner, .o-opening";
 
 const mm = (v) => Math.round(v * 1000) / 1000 + 0;
 const equal = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
@@ -47,6 +56,45 @@ export const wallTo = (points, to) => {
   const last = points[points.length - 1];
   return last && to ? `${Math.hypot(to[0] - last[0], to[1] - last[1]).toFixed(2)} m` : "";
 };
+
+const level = (a, b) => Math.abs(a[1] - b[1]) < 1e-6;
+const upright = (a, b) => Math.abs(a[0] - b[0]) < 1e-6;
+
+/** Whether the wall that closes the outline is at an angle. */
+export const slanted = (points) => points.length > 2 && !level(points[0], points[points.length - 1]) && !upright(points[0], points[points.length - 1]);
+
+/**
+ * The corners with the last one slid along its own wall, to square up the
+ * closing one. Left alone when that's too far, when its wall is at an angle,
+ * or when it was placed freely (`free`).
+ */
+export function squared(points, free = false) {
+  if (free || !slanted(points)) return points;
+  const [first, before, last] = [points[0], points[points.length - 2], points[points.length - 1]];
+  const axis = level(before, last) ? 0 : upright(before, last) ? 1 : null;
+  if (axis === null || Math.abs(last[axis] - first[axis]) > SLIDE) return points;
+  const to = last.map((v, i) => (i === axis ? first[i] : v));
+  return points.some((p) => equal(p, to)) ? points : [...points.slice(0, -1), to];
+}
+
+/** How many devices are in the room as it is that the new outline leaves out. */
+export function leftOutside(placements, floorId, was, now) {
+  const inside = (points, p) => contains(points, p.x, p.z) || edgeDistance(points, p.x, p.z) <= ON_WALL;
+  return (placements || []).filter((p) => p.floor_id === floorId && inside(was, p) && !inside(now, p)).length;
+}
+
+/** A choice made that the plan no longer offers: back to none, and said. */
+export function recheck(trace, plan) {
+  if (!trace.what) return;
+  const { off, redraw } = choicesFor(plan, trace.floor);
+  if ([...off.map((a) => `area:${a.area_id}`), ...redraw.map((r) => `room:${r.id}`)].includes(trace.what)) return;
+  Object.assign(trace, { what: "", note: "The area you chose isn't free any more. Choose another, or type a name." });
+}
+
+/** Whether the outline sent is on the plan: its reply may have found no one. */
+export const kept = (trace, plan) =>
+  Boolean(trace.sent) &&
+  (planFloor(plan.building, trace.floor)?.rooms || []).some((r) => r.points.length === trace.points.length && r.points.every((p, i) => equal(p, trace.points[i])));
 
 /**
  * What a traced outline can be on a floor: the areas with no room yet that
@@ -103,6 +151,7 @@ export function stop(el, note = "") {
 
 const editable = (el) => Boolean(el._outlines) && el._plan?.source !== "neonplan";
 const on = (el, floorId) => (el._trace?.floor === floorId ? el._trace : null);
+/** Sent, with no answer and no new plan since: nothing else may be done to it. */
 const waiting = (el) => Boolean(el._trace?.sent) && el._trace.sent === el._plan;
 const rooms = (el) => keptFloors(el).find((f) => f.id === el._trace.floor)?.rooms || [];
 
@@ -134,8 +183,10 @@ function start(el, floorId) {
   el._outlineCorner = el._outlineWall = el._opening = el._openingDraft = null;
   el._pic = {};
   el._note = "";
+  // A reply still on its way for an earlier change isn't this drawing's.
+  nextSave(el);
   const floor = keptFloors(el).find((f) => f.id === floorId) ?? planFloor(el._plan.building, floorId);
-  el._trace = { floor: floorId, rooms: (floor?.rooms || []).map((r) => r.id), points: [], cursor: null, closed: false, what: "", name: "" };
+  el._trace = { floor: floorId, rooms: (floor?.rooms || []).map((r) => r.id), points: [], free: [], cursor: null, closed: false, what: "", name: "" };
   redraw(el, SURFACE, "Drawing a room. Press each corner in turn.");
 }
 
@@ -147,8 +198,13 @@ function close(el) {
     redraw(el, SURFACE);
     return;
   }
-  Object.assign(trace, { closed: true, cursor: null, note: "" });
+  Object.assign(trace, { closed: true, cursor: null, note: "", points: squared(trace.points, trace.free[trace.points.length - 1]) });
   redraw(el, 'select[name="trace-what"]', `${trace.points.length} corners. Now choose what the room is.`);
+  // The bar may be a screen's height down: bring it, and what has focus, up.
+  setTimeout(() => {
+    const behavior = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    el.shadowRoot.querySelector(".trace-panel")?.scrollIntoView?.({ block: "nearest", behavior });
+  });
 }
 
 /** A corner at `at`, or the outline closed if that's where it is. */
@@ -157,9 +213,15 @@ function place(el, at, free) {
   const to = aim(el, at, free);
   const { points } = trace;
   if (points.length >= 3 && equal(to, points[0])) return close(el);
-  if (points.length && equal(to, points[points.length - 1])) return undefined;
+  const full = points.length >= MAX_CORNERS;
+  if (full || points.some((p) => equal(p, to))) {
+    trace.note = full ? `A room can have at most ${MAX_CORNERS} corners. Finish it, or take some back.` : "There's a corner there already.";
+    redraw(el, SURFACE, trace.note);
+    return undefined;
+  }
   const length = wallTo(points, to);
   trace.points = [...points, to];
+  trace.free = [...trace.free.slice(0, points.length), free];
   trace.cursor &&= to;
   trace.note = "";
   redraw(el, SURFACE, `Corner ${trace.points.length} placed.${length ? ` Wall ${length}.` : ""}`);
@@ -245,9 +307,13 @@ function onClick(el, event) {
     } else place(el, at, event.shiftKey);
     return true;
   }
+  // Rooms, walls and doors on any floor are out of reach while drawing.
+  if (trace && event.target.closest?.(UNDER)) return true;
   const button = event.target.closest?.("[data-trace]");
   if (!button) return Boolean(event.target.closest?.(".trace-panel"));
   const action = button.dataset.trace;
+  // Until the answer is in, the drawing sent stays as it is.
+  if (waiting(el)) return true;
   if (action === "start") start(el, button.dataset.floorId);
   else if (!trace) return true;
   else if (action === "stop") {
@@ -268,8 +334,13 @@ function onKey(el, event) {
   const surface = event.target.closest?.(SURFACE);
   if (event.key === "Escape") {
     event.preventDefault();
+    if (waiting(el)) return true;
     stop(el);
     el._renderDrawn();
+  } else if (event.target.closest?.(UNDER)) {
+    // Tab still moves on; no other key acts on what's under the drawing.
+    if (event.key === "Tab") return false;
+    event.preventDefault();
   } else if (event.key === "Backspace" && !typing) {
     event.preventDefault();
     takeBack(el);
@@ -366,7 +437,8 @@ const option = (value, label, chosen) => `<option value="${escape(value)}"${valu
 function panel(el, floor) {
   const trace = on(el, floor.id);
   if (!trace || !editable(el)) return "";
-  const button = (action, label, plain = true) => `<button type="button"${plain ? ' class="plain"' : ""} data-trace="${action}">${label}</button>`;
+  const held = waiting(el) ? " disabled" : "";
+  const button = (action, label, plain = true) => `<button type="button"${plain ? ' class="plain"' : ""} data-trace="${action}"${held}>${label}</button>`;
   const n = trace.points.length;
   let body;
   if (!trace.closed) {
@@ -378,15 +450,18 @@ function panel(el, floor) {
   } else {
     const { off, redraw: again } = choicesFor(el._plan, floor.id);
     const picked = again.find((r) => `room:${r.id}` === trace.what);
+    const outside = picked ? leftOutside(el._plan.placements, planFloor(el._plan.building, floor.id)?.id, planFloor(el._plan.building, floor.id)?.rooms.find((r) => r.id === picked.id).points, trace.points) : 0;
+    const devices = outside ? ` ${outside} device${outside === 1 ? "" : "s"} will be outside it.` : "";
     const group = (label, options) => (options ? `<optgroup label="${label}">${options}</optgroup>` : "");
     body = `<div class="what">What is this room?</div>
       <label>Area<select name="trace-what">
         ${option("", "A room without an area", trace.what)}
         ${group("Not on the plan yet", off.map((a) => option(`area:${a.area_id}`, a.area_name, trace.what)).join(""))}
-        ${group("Redraw a sketched room", again.map((r) => option(`room:${r.id}`, r.name, trace.what)).join(""))}
+        ${group("Redraw a room not measured yet", again.map((r) => option(`room:${r.id}`, r.name, trace.what)).join(""))}
       </select></label>
       ${trace.what ? "" : `<label>Name<input name="trace-name" type="text" maxlength="100" value="${escape(trace.name)}"></label>`}
-      ${picked ? `<span class="hint replaces">${escape(`${picked.name} already has a room here, from the sketch. This outline replaces it; its doors and windows move with its walls.`)}</span>` : ""}
+      ${picked ? `<span class="hint replaces">${escape(`${picked.name} already has a room here. This outline replaces it; its doors and windows move with its walls.${devices}`)}</span>` : ""}
+      ${slanted(trace.points) ? `<span class="hint slant">The last wall is slanted.</span>` : ""}
       ${button("add", picked ? "Replace its outline" : "Add room", false)}${button("back", "Back to drawing")}${button("stop", "Stop")}`;
   }
   return `<div class="editor trace-panel" role="group" tabindex="-1" aria-label="${escape(`Drawing a room on ${floor.name || "the plan"}`)}">
@@ -405,10 +480,15 @@ export const traceLayer = {
     return trace.rooms.length ? [[b.minX - SPACE, b.minZ - SPACE], [b.maxX + SPACE, b.maxZ + SPACE]] : [];
   },
   svg: drawing,
+  /** Out of Tab's way, as out of the pointer's, while a room is drawn. */
+  update(el) {
+    if (!el._trace || !editable(el)) return;
+    for (const node of el.shadowRoot.querySelectorAll(".room[tabindex], .o-opening[tabindex]")) node.removeAttribute("tabindex");
+  },
   title(el, floor) {
     if (!editable(el)) return "";
     const here = on(el, floor.id);
-    return `<button type="button" class="floor-action" data-trace="${here ? "stop" : "start"}" data-floor-id="${escape(floor.id)}">${here ? "Stop drawing" : "Draw a room"}</button>`;
+    return `<button type="button" class="floor-action" data-trace="${here ? "stop" : "start"}" data-floor-id="${escape(floor.id)}"${waiting(el) ? " disabled" : ""}>${here ? "Stop drawing" : "Draw a room"}</button>`;
   },
   below: panel,
   click: onClick,
@@ -417,5 +497,5 @@ export const traceLayer = {
   key: onKey,
   move: onMove,
   // A press on the drawing is its own: no room or handle under it drags.
-  pointerdown: (el, event) => Boolean(el._trace && event.target.closest?.(SURFACE)),
+  pointerdown: (el, event) => Boolean(el._trace && event.target.closest?.(`${SURFACE}, ${UNDER}`)),
 };

@@ -247,9 +247,10 @@ svg.drawn { display: block; overflow: visible; }
 .trace .t-corner.first { fill: var(--card-background-color, #fff); stroke: var(--primary-color); stroke-width: 2.5; }
 .trace .t-length { font-size: calc(13px * var(--unzoom, 1)); font-weight: 700; fill: var(--primary-color); text-anchor: middle; pointer-events: none;
   paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 4px; }
-.trace-panel { margin-block: var(--ha-space-2, 8px) 0; }
+/* At the window's foot while its floor is on screen: nothing above moves. */
+.trace-panel { margin-block: var(--ha-space-2, 8px) 0; position: sticky; inset-block-end: 0; z-index: 3; background: var(--card-background-color, #fff); }
 .trace-panel .what { flex-direction: column; align-items: flex-start; gap: 2px; }
-.trace-panel .replaces { flex-basis: 100%; }
+.trace-panel .replaces, .trace-panel .slant { flex-basis: 100%; }
 .trace-note { flex-basis: 100%; color: var(--error-color, #db4437); }
 .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* A picture of the real plan under the floor (#941): the rooms let it show. */

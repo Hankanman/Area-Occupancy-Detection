@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const PANEL = "../../custom_components/area_occupancy/frontend/panel";
-const { choicesFor, ended, nextCorner, tracedRoom, traceLayer } = await import(`${PANEL}/floor-plan-trace.js`);
+const { choicesFor, ended, kept, leftOutside, nextCorner, recheck, slanted, squared, tracedRoom, traceLayer } = await import(`${PANEL}/floor-plan-trace.js`);
 const none = { xs: [], zs: [] };
 
 globalThis.CSS = { escape: (v) => v };
@@ -162,7 +162,7 @@ test("what is sent for an area, a redrawn room and a named one", () => {
 test("it's sent once by the outline editor's event, and says what a redraw replaces", () => {
   const el = element(closed({ what: "room:k" }));
   const html = traceLayer.below(el, { id: "g", name: "Ground" });
-  assert.match(html, /Kitchen already has a room here, from the sketch\. This outline replaces it/);
+  assert.match(html, /Kitchen already has a room here\. This outline replaces it/);
   assert.match(html, /&lt;Office&gt;/);
   button(el, "add");
   button(el, "add");
@@ -251,4 +251,136 @@ test("the corners survive a new element and a new plan; a refusal keeps them and
   to._trace = closed({ seq: 8 });
   to.roomSaved("x", 8);
   assert.equal(to._trace, null);
+});
+
+// --- From the review (#942) ---
+
+test("closing slides the last corner along its wall to square the closing one", () => {
+  const found = [[7, 0], [9, 0], [9, 1.5], [7.2, 1.5]];
+  assert.deepEqual(squared(found).at(-1), [7, 1.5]);
+  // Not a corner placed with Shift, nor one more than half a metre out.
+  assert.equal(squared(found, true), found);
+  const far = [[7, 0], [9, 0], [9, 1.5], [7.6, 1.5]];
+  assert.equal(squared(far), far);
+  // An upright own wall slides the other way.
+  assert.deepEqual(squared([[0, 0], [0, 2], [2, 2], [2, 0.3]]).at(-1), [2, 0]);
+  const el = element(closed({ points: far }));
+  assert.match(traceLayer.below(el, { id: "g" }), /The last wall is slanted/);
+  el._trace.points = [[7, 0], [9, 0], [9, 1.5], [7, 1.5]];
+  assert.doesNotMatch(traceLayer.below(el, { id: "g" }), /slanted/);
+  assert.equal(slanted(el._trace.points), false);
+});
+
+test("pressed closed, the last corner slides, unless it was placed with Shift", () => {
+  for (const [shiftKey, x] of [[false, 0], [true, 0.3]]) {
+    const el = fresh();
+    for (const [a, b] of [[0, 3], [2, 3], [2, 5]]) press(el, a, b);
+    press(el, 0.3, 5, { shiftKey });
+    press(el, 0, 3);
+    assert.deepEqual([el._trace.closed, el._trace.points.at(-1)], [true, [x, 5]]);
+  }
+});
+
+test("a corner on any earlier one is refused, and there are 200 at most", () => {
+  const el = fresh();
+  for (const [x, z] of [[0, 3], [2, 3], [2, 5]]) press(el, x, z);
+  press(el, 2, 3);
+  assert.equal(el._trace.points.length, 3);
+  assert.match(el._trace.note, /already/);
+  el._trace.points = Array.from({ length: 200 }, (_, i) => [i, 3]);
+  press(el, 5, 9);
+  assert.equal(el._trace.points.length, 200);
+  assert.match(el._trace.note, /at most 200 corners/);
+});
+
+test("a chosen area another admin takes goes back to none, with the name box and why", () => {
+  const plan = PLAN();
+  const trace = closed({ what: "area:a" });
+  recheck(trace, plan);
+  assert.equal(trace.what, "area:a");
+  plan.building.floors[0].rooms.push(room("a", "a", [[20, 0], [21, 0], [21, 1]]));
+  recheck(trace, plan);
+  assert.equal(trace.what, "");
+  assert.match(trace.note, /isn't free any more/);
+  const el = element(trace);
+  el._plan = plan;
+  assert.match(traceLayer.below(el, { id: "g" }), /name="trace-name"/);
+});
+
+test("replacing a room says how many of its devices will be outside", () => {
+  const placements = [
+    { floor_id: "g", x: 0.5, z: 0.5 }, // stays inside
+    { floor_id: "g", x: 1.8, z: 1.8 }, // left out
+    { floor_id: "g", x: 2, z: 1 }, // on its wall, left out
+    { floor_id: "g", x: 9, z: 9 }, // never in it
+    { floor_id: "up", x: 1.8, z: 1.8 },
+  ];
+  const now = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  assert.equal(leftOutside(placements, "g", square, now), 2);
+  const el = element(closed({ what: "room:k", points: now }));
+  el._plan.placements = placements;
+  assert.match(traceLayer.below(el, { id: "g" }), /2 devices will be outside it/);
+  el._plan.placements = placements.slice(0, 2);
+  assert.match(traceLayer.below(el, { id: "g" }), /1 device will be outside it/);
+  el._plan.placements = [];
+  assert.doesNotMatch(traceLayer.below(el, { id: "g" }), /outside it/);
+});
+
+test("while it's saving, neither Stop, Escape nor another drawing drops it", () => {
+  const el = element(closed({ what: "area:a" }));
+  button(el, "add");
+  assert.match(traceLayer.below(el, { id: "g" }), /data-trace="stop" disabled/);
+  assert.match(traceLayer.title(el, { id: "up" }), / disabled>/);
+  const sent = el._trace;
+  button(el, "stop");
+  button(el, "back");
+  button(el, "start", "up");
+  key(el, "Escape");
+  assert.equal(el._trace, sent);
+  assert.equal(sent.closed, true);
+});
+
+test("a drawing's reply that found no one is read off the plan", () => {
+  const plan = PLAN();
+  const trace = closed({ sent: {}, points: square });
+  assert.equal(kept(trace, plan), true);
+  assert.equal(kept({ ...trace, sent: null }, plan), false);
+  assert.equal(kept({ ...trace, points: outline }, plan), false);
+});
+
+test("a late reply never touches a newer drawing", async () => {
+  const Plan = await elements();
+  const el = Object.assign(new Plan(), { _render() {}, _outlines: true, _saveSeq: 3 });
+  el._trace = closed({ seq: undefined });
+  el.roomSaved("x", 3);
+  assert.equal(el._trace.floor, "g");
+  assert.equal(el._selectAfter, null);
+});
+
+test("nothing under the drawing takes a key or a press, and Tab passes it by", () => {
+  const el = fresh();
+  const list = ".room, .o-wall, .o-corner, .o-opening";
+  const under = (extra) => on({ [list]: {}, [`${SURFACE}, ${list}`]: {} }, extra);
+  for (const k of ["Enter", " ", "ArrowLeft", "Backspace", "Delete"]) assert.equal(traceLayer.key(el, under({ key: k })), true);
+  assert.equal(traceLayer.key(el, under({ key: "Tab" })), false);
+  assert.equal(traceLayer.click(el, under()), true);
+  assert.equal(traceLayer.pointerdown(el, under()), true);
+  const gone = [];
+  el.shadowRoot.querySelectorAll = () => [{ removeAttribute: (name) => gone.push(name) }];
+  traceLayer.update(el);
+  assert.deepEqual(gone, ["tabindex"]);
+});
+
+test("a lost connection is said in words to whoever shows the refusal", async () => {
+  await elements();
+  const Page = (globalThis.customElements.get("area-occupancy-panel") ?? (await import(`${PANEL}/area-occupancy-panel.js`), globalThis.customElements.get("area-occupancy-panel")));
+  let said;
+  const page = {
+    _plan: {},
+    _hass: { callWS: async () => Promise.reject({ type: "result", success: false, error: { code: 3 } }) },
+    _planElement: () => ({ outlineRefused: (text) => (said = text) }),
+    _fetchPlan() {},
+  };
+  await Page.prototype._changePlan.call(page, { type: "x" }, 1);
+  assert.match(said, /connection to Home Assistant dropped/);
 });

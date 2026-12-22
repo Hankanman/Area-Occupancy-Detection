@@ -23,7 +23,7 @@
 
 import { toSaved } from "./floor-layout.js";
 import { layoutHandles } from "./floor-plan-coverage.js";
-import { ended, stop } from "./floor-plan-trace.js";
+import { ended, kept, recheck, stop } from "./floor-plan-trace.js";
 import { drawnEvent, drawnStates, drawnUpdate, renderDrawn } from "./floor-plan-drawn.js";
 import { focusedHandle } from "./floor-plan-outline.js";
 import { ROW_GAP_PX, centre, roomState } from "./floor-plan-shared.js";
@@ -178,6 +178,10 @@ class AodFloorPlan extends HTMLElement {
     // A room being drawn outlives a new plan, unless there's nowhere for it.
     const why = plan !== this._plan && this._trace && plan ? ended(this._trace, plan) : "";
     if (why) stop(this, why);
+    if (plan !== this._plan && this._trace && plan) {
+      if (kept(this._trace, plan)) this._trace = null;
+      else recheck(this._trace, plan);
+    }
     // A plan is only handed over once every save is in.
     if (plan !== this._plan) this._kept.clear();
     this._plan = plan;
@@ -296,7 +300,9 @@ class AodFloorPlan extends HTMLElement {
 
   /** A new room was kept: pick it once the plan holding it arrives. */
   roomSaved(roomId, seq) {
-    if (this._trace?.seq === seq) this._trace = null;
+    // A drawing begun since is left alone, selection and focus too.
+    if (this._trace && this._trace.seq !== seq) return;
+    this._trace = null;
     if (seq !== this._saveSeq) return;
     this._selectAfter = roomId;
     this._focusAfter = `.room[data-room-id="${CSS.escape(roomId)}"]`;
