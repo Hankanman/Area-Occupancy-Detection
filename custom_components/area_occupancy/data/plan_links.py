@@ -262,6 +262,59 @@ def with_dismissed(
     return {**building, DISMISSED_KEY: keys}
 
 
+def _meeting(
+    building: Mapping[str, Any], known: set[str]
+) -> tuple[set[tuple[str, str]], list[set[str]]]:
+    """Which areas have an inside door, and which meet in untracked space.
+
+    The first is (area, floor) for every AOD area with a door into another
+    indoor room that isn't its own. The second is the sets of areas around
+    each space no AOD area covers: a landing, or a hallway drawn as several
+    rooms, joined by doors or by being one Home Assistant area. Doors to the
+    outside count for neither: they are often drawn first, and two rooms
+    that both open onto a garden still need a door of their own.
+    """
+    doors = [
+        (floor, one, two)
+        for floor, _, one, two in _doors(building)
+        if not one.get("outdoor") and not two.get("outdoor")
+    ]
+    # Each untracked room's space, as the rooms are joined up.
+    space: dict[tuple[str, str], tuple[str, str]] = {}
+
+    def root(key: tuple[str, str]) -> tuple[str, str]:
+        while (up := space.get(key, key)) != key:
+            key = up
+        return key
+
+    def join(one: tuple[str, str], two: tuple[str, str]) -> None:
+        space[root(one)] = root(two)
+
+    for floor in dicts(building.get("floors")):
+        first: dict[str, tuple[str, str]] = {}
+        for room in dicts(floor.get("rooms")):
+            area = room.get("area_id")
+            if isinstance(area, str) and area not in known and not room.get("outdoor"):
+                key = (str(floor["id"]), str(room["id"]))
+                join(key, first.setdefault(area, key))
+    for floor, one, two in doors:
+        if one.get("area_id") not in known and two.get("area_id") not in known:
+            join((floor, one["id"]), (floor, two["id"]))
+
+    inside: set[tuple[str, str]] = set()
+    around: dict[tuple[str, str], set[str]] = {}
+    for floor, one, two in doors:
+        for room, other in ((one, two), (two, one)):
+            area: object = room.get("area_id")
+            beyond: object = other.get("area_id")
+            if not isinstance(area, str) or area not in known or beyond == area:
+                continue
+            inside.add((area, floor))
+            if beyond not in known:
+                around.setdefault(root((floor, other["id"])), set()).add(area)
+    return inside, list(around.values())
+
+
 def neighbour_suggestions(
     building: Mapping[str, Any],
     neighbours: Mapping[str, Iterable[str]],
@@ -277,9 +330,9 @@ def neighbour_suggestions(
       floor has doors joining areas, and no door joins them: a door missing
       from the plan, or a neighbour that isn't one. Asked only once every
       area indoors there with a neighbour on that floor has a door into
-      another room on it: until then the doors are still being drawn, and
-      their absence says nothing. Never asked of two areas with doors into
-      the same room that isn't an AOD area (a landing), nor of neighbours
+      another indoor area or room: until then the doors are still being
+      drawn, and their absence says nothing. Never asked of two areas that
+      meet in a space that isn't an AOD area (_meeting), nor of neighbours
       on different floors (by the stairs).
 
     ``skip`` holds dismissed suggestions' keys. An area with rooms on two
@@ -312,26 +365,16 @@ def neighbour_suggestions(
                 }
             )
     floor_of: dict[str, str] = {}
-    outdoor: set[str] = set()
+    indoor: set[tuple[str, str]] = set()
     for floor in dicts(building.get("floors")):
         for room in dicts(floor.get("rooms")):
             area: object = room.get("area_id")
             if isinstance(area, str) and area in known:
                 _ = floor_of.setdefault(area, str(floor["id"]))
-                if room.get("outdoor"):
-                    outdoor.add(area)
+                if not room.get("outdoor"):
+                    indoor.add((area, str(floor["id"])))
     joined = {link.floor for link in links}
-    with_door: set[tuple[str, str]] = set()
-    # The areas with a door into each room that isn't an AOD area.
-    around: dict[tuple[str, str], set[str]] = {}
-    for floor, _, one, two in _doors(building):
-        for room, other in ((one, two), (two, one)):
-            area = room.get("area_id")
-            if not isinstance(area, str) or area not in known:
-                continue
-            with_door.add((area, floor))
-            if other.get("area_id") not in known:
-                around.setdefault((floor, other["id"]), set()).add(area)
+    inside, spaces = _meeting(building, known)
     together = [
         (a, b)
         for a, b in sorted(configured)
@@ -341,13 +384,13 @@ def neighbour_suggestions(
         floor_of[area]
         for pair in together
         for area in pair
-        if area not in outdoor and (area, floor_of[area]) not in with_door
+        if (area, floor_of[area]) in indoor - inside
     }
     for a, b in together:
         floor = floor_of[a]
         if (a, b) in linked or floor not in joined or floor in unfinished:
             continue
-        if any({a, b} <= areas for areas in around.values()):
+        if any({a, b} <= areas for areas in spaces):
             continue
         key = suggestion_key("no_door", a, b)
         if key not in skip:

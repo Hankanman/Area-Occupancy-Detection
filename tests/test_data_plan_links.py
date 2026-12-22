@@ -250,6 +250,77 @@ def test_rooms_joined_through_an_untracked_landing_are_not_questioned() -> None:
     assert [s["key"] for s in suggestions] == ["no_door:bath|kitchen"]
 
 
+def _asked(
+    rooms: list[dict[str, Any]],
+    openings: list[dict[str, Any]],
+    neighbours: dict[str, list[str]],
+) -> list[str]:
+    building = plan(ground=(rooms, openings))
+    return [
+        s["key"]
+        for s in neighbour_suggestions(building, neighbours)
+        if s["kind"] == "no_door"
+    ]
+
+
+KITCHEN_HALL = door("d1", "r_kitchen", 1, 1.5)
+TRIO = {"kitchen": ["hall", "lounge"], "hall": ["lounge"], "lounge": []}
+# A garden under the whole house, as NeonPlan draws one.
+LAWN = {"id": "r_lawn", "outdoor": True, "points": rect(-5, -5, 15, 10)}
+
+
+def test_a_drawn_garden_makes_no_outside_door_an_inside_one() -> None:
+    outside = [door("o1", "r_lounge", 1, 1.5), door("o2", "r_kitchen", 3, 1.5)]
+    for area in (None, "garden"):
+        rooms = [*GROUND_ROOMS, DEN, {**LAWN, "area_id": area}]
+        assert _asked(rooms, [KITCHEN_HALL, *outside], TRIO) == []
+        # Nor do two rooms meet in the garden: their own door is still missing.
+        assert _asked(rooms, [KITCHEN_HALL, DEN_DOOR, *outside], TRIO) == [
+            "no_door:hall|lounge",
+            "no_door:kitchen|lounge",
+        ]
+
+
+def test_an_areas_terrace_does_not_finish_its_room() -> None:
+    terrace = {
+        "id": "r_terrace",
+        "area_id": "lounge",
+        "outdoor": True,
+        "points": rect(6, 6, 10, 9),
+    }
+    rooms = [*GROUND_ROOMS, terrace]
+    assert _asked(rooms, [KITCHEN_HALL], TRIO) == []
+    assert _asked([terrace, *GROUND_ROOMS], [KITCHEN_HALL], TRIO) == []
+
+
+def test_a_door_within_one_area_does_not_finish_it() -> None:
+    rooms = [*GROUND_ROOMS, {**DEN, "area_id": "lounge"}]
+    assert _asked(rooms, [KITCHEN_HALL, DEN_DOOR], TRIO) == []
+
+
+@pytest.mark.parametrize("joined_by", ["area", "door", "nothing"])
+def test_a_hallway_drawn_in_pieces_is_one_space(joined_by: str) -> None:
+    # Kitchen | back hall | front hall | lounge, and a study off the kitchen.
+    hall = "hall" if joined_by == "area" else None
+    rooms = [
+        {"id": "r_kitchen", "area_id": "kitchen", "points": rect(0, 0, 4, 3)},
+        {"id": "r_back", "area_id": hall, "points": rect(4.1, 0, 6, 3)},
+        {"id": "r_front", "area_id": hall, "points": rect(6.1, 0, 8, 3)},
+        {"id": "r_lounge", "area_id": "lounge", "points": rect(8.1, 0, 12, 3)},
+        {"id": "r_study", "area_id": "study", "points": rect(0, 3.1, 4, 6)},
+    ]
+    doors = [
+        door("d1", "r_kitchen", 1, 1.5),
+        door("d2", "r_lounge", 3, 1.5),
+        door("d3", "r_kitchen", 2, 2),
+    ]
+    if joined_by == "door":
+        doors.append(door("d4", "r_back", 1, 1.5, style="passage"))
+    neighbours = {"kitchen": ["lounge", "study"], "lounge": [], "study": []}
+    expected = ["no_door:kitchen|lounge"] if joined_by == "nothing" else []
+    assert _asked(rooms, doors, neighbours) == expected
+
+
 def test_only_aod_areas_are_suggested() -> None:
     # A door into a room whose area isn't an AOD area.
     building = plan(ground=(GROUND_ROOMS, [door("d1", "r_kitchen", 1, 1.5)]))
