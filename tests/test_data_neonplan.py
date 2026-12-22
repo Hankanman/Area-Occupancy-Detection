@@ -223,3 +223,32 @@ def test_the_page_gets_only_what_drawing_needs() -> None:
         "contact": None,
     }
     assert "51.5" not in repr(page)
+
+
+def test_the_page_gets_free_standing_walls_for_sensor_coverage() -> None:
+    """Their ids and ends, which cut a cone short (#938), and nothing else."""
+    store = neonplan_store()
+    floor = store["data"]["building"]["floors"][0]
+    floor["walls"] = [
+        {
+            "id": "w_1",
+            "a": [0, 1.0004],
+            "b": [2, 1],
+            "height": 1.1,
+            "material": "brick",
+        },
+        {"id": "w_2", "a": [0, "x"], "b": [1, 1]},
+        {"id": "w_3", "a": [10**400, 0], "b": [1, 1]},
+        {"id": "w_4", "a": [0, 0]},
+        "not a wall",
+    ]
+    floor["wall_heights"] = {"r_0a1b2c3d": [1.0]}
+    read = parse_neonplan(store)
+    assert read.building is not None
+    before = copy.deepcopy(read.building)
+
+    ground = for_page(read.building)["floors"][0]
+
+    assert ground["walls"] == [{"id": "w_1", "a": [0.0, 1.0], "b": [2.0, 1.0]}]
+    assert "wall_heights" not in ground
+    assert read.building == before
