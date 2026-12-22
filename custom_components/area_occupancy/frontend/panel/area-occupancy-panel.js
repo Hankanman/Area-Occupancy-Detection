@@ -49,6 +49,7 @@ import { connectionLost, errorText } from "./errors.js";
 import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
 import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
+import { coverageOn, sighted, toggleCoverage } from "./floor-plan-coverage.js";
 import { devicesLayout, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
 import { partedDoors } from "./opening-edit.js";
 import { isDrawn } from "./plan-geometry.js";
@@ -3015,6 +3016,13 @@ class AreaOccupancyPanel extends HTMLElement {
         `<ha-button appearance="plain" data-plan-action="devices">${state.devices ? "Done" : "Place devices"}</ha-button>`
       );
     }
+    // Cones are of the drawn plan, and out of the way while rooms are edited.
+    if ((drawn || state.devices) && !state.outlines && (state.devices || (state.data.placements || []).some(sighted))) {
+      buttons.push(
+        `<ha-button appearance="plain" data-plan-action="coverage"
+            title="What motion sensors, presence sensors and cameras can see">${coverageOn(state) ? "Hide" : "Show"} coverage</ha-button>`
+      );
+    }
     const actions = buttons.length ? `<div class="card-actions">${buttons.join("")}</div>` : "";
     return `
       <div class="section">
@@ -3439,6 +3447,14 @@ class AreaOccupancyPanel extends HTMLElement {
         this._restoreSketch();
       } else if (planAction.dataset.planAction === "devices") {
         this._toggleOutlines("devices");
+      } else if (planAction.dataset.planAction === "coverage") {
+        const on = toggleCoverage(this._plan);
+        planAction.textContent = `${on ? "Hide" : "Show"} coverage`;
+        const plan = this._planElement();
+        if (plan) {
+          plan.coverage = on;
+          plan._renderDrawn();
+        }
       }
       return;
     }

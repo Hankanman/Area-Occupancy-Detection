@@ -1,5 +1,6 @@
 // The drawn plan (#970): the stored plan to scale, built up in layers.
 
+import { coverageLegend } from "./floor-plan-coverage.js";
 import { liveLayer } from "./floor-plan-live.js";
 import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-plan-opening-edit.js";
 import { openingsLayer } from "./floor-plan-openings.js";
@@ -50,6 +51,7 @@ export function renderDrawn(el) {
   // The outside walls, drawn outward from the outlines, and the room they
   // need round the plan.
   const wall = wallThickness(plan.building);
+  el._wall = wall;
   el._floorOf = new Map();
   el._labels = new Map();
   const html = floors.map((floor) => {
@@ -125,6 +127,7 @@ export function renderDrawn(el) {
         <span><i class="k-hold"></i>Staying occupied</span>
         ${untracked ? `<span><i class="k-untracked"></i>Not tracked by Area Occupancy</span>` : ""}
         ${outdoor ? `<span><i class="k-outdoor"></i>Outdoor</span>` : ""}
+        ${coverageLegend(el)}
         <span class="scale">${plan.source === "neonplan" ? "From NeonPlan 3D, to scale" : "To scale"}</span>
       </div>`;
   el._fit();

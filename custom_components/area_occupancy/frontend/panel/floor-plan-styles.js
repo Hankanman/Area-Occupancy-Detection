@@ -295,8 +295,35 @@ svg.picture { pointer-events: none; }
 /* While rooms are edited they're only a reminder, and out of the way. */
 .device.pending { opacity: 0.5; }
 .devices.faded .device { opacity: 0.35; pointer-events: none; }
+/* What a sensor can see (#938): only a picture, so nothing of it takes a press.
+   Never filled: the room's colour says who's there, and any tint over it
+   changes what it says. An active sensor is its edge, thick and pulsing. */
+.coverage { pointer-events: none; }
+.cone { fill: none; stroke: var(--primary-color); stroke-opacity: 0.6; stroke-width: 1.25;
+  stroke-linejoin: round; }
+.cone.assumed { stroke-dasharray: 6 4; }
+/* A thin edge all but goes on a dark room: lighter and solid there. */
+:host([dark]) .cone { stroke: color-mix(in srgb, var(--primary-color) 75%, var(--primary-text-color)); stroke-opacity: 0.85; stroke-width: 1.5; }
+:host([dark]) .cone.active { stroke: var(--primary-color); stroke-opacity: 1; stroke-width: 3.5; }
+:host([dark]) .cone.unknown { stroke: var(--secondary-text-color); stroke-opacity: 0.7; }
+:host([dark]) .legend .k-cone:not(.active) { border-color: color-mix(in srgb, var(--primary-color) 75%, var(--primary-text-color)); }
+.cone.active { stroke-opacity: 1; stroke-width: 3.5; animation: cone-pulse 1.6s ease-in-out infinite; }
+@keyframes cone-pulse { 50% { stroke-opacity: 0.4; } }
+/* Unavailable or unknown: neither. */
+.cone.unknown { stroke: var(--secondary-text-color); stroke-opacity: 0.5; }
+.legend .k-cone { border-color: color-mix(in srgb, var(--primary-color) 60%, transparent); }
+.legend .k-cone.active { border: 3px solid var(--primary-color); }
+.legend .k-cone.assumed { border-style: dashed; }
+.cone-handle { position: absolute; z-index: 3; translate: -50% -50%; display: flex; align-items: center; justify-content: center;
+  width: calc(28px * var(--unzoom, 1)); height: calc(28px * var(--unzoom, 1)); box-sizing: border-box; border-radius: 50%;
+  border: calc(2px * var(--unzoom, 1)) solid var(--primary-color); background: var(--card-background-color, #fff);
+  color: var(--primary-color); pointer-events: auto; cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
+.cone-handle ha-icon { --mdc-icon-size: calc(18px * var(--unzoom, 1)); display: flex; pointer-events: none; }
+.cone-handle.unsaid { border-style: dashed; }
+.cone-handle:focus-visible { outline: calc(2px * var(--unzoom, 1)) solid var(--primary-color); outline-offset: calc(2px * var(--unzoom, 1)); }
 @media (prefers-reduced-motion: reduce) {
   .room path { transition: none; }
+  .cone.active { animation: none; }
   .tile { transition: none; }
   .pulse { display: none; }
 }

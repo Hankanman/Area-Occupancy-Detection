@@ -44,6 +44,10 @@ DEFAULT_FLOOR_HEIGHT: Final = 2.5
 # Lengths beyond a kilometre from the origin are no home's.
 MAX_COORD: Final = 1000.0
 MAX_ROOM_POINTS: Final = 200
+# Free-standing walls sent to the page: far more than a home has.
+MAX_PAGE_WALLS: Final = 1000
+# NeonPlan's ids are a few characters; a longer one isn't sent.
+MAX_WALL_ID: Final = 64
 # The floor of the areas on no Home Assistant floor. HA slugifies floor
 # ids with underscores, so a hyphen keeps this one from meeting a floor
 # the user named "Home".
@@ -254,6 +258,40 @@ def _picked(items: list[Any], keys: tuple[str, ...]) -> list[dict[str, Any]]:
     return [p for p in (_pick(i, keys) for i in items) if p is not None]
 
 
+def _page_walls(raw: object) -> list[dict[str, Any]]:
+    """NeonPlan's free-standing walls, which block what a sensor sees (#938).
+
+    Their ids (openings name them) and ends only: ends that are points on the
+    plan, and no more walls than a drawing can use.
+    """
+    out: list[dict[str, Any]] = []
+    for item in cast("list[object]", raw) if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        source = cast("dict[str, object]", item)
+        ends = [_wall_end(source.get(end)) for end in ("a", "b")]
+        if ends[0] is None or ends[1] is None:
+            continue
+        # One without a usable id still blocks: no opening can name it.
+        ident = source.get("id")
+        named = (
+            {"id": ident}
+            if isinstance(ident, str) and 0 < len(ident) <= MAX_WALL_ID
+            else {}
+        )
+        out.append({**named, "a": ends[0], "b": ends[1]})
+        if len(out) == MAX_PAGE_WALLS:
+            break
+    return out
+
+
+def _wall_end(raw: object) -> list[float] | None:
+    if not isinstance(raw, list) or len(cast("list[object]", raw)) != 2:
+        return None
+    x, z = (_coord(v) for v in cast("list[object]", raw))
+    return None if x is None or z is None else [x, z]
+
+
 def for_page(building: dict[str, Any]) -> dict[str, Any]:
     """A cleaned plan as the page gets it: an allowlist, never the home's location.
 
@@ -265,6 +303,8 @@ def for_page(building: dict[str, Any]) -> dict[str, Any]:
         page = _pick(floor, _PAGE_FLOOR) or {}
         page["rooms"] = _picked(floor.get("rooms", []), _PAGE_ROOM)
         page["openings"] = _picked(floor.get("openings", []), _PAGE_OPENING)
+        if walls := _page_walls(floor.get("walls")):
+            page["walls"] = walls
         floors.append(page)
     return {"version": building.get("version"), "floors": floors, "settings": settings}
 

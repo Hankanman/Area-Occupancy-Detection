@@ -49,3 +49,44 @@ export function roomState(live) {
   }
   return live.occupied ? { key: "occupied", label: "Occupied" } : { key: "clear", label: "Clear" };
 }
+
+// --- Placed devices (#936), for the layer that draws them and their cones ---
+
+/** Changes not yet fetched back: they die with the plan they're of. */
+export function drafts(el) {
+  if (el._drafts?.plan !== el._plan) el._drafts = { plan: el._plan, at: new Map() };
+  return el._drafts.at;
+}
+
+/** What a saved field means for the drawing: said now, not assumed or guessed. */
+function draftOf({ id, ...fields }) {
+  const out = { ...fields };
+  for (const name of ["fov", "reach"]) if (name in fields) out[`${name}_default`] = false;
+  if ("x" in fields) out.estimated = false;
+  return out;
+}
+
+/** Draw again what is still on its way, after a refusal dropped the drafts. */
+export function redraft(el, saves) {
+  el._drafts = null;
+  for (const save of saves) drafts(el).set(save.id, { ...drafts(el).get(save.id), ...draftOf(save) });
+}
+
+/**
+ * A placement as it's drawn: as stored, with what's been saved and not yet
+ * fetched back, and over both what a drag under way says (`el._drag`).
+ */
+const drawn = (el, p) => ({ ...p, ...drafts(el).get(p.id), ...(el._drag?.id === p.id ? el._drag.changes : {}) });
+
+/** The floor's placements, as they're drawn now. */
+export function placementsOn(el, floorId) {
+  return (el._plan?.placements || []).map((p) => drawn(el, p)).filter((p) => p.floor_id === floorId);
+}
+
+export const findPlacement = (el, id) => {
+  const stored = (el._plan?.placements || []).find((p) => p.id === id);
+  return stored ? drawn(el, stored) : null;
+};
+
+/** Ask the page for a change to a device. */
+export const ask = (el, detail) => el.dispatchEvent(new CustomEvent("plan-device", { detail, bubbles: true, composed: true }));
