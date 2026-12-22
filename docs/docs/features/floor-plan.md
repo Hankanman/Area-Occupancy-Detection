@@ -52,7 +52,7 @@ If you have a drawing of your home (an estate agent's plan, a scan, a photo of a
 4. Press **Set scale**, then press the two ends of a wall you have measured. Type its **Length (m)** and press **Set scale**. A longer wall gives a more accurate result.
 5. If it is crooked, press **Straighten**, then two points along a wall, then **Make level** or **Make upright**. You can also type the **Rotation (°)**.
 6. Press **Move** and drag the picture until its walls line up with your rooms.
-7. Drag, shape and add rooms over it.
+7. [Draw your rooms](#drawing-a-room-by-its-corners) over it, corner by corner, or drag and shape the ones already there.
 
 ![Setting the scale of a picture by marking a measured wall](../images/floor-plan-picture.png)
 
@@ -84,6 +84,18 @@ Choose **Edit plan**. The sketch is saved first, so every room on it can be resh
 - With the keyboard, Tab reaches each corner and wall: Enter selects, the arrow keys move 5 cm (1 cm with Shift), Delete removes a corner and Escape lets go.
 
 A change that would make walls cross, or overlap another room, is refused with the reason.
+
+### Drawing a room by its corners
+
+While editing, **Draw a room** beside a floor's name lets you trace a room, over a picture or without one.
+
+1. Press each corner in turn. A line follows the pointer and shows the wall's length. Walls stay square to the one before, and corners line up with the walls and corners already there; hold **Shift** for any angle.
+2. Finish by pressing the first corner again, double-clicking or pressing Enter. If the closing wall is slightly off square, the last corner slides up to half a metre to square it, unless you placed it with Shift or against another room's wall. If it's still slanted, you're told.
+3. Say what the room is: an area that has no room yet, or a name for a room that isn't an area.
+
+You can also pick an area whose room on that floor isn't measured yet: your outline replaces it. Its doors and windows move with its walls. Placed devices stay where they are, and you're told how many will be outside.
+
+**Backspace** takes back the last corner and **Escape** stops. If the outline can't be kept, because it overlaps another room for instance, your corners stay and the page says why. By touch, each tap is a corner and swiping still scrolls. With the keyboard, the arrow keys move the crosshair (finer with Shift) and Enter places a corner; Enter again on the last corner finishes.
 
 ### Rooms without sensors, gardens and garages
 
@@ -138,7 +150,7 @@ Where the doors on the plan disagree with the neighbours set in your areas, an a
 - **A door joins two areas that aren't neighbours.** **Make neighbours** sets them as neighbours, on both sides.
 - **Two neighbours on the same floor have no door between them.** Usually the plan is missing a door or an opening: add it (in NeonPlan, if that's your plan) and the suggestion goes. If they really aren't neighbours, **Not neighbours** clears it on both sides.
 
-A missing door is only asked once every indoor room on that floor with a neighbour there has a door to another indoor room that isn't part of the same area, so a plan you're still drawing isn't questioned. A door, an opening or a garage door counts. Doors to the outside and windows don't, even where the garden is drawn as a room. There is also nothing to ask until at least one door on the floor joins two of your AOD areas.
+A missing door is only asked about once every indoor area on that floor with a neighbour there has a door into an indoor room outside that area, so a plan you're still drawing isn't questioned. A door, an opening or a garage door counts. Doors to the outside and windows don't, even where the garden is drawn as a room. There is also nothing to ask until at least one door on the floor joins two of your AOD areas.
 
 Nothing changes until you choose. **Dismiss** stops a suggestion being offered again. Neighbours on different floors are never questioned. A door into a room AOD doesn't track, such as a landing, joins nothing, but two neighbours with doors into the same one are never questioned: people do walk between them. A hallway drawn as several rooms counts as one when doors join them, or when they share a Home Assistant area.
 
