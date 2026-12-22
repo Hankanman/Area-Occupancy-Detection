@@ -29,6 +29,7 @@ class House:
         self.weeks: int = 4
         self.global_prior: float | None = 0.3
         self.asked: int = 0
+        self.inputs: dict[str, str] = {}
 
     async def setup(self) -> None:
         """Install the blueprint as one automation."""
@@ -88,7 +89,12 @@ class House:
                     "alias": "sim",
                     "use_blueprint": {
                         "path": "aod/presence_simulation.yaml",
-                        "input": {"area": "lounge", "lights": LIGHTS, "memory": MEMORY},
+                        "input": {
+                            "area": "lounge",
+                            "lights": LIGHTS,
+                            "memory": MEMORY,
+                            **self.inputs,
+                        },
                     },
                 }
             },
@@ -222,4 +228,23 @@ async def test_does_nothing_while_somebody_is_home(house: House) -> None:
     await house.set("zone.home", "1")
     await house.minutes(90)
     assert not house.asked
+    assert house.lights() == ["off", "off"]
+
+
+async def test_an_away_switch_instead_of_the_zone(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """A switch that is on means away, whatever the zone counts."""
+    await hass.config.async_set_time_zone("UTC")
+    freezer.move_to(datetime(2026, 12, 21, 19, 0, tzinfo=dt_util.UTC))
+    house = House(hass, freezer)
+    house.inputs = {"away": "input_boolean.holiday"}
+    hass.states.async_set("input_boolean.holiday", "on")
+    await house.setup()
+    await house.set("zone.home", "2")
+
+    await house.minutes(21)
+    assert house.lights() == ["on", "on"]
+
+    await house.set("input_boolean.holiday", "off")
     assert house.lights() == ["off", "off"]
