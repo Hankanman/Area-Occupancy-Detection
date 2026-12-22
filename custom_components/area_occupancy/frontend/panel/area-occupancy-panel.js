@@ -3234,7 +3234,6 @@ class AreaOccupancyPanel extends HTMLElement {
       </ha-card>`;
   }
 
-  /** Set the object properties HA's elements read (never attributes). */
   /** Hand a new floor plan element everything it draws from. */
   _fillPlan(plan, selection) {
     // Home Assistant first: the editor lists its floors as it draws.
@@ -3247,6 +3246,7 @@ class AreaOccupancyPanel extends HTMLElement {
     plan.editing = this._plan.editing;
   }
 
+  /** Set the object properties HA's elements read (never attributes). */
   _updateLiveProperties() {
     if (!this._hass || !this._content) return;
     const plan = this._planElement();
