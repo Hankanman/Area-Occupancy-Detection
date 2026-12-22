@@ -1243,6 +1243,11 @@ class AreaOccupancyPanel extends HTMLElement {
       const to = event.relatedTarget;
       if (help && to && !help.contains(to) && !to.contains?.(help)) this._shutHelp(help);
     });
+    // Tab past the last control leaves for nowhere, which says nothing above.
+    this.shadowRoot.addEventListener?.("keydown", (event) => {
+      const help = event.key === "Tab" && event.target.closest?.("details.help[open]");
+      if (help) setTimeout(() => help.contains(this.shadowRoot.activeElement) || this._shutHelp(help));
+    });
     // Remember what is open: HA's expansion panels say so with
     // expanded-changed; <details> with toggle, which doesn't bubble.
     const remember = (key, open) => {

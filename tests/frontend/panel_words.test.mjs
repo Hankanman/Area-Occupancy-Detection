@@ -172,6 +172,16 @@ test("focus leaving a help closes it; a redraw or its own text don't", () => {
   assert.equal(help.open, false);
 });
 
+test("Tab out of a help to nowhere closes it; Tab within it doesn't", async () => {
+  for (const [where, open] of [["inside", true], [null, false]]) {
+    const h = helped();
+    h.p.shadowRoot.activeElement = where && h.inside;
+    h.fire("keydown", { key: "Tab", target: h.inside });
+    await new Promise((done) => setTimeout(done));
+    assert.equal(h.help.open, open, String(where));
+  }
+});
+
 test("Escape closes a help from anywhere in the panel, focusing it only from inside or nowhere", async () => {
   for (const [active, focused] of [["inside", 1], [null, 1], ["elsewhere", 0]]) {
     const h = helped();
