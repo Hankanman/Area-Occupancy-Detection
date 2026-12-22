@@ -745,19 +745,14 @@ export function timelineHtml(
           <path class="probability-halo" d="${probability}"></path>
           <path class="probability-line" d="${probability}"></path>
         </svg>`;
-  // With names of their own, the strips and the lines are each a layer, so a
-  // narrow chart can set the strips below the lines.
-  const layers = stripToggles
-    ? `<div class="lanes">${strips}${bands}</div><div class="line-area">${marks}</div>`
-    : `${strips}${bands}${marks}`;
   // The empty cells under the names and the 0-100% labels.
-  const gutter = stripToggles ? `<div></div><div class="names-gutter"></div>` : "<div></div>";
+  const gutter = stripToggles ? "<div></div><div></div>" : "<div></div>";
   const body = `
     <div class="timeline${stripToggles ? " strip-toggles" : ""}"${stripToggles ? ` style="--strips: ${bandSeries.length}"` : ""}>
       ${stripToggles ? stripNamesHtml(bandSeries, areaName, hidden) : ""}
       <div class="y-axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
       <div class="plot" role="img" aria-label="Occupancy probability and sensors over the last ${escape(model.range.label)}">
-        ${layers}
+        ${strips}${bands}${marks}
         <div class="cursor"></div>
         <div class="tag-selection"></div>
         <div class="tooltip" role="status"></div>

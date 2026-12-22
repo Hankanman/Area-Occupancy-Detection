@@ -186,13 +186,13 @@ test("the rooms' names have a column of their own, leaving the plot's data clear
   assert.equal((html.slice(names, plot).match(/<button/g) || []).length, 2);
   assert.doesNotMatch(html.slice(plot, axis), /<button|room-name|strip-name|Study</);
   // Two empty cells before the time labels keep them under the plot.
-  assert.match(html, /<div><\/div><div class="names-gutter"><\/div>\s*<div class="time-axis">/);
+  assert.match(html, /<div><\/div><div><\/div>\s*<div class="time-axis">/);
   assert.match(overviewCss, /\.timeline\.strip-toggles \{[^}]*grid-template-columns: auto auto minmax\(0, 1fr\)/);
   // A chart without toggles, as on the Area tab, keeps its names on the strips.
   p._seriesChoices = {};
   const plain = p._timelineCard(p._timelineSource(), {});
   assert.match(plain, /class="strip-name"[^>]*>Study</);
-  assert.doesNotMatch(plain, /strip-names|class="lanes"/);
+  assert.doesNotMatch(plain, /strip-names/);
 });
 
 test("a hidden room's probability line goes with it", () => {
@@ -305,14 +305,16 @@ test("every tile row is one height, whatever its rooms are doing", () => {
   assert.match(rule(overviewCss, "\n.tile-about"), /[^-]height: calc\(var\(--ha-font-size-m[^;]*var\(--ha-font-size-s[^;]*;\s*overflow: hidden/);
 });
 
-test("on a narrow timeline each name's row is its button, and ends where the band starts", () => {
+test("a home of many rooms keeps a short timeline on a phone and by touch", () => {
   const phone = overviewCss.slice(overviewCss.indexOf("@container (max-width: 500px) {"));
   assert.ok(phone.startsWith("@container"), "the 500px query");
-  assert.match(phone, /--name: 32px; --row: 48px/);
-  assert.match(rule(phone, ".strip-toggles .strip-toggle"), /width: 100%;.*height: var\(--name\);/);
-  assert.match(rule(phone, ".strip-toggles .band"), /border-block-start: var\(--name\) solid transparent/);
-  assert.match(rule(phone, ".strip-toggles .strip-slot"), /display: block/);
-  assert.match(rule(phone, ".strip-toggles .lanes"), /inset-block-start: var\(--lines\)/);
+  assert.match(phone, /--row: 26px/);
+  assert.match(phone, /\.strip-toggle \{ max-width: 7\.5em;/);
+  assert.match(overviewCss, /@media \(pointer: coarse\) \{[^@]*--row: 30px/);
+  // Later, so it wins on a phone's touch screen.
+  assert.ok(overviewCss.indexOf("--row: 26px") > overviewCss.indexOf("--row: 30px"));
+  assert.match(rule(overviewCss, "\n.strip-toggles .plot, :host([narrow]) .strip-toggles .plot"), /height: max\(var\(--floor\), calc\(var\(--strips\) \* var\(--row\)\)\)/);
+  assert.doesNotMatch(phone, /height: calc/, "the graph has no height of its own on top");
 });
 
 test("a long room name is cut rather than widening the page", () => {
