@@ -6,11 +6,15 @@ This integration creates several entities in Home Assistant to expose the calcul
 
 Each area's device is put in the Home Assistant area it stands for, so its entities show on that area's page and in cards that list an area's entities. This happens only if the device has no area, and once: if you move it or clear its area, AOD leaves it that way (deleting the Home Assistant area and creating it again counts as a new area). All Areas and floor devices have no area.
 
+## Entity IDs
+
+The IDs below are the defaults in an English-language Home Assistant: the device name (the area, floor or `all_areas`) followed by the entity name, such as `binary_sensor.kitchen_occupancy_status`. Yours may differ: IDs follow Home Assistant's language, can be renamed, and an entity added after its device was put in an area (such as Sleeping or Wasp in Box) can repeat the room's name. Check the device page.
+
 ## Primary Entities
 
-*   **`binary_sensor.area_occupancy_status_<area_name>` (Occupancy Status)**
+*   **`binary_sensor.<area_name>_occupancy_status` (Occupancy Status)**
     *   **State:** `on` / `off`
-    *   **Description:** This is the main occupancy output. It turns `on` if the **Occupancy Probability** is greater than or equal to the **Occupancy Threshold**, and `off` otherwise.
+    *   **Description:** This is the main occupancy output. It turns `on` if the **Occupancy Probability** is greater than or equal to the **Occupancy Threshold**, and `off` otherwise. A room using its [room tracker](room-tracker.md) can switch on at a learned level and stays on until the probability falls below a lower one.
     *   **Icon:** Changes based on state (`mdi:home-account` for `on`, `mdi:home-outline` for `off`).
     *   **Device Class:** `occupancy`
     *   **Attributes:**
@@ -19,52 +23,48 @@ Each area's device is put in the Home Assistant area it stands for, so its entit
 
         Home Assistant resets `last_changed` of every entity on restart, so "occupied for 3 hours" would read "occupied for 2 minutes" afterwards. These attributes survive a restart when the state is the same before and after it, so use them instead of `last_changed` for durations. `occupied_since` is `null` while the area is clear, so guard for it, e.g. `{% set since = as_datetime(state_attr('binary_sensor.kitchen_occupancy_status', 'occupied_since'), none) %}{{ now() - since if since is not none else 'clear' }}`.
 
-*   **`sensor.area_occupancy_probability_<area_name>` (Occupancy Probability)**
+*   **`sensor.<area_name>_occupancy_probability` (Occupancy Probability)**
     *   **State:** Numeric value (0.0 to 100.0)
     *   **Unit:** `%`
     *   **Description:** Shows the current calculated probability that the area is occupied. This value incorporates sensor inputs, learned priors, weights, and decay (if active).
-    *   **Device Class:** `power_factor` (used for % display)
     *   **State Class:** `measurement`
 
 *   **`sensor.<area_name>_occupancy_forecast` (Occupancy Forecast)**
     *   **State:** The learned probability for the next hour, in %; `unknown` if that hour has never been observed.
     *   **Attributes:** `forecast`, the next 24 hours. See [Occupancy Forecast](forecast.md).
 
-*   **`number.area_occupancy_threshold_<area_name>` (Occupancy Threshold)**
-    *   **State:** Numeric value (configurable range, typically 1-99)
+*   **`number.<area_name>_occupancy_threshold` (Occupancy Threshold)**
+    *   **State:** Numeric value (1 to 100)
     *   **Unit:** `%`
     *   **Description:** Allows you to adjust the probability threshold required for the **Occupancy Status** binary sensor to turn `on`. Changes made here are reflected immediately in the binary sensor's state.
     *   **Mode:** `slider` or `box` (depends on HA frontend)
 
-*   **`sensor.area_presence_confidence_<area_name>` (Presence Confidence)**
+*   **`sensor.<area_name>_presence_confidence` (Presence Confidence)**
     *   **State:** Numeric value (0.0 to 100.0)
     *   **Unit:** `%`
     *   **Description:** Shows the probability calculated from strong presence indicators only (motion, media, appliances, doors, locks, windows, covers, power, sleep). This isolates the "hard evidence" of occupancy from environmental support.
-    *   **Device Class:** `power_factor`
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
 
-*   **`sensor.area_environmental_confidence_<area_name>` (Environmental Confidence)**
+*   **`sensor.<area_name>_environmental_confidence` (Environmental Confidence)**
     *   **State:** Numeric value (0.0 to 100.0)
     *   **Unit:** `%`
     *   **Description:** Shows the confidence from environmental sensors. **50% is neutral** (no environmental influence), values above 50% mean environmental data supports occupancy, and values below 50% mean environmental data opposes occupancy.
-    *   **Device Class:** `power_factor`
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
 
-*   **`sensor.area_detected_activity_<area_name>` (Detected Activity)**
-    *   **State:** One of: `showering`, `bathing`, `cooking`, `eating`, `watching_tv`, `listening_to_music`, `working`, `sleeping`, `idle`, `unoccupied`
+*   **`sensor.<area_name>_detected_activity` (Detected Activity)**
+    *   **State:** An activity ID, such as `cooking`, `watching_tv`, `idle` or `unoccupied`. See [Activity Detection](activity-detection.md) for the list.
     *   **Description:** Reports the currently detected activity in the area. Activities are constrained by the area's purpose (e.g., "showering" only appears in bathrooms). See [Activity Detection](activity-detection.md) for details.
     *   **Device Class:** `enum`
     *   **Attributes:**
         *   `confidence`: Confidence score as a percentage (0-100%).
         *   `matching_indicators`: List of entity IDs that matched the activity definition.
 
-*   **`sensor.area_activity_confidence_<area_name>` (Activity Confidence)**
+*   **`sensor.<area_name>_activity_confidence` (Activity Confidence)**
     *   **State:** Numeric value (0.0 to 100.0)
     *   **Unit:** `%`
     *   **Description:** Shows the confidence score of the detected activity as a percentage.
-    *   **Device Class:** `power_factor`
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
 
@@ -88,20 +88,20 @@ Each area's device is put in the Home Assistant area it stands for, so its entit
 
 These entities provide insight into the internal calculations and are useful for tuning and debugging.
 
-*   **`sensor.area_prior_probability_<area_name>` (Prior Probability)**
+*   **`sensor.<area_name>_prior_probability` (Prior Probability)**
     *   **State:** Numeric value (0.0 to 100.0)
     *   **Unit:** `%`
     *   **Description:** Shows the combined prior probability used for occupancy calculations.
-    *   **Device Class:** `power_factor`
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
     *   **Attributes:**
         *   `global_prior`: Baseline prior derived from historical analysis.
+        *   `combined_prior`: The prior in force, as a fraction from 0 to 1.
         *   `time_prior`: Time-based modifier applied to the prior.
         *   `day_of_week`: Day-of-week index used for time prior.
         *   `time_slot`: Time slot index used for time prior.
 
-*   **`sensor.area_evidence_<area_name>` (Evidence)**
+*   **`sensor.<area_name>_evidence` (Evidence)**
     *   **State:** Number of entities currently managed
     *   **Description:** Lists entities providing evidence and those that are inactive.
     *   **Entity Category:** `diagnostic`
@@ -138,14 +138,13 @@ These entities provide insight into the internal calculations and are useful for
         *   `calibration_bins`: Per-probability-band reliability rows (excluded from the recorder).
         *   `sample_count`, `window_start`, `window_end`: The observation window behind the numbers.
 
-*   **`sensor.area_decay_status_<area_name>` (Decay Status)**
+*   **`sensor.<area_name>_decay_status` (Decay Status)**
     *   **State:** Numeric value (0.0 to 100.0)
     *   **Unit:** `%`
     *   **Description:** Indicates the progress of the probability decay when active. `0.0` means decay is not active. A value increasing towards `100.0` suggests decay is in progress. (100% likely corresponds to reaching the minimum probability limit or the configured decay window duration).
-    *   **Device Class:** `power_factor`
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
-    *   **Attributes:** (May include details like `decay_start_time`, `decay_start_probability` - check the entity state in Developer Tools for specifics).
+    *   **Attributes:** `decaying`: the sensors now fading, each with its `id`, `decay` and `half_life`.
 
 ## All Areas Aggregation Device
 
@@ -164,7 +163,7 @@ When you configure your first area, the integration automatically creates an **"
 
 The "All Areas" device creates the following entities (using `all_areas` instead of an area name):
 
-*   **`binary_sensor.area_occupancy_status_all_areas` (All Areas Occupancy Status)**
+*   **`binary_sensor.all_areas_occupancy_status` (All Areas Occupancy Status)**
     *   **State:** `on` / `off`
     *   **Description:** Aggregated occupancy status using **OR logic**: turns `on` if **any** area is occupied, `off` only when **all** areas are unoccupied.
     *   **Icon:** Changes based on state (`mdi:home-account` for `on`, `mdi:home-outline` for `off`).
@@ -172,45 +171,40 @@ The "All Areas" device creates the following entities (using `all_areas` instead
     *   **Attributes:** `occupied_since` / `vacant_since`, as for the per-area sensor: when anyone was last first detected at home, or when the whole home last became clear.
     *   **Use Case:** Perfect for whole-home automations like "turn off all lights when no one is home" or "enable away mode when all areas are clear".
 
-*   **`sensor.area_occupancy_probability_all_areas` (All Areas Occupancy Probability)**
+*   **`sensor.all_areas_occupancy_probability` (All Areas Occupancy Probability)**
     *   **State:** Numeric value (0.0 to 100.0)
     *   **Unit:** `%`
     *   **Description:** The probability that anyone is in any of the included areas: the highest individual area probability, so it never reads lower than a room that is occupied.
-    *   **Device Class:** `power_factor` (used for % display)
     *   **State Class:** `measurement`
     *   **Use Case:** Provides a single metric representing overall occupancy likelihood across your home.
 
-*   **`sensor.area_prior_probability_all_areas` (All Areas Prior Probability)**
+*   **`sensor.all_areas_prior_probability` (All Areas Prior Probability)**
     *   **State:** Numeric value (0.0 to 100.0)
     *   **Unit:** `%`
     *   **Description:** How often anyone is in any included area at this time of the week, before considering current sensor evidence. Learned from the combined occupancy history of all included areas (each hourly analysis). Until the first analysis after startup, the highest area prior stands in.
-    *   **Device Class:** `power_factor`
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
     *   **Use Case:** Useful for understanding overall occupancy patterns across your home.
 
-*   **`sensor.area_decay_status_all_areas` (All Areas Decay Status)**
+*   **`sensor.all_areas_decay_status` (All Areas Decay Status)**
     *   **State:** Numeric value (0.0 to 100.0)
     *   **Unit:** `%`
     *   **Description:** Average decay status across all areas. Indicates the overall progress of probability decay when activity decreases.
-    *   **Device Class:** `power_factor`
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
     *   **Use Case:** Helps understand when overall occupancy is decreasing across multiple areas.
 
-*   **`sensor.area_presence_confidence_all_areas` (All Areas Presence Confidence)**
+*   **`sensor.all_areas_presence_confidence` (All Areas Presence Confidence)**
     *   **State:** Numeric value (0.0 to 100.0)
     *   **Unit:** `%`
     *   **Description:** Average presence confidence across all configured areas.
-    *   **Device Class:** `power_factor`
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
 
-*   **`sensor.area_environmental_confidence_all_areas` (All Areas Environmental Confidence)**
+*   **`sensor.all_areas_environmental_confidence` (All Areas Environmental Confidence)**
     *   **State:** Numeric value (0.0 to 100.0)
     *   **Unit:** `%`
     *   **Description:** Average environmental confidence across all configured areas.
-    *   **Device Class:** `power_factor`
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
 
@@ -236,7 +230,7 @@ The "All Areas" device uses different aggregation strategies depending on the me
      - alias: "Turn off all lights when no one is home"
        trigger:
          - platform: state
-           entity_id: binary_sensor.area_occupancy_status_all_areas
+           entity_id: binary_sensor.all_areas_occupancy_status
            to: 'off'
        action:
          - service: light.turn_off
@@ -250,12 +244,12 @@ The "All Areas" device uses different aggregation strategies depending on the me
      - platform: template
        sensors:
          overall_occupancy:
-           value_template: "{{ states('sensor.area_occupancy_probability_all_areas') | float }}"
+           value_template: "{{ states('sensor.all_areas_occupancy_probability') | float }}"
            unit_of_measurement: '%'
    ```
 
 3. **Multi-Area Presence Detection:**
-   Use the `binary_sensor.area_occupancy_status_all_areas` entity in presence detection automations that need to know if anyone is home, regardless of which specific area.
+   Use the `binary_sensor.all_areas_occupancy_status` entity in presence detection automations that need to know if anyone is home, regardless of which specific area.
 
 ### Notes
 
@@ -283,30 +277,30 @@ At startup, the integration discovers which floors your configured areas belong 
 
 Each floor device creates the same set of entities as the All Areas device, scoped to that floor:
 
-*   **`binary_sensor.area_occupancy_status_<floor_name>` (Floor Occupancy Status)**
+*   **`binary_sensor.<floor_name>_occupancy_status` (Floor Occupancy Status)**
     *   Uses **OR logic**: `on` if any area on the floor is occupied.
 
-*   **`sensor.area_occupancy_probability_<floor_name>` (Floor Occupancy Probability)**
+*   **`sensor.<floor_name>_occupancy_probability` (Floor Occupancy Probability)**
     *   The highest area probability on this floor (anyone on the floor).
 
-*   **`sensor.area_prior_probability_<floor_name>` (Floor Prior Probability)**
+*   **`sensor.<floor_name>_prior_probability` (Floor Prior Probability)**
     *   How often anyone is on this floor at this time of the week, learned from the floor's combined occupancy history.
     *   **Entity Category:** `diagnostic`
 
-*   **`sensor.area_decay_status_<floor_name>` (Floor Decay Status)**
+*   **`sensor.<floor_name>_decay_status` (Floor Decay Status)**
     *   Average decay status across areas on this floor.
     *   **Entity Category:** `diagnostic`
 
-*   **`sensor.area_presence_confidence_<floor_name>` (Floor Presence Confidence)**
+*   **`sensor.<floor_name>_presence_confidence` (Floor Presence Confidence)**
     *   Average presence confidence across areas on this floor.
     *   **Entity Category:** `diagnostic`
 
-*   **`sensor.area_environmental_confidence_<floor_name>` (Floor Environmental Confidence)**
+*   **`sensor.<floor_name>_environmental_confidence` (Floor Environmental Confidence)**
     *   Average environmental confidence across areas on this floor.
     *   **Entity Category:** `diagnostic`
 
 !!! note
-    Floor aggregation respects the **Exclude from All Areas** toggle — excluded areas are also excluded from their floor's aggregation.
+    **Exclude from All Areas** only affects All Areas: an excluded area still counts towards its own floor.
 
 ### Example Use Cases
 
@@ -316,7 +310,7 @@ Each floor device creates the same set of entities as the All Areas device, scop
      - alias: "Turn off upstairs lights when floor is clear"
        trigger:
          - platform: state
-           entity_id: binary_sensor.area_occupancy_status_upstairs
+           entity_id: binary_sensor.upstairs_occupancy_status
            to: 'off'
            for:
              minutes: 10
