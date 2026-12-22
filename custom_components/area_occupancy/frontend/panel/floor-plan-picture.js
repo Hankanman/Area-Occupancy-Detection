@@ -8,9 +8,10 @@
 // its pixels), `asking` (before removing), `draft` (changes on their way) and
 // `busy` (uploading).
 
-import { dragging, metres, nextSave } from "./floor-plan-outline.js";
+import { dragging, keptFloors, metres, nextSave } from "./floor-plan-outline.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
 import { corners, rotatedTo, scaledTo, startingPlace, straightened, toPicture, toPlan } from "./picture-geometry.js";
+import { floorChoices, planFloor } from "./room-edit.js";
 
 const DOMAIN = "area_occupancy";
 // A picture is shrunk to this before it's sent: plenty to trace from, and
@@ -219,6 +220,37 @@ export function controls(el, floor) {
   );
 }
 
+/**
+ * The floors with no frame on the plan, having no room yet: {id, name}. A
+ * picture can go under one all the same, to trace its first rooms from.
+ */
+function bareFloors(el, drawn) {
+  const { building } = el._plan;
+  const ha = Object.values(el._hass?.floors || {});
+  // The floor for areas on none is only for a home with no floors at all.
+  const floors = floorChoices(el._plan).filter((f) => f.planned || !(ha.length && f.id === "aod-home"));
+  for (const { floor_id: id, name } of ha) {
+    if (!planFloor(building, id) && !floors.some((f) => f.id === id)) floors.push({ id, name });
+  }
+  const shown = new Set(drawn.map((f) => f.id));
+  return floors.filter((f) => !shown.has(planFloor(building, f.id)?.id ?? f.id));
+}
+
+/** A button for each floor with no room, and the picked one's controls. */
+function bare(el, drawn) {
+  if (!editable(el)) return "";
+  const floors = bareFloors(el, drawn);
+  if (!floors.length) return "";
+  const open = floors.find((f) => f.id === el._pic?.open);
+  const chips = floors
+    .map(
+      (f) =>
+        `<button type="button" class="chip" data-pic-action="toggle" ${key(f.id, "toggle")} aria-expanded="${f === open}"><span>${escape(f.name)}</span></button>`
+    )
+    .join("");
+  return `<div class="offplan bare-floors"><span>Trace a picture under a floor with no rooms:</span>${chips}</div>${open ? controls(el, open) : ""}`;
+}
+
 /** Redraw, with focus on one of the open floor's controls. */
 function redraw(el, focus) {
   if (focus) el._focusAfter = selector(el._pic.open, focus);
@@ -309,7 +341,7 @@ async function prepare(file) {
 }
 
 async function upload(el, floorId, file) {
-  const floor = el._plan.building.floors.find((f) => f.id === floorId);
+  const floor = keptFloors(el).find((f) => f.id === floorId);
   const points = (floor?.rooms || []).flatMap((r) => r.points);
   const hass = el._hass;
   el._pic.busy = true;
@@ -528,6 +560,7 @@ export const pictureEditLayer = {
     return `<button type="button" class="floor-action" data-pic-action="toggle" data-pic="toggle" data-floor-id="${escape(floor.id)}" aria-expanded="${el._pic?.open === floor.id}">Picture</button>`;
   },
   below: controls,
+  foot: bare,
   click: whileEditing(onClick),
   change: whileEditing(onChange),
   key: whileEditing(onKey),

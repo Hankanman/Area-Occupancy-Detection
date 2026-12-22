@@ -92,7 +92,7 @@ Each change is checked and saved for everyone straight away. One that would make
 
 #### Tracing a picture of your plan
 
-If you have a plan of your home (an estate agent's drawing, a scan, a photo of a sketch or a screenshot), put it under a floor and draw the rooms over it. In **Edit plan**, choose **Picture** beside the floor's name, then pick a PNG, JPEG or WebP file. **A PDF can't be used as it is:** take a screenshot of the page and choose that. SVG isn't accepted, as it can hold scripts.
+If you have a plan of your home (an estate agent's drawing, a scan, a photo of a sketch or a screenshot), put it under a floor and draw the rooms over it. In **Edit plan**, choose **Picture** beside the floor's name, then pick a PNG, JPEG or WebP file. A floor with no rooms on the plan yet is listed under the plan, so you can start by tracing. **A PDF can't be used as it is:** take a screenshot of the page and choose that. SVG isn't accepted, as it can hold scripts.
 
 1. **Set scale:** press the two ends of a wall you have measured, on the picture, and type its length. Drag either point to adjust it. The longer the wall, the more accurate the result.
 2. **Straighten:** press two points along a wall that should be straight, then **Make level** or **Make upright**. You can also type the rotation in degrees.
@@ -103,7 +103,7 @@ If you have a plan of your home (an estate agent's drawing, a scan, a photo of a
 
 A photo taken at an angle won't scale evenly: AOD can't yet straighten one by its corners, so photograph the plan square on, or use a scan.
 
-**Where the picture goes.** Your browser shrinks it to at most 4096 pixels a side and saves it afresh, which also drops what a photo records about itself, such as where it was taken. Home Assistant keeps it in its local media library, under `area_occupancy/floor_plans/`. It can only be fetched by someone signed in, but **every signed-in user can browse the media library**, the picture included. Only administrators see it on the floor plan. Removing or replacing it deletes the file; a file you put in that folder yourself is never deleted. Home Assistant backups include it only if you back up media.
+**Where the picture goes.** Your browser shrinks it to at most 4096 pixels a side and saves it afresh, which also drops what a photo records about itself, such as where it was taken. Home Assistant keeps it in its local media library, under `area_occupancy/floor_plans/`. It can only be fetched by someone signed in, but **every signed-in user can browse the media library**, the picture included. The Floor plan tab only shows it to administrators, but that doesn't keep it from other users of your Home Assistant. The server checks what kind of file it is from its first bytes; it doesn't open the picture to check the rest. Removing or replacing it deletes the file; a file you put in that folder yourself is never deleted. Home Assistant backups include it only if you back up media.
 
 While a picture is showing, administrators see the plan drawn as it is rather than the sketch. Pictures are for AOD's own plan, not one from NeonPlan 3D.
 

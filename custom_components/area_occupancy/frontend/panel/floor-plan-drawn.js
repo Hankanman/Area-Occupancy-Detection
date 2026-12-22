@@ -41,7 +41,8 @@ export function renderDrawn(el) {
       }))
     : keptFloors(el);
   const building = editing ? { ...plan.building, floors: withDraft(el, shaped) } : plan.building;
-  const floors = drawnFloors(building, plan.areas, plan.floors);
+  // A floor kept only for a hidden picture has nothing to show outside the editor.
+  const floors = drawnFloors(building, plan.areas, plan.floors).filter((f) => editing || f.rooms.length || !f.picture?.hidden);
   // The outside walls, drawn outward from the outlines, and the room they
   // need round the plan.
   const wall = wallThickness(plan.building);
@@ -108,6 +109,7 @@ export function renderDrawn(el) {
   el.shadowRoot.innerHTML = `
       ${el._bar ?? ""}
       <div class="floors">${html.join("")}</div>
+      ${editing ? DRAWN_LAYERS.map((layer) => layer.foot?.(el, floors) ?? "").join("") : ""}
       ${offplan}
       <div class="legend">
         <span><i class="tile s-active" style="position:static;width:14px;height:10px;padding:0"></i>Someone moving</span>
@@ -260,6 +262,7 @@ const roomsLayer = {
  *   in besides its rooms.
  * - `title(el, floor)` and `below(el, floor)`: controls beside the floor's
  *   name and under its plan.
+ * - `foot(el, floors)`: controls under all the floors drawn, while editing.
  * - `update(el)`: the live areas (el._live) changed, or the plan was redrawn.
  * - `states(el)`: Home Assistant's states (el._hass) changed, or a redraw.
  * - `click`, `change`, `input`, `key` and `pointerdown`, each `(el, event)`: true when

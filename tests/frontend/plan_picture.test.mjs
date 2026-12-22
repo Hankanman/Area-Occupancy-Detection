@@ -263,3 +263,33 @@ test("a finger on what's dragged doesn't scroll the page", async () => {
   };
   assert.deepEqual([held(".o-picture.moving"), held(".o-point"), held(".o-picture.picking")], [true, true, false]);
 });
+
+test("a small photo is drawn afresh too, so where it was taken stays behind", async () => {
+  const redrawn = { size: 1, type: "image/jpeg" };
+  const drawn = [];
+  const canvas = { getContext: () => ({ fillRect() {}, drawImage: (...args) => drawn.push(args) }), toBlob: (done) => done(redrawn) };
+  globalThis.createImageBitmap = async () => ({ width: 40, height: 30 });
+  globalThis.document = { createElement: () => canvas };
+  const file = { type: "image/jpeg", size: 700 };
+  const { posted } = await choose(file);
+  delete globalThis.document;
+  assert.equal(drawn.length, 1);
+  assert.equal(posted[0].init.body, redrawn);
+  assert.notEqual(posted[0].init.body, file);
+});
+
+test("a floor with no room offers a picture, even on a home with nothing drawn", () => {
+  const el = element({});
+  el._plan = { source: "aod", areas: [], floors: [], building: { floors: [] } };
+  const offered = (drawn = []) => [...edit.foot(el, drawn).matchAll(/data-floor-id="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(offered(), ["aod-home"]);
+  el._hass.floors = { up: { floor_id: "up", name: "Upstairs" }, down: { floor_id: "down", name: "Downstairs" } };
+  assert.deepEqual(offered(), ["up", "down"]);
+  // Drawn under its plan id, the HA floor isn't offered again.
+  el._plan.building.floors = [{ id: "g", ha_floor: "down", rooms: [room] }];
+  assert.deepEqual(offered([{ id: "g" }]), ["up"]);
+  el._pic.open = "up";
+  assert.match(edit.foot(el, [{ id: "g" }]), /name="picture-file"/);
+  el._outlines = false;
+  assert.equal(edit.foot(el, []), "");
+});
