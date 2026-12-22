@@ -321,11 +321,22 @@ A device with **no heading has no cone**, as nobody has said which way it faces 
 
 **Coverage is a picture only. It doesn't affect occupancy in any way.** It helps you check where your sensors point.
 
+## Zooming
+
+| To                  | Touch                                   | Mouse and keyboard                    |
+| ------------------- | --------------------------------------- | ------------------------------------- |
+| Zoom                | Pinch, or the **+** and **−** buttons   | Ctrl+wheel (or a trackpad pinch), **+** and **−** with the focus on the plan |
+| Zoom in on a spot   | Double-tap an empty part of the plan    |                                       |
+| Move about          | Drag with one finger                    | Drag, or the wheel                    |
+| See the whole plan  | The button under **−**, or double-tap   | **0**                                 |
+
+Unzoomed, a finger on the plan scrolls the page as usual. The zoom and the place you're looking at stay as you change floors or modes, and are forgotten when you leave the tab. On a wide screen with a mouse the buttons only appear once you have zoomed.
+
 ## On a phone
 
 ![The floor plan on a phone](../images/floor-plan-phone.png){ width="300" }
 
-The floor buttons are above the plan, and what stands in the right-hand column on a wide screen is under it, with the selected thing's controls kept at the bottom of the screen. Selecting a room scrolls it clear of them. A plan too wide to read at the screen's width scrolls sideways, and opens on the house rather than the garden; once you have scrolled it, it stays where you put it. There is no pinch to zoom in the plan itself.
+The floor buttons are above the plan, and what stands in the right-hand column on a wide screen is under it, with the selected thing's controls kept at the bottom of the screen. Selecting a room scrolls it clear of them. The whole floor shows at once, however large the garden: it is drawn small enough to fit both the width and the height of the screen. With little room a name is shortened or left out (the colour still says who's there), device icons shrink and readings are hidden. All of it comes back as you [zoom in](#zooming).
 
 ## What's private
 

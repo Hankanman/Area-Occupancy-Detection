@@ -434,14 +434,26 @@ but a change to the plan itself:
 - The mode's way out is **Done**, first in the row.
 - The frame takes the rooms of all floors plus `MARGIN`, the same in every
   mode but drawing a room (`DRAW_MARGIN`, the one allowed resize), and is scaled to the space, at most `MAX_SCALE`. Under `STACK` px
-  wide it stacks and the page scrolls; the picked thing's controls stick to
-  the foot.
+  wide, or on a phone on its side, it stacks and the page scrolls; the picked
+  thing's controls stick to the foot.
+- Unzoomed the whole frame always shows: there is no smallest scale. Stacked,
+  it ends within the screen with the page at the top, measured against the
+  small viewport (`svh`) and the safe area, so a collapsing address bar moves
+  nothing (`floor-plan-zoom.js`).
+- Zoom is a larger CSS `zoom` on the floors and a scroll of their boxes, so
+  pointer maths reads the plan's own box. It is kept as a place in metres:
+  redraws, floors and modes show the same spot; leaving the tab forgets it.
+  A second finger or a pan is never a tap, a hold or a drag. Zoom buttons are
+  44px, hidden with a mouse on a wide screen until zoomed.
 - The skeleton is built once and only its parts are redrawn, so the column's
   scroll and the slotted content survive.
 - Anything that settles after first paint needs a fixed box (the tabs'
   `ha-icon`s): `.floors` is observed, but the plan shouldn't have to jump.
 - Names are never under 14px on screen, states never under 12px: drop the
-  state, then shorten the name (`floor-plan-labels.js`).
+  state, then shorten the name (`floor-plan-labels.js`). Stacked or by touch,
+  a name with no space even for that is left out (the room keeps its
+  accessible name), and crowded icons shrink to 20px, without their readings,
+  sharing the reach between them.
 - Icons keep off a room's name: the label moves first, then drops its figure;
   only then are icons drawn aside, to a free place in their own room, never
   while placing. No stored position changes. A name still covered is drawn

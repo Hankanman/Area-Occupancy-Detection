@@ -4,7 +4,7 @@
 
 import { GAP, PX_PER_M, box, centre, escape, roomState } from "./floor-plan-shared.js";
 import { MARGIN } from "./floor-plan-drawn.js";
-import { floorView, floorsUpdate, focusedTab, hideElsewhere, houseMiddle } from "./floor-plan-floors.js";
+import { floorView, floorsUpdate, focusedTab, hideElsewhere } from "./floor-plan-floors.js";
 import { paint } from "./floor-plan-frame.js";
 import { layoutTiles } from "./floor-plan-labels.js";
 import {
@@ -56,12 +56,6 @@ export function renderSketch(el) {
   const top = all.length ? Math.min(...ys) - MARGIN : 0;
   const width = all.length ? (Math.max(...xs) + MARGIN - left) * PX_PER_M : 0;
   const height = all.length ? (Math.max(...ys) + MARGIN - top) * PX_PER_M : 0;
-  const indoors = floors.flatMap((f) => {
-    const kind = kinds(f.rooms);
-    return f.rooms.filter((r) => kind.get(r.area_id) !== "outdoor" && el._rects[r.area_id]).map((r) => el._rects[r.area_id]);
-  });
-  const middle = houseMiddle((indoors.length ? indoors : all).map((r) => ({ minX: r.x, maxX: r.x + r.w, minZ: r.y, maxZ: r.y + r.h })));
-  el._house = middle === null ? null : (middle - left) * PX_PER_M;
   const view = floorView(
     el,
     floors.map((f) => ({
@@ -341,6 +335,7 @@ export function sketchPointerDown(el, event) {
     }
   };
   const up = (e) => {
+    el._cancelDrag = null;
     tile.removeEventListener("pointermove", move);
     tile.removeEventListener("pointerup", up);
     tile.removeEventListener("pointercancel", up);
@@ -365,6 +360,7 @@ export function sketchPointerDown(el, event) {
   tile.addEventListener("pointermove", move);
   tile.addEventListener("pointerup", up);
   tile.addEventListener("pointercancel", up);
+  el._cancelDrag = () => up({ type: "pointercancel" });
 }
 
 /** The areas by floor, as the sketch lays them out. */
@@ -506,6 +502,7 @@ function dragWall(el, event, handle) {
     });
   };
   const up = (e) => {
+    el._cancelDrag = null;
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
     window.removeEventListener("pointercancel", up);
@@ -533,6 +530,7 @@ function dragWall(el, event, handle) {
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
   window.addEventListener("pointercancel", up);
+  el._cancelDrag = () => up({ type: "pointercancel" });
 }
 
 /** Open (or close, with null) a room's measurements. */
