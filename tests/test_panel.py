@@ -57,6 +57,7 @@ from homeassistant.util import dt as dt_util
 
 OVERVIEW_KEYS = {
     "area_name",
+    "carried_entity_id",
     "area_id",
     "purpose",
     "probability",

@@ -220,6 +220,19 @@ export const occupancyCss = `
   gap: var(--ha-space-3, 12px);
   margin-bottom: var(--ha-space-3, 12px);
 }
+/* Who is probably here (#503): beside the figure, in height it already has */
+.summary .people {
+  flex: 1;
+  min-width: 0;
+  margin-inline: var(--ha-space-2, 8px);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.summary .people:empty { visibility: hidden; }
 .activity {
   display: flex;
   align-items: center;

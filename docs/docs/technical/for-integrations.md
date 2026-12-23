@@ -55,7 +55,7 @@ These are meant for automations and templates:
 | `detected_activity` | `confidence` (0 to 100, not recorded), `matching_indicators` |
 | `sleeping` | `people_sleeping` |
 | `wasp_in_box` | `door_state`, `held_since`, `max_duration` |
-| `carried_devices` | `devices_here` |
+| `carried_devices` | `devices_here`, `people_here`: person entity ids [probably there](../features/entities.md#primary-entities) (not recorded) |
 
 Treat the rest as diagnostics that may change: all attributes of `occupancy_probability` and of the diagnostic sensors, and `people` on `sleeping`. Some are fractions from 0 to 1 while the states are percentages.
 
