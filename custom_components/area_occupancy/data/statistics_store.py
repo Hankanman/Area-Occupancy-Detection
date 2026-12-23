@@ -15,7 +15,7 @@ the sensors' and the house's series are defined on top of it.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 import contextlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -67,7 +67,7 @@ _GAVE_UP: HassKey[bool] = HassKey(f"{DOMAIN}_recorder_gave_up")
 
 
 @contextlib.contextmanager
-def one_wait(hass: HomeAssistant) -> Iterator[None]:
+def one_wait(hass: HomeAssistant) -> Generator[None]:
     """Once a wait for the recorder runs out in here, the rest don't wait."""
     hass.data[_GAVE_UP] = False
     try:
