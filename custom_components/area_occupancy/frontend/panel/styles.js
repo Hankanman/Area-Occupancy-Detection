@@ -6,7 +6,7 @@
 // the user's theme. This module only covers what HA has no element for:
 //
 //   hostStyle       page background, base typography
-//   appBarStyle     tabs in the app bar's sub-row (as Developer tools does)
+//   appBarStyle     tabs in the app bar's title slot, beside the menu button
 //   layoutStyle     content column and card grid, narrow variant
 //   occupancyStyle  probability meter, status label, drivers list, states
 //   fallbackStyle   a plain look for HA elements that are not defined yet
@@ -392,22 +392,15 @@ export const fallbackCss = `
 ha-top-app-bar-fixed:not(:defined) { display: block; }
 ha-top-app-bar-fixed:not(:defined) > [slot="title"] {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   height: var(--header-height, 56px);
-  padding-inline-start: var(--ha-space-6, 24px);
-  background: var(--app-header-background-color, #fff);
-  color: var(--app-header-text-color, #141414);
-  font-size: var(--ha-font-size-xl, 20px);
-}
-ha-top-app-bar-fixed:not(:defined) > [slot="navigationIcon"],
-ha-top-app-bar-fixed:not(:defined) > [slot="actionItems"] { display: none; }
-ha-top-app-bar-fixed:not(:defined) > [slot="subRow"] {
-  display: flex;
   overflow-x: auto;
   background: var(--app-header-background-color, #fff);
   color: var(--app-header-text-color, #141414);
   border-bottom: var(--app-header-border-bottom, 1px solid var(--divider-color, #0000001f));
 }
+ha-top-app-bar-fixed:not(:defined) > [slot="navigationIcon"],
+ha-top-app-bar-fixed:not(:defined) > [slot="actionItems"] { display: none; }
 ha-tab-group-tab:not(:defined) { display: block; padding: 1em 1.5em; opacity: .8; }
 ha-tab-group-tab:not(:defined)[active] { opacity: 1; box-shadow: inset 0 -2px 0 currentColor; }
 ha-tab-group-tab:not(:defined) > a { padding: 0; }
