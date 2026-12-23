@@ -189,7 +189,11 @@ const escape = (text) =>
 
 const percent = (value) => Math.round((Number(value) || 0) * 100);
 
+// The sensor is already called "Carried devices"; say where it's from instead.
+const TYPE_NAMES = { carried_devices: "Bermuda" };
+
 const typeLabel = (inputType) =>
+  TYPE_NAMES[inputType] ||
   String(inputType || "sensor")
     .replace(/_/g, " ")
     .replace(/^./, (c) => c.toUpperCase());

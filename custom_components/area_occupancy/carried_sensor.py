@@ -266,6 +266,7 @@ class CarriedDevicesSensor(BinarySensorEntity):
     _attr_should_poll = False
     _attr_translation_key = "carried_devices"
     _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
+    _attr_icon = "mdi:cellphone-marker"
 
     def __init__(
         self, area_handle: AreaDeviceHandle, monitor: CarriedDevicesMonitor
