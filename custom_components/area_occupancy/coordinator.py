@@ -355,11 +355,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._seed_source: (
             database_seed.SeedSource | recorder_seed.RecorderSeed | None
         ) = None
-        # Whether an analysis since startup had the old database to seed from.
+        # Whether this start read the old database.
         self._old_database_read: bool = False
-        # Areas purged before the upgrade finished seeding: their rows are
-        # dropped from the old database's copy before it is used.
-        self._purged_areas: set[str] = set()
 
         # Integration-level configuration (global settings for entire integration)
         self.integration_config = IntegrationConfig(self, config_entry)
@@ -672,7 +669,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_restore_from_database(self) -> None:
         """Restore what the old database saved, from a copy of it (the upgrade)."""
-        source = database_seed.SeedSource(self, frozenset(self._purged_areas))
+        source = database_seed.SeedSource(self, frozenset(self.learned_state.forgotten))
         self._seed_source = source
         try:
             db = await source.async_open()
@@ -693,8 +690,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 err,
             )
             await self.async_close_seed_source()
+            self._upgrade_counts = None
             self._seed_source = recorder_seed.RecorderSeed(self)
             return
+        self._old_database_read = True
         self.apply_saved_state(saved)
 
     def apply_saved_state(self, saved: dict[str, dict[str, Any]]) -> None:
@@ -747,7 +746,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._seed_source = (
                 recorder_seed.RecorderSeed(self)
                 if self.learned_state.migrated
-                else database_seed.SeedSource(self, frozenset(self._purged_areas))
+                else database_seed.SeedSource(
+                    self, frozenset(self.learned_state.forgotten)
+                )
             )
         return self._seed_source
 
@@ -766,15 +767,23 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Before the upgrade has finished seeding, the seed is a copy of the
         old database; the area's rows are deleted from each copy before it
-        catches up, so its sensors are backfilled from the recorder instead,
-        as the old database did after a purge. Any copy already made is
-        dropped so the next one starts clean.
+        is read, so its sensors are backfilled from the recorder instead,
+        as the old database did after a purge. Any copy already made, or
+        being made, is dropped so the next one starts clean.
         """
         if self.learned_state.migrated:
             return
-        self._purged_areas.add(area_name)
+        if self._upgrade_counts is not None:
+            self._upgrade_counts = {
+                chain: {
+                    hour: {to: n for to, n in counts.items() if to != area_name}
+                    for hour, counts in by_hour.items()
+                }
+                for chain, by_hour in self._upgrade_counts.items()
+                if area_name not in chain
+            }
         source = self._seed_source
-        if isinstance(source, database_seed.SeedSource) and source.opened:
+        if isinstance(source, database_seed.SeedSource):
             await self.async_close_seed_source()
 
     def set_correlations(self, area_name: str, correlations: dict[str, float]) -> None:
@@ -2312,9 +2321,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         which may not have needed a source itself. If the old database
         couldn't be read, it isn't complete: the next start tries again.
         """
-        source = self._seed_source
-        if isinstance(source, database_seed.SeedSource) and source.copied:
-            self._old_database_read = True
         if (
             not self.learned_state.migrated
             and self._old_database_read

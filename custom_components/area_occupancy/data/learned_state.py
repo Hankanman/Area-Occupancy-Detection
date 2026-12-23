@@ -322,6 +322,9 @@ class LearnedState:
         self.migrated: bool = False
         # statistics key -> saved area
         self.areas: dict[str, dict[str, Any]] = {}
+        # Statistics keys of the areas forgotten before the upgrade finished:
+        # what the old database holds of them is never read again.
+        self.forgotten: set[str] = set()
         # statistics key -> name when Stores were still keyed by name (#1052).
         # Set once and never updated, so a Store that couldn't be rewritten
         # is matched however often areas are renamed afterwards.
@@ -348,6 +351,12 @@ class LearnedState:
             if isinstance(legacy, dict)
             else {}
         )
+        forgotten = stored.get("forgotten")
+        self.forgotten = (
+            {str(key) for key in cast("list[object]", forgotten)}
+            if isinstance(forgotten, list)
+            else set()
+        )
         self.loaded = bool(stored)
 
     async def async_save(self) -> None:
@@ -357,6 +366,7 @@ class LearnedState:
                 "migrated": self.migrated,
                 "areas": self.areas,
                 "legacy_names": self.legacy_names,
+                "forgotten": [] if self.migrated else sorted(self.forgotten),
             }
         )
 
@@ -444,6 +454,8 @@ class LearnedState:
     def forget(self, key: str) -> None:
         """Drop an area (removed or purged)."""
         _ = self.areas.pop(key, None)
+        if not self.migrated:
+            self.forgotten.add(key)
 
     def rename_entity(self, old: str, new: str) -> None:
         """Move a sensor's saved state to its new entity id."""

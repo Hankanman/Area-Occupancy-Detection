@@ -17,9 +17,12 @@ from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.const import (
+    CONF_VERSION,
     DB_NAME,
+    DOMAIN,
     MAX_PRIOR,
     MIN_CORRELATION_SAMPLES,
     SEED_DB_NAME,
@@ -61,8 +64,10 @@ from custom_components.area_occupancy.db.operations import (
 from custom_components.area_occupancy.recorder_seed import RecorderSeed, zone_hours
 from custom_components.area_occupancy.service import async_purge_area_data
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.util import dt as dt_util
+
+from .conftest import make_area_subentries
 
 # ruff: noqa: SLF001
 
@@ -338,6 +343,167 @@ async def test_an_old_database_that_could_not_be_read_is_tried_again(
         await coordinator._async_restore_learned_state()
         await coordinator.async_finish_seeding()
     assert coordinator.learned_state.migrated is True
+
+
+def _two_area_house(
+    hass: HomeAssistant, ids: tuple[str, str], names: tuple[str, str]
+) -> AreaOccupancyCoordinator:
+    """The same two areas after a restart, by whatever names they have now."""
+    registry = ar.async_get(hass)
+    for area_id, name in zip(ids, names, strict=True):
+        _ = registry.async_update(area_id, name=name)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="two_areas",
+        version=CONF_VERSION,
+        data={},
+        options={},
+        subentries_data=[
+            s.as_dict() | {"data": dict(s.data)}
+            for s in make_area_subentries(
+                [
+                    {
+                        "area_id": area_id,
+                        "purpose": "social",
+                        "threshold": 50.0,
+                        "motion_sensors": [f"binary_sensor.pir_{n}"],
+                        "appliances": [f"switch.appliance_{n}"],
+                    }
+                    for n, area_id in enumerate(ids)
+                ],
+                hass,
+            ).values()
+        ],
+    )
+    house = AreaOccupancyCoordinator(hass, entry)
+    _ = house._load_areas_from_config()
+    return house
+
+
+@pytest.mark.parametrize("renamed", ["before", "after", "swapped", None])
+async def test_a_purge_before_the_old_database_is_read_outlives_a_restart(
+    hass: HomeAssistant, config_dir: Path, renamed: str | None
+) -> None:
+    """Nothing the old database holds of a purged area comes back (#1051)."""
+    registry = ar.async_get(hass)
+    ids = tuple(registry.async_create(name).id for name in ("Den", "Hall"))
+    assert len(ids) == 2
+    old = _two_area_house(hass, ids, ("Den", "Hall"))
+
+    def write() -> None:
+        for n, name in enumerate(("Den", "Hall")):
+            _ = _write_old_database(old, name, f"switch.appliance_{n}")
+        path = config_dir / ".storage" / DB_NAME
+        db = AreaOccupancyDB(old, db_path=path)
+        with db.get_session() as session:
+            session.add_all(
+                db.AreaTransitions(
+                    entry_id=old.entry_id,
+                    from_area=chain[0],
+                    mid_area=chain[1],
+                    to_area=chain[2],
+                    hour_of_week=9,
+                    count=4.0,
+                )
+                for chain in (
+                    ("Den", "", "Hall"),
+                    ("Hall", "", "Den"),
+                    ("Hall", "Den", "Loft"),
+                    ("Hall", "", "Loft"),
+                )
+            )
+            session.commit()
+        db.engine.dispose()
+
+    await hass.async_add_executor_job(write)
+    names = ("Study", "Hall") if renamed == "before" else ("Den", "Hall")
+    house = _two_area_house(hass, ids, names)
+    await house.learned_state.async_load()
+    with patch(
+        "custom_components.area_occupancy.database_seed.copy_database",
+        side_effect=OSError(28, "No space left on device"),
+    ):
+        await house._async_restore_learned_state()
+    house._stores_loaded = True
+    with patch.object(house, "async_request_refresh", AsyncMock()):
+        _ = await async_purge_area_data(hass, house, names[0], house.areas[names[0]])
+
+    # Restarted, and this time the copy works.
+    if renamed == "after":
+        names = ("Study", "Hall")
+    elif renamed == "swapped":
+        # Its old name is another area's now.
+        _ = registry.async_update(ids[0], name="Spare")
+        _ = registry.async_update(ids[1], name="Den")
+        names = ("Hall", "Den")
+        _ = registry.async_update(ids[0], name="Hall")
+    house = _two_area_house(hass, ids, names)
+    await house.learned_state.async_load()
+    await house._async_restore_learned_state()
+    purged, kept = (house.areas[name] for name in names)
+    assert purged.prior.global_prior is None
+    sensor = purged.entities.get_entity("switch.appliance_0")
+    assert sensor.likelihood_source != "database"
+    if renamed != "swapped":
+        assert kept.prior.global_prior == pytest.approx(0.27)
+        assert house._upgrade_counts == {("Hall", ""): {9: {"Loft": 4.0}}}
+
+    def rows() -> set[str]:
+        db = source._db
+        assert db is not None
+        with db.get_session() as session:
+            return {name for (name,) in session.query(db.Entities.area_name)}
+
+    # The first analysis seeds from that copy, and any later one's.
+    for _ in range(2):
+        source = house.seed_source()
+        _ = await source.async_open()
+        assert await hass.async_add_executor_job(rows) == (
+            set() if renamed == "swapped" else {"Hall"}
+        )
+        await house.async_close_seed_source()
+
+    with patch.object(house, "statistics_seeded", return_value=True):
+        await house.async_finish_seeding()
+    again = LearnedState(hass, house.entry_id)
+    await again.async_load()
+    assert again.migrated is True
+    assert again.forgotten == set()
+
+
+async def test_a_purge_drops_the_old_databases_transitions_in_use(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    coordinator.learned_state.migrated = False
+    coordinator._upgrade_counts = {
+        ("Den", ""): {9: {"Hall": 1.0}},
+        ("Hall", "Den"): {9: {"Loft": 1.0}},
+        ("Hall", ""): {9: {"Den": 1.0, "Loft": 2.0}},
+    }
+    await coordinator.async_forget_seed_history("Den")
+    assert coordinator._upgrade_counts == {("Hall", ""): {9: {"Loft": 2.0}}}
+
+
+async def test_a_copy_that_still_holds_a_purged_area_is_not_used(
+    coordinator: AreaOccupancyCoordinator, config_dir: Path
+) -> None:
+    """Deleting its rows failed: the old state isn't restored from it."""
+    area_name = coordinator.get_area_names()[0]
+    area = coordinator.get_area(area_name)
+    sensor = _a_learnable_binary_sensor(area)
+    await coordinator.hass.async_add_executor_job(
+        _write_old_database, coordinator, area_name, sensor
+    )
+    area.prior.clear_cache()
+    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
+    coordinator.learned_state.forget(area.statistics_key)
+    with patch(
+        "custom_components.area_occupancy.db.operations.sa.or_",
+        side_effect=OSError("disk"),
+    ):
+        await coordinator._async_restore_learned_state()
+    assert area.prior.global_prior is None
+    assert coordinator._old_database_read is False
 
 
 @pytest.mark.parametrize("error", [None, RuntimeError("broken")])
