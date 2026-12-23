@@ -54,7 +54,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-  "ruff==0.17.7",
+  "ruff==0.17.8",
   "basedpyright==1.40.2",
   "pre-commit",
   # The test harness (scripts/harness), published on PyPI. Its version is its
