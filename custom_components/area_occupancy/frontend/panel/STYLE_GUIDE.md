@@ -114,8 +114,7 @@ the gap in the companion app. Register the panel with
 
 ```html
 <ha-top-app-bar-fixed>                       <!-- add narrow when narrow -->
-  <div slot="title">Occupancy</div>
-  <ha-tab-group slot="subRow">
+  <ha-tab-group slot="title" class="page-tabs">
     <ha-tab-group-tab slot="nav" panel="overview" active>Overview</ha-tab-group-tab>
     <ha-tab-group-tab slot="nav" panel="learning">Learning</ha-tab-group-tab>
   </ha-tab-group>
@@ -136,6 +135,8 @@ the gap in the companion app. Register the panel with
 - A menu button appears on its own when the sidebar is hidden or the screen
   is narrow. Put toolbar buttons in `slot="actionItems"` (`ha-icon-button`
   with `.path` or `ha-button`).
+- The page tabs take the `title` slot: the sidebar already names the page, so
+  a title row would only cost height. `.page-tabs` fits them to the bar.
 - Tabs follow Developer tools: the indicator and active text use
   `--app-header-text-color`, inactive tabs are dimmed, no track line. For
   deep links, wrap the label in `<a href="/area-occupancy/learning">`; the
