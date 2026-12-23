@@ -380,6 +380,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Read by data.analysis.run_full_analysis and the per-area /
         # per-entity loops in db.correlation.
         self._stop_requested: bool = False
+        # Whether every Store has been read, and the areas are still here:
+        # only then is there anything true to save (#1051).
+        self._stores_loaded: bool = False
         # Cancels the startup deferral of the first analysis (#881).
         self._at_started_remove: CALLBACK_TYPE | None = None
         self._stop_listener_remove: CALLBACK_TYPE | None = None
@@ -1089,6 +1092,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.zone_statistics.async_load(
                 {key: self.zone_statistics_key(key) for key in self.zone_members()}
             )
+            self._stores_loaded = True
 
             # Mark setup as complete before initial refresh to prevent debouncer conflicts
             self._setup_complete = True
@@ -2625,7 +2629,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         learned since the last hourly save was lost (the shadow likelihoods,
         saved nowhere else, were never kept at all). Each Store is saved on
         its own, so one failure doesn't stop the rest.
+
+        Saves nothing before setup has read them all, or after shutdown:
+        Home Assistant shuts a coordinator down again once it is unloaded,
+        or its setup fails, and that would write what isn't there over what
+        was learned (#1051).
         """
+        if not self._stores_loaded:
+            return
         saves: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = (
             ("learned state", self.async_save_learned_state),
             ("prior statistics", self.prior_statistics.async_save),
@@ -2709,8 +2720,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # no state change or timer runs work the save would miss (#881).
         self._cancel_timers_and_listeners()
 
-        # Step 2: Persist the learned state kept in HA Stores.
+        # Step 2: Persist the learned state kept in HA Stores, this once.
         await self.async_save_stores()
+        self._stores_loaded = False
 
         # Step 7: Clean up all areas (clears caches, entities, and internal references)
         # Unloading is not area removal: retain shared repairs and their Ignore

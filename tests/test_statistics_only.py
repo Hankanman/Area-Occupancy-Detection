@@ -394,6 +394,8 @@ async def test_a_purge_forgets_the_live_likelihoods_too(
     entity.prob_given_true = 0.93
     entity.likelihood_source = "statistics"
     coordinator.set_correlations(area_name, {sensor: 0.93})
+    # Set up, as it is by the time the purge service can be called.
+    coordinator._stores_loaded = True
 
     with patch.object(coordinator, "async_request_refresh", AsyncMock()):
         await async_purge_area_data(coordinator.hass, coordinator, area_name, area)
