@@ -346,11 +346,18 @@ async def test_an_old_database_that_could_not_be_read_is_tried_again(
     assert coordinator.learned_state.migrated is True
 
 
-@pytest.mark.parametrize("seeded", [True, False])
+@pytest.mark.parametrize(
+    "halves",
+    [(True, True), (True, False), (False, True), (False, False)],
+    ids=["both", "prior only", "sensors only", "neither"],
+)
 async def test_the_old_database_read_late_replaces_nothing_newer(
-    coordinator: AreaOccupancyCoordinator, config_dir: Path, seeded: bool
+    coordinator: AreaOccupancyCoordinator,
+    config_dir: Path,
+    halves: tuple[bool, bool],
 ) -> None:
     """An area seeded from the recorder meanwhile keeps what it has learned."""
+    seeded = any(halves)
     area_name = coordinator.get_area_names()[0]
     area = coordinator.get_area(area_name)
     await coordinator.hass.async_add_executor_job(
@@ -371,9 +378,13 @@ async def test_the_old_database_read_late_replaces_nothing_newer(
     coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
     await coordinator.learned_state.async_load()
     key = area.statistics_key
-    for stats in (coordinator.prior_statistics, coordinator.sensor_statistics):
+    for stats, half in zip(
+        (coordinator.prior_statistics, coordinator.sensor_statistics),
+        halves,
+        strict=True,
+    ):
         await stats._store.async_save(
-            keyed_store_data({key: {"seeded": True}} if seeded else {})
+            keyed_store_data({key: {"seeded": True}} if half else {})
         )
         await stats.async_load({area_name: key})
     await coordinator._async_restore_learned_state()

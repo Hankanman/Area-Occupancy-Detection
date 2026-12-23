@@ -696,7 +696,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._old_database_read = True
         # Learned since the read failed: newer than what the old database has.
-        learned = {name for name in self.areas if self._area_seeded(name)}
+        # Either half counts: the restart may have come between the two.
+        learned = {name for name in self.areas if any(self._halves_seeded(name))}
         if not learned:
             self.learned_state.not_imported = False
         self.apply_saved_state({n: s for n, s in saved.items() if n not in learned})
@@ -2297,17 +2298,17 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     correlations[entity_id] = strength
             self.set_correlations(area_name, correlations)
 
-    def _area_seeded(self, area_name: str) -> bool:
-        """Whether an area's prior and sensors have been seeded."""
+    def _halves_seeded(self, area_name: str) -> tuple[bool, bool]:
+        """Whether an area's prior, and its sensors, have been seeded."""
         prior = self.prior_statistics.series(area_name)
         sensors = self.sensor_statistics.area(area_name)
-        return bool(prior and prior.seeded and sensors and sensors.seeded)
+        return bool(prior and prior.seeded), bool(sensors and sensors.seeded)
 
     def statistics_seeded(self) -> bool:
         """Whether every area, zone and the transitions have been seeded."""
         if not self.areas or not self._transition_shadow.state.seeded:
             return False
-        if not all(self._area_seeded(area_name) for area_name in self.areas):
+        if not all(all(self._halves_seeded(name)) for name in self.areas):
             return False
         for key in self.zone_members():
             zone = self.zone_statistics.series(key)
