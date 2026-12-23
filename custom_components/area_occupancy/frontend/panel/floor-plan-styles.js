@@ -35,9 +35,10 @@ export const planStyle = sheet(`
 :host([nobar]) .bar { display: none; }
 :host([stacked]) .work { flex-direction: column; }
 /* The picked thing's controls stay at the foot of the screen, as the device
-   placing bar does, while the plan is pressed. */
+   placing bar does, while the plan is pressed. Over the zoom buttons, which
+   would lie on its words. */
 :host([stacked]) .side { display: contents; }
-:host([stacked]) .picked { display: block; position: sticky; inset-block-end: 0; z-index: 3;
+:host([stacked]) .picked { display: block; position: sticky; inset-block-end: 0; z-index: 7;
   max-height: 45vh; overflow-y: auto; background: var(--card-background-color, #fff); }
 .help { margin: 0; font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); }
 .drawn .osm-guide { fill: none; stroke: var(--secondary-text-color); stroke-width: 2px; stroke-dasharray: 8 5; opacity: 0.6; pointer-events: none; }

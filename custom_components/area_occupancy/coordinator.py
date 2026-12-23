@@ -597,10 +597,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
 
             def name_now(old: str) -> str:
+                if old.startswith(UNCONFIGURED):
+                    return name_of(old)
                 area_id = ids_then.get(old)
                 # An area with no recorded name goes by its current one.
                 if area_id is None and ids.get(old) not in names_then:
                     area_id = ids.get(old)
+                # 2026.12.x, gone back to, saves the ids it finds here as if
+                # they were names, beside its own (#1065).
+                if area_id is None and old in names:
+                    area_id = old
                 # No area known by it: "?" can't be in an area id.
                 return name_of(f"?{old}" if area_id is None else area_id)
 

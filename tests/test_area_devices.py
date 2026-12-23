@@ -110,6 +110,7 @@ async def _add_platforms(
             platform_name=DOMAIN,
             platform=module,
         )
+        await platform.platform_data.async_load_translations()
         assert await platform.async_setup_entry(entry)
     await hass.async_block_till_done()
 
@@ -458,3 +459,50 @@ async def test_an_area_wide_action_reaches_nothing_controllable(
     reached = selected.referenced | selected.indirectly_referenced
     assert "binary_sensor.kitchen_occupancy_status" in reached
     assert {i.split(".")[0] for i in reached} <= {"binary_sensor", "sensor"}
+
+
+@pytest.mark.parametrize(
+    ("main", "forecast"),
+    [
+        pytest.param(
+            "kitchen_occupancy_probability",
+            "sensor.kitchen_occupancy_forecast",
+            id="as the others",
+        ),
+        pytest.param(
+            "kitchen_kitchen_occupancy_probability",
+            "sensor.kitchen_kitchen_occupancy_forecast",
+            id="the others repeat the room",
+        ),
+        pytest.param(
+            "cooking_chance",
+            "sensor.kitchen_kitchen_occupancy_forecast",
+            id="the user's own id",
+        ),
+    ],
+)
+async def test_a_later_entity_is_named_as_the_others(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    running: AreaOccupancyCoordinator,
+    main: str,
+    forecast: str,
+) -> None:
+    """The forecast sensor comes to a home whose devices are placed (#1065)."""
+    registry = er.async_get(hass)
+    await async_place_area_devices(hass, entry, running)
+    late = registry.async_get("sensor.kitchen_occupancy_forecast")
+    assert late is not None
+    if main != "kitchen_occupancy_probability":
+        _ = registry.async_update_entity(
+            "sensor.kitchen_occupancy_probability", new_entity_id=f"sensor.{main}"
+        )
+    registry.async_remove(late.entity_id)
+    # As in a home that never had it: a removed entity gets its old id back.
+    registry.deleted_entities.clear()
+    others = {e.entity_id for e in _own_entities(hass)}
+
+    await _add_platforms(hass, entry, sensor)
+
+    assert registry.async_get_entity_id("sensor", DOMAIN, late.unique_id) == forecast
+    assert {e.entity_id for e in _own_entities(hass)} == others | {forecast}

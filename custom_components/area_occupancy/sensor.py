@@ -19,6 +19,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .area import AllAreas, AreaDeviceHandle, FloorAreas
+from .area_devices import suggest_matching_ids
 from .config_helpers import areas_to_set_up
 from .const import ALL_AREAS_IDENTIFIER, DEFAULT_SENSOR_PRECISION
 from .data.activity import ActivityId
@@ -824,6 +825,8 @@ async def async_setup_entry(
             AccuracySensor(area_handle=area_handle),
             ForecastSensor(area_handle=area_handle),
         ]
+        if (area := coordinator.get_area(area_name)) and area.config.area_id:
+            suggest_matching_ids(hass, entry, area.config.area_id, area_entities)
 
         async_add_entities(
             area_entities,

@@ -855,6 +855,43 @@ async def test_a_removed_areas_id_and_an_areas_name_stay_apart(
     await coordinator.async_shutdown()
 
 
+async def test_transitions_survive_going_back_to_2026_12(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """2026.12.x keeps the ids as if they were names, and adds its own (#1065)."""
+    registry = ar.async_get(hass)
+    den, hall = (registry.async_create(n).id for n in ("Den", "Hall"))
+    entry = _entry(hass, [{CONF_AREA_ID: den}, {CONF_AREA_ID: hall}])
+    _put(
+        hass_storage,
+        entry,
+        "learned_state",
+        {"migrated": True, "areas": {den: {"name": "Den"}, hall: {"name": "Hall"}}},
+    )
+    _put(
+        hass_storage,
+        entry,
+        "transition_shadow",
+        TransitionShadowState(
+            counts={
+                f"{den}|": {5: {hall: 3.0, "\0cellar": 1.0}},
+                f"{hall}|{den}": {6: {hall: 2.0}},
+                "Den|": {5: {"Hall": 0.5}},
+            },
+            seeded=True,
+        ).to_dict(),
+    )
+    expected = {
+        "Den|": {5: {"Hall": 3.5, "\0cellar": 1.0}},
+        "Hall|Den": {6: {"Hall": 2.0}},
+    }
+
+    for _ in range(2):
+        coordinator = await _start(hass, entry)
+        assert coordinator.transition_shadow.state.counts == expected
+        await coordinator.async_shutdown()
+
+
 async def test_a_transition_name_no_area_has_waits_for_the_sweep(
     hass: HomeAssistant, hass_storage: dict[str, Any]
 ) -> None:
