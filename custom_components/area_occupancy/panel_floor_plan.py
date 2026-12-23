@@ -468,8 +468,15 @@ def _add_receivers(hass: HomeAssistant, result: dict[str, Any]) -> None:
     )
     areas = ar.async_get(hass)
     for placement in result["placements"]:
-        if not (receiver := receivers.get(placement["device_id"])):
+        # AOD's plan can hold a part on its own, a probe on a lead, which isn't
+        # where the receiver is. Other tools' plans place nothing but parts.
+        if placement["entity_id"] and result["source"] == "aod":
             continue
+        device_id = placement["device_id"] or ""
+        receiver = receivers.get(registry.shadows.get(device_id, device_id))
+        if receiver is None:
+            continue
+        placement["receiver"] = receiver.device_id
         drawn = areas.async_get_area(placement["area_id"] or "")
         given = areas.async_get_area(receiver.area_id or "")
         if given is None:

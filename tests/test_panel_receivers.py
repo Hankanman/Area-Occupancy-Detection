@@ -16,6 +16,7 @@ from custom_components.area_occupancy.panel_floor_plan import (
     _add_receivers,
     ws_floor_plan,
 )
+from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -122,8 +123,10 @@ def test_the_bluetooth_entry_area_comes_first(hass: HomeAssistant) -> None:
     assert _found(hass) == [Receiver(proxy.id, study)]
 
 
-def _placement(device_id: str, area_id: str | None) -> dict[str, Any]:
-    return {"device_id": device_id, "area_id": area_id}
+def _placement(
+    device_id: str, area_id: str | None, entity_id: str | None = None
+) -> dict[str, Any]:
+    return {"device_id": device_id, "area_id": area_id, "entity_id": entity_id}
 
 
 def test_what_is_wrong_with_a_placed_one(hass: HomeAssistant) -> None:
@@ -135,13 +138,14 @@ def test_what_is_wrong_with_a_placed_one(hass: HomeAssistant) -> None:
     _distance(hass, f"x_{WIFI}_range")
     _distance(hass, "x_aa:bb:cc:11:22:40_range")
     result: dict[str, Any] = {
+        "source": "aod",
         "placements": [
             _placement(proxy.id, study.id),
             _placement(proxy.id, hall.id),
             _placement(proxy.id, None),
             _placement(bare.id, study.id),
             _placement("another", study.id),
-        ]
+        ],
     }
     _add_receivers(hass, result)
     assert result["receivers"] == [
@@ -159,9 +163,67 @@ def test_what_is_wrong_with_a_placed_one(hass: HomeAssistant) -> None:
 
 def test_without_receivers_the_reply_is_untouched(hass: HomeAssistant) -> None:
     proxy, _ = _proxy(hass)
-    result: dict[str, Any] = {"placements": [_placement(proxy.id, None)]}
+    result: dict[str, Any] = {
+        "source": "aod",
+        "placements": [_placement(proxy.id, None)],
+    }
     _add_receivers(hass, result)
-    assert result == {"placements": [_placement(proxy.id, None)]}
+    assert result == {"source": "aod", "placements": [_placement(proxy.id, None)]}
+
+
+@pytest.mark.parametrize("source", ["aod", "neonplan"])
+def test_a_part_of_one_stands_for_it_only_on_another_tools_plan(
+    hass: HomeAssistant, source: str
+) -> None:
+    """Other tools place entities; on AOD's plan one may be a probe on a lead."""
+    areas = ar.async_get(hass)
+    study, hall = areas.async_create("Study"), areas.async_create("Hallway")
+    proxy, shadow = _proxy(hass)
+    dr.async_get(hass).async_update_device(proxy.id, area_id=hall.id)
+    _distance(hass, f"x_{WIFI}_range")
+    result: dict[str, Any] = {
+        "source": source,
+        "placements": [
+            _placement(proxy.id, study.id, "sensor.probe"),
+            # Bluetooth's own device for the proxy is the proxy.
+            _placement(shadow.id, study.id),
+        ],
+    }
+    _add_receivers(hass, result)
+    part, stand_in = result["placements"]
+    assert ("bermuda_problem" in part) is (source != "aod")
+    assert part.get("receiver") == (None if source == "aod" else proxy.id)
+    assert "bermuda_problem" in stand_in
+    assert stand_in["receiver"] == proxy.id
+
+
+def test_only_bermudas_own_distances_count_while_it_is_enabled(
+    hass: HomeAssistant,
+) -> None:
+    proxy, _ = _proxy(hass)
+    entities = er.async_get(hass)
+    unique_id = f"x_{WIFI}_range"
+    _ = entities.async_get_or_create("sensor", "other", unique_id)
+    _ = entities.async_get_or_create("number", "bermuda", unique_id)
+    assert _found(hass) == []
+
+    bermuda = MockConfigEntry(domain="bermuda")
+    bermuda.add_to_hass(hass)
+    entity = entities.async_get_or_create(
+        "sensor", "bermuda", unique_id, config_entry=bermuda
+    )
+    assert _found(hass) == [Receiver(proxy.id, None)]
+    off = MockConfigEntry(domain="bermuda", disabled_by=ConfigEntryDisabler.USER)
+    off.add_to_hass(hass)
+    _ = entities.async_update_entity(entity.entity_id, config_entry_id=off.entry_id)
+    assert _found(hass) == []
+
+
+def test_an_adapter_known_by_its_stand_in_alone(hass: HomeAssistant) -> None:
+    proxy, _ = _proxy(hass)
+    # Bermuda names a proxy without a Wi-Fi address by its Bluetooth one.
+    _distance(hass, f"x_{WIFI[:-1]}2_range")
+    assert _found(hass) == [Receiver(proxy.id, None)]
 
 
 @pytest.mark.parametrize("rooms", [True, False])

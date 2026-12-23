@@ -66,7 +66,8 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .ask span { display: block; }
 .receivers:empty { display: none; }
 .receivers :is(button, span) { padding-inline: 6px; }
-.receivers button { text-decoration: underline; }
+.receivers { overflow-wrap: anywhere; }
+.receivers button { max-width: 100%; white-space: normal; text-align: start; text-decoration: underline; }
 .warn a { color: var(--primary-color); }
 [aria-disabled="true"] { opacity: 0.5; cursor: progress; }
 /* Holds the hidden headings: without it they escape whatever scrolls the list
