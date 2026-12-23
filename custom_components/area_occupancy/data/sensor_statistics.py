@@ -332,9 +332,9 @@ class AreaSensors(HourBook[Key, SensorHours]):
     # before this was kept (those with rows count as seeded then). A sensor
     # new to a seeded area isn't written until it is seeded on its own.
     sensors: set[str] | None = None
-    # Sensors whose seed was started and not seen to finish, less any
-    # renamed meanwhile (WHOLE_AREA: all of the area's): whatever rows they
-    # have get replaced.
+    # Sensors whose seed was started and not seen to finish, under their
+    # current ids (WHOLE_AREA: all of the area's): whatever rows they have
+    # get replaced.
     unfinished: set[str] = field(default_factory=set)
     # While new sensors are seeded (not saved): the hours the live totals
     # completed, whose new sensors' share the seed then writes.
@@ -630,7 +630,8 @@ class SensorStatistics:
             state.seeded = True
             self._removed.discard(stat_key)
         state.sensors = (state.sensors or set()) | (seeded - {WHOLE_AREA})
-        state.unfinished = set()
+        # Any renamed meanwhile is still to be seeded, under its new id.
+        state.unfinished = state.unfinished - seeded
         await self.async_save()
         _LOGGER.info(
             "Sensor statistics for area %s seeded: %s",
@@ -735,8 +736,13 @@ class SensorStatistics:
         being taken as seeded with no history behind it.
         """
         if (pending := self._areas.get(area_name)) is not None:
-            # A seed in flight for the old id writes nothing for it.
-            pending.unfinished.discard(old)
+            if pending.unfinished:
+                # The rows moved may be part of a seed, so they're not taken
+                # for all of it at the next analysis (#721).
+                pending.awaited = None
+            if old in pending.unfinished:
+                # A seed in flight for the old id writes nothing for it.
+                pending.unfinished = (pending.unfinished - {old}) | {new}
         if not recorder_ready(self.hass):
             return
         old_series = series_for(stat_key, area_name, [old], [old])
