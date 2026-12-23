@@ -566,6 +566,11 @@ SAVE_INTERVAL: Final = 600  # seconds (10 minutes) - periodic save interval
 # Entity naming
 NAME_WASP_IN_BOX: Final = "Wasp in Box"
 NAME_SLEEP_PRESENCE: Final = "Sleeping"
+NAME_CARRIED_DEVICES: Final = "Carried devices"
+
+# How long Bermuda must keep a carried device in a room before it counts (#1075).
+CARRIED_SETTLE_SECONDS: Final = 10
+ATTR_DEVICES_HERE: Final = "devices_here"
 
 # Configuration keys. Wasp in Box 2.0 (#705): ``closed_door_hold`` is the
 # switch (shown as Wasp in Box) and ``wasp_max_duration`` the hold's limit.

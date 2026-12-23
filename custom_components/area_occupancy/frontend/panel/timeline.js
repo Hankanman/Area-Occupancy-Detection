@@ -30,7 +30,7 @@ export const DEFAULT_RANGE = "24h";
 // numeric ones last.
 const TYPE_ORDER = [
   "motion", "sleep", "media", "appliance", "door", "window", "cover", "lock",
-  "button", "wifi_clients", "power",
+  "button", "wifi_clients", "carried_devices", "power",
 ];
 
 // Colour says what kind of sensor a series is: each family of input types

@@ -1131,6 +1131,9 @@
             },
             "sleeping": {
                 "name": "Uyku"
+            },
+            "carried_devices": {
+              "name": "Taşınan cihazlar"
             }
         },
         "sensor": {

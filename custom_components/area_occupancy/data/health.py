@@ -63,6 +63,8 @@ _STUCK_CHECK_TYPES: set[InputType] = BINARY_INPUT_TYPES | {
 # Input types excluded from all health checks
 _EXCLUDED_TYPES: set[InputType] = {
     InputType.SLEEP,
+    # AOD's own sensor: unavailable without Bermuda is not a fault to repair.
+    InputType.CARRIED_DEVICES,
 }
 
 # How long a binary sensor can be stuck in its *active* state before flagging.

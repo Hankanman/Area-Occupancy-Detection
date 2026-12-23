@@ -1125,6 +1125,11 @@ class EntityFactory:
         for entity_id in sleep_sensors:
             specs[entity_id] = InputType.SLEEP.value
 
+        # AOD's own carried-devices sensor, once it has registered (#1075).
+        area = self.coordinator.areas.get(self.area_name)
+        if carried := getattr(area, "carried_entity_id", None):
+            specs[carried] = InputType.CARRIED_DEVICES.value
+
         return specs
 
 

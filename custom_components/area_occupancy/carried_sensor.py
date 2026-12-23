@@ -1,0 +1,381 @@
+"""The "Carried devices" binary sensor of each area (#1075).
+
+It follows sleep presence: AOD makes the sensor and registers it as an input
+of its area. One monitor follows the ticked devices for the whole home, and
+each area's sensor reads from it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, final, override
+
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+)
+from homeassistant.config_entries import (
+    SIGNAL_CONFIG_ENTRY_CHANGED,
+    ConfigEntry,
+    ConfigEntryChange,
+)
+from homeassistant.const import ATTR_RESTORED, Platform
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    State,
+    callback,
+)
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.helpers.start import async_at_started
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    ATTR_DEVICES_HERE,
+    CARRIED_SETTLE_SECONDS,
+    CONF_CARRIED_DEVICES,
+    DOMAIN,
+    NAME_CARRIED_DEVICES,
+)
+from .data.bermuda import (
+    BERMUDA_PLATFORM,
+    area_id_from_state,
+    carried_device_candidates,
+)
+from .data.entity_type import InputType
+from .utils import generate_entity_unique_id
+
+if TYPE_CHECKING:
+    from .area import AreaDeviceHandle
+    from .coordinator import AreaOccupancyCoordinator
+
+_UNIQUE_ID_SUFFIX = "_" + NAME_CARRIED_DEVICES.lower().replace(" ", "_")
+
+
+@dataclass
+class _Reading:
+    """Where one ticked device with a usable "Area" sensor is."""
+
+    area_sensor: str
+    area_id: str | None
+    returning: bool
+    """Its sensor has only just become usable (a restart, Bermuda loading), so
+    "not in this room" can't be said of the room it is in until it settles."""
+    settled: bool = False
+    cancel: CALLBACK_TYPE | None = None
+
+
+def _location(state: State | None) -> tuple[str | None, bool]:
+    """What of an "Area" sensor's state matters here."""
+    restored = state is None or bool(state.attributes.get(ATTR_RESTORED))
+    return area_id_from_state(state), restored
+
+
+@final
+class CarriedDevicesMonitor:
+    """Follows the ticked devices from room to room."""
+
+    def __init__(self, hass: HomeAssistant, ticked: frozenset[str]) -> None:
+        """Initialize the monitor."""
+        self.hass = hass
+        self.ticked = ticked
+        self.readings: dict[str, _Reading] = {}
+        """Only the devices whose "Area" sensor is usable."""
+        self._listeners: list[Callable[[], None]] = []
+        self._unsubscribe: list[CALLBACK_TYPE] = []
+        self._unsubscribe_states: CALLBACK_TYPE | None = None
+        self._sensors: frozenset[str] = frozenset()
+        self._entity_ids: set[str] = set()
+
+    @callback
+    def start(self) -> None:
+        """Read the devices and follow what can change the answer."""
+        self._unsubscribe = [
+            self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED, self._entity_registry_updated
+            ),
+            self.hass.bus.async_listen(
+                dr.EVENT_DEVICE_REGISTRY_UPDATED, self._device_registry_updated
+            ),
+            async_dispatcher_connect(
+                self.hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._config_entry_changed
+            ),
+            # Nothing is usable while Home Assistant starts; look again after.
+            async_at_started(self.hass, self._started),
+        ]
+        self.read()
+
+    @callback
+    def stop(self) -> None:
+        """Stop following and cancel every wait."""
+        for unsubscribe in self._unsubscribe:
+            unsubscribe()
+        self._unsubscribe = []
+        if self._unsubscribe_states is not None:
+            self._unsubscribe_states()
+            self._unsubscribe_states = None
+        for reading in self.readings.values():
+            if reading.cancel is not None:
+                reading.cancel()
+        self.readings = {}
+        self._listeners = []
+        self._sensors = frozenset()
+
+    @callback
+    def add_listener(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
+        """Call ``listener`` when a reading may have changed."""
+        self._listeners.append(listener)
+
+        @callback
+        def remove() -> None:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+        return remove
+
+    @callback
+    def read(self) -> None:
+        """Take every ticked device's room from Bermuda."""
+        found = {
+            d.device_id: d
+            for d in carried_device_candidates(self.hass)
+            if d.device_id in self.ticked
+        }
+        entities = er.async_get(self.hass)
+        self._entity_ids = {
+            entry.entity_id
+            for device_id in self.ticked
+            for entry in er.async_entries_for_device(entities, device_id, True)
+        }
+        self._follow(frozenset(d.area_sensor for d in found.values() if d.area_sensor))
+
+        usable = {
+            device_id: (device.area_sensor, device.area_id)
+            for device_id, device in found.items()
+            if device.status == "present" and device.area_sensor
+        }
+        for device_id in self.readings.keys() - usable.keys():
+            if cancel := self.readings.pop(device_id).cancel:
+                cancel()
+        for device_id, (area_sensor, area_id) in usable.items():
+            old = self.readings.get(device_id)
+            if old is not None and old.area_id == area_id:
+                old.area_sensor = area_sensor
+                continue
+            if old is not None and old.cancel is not None:
+                old.cancel()
+            self.readings[device_id] = reading = _Reading(
+                area_sensor, area_id, returning=old is None
+            )
+            if area_id is not None:
+                self._wait(device_id, reading)
+        for listener in list(self._listeners):
+            listener()
+
+    def _wait(self, device_id: str, reading: _Reading) -> None:
+        """Count the device once it has stayed long enough."""
+        seconds = float(CARRIED_SETTLE_SECONDS)
+        # Found already there (a reload): the time it has been there counts.
+        # A move always waits in full.
+        if reading.returning and (state := self.hass.states.get(reading.area_sensor)):
+            seconds -= (dt_util.utcnow() - state.last_changed).total_seconds()
+        if seconds <= 0:
+            reading.settled = True
+            return
+
+        @callback
+        def settle(_now: datetime) -> None:
+            reading.cancel = None
+            if self.readings.get(device_id) is reading:
+                reading.settled = True
+                for listener in list(self._listeners):
+                    listener()
+
+        reading.cancel = async_call_later(self.hass, seconds, settle)
+
+    def _follow(self, sensors: frozenset[str]) -> None:
+        """Listen to the "Area" sensors in use."""
+        if sensors == self._sensors:
+            return
+        if self._unsubscribe_states is not None:
+            self._unsubscribe_states()
+            self._unsubscribe_states = None
+        self._sensors = sensors
+        if sensors:
+            self._unsubscribe_states = async_track_state_change_event(
+                self.hass, sorted(sensors), self._state_changed
+            )
+
+    @callback
+    def _state_changed(self, event: Event[EventStateChangedData]) -> None:
+        # Bermuda's other attributes change often; only the room matters.
+        if _location(event.data["old_state"]) != _location(event.data["new_state"]):
+            self.read()
+
+    @callback
+    def _entity_registry_updated(
+        self, event: Event[er.EventEntityRegistryUpdatedData]
+    ) -> None:
+        entity_id = event.data["entity_id"]
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if (
+            entity_id in self._entity_ids
+            or event.data.get("old_entity_id") in self._entity_ids
+            or (entry is not None and entry.device_id in self.ticked)
+        ):
+            self.read()
+
+    @callback
+    def _device_registry_updated(
+        self, event: Event[dr.EventDeviceRegistryUpdatedData]
+    ) -> None:
+        if event.data["device_id"] in self.ticked:
+            self.read()
+
+    @callback
+    def _config_entry_changed(
+        self, _change: ConfigEntryChange, entry: ConfigEntry
+    ) -> None:
+        if entry.domain == BERMUDA_PLATFORM:
+            self.read()
+
+    @callback
+    def _started(self, _hass: HomeAssistant) -> None:
+        self.read()
+
+
+@final
+class CarriedDevicesSensor(BinarySensorEntity):
+    """On while a device somebody carries is in the area.
+
+    Never ground truth: off or unavailable, it says nothing about the area.
+    """
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "carried_devices"
+    _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
+
+    def __init__(
+        self, area_handle: AreaDeviceHandle, monitor: CarriedDevicesMonitor
+    ) -> None:
+        """Initialize the sensor."""
+        area = area_handle.resolve()
+        if area is None:
+            raise ValueError(f"Area '{area_handle.area_name}' is not available")
+        self._handle = area_handle
+        self._monitor = monitor
+        self._attr_unique_id = generate_entity_unique_id(
+            area_handle.coordinator.entry_id,
+            area.device_info(),
+            NAME_CARRIED_DEVICES,
+        )
+        self._attr_device_info = area.device_info()
+        self._devices_here = 0
+        self._attr_available = False
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """How many carried devices are here."""
+        return {ATTR_DEVICES_HERE: self._devices_here}
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Become an input of the area."""
+        await super().async_added_to_hass()
+        coordinator = self._handle.coordinator
+        self.async_on_remove(self._monitor.add_listener(self._changed))
+        # A settings edit can add a device's sensor to the area by hand.
+        self.async_on_remove(coordinator.async_add_listener(self._changed))
+        _ = self._update()
+        if (area := self._handle.resolve()) is not None:
+            area.carried_entity_id = self.entity_id
+            area.entities.register_entity(self.entity_id, InputType.CARRIED_DEVICES)
+            await coordinator.async_track_area_entities()
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Stop being an input of the area."""
+        area = self._handle.resolve()
+        if area is not None and area.carried_entity_id == self.entity_id:
+            area.carried_entity_id = None
+            area.entities.deregister_entity(self.entity_id)
+        await super().async_will_remove_from_hass()
+
+    @callback
+    @override
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Move this sensor's input in its area after a rename (#614)."""
+        super().async_entity_id_changed(old_entity_id)
+        area = self._handle.resolve()
+        if area is None or area.carried_entity_id != old_entity_id:
+            return
+        area.entities.deregister_entity(old_entity_id)
+        area.carried_entity_id = self.entity_id
+        area.entities.register_entity(self.entity_id, InputType.CARRIED_DEVICES)
+        _ = self.hass.async_create_task(
+            self._handle.coordinator.async_track_area_entities()
+        )
+
+    def _update(self) -> bool:
+        """Read the monitor; whether anything changed."""
+        area = self._handle.resolve()
+        if area is None:
+            return False
+        before = (self._attr_available, self._attr_is_on, self._devices_here)
+        by_hand = set(area.config.sensors.custom_binary)
+        here = [
+            reading
+            for reading in self._monitor.readings.values()
+            if reading.area_id == area.config.area_id
+            and reading.area_sensor not in by_hand
+        ]
+        self._attr_available = bool(self._monitor.readings)
+        self._devices_here = sum(reading.settled for reading in here)
+        if self._devices_here:
+            self._attr_is_on = True
+        elif any(reading.returning for reading in here):
+            self._attr_is_on = None
+        else:
+            self._attr_is_on = False
+        return before != (self._attr_available, self._attr_is_on, self._devices_here)
+
+    @callback
+    def _changed(self) -> None:
+        if self._update():
+            self.async_write_ha_state()
+
+
+def carried_sensors(
+    hass: HomeAssistant, entry: ConfigEntry, coordinator: AreaOccupancyCoordinator
+) -> dict[str, CarriedDevicesSensor]:
+    """Each area's sensor, by area name; none until a device is ticked.
+
+    With none ticked, sensors made before are taken out of the registry.
+    """
+    ticked: frozenset[str] = frozenset(entry.options.get(CONF_CARRIED_DEVICES) or ())
+    if not ticked:
+        registry = er.async_get(hass)
+        for found in er.async_entries_for_config_entry(registry, entry.entry_id):
+            if (
+                found.domain == Platform.BINARY_SENSOR
+                and found.platform == DOMAIN
+                and found.unique_id.endswith(_UNIQUE_ID_SUFFIX)
+            ):
+                registry.async_remove(found.entity_id)
+        return {}
+    monitor = CarriedDevicesMonitor(hass, ticked)
+    monitor.start()
+    entry.async_on_unload(monitor.stop)
+    return {
+        area_name: CarriedDevicesSensor(coordinator.get_area_handle(area_name), monitor)
+        for area_name, area in coordinator.areas.items()
+        if area.config.area_id
+    }

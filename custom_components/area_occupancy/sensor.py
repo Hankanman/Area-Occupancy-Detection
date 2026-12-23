@@ -298,7 +298,10 @@ class EvidenceSensor(AreaOccupancySensorBase):
             )
 
             def _health_status(entity_id: str, input_type: InputType) -> str:
-                if entity_id in excluded_ids or input_type == InputType.SLEEP:
+                if entity_id in excluded_ids or input_type in (
+                    InputType.SLEEP,
+                    InputType.CARRIED_DEVICES,
+                ):
                     return "excluded"
                 issue = health_monitor.get_issue_for_entity(entity_id)
                 return issue.issue_type if issue else "healthy"

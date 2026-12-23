@@ -163,6 +163,7 @@ const TYPE_ICONS = {
   button: "mdi:gesture-tap-button",
   power: "mdi:flash",
   wifi_clients: "mdi:wifi",
+  carried_devices: "mdi:cellphone-marker",
 };
 
 // Localised short weekday names, Monday first (AOD's day 0 is Monday).

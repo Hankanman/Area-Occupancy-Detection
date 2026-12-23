@@ -237,11 +237,17 @@ def _raw_activity(area: Area) -> bool:
 
 
 # Presence types whose "active" state is a standing condition (a door left open,
-# a lock or window in its usual state, a cover raised) rather than a sign of
-# someone being there right now. They can sit active all day, so they don't
+# a lock or window in its usual state, a cover raised, a phone left on a desk)
+# rather than a sign of someone being there right now. They can sit active all day, so they don't
 # count as explaining why an area is on.
 _STANDING_STATE_INPUT_TYPES = frozenset(
-    {InputType.DOOR, InputType.LOCK, InputType.WINDOW, InputType.COVER}
+    {
+        InputType.DOOR,
+        InputType.LOCK,
+        InputType.WINDOW,
+        InputType.COVER,
+        InputType.CARRIED_DEVICES,
+    }
 )
 
 

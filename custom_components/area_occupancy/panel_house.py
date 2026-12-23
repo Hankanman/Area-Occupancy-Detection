@@ -182,11 +182,12 @@ def save_house_setup(hass: HomeAssistant, changes: dict[str, Any]) -> str | None
         if not away:
             _ = options.pop(CONF_AWAY_MODE_ENTITY, None)
 
+    carried_changed = False
     if CONF_CARRIED_DEVICES in changes:
-        # Missing ones are kept: only unticking removes a device. No reload.
-        options[CONF_CARRIED_DEVICES] = list(
-            dict.fromkeys(changes[CONF_CARRIED_DEVICES])
-        )
+        # Missing ones are kept: only unticking removes a device.
+        ticked = list(dict.fromkeys(changes[CONF_CARRIED_DEVICES]))
+        carried_changed = set(ticked) != set(options.get(CONF_CARRIED_DEVICES, []))
+        options[CONF_CARRIED_DEVICES] = ticked
 
     people_changed = CONF_PEOPLE in changes
     if people_changed:
@@ -198,8 +199,8 @@ def save_house_setup(hass: HomeAssistant, changes: dict[str, Any]) -> str | None
             return str(err)
 
     _ = hass.config_entries.async_update_entry(entry, options=options)
-    if people_changed:
-        # Sleep presence sensors are added and removed by the platforms.
+    if people_changed or carried_changed:
+        # The platforms add and remove sleep presence and carried devices sensors.
         hass.config_entries.async_schedule_reload(entry.entry_id)
     return None
 

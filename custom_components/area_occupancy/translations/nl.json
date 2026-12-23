@@ -1131,6 +1131,9 @@
             },
             "sleeping": {
                 "name": "Slapen"
+            },
+            "carried_devices": {
+              "name": "Meegedragen apparaten"
             }
         },
         "sensor": {

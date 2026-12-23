@@ -124,8 +124,18 @@ def test_carried_devices_are_listed_saved_and_kept_while_missing(
         {"carried_devices": ["gone"], "health_enabled": False},
         {"carried_devices": ["gone", phone.id, phone.id]},
     )
-    assert error is None and not reloaded
+    # The platforms add and remove the Carried devices sensors.
+    assert error is None and reloaded
     assert saved == {"carried_devices": ["gone", phone.id], "health_enabled": False}
+
+    # The same ticks in another order: nothing to reload for.
+    _, _, reloaded = _save(
+        hass,
+        coordinator,
+        {"carried_devices": ["gone", phone.id]},
+        {"carried_devices": [phone.id, "gone"]},
+    )
+    assert not reloaded
 
     # A save that says nothing about them leaves them alone.
     _, saved, _ = _save(
