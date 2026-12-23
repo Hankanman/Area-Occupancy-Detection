@@ -1,4 +1,4 @@
-"""Home-wide settings and people, edited from the page (#712).
+"""Home-wide settings, people and carried devices, edited from the page (#712).
 
 Writes the same entry options as the options flow, through its schema and
 person validation. Admins only.
@@ -16,7 +16,7 @@ from homeassistant.components.websocket_api import (
     require_admin,
     websocket_command,  # pyright: ignore[reportUnknownVariableType]
 )
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.helpers.translation import async_get_translations
 
 from .config_flow import create_global_settings_schema
@@ -24,6 +24,7 @@ from .config_helpers import validate_person_input
 from .const import (
     AWAY_MODE_ENTITY_DOMAINS,
     CONF_AWAY_MODE_ENTITY,
+    CONF_CARRIED_DEVICES,
     CONF_PEOPLE,
     CONF_PERSON_CONFIDENCE_THRESHOLD,
     CONF_PERSON_DEVICE_TRACKER,
@@ -38,6 +39,7 @@ from .const import (
     DEFAULT_SLEEP_START,
     DOMAIN,
 )
+from .data.bermuda import carried_device_candidates
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -61,16 +63,49 @@ def _person(stored: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _carried_rows(hass: HomeAssistant, ticked: list[str]) -> list[dict[str, Any]]:
+    """The devices to list: Bermuda's, then ticked ones it doesn't have now."""
+    rows: list[dict[str, Any]] = [
+        {
+            "device_id": device.device_id,
+            "name": device.name,
+            "area_id": device.area_id or "",
+            "person": device.person or "",
+            "missing": False,
+        }
+        for device in carried_device_candidates(hass)
+    ]
+    found = {row["device_id"] for row in rows}
+    registry = dr.async_get(hass)
+    for device_id in ticked:
+        if device_id in found:
+            continue
+        device = registry.async_get(device_id)
+        rows.append(
+            {
+                "device_id": device_id,
+                "name": (device and (device.name_by_user or device.name)) or "",
+                "area_id": "",
+                "person": "",
+                "missing": True,
+            }
+        )
+    return rows
+
+
 def house_setup(hass: HomeAssistant) -> dict[str, Any] | None:
     """What the sheet shows, or None while the integration isn't loaded."""
     if (coordinator := hass.data.get(DOMAIN)) is None:
         return None
     options = coordinator.config_entry.options
+    carried = list(options.get(CONF_CARRIED_DEVICES, []))
     return {
         CONF_SLEEP_START: options.get(CONF_SLEEP_START, DEFAULT_SLEEP_START),
         CONF_SLEEP_END: options.get(CONF_SLEEP_END, DEFAULT_SLEEP_END),
         CONF_AWAY_MODE_ENTITY: options.get(CONF_AWAY_MODE_ENTITY) or "",
         CONF_PEOPLE: [_person(p) for p in options.get(CONF_PEOPLE, [])],
+        CONF_CARRIED_DEVICES: carried,
+        "devices": _carried_rows(hass, carried),
         "areas": [
             {"value": area.id, "label": area.name}
             for area in sorted(
@@ -145,6 +180,12 @@ def save_house_setup(hass: HomeAssistant, changes: dict[str, Any]) -> str | None
         if not away:
             _ = options.pop(CONF_AWAY_MODE_ENTITY, None)
 
+    if CONF_CARRIED_DEVICES in changes:
+        # Missing ones are kept: only unticking removes a device. No reload.
+        options[CONF_CARRIED_DEVICES] = list(
+            dict.fromkeys(changes[CONF_CARRIED_DEVICES])
+        )
+
     people_changed = CONF_PEOPLE in changes
     if people_changed:
         try:
@@ -172,7 +213,7 @@ async def ws_house(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Send the home-wide settings and people."""
+    """Send the home-wide settings, people and carried devices."""
     if (result := house_setup(hass)) is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
@@ -198,6 +239,7 @@ _HOUSE_SAVE_SCHEMA: VolDictType = {
     vol.Optional(CONF_SLEEP_END): str,
     vol.Optional(CONF_AWAY_MODE_ENTITY): str,
     vol.Optional(CONF_PEOPLE): [_PERSON_SCHEMA],
+    vol.Optional(CONF_CARRIED_DEVICES): [vol.Match(r"^\w{1,64}$")],
 }
 
 _MESSAGES = {"invalid_settings": "Check the sleep times and the away mode entity."}
