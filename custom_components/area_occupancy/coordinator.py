@@ -126,6 +126,7 @@ from .data.room_tracker import (
     STEP_SECONDS,
     RoomTracker,
     TrackerState,
+    any_reading,
     is_night,
     run_adapt,
 )
@@ -211,26 +212,37 @@ def _ground_truth_present(area: Area, *, include_stuck: bool = False) -> bool:
     )
 
 
-def _channel_on(entity: Any) -> bool:
-    """A room tracker channel's raw state: in one of its configured active states.
-
-    Raw, without the motion timeout, as the defaults were fitted. A media
-    player counts in any state configured active (playing and paused by
-    default), as it did in the weighted sum. A sensor flagged stuck active
-    is off: a repair, not evidence.
-    """
-    if getattr(entity, "is_stuck", False) is True:
-        return False
-    return entity.evidence is True
-
-
 #: Recorded states that read as unreadable, as ``Entity.state`` treats them.
 _UNREADABLE_STATES = frozenset({STATE_UNKNOWN, STATE_UNAVAILABLE, "", "NaN", "nan"})
 
 
-def _raw_activity(area: Area) -> bool:
-    """Whether any of an area's tracker channels is on (a neighbour's view)."""
-    return any(
+def _channel_reading(entity: Any, state: Any) -> bool | None:
+    """Read a room-tracker channel, treating unavailable media as off."""
+    if state is None or state in _UNREADABLE_STATES:
+        return False if entity.type.input_type == InputType.MEDIA else None
+    return entity.evidence_for(state) is True
+
+
+def _channel_on(entity: Any) -> bool | None:
+    """A room tracker channel's raw state, without the motion timeout.
+
+    An unreadable entity stays unknown; unavailable media is off, and a
+    sensor flagged stuck active is off.
+    """
+    if getattr(entity, "is_stuck", False) is True:
+        return False
+    reading = entity.evidence
+    if reading is None and entity.type.input_type == InputType.MEDIA:
+        return False
+    return reading
+
+
+def _raw_activity(area: Area) -> bool | None:
+    """Whether a neighbour's sensors are on; None when none can be read.
+
+    One dead sensor doesn't hide what the room's others say.
+    """
+    return any_reading(
         _channel_on(entity)
         for entity in area.entities.entities.values()
         if entity.type.input_type in (InputType.MOTION, InputType.MEDIA)
@@ -1723,15 +1735,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
         def active(entity: Any, entity_id: str) -> Series[bool | None]:
-            # Unreadable stays None (unseen), as Entity.state makes it live.
             return Series[bool | None].from_changes(
                 (
-                    at,
-                    None
-                    if state in _UNREADABLE_STATES
-                    else entity.evidence_for(state) is True,
-                )
-                for at, state in changes[entity_id]
+                    (at, _channel_reading(entity, state))
+                    for at, state in changes[entity_id]
+                ),
+                before=_channel_reading(entity, None),
             )
 
         inputs = RoomInputs(
@@ -1988,9 +1997,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Motion that can't be read is unseen, not quiet. Media players are
         # often unavailable when off, so they don't count here.
         motion = [e for e in entities if e.type.input_type == InputType.MOTION]
-        observed = not motion or any(
-            e.state not in (None, "unknown", "unavailable") for e in motion
-        )
+        observed = not motion or any(e.evidence is not None for e in motion)
         # While the household reads away, a media player left playing is not
         # someone in the room (#831): it reads off, as it does when it stops.
         # The room isn't seen quiet, though, so the player reading on again
