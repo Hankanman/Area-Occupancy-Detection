@@ -58,6 +58,18 @@ def test_a_short_visit_keeps_its_own_suggestion() -> None:
     assert result[1].end - result[1].start == timedelta(seconds=100)
 
 
+def test_a_short_visit_with_two_activities_is_kept() -> None:
+    """90 seconds, neither activity long enough alone: one occupied tag (#1066)."""
+    occupied = [(at(0), False), (at(20), True), (at(21.5), False)]
+    activity = [(at(0), "unoccupied"), (at(20), "idle"), (at(20.75), "watching_tv")]
+    result = suggest_tags(occupied, activity, at(0), at(40))
+    assert [(s.start, s.end, s.occupied) for s in result] == [
+        (at(0), at(20), False),
+        (at(20), at(21.5), True),
+        (at(21.5), at(40), False),
+    ]
+
+
 def test_a_blip_of_occupancy_merges_either_way() -> None:
     blip = timedelta(seconds=20)
     for state in (True, False):

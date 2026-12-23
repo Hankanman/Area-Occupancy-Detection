@@ -1302,6 +1302,30 @@ async def test_a_tag_older_than_a_full_area_is_refused(hass: HomeAssistant) -> N
     assert all(t.start > start for t in tags)
 
 
+async def test_accepted_suggestions_go_before_the_households_own_tags(
+    hass: HomeAssistant,
+) -> None:
+    """At the cap, accepting suggestions never pushes out a hand-made tag (#1066)."""
+    store = TagStore(hass)
+    start = _ago(days=6)
+    with patch("custom_components.area_occupancy.data.tags.MAX_TAGS_PER_AREA", 3):
+        for i, source in enumerate(("manual", "accepted", "accepted", "accepted")):
+            moment = start + timedelta(minutes=i)
+            await store.async_save(
+                AREA, start=moment, end=moment, occupied=True, source=source
+            )
+        tags = await store.async_list(AREA)
+        assert [t.start for t in tags] == [
+            start + timedelta(minutes=i) for i in (0, 2, 3)
+        ]
+        # With only hand-made tags left to drop, the oldest goes, as before.
+        for i in range(4, 7):
+            moment = start + timedelta(minutes=i)
+            await store.async_save(AREA, start=moment, end=moment, occupied=True)
+        tags = await store.async_list(AREA)
+    assert [t.start for t in tags] == [start + timedelta(minutes=i) for i in (4, 5, 6)]
+
+
 async def test_a_combine_inside_an_old_tag_at_the_cap_is_refused(
     hass: HomeAssistant,
 ) -> None:

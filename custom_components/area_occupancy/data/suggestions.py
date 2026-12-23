@@ -105,9 +105,7 @@ def suggest_tags(
         if occ:
             # On its own, so an activity never merges into a clear stretch.
             within = _runs(activity, a, b, activity_label)
-            runs += (
-                _absorb_short(within, MIN_ACTIVITY_RUN) if len(within) > 1 else within
-            )
+            runs += _absorb_short(within, MIN_ACTIVITY_RUN)
         else:
             runs.append([a, b, None if occ is None else (False, None)])
 
@@ -152,14 +150,15 @@ def _absorb_short(runs: list[list[Any]], shortest: timedelta) -> list[list[Any]]
     """Merge runs shorter than ``shortest`` into their longer known neighbour.
 
     The shortest is merged first, so a sliver between two halves of one
-    activity joins them. Unknown stretches are never grown nor absorbed.
+    activity joins them. Unknown stretches are never grown nor absorbed. A run
+    that fills the whole period stays, however short.
     """
     runs = [r[:] for r in runs]
     while True:
         short = [
             i for i, r in enumerate(runs) if r[2] is not None and r[1] - r[0] < shortest
         ]
-        if not short:
+        if not short or len(runs) == 1:
             return runs
         i = min(short, key=lambda k: runs[k][1] - runs[k][0])
         neighbours = [
