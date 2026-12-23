@@ -2799,6 +2799,55 @@ class TestSharedSensorRepairs:
         monitors[1].clear_all_issues()
         assert self._repairs(hass) == []
 
+    async def test_ignore_and_outage_follow_a_renamed_sensor(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Ignored under its old entity id, a warning stays ignored (#1086)."""
+        new = "binary_sensor.renamed"
+        monitors = self._monitors(hass)
+        repairs = monitors[0]._sensor_repairs
+        # Ignored while shown, and one saved from an earlier problem.
+        for monitor in monitors:
+            monitor.check_health({self.SENSOR: self._entity()})
+        ir.async_ignore_issue(hass, DOMAIN, self._repairs(hass)[0].issue_id, True)
+        saved = f"sensor_health_{self.SENSOR}_{HealthIssueType.UNAVAILABLE}"
+        repairs._ignored_issue_ids.add(saved)
+        since = dt_util.utcnow() - timedelta(hours=3)
+        monitors[0]._unavailable_since[self.SENSOR] = since
+        caplog.clear()
+
+        for monitor in monitors:
+            monitor.rename_entity(self.SENSOR, new)
+        repairs.rename_entity(self.SENSOR, new)
+
+        def one_ignored_repair() -> bool:
+            (repair,) = self._repairs(hass)
+            return new in repair.issue_id and repair.dismissed_version is not None
+
+        assert one_ignored_repair()
+        assert monitors[0].issues[0].entity_id == new
+        assert monitors[0]._unavailable_since == {new: since}
+        assert repairs.is_ignored(f"sensor_health_{new}_{HealthIssueType.UNAVAILABLE}")
+        assert not repairs.is_ignored(saved)
+        for monitor in monitors:
+            entity = self._entity()
+            entity.entity_id = new
+            monitor.check_health({new: entity})
+        assert one_ignored_repair()
+        assert not any("New sensor health issues" in r.message for r in caplog.records)
+
+    async def test_a_warning_not_ignored_moves_to_the_new_id(
+        self, hass: HomeAssistant
+    ) -> None:
+        """One repair, under the new id, still not ignored (#1086)."""
+        monitors = self._monitors(hass)
+        monitors[0].check_health({self.SENSOR: self._entity()})
+        monitors[0].rename_entity(self.SENSOR, "binary_sensor.renamed")
+        monitors[0]._sensor_repairs.rename_entity(self.SENSOR, "binary_sensor.renamed")
+        (repair,) = self._repairs(hass)
+        assert repair.translation_placeholders["entity_id"] == "binary_sensor.renamed"
+        assert repair.dismissed_version is None
+
     @pytest.mark.parametrize(
         ("state", "input_type", "issue_type"),
         [

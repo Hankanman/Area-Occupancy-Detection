@@ -3040,6 +3040,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 rekey(learner.state.signatures, old, new)
             for tick in self._fusion_ticks.get(area_name, ()):
                 rekey(tick.features, old, new)
+            hold = self._door_holds.get(area_name)
+            if hold is not None and hold.state.motion_active:
+                # Or a sensor that is on would read as having just come on.
+                hold.state.motion_active = sorted(
+                    new if e == old else e for e in hold.state.motion_active
+                )
+            area.health_monitor.rename_entity(old, new)
             try:
                 await self.sensor_statistics.async_rename_entity(
                     area_name, area.statistics_key, old, new
@@ -3048,6 +3055,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.warning(
                     "Could not move the statistics of %s to %s: %s", old, new, err
                 )
+        self.sensor_health_repairs.rename_entity(old, new)
         self.learned_state.rename_entity(old, new)
         # The config first: if Home Assistant stops before the Stores are
         # saved, the learned state saved under the old id is still found

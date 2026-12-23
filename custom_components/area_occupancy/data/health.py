@@ -36,6 +36,7 @@ from ..const import (
     SENSOR_HEALTH_IGNORE_STORE_VERSION,
 )
 from .entity_type import BINARY_INPUT_TYPES, InputType
+from .likelihood_statistics import rekey
 from .purpose import AreaPurpose
 
 if TYPE_CHECKING:
@@ -295,6 +296,14 @@ def _is_ignored(hass: HomeAssistant, issue_id: str) -> bool:
     return isinstance(getattr(entry, "dismissed_version", None), str)
 
 
+def _renamed_issues(issues: list[HealthIssue], old: str, new: str) -> list[HealthIssue]:
+    """The same findings, with a renamed sensor's new entity id."""
+    return [
+        replace(issue, entity_id=new) if issue.entity_id == old else issue
+        for issue in issues
+    ]
+
+
 class SensorHealthRepairs:
     """Publish one sensor repair across all of the coordinator's areas.
 
@@ -317,6 +326,7 @@ class SensorHealthRepairs:
         self._shutting_down = False
         # Nothing to save until the saved choices have been read.
         self._loaded: bool = False
+        self._active_issue_ids: set[str] = set()
         try:
             self._active_issue_ids = {
                 issue_id
@@ -324,7 +334,7 @@ class SensorHealthRepairs:
                 if domain == DOMAIN and issue_id.startswith("sensor_health_")
             }
         except AttributeError, KeyError, TypeError:
-            self._active_issue_ids = set()
+            _LOGGER.debug("The repairs from before this start could not be read")
 
     async def async_load(self) -> None:
         """Restore Ignore choices for sensor problems replaced by another type."""
@@ -405,6 +415,26 @@ class SensorHealthRepairs:
         if removed_ignores:
             self._ignored_issue_ids.difference_update(removed_ignores)
             self._save_ignores()
+        self._publish()
+
+    def rename_entity(self, old: str, new: str) -> None:
+        """Move a sensor's repair and Ignore choices to its new entity id."""
+        for area_id, (area_name, issues) in self._areas.items():
+            self._areas[area_id] = (area_name, _renamed_issues(issues, old, new))
+        for area_id, entity_ids in self._entities.items():
+            if old in entity_ids:
+                self._entities[area_id] = (entity_ids - {old}) | {new}
+        for issue_type in HealthIssueType:
+            if issue_type in _PIPELINE_ISSUE_TYPES:
+                continue
+            old_id = _issue_id("", old, issue_type)
+            new_id = _issue_id("", new, issue_type)
+            if old_id in self._ignored_issue_ids:
+                self._ignored_issue_ids.remove(old_id)
+                self._ignored_issue_ids.add(new_id)
+                self._save_ignores()
+            if old_id in self._active_issue_ids:
+                self._retire_repair(old_id, new_id)
         self._publish()
 
     def clear(self) -> None:
@@ -757,6 +787,17 @@ class HealthMonitor:
         self._update_repair_issues()
         self._flag_stuck_entities(entities, issues)
         return issues
+
+    def rename_entity(self, old: str, new: str) -> None:
+        """Keep a renamed sensor's outage clocks and findings.
+
+        Its repair is shared by every room: ``SensorHealthRepairs`` moves that.
+        """
+        rekey(self._unavailable_since, old, new)
+        rekey(self._back_online_at, old, new)
+        if old in self._entity_ids:
+            self._entity_ids = (self._entity_ids - {old}) | {new}
+        self._issues = _renamed_issues(self._issues, old, new)
 
     def entity_changed(self, entity: Entity) -> bool:
         """Take down this sensor's repairs that its state change has resolved.
