@@ -691,10 +691,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             await self.async_close_seed_source()
             self._upgrade_counts = None
+            self.learned_state.not_imported = True
             self._seed_source = recorder_seed.RecorderSeed(self)
             return
         self._old_database_read = True
-        self.apply_saved_state(saved)
+        # Learned since the read failed: newer than what the old database has.
+        learned = {name for name in self.areas if self._area_seeded(name)}
+        if not learned:
+            self.learned_state.not_imported = False
+        self.apply_saved_state({n: s for n, s in saved.items() if n not in learned})
 
     def apply_saved_state(self, saved: dict[str, dict[str, Any]]) -> None:
         """Put the old database's saved state back, as its ``load_data`` did.
@@ -2292,17 +2297,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     correlations[entity_id] = strength
             self.set_correlations(area_name, correlations)
 
+    def _area_seeded(self, area_name: str) -> bool:
+        """Whether an area's prior and sensors have been seeded."""
+        prior = self.prior_statistics.series(area_name)
+        sensors = self.sensor_statistics.area(area_name)
+        return bool(prior and prior.seeded and sensors and sensors.seeded)
+
     def statistics_seeded(self) -> bool:
         """Whether every area, zone and the transitions have been seeded."""
         if not self.areas or not self._transition_shadow.state.seeded:
             return False
-        for area_name in self.areas:
-            prior = self.prior_statistics.series(area_name)
-            sensors = self.sensor_statistics.area(area_name)
-            if prior is None or not prior.seeded or sensors is None:
-                return False
-            if not sensors.seeded:
-                return False
+        if not all(self._area_seeded(area_name) for area_name in self.areas):
+            return False
         for key in self.zone_members():
             zone = self.zone_statistics.series(key)
             if zone is None or not zone.seeded:
@@ -3411,8 +3417,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Run the full analysis chain
             with one_wait(self.hass):
                 await run_full_analysis(self, _now)
-            if not self._stop_requested:
-                await async_sweep_removed(self)
+                if not self._stop_requested:
+                    await async_sweep_removed(self)
         except (HomeAssistantError, OSError, RuntimeError) as err:
             _LOGGER.error("Failed to run historical analysis: %s", err)
             _failed = True

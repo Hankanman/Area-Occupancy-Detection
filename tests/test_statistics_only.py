@@ -44,6 +44,7 @@ from custom_components.area_occupancy.data.occupancy_statistics import (
     utc,
 )
 from custom_components.area_occupancy.data.prior_statistics import (
+    keyed_store_data,
     zone_statistics_key,
     zone_statistics_keys,
 )
@@ -345,6 +346,47 @@ async def test_an_old_database_that_could_not_be_read_is_tried_again(
     assert coordinator.learned_state.migrated is True
 
 
+@pytest.mark.parametrize("seeded", [True, False])
+async def test_the_old_database_read_late_replaces_nothing_newer(
+    coordinator: AreaOccupancyCoordinator, config_dir: Path, seeded: bool
+) -> None:
+    """An area seeded from the recorder meanwhile keeps what it has learned."""
+    area_name = coordinator.get_area_names()[0]
+    area = coordinator.get_area(area_name)
+    await coordinator.hass.async_add_executor_job(
+        _write_old_database, coordinator, area_name, _a_learnable_binary_sensor(area)
+    )
+    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
+    with patch(
+        "custom_components.area_occupancy.database_seed.copy_database",
+        side_effect=OSError(28, "No space left on device"),
+    ):
+        await coordinator._async_restore_learned_state()
+    area.prior.set_global_prior(0.125)
+    coordinator._capture_learned_state()
+    await coordinator.learned_state.async_save()
+
+    # The next start.
+    area.prior.clear_cache()
+    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
+    await coordinator.learned_state.async_load()
+    key = area.statistics_key
+    for stats in (coordinator.prior_statistics, coordinator.sensor_statistics):
+        await stats._store.async_save(
+            keyed_store_data({key: {"seeded": True}} if seeded else {})
+        )
+        await stats.async_load({area_name: key})
+    await coordinator._async_restore_learned_state()
+
+    assert area.prior.global_prior == pytest.approx(0.125 if seeded else 0.27)
+    # Told apart from a home whose old history was used, migrated or not.
+    with patch.object(coordinator, "statistics_seeded", return_value=True):
+        await coordinator.async_finish_seeding()
+    again = LearnedState(coordinator.hass, coordinator.entry_id)
+    await again.async_load()
+    assert (again.migrated, again.not_imported) == (True, seeded)
+
+
 def _two_area_house(
     hass: HomeAssistant, ids: tuple[str, str], names: tuple[str, str]
 ) -> AreaOccupancyCoordinator:
@@ -516,14 +558,20 @@ async def test_an_analysis_gives_up_on_the_recorder_once(
 
     async def analysis(*_args: object) -> None:
         seen.append(data.get(statistics_store._GAVE_UP))
+        data[statistics_store._GAVE_UP] = True
         if error is not None:
             raise error
 
-    with patch(
-        "custom_components.area_occupancy.coordinator.run_full_analysis", analysis
+    async def sweep(*_args: object) -> None:
+        seen.append(data.get(statistics_store._GAVE_UP))
+
+    module = "custom_components.area_occupancy.coordinator"
+    with (
+        patch(f"{module}.run_full_analysis", analysis),
+        patch(f"{module}.async_sweep_removed", sweep),
     ):
         await coordinator.run_analysis()
-    assert seen == [False]
+    assert seen == ([False, True] if error is None else [False])
     assert statistics_store._GAVE_UP not in data
 
 

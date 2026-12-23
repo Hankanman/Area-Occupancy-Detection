@@ -58,7 +58,9 @@ when the seed is needed.
   seeded from it. Once all are seeded, `migrated` is set and the old file
   is never read again.
   If the copy can't be made or read, learning starts from the recorder and
-  the next start tries again. Until `migrated` is set, `learned_state` also
+  the next start tries again, for the areas not seeded by then: the others
+  keep what they have learned since. `not_imported` stays set if there are
+  any, as the old file then holds history that was never used. Until `migrated` is set, `learned_state` also
   keeps the ids of the areas purged or removed (`forgotten`): what the old
   database holds of them is deleted from every copy before it is read.
 - **Afterwards.** A new install, an area or sensor added later, or an area
@@ -118,7 +120,10 @@ wrong (#1051):
 Up to ten minutes of counting can still be lost in a crash, as the Stores
 are saved that often. And a seed made in the minutes a clock is wrong by days
 misses the part of the recorder's history it can't reach from there; live
-counting fills in from then on.
+counting fills in from then on. Seeding an area's sensors again starts from
+the recorder's history, so it can shorten, say, 60 days of theirs to ten. That
+happens if a room that had long been empty was first used while AOD was off, and a
+sensor is then added to it.
 
 ## Renaming an area
 

@@ -320,6 +320,10 @@ class LearnedState:
             hass, STORE_VERSION, f"{STORE_KEY_PREFIX}.{entry_id}"
         )
         self.migrated: bool = False
+        # The old database couldn't be read before areas were seeded without
+        # it. ``migrated`` can be set all the same: only this says that the
+        # file still holds history that was never used.
+        self.not_imported: bool = False
         # statistics key -> saved area
         self.areas: dict[str, dict[str, Any]] = {}
         # Statistics keys of the areas forgotten before the upgrade finished:
@@ -335,6 +339,7 @@ class LearnedState:
         """Read the Store."""
         stored = await self._store.async_load() or {}
         self.migrated = stored.get("migrated") is True
+        self.not_imported = stored.get("not_imported") is True
         areas = stored.get("areas")
         self.areas = (
             {
@@ -364,6 +369,7 @@ class LearnedState:
         await self._store.async_save(
             {
                 "migrated": self.migrated,
+                "not_imported": self.not_imported,
                 "areas": self.areas,
                 "legacy_names": self.legacy_names,
                 "forgotten": [] if self.migrated else sorted(self.forgotten),
