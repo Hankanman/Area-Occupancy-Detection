@@ -212,6 +212,53 @@ def test_build_aggregate_live_follows_an_occupied_member():
     assert res["slots"]["3,12"] == pytest.approx(0.98, abs=1e-4)
 
 
+def test_build_aggregate_reports_zone_prior_and_null_area_fields():
+    """The aggregate payload mirrors the area schema.
+
+    The zone's own ``global_prior`` once learned, and ``threshold``/
+    ``tau_slots`` null — a zone has neither.
+    """
+    empirical = ZonePriors(
+        global_prior=0.4,
+        time_priors={(0, 8): 0.6},
+        data_points={(0, 8): 3},
+        computed_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+
+    res = _aggregate([_member("a", {(0, 8): 0.5})], empirical=empirical)
+
+    assert res["global_prior"] == pytest.approx(0.4)
+    assert res["threshold"] is None
+    assert res["tau_slots"] is None
+    # Before the first analysis there is no zone prior to report.
+    assert _aggregate([_member("a", {(0, 8): 0.5})])["global_prior"] is None
+
+
+@pytest.mark.parametrize("slot_minutes", [0, -30])
+def test_build_area_time_priors_rejects_nonpositive_slot_minutes(
+    coordinator: AreaOccupancyCoordinator, slot_minutes: int
+) -> None:
+    """A non-positive resolution cannot tile the week; it is rejected."""
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    with pytest.raises(ValueError, match="slot_minutes"):
+        build_area_time_priors(area, slot_minutes)
+
+
+@pytest.mark.parametrize("slot_minutes", [0, -30])
+def test_build_aggregate_time_priors_rejects_nonpositive_slot_minutes(
+    slot_minutes: int,
+) -> None:
+    """Same guard on the aggregate path."""
+    with pytest.raises(ValueError, match="slot_minutes"):
+        build_aggregate_time_priors(
+            [_member("a", {(0, 8): 0.5})],
+            slot_minutes,
+            "all_areas",
+            "All Areas",
+            prior_factor=PRIOR_FACTOR,
+        )
+
+
 class TestComputeZonePriors:
     """Zone priors come from the union of the rooms' occupied history (#557)."""
 
@@ -288,6 +335,21 @@ def test_persistence_tau_follows_purpose_ordering():
     assert sleeping == pytest.approx(2.0)
 
 
+def test_persistence_tau_clamps_in_hours_before_converting_to_slots():
+    """The [MIN, MAX] clamp bounds hours, not slots.
+
+    At 15-minute slots sleeping is 8 slots, not the 3-slot cap a
+    slots-first clamp would have imposed.
+    """
+    assert persistence_tau_slots(1200.0, 60) == pytest.approx(2.0)
+    assert persistence_tau_slots(1200.0, 15) == pytest.approx(8.0)
+    assert persistence_tau_slots(600.0, 15) == pytest.approx(4.0)
+    assert persistence_tau_slots(45.0, 15) == pytest.approx(2.0)
+    # The upper clamp still applies, in hours: an extreme half-life caps at
+    # 3 h, i.e. 12 slots at 15-minute resolution.
+    assert persistence_tau_slots(100_000.0, 15) == pytest.approx(12.0)
+
+
 def test_conditioned_forecast_anchors_on_now_and_relaxes_to_baseline():
     """Slot 0 is the posterior; distant slots are the untouched baseline."""
     posterior, baseline = 0.9848, 0.3512
@@ -312,6 +374,17 @@ def test_conditioned_forecast_suppresses_when_area_just_emptied():
 
     assert nxt < baseline
     assert nxt == pytest.approx(0.159, abs=0.002)
+
+
+def test_conditioned_forecast_without_persistence_returns_baseline():
+    """Tau <= 0 means no persistence.
+
+    Every future slot is the baseline, while the current slot still
+    returns the posterior.
+    """
+    assert conditioned_forecast(0.98, 0.35, 1, 0.0) == pytest.approx(0.35)
+    assert conditioned_forecast(0.98, 0.35, 3, -2.0) == pytest.approx(0.35)
+    assert conditioned_forecast(0.98, 0.35, 0, 0.0) == pytest.approx(0.98)
 
 
 def test_slots_ahead_wraps_the_week():
