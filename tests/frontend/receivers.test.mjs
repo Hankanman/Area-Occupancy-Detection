@@ -94,7 +94,7 @@ test("each missing receiver that can be placed is a button, picked as a row is",
   const { el, node } = listing();
   const odd = listing({ unplaced: [{ device_id: "d7" }], data: { ...DATA, receivers: [{ device_id: "d7", name: "<b>" }] } });
   assert.match(odd.node.innerHTML, /data-device="d7">&lt;b&gt;<\/button>/);
-  assert.match(node.innerHTML, /Bluetooth receivers not on the plan: <button type="button" name="receiver" data-device="d7">Hall proxy<\/button>, <span>Study &lt;plug&gt;<\/span>/);
+  assert.match(node.innerHTML, /Bluetooth receivers not on the plan: <button type="button" name="receiver" data-device="d7">Hall proxy<\/button> <span>Study &lt;plug&gt;<\/span>/);
   let scrolled = 0;
   el.shadowRoot.found.set(".place", { scrollIntoView: () => (scrolled += 1) });
   click(el, "receiver", { dataset: { device: "d7" } });

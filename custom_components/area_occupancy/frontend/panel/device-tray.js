@@ -65,7 +65,8 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .ask { flex-basis: 100%; }
 .ask span { display: block; }
 .receivers:empty { display: none; }
-.receivers button { padding-inline: 6px; text-decoration: underline; }
+.receivers :is(button, span) { padding-inline: 6px; }
+.receivers button { text-decoration: underline; }
 .warn a { color: var(--primary-color); }
 [aria-disabled="true"] { opacity: 0.5; cursor: progress; }
 /* Holds the hidden headings: without it they escape whatever scrolls the list
@@ -435,7 +436,7 @@ class AodDeviceTray extends HTMLElement {
         ? `<button type="button" name="receiver" data-device="${escape(r.device_id)}">${escape(r.name)}</button>`
         : `<span>${escape(r.name)}</span>`
     );
-    const html = names.length ? `<p class="hint">${MISSING} ${names.join(", ")}</p>` : "";
+    const html = names.length ? `<p class="hint">${MISSING} ${names.join(" ")}</p>` : "";
     if (this._receivers !== html) node.innerHTML = this._receivers = html;
   }
 
