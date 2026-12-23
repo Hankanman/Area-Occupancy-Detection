@@ -139,7 +139,9 @@ def watched_seconds(row: BinaryHour, occupied: float) -> tuple[float, float]:
     Nothing is known of a sensor while AOD is off or the sensor is
     unavailable, so that time is neither (#1053). Only the hour's totals are
     kept, not which part of it the sensor missed: the reported time is taken
-    as occupied first, but never less than either class saw it active.
+    as occupied first, but never less than either class saw it active. So a
+    sensor missing for part of an hour that was partly occupied leans a
+    little towards occupied; whole hours, the usual case, are exact.
     """
     seen = min(occupied, row.reported - row.active_empty)
     seen = max(seen, row.active_occupied, 0.0)

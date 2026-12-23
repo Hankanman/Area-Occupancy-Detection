@@ -178,7 +178,18 @@ def test_unwatched_time_is_not_an_empty_room(missing: str) -> None:
         assert result["prob_given_false"] == pytest.approx(0.2)
 
 
-def test_a_tv_unavailable_when_off_still_says_something() -> None:
+@pytest.mark.parametrize(
+    "input_type",
+    [
+        InputType.MEDIA,
+        InputType.APPLIANCE,
+        InputType.CARRIED_DEVICES,
+        InputType.CUSTOM_BINARY,
+    ],
+)
+def test_a_sensor_unavailable_when_off_still_says_something(
+    input_type: InputType,
+) -> None:
     """Seen only while it's on, a TV isn't taken to be on all the time."""
     now = utc(2026, 11, 29)
     tv = "media_player.tv"
@@ -195,7 +206,7 @@ def test_a_tv_unavailable_when_off_still_says_something() -> None:
     # The first hour of the window: its history starts there.
     hours[now - timedelta(days=20)] = SensorHours(0.0, {tv: BinaryHour(0, 0, 60)}, {})
     entity = SimpleNamespace(
-        type=SimpleNamespace(input_type=InputType.MEDIA, active_states=["playing"])
+        type=SimpleNamespace(input_type=input_type, active_states=["playing"])
     )
     sensors = learnable_sensors({tv: entity})
     result = likelihoods_from_hours(hours, SensorHours(0.0, {}, {}), sensors, now)[tv]

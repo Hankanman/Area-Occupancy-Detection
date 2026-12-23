@@ -110,8 +110,16 @@ class LearnableSensors:
     unavailable_when_off: frozenset[str] = frozenset()
 
 
-# A TV or an appliance often leaves the network when it's switched off.
-_UNAVAILABLE_WHEN_OFF: Final = frozenset({InputType.MEDIA, InputType.APPLIANCE})
+# Often unavailable just because they're off or nobody is there: a TV or an
+# appliance off the network, a PC "in use", phones that are all out.
+_UNAVAILABLE_WHEN_OFF: Final = frozenset(
+    {
+        InputType.MEDIA,
+        InputType.APPLIANCE,
+        InputType.CARRIED_DEVICES,
+        InputType.CUSTOM_BINARY,
+    }
+)
 
 
 def learnable_sensors(entities: Mapping[str, Any]) -> LearnableSensors:

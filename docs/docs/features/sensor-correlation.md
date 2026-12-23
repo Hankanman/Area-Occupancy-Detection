@@ -85,7 +85,7 @@ The system calculates how long each binary sensor interval overlaps with occupie
 - **Total Occupied Duration**: Total seconds the area is occupied.
 - **Total Unoccupied Duration**: Total seconds the area is unoccupied.
 
-Only time when AOD was running and the sensor was reporting counts, so a restart, a night with Home Assistant off or a sensor that drops out doesn't look like an empty room. Media players and appliances are the exception: many are unavailable whenever they're off, so for them unavailable counts as off, and so does time Home Assistant wasn't running.
+For doors, windows and locks, only time when the sensor was reporting counts, so a night with Home Assistant off or a sensor that drops out doesn't look like an empty room. Media players, appliances, carried devices and custom binary sensors are often unavailable simply because they're off or nobody is there. For them, unavailable counts as off, and so does time Home Assistant wasn't running.
 
 #### 2. Static Probability Calculation
 
