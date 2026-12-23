@@ -1069,6 +1069,12 @@ def test_two_parts_of_an_hour_below_zero_add_up():
     assert merge_sensor_hours(a, b).numeric[CO2] == (2, -12, 74, 2, -3, 5)
 
 
+def test_of_two_records_with_as_many_samples_the_counted_one_is_kept():
+    held = {"count": 2.0, "sum": -50.0}
+    counted = {"count": 2.0, "sum": -20.0}
+    assert store.fuller(held, counted, lambda _key: "count") == counted
+
+
 @pytest.mark.parametrize("held_samples", [2, 100])
 async def test_the_record_with_more_samples_is_kept_whole(
     recorder_mock: Recorder, hass: HomeAssistant, held_samples: int
