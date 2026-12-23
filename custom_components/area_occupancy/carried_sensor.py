@@ -47,10 +47,12 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     ATTR_DEVICES_HERE,
     ATTR_PEOPLE_HERE,
+    CARRIED_RETURN_SECONDS,
     CARRIED_SETTLE_SECONDS,
     CONF_CARRIED_DEVICES,
     DOMAIN,
@@ -72,6 +74,19 @@ _UNIQUE_ID_SUFFIX = "_" + NAME_CARRIED_DEVICES.lower().replace(" ", "_")
 
 
 @dataclass
+class _Stay:
+    """The room a device last settled in."""
+
+    area_id: str
+    since: datetime
+    left: datetime | None = None
+
+
+# By device id. Kept when AOD reloads, as saving its settings does.
+_STAYS: HassKey[dict[str, _Stay]] = HassKey(f"{DOMAIN}_carried_stays")
+
+
+@dataclass
 class _Reading:
     """Where one ticked device with a usable "Area" sensor is."""
 
@@ -81,8 +96,7 @@ class _Reading:
     """Its sensor has only just become usable (a restart, Bermuda loading), so
     "not in this room" can't be said of the room it is in until it settles."""
     since: datetime
-    """When it arrived there. Once settled, back in the room it last settled
-    in, when it arrived there before."""
+    """When it arrived there. Once settled, not counting a short absence."""
     people: tuple[str, ...]
     """The people who use one of its trackers."""
     settled: bool = False
@@ -125,8 +139,7 @@ class CarriedDevicesMonitor:
         self.ticked = ticked
         self.readings: dict[str, _Reading] = {}
         """Only the devices whose "Area" sensor is usable."""
-        self._last_settled: dict[str, tuple[str, datetime]] = {}
-        """The room each device last settled in, and when it arrived there."""
+        self._stays = hass.data.setdefault(_STAYS, {})
         self._listeners: list[Callable[[], None]] = []
         self._unsubscribe: list[CALLBACK_TYPE] = []
         self._unsubscribe_states: CALLBACK_TYPE | None = None
@@ -163,10 +176,8 @@ class CarriedDevicesMonitor:
         if self._unsubscribe_states is not None:
             self._unsubscribe_states()
             self._unsubscribe_states = None
-        for reading in self.readings.values():
-            if reading.cancel is not None:
-                reading.cancel()
-        self.readings = {}
+        for device_id in list(self.readings):
+            self._leave(device_id)
         self._listeners = []
         self._sensors = frozenset()
 
@@ -204,8 +215,7 @@ class CarriedDevicesMonitor:
             if device.status == "present" and device.area_sensor
         }
         for device_id in self.readings.keys() - usable.keys():
-            if cancel := self.readings.pop(device_id).cancel:
-                cancel()
+            self._leave(device_id)
         now = dt_util.utcnow()
         for device_id, (area_sensor, area_id, people) in usable.items():
             old = self.readings.get(device_id)
@@ -213,8 +223,8 @@ class CarriedDevicesMonitor:
                 old.area_sensor = area_sensor
                 old.people = people
                 continue
-            if old is not None and old.cancel is not None:
-                old.cancel()
+            if old is not None:
+                self._leave(device_id)
             since = now
             # Found already there (a reload): it arrived when its sensor said so.
             # A clock set back mustn't put that in the future.
@@ -251,6 +261,14 @@ class CarriedDevicesMonitor:
         for listener in list(self._listeners):
             listener()
 
+    def _leave(self, device_id: str) -> None:
+        """Drop a device's reading: it moved, or can't be placed now."""
+        reading = self.readings.pop(device_id)
+        if reading.cancel is not None:
+            reading.cancel()
+        if reading.settled and (stay := self._stays.get(device_id)) is not None:
+            stay.left = dt_util.utcnow()
+
     def _wait(self, device_id: str, reading: _Reading) -> None:
         """Count the device once it has stayed long enough."""
         seconds = float(CARRIED_SETTLE_SECONDS)
@@ -274,17 +292,22 @@ class CarriedDevicesMonitor:
     def _settle(self, device_id: str, reading: _Reading) -> None:
         """Count the device where it is.
 
-        Back in the room it last settled in, it hasn't newly arrived: a phone
-        left behind whose signal flickers mustn't outrank a watch worn since.
+        Soon back in the room it last settled in, it hasn't newly arrived: a
+        phone left behind whose signal flickers mustn't outrank a watch worn
+        since. After longer it has: it may have been out with its owner.
         """
         reading.settled = True
         if reading.area_id is None:
             return
-        last = self._last_settled.get(device_id)
-        if last is not None and last[0] == reading.area_id:
-            reading.since = last[1]
-        else:
-            self._last_settled[device_id] = (reading.area_id, reading.since)
+        stay = self._stays.get(device_id)
+        if (
+            stay is not None
+            and stay.area_id == reading.area_id
+            and stay.left is not None
+            and (reading.since - stay.left).total_seconds() <= CARRIED_RETURN_SECONDS
+        ):
+            reading.since = stay.since
+        self._stays[device_id] = _Stay(reading.area_id, reading.since)
 
     def _follow(self, sensors: frozenset[str]) -> None:
         """Listen to the "Area" sensors in use."""

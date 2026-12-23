@@ -724,6 +724,59 @@ async def test_a_flicker_is_not_a_new_arrival(
     await unload(hass, entry)
 
 
+async def test_who_arrived_last_survives_a_reload(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    phone, phone_sensor, tracker = add_device(hass, "aa", "Phone", area=None)
+    watch, watch_sensor, wrist = add_device(hass, "bb", "Watch", area=None)
+    alex = person(hass, "alex", tracker, wrist)
+    entry = make_entry(hass, [phone.id, watch.id])
+    await setup(hass, entry)
+    await motion(hass, "office", "on")
+    await motion(hass, "den", "on")
+    await move(hass, phone_sensor, "office")
+    await wait(hass, freezer, 11)
+    await move(hass, watch_sensor, "den")
+    await wait(hass, freezer, 11)
+    # The left-behind phone's signal drops, so its sensor changed last.
+    await move(hass, phone_sensor, None)
+    await wait(hass, freezer, 4)
+    await move(hass, phone_sensor, "office")
+    await wait(hass, freezer, 11)
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await wait(hass, freezer, 11)
+    assert (people(hass, "office"), people(hass, "den")) == ([], [alex])
+    await unload(hass, entry)
+
+
+@pytest.mark.parametrize(("minutes", "room"), [(4, "den"), (6, "office")])
+async def test_back_after_a_while_is_an_arrival(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, minutes: int, room: str
+) -> None:
+    """The phone goes out with its owner; the watch charges in the den."""
+    phone, phone_sensor, tracker = add_device(hass, "aa", "Phone", area=None)
+    watch, watch_sensor, wrist = add_device(hass, "bb", "Watch", area=None)
+    alex = person(hass, "alex", tracker, wrist)
+    entry = make_entry(hass, [phone.id, watch.id])
+    await setup(hass, entry)
+    await move(hass, phone_sensor, "office")
+    await wait(hass, freezer, 11)
+    await move(hass, watch_sensor, "den")
+    await wait(hass, freezer, 11)
+
+    await move(hass, phone_sensor, None)
+    await wait(hass, freezer, minutes * 60)
+    await move(hass, phone_sensor, "office")
+    await wait(hass, freezer, 11)
+    await motion(hass, "office", "on")
+    await motion(hass, "den", "on")
+    named = {area for area in ("office", "den") if people(hass, area) == [alex]}
+    assert named == {room}
+    await unload(hass, entry)
+
+
 async def test_settling_in_another_room_makes_the_return_an_arrival(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
@@ -747,11 +800,14 @@ async def test_settling_in_another_room_makes_the_return_an_arrival(
     await unload(hass, entry)
 
 
+@pytest.mark.parametrize("swapped", [False, True])
 async def test_names_are_sorted_and_a_hand_added_sensor_counts(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, swapped: bool
 ) -> None:
     phone, sensor, tracker = add_device(hass, "aa", "Phone", area="office")
     other, _, second = add_device(hass, "bb", "Other", area="office")
+    if swapped:
+        tracker, second = second, tracker
     zoe = person(hass, "zoe", tracker)
     alex = person(hass, "alex", second)
     entry = make_entry(

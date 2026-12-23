@@ -570,6 +570,8 @@ NAME_CARRIED_DEVICES: Final = "Carried devices"
 
 # How long Bermuda must keep a carried device in a room before it counts (#1075).
 CARRIED_SETTLE_SECONDS: Final = 10
+# Back in the same room within this, it never left: its signal dropped (#503).
+CARRIED_RETURN_SECONDS: Final = 300
 ATTR_DEVICES_HERE: Final = "devices_here"
 ATTR_PEOPLE_HERE: Final = "people_here"
 
