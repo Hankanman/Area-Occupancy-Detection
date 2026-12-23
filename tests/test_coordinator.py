@@ -614,8 +614,8 @@ class TestAreaOccupancyCoordinator:
                 coordinator, "async_save_learned_state", new=AsyncMock()
             ) as mock_save,
             patch.object(
-                coordinator, "async_finish_seeding", new=AsyncMock()
-            ) as mock_finish,
+                coordinator, "async_close_seed_source", new=AsyncMock()
+            ) as mock_close,
             patch(
                 "custom_components.area_occupancy.coordinator.async_track_point_in_time",
                 return_value=None,
@@ -626,9 +626,9 @@ class TestAreaOccupancyCoordinator:
             mock_prior.assert_called_once()
             mock_likelihoods.assert_awaited_once()
             mock_transitions.assert_awaited_once()
-            # What was learned is saved, and the seed database is let go.
+            # What was learned is saved, and what seeding read is let go.
             mock_save.assert_awaited_once()
-            mock_finish.assert_awaited_once()
+            mock_close.assert_awaited_once()
 
     async def test_run_analysis_with_error(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
@@ -780,8 +780,8 @@ class TestAreaOccupancyCoordinator:
         Cancels all three scheduled-work slots: analysis, decay, and
         save. The save slot was missed in the original wiring; without
         cancelling it, an in-flight ``_handle_save_timer`` callback
-        would still fire ``db.save_data`` in the executor pool and
-        reproduce the same shutdown-warning pathway.
+        would still save during shutdown and reproduce the same
+        warning.
         """
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
         analysis_cancel = Mock()
@@ -899,28 +899,26 @@ class TestAreaOccupancyCoordinator:
             await coordinator._handle_save_timer(dt_util.utcnow())
         stores.assert_awaited_once()
 
-    async def test_handle_save_timer_skips_executor_work_when_stopped(
+    async def test_handle_save_timer_skips_the_save_when_stopped(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
     ) -> None:
-        """Save handler must not dispatch ``db.save_data`` after stop.
+        """Save handler must not save after stop.
 
         The cancellation in ``_on_homeassistant_stop`` covers the
         scheduled-but-not-fired case. This guard covers the "callback
-        already in-flight when stop fires" race — without it, the
-        executor would still run ``db.save_data`` and trip the
-        ``Thread is still running at shutdown`` warning.
+        already in-flight when stop fires" race.
         ``async_shutdown`` does its own final save, so this is safe.
         """
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
         coordinator._stop_requested = True
 
         with (
-            patch.object(coordinator.hass, "async_add_executor_job") as mock_executor,
+            patch.object(coordinator, "async_save_stores", new=AsyncMock()) as stores,
             patch.object(coordinator, "_start_save_timer") as mock_rearm,
         ):
             await coordinator._handle_save_timer(dt_util.utcnow())
 
-        mock_executor.assert_not_called()
+        stores.assert_not_awaited()
         mock_rearm.assert_not_called()
 
     async def test_handle_decay_timer_skips_refresh_and_rearm_when_stopped(

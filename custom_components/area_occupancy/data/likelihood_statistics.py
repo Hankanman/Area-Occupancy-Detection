@@ -1,10 +1,8 @@
-"""Hourly sensor statistics: the likelihoods' inputs without the database (#500).
+"""Hourly sensor statistics: the likelihoods' inputs (#500).
 
-The database learns each sensor's likelihoods by replaying 30 days of its
-history against the area's occupied intervals every hour
-(``db.correlation``). Every figure it produces is a ratio of sums, so the
-sums can be kept per hour instead, as long-term statistics, and the same
-figures computed from any window:
+Each sensor's likelihoods come from 30 days of its history against the
+area's occupied time. Every figure is a ratio of sums, so the sums are kept
+per hour, as long-term statistics, and the figures computed from any window:
 
 * a binary sensor: seconds it was active while the area was occupied and
   while it was empty, and seconds it reported any state at all. With the
@@ -16,10 +14,9 @@ figures computed from any window:
   value with occupancy.
 
 Occupied here is the live label including time the household was away:
-unlike the prior, the database's likelihoods don't leave away time out.
+unlike the prior, likelihoods don't leave away time out.
 
-This file holds the pure arithmetic, checked against the database's own
-functions; reading and writing the recorder lives beside it.
+This file holds the pure arithmetic; reading and writing the recorder lives beside it.
 """
 
 from __future__ import annotations
@@ -39,10 +36,10 @@ from ..time_utils import ensure_utc_datetime
 from .entity_type import CorrelationType
 from .occupancy_statistics import HOUR, clock_went_back, hour_start
 
-# The database's clamp on binary likelihoods.
+# The clamp on binary likelihoods.
 BINARY_MIN = 0.05
 BINARY_MAX = 0.95
-# The database's learning window for likelihoods.
+# The learning window for likelihoods.
 LIKELIHOOD_WINDOW_DAYS = 30
 
 # ``analysis_error`` strings that mark a failed analysis (as opposed to
@@ -129,7 +126,7 @@ def window_totals[T: tuple[float, ...]](
 
 @dataclass(frozen=True)
 class BinaryLikelihood:
-    """What a binary sensor's statistics say, as the database reports it."""
+    """What a binary sensor's statistics say."""
 
     prob_given_true: float | None
     prob_given_false: float | None
@@ -141,7 +138,7 @@ def binary_likelihood(
 ) -> BinaryLikelihood:
     """``p(active | occupied)`` and ``p(active | empty)`` for one sensor.
 
-    Mirrors ``db.correlation.analyze_binary_likelihoods``: empty time is
+    Empty time is
     the window's clock time less the occupied time, and the result is
     clamped to ``[BINARY_MIN, BINARY_MAX]``.
 
@@ -176,13 +173,13 @@ def binary_likelihood(
 def numeric_likelihood(sums: NumericHour | None) -> dict[str, Any]:
     """Class means, deviations and correlation for one numeric sensor.
 
-    Mirrors ``db.correlation.analyze_correlation`` for numeric sensors:
+    For numeric sensors:
     population standard deviations, the Pearson correlation of the value
     with an occupied flag, the same strength bands, confidence and
     thresholds, and the same errors.
 
     Returns:
-        The database's result fields (``correlation_coefficient``,
+        The result fields (``correlation_coefficient``,
         ``correlation_type``, ``analysis_error``, ``sample_count``,
         ``confidence``, the class means and deviations, the thresholds).
     """
@@ -234,8 +231,7 @@ def _pearson(n: float, total: float, squares: float, n1: float, s1: float) -> fl
     """Pearson's r between the values and a 0/1 occupied flag, from sums.
 
     With ``y`` in {0, 1}: ``Σy = Σy² = n1`` and ``Σxy`` is the occupied
-    values' sum. A zero variance on either side gives 0, as the database's
-    NaN handling does.
+    values' sum. A zero variance on either side gives 0.
     """
     numerator = n * s1 - total * n1
     var_x = n * squares - total**2
@@ -373,7 +369,7 @@ class SensorHourAccumulator:
                 self.numeric[entity_id] = list(totals.numeric[entity_id])
 
     def start_hour(self, hour: datetime, totals: SensorHours) -> None:
-        """Continue ``hour`` from totals gathered elsewhere (the database)."""
+        """Continue ``hour`` from totals gathered elsewhere (the seed)."""
         self.hour = hour
         self.occupied = totals.occupied
         self.binary = {k: list(v) for k, v in totals.binary.items()}
@@ -609,7 +605,7 @@ def _subset(hours: SensorHours, keys: Collection[str]) -> SensorHours:
 
 
 def window_seconds(window_start: datetime, now: datetime) -> float:
-    """The window's length, as the database's empty time is counted."""
+    """The window's length in seconds."""
     return (ensure_utc_datetime(now) - ensure_utc_datetime(window_start)) / timedelta(
         seconds=1
     )

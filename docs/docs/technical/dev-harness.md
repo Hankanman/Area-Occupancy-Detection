@@ -56,7 +56,7 @@ Profiles belong to ha-harness; this repo doesn't keep its own.
 | --- | --- | --- |
 | The core: profiles, household, mock devices, history, backfill, live simulation, scoring, snapshots | the `ha-harness` package | No. |
 | The bundled `aod` plugin: seeds the integration for the profile, names its Occupancy Status for `score` | `harness.plugins.aod`, in ha-harness | Its config keys only, spelled out, since a downloaded release can't be imported. |
-| This repo's tooling: legacy entries, `--seed-db`, the room tracker replay, `verify`, `shots`, upgrade testing | `harness_aod/` | Yes. It imports the integration freely. |
+| This repo's tooling: legacy entries, the room tracker replay, `verify`, `shots`, upgrade testing | `harness_aod/` | Yes. It imports the integration freely. |
 
 `pyproject.toml` registers `harness_aod:plugin` as `aod` under
 `[tool.harness.plugins]`, which replaces the bundled plugin, so `--with aod`
@@ -68,7 +68,6 @@ Everyday use:
 
 ```bash
 scripts/harness new                            # the family's nine rooms, 14 days lived through HA
-scripts/harness new --seed-db                  # the same in seconds, history written into the DB
 scripts/harness new --entry-version 18         # a pre-subentry entry, so startup runs the migration
 scripts/harness new --name rel --with aod@latest   # the newest release instead of this checkout
 scripts/harness verify                         # build, run every check, report, delete
@@ -94,28 +93,13 @@ v18-shaped entry whose areas are still in the legacy `areas` list:
 scripts/harness new --entry-version 18
 ```
 
-### Database seeding
+### Learned history
 
-`new --seed-db` (and always `verify` and the upgrade tests) writes the history
-straight into the integration's SQLite database instead of living it through
-Home Assistant. Seconds instead of minutes, but only the inputs exist:
-accuracy, the shadow learners and health start empty, and Home Assistant's
-own history and statistics have nothing in them. The household's devices
-(phones, sleep sensors, vacation mode) have no recorder history, so sleep and
-away mode only learn from what happens after start; use the backfill (the
-default) whenever sleep matters.
-
-Rows go into the integration's old `intervals` table. Since 2026.12.1 the
-integration only reads that database to seed its statistics on the upgrade
-(see [Where learning is kept](learning-storage.md)), so a seeded instance
-starts exactly like an upgraded install: the first start copies the file,
-restores its saved state, and the first analysis seeds every series from the
-copy. The file itself is never written. The database is stamped with
-`DB_SCHEMA_VERSION`, so the copy is adopted rather than judged stale and
-recreated.
-
-`--no-priors` seeds the intervals but not the priors they imply, which is the
-state a real install is in before its first analysis run.
+Instances live their history through Home Assistant before the integration
+starts, so it learns from the recorder as it does in a real home. ha-harness's
+`new --seed-db` writes history straight into an integration's own store
+instead. Area Occupancy Detection has none that can take it, so the harness
+refuses that option.
 
 ### Grading the room tracker
 
@@ -136,7 +120,8 @@ recorder and `truth.jsonl` with ha-harness's public scoring helpers.
 
 `scripts/harness verify` builds an instance, runs every check and prints a
 report. Nothing raises on a failure, so one run reports every problem rather
-than only the first, and the exit code is non-zero if any check failed.
+than only the first, and the exit code is non-zero if any check failed. It
+lives two days of history unless `--days` says otherwise.
 
 | Check | What it holds the integration to |
 | --- | --- |
@@ -162,8 +147,8 @@ walk cannot change the instance's configuration.
 `--entry-version 18` tests one thing: that the current code migrates an entry
 the *harness* fabricated in the old shape. It cannot catch the upgrade bugs
 that matter most, the ones in state a previous release actually wrote: the
-config entry its config flow produced, its persisted stores, its database,
-and the entity registry after a user has renamed and enabled things. Before
+config entry its config flow produced, its persisted stores, its
+statistics, and the entity registry after a user has renamed and enabled things. Before
 every release, run the real thing:
 
 ```bash
@@ -181,8 +166,7 @@ scripts/harness upgrade --to working       # the working tree, symlinked
    `git archive <ref>`, not the usual symlink to the working tree.
 2. Boots once to onboard (`dev` / `devpassword`) and create the recorder
    schema, then backfills the profile's synthetic history into the
-   **recorder** rather than the integration's database, so the old code
-   imports and learns it itself. Two floors are added so floor sensors exist.
+   **recorder**, so the old code learns it itself. Two floors are added so floor sensors exist.
 3. Adds the integration through that version's **real config flow**. Each
    form's schema comes back from Home Assistant, and every field the
    profile's area config has a value for is filled in (inside collapsible
@@ -211,7 +195,7 @@ the analysis, captures again, and writes
 | Entity states | An entity that had a state became `unavailable`/`unknown`. |
 | Services | A service disappeared. |
 | Persisted stores | A store vanished or lost a non-empty field (fusion, accuracy). Stores the integration deletes on purpose (`RETIRED_STORES`: the online prior and shadow likelihoods, from 2026.12.1) are listed as retired, not flagged. |
-| Integration database | Never flagged. Row counts, metadata and priors are reported so a deliberate `DB_SCHEMA_VERSION` reset is visible. |
+| Old database | `area_occupancy.db` or its backup was deleted: an upgrade must leave them alone. File sizes are reported. |
 | Diagnostics | The download fails. |
 | Log | Any `ERROR`, or any `WARNING` from the integration, since the upgraded boot. |
 

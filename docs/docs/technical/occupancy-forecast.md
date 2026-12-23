@@ -33,8 +33,7 @@ exposes that profile for arbitrary — including future — slots.
 |---|---|
 | `data/forecast.py` | Forecast maths and service-response shaping. Holds no state |
 | `data/prior.py` | `Prior` — cache accessors `all_time_priors()`, `all_time_prior_points()`, `prior_for()` |
-| `data/analysis.py` | `calculate_time_priors()` — builds the weekly matrix from occupied intervals |
-| `db/queries.py` | `get_stored_time_priors()` (learned slots only), `get_all_time_priors()` (grid, defaults filled) |
+| `data/occupancy_statistics.py` | `priors_from_hours()`: builds the weekly matrix from the hourly totals |
 | `service.py` | `area_occupancy.get_time_priors` — the read-only service entry point |
 | `frontend/area-occupancy-time-priors-card.js` | Heatmap card rendering the weekly matrix, served by the integration |
 
@@ -101,15 +100,15 @@ Returns `None` when there are no members.
 
 ## The maths, end to end
 
-### Step 1 — Occupied intervals
+### Step 1 — Occupied time
 
-Ground truth is motion sensors only, merged and extended by the motion timeout
-(`db/queries.py:get_occupied_intervals`). Using a single sensor class keeps the
-denominator consistent; see [Time Prior Flow](time-prior-flow.md).
+Occupied time is the area's live ground-truth label (`data/ground_truth.py`),
+summed per hour in long-term statistics; see
+[Time Prior Flow](time-prior-flow.md).
 
 ### Step 2 — Per-slot ratio
 
-For each weekly slot, `calculate_time_priors()` accumulates occupied seconds and
+For each weekly slot, `priors_from_hours()` accumulates occupied seconds and
 total available seconds over the analysis period, bucketing by **Home Assistant
 local wall-clock time** while doing the overlap arithmetic in UTC (so DST
 transitions neither duplicate nor lose an hour):
@@ -268,15 +267,16 @@ measurement, and should be skipped or treated as unknown rather than acted upon.
 
 | Limit | Value | Consequence |
 |---|---|---|
-| Effective history window | ~28 days (`RETENTION_RAW_INTERVALS_DAYS`); ~10 days on a fresh install | At most ~4 weekly repetitions per slot |
-| Recency weighting | None — flat mean | A change of habits takes ~4 weeks to be absorbed |
+| Effective history window | 60 days (`DEFAULT_LOOKBACK_DAYS`); ~10 days on a fresh install | At most ~9 weekly repetitions per slot |
+| Recency weighting | None — flat mean | A change of habits takes up to 60 days to be fully absorbed |
 | Upper clamp | `TIME_PRIOR_MAX_BOUND = 0.9` | A permanently occupied hour saturates; long stuck-`on` sensors are indistinguishable from real occupancy |
-| Period start | `max(lookback_start, first_seen)` — the earliest interval of *any* state | Quiet time before the area produced any data is excluded; quiet time after the first interval counts in the denominator (the #520 Bug B fix) |
+| Denominator | Time the area was watched: some motion sensor had a state, and away mode was off (#574) | Quiet time before the area had any data is excluded; quiet time after that counts |
 | Slot resolution | 60 min (`DEFAULT_SLOT_MINUTES`) | No sub-hour structure |
 
-The nominal lookback is `DEFAULT_LOOKBACK_DAYS = 60`, but raw intervals older
-than 28 days are rolled into daily aggregates and deleted, and the forecast reads
-only raw intervals — so 28 days is the real ceiling.
+The window is read from Home Assistant's long-term statistics, which the
+recorder never purges, so it is always the full 60 days once the area has been
+running that long. A new install starts from what the recorder's history holds
+(ten days by default). See [Where learning is kept](learning-storage.md).
 
 ## Lovelace card
 

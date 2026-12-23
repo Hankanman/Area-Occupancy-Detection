@@ -84,14 +84,6 @@
             {
                 "code": "reportUnusedCallResult",
                 "range": {
-                    "startColumn": 16,
-                    "endColumn": 75,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUnusedCallResult",
-                "range": {
                     "startColumn": 4,
                     "endColumn": 58,
                     "lineCount": 1

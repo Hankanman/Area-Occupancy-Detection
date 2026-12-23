@@ -70,8 +70,8 @@ def test_build_area_time_priors_structure(coordinator: AreaOccupancyCoordinator)
     area = coordinator.get_area(area_name)
     area.prior.global_prior = 0.5
     area.prior._cached_time_priors = {(0, 0): 0.4, (2, 10): 0.6}
-    # Seed the points map too: an unset one makes the builder reload the grid
-    # from the database, replacing the values seeded above.
+    # Seed the points map too: an unset one means nothing has been learned, and
+    # the builder would use fallbacks for the points.
     area.prior._cached_time_prior_points = {(0, 0): 1, (2, 10): 1}
 
     data = build_area_time_priors(area, DEFAULT_SLOT_MINUTES)

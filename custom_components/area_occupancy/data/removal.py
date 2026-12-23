@@ -122,9 +122,15 @@ def tracked_statistic_ids(coordinator: AreaOccupancyCoordinator) -> set[str]:
     return tracked
 
 
-async def async_statistic_ids(hass: HomeAssistant) -> set[str]:
-    """Every statistic AOD has in the recorder."""
-    _ = await async_recorder_settled(hass)
+async def async_statistic_ids(hass: HomeAssistant, *, settle: bool = True) -> set[str]:
+    """Every statistic AOD has in the recorder.
+
+    Args:
+        hass: Home Assistant.
+        settle: Wait first for what is queued, which can take half a minute.
+    """
+    if settle:
+        _ = await async_recorder_settled(hass)
     found = await get_instance(hass).async_add_executor_job(
         partial(get_metadata, hass, statistic_source=DOMAIN)
     )

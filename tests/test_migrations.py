@@ -41,7 +41,6 @@ from custom_components.area_occupancy.migrations import (
     _normalize_area_name,
     async_migrate_entry,
     async_rescue_stranded_areas,
-    async_reset_database_if_needed,
 )
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -226,17 +225,13 @@ class TestAsyncMigrateEntry:
     ) -> None:
         """On a too-old Home Assistant nothing is migrated or written (#623)."""
         hass.config_entries.async_update_entry = Mock()
-        with (
-            patch("custom_components.area_occupancy.migrations.HA_VERSION", "2026.2.3"),
-            patch(
-                "custom_components.area_occupancy.migrations.async_reset_database_if_needed"
-            ) as mock_reset,
+        with patch(
+            "custom_components.area_occupancy.migrations.HA_VERSION", "2026.2.3"
         ):
             result = await async_migrate_entry(hass, mock_config_entry_v1_0)
 
         assert result is False
         hass.config_entries.async_update_entry.assert_not_called()
-        mock_reset.assert_not_called()
 
     def test_min_ha_version_matches_hacs_json(self) -> None:
         """The migration's minimum is the one HACS is told about."""
@@ -244,76 +239,27 @@ class TestAsyncMigrateEntry:
         assert hacs["homeassistant"] == MIN_HA_VERSION
 
 
-class TestAsyncResetDatabaseIfNeeded:
-    """Test async_reset_database_if_needed function."""
-
-    @pytest.mark.parametrize(
-        ("version", "should_delete"),
-        [
-            (12, True),  # Old version - should delete
-            (13, True),  # Old version - should delete
-            (15, False),  # Future or currentversion - should not delete
-        ],
-    )
-    async def test_async_reset_database_if_needed_version(
-        self, hass: HomeAssistant, tmp_path: Path, version: int, should_delete: bool
-    ) -> None:
-        """Test database reset based on version."""
-        # Set up temporary config directory
-        hass.config.config_dir = str(tmp_path)
-        storage_dir = tmp_path / ".storage"
-        storage_dir.mkdir(exist_ok=True)
-        db_path = storage_dir / "area_occupancy.db"
-        db_path.write_bytes(b"SQLite format 3")
-
-        # Call with specified version
-        await async_reset_database_if_needed(hass, version)
-
-        # Verify database file existence matches expectation
-        assert (not db_path.exists()) == should_delete
-
-    async def test_async_reset_database_if_needed_deletes_wal_files(
-        self, hass: HomeAssistant, tmp_path: Path
-    ) -> None:
-        """Test that WAL files are also deleted."""
-        # Set up temporary config directory
-        hass.config.config_dir = str(tmp_path)
-        storage_dir = tmp_path / ".storage"
-        storage_dir.mkdir(exist_ok=True)
-        db_path = storage_dir / "area_occupancy.db"
-        wal_path = storage_dir / "area_occupancy.db-wal"
-        shm_path = storage_dir / "area_occupancy.db-shm"
-        db_path.write_bytes(b"SQLite format 3")
-        wal_path.write_bytes(b"WAL data")
-        shm_path.write_bytes(b"SHM data")
-
-        # Call with old version
-        await async_reset_database_if_needed(hass, 12)
-
-        # All files should be deleted
-        assert not db_path.exists()
-        assert not wal_path.exists()
-        assert not shm_path.exists()
-
-
 @pytest.mark.usefixtures("stub_step_up")
 class TestAsyncMigrateEntryAdditional:
     """Additional tests for async_migrate_entry function."""
 
-    async def test_async_migrate_entry_database_reset(
-        self,
-        hass: HomeAssistant,
-        tmp_path: Path,
+    @pytest.mark.parametrize("version", [12, 13])
+    async def test_the_old_database_is_never_deleted(
+        self, hass: HomeAssistant, tmp_path: Path, version: int
     ) -> None:
-        """Test migration resets database for old versions."""
+        """Not even for entries whose schema it predates (#721)."""
         hass.config.config_dir = str(tmp_path)
         storage_dir = tmp_path / ".storage"
         storage_dir.mkdir(exist_ok=True)
-        db_path = storage_dir / "area_occupancy.db"
-        db_path.write_bytes(b"SQLite format 3")
+        files = [
+            storage_dir / f"area_occupancy.db{suffix}"
+            for suffix in ("", "-wal", "-shm", ".backup")
+        ]
+        for file in files:
+            file.write_bytes(b"SQLite format 3")
 
         entry = Mock(spec=ConfigEntry)
-        entry.version = 12
+        entry.version = version
         entry.minor_version = 0
         entry.entry_id = "test_entry_id"
         entry.state = ConfigEntryState.LOADED
@@ -339,8 +285,7 @@ class TestAsyncMigrateEntryAdditional:
 
         result = await async_migrate_entry(hass, entry)
         assert result is True
-        # Database should be deleted for version < 14
-        assert not db_path.exists()
+        assert all(file.exists() for file in files)
 
 
 @pytest.mark.usefixtures("stub_step_up")

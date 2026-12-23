@@ -17,8 +17,7 @@ Series per area, ``area_occupancy:<area>_...``:
 
 Rows are written only where a value is non-zero, so a quiet sensor costs
 little. As with the prior, the first analysis seeds the history from the
-caller's seed (:mod:`..recorder_seed`, or :mod:`..database_seed` on the
-upgrade); running sums are read back from the recorder; only the hour in
+caller's seed (:mod:`..recorder_seed`); running sums are read back from the recorder; only the hour in
 progress and hours the recorder doesn't hold yet are kept in a Store. A
 sensor whose rows are gone is seeded again on its own.
 """
@@ -495,8 +494,7 @@ class SensorStatistics:
         """Make an area's statistics ready: read the rows, seed if need be, flush.
 
         A learnable sensor the area didn't have when it was seeded (added
-        since) is seeded on its own, so it learns from its history, as the
-        old database backfilled a sensor it hadn't seen before. So is one
+        since) is seeded on its own, so it learns from its history. So is one
         whose rows were there and are gone.
         """
         if not recorder_ready(self.hass):
@@ -692,7 +690,7 @@ class SensorStatistics:
         """Each learnable sensor's likelihood results, or ``None`` if not ready.
 
         Binary sensors get ``prob_given_true``, ``prob_given_false`` and
-        ``analysis_error``; numeric sensors the database's correlation
+        ``analysis_error``; numeric sensors the correlation
         result fields. Both are what ``Entity.update_binary_likelihoods``
         and ``Entity.update_correlation`` take.
         """

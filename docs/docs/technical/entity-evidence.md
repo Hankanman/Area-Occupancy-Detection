@@ -225,7 +225,7 @@ The Entity Manager manages all entities for an area.
 
 Responsibilities:
 - Creates entities from configuration
-- Loads entities from database
+- Restores what each entity had learned
 - Tracks entity state changes
 - Provides access to entities by ID or type
 - Manages entity lifecycle

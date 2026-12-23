@@ -452,7 +452,6 @@ class Area:
         """Get cached correlation strengths for this area.
 
         Returns correlations loaded asynchronously by the coordinator.
-        No DB calls are made in this method.
 
         Returns:
             Dict of entity_id -> correlation strength. Empty dict if no data.

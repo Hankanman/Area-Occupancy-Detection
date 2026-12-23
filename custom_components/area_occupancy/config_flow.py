@@ -1064,7 +1064,7 @@ def _create_custom_section_schema(
     reject (e.g. an MQTT/HASS.Agent sensor with no matching device_class).
     Binary and numeric are separate InputTypes (not one flexible type)
     because the rest of the codebase classifies InputTypes statically as
-    binary or numeric (DB storage, health checks, probability channel).
+    binary or numeric (learning, health checks, probability channel).
     """
     return vol.Schema(
         {

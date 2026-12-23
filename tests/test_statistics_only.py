@@ -1,32 +1,16 @@
-"""AOD runs on statistics and Stores; the old database only seeds them (#721).
-
-The upgrade reads the old database once, from a copy, and never writes the
-real file. These tests hold that path to what the database restored, and
-the rest of the database-free runtime to what the database did.
-"""
+"""AOD runs on statistics and Stores (#721): what is kept, seeded and renamed."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from pathlib import Path
 import random
-import re
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.area_occupancy.const import (
-    CONF_VERSION,
-    DB_NAME,
-    DOMAIN,
-    MAX_PRIOR,
-    MIN_CORRELATION_SAMPLES,
-    SEED_DB_NAME,
-)
+from custom_components.area_occupancy.const import MAX_PRIOR, MIN_CORRELATION_SAMPLES
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import statistics_store
 from custom_components.area_occupancy.data.analysis import compute_zone_priors
@@ -44,158 +28,16 @@ from custom_components.area_occupancy.data.occupancy_statistics import (
     utc,
 )
 from custom_components.area_occupancy.data.prior_statistics import (
-    keyed_store_data,
     zone_statistics_key,
     zone_statistics_keys,
 )
 from custom_components.area_occupancy.data.statistics_store import object_id
-from custom_components.area_occupancy.database_seed import (
-    SeedSource,
-    copy_database,
-    remove_seed_files,
-)
-from custom_components.area_occupancy.db.core import AreaOccupancyDB
-from custom_components.area_occupancy.db.operations import (
-    convert_correlation_to_dict,
-    save_area_data,
-    save_entity_data,
-    save_global_prior,
-    save_time_priors,
-)
-from custom_components.area_occupancy.recorder_seed import RecorderSeed, zone_hours
+from custom_components.area_occupancy.recorder_seed import zone_hours
 from custom_components.area_occupancy.service import async_purge_area_data
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from .conftest import make_area_subentries
-
 # ruff: noqa: SLF001
-
-
-def _read(path: Path) -> bytes:
-    """Sync helper for async tests (ASYNC240)."""
-    return path.read_bytes()
-
-
-def _exists(path: Path) -> bool:
-    return path.exists()
-
-
-# --- The throwaway copy ---
-
-
-def test_the_copy_carries_the_write_ahead_log(tmp_path: Path) -> None:
-    source = tmp_path / DB_NAME
-    source.write_bytes(b"main")
-    source.with_name(f"{DB_NAME}-wal").write_bytes(b"log")
-    target = tmp_path / SEED_DB_NAME
-
-    assert copy_database(source, target)
-
-    assert _read(target) == b"main"
-    assert _read(target.with_name(f"{SEED_DB_NAME}-wal")) == b"log"
-    # The source is only read.
-    assert _read(source) == b"main"
-
-    remove_seed_files(target)
-    assert not _exists(target)
-    assert not _exists(target.with_name(f"{SEED_DB_NAME}-wal"))
-
-
-def test_no_old_database_no_copy(tmp_path: Path) -> None:
-    target = tmp_path / SEED_DB_NAME
-    target.write_bytes(b"leftover")
-    assert not copy_database(tmp_path / DB_NAME, target)
-    assert not _exists(target)
-
-
-async def test_the_copy_is_caught_up_once_with_its_transitions(
-    coordinator: AreaOccupancyCoordinator,
-) -> None:
-    """Every seed of the upgrade reads the same copy, brought up to now."""
-    source = SeedSource(coordinator)
-    db = AsyncMock()
-    db.save_data = lambda: None
-    source._db = db
-
-    with patch(
-        "custom_components.area_occupancy.database_seed.record_transitions_for_entry"
-    ) as transitions:
-        assert await source.async_database() is db
-        assert await source.async_database() is db
-    db.sync_states.assert_awaited_once_with()
-    transitions.assert_called_once()
-
-
-async def test_a_copy_left_by_a_crash_is_removed(
-    coordinator: AreaOccupancyCoordinator, config_dir: Path
-) -> None:
-    """After the upgrade nothing opens the copy, so the start tidies it."""
-    storage = config_dir / ".storage"
-    storage.mkdir(exist_ok=True)
-    seed = storage / SEED_DB_NAME
-    seed.write_bytes(b"leftover")
-    coordinator.learned_state.migrated = True
-
-    await coordinator._async_restore_learned_state()
-
-    assert not _exists(seed)
-
-
-async def test_a_copy_that_cant_be_removed_doesnt_stop_setup(
-    coordinator: AreaOccupancyCoordinator, caplog: pytest.LogCaptureFixture
-) -> None:
-    coordinator.learned_state.migrated = True
-    with patch(
-        "custom_components.area_occupancy.database_seed.remove_seed_files",
-        side_effect=PermissionError("read-only"),
-    ):
-        await coordinator._async_restore_learned_state()
-    assert "Could not delete the leftover seed database" in caplog.text
-
-
-# --- The upgrade ---
-
-
-@pytest.fixture
-def config_dir(hass: HomeAssistant, tmp_path: Path) -> Path:
-    """Route the old database's path to a temporary config directory."""
-    (tmp_path / ".storage").mkdir(exist_ok=True)
-    object.__setattr__(hass.config, "config_dir", str(tmp_path))
-    return tmp_path
-
-
-def _write_old_database(
-    coordinator: AreaOccupancyCoordinator, area_name: str, sensor: str
-) -> Path:
-    """An old database on disk with a prior, slots and a learned sensor."""
-    path = Path(coordinator.hass.config.config_dir) / ".storage" / DB_NAME
-    db = AreaOccupancyDB(coordinator, db_path=path)
-    db.initialize_database()
-    area = coordinator.get_area(area_name)
-    save_area_data(db, area_name)
-    entity = area.entities.get_entity(sensor)
-    entity.prob_given_true = 0.6
-    entity.prob_given_false = 0.08
-    entity.decay.is_decaying = True
-    entity.decay.decay_start = dt_util.utcnow() - timedelta(minutes=3)
-    entity.previous_evidence = False
-    save_entity_data(db)
-    now = dt_util.utcnow()
-    save_global_prior(
-        db, area_name, 0.27, now - timedelta(days=30), now, 1000.0, 3700.0, 12
-    )
-    save_time_priors(
-        db,
-        area_name,
-        {(1, 9): 0.44},
-        now - timedelta(days=30),
-        now,
-        {(1, 9): 3},
-    )
-    db.engine.dispose()
-    return path
 
 
 def _a_learnable_binary_sensor(area: Any) -> str:
@@ -207,356 +49,6 @@ def _a_learnable_binary_sensor(area: Any) -> str:
             return entity_id
     pytest.skip("the test area has no learnable binary sensor")
     return ""
-
-
-async def test_the_upgrade_carries_the_old_state_over_and_never_writes_the_file(
-    coordinator: AreaOccupancyCoordinator, config_dir: Path
-) -> None:
-    """Prior, slots, likelihoods and decay come back; the file is untouched."""
-    area_name = coordinator.get_area_names()[0]
-    area = coordinator.get_area(area_name)
-    sensor = _a_learnable_binary_sensor(area)
-    path = await coordinator.hass.async_add_executor_job(
-        _write_old_database, coordinator, area_name, sensor
-    )
-    before = _read(path)
-    # Fresh values, as a new start has them, so each restored one shows.
-    entity = area.entities.get_entity(sensor)
-    entity.prob_given_true = entity.type.prob_given_true
-    entity.prob_given_false = 0.31
-    entity.decay.is_decaying = False
-    area.prior.clear_cache()
-    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
-
-    await coordinator._async_restore_learned_state()
-
-    assert area.prior.global_prior == pytest.approx(0.27)
-    assert area.prior.source == "database"
-    assert area.prior._cached_time_priors[(1, 9)] == pytest.approx(0.44)
-    assert entity.prob_given_true == pytest.approx(0.6)
-    assert entity.prob_given_false == pytest.approx(0.08)
-    assert entity.decay.is_decaying is True
-    assert entity.likelihood_source == "database"
-    # Recorded for the next start, but not migrated until seeded.
-    assert area.statistics_key in coordinator.learned_state.areas
-    assert coordinator.learned_state.migrated is False
-    # The copy waits for the first analysis; the real file is unchanged.
-    seed = path.with_name(SEED_DB_NAME)
-    assert _exists(seed)
-    assert _read(path) == before
-
-    await coordinator.async_close_seed_source()
-    assert not _exists(seed)
-    assert _read(path) == before
-
-
-async def test_a_new_install_has_nothing_to_migrate(
-    coordinator: AreaOccupancyCoordinator, config_dir: Path
-) -> None:
-    """No old database: migrated at once, and nothing is created on disk."""
-    # The shared fixture's own test database is auto-created here; a new
-    # install has none.
-    remove_seed_files(config_dir / ".storage" / DB_NAME)
-    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
-
-    await coordinator._async_restore_learned_state()
-
-    assert coordinator.learned_state.migrated is True
-    assert not _exists(config_dir / ".storage" / DB_NAME)
-    assert not _exists(config_dir / ".storage" / SEED_DB_NAME)
-    assert isinstance(coordinator.seed_source(), RecorderSeed)
-
-
-async def test_finishing_the_seed_marks_the_upgrade_done(
-    coordinator: AreaOccupancyCoordinator, config_dir: Path
-) -> None:
-    """Once everything is seeded from the copy, the old file is done with."""
-    area_name = coordinator.get_area_names()[0]
-    sensor = _a_learnable_binary_sensor(coordinator.get_area(area_name))
-    path = await coordinator.hass.async_add_executor_job(
-        _write_old_database, coordinator, area_name, sensor
-    )
-    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
-    await coordinator._async_restore_learned_state()
-    seed = path.with_name(SEED_DB_NAME)
-    assert _exists(seed)
-
-    with patch.object(coordinator, "statistics_seeded", return_value=False):
-        await coordinator.async_finish_seeding()
-    # Not all seeded: the copy goes, the next analysis copies afresh.
-    assert coordinator.learned_state.migrated is False
-    assert not _exists(seed)
-
-    coordinator.seed_source()
-    with patch.object(coordinator, "statistics_seeded", return_value=True):
-        await coordinator.async_finish_seeding()
-    assert coordinator.learned_state.migrated is True
-    assert isinstance(coordinator.seed_source(), RecorderSeed)
-    assert _exists(path)
-
-
-async def test_a_seed_found_by_a_later_analysis_finishes_the_upgrade(
-    coordinator: AreaOccupancyCoordinator, config_dir: Path
-) -> None:
-    """A slow recorder: that analysis reads no seed, so it has no source.
-
-    Left unfinished, the next start would restore the old database's values.
-    """
-    area_name = coordinator.get_area_names()[0]
-    sensor = _a_learnable_binary_sensor(coordinator.get_area(area_name))
-    await coordinator.hass.async_add_executor_job(
-        _write_old_database, coordinator, area_name, sensor
-    )
-    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
-    await coordinator._async_restore_learned_state()
-    with patch.object(coordinator, "statistics_seeded", return_value=False):
-        await coordinator.async_finish_seeding()
-    assert coordinator._seed_source is None
-
-    with patch.object(coordinator, "statistics_seeded", return_value=True):
-        await coordinator.async_finish_seeding()
-    assert coordinator.learned_state.migrated is True
-    again = LearnedState(coordinator.hass, coordinator.entry_id)
-    await again.async_load()
-    assert again.migrated is True
-
-
-async def test_an_old_database_that_could_not_be_read_is_tried_again(
-    coordinator: AreaOccupancyCoordinator, config_dir: Path
-) -> None:
-    """Learning starts from the recorder meanwhile, but the upgrade isn't done."""
-    area_name = coordinator.get_area_names()[0]
-    sensor = _a_learnable_binary_sensor(coordinator.get_area(area_name))
-    await coordinator.hass.async_add_executor_job(
-        _write_old_database, coordinator, area_name, sensor
-    )
-    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
-    with patch(
-        "custom_components.area_occupancy.database_seed.copy_database",
-        side_effect=OSError(28, "No space left on device"),
-    ):
-        await coordinator._async_restore_learned_state()
-    with patch.object(coordinator, "statistics_seeded", return_value=True):
-        for _ in range(2):
-            await coordinator.async_finish_seeding()
-            assert coordinator.learned_state.migrated is False
-        # The next start reads it.
-        await coordinator._async_restore_learned_state()
-        await coordinator.async_finish_seeding()
-    assert coordinator.learned_state.migrated is True
-
-
-@pytest.mark.parametrize(
-    "halves",
-    [(True, True), (True, False), (False, True), (False, False)],
-    ids=["both", "prior only", "sensors only", "neither"],
-)
-async def test_the_old_database_read_late_replaces_nothing_newer(
-    coordinator: AreaOccupancyCoordinator,
-    config_dir: Path,
-    halves: tuple[bool, bool],
-) -> None:
-    """An area seeded from the recorder meanwhile keeps what it has learned."""
-    seeded = any(halves)
-    area_name = coordinator.get_area_names()[0]
-    area = coordinator.get_area(area_name)
-    await coordinator.hass.async_add_executor_job(
-        _write_old_database, coordinator, area_name, _a_learnable_binary_sensor(area)
-    )
-    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
-    with patch(
-        "custom_components.area_occupancy.database_seed.copy_database",
-        side_effect=OSError(28, "No space left on device"),
-    ):
-        await coordinator._async_restore_learned_state()
-    area.prior.set_global_prior(0.125)
-    coordinator._capture_learned_state()
-    await coordinator.learned_state.async_save()
-
-    # The next start.
-    area.prior.clear_cache()
-    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
-    await coordinator.learned_state.async_load()
-    key = area.statistics_key
-    for stats, half in zip(
-        (coordinator.prior_statistics, coordinator.sensor_statistics),
-        halves,
-        strict=True,
-    ):
-        await stats._store.async_save(
-            keyed_store_data({key: {"seeded": True}} if half else {})
-        )
-        await stats.async_load({area_name: key})
-    await coordinator._async_restore_learned_state()
-
-    assert area.prior.global_prior == pytest.approx(0.125 if seeded else 0.27)
-    # Told apart from a home whose old history was used, migrated or not.
-    with patch.object(coordinator, "statistics_seeded", return_value=True):
-        await coordinator.async_finish_seeding()
-    again = LearnedState(coordinator.hass, coordinator.entry_id)
-    await again.async_load()
-    assert (again.migrated, again.not_imported) == (True, seeded)
-
-
-def _two_area_house(
-    hass: HomeAssistant, ids: tuple[str, str], names: tuple[str, str]
-) -> AreaOccupancyCoordinator:
-    """The same two areas after a restart, by whatever names they have now."""
-    registry = ar.async_get(hass)
-    for area_id, name in zip(ids, names, strict=True):
-        _ = registry.async_update(area_id, name=name)
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        entry_id="two_areas",
-        version=CONF_VERSION,
-        data={},
-        options={},
-        subentries_data=[
-            s.as_dict() | {"data": dict(s.data)}
-            for s in make_area_subentries(
-                [
-                    {
-                        "area_id": area_id,
-                        "purpose": "social",
-                        "threshold": 50.0,
-                        "motion_sensors": [f"binary_sensor.pir_{n}"],
-                        "appliances": [f"switch.appliance_{n}"],
-                    }
-                    for n, area_id in enumerate(ids)
-                ],
-                hass,
-            ).values()
-        ],
-    )
-    house = AreaOccupancyCoordinator(hass, entry)
-    _ = house._load_areas_from_config()
-    return house
-
-
-@pytest.mark.parametrize("renamed", ["before", "after", "swapped", None])
-async def test_a_purge_before_the_old_database_is_read_outlives_a_restart(
-    hass: HomeAssistant, config_dir: Path, renamed: str | None
-) -> None:
-    """Nothing the old database holds of a purged area comes back (#1051)."""
-    registry = ar.async_get(hass)
-    ids = tuple(registry.async_create(name).id for name in ("Den", "Hall"))
-    assert len(ids) == 2
-    old = _two_area_house(hass, ids, ("Den", "Hall"))
-
-    def write() -> None:
-        for n, name in enumerate(("Den", "Hall")):
-            _ = _write_old_database(old, name, f"switch.appliance_{n}")
-        path = config_dir / ".storage" / DB_NAME
-        db = AreaOccupancyDB(old, db_path=path)
-        with db.get_session() as session:
-            session.add_all(
-                db.AreaTransitions(
-                    entry_id=old.entry_id,
-                    from_area=chain[0],
-                    mid_area=chain[1],
-                    to_area=chain[2],
-                    hour_of_week=9,
-                    count=4.0,
-                )
-                for chain in (
-                    ("Den", "", "Hall"),
-                    ("Hall", "", "Den"),
-                    ("Hall", "Den", "Loft"),
-                    ("Hall", "", "Loft"),
-                )
-            )
-            session.commit()
-        db.engine.dispose()
-
-    await hass.async_add_executor_job(write)
-    names = ("Study", "Hall") if renamed == "before" else ("Den", "Hall")
-    house = _two_area_house(hass, ids, names)
-    await house.learned_state.async_load()
-    with patch(
-        "custom_components.area_occupancy.database_seed.copy_database",
-        side_effect=OSError(28, "No space left on device"),
-    ):
-        await house._async_restore_learned_state()
-    house._stores_loaded = True
-    with patch.object(house, "async_request_refresh", AsyncMock()):
-        _ = await async_purge_area_data(hass, house, names[0], house.areas[names[0]])
-
-    # Restarted, and this time the copy works.
-    if renamed == "after":
-        names = ("Study", "Hall")
-    elif renamed == "swapped":
-        # Its old name is another area's now.
-        _ = registry.async_update(ids[0], name="Spare")
-        _ = registry.async_update(ids[1], name="Den")
-        names = ("Hall", "Den")
-        _ = registry.async_update(ids[0], name="Hall")
-    house = _two_area_house(hass, ids, names)
-    await house.learned_state.async_load()
-    await house._async_restore_learned_state()
-    purged, kept = (house.areas[name] for name in names)
-    assert purged.prior.global_prior is None
-    sensor = purged.entities.get_entity("switch.appliance_0")
-    assert sensor.likelihood_source != "database"
-    if renamed != "swapped":
-        assert kept.prior.global_prior == pytest.approx(0.27)
-        assert house._upgrade_counts == {("Hall", ""): {9: {"Loft": 4.0}}}
-
-    def rows() -> set[str]:
-        db = source._db
-        assert db is not None
-        with db.get_session() as session:
-            return {name for (name,) in session.query(db.Entities.area_name)}
-
-    # The first analysis seeds from that copy, and any later one's.
-    for _ in range(2):
-        source = house.seed_source()
-        _ = await source.async_open()
-        assert await hass.async_add_executor_job(rows) == (
-            set() if renamed == "swapped" else {"Hall"}
-        )
-        await house.async_close_seed_source()
-
-    with patch.object(house, "statistics_seeded", return_value=True):
-        await house.async_finish_seeding()
-    again = LearnedState(hass, house.entry_id)
-    await again.async_load()
-    assert again.migrated is True
-    assert again.forgotten == set()
-
-
-async def test_a_purge_drops_the_old_databases_transitions_in_use(
-    coordinator: AreaOccupancyCoordinator,
-) -> None:
-    coordinator.learned_state.migrated = False
-    coordinator._upgrade_counts = {
-        ("Den", ""): {9: {"Hall": 1.0}},
-        ("Hall", "Den"): {9: {"Loft": 1.0}},
-        ("Hall", ""): {9: {"Den": 1.0, "Loft": 2.0}},
-    }
-    await coordinator.async_forget_seed_history("Den")
-    assert coordinator._upgrade_counts == {("Hall", ""): {9: {"Loft": 2.0}}}
-
-
-async def test_a_copy_that_still_holds_a_purged_area_is_not_used(
-    coordinator: AreaOccupancyCoordinator, config_dir: Path
-) -> None:
-    """Deleting its rows failed: the old state isn't restored from it."""
-    area_name = coordinator.get_area_names()[0]
-    area = coordinator.get_area(area_name)
-    sensor = _a_learnable_binary_sensor(area)
-    await coordinator.hass.async_add_executor_job(
-        _write_old_database, coordinator, area_name, sensor
-    )
-    area.prior.clear_cache()
-    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
-    coordinator.learned_state.forget(area.statistics_key)
-    with patch(
-        "custom_components.area_occupancy.db.operations.sa.or_",
-        side_effect=OSError("disk"),
-    ):
-        await coordinator._async_restore_learned_state()
-    assert area.prior.global_prior is None
-    assert coordinator._old_database_read is False
 
 
 @pytest.mark.parametrize("error", [None, RuntimeError("broken")])
@@ -586,26 +78,6 @@ async def test_an_analysis_gives_up_on_the_recorder_once(
     assert statistics_store._GAVE_UP not in data
 
 
-def test_the_runtime_never_reads_a_coordinator_database() -> None:
-    """Only ``db/`` and the seed may touch a database.
-
-    The shared test fixture gives every coordinator a ``db`` for the legacy
-    and seeding tests, so a stray ``coordinator.db`` in the runtime would
-    pass every other test and fail in production. This catches it.
-    """
-    package = Path(__file__).parent.parent / "custom_components" / "area_occupancy"
-    pattern = re.compile(r"\b(?:coordinator|self)\.db\b")
-    offenders = [
-        f"{path.relative_to(package)}:{number}"
-        for path in sorted(package.rglob("*.py"))
-        if "db" not in path.relative_to(package).parts[:-1]
-        and path.name != "database_seed.py"
-        for number, line in enumerate(path.read_text().splitlines(), 1)
-        if pattern.search(line)
-    ]
-    assert offenders == []
-
-
 # --- The learned-state Store ---
 
 
@@ -617,6 +89,8 @@ async def test_saved_state_round_trips(coordinator: AreaOccupancyCoordinator) ->
     entity.prob_given_true = 0.66
     entity.prob_given_false = 0.04
     entity.likelihood_source = "statistics"
+    entity.analysis_error = "no_correlation"
+    updated = entity.last_updated = dt_util.utcnow() - timedelta(hours=3)
     area.prior.apply_statistics(0.31, {(2, 14): 0.5}, {(2, 14): 4})
     coordinator.set_correlations(area_name, {sensor: 0.66})
     await coordinator.async_save_learned_state()
@@ -627,6 +101,8 @@ async def test_saved_state_round_trips(coordinator: AreaOccupancyCoordinator) ->
     entity.prob_given_true = 0.1
     entity.prob_given_false = 0.3
     entity.likelihood_source = "none"
+    entity.analysis_error = None
+    entity.last_updated = None
     area.prior.clear_cache()
     area.prior.source = "none"
     assert restored.restore(area)
@@ -634,6 +110,8 @@ async def test_saved_state_round_trips(coordinator: AreaOccupancyCoordinator) ->
 
     assert entity.prob_given_true == pytest.approx(0.66)
     assert entity.likelihood_source == "statistics"
+    assert entity.analysis_error == "no_correlation"
+    assert entity.last_updated == updated
     assert area.prior.global_prior == pytest.approx(0.31)
     assert area.prior.source == "statistics"
     assert area.prior._cached_time_priors[(2, 14)] == pytest.approx(0.5)
@@ -673,26 +151,6 @@ def test_a_changed_sensor_definition_is_not_restored(
 
     restore_entity(entity, data)
     assert entity.prob_given_true == pytest.approx(0.66)
-
-
-def test_an_upgraded_numeric_correlation_keeps_its_sample_count() -> None:
-    """The old database's row carries the sample count the multiplier needs."""
-    row = SimpleNamespace(
-        correlation_coefficient=0.6,
-        correlation_type="occupancy_positive",
-        confidence=0.9,
-        mean_value_when_occupied=700.0,
-        mean_value_when_unoccupied=450.0,
-        std_dev_when_occupied=10.0,
-        std_dev_when_unoccupied=10.0,
-        threshold_active=None,
-        threshold_inactive=None,
-        analysis_error=None,
-        calculation_date=None,
-        sample_count=MIN_CORRELATION_SAMPLES,
-    )
-    result = convert_correlation_to_dict(row)
-    assert correlation_strength(False, result) == pytest.approx(0.6)
 
 
 async def test_a_purge_forgets_the_live_likelihoods_too(
@@ -755,10 +213,9 @@ def test_an_open_ended_active_range_round_trips(
         (False, {"sample_count": 500, "analysis_error": "too_few_samples"}, None),
     ],
 )
-def test_correlation_strength_follows_the_databases_rule(
+def test_correlation_strength(
     is_binary: bool, result: dict[str, Any], expected: float | None
 ) -> None:
-    """``db.correlation.get_entity_correlations``' rule, from a result."""
     strength = correlation_strength(is_binary, result)
     if expected is None:
         assert strength is None
@@ -1002,21 +459,6 @@ async def test_learned_state_saved_under_the_old_id_is_found_for_the_new_one(
 
     assert coordinator.learned_state.restore(area)
     assert renamed.prob_given_true == pytest.approx(0.77)
-
-
-async def test_a_failed_catch_up_starts_the_next_seed_from_a_fresh_copy(
-    coordinator: AreaOccupancyCoordinator,
-) -> None:
-    """A part-done catch-up could leave a gap a retry wouldn't fill."""
-    source = SeedSource(coordinator)
-    db = await source.async_open()
-    with (
-        patch.object(db, "sync_states", AsyncMock(side_effect=RuntimeError("boom"))),
-        pytest.raises(RuntimeError),
-    ):
-        await source.async_database()
-    assert not source.opened
-    assert not _exists(source.path)
 
 
 def test_the_config_is_rewritten_with_the_new_id(

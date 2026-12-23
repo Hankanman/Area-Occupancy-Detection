@@ -238,7 +238,7 @@ const headerHtml = (title, help, extra = "") =>
   `<div class="card-header"><h2 class="card-title">${escape(title)}</h2><span class="header-end">${extra}${help}</span></div>`;
 
 // Why a sensor's likelihoods weren't learned, in plain words (the codes are
-// db/correlation.py's and data/likelihood_statistics.py's).
+// data/likelihood_statistics.py's).
 const ANALYSIS_REASONS = {
   no_occupied_intervals: "no occupied time recorded yet",
   no_occupied_time: "no occupied time recorded yet",

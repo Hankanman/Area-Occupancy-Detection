@@ -160,7 +160,7 @@ class HealthIssueType(StrEnum):
 
     # Pipeline-scope (per-area, no entity_id)
     INSUFFICIENT_PRIORS = "insufficient_priors"
-    # Retired with the database (#842) and never raised now. It stays listed so
+    # Retired with the old database (#842) and never raised now. It stays listed so
     # a repair stored by an older release is loaded, then resolved.
     STALE_INTERVALS_CACHE = "stale_intervals_cache"
     SLOW_ANALYSIS = "slow_analysis"
@@ -1185,7 +1185,7 @@ class HealthMonitor:
         Duration is measured from when *this* health monitor saw the sensor
         go offline (or first saw it offline, if it already was) in the
         current HA session, not from ``entity.last_updated``.
-        ``last_updated`` is persisted in the DB and tracks the last evidence
+        ``last_updated`` is persisted in the learned state and tracks the last evidence
         transition, so a sensor that's been functioning for weeks will have
         an ancient timestamp — feeding that into the duration calc would
         instantly cross the 1h threshold the moment the source integration
@@ -1242,7 +1242,7 @@ class HealthMonitor:
     ) -> HealthIssue | None:
         """Check if a binary sensor has never been active.
 
-        Uses the persisted entity.last_updated field (stored in DB, survives
+        Uses the persisted entity.last_updated field (in the learned state, survives
         restarts). An entity that has never transitioned will have last_updated
         still at its initial value from when it was first created. If that
         timestamp is older than NEVER_TRIGGERED_THRESHOLD and the entity is
@@ -1268,7 +1268,7 @@ class HealthMonitor:
             return None
 
         # Check if last_updated is old enough to flag as never-triggered.
-        # Entity.last_updated is persisted in the DB and only advances on
+        # Entity.last_updated is persisted and only advances on
         # evidence transitions, so a sensor that has never triggered will
         # have last_updated close to its creation time.
         since = self._inactive_since(entity) or entity.last_updated

@@ -50,8 +50,7 @@ async def run_full_analysis(
 
     Everything comes from Home Assistant's long-term statistics and AOD's
     own Stores (#500, #721). Something seen for the first time is seeded
-    from the recorder (``recorder_seed``); only the upgrade reads a copy of
-    the old database for that (``database_seed``).
+    from the recorder (``recorder_seed``).
 
     1. Sensor health check (per-entity anomalies → repair issues)
     2. Priors for every area and zone, from the statistics
@@ -165,8 +164,8 @@ async def run_full_analysis(
         raise
 
     finally:
-        # Whatever happened, let go of what seeding read (and the upgrade's copy).
-        await coordinator.async_finish_seeding()
+        # Whatever happened, let go of what seeding read.
+        await coordinator.async_close_seed_source()
         succeeded = total_steps - len(failed_steps)
         final_elapsed_ms = (time.perf_counter() - analysis_start_time) * 1000
         if cancelled:
@@ -268,9 +267,8 @@ def truth_intervals(
     """When the live ground-truth label was on, from the recorded ticks.
 
     Each tick's label holds until the next tick (the last one until
-    ``end``). The live label follows the rule the old database applied
-    after the fact (``data.ground_truth``), so this is the occupied time
-    it would have returned for the same window.
+    ``end``). The live label follows the ground-truth rule
+    (``data.ground_truth``), so this is the occupied time the prior counts.
     """
     spans: list[tuple[datetime, datetime]] = []
     if not samples:
@@ -692,8 +690,7 @@ async def _recalculate_zone_priors(
     is watched), with the rooms' arithmetic. Runs after the rooms' own
     priors. A zone whose statistics aren't ready (the recorder isn't up)
     keeps its previous values; one with too little observed time for a
-    prior goes back to the max-of-rooms fallback, as the database's zone
-    prior did. A failure never fails the step.
+    prior goes back to the max-of-rooms fallback. A failure never fails the step.
     """
     now = dt_util.utcnow()
     for key, (zone, names) in coordinator.zone_members().items():

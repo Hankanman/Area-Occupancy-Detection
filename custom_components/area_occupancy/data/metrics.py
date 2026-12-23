@@ -8,7 +8,7 @@ Pure math over two inputs the coordinator already produces:
   Every metric below is time-weighted (see ``_tick_weights``) so that
   irregular cadence doesn't bias the result.
 * **Occupied intervals** — the motion-confirmed ground truth the prior
-  learning already uses (``db.get_occupied_intervals``).
+  learning already uses (``data.analysis.truth_intervals``).
 
 Two questions get answered per area:
 
@@ -20,9 +20,9 @@ Two questions get answered per area:
    compared to the ground truth, and how much of the time does the
    decision disagree with the truth (false-on / false-off rates)?
 
-This module deliberately has no coordinator or DB dependencies —
+This module deliberately has no coordinator dependencies —
 callers gather inputs and pass them in, mirroring ``data/adjacency.py``,
-so the math stays testable without SQLite or Home Assistant.
+so the math stays testable without Home Assistant.
 
 Each window is first reduced to an ``AccuracyTally``: the seconds behind
 every rate. Tallies add, so an hour's ticks fold into the day's tally and
@@ -96,7 +96,7 @@ class AccuracyMetrics:
     # trading the two off) is reported; set by compute_accuracy_metrics.
     min_class_seconds: float = 0.0
     # Time-weighted share of labelled ticks where the live ground truth
-    # matched the database's occupied history (None without live labels).
+    # matched the occupied intervals it is checked against (None without live labels).
     truth_agreement_with_db: float | None = None
     # Seconds left unscored because the area was fading with the label off.
     fade_seconds: float = 0.0
@@ -159,7 +159,7 @@ class AccuracyTally:
     fade: float = 0.0
     decision_transitions: int = 0
     truth_transitions: int = 0
-    # Seconds with a live label, and those where it matched the database.
+    # Seconds with a live label, and those where it matched the intervals.
     labelled: float = 0.0
     labelled_agree: float = 0.0
     # Per probability band: ticks, seconds, Σ probability·seconds, and the
@@ -251,7 +251,7 @@ def tally_by_day(
 
     Args:
         samples: Tick observations ordered oldest-first.
-        occupied_intervals: The database's occupied ``(start, end)`` spans:
+        occupied_intervals: The occupied ``(start, end)`` spans:
             the truth for ticks without a live label, and the parity check
             for ticks with one.
         day_of: The day a tick belongs to (the caller's local date).
@@ -271,15 +271,14 @@ def tally_by_day(
         day = day_of(sample.timestamp)
         tally = tallies.setdefault(day, AccuracyTally())
         tally.samples += 1
-        db_truth = _is_occupied_at(sample.timestamp, occupied_intervals)
+        interval_truth = _is_occupied_at(sample.timestamp, occupied_intervals)
         if sample.truth is None:
-            truth = db_truth
+            truth = interval_truth
         else:
             truth = sample.truth
-            # Parity of the live label with the database's history, the
-            # evidence that retiring the database keeps the same truth.
+            # Agreement of the live label with the intervals.
             tally.labelled += weight
-            if truth == db_truth:
+            if truth == interval_truth:
                 tally.labelled_agree += weight
 
         # Flip counting: events, not time.

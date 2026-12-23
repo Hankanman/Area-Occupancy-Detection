@@ -646,58 +646,29 @@ class TestPurgeAreaHistory:
         mock_config_entry: Mock,
         coordinator: AreaOccupancyCoordinator,
     ) -> None:
-        """Purging one area deletes only its rows; other areas remain intact."""
+        """Purging one area forgets only that one; others keep their learning."""
         _setup_coordinator_test(hass, mock_config_entry, coordinator)
-
-        # Seed DB: save the (single-area) coordinator's area and a second
-        # synthetic "other" area that must be preserved by the purge.
         target_name = coordinator.get_area_names()[0]
         target_area = coordinator.get_area(target_name)
-        target_area_id = target_area.config.area_id
-
-        db = coordinator.db
-        db.save_area_data(target_name)
-        # Seed a second area directly in the DB that must be left alone.
-        other_name = "UnrelatedArea"
-        with db.get_session() as session:
-            session.add(
-                db.Areas(
-                    entry_id=coordinator.entry_id,
-                    area_name=other_name,
-                    area_id="unrelated_id",
-                    purpose="social",
-                    threshold=0.5,
-                )
-            )
-            session.add(
-                db.Entities(
-                    entry_id=coordinator.entry_id,
-                    area_name=other_name,
-                    entity_id="binary_sensor.unrelated_motion",
-                    entity_type="motion",
-                )
-            )
-            session.commit()
+        target_area.prior.set_global_prior(0.42)
+        other = {"name": "Other", "prior": {"global_prior": 0.31}}
+        learned = coordinator.learned_state
+        learned.capture(target_area, {})
+        learned.areas["other_id"] = dict(other)
 
         # Avoid async_request_refresh pulling in real HA plumbing: stub it.
         coordinator.async_request_refresh = AsyncMock()
 
-        call = _create_service_call(area_id=target_area_id)
+        call = _create_service_call(area_id=target_area.config.area_id)
         result = await _purge_area_history(hass, call)
 
-        assert result["area_id"] == target_area_id
+        assert result["area_id"] == target_area.config.area_id
         assert result["area_name"] == target_name
         assert result["shell_repersisted"] is True
-
-        with db.get_session() as session:
-            remaining = sorted(
-                row[0] for row in session.query(db.Areas.area_name).all()
-            )
-        # Unrelated area must still exist in the DB.
-        assert other_name in remaining
-        # Target area row must have been re-persisted after the purge so
-        # subsequent operations still find it.
-        assert target_name in remaining
+        # Saved again as it now is: unlearned.
+        saved = learned.areas[target_area.statistics_key]
+        assert saved["prior"]["global_prior"] is None
+        assert learned.areas["other_id"] == other
 
     async def test_purge_reloads_adjacency_snapshot(
         self,

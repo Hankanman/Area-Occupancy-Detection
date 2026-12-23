@@ -15,9 +15,8 @@ other than the target, for the learners that read the household's moves
   in the deque, excluding the target itself, and within the configured
   trajectory window.
 
-The deque shape mirrors what ``db.transitions._detect_transitions``
-walks at write time, and the coordinator feeds it the same kind of
-event: the learner's area ends are the ends of ground-truth occupied
+The coordinator feeds it the same kind of event as the transition
+counts (:mod:`.transition_shadow`): the learner's area ends are the ends of ground-truth occupied
 intervals, i.e. the moment an area's motion, media and sleep sensors go
 quiet. An area's probability crossing below its threshold is not a
 departure; it happens minutes later, while the decay tail runs out.

@@ -55,7 +55,7 @@ If a sensor qualifies, the system learns two statistical distributions:
 1. **Occupied Distribution**: $(\mu_{occ}, \sigma_{occ})$ - The pattern when the room is _known_ to be occupied.
 2. **Unoccupied Distribution**: $(\mu_{unocc}, \sigma_{unocc})$ - The pattern when the room is _known_ to be empty.
 
-These parameters are stored in the `Correlations` database table.
+These parameters are saved with the rest of what AOD has learned (see [Where learning is kept](../technical/learning-storage.md)).
 
 #### 3. Calculating Dynamic Likelihood
 
@@ -96,7 +96,7 @@ These probabilities are clamped between 0.05 and 0.95 to avoid extreme values.
 
 #### 3. Storage and Usage
 
-These static probabilities are stored directly in the `Entities` table as `prob_given_true` and `prob_given_false`. They are used at runtime regardless of the current sensor state.
+These static probabilities (`prob_given_true` and `prob_given_false`) are saved with the rest of what AOD has learned (see [Where learning is kept](../technical/learning-storage.md)). They are used at runtime regardless of the current sensor state.
 
 ### Example
 
@@ -131,13 +131,13 @@ These static probabilities are stored directly in the `Entities` table as `prob_
 
 ## Data Flow
 
-1. **Data Collection**:
-   - **Numeric Sensors**: `NumericSamples` are recorded on sensor changes.
-   - **Binary Sensors**: `Intervals` are recorded (on/off periods with timestamps).
-   - `OccupiedIntervalsCache` tracks occupancy (ground truth from motion sensors).
-2. **Hourly Analysis**:
-   - **Numeric Sensors**: `analyze_correlation()` runs correlation analysis and learns Gaussian parameters.
-   - **Binary Sensors**: `analyze_binary_likelihoods()` calculates duration-based static probabilities.
+1. **Data Collection**: each hour's totals are counted live and kept as Home Assistant long-term statistics, starting from the recorder's history.
+   - **Occupancy**: seconds the area was occupied, from its motion, media and sleep sensors (the ground truth).
+   - **Numeric Sensors**: the number of samples, their sum and the sum of their squares, while occupied and while empty.
+   - **Binary Sensors**: seconds active while occupied, seconds active while empty, and seconds the sensor reported at all.
+2. **Hourly Analysis**, over the last 30 days of those totals:
+   - **Numeric Sensors**: `numeric_likelihood()` runs correlation analysis and learns Gaussian parameters.
+   - **Binary Sensors**: `binary_likelihood()` calculates duration-based static probabilities.
 3. **Entity Update**:
    - **Numeric Sensors**: Live `Entity` objects are updated with `learned_gaussian_params`.
    - **Binary Sensors**: Live `Entity` objects are updated with `prob_given_true` and `prob_given_false`.

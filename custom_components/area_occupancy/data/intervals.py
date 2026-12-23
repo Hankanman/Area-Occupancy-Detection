@@ -1,9 +1,6 @@
 """Time spans and recorded states: the arithmetic every history read shares.
 
-Pure functions only, no reads. They came from ``db/`` (``utils`` and
-``sync``) and from :mod:`.analysis`; ``db/`` still imports them from here
-until it is removed (#721), so the old database and the recorder seed
-(:mod:`..recorder_seed`) can't count differently.
+Pure functions only, no reads.
 """
 
 from __future__ import annotations
