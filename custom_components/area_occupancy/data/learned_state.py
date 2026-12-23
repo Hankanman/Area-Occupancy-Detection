@@ -80,8 +80,7 @@ def correlation_strength(
 ) -> float | None:
     """The live correlation multiplier a sensor's learned result gives.
 
-    A
-    binary sensor's strength is its P(active | occupied); a numeric
+    A binary sensor's strength is its P(active | occupied); a numeric
     sensor's is its Pearson coefficient, when positive and from at least
     ``MIN_CORRELATION_SAMPLES`` samples. Anything else has no multiplier.
     """

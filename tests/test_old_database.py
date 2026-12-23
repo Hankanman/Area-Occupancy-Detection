@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
+from sqlalchemy.exc import OperationalError
 
 from custom_components.area_occupancy.const import (
     CONF_AREA_ID,
@@ -19,8 +21,15 @@ from custom_components.area_occupancy.const import (
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.occupancy_statistics import HourTotals, utc
 from custom_components.area_occupancy.data.prior_statistics import keyed_store_data
+from custom_components.area_occupancy.data.statistics_store import (
+    prior_series,
+    prior_values,
+    write_series,
+)
 from custom_components.area_occupancy.old_database import (
+    delete_files,
     old_database_files,
     seed_copy_files,
 )
@@ -243,6 +252,61 @@ async def test_a_home_on_2026_12_starts_with_what_it_learned(
 
     await house.async_apply_sensor_statistics()
     assert house._halves_seeded("Office") == (True, True)  # noqa: SLF001
+
+
+@pytest.mark.parametrize("store", ["prior_statistics", "sensor_statistics"])
+async def test_a_seeded_half_is_enough_to_have_learned(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    store: str,
+) -> None:
+    """The learned state is gone, but an area's own counting isn't."""
+    area_id, entry = _home(hass)
+    _write(old_database_files(hass)[:1])
+    _put(hass_storage, entry, store, keyed_store_data({area_id: {"seeded": True}}))
+    await _start(hass, entry)
+    assert MESSAGE not in caplog.text
+
+
+async def test_a_home_that_kept_only_its_statistics_isnt_told_it_lost_them(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Its next analysis learns from them, so learning doesn't start again."""
+    area_id, entry = _home(hass)
+    _write(old_database_files(hass)[:1])
+    _ = write_series(
+        hass,
+        prior_series(area_id, "Office"),
+        {utc(2026, 12, 1): prior_values(HourTotals(60.0, 3600.0, 0.0, 1800.0))},
+        {},
+    )
+    await async_wait_recording_done(hass)
+    await _start(hass, entry)
+    assert MESSAGE not in caplog.text
+
+
+async def test_unreadable_statistics_dont_stop_the_start(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    _, entry = _home(hass)
+    _write(old_database_files(hass)[:1])
+    with patch(
+        "custom_components.area_occupancy.data.removal.get_metadata",
+        side_effect=OperationalError("select", {}, Exception("locked")),
+    ):
+        await _start(hass, entry)
+    assert MESSAGE not in caplog.text
+
+
+def test_a_file_that_cant_be_deleted_doesnt_keep_the_rest(tmp_path: Path) -> None:
+    files = [tmp_path / name for name in ("a.db", "a.db-wal", "a.db-shm")]
+    files[0].mkdir()  # can't be unlinked
+    files[2].touch()
+    deleted, errors = delete_files(files)
+    assert deleted == [files[2]]
+    assert not files[2].exists()
+    assert [error.filename for error in errors] == [str(files[0])]
 
 
 async def test_a_leftover_seed_copy_goes_at_every_start(hass: HomeAssistant) -> None:

@@ -113,7 +113,7 @@ from .data.prior_statistics import (
     zone_statistics_key,
 )
 from .data.purpose import AreaPurpose
-from .data.removal import async_sweep_removed
+from .data.removal import async_statistic_ids, async_sweep_removed
 from .data.room_tracker import (
     GROUP_BATHROOM,
     GROUP_OTHER,
@@ -634,8 +634,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _nothing_learned(self) -> bool:
         """Whether no Store holds what an area learned.
 
-        So for a new install, or an upgrade from a release that learned in
-        the old database.
+        So for a new install, an upgrade from a release that learned in the
+        old database, or a home whose Stores were lost.
         """
         return not self.learned_state.loaded and not any(
             any(self._halves_seeded(name)) for name in self.areas
@@ -644,10 +644,19 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_explain_old_database(self) -> None:
         """Say why learning starts again beside an old database.
 
-        For a home that skipped 2026.12, the only release that read it.
+        For a home that skipped 2026.12, the only release that read it. A
+        home with statistics didn't, and learns on from them without its
+        Stores; if they can't be read, nothing is said.
         """
         path = old_database_path(self.hass)
         if not await self.hass.async_add_executor_job(path.is_file):
+            return
+        try:
+            # One small read, and no wait: this is part of the start.
+            if await async_statistic_ids(self.hass, settle=False):
+                return
+        except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
+            _LOGGER.debug("Could not look for earlier statistics: %s", err)
             return
         _LOGGER.warning(
             "This version can't read what Area Occupancy Detection learned "
