@@ -3,6 +3,10 @@
 It follows sleep presence: AOD makes the sensor and registers it as an input
 of its area. One monitor follows the ticked devices for the whole home, and
 each area's sensor reads from it.
+
+It also names who is probably in an occupied area (#503): the people whose
+device settled there. That is read from the same monitor and never goes into
+the probability.
 """
 
 from __future__ import annotations
@@ -22,7 +26,13 @@ from homeassistant.config_entries import (
     ConfigEntryChange,
     ConfigEntryState,
 )
-from homeassistant.const import ATTR_RESTORED, STATE_UNAVAILABLE, Platform
+from homeassistant.const import (
+    ATTR_RESTORED,
+    EVENT_STATE_CHANGED,
+    STATE_NOT_HOME,
+    STATE_UNAVAILABLE,
+    Platform,
+)
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -39,6 +49,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     ATTR_DEVICES_HERE,
+    ATTR_PEOPLE_HERE,
     CARRIED_SETTLE_SECONDS,
     CONF_CARRIED_DEVICES,
     DOMAIN,
@@ -68,6 +79,10 @@ class _Reading:
     returning: bool
     """Its sensor has only just become usable (a restart, Bermuda loading), so
     "not in this room" can't be said of the room it is in until it settles."""
+    since: datetime
+    """When it arrived there."""
+    people: tuple[str, ...]
+    """The people who use one of its trackers."""
     settled: bool = False
     cancel: CALLBACK_TYPE | None = None
 
@@ -80,6 +95,19 @@ def _location(state: State | None) -> tuple[str | None, bool]:
         or bool(state.attributes.get(ATTR_RESTORED))
     )
     return area_id_from_state(state), unusable
+
+
+def _person(state: State | None) -> tuple[list[str], bool]:
+    """What of a person matters here: their trackers, and whether they're out."""
+    if state is None:
+        return [], False
+    trackers: list[str] = state.attributes.get("device_trackers") or []
+    return trackers, state.state == STATE_NOT_HOME
+
+
+@callback
+def _is_person(data: EventStateChangedData) -> bool:
+    return data["entity_id"].startswith("person.")
 
 
 @final
@@ -107,6 +135,9 @@ class CarriedDevicesMonitor:
             ),
             self.hass.bus.async_listen(
                 dr.EVENT_DEVICE_REGISTRY_UPDATED, self._device_registry_updated
+            ),
+            self.hass.bus.async_listen(
+                EVENT_STATE_CHANGED, self._person_changed, event_filter=_is_person
             ),
             async_dispatcher_connect(
                 self.hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._config_entry_changed
@@ -161,25 +192,54 @@ class CarriedDevicesMonitor:
         self._follow(frozenset(d.area_sensor for d in found.values() if d.area_sensor))
 
         usable = {
-            device_id: (device.area_sensor, device.area_id)
+            device_id: (device.area_sensor, device.area_id, device.people)
             for device_id, device in found.items()
             if device.status == "present" and device.area_sensor
         }
         for device_id in self.readings.keys() - usable.keys():
             if cancel := self.readings.pop(device_id).cancel:
                 cancel()
-        for device_id, (area_sensor, area_id) in usable.items():
+        now = dt_util.utcnow()
+        for device_id, (area_sensor, area_id, people) in usable.items():
             old = self.readings.get(device_id)
             if old is not None and old.area_id == area_id:
                 old.area_sensor = area_sensor
+                old.people = people
                 continue
             if old is not None and old.cancel is not None:
                 old.cancel()
+            since = now
+            # Found already there (a reload): it arrived when its sensor said so.
+            # A clock set back mustn't put that in the future.
+            if old is None and (state := self.hass.states.get(area_sensor)):
+                since = min(state.last_changed, now)
             self.readings[device_id] = reading = _Reading(
-                area_sensor, area_id, returning=old is None
+                area_sensor, area_id, old is None, since, people
             )
             if area_id is not None:
                 self._wait(device_id, reading)
+        self._notify()
+
+    @callback
+    def whereabouts(self) -> dict[str, str]:
+        """The area each person is probably in (#503).
+
+        A device several people share names nobody, and nor does the device of
+        someone who is out. With devices in different areas, the one that
+        arrived last wins; arriving together, the highest device id.
+        """
+        latest: dict[str, tuple[datetime, str, str]] = {}
+        for device_id, reading in self.readings.items():
+            if not reading.settled or not reading.area_id or len(reading.people) != 1:
+                continue
+            person = reading.people[0]
+            if _person(self.hass.states.get(person))[1]:
+                continue
+            found = (reading.since, device_id, reading.area_id)
+            latest[person] = max(latest.get(person, found), found)
+        return {person: area_id for person, (_, _, area_id) in latest.items()}
+
+    def _notify(self) -> None:
         for listener in list(self._listeners):
             listener()
 
@@ -188,10 +248,8 @@ class CarriedDevicesMonitor:
         seconds = float(CARRIED_SETTLE_SECONDS)
         # Found already there (a reload): the time it has been there counts.
         # A move always waits in full.
-        if reading.returning and (state := self.hass.states.get(reading.area_sensor)):
-            been = (dt_util.utcnow() - state.last_changed).total_seconds()
-            # A clock set back mustn't make the wait longer.
-            seconds -= max(been, 0.0)
+        if reading.returning:
+            seconds -= (dt_util.utcnow() - reading.since).total_seconds()
         if seconds <= 0:
             reading.settled = True
             return
@@ -201,8 +259,7 @@ class CarriedDevicesMonitor:
             reading.cancel = None
             if self.readings.get(device_id) is reading:
                 reading.settled = True
-                for listener in list(self._listeners):
-                    listener()
+                self._notify()
 
         reading.cancel = async_call_later(self.hass, seconds, settle)
 
@@ -224,6 +281,15 @@ class CarriedDevicesMonitor:
         # Bermuda's other attributes change often; only the room matters.
         if _location(event.data["old_state"]) != _location(event.data["new_state"]):
             self.read()
+
+    @callback
+    def _person_changed(self, event: Event[EventStateChangedData]) -> None:
+        old = _person(event.data["old_state"])
+        new = _person(event.data["new_state"])
+        if old[0] != new[0]:
+            self.read()
+        elif old[1] != new[1]:
+            self._notify()
 
     @callback
     def _entity_registry_updated(
@@ -269,6 +335,8 @@ class CarriedDevicesSensor(BinarySensorEntity):
     _attr_translation_key = "carried_devices"
     _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
     _attr_icon = "mdi:cellphone-marker"
+    # Who was where stays out of the recorder's history.
+    _unrecorded_attributes = frozenset({ATTR_PEOPLE_HERE})
 
     def __init__(
         self, area_handle: AreaDeviceHandle, monitor: CarriedDevicesMonitor
@@ -286,13 +354,17 @@ class CarriedDevicesSensor(BinarySensorEntity):
         )
         self._attr_device_info = area.device_info()
         self._devices_here = 0
+        self._people_here: list[str] = []
         self._attr_available = False
 
     @property
     @override
     def extra_state_attributes(self) -> dict[str, Any]:
-        """How many carried devices are here."""
-        return {ATTR_DEVICES_HERE: self._devices_here}
+        """How many carried devices are here, and whose they probably are."""
+        return {
+            ATTR_DEVICES_HERE: self._devices_here,
+            ATTR_PEOPLE_HERE: self._people_here,
+        }
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -346,7 +418,23 @@ class CarriedDevicesSensor(BinarySensorEntity):
         area = self._handle.resolve()
         if area is None:
             return False
-        before = (self._attr_available, self._attr_is_on, self._devices_here)
+        before = (
+            self._attr_available,
+            self._attr_is_on,
+            self._devices_here,
+            self._people_here,
+        )
+        # Nobody is named in a clear area, whatever phone is lying in it. A
+        # device added by hand still names its owner.
+        self._people_here = (
+            sorted(
+                person
+                for person, area_id in self._monitor.whereabouts().items()
+                if area_id == area.config.area_id
+            )
+            if area.tick_occupied()
+            else []
+        )
         by_hand = set(area.config.sensors.custom_binary)
         here = [
             reading
@@ -362,7 +450,12 @@ class CarriedDevicesSensor(BinarySensorEntity):
             self._attr_is_on = None
         else:
             self._attr_is_on = False
-        return before != (self._attr_available, self._attr_is_on, self._devices_here)
+        return before != (
+            self._attr_available,
+            self._attr_is_on,
+            self._devices_here,
+            self._people_here,
+        )
 
     @callback
     def _changed(self) -> None:

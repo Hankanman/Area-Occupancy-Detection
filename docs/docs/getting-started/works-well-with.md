@@ -90,6 +90,19 @@ Each room then gets a [Carried devices](../features/entities.md#primary-entities
 
 **A phone isn't a person.** It stays on the desk when its owner leaves. Tick only what people carry: a tag on keys, a pet or a suitcase says nothing about whether somebody is in the room.
 
+**Who is probably there.** Where a ticked device's tracker is one of a [person](https://www.home-assistant.io/integrations/person/)'s trackers, the sensor's `people_here` attribute names them while the room is occupied, and the Occupancy page says "Probably Alex". It means probably, not certainly: it follows the device, not the person. People without a tracked device are never named or guessed, so an empty list doesn't mean nobody is there. It doesn't change the occupancy probability. For example, to light a desk lamp when Alex is probably in the office:
+
+```yaml
+triggers:
+  - trigger: template
+    value_template: >
+      {{ 'person.alex' in (state_attr('binary_sensor.office_carried_devices', 'people_here') or []) }}
+actions:
+  - action: light.turn_on
+    target:
+      entity_id: light.desk_lamp
+```
+
 On versions without **Carried devices**, add the device's Area sensor to a room's **Custom Binary Sensors**, with the room's name as its active state. If you still do that, AOD leaves that device out of that room's Carried devices sensor, so it isn't counted twice.
 
 ### Sleep as Android

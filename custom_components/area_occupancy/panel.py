@@ -304,6 +304,8 @@ def area_overview(hass: HomeAssistant, area: Area) -> dict[str, Any]:
         "decay": round(area.decay(), 4),
         "held": bool(hold is not None and hold.held),
         "occupancy_entity_id": area.occupancy_entity_id,
+        # Its ``people_here`` attribute is read live from ``hass`` (#503).
+        "carried_entity_id": area.carried_entity_id,
         "drivers": drivers,
     }
 

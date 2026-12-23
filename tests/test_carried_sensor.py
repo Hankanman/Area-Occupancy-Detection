@@ -1,12 +1,14 @@
 """The "Carried devices" sensor, through the real integration (#1075)."""
 
 from datetime import timedelta
+import json
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
 from custom_components.area_occupancy.const import (
     CONF_AREA_ID,
@@ -30,10 +32,16 @@ from custom_components.area_occupancy.data.entity_type import (
     InputType,
 )
 from custom_components.area_occupancy.data.fusion import FusionLearner, FusionState
-from homeassistant.components.recorder import Recorder
+from custom_components.area_occupancy.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
+from custom_components.area_occupancy.panel import overview
+from homeassistant.components.recorder import Recorder, get_instance
+from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from .test_data_bermuda import add_device
 
@@ -515,3 +523,230 @@ def test_what_kind_of_input_it_is() -> None:
     assert ours == DEFAULT_TYPES[InputType.CUSTOM_BINARY]
     assert InputType.CARRIED_DEVICES not in GROUND_TRUTH_INPUT_TYPES
     assert InputType.CARRIED_DEVICES not in DOOR_HOLD_CONFIRMING_TYPES
+
+
+def person(hass: HomeAssistant, name: str, *trackers: str, state: str = "home") -> str:
+    entity_id = f"person.{name}"
+    hass.states.async_set(entity_id, state, {"device_trackers": list(trackers)})
+    return entity_id
+
+
+def people(hass: HomeAssistant, area: str) -> list[str]:
+    state = hass.states.get(carried(hass, area))
+    assert state is not None
+    return state.attributes["people_here"]
+
+
+async def motion(hass: HomeAssistant, area: str, state: str) -> None:
+    hass.states.async_set(f"binary_sensor.{area}_motion", state)
+    await hass.async_block_till_done()
+
+
+async def test_names_people_only_in_an_occupied_area(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    phone, _, tracker = add_device(hass, "aa", "Phone", area="office")
+    alex = person(hass, "alex", tracker)
+    entry = make_entry(hass, [phone.id])
+    await setup(hass, entry)
+    office = area_of(entry, "office")
+
+    # Settled, but the room is clear: a phone lying there names nobody.
+    with patch.object(type(office), "tick_occupied", return_value=False):
+        await wait(hass, freezer, 11)
+        assert read(hass, "office") == ("on", 1)
+        assert people(hass, "office") == []
+
+    await motion(hass, "office", "on")
+    assert office.occupied()
+    assert people(hass, "office") == [alex]
+    assert people(hass, "den") == []
+
+    # Occupancy going clear takes the name away, with the device still there.
+    with patch.object(type(office), "tick_occupied", return_value=False):
+        entry.runtime_data.async_update_listeners()
+        assert people(hass, "office") == []
+    await unload(hass, entry)
+
+
+async def test_one_person_is_never_in_two_areas(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    phone, sensor, tracker = add_device(hass, "aa", "Phone", area=None)
+    watch, other, wrist = add_device(hass, "bb", "Watch", area=None)
+    alex = person(hass, "alex", tracker, wrist)
+    entry = make_entry(hass, [phone.id, watch.id])
+    await setup(hass, entry)
+    await motion(hass, "office", "on")
+    await motion(hass, "den", "on")
+
+    # Two devices in one room: listed once.
+    await move(hass, sensor, "office")
+    await move(hass, other, "office")
+    await wait(hass, freezer, 11)
+    assert people(hass, "office") == [alex]
+
+    # The watch goes: only once it settles does the person go with it.
+    await move(hass, other, "den")
+    assert people(hass, "den") == []
+    await wait(hass, freezer, 11)
+    assert (people(hass, "office"), people(hass, "den")) == ([], [alex])
+    assert read(hass, "office") == ("on", 1)
+
+    # Its room clear, they are not put back where the phone was left.
+    den = area_of(entry, "den")
+    real = type(den).tick_occupied
+    with patch.object(
+        type(den),
+        "tick_occupied",
+        autospec=True,
+        side_effect=lambda area: area is not den and real(area),
+    ):
+        entry.runtime_data.async_update_listeners()
+        assert (people(hass, "office"), people(hass, "den")) == ([], [])
+
+    # The watch gone altogether, the phone is what's left to go on.
+    await move(hass, other, None)
+    assert (people(hass, "office"), people(hass, "den")) == ([alex], [])
+    await unload(hass, entry)
+
+
+async def test_arriving_together_the_highest_device_id_wins(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    phone, _, tracker = add_device(hass, "aa", "Phone", area="office")
+    watch, _, wrist = add_device(hass, "bb", "Watch", area="den")
+    alex = person(hass, "alex", tracker, wrist)
+    entry = make_entry(hass, [phone.id, watch.id])
+    await setup(hass, entry)
+    await motion(hass, "office", "on")
+    await motion(hass, "den", "on")
+    await wait(hass, freezer, 11)
+
+    winner = "office" if phone.id > watch.id else "den"
+    assert people(hass, winner) == [alex]
+    assert people(hass, "den" if winner == "office" else "office") == []
+    await unload(hass, entry)
+
+
+async def test_who_is_never_named(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    shared, _, both = add_device(hass, "aa", "Tablet", area="office")
+    nobodys, _, _ = add_device(hass, "bb", "Tag", area="office")
+    phone, _, tracker = add_device(hass, "cc", "Phone", area="office")
+    person(hass, "alex", both)
+    person(hass, "sam", both)
+    kim = person(hass, "kim", tracker, state="not_home")
+    entry = make_entry(hass, [shared.id, nobodys.id, phone.id])
+    await setup(hass, entry)
+    await motion(hass, "office", "on")
+    await wait(hass, freezer, 11)
+    assert read(hass, "office") == ("on", 3)
+    assert people(hass, "office") == []
+
+    person(hass, "kim", tracker)
+    await hass.async_block_till_done()
+    assert people(hass, "office") == [kim]
+    person(hass, "kim", tracker, state="not_home")
+    await hass.async_block_till_done()
+    assert people(hass, "office") == []
+
+    # A tracker linked, then taken away, is followed.
+    person(hass, "sam")
+    await hass.async_block_till_done()
+    assert people(hass, "office") == ["person.alex"]
+    person(hass, "alex")
+    await hass.async_block_till_done()
+    assert people(hass, "office") == []
+    await unload(hass, entry)
+
+
+async def test_names_are_sorted_and_a_hand_added_sensor_counts(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    phone, sensor, tracker = add_device(hass, "aa", "Phone", area="office")
+    other, _, second = add_device(hass, "bb", "Other", area="office")
+    zoe = person(hass, "zoe", tracker)
+    alex = person(hass, "alex", second)
+    entry = make_entry(
+        hass, [phone.id, other.id], {CONF_CUSTOM_BINARY_SENSORS: [sensor]}
+    )
+    await setup(hass, entry)
+    await motion(hass, "office", "on")
+    await wait(hass, freezer, 11)
+    assert read(hass, "office") == ("on", 1)
+    assert people(hass, "office") == [alex, zoe]
+    await unload(hass, entry)
+
+
+async def test_naming_people_leaves_occupancy_alone(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    phone, _, tracker = add_device(hass, "aa", "Phone", area="office")
+    person(hass, "alex", tracker)
+    entry = make_entry(hass, [phone.id])
+    await setup(hass, entry)
+    await motion(hass, "office", "on")
+    await wait(hass, freezer, 11)
+    office = area_of(entry, "office")
+    before = office.probability()
+    coordinator = entry.runtime_data
+    entity_id = carried(hass, "office")
+    written: list[Any] = []
+    hass.bus.async_listen(
+        "state_changed",
+        callback(
+            lambda event: event.data["entity_id"] == entity_id and written.append(event)
+        ),
+    )
+
+    with (
+        patch.object(coordinator, "async_refresh") as refresh,
+        patch.object(coordinator, "async_request_refresh") as request,
+    ):
+        for state in ("not_home", "home"):
+            person(hass, "alex", tracker, state=state)
+            await hass.async_block_till_done()
+        # Nothing to say: the person's position moving, a refresh with no news.
+        hass.states.async_set(
+            "person.alex", "home", {"device_trackers": [tracker], "latitude": 1}
+        )
+        coordinator.async_update_listeners()
+        await hass.async_block_till_done()
+    assert len(written) == 2
+    assert not refresh.called
+    assert not request.called
+    assert office.probability() == before
+    await unload(hass, entry)
+
+
+async def test_who_was_where_is_not_recorded_or_diagnosed(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    phone, _, tracker = add_device(hass, "aa", "Phone", area="office")
+    alex = person(hass, "alex", tracker)
+    entry = make_entry(hass, [phone.id])
+    start = dt_util.utcnow()
+    await setup(hass, entry)
+    await motion(hass, "office", "on")
+    await wait(hass, freezer, 11)
+    assert people(hass, "office") == [alex]
+    entity_id = carried(hass, "office")
+
+    await async_wait_recording_done(hass)
+    recorded = await get_instance(hass).async_add_executor_job(
+        get_significant_states, hass, start, None, [entity_id]
+    )
+    assert any(s.attributes.get("devices_here") == 1 for s in recorded[entity_id])
+    assert not any("people_here" in s.attributes for s in recorded[entity_id])
+
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+    assert alex not in json.dumps(diagnostics, default=str)
+    (office,) = (
+        a
+        for a in overview(hass, entry.runtime_data)["areas"]
+        if a["area_id"] == "office"
+    )
+    assert office["carried_entity_id"] == entity_id
+    await unload(hass, entry)
