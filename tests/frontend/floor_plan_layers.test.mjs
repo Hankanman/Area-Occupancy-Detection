@@ -26,10 +26,10 @@ const element = (more = {}) => {
 };
 
 test("openings are drawn over the rooms, the editors over them, devices on top", () => {
-  // The floor's picture, the house's outline, open ground, walls, rooms, then what's on the walls.
+  // The floor's picture, the house's outline, open ground, walls, rooms, the floor below's walls, then what's on the walls.
   assert.equal(DRAWN_LAYERS.indexOf(pictureLayer), 0);
   assert.equal(DRAWN_LAYERS.indexOf(osmLayer), 1);
-  assert.equal(DRAWN_LAYERS.indexOf(openingsLayer), 5);
+  assert.equal(DRAWN_LAYERS.indexOf(openingsLayer), 6);
   // The room and floor controls take their own keys before the shape editor,
   // a picture being placed takes its presses before any of them, and devices
   // are offered theirs first of all. Using them (#937) is over placing them,
