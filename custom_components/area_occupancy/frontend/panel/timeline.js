@@ -30,7 +30,7 @@ export const DEFAULT_RANGE = "24h";
 // numeric ones last.
 const TYPE_ORDER = [
   "motion", "sleep", "media", "appliance", "door", "window", "cover", "lock",
-  "button", "wifi_clients", "power",
+  "button", "wifi_clients", "carried_devices", "power",
 ];
 
 // Colour says what kind of sensor a series is: each family of input types
@@ -285,6 +285,24 @@ function runs(pts, end, classify) {
   return out;
 }
 
+/**
+ * One entity's history as runs of `classify(state)` covering `start`..`end`,
+ * with `none` where nothing is known: before its first row and after `until`.
+ */
+export function stateRuns(rows, start, end, until, classify) {
+  const pts = points(rows, start).filter((p) => p.t < until);
+  const out = runs(pts, until, classify);
+  const gap = (from, to) => {
+    if (to <= from) return;
+    const at = out.findIndex((r) => r.from >= to);
+    out.splice(at < 0 ? out.length : at, 0, { from, to, kind: "none" });
+  };
+  const known = out.length ? out[0].from : until;
+  gap(start, known);
+  gap(Math.max(start, until), end);
+  return out;
+}
+
 function isActive(sensor, state) {
   if (sensor.active_range) {
     const v = Number(state);
@@ -452,16 +470,65 @@ function bandsHtml(series, model, slot, slots) {
     .join("");
 }
 
-/** Faint rules between the strips, and each strip's name at its start. */
-function stripsHtml(bandSeries, areaName) {
+/**
+ * Faint rules between the strips, and each strip's name at its start (`named`
+ * false where the names have a column of their own).
+ */
+function stripsHtml(bandSeries, areaName, named = true) {
   const slots = bandSeries.length;
+  const names = stripNames(bandSeries.map((s) => s.sensor.name), areaName);
   return bandSeries
     .map((s, slot) => {
       const top = (slot / slots) * 100;
+      const name = named ? `<span class="strip-name" dir="auto">${stripLabel(names[slot], names)}</span>` : "";
       return `<div class="strip" data-series="${s.index}" style="inset-block-start: ${top.toFixed(3)}%; height: ${(100 / slots).toFixed(3)}%">
-        <span class="strip-name">${escape(shortName(s.sensor.name, areaName))}</span></div>`;
+        ${name}</div>`;
     })
     .join("");
+}
+
+/**
+ * A name too long for its place is cut at its end, but where others start the
+ * same ("Master Bedroom", "Master Bathroom") it's in two parts and the start
+ * they share is cut first: what follows tells them apart.
+ */
+function nameHtml(name, names) {
+  const words = (text) => text.trim().split(/\s+/);
+  const own = words(name);
+  const shared = (other) => {
+    const at = own.findIndex((word, i) => word.toLowerCase() !== words(other)[i]?.toLowerCase());
+    return at < 0 ? 0 : at;
+  };
+  const cut = Math.max(0, ...names.map(shared));
+  const [head, tail] = [own.slice(0, cut).join(" "), own.slice(cut).join(" ")];
+  return `<span class="room-text" dir="auto">${head ? `<span class="name-head">${escape(head)}</span>&nbsp;` : ""}<span class="name-tail">${escape(tail)}</span></span>`;
+}
+
+/** Where the tooltip starts, in the plot's pixels: beside the cursor, and never off the chart. */
+export function tooltipStart(x, plot, before, tip) {
+  const at = (x / 100) * plot;
+  const [after, ahead] = [at + 12, at - 12 - tip];
+  // The usual side, unless only the other has room.
+  const beside = x < 55 ? (after > plot - tip && ahead >= -before ? ahead : after) : ahead < -before && after <= plot - tip ? after : ahead;
+  return Math.max(-before, Math.min(plot - tip, beside));
+}
+
+/**
+ * The names of the strips as a column outside the plot, one slot a strip, each
+ * a button that shows or hides its own series.
+ */
+function stripNamesHtml(bandSeries, areaName, hidden) {
+  const names = bandSeries.map((s) => shortName(s.sensor.name, areaName));
+  const slots = bandSeries
+    .map((s, slot) => {
+      const on = !hidden.has(s.sensor.entity_id);
+      const mark = on ? swatch(s) : `<ha-icon icon="mdi:eye-off-outline"></ha-icon>`;
+      return `<div class="strip-slot"><button type="button" class="strip-toggle" data-series-toggle="${escape(s.sensor.entity_id)}"
+        data-series-index="${s.index}" aria-pressed="${on}" title="${on ? "Hide" : "Show"} ${escape(s.sensor.name)}">
+        <span class="room-name">${mark}${nameHtml(names[slot], names)}</span></button></div>`;
+    })
+    .join("");
+  return `<div class="strip-names" role="group" aria-label="Rooms shown">${slots}</div>`;
 }
 
 const localOffset = (t) => new Date(t).getTimezoneOffset() * 60e3;
@@ -551,6 +618,58 @@ export function shortName(name, areaName) {
     : text;
 }
 
+/**
+ * A strip's name, which sits over the graph: the room's name goes wherever it
+ * is in the sensor's ("Multisensor 1 Living Room Motion 1").
+ */
+export function stripName(name, areaName) {
+  const text = String(name ?? "");
+  if (!areaName) return text;
+  const room = areaName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`(^|\\s+)${room}(?=\\s|$)`, "gi"), "").trim() || text;
+}
+
+/** A room's strip names, the room's name kept where two would read the same. */
+function stripNames(names, areaName) {
+  let shown = names.map((name) => stripName(name, areaName));
+  // A name given back can match another's short one: look again until none do.
+  for (let changed = true; changed; ) {
+    const lower = shown.map((text) => text.toLowerCase());
+    const next = shown.map((text, i) =>
+      lower.indexOf(lower[i]) === lower.lastIndexOf(lower[i]) ? text : String(names[i] ?? "")
+    );
+    changed = next.some((text, i) => text !== shown[i]);
+    shown = next;
+  }
+  return shown;
+}
+
+/**
+ * A name in parts, so that cutting it keeps what tells it from the `others`.
+ * The start is cut first; the ending begins no later than the word that
+ * differs ("… zone 1 motion sensor") and is cut after it; a closing number
+ * or letter is never cut.
+ */
+function stripLabel(name, others) {
+  const words = name.split(/\s+/);
+  let kept = 2;
+  for (const other of others) {
+    const theirs = other.toLowerCase().split(/\s+/);
+    let same = 0;
+    while (same < words.length && words.at(-1 - same).toLowerCase() === theirs.at(-1 - same)) same++;
+    if (same < words.length) kept = Math.max(kept, same + 1);
+  }
+  let head = words.slice(0, -kept).join(" ");
+  // Too short to be worth cutting.
+  if (head.length < 5) head = "";
+  let tail = head ? ` ${words.slice(-kept).join(" ")}` : name;
+  const [, rest, end] = /^(.*\S)(\s+\S{1,3})$/.exec(tail) ?? [];
+  if (end) tail = rest;
+  if (!head && !end) return escape(name);
+  const part = (cls, text) => (text ? `<span class="strip-${cls}">${escape(text)}</span>` : "");
+  return part("head", head) + part("tail", tail) + part("end", end);
+}
+
 const swatch = (series) =>
   `<span class="key ${series.numeric ? "line" : "fill"}${series.repeat ? " repeat" : ""}" style="--c: ${series.colour}"></span>`;
 
@@ -592,8 +711,15 @@ export function timelineHtml(
     end = null,
     now = Date.now(),
     probabilityLabel = "Probability",
+    // Strip names, in a column of their own, show and hide their series (the
+    // home's rooms): a hidden one keeps its strip, and the key doesn't name
+    // them a second time.
+    stripToggles = false,
     tags = "", // the tag band (tags.js), under the time axis
-    help = "Select a sensor in the key to show or hide it. Numeric sensors each have their own scale: their range over this window with 30% room above and below, so small drift stays small and real jumps stand out. Hover for their values; double-click the graph to zoom in there.",
+    // Further rows on the same time axis (neighbours.js). With them, the key
+    // and captions sit between the graph and these rows, so the key stays by
+    // the graph however many there are.
+    under = "",
   }
 ) {
   const picker = `
@@ -605,11 +731,11 @@ export function timelineHtml(
   const nav = navHtml(rangeKey, end, now);
   if (!model) return { picker, nav, body: "" };
   const shown = model.series.filter((s) => !hidden.has(s.sensor.entity_id));
-  const bandSeries = shown.filter((s) => !s.numeric);
+  const bandSeries = (stripToggles ? model.series : shown).filter((s) => !s.numeric);
   const bands = bandSeries
-    .map((s, slot) => bandsHtml(s, model, slot, bandSeries.length))
+    .map((s, slot) => (hidden.has(s.sensor.entity_id) ? "" : bandsHtml(s, model, slot, bandSeries.length)))
     .join("");
-  const strips = stripsHtml(bandSeries, areaName);
+  const strips = stripsHtml(bandSeries, areaName, !stripToggles);
   const lines = shown
     .filter((s) => s.numeric)
     .map(
@@ -631,44 +757,27 @@ export function timelineHtml(
   // The home's per-room probability lines share one key entry (#824): one
   // per room filled a phone screen.
   const grouped = model.series.filter((s) => s.sensor.input_type === "probability");
+  // A room's probability goes with its room: with none shown there is nothing
+  // for the key to do.
+  const roomHidden = (s) => Boolean(s.sensor.room) && hidden.has(s.sensor.room);
   const group = grouped.length > 1
-    ? `<button type="button" class="series-toggle" data-series-group="probability"
+    ? `<button type="button" class="series-toggle" data-series-group="probability"${grouped.every(roomHidden) ? " disabled" : ""}
         aria-pressed="${grouped.some((s) => !hidden.has(s.sensor.entity_id))}"
         title="Each room's probability, as a line in the room's colour on the same 0–100% scale">
         <span class="key line" style="--c: var(--secondary-text-color, #5e5e5e)"></span><span>Each room's probability</span></button>`
     : "";
   const legend = model.series
     .filter((s) => !group || s.sensor.input_type !== "probability")
+    .filter((s) => !stripToggles || s.numeric)
     .map((s) => {
       const on = !hidden.has(s.sensor.entity_id);
       const scaled = s.numeric && !s.sensor.percent ? " · on its own scale (its range ± 30%)" : "";
       return `<button type="button" class="series-toggle" data-series-toggle="${escape(s.sensor.entity_id)}"
-        data-series-index="${s.index}" aria-pressed="${on}" title="${escape(s.sensor.name)}${scaled}">
+        data-series-index="${s.index}" aria-pressed="${on}"${roomHidden(s) ? " disabled" : ""} title="${escape(s.sensor.name)}${scaled}">
         ${swatch(s)}<span>${escape(shortName(s.sensor.name, areaName))}</span></button>`;
     })
     .join("");
-  const body = `
-    <div class="timeline">
-      <div class="y-axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
-      <div class="plot" role="img" aria-label="Occupancy probability and sensors over the last ${escape(model.range.label)}">
-        ${strips}
-        ${bands}
-        <div class="gridline" style="inset-block-start: 50%"></div>
-        ${holdBand}
-        ${hasThreshold ? `<div class="threshold-line" style="inset-block-start: ${th}%"></div>` : ""}
-        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
-          ${lines}
-          <path class="probability-halo" d="${probability}"></path>
-          <path class="probability-line" d="${probability}"></path>
-        </svg>
-        <div class="cursor"></div>
-        <div class="tag-selection"></div>
-        <div class="tooltip" role="status"></div>
-      </div>
-      <div></div>
-      <div class="time-axis">${timeAxis(model, narrow)}</div>
-      ${tags ? `<div></div>${tags}` : ""}
-    </div>
+  const keyHtml = `
     <div class="series-legend">
       <span class="fixed"><span class="key line probability"></span>${escape(probabilityLabel)}</span>
       ${
@@ -688,7 +797,7 @@ export function timelineHtml(
         .filter((pts) => pts.length)
         .map((pts) => pts[0].t);
       if (!firsts.length) {
-        return `<p class="caption">No history was recorded for this period. Home Assistant keeps 10 days unless its recorder is set to keep more.</p>`;
+        return `<p class="caption">No history for this period (Home Assistant keeps 10 days by default).</p>`;
       }
       // A new install (#824): history covering only the last sliver of the
       // window reads as an empty graph, so say why and when it begins.
@@ -696,11 +805,37 @@ export function timelineHtml(
       const span = model.end - model.start;
       if (first - model.start > span * 0.75) {
         const when = new Intl.DateTimeFormat(navigator.language || "en", { hour: "2-digit", minute: "2-digit" }).format(first);
-        return `<p class="caption history-note">History starts at ${escape(when)}, when AOD began recording, so the graph fills in from the right as it goes. A shorter range shows it larger.</p>`;
+        return `<p class="caption history-note">History starts at ${escape(when)}, when AOD began recording.</p>`;
       }
       return "";
-    })()}
-    <p class="caption">${escape(help)}</p>`;
+    })()}`;
+  const marks = `
+        <div class="gridline" style="inset-block-start: 50%"></div>
+        ${holdBand}
+        ${hasThreshold ? `<div class="threshold-line" style="inset-block-start: ${th}%"></div>` : ""}
+        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+          ${lines}
+          <path class="probability-halo" d="${probability}"></path>
+          <path class="probability-line" d="${probability}"></path>
+        </svg>`;
+  // The empty cells under the names and the 0-100% labels.
+  const gutter = stripToggles ? "<div></div><div></div>" : "<div></div>";
+  const body = `
+    <div class="timeline${stripToggles ? " strip-toggles" : ""}"${stripToggles ? ` style="--strips: ${bandSeries.length}"` : ""}>
+      ${stripToggles ? stripNamesHtml(bandSeries, areaName, hidden) : ""}
+      <div class="y-axis" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
+      <div class="plot" role="img" aria-label="Occupancy probability and sensors over the last ${escape(model.range.label)}">
+        ${strips}${bands}${marks}
+        <div class="cursor"></div>
+        <div class="tag-selection"></div>
+        <div class="tooltip" role="status"></div>
+      </div>
+      ${gutter}
+      <div class="time-axis">${timeAxis(model, narrow)}</div>
+      ${tags ? `<div></div>${tags}` : ""}
+      ${under ? `<div class="timeline-key">${keyHtml}</div>${under}` : ""}
+    </div>
+    ${under ? "" : keyHtml}`;
   return { picker, nav, body };
 }
 
@@ -757,13 +892,7 @@ export const timelineCss = `
 .timeline-card {
   ${seriesVars}
 }
-.timeline-card .card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ha-space-2, 8px);
-  flex-wrap: wrap;
-}
+.timeline-card .card-header { flex-wrap: wrap; }
 .range-picker {
   display: inline-flex;
   border: 1px solid var(--divider-color, #0000001f);
@@ -799,7 +928,7 @@ export const timelineCss = `
   background: none; border: none; cursor: pointer;
   border-radius: var(--ha-border-radius-pill, 9999px);
 }
-.window-nav button:hover:not(:disabled) { background: color-mix(in srgb, var(--primary-text-color, #141414) 8%, transparent); }
+@media (hover: hover) { .window-nav button:hover:not(:disabled) { background: color-mix(in srgb, var(--primary-text-color, #141414) 8%, transparent); } }
 .window-nav button:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 1px; }
 .window-nav button:disabled { color: var(--disabled-text-color, #bdbdbd); cursor: default; }
 .nav-button { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; }
@@ -926,7 +1055,7 @@ export const timelineCss = `
 }
 .tooltip {
   position: absolute; inset-block-start: var(--ha-space-2, 8px); display: none; pointer-events: none;
-  z-index: 2; min-width: 160px; max-width: 260px;
+  z-index: 2; box-sizing: border-box; width: max-content; min-width: 160px; max-width: 260px;
   padding: var(--ha-space-2, 8px) var(--ha-space-3, 12px);
   background: var(--card-background-color, #fff);
   color: var(--primary-text-color, #141414);
@@ -946,6 +1075,10 @@ export const timelineCss = `
 .time-axis span { position: absolute; inset-block-start: 4px; transform: translateX(-50%); white-space: nowrap; }
 /* Centred on its tick: placed from the right in RTL, so shifted the other way */
 .timeline[rtl] .time-axis span { transform: translateX(50%); }
+
+/* Above any further rows, the key is a row of the chart's own grid */
+.timeline-key { grid-column: 1 / -1; min-width: 0; }
+.timeline-key > p { user-select: text; } /* as outside the grid */
 
 /* Key: swatches beside text in the text colour, never coloured text */
 .series-legend {
@@ -975,6 +1108,27 @@ export const timelineCss = `
 .key.threshold { height: 0; border-block-start: 1px dashed var(--primary-text-color, #141414); }
 .key.threshold.clear { border-block-start-style: dotted; }
 .key.hold { height: 8px; background: var(--primary-color, #009ac7); opacity: .25; }
+
+/* A finger (#1023): each control reaches 44px both ways without growing, and
+   the rows and gaps make room so no two reaches meet */
+@media (pointer: coarse) {
+  /* Overflow would clip the reach, so the end buttons round themselves */
+  .range-picker { overflow: visible; }
+  .range-picker button:first-child { border-start-start-radius: inherit; border-end-start-radius: inherit; }
+  .range-picker button:last-child { border-start-end-radius: inherit; border-end-end-radius: inherit; }
+  .range-picker button { min-width: 44px; }
+  .range-picker button, .window-nav button, .series-toggle, .timeline-controls ha-button { position: relative; }
+  .range-picker button::after, .window-nav button::after, .series-toggle::after, .timeline-controls ha-button::after {
+    content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2));
+  }
+  .timeline-card .header-end { min-height: 44px; }
+  .timeline-card .card-header { padding-block: var(--ha-space-1, 4px) 0; }
+  /* Where the header's controls and the next ones wrap above each other */
+  :host([narrow]) .timeline-card .card-header { padding-block-end: var(--ha-space-1, 4px); }
+  .series-legend { row-gap: var(--ha-space-5, 20px); margin-block: var(--ha-space-5, 20px) 0; }
+  /* With no neighbouring rooms, "Was this right?" is what follows the key */
+  .series-legend ~ .prompts { margin-block-start: var(--ha-space-3, 12px); }
+}
 `;
 
 export const timelineStyle = sheet(timelineCss);

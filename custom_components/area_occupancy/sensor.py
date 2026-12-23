@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, final, override
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -12,21 +13,20 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .area import AllAreas, AreaDeviceHandle, FloorAreas
+from .area_devices import suggest_matching_ids
 from .config_helpers import areas_to_set_up
 from .const import ALL_AREAS_IDENTIFIER, DEFAULT_SENSOR_PRECISION
 from .data.activity import ActivityId
 from .data.entity_type import InputType
+from .data.forecast_hours import ForecastEntry, hourly_forecast, next_hour
 from .data.metrics import AccuracyMetrics, suggest_threshold
-from .utils import (
-    assign_device_to_ha_area,
-    format_float,
-    format_percentage,
-    generate_entity_unique_id,
-)
+from .utils import format_float, format_percentage, generate_entity_unique_id
 
 if TYPE_CHECKING:
     from .area import Area
@@ -44,6 +44,9 @@ NAME_DETECTED_ACTIVITY_SENSOR = "Detected Activity"
 NAME_ACTIVITY_CONFIDENCE_SENSOR = "Activity Confidence"
 NAME_SENSOR_HEALTH_SENSOR = "Sensor Health"
 NAME_ACCURACY_SENSOR = "Accuracy"
+NAME_FORECAST_SENSOR = "Occupancy Forecast"
+
+FORECAST_SENSOR_HOURS = 24
 
 
 class AreaOccupancySensorBase(
@@ -76,19 +79,6 @@ class AreaOccupancySensorBase(
         self._attr_suggested_display_precision = 1
         self._sensor_option_display_precision = 1
 
-    async def async_added_to_hass(self) -> None:
-        """Handle entity which will be added."""
-        await super().async_added_to_hass()
-        # Assign device to Home Assistant area if area_id is configured.
-        # Only for specific areas, not "All Areas" or floor aggregates.
-        if self._area_handle is not None and (area := self._get_area()) is not None:
-            assign_device_to_ha_area(
-                self.hass,
-                self.device_info,
-                area.config.area_id,
-                self.coordinator.entry_id,
-            )
-
     def set_enabled_default(self, enabled: bool) -> None:
         """Set whether the entity should be enabled by default."""
         self._attr_entity_registry_enabled_default = enabled
@@ -109,6 +99,11 @@ class AreaOccupancySensorBase(
 
 class PriorsSensor(AreaOccupancySensorBase):
     """Combined sensor for all priors."""
+
+    # Only the All Areas and floor sensors have "areas": every area's priors,
+    # so any one area moving gave the recorder the whole list again (#894).
+    # Each area's own prior sensor keeps its history.
+    _unrecorded_attributes: frozenset[str] = frozenset({"areas"})
 
     def __init__(
         self,
@@ -303,7 +298,10 @@ class EvidenceSensor(AreaOccupancySensorBase):
             )
 
             def _health_status(entity_id: str, input_type: InputType) -> str:
-                if entity_id in excluded_ids or input_type == InputType.SLEEP:
+                if entity_id in excluded_ids or input_type in (
+                    InputType.SLEEP,
+                    InputType.CARRIED_DEVICES,
+                ):
                     return "excluded"
                 issue = health_monitor.get_issue_for_entity(entity_id)
                 return issue.issue_type if issue else "healthy"
@@ -322,7 +320,9 @@ class EvidenceSensor(AreaOccupancySensorBase):
                         "weight": entity.weight,
                         "state": entity.state,
                         "decaying": entity.decay.is_decaying,
-                        "decay_factor": entity.decay.decay_factor,
+                        # In tenths: the exact factor moves every tick, and each
+                        # change sends the whole list to every open page (#1042).
+                        "decay_factor": round(entity.decay.decay_factor, 1),
                         "health_status": _health_status(
                             entity.entity_id, entity.type.input_type
                         ),
@@ -339,6 +339,10 @@ class EvidenceSensor(AreaOccupancySensorBase):
 
 class DecaySensor(AreaOccupancySensorBase):
     """Decay status sensor for area occupancy."""
+
+    # Each entry's decay moves on every refresh (#894). The average is the
+    # state, so its history is kept.
+    _unrecorded_attributes: frozenset[str] = frozenset({"decaying"})
 
     def __init__(
         self,
@@ -731,6 +735,74 @@ class AccuracySensor(AreaOccupancySensorBase):
             return {}
 
 
+@final
+class ForecastSensor(AreaOccupancySensorBase):
+    """The learned probability that the area is occupied in the next hour (#695).
+
+    The state is the next clock hour and the ``forecast`` attribute the 24
+    hours from it: the habit alone, as ``slots_baseline`` on the time priors
+    card, with no live evidence. So it moves only when the hour turns or the
+    analysis relearns. ``unknown`` for an hour never observed.
+
+    No state class: long-term statistics of a forecast would cost recorder
+    rows and describe nothing that happened.
+    """
+
+    # 24 entries that shift every hour; the state keeps the history (#894).
+    _unrecorded_attributes: frozenset[str] = frozenset({"forecast"})
+
+    def __init__(self, area_handle: AreaDeviceHandle) -> None:
+        """Initialize the forecast sensor."""
+        super().__init__(area_handle=area_handle)
+        self._attr_translation_key = "occupancy_forecast"
+        self._attr_unique_id = generate_entity_unique_id(
+            self._entry_id,
+            self.device_info,
+            NAME_FORECAST_SENSOR,
+        )
+        self._attr_native_unit_of_measurement = PERCENTAGE
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Move on at the top of each hour.
+
+        The coordinator only refreshes when something happens, which in an
+        empty room can be hours apart.
+        """
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_track_time_change(self.hass, self._async_new_hour, minute=0, second=0)
+        )
+
+    @callback
+    def _async_new_hour(self, _now: datetime) -> None:
+        self.async_write_ha_state()
+
+    def _forecast(self) -> list[ForecastEntry]:
+        area = self._get_area()
+        if area is None:
+            return []
+        start = next_hour(dt_util.utcnow())
+        return hourly_forecast(
+            area.prior, start, start + timedelta(hours=FORECAST_SENSOR_HOURS)
+        )
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return the next hour's probability as a percentage."""
+        forecast = self._forecast()
+        if not forecast or (probability := forecast[0]["probability"]) is None:
+            return None
+        return format_float(probability * 100, self._get_sensor_precision())
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the next 24 hours, with probabilities as fractions."""
+        return {"forecast": self._forecast()}
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: Any
 ) -> None:
@@ -754,7 +826,10 @@ async def async_setup_entry(
             ActivityConfidenceSensor(area_handle=area_handle),
             SensorHealthSensor(area_handle=area_handle),
             AccuracySensor(area_handle=area_handle),
+            ForecastSensor(area_handle=area_handle),
         ]
+        if (area := coordinator.get_area(area_name)) and area.config.area_id:
+            suggest_matching_ids(hass, entry, area.config.area_id, area_entities)
 
         async_add_entities(
             area_entities,

@@ -157,7 +157,7 @@ class IntegrationConfig:
     """Integration-level configuration for Area Occupancy Detection.
 
     This class manages global settings that apply to the entire integration,
-    such as coordinator timing intervals, database behavior, and future
+    such as coordinator timing intervals and future
     cross-area coordination features.
 
     This is separate from AreaConfig, which handles per-area occupancy
@@ -185,11 +185,6 @@ class IntegrationConfig:
         # Timing and performance settings
         self.analysis_interval = ANALYSIS_INTERVAL
         self.decay_interval = DECAY_INTERVAL
-
-        # Database and storage settings
-        # These could be made configurable in the future if needed
-        # self.database_retention_days = RETENTION_DAYS
-        # self.enable_backups = True
 
         # Global Settings
         # self.sleep_start and self.sleep_end are now properties

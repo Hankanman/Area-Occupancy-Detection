@@ -1024,7 +1024,7 @@
             },
             "reset_learning": {
                 "title": "Gelernten Verlauf zurücksetzen?",
-                "description": "Damit wird der gelernte Belegungsverlauf des Bereichs (Priors, Korrelationen, Intervalle und Caches) gelöscht, ohne den Bereich oder seine Sensorkonfiguration zu entfernen. Der nächste Analysezyklus baut ihn aus den aktuellen Daten des Home-Assistant-Recorders neu auf.\n\nNutze das, wenn das Verhalten des Bereichs veraltet ist (z. B. wenn sich die Nutzung des Raums geändert hat oder du Sensoren neu konfiguriert hast und das alte Gelernte stört).",
+                "description": "Damit wird der gelernte Belegungsverlauf des Bereichs (Priors, Likelihoods der Sensoren, Übergänge zwischen Bereichen, Raum-Tracker und Langzeitstatistiken) gelöscht, ohne den Bereich oder seine Sensorkonfiguration zu entfernen. Der nächste Analysezyklus baut ihn aus den aktuellen Daten des Home-Assistant-Recorders neu auf.\n\nNutze das, wenn das Verhalten des Bereichs veraltet ist (z. B. wenn sich die Nutzung des Raums geändert hat oder du Sensoren neu konfiguriert hast und das alte Gelernte stört).",
                 "menu_options": {
                     "confirm_reset_learning": "Ja, Gelerntes zurücksetzen",
                     "cancel_reset_learning": "Abbrechen"
@@ -1131,6 +1131,9 @@
             },
             "sleeping": {
                 "name": "Schläft"
+            },
+            "carried_devices": {
+              "name": "Mitgeführte Geräte"
             }
         },
         "sensor": {
@@ -1202,6 +1205,9 @@
             },
             "accuracy": {
                 "name": "Genauigkeit"
+            },
+            "occupancy_forecast": {
+                "name": "Belegungsprognose"
             }
         },
         "number": {
@@ -1221,7 +1227,7 @@
         },
         "purge_area_history": {
             "name": "Bereichsverlauf löschen",
-            "description": "Den gesamten gelernten Verlauf eines einzelnen konfigurierten Bereichs löschen (Priors, Korrelationen, Intervalle, Aggregate, zwischengespeicherte Belegungsintervalle), ohne den Bereich aus der Integration zu entfernen. Nutze das, wenn das gelernte Verhalten eines Raums nicht mehr zutrifft und die Integration von Grund auf neu lernen soll.",
+            "description": "Den gesamten gelernten Verlauf eines einzelnen konfigurierten Bereichs löschen (Priors, Likelihoods der Sensoren, Übergänge zwischen Bereichen, Raum-Tracker und Langzeitstatistiken), ohne den Bereich aus der Integration zu entfernen. Nutze das, wenn das gelernte Verhalten eines Raums nicht mehr zutrifft und die Integration von Grund auf neu lernen soll.",
             "fields": {
                 "area_id": {
                     "name": "Bereich",
@@ -1260,6 +1266,24 @@
                 "area_id": {
                     "name": "Bereich",
                     "description": "Optionaler Home-Assistant-Bereich. Ohne Angabe wird die Prognose für alle konfigurierten Bereiche zurückgegeben. Die IDs der Sammelzonen (all_areas und floor_[floor_id]) werden ebenfalls akzeptiert, aber die Bereichsauswahl listet nur echte Home-Assistant-Bereiche – gib eine Sammel-ID im YAML-Modus an."
+                }
+            }
+        },
+        "get_forecast": {
+            "name": "Belegungsprognose abrufen",
+            "description": "Die gelernte Wahrscheinlichkeit, dass ein Bereich belegt ist, Stunde für Stunde. Gibt nur Antwortdaten zurück.",
+            "fields": {
+                "area_id": {
+                    "name": "Bereiche",
+                    "description": "Ein oder mehrere in Area Occupancy konfigurierte Bereiche."
+                },
+                "start": {
+                    "name": "Beginn",
+                    "description": "Die erste zurückgegebene Stunde ist die, in die dieser Zeitpunkt fällt. Leer lassen für die nächste Stunde."
+                },
+                "end": {
+                    "name": "Ende",
+                    "description": "Stunden, die zu oder nach diesem Zeitpunkt beginnen, werden weggelassen. Höchstens 7 Tage nach dem Beginn; leer lassen für 24 Stunden."
                 }
             }
         },
@@ -1352,6 +1376,20 @@
                 "limit": {
                     "name": "Limit",
                     "description": "Wie viele zurückgegeben werden."
+                }
+            }
+        },
+        "get_floor_plan": {
+            "name": "Grundriss abrufen",
+            "description": "Der Grundriss des Zuhauses als Daten: Stockwerke, Räume, Türen, Fenster, platzierte Geräte und Treppen. Liefert nur Antwortdaten.",
+            "fields": {
+                "floor_id": {
+                    "name": "Stockwerk",
+                    "description": "Leer lassen für alle Stockwerke."
+                },
+                "include_geo": {
+                    "name": "Standort einschließen",
+                    "description": "Breiten- und Längengrad des Zuhauses hinzufügen, sofern der Grundriss sie enthält. Nur für Administratoren, nie für Automatisierungen."
                 }
             }
         }

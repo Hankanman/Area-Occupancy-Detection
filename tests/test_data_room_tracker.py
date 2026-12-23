@@ -890,29 +890,78 @@ class TestNoDoorOnset:
         assert room.tracker.state.history.steps(1, None, None).edge.tolist()[-1] == 0
 
     @pytest.mark.parametrize("masked", [False, True])
-    def test_a_channel_held_off_then_released_is_not_an_entry(
+    def test_media_activity_after_quiet_is_not_a_doorless_entry(
         self, masked: bool
     ) -> None:
-        # #831: media held off while away reads on again when away ends.
+        media = "media_player.room_tv"
         tracker = rt.RoomTracker()
-        tracker.configure([PIR], [rt.KIND_MEDIA], rt.GROUP_OTHER)
+        tracker.configure([media], [rt.KIND_MEDIA], rt.GROUP_OTHER)
         look = {"doors_open": False, "neighbour_present": {}, "night": False}
         for i in range(12):
             tracker.observe(
                 T0 + timedelta(seconds=i * STEP),
-                channel_on={PIR: False},
+                channel_on={media: False},
                 has_doors=False,
                 masked=masked,
                 **look,
             )
         tracker.observe(
             T0 + timedelta(seconds=12 * STEP),
-            channel_on={PIR: True},
+            channel_on={media: True},
             has_doors=False,
             **look,
         )
         edges = tracker.state.history.steps(1, None, None).edge.tolist()
-        assert edges[-1] == (0 if masked else 1)
+        assert edges[-1] == 0
+
+    def test_active_media_does_not_reset_motion_quiet(self) -> None:
+        media = "media_player.room_tv"
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, media], [rt.KIND_PIR, rt.KIND_MEDIA], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        for i in range(12):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: False, media: True},
+                has_doors=False,
+                **look,
+            )
+        tracker.observe(
+            T0 + timedelta(seconds=12 * STEP),
+            channel_on={PIR: True, media: True},
+            has_doors=False,
+            **look,
+        )
+        edges = tracker.state.history.steps(2, None, None).edge.tolist()
+        assert edges[-1] == 1
+
+    def test_media_activity_in_a_revised_step_is_not_a_doorless_entry(self) -> None:
+        media = "media_player.room_tv"
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, media], [rt.KIND_PIR, rt.KIND_MEDIA], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        for i in range(12):
+            tracker.observe(
+                T0 + timedelta(seconds=i * STEP),
+                channel_on={PIR: False, media: False},
+                has_doors=False,
+                **look,
+            )
+        start = T0 + timedelta(seconds=12 * STEP)
+        tracker.observe(
+            start,
+            channel_on={PIR: False, media: False},
+            has_doors=False,
+            **look,
+        )
+        tracker.observe(
+            start + timedelta(seconds=3),
+            channel_on={PIR: False, media: True},
+            has_doors=False,
+            **look,
+        )
+        edges = tracker.state.history.steps(2, None, None).edge.tolist()
+        assert edges[-1] == 0
 
     def test_a_player_held_off_then_released_in_the_same_step_is_not_an_entry(
         self,

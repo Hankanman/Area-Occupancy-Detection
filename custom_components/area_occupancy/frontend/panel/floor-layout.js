@@ -21,7 +21,7 @@
 // measured from the real home later is the same thing with true numbers.
 
 // Purposes (data/purpose.py) that are open ground, not a room.
-const OUTDOOR_PURPOSES = new Set(["garden", "driveway"]);
+export const OUTDOOR_PURPOSES = new Set(["garden", "driveway"]);
 // Rooms usually at the back of a house, by the garden.
 const BACK_PURPOSES = new Set(["food_prep", "eating", "utility"]);
 
@@ -745,6 +745,52 @@ export function layoutHome(given, saved = {}) {
     Object.assign(placed, rects);
   }
   return out;
+}
+
+/**
+ * Whether the sketch puts a door in the wall two of a floor's rooms share:
+ * they are neighbours, it is long enough, and nobody has decided about that
+ * door on the drawn plan (`decided`, pairs of area ids).
+ */
+export function sketchDoor(rooms, a, b, wall, decided = []) {
+  const next = (p, q) => rooms.find((r) => r.area_id === p)?.neighbours.includes(q);
+  return (
+    Boolean(next(a, b) || next(b, a)) &&
+    wall.to - wall.from >= DOOR_WIDTH - 1e-6 &&
+    !decided.some((pair) => pair.includes(a) && pair.includes(b))
+  );
+}
+
+/**
+ * The doors the sketch shows, on the rectangles as saved (`toSaved`), for the
+ * drawn plan: {areas, x, z, width} in metres. The first area, the smaller
+ * room, has the door in its wall: doors mostly open off a hall. `gap` is what
+ * the sketch leaves at a wall's two ends together, in metres.
+ */
+export function savedDoors(floors, saved, gap, decided = []) {
+  const rects = {};
+  for (const [id, [x, y, w, h]] of Object.entries(saved)) rects[id] = { x: x / 100, y: y / 100, w: w / 100, h: h / 100 };
+  const size = (id) => rects[id].w * rects[id].h;
+  const doors = [];
+  for (const { rooms } of floors) {
+    const kindOf = kinds(rooms);
+    const ids = rooms.map((r) => r.area_id).filter((id) => rects[id]);
+    for (const a of ids) {
+      for (const b of ids) {
+        const wall = a < b ? sharedWall(rects[a], rects[b]) : null;
+        if (!wall || (kindOf.get(a) === "outdoor" && kindOf.get(b) === "outdoor")) continue;
+        if (!sketchDoor(rooms, a, b, wall, decided)) continue;
+        const middle = (wall.from + wall.to) / 2;
+        doors.push({
+          areas: size(b) < size(a) ? [b, a] : [a, b],
+          x: wall.vertical ? wall.at : middle,
+          z: wall.vertical ? middle : wall.at,
+          width: Math.round(Math.min(DOOR_WIDTH, wall.to - wall.from - gap) * 1000) / 1000,
+        });
+      }
+    }
+  }
+  return doors;
 }
 
 /** A plan's rooms in centimetres from 0,0 (what the Store keeps). */

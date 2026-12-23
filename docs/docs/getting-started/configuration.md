@@ -64,7 +64,7 @@ Don't drive the away mode entity from Area Occupancy's own sensors (for example 
 Configure motion and presence sensors for the area. At least one motion sensor is required. You can also adjust:
 
 - **Motion Weight**: How much influence motion sensors have on the calculation
-- **Motion Timeout**: How long a PIR-style motion sensor keeps counting in full after it turns off, before the area starts to clear (default 90 seconds). The same time is learned as occupied. Sensors that hold "on" while someone is there, such as most mmWave sensors, are not extended; each sensor's own history decides which kind it is.
+- **Motion Timeout**: How long a PIR-style motion sensor keeps counting in full after it turns off, before the area starts to clear (default 90 seconds). The same time is learned as occupied. Sensors that hold "on" while someone is there, such as most mmWave sensors, are not extended. Which kind a sensor is comes from its device; only where nothing says does its own history decide ([details](../technical/room-tracker.md)).
 - **Sensors covering part of the room / the whole room** (optional): the room tracker learns on its own whether a sensor that holds "on" sees only part of the room, such as a bed or chair pressure sensor. When such a sensor is off, the tracker doesn't take that as the room being empty, only as nobody being in the bed. Leave both lists empty to let it learn; use them to tell it outright, or to correct it if it learns wrong. Both lists can only name sensors from the motion list, and a sensor can't be in both.
 
 ### Step 3: Additional Sensors
@@ -93,7 +93,7 @@ Configure how occupancy is detected and reported:
 | Enable Time Decay           | Toggle whether to enable the [Probability Decay](../features/decay.md) feature                                                              | Enabled          |
 | Decay Half-Life             | How long it takes for probability to reduce by half after activity stops (duration picker)                                                  | Based on purpose |
 | Minimum Prior Override      | The minimum prior probability to use, overriding learned patterns. Set to 0 to disable.                                                    | 0 (disabled)     |
-| Exclude from All Areas      | When enabled, this area won’t contribute to the [All Areas](../features/entities.md#all-areas-aggregation-device) or floor aggregate sensors. Useful for garages, driveways, and outdoor areas. | Disabled |
+| Exclude from All Areas      | When enabled, this area won’t contribute to the [All Areas](../features/entities.md#all-areas-aggregation-device) sensors. It still counts towards its floor. Useful for garages, driveways, and outdoor areas. | Disabled |
 
 This step also includes the [Wasp in Box](../features/wasp-in-box.md) configuration section for single-entry rooms.
 

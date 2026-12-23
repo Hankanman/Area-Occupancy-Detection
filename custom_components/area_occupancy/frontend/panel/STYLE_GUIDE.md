@@ -34,7 +34,7 @@ class AreaOccupancyPanel extends HTMLElement {
 | --- | --- |
 | `hostStyle` | `:host` background, text colour, body font, size and line height |
 | `appBarStyle` | tabs inside the app bar's sub-row, the way Developer tools styles them |
-| `layoutStyle` | `.content`, `.cards`, `.section`, `.section-title`, `.section-intro`, narrow variant |
+| `layoutStyle` | `.content`, `.cards`, `.section`, `.card-header`, `details.help`, `.visually-hidden`, narrow variant |
 | `occupancyStyle` | `.meter`, `.summary`, `.probability-value`, `ha-label.status`, `.drivers`, `.secondary`, `.caption`, `.empty`, `.loading` |
 | `fallbackStyle` | a plain look for HA elements while (or if) they are not defined |
 | `panelStyles` | all five, in cascade order |
@@ -114,15 +114,13 @@ the gap in the companion app. Register the panel with
 
 ```html
 <ha-top-app-bar-fixed>                       <!-- add narrow when narrow -->
-  <div slot="title">Occupancy</div>
-  <ha-tab-group slot="subRow">
+  <ha-tab-group slot="title" class="page-tabs">
     <ha-tab-group-tab slot="nav" panel="overview" active>Overview</ha-tab-group-tab>
     <ha-tab-group-tab slot="nav" panel="learning">Learning</ha-tab-group-tab>
   </ha-tab-group>
   <div class="content">
     <section class="section">
-      <h2 class="section-title">Areas</h2>
-      <p class="section-intro">How likely each area is to be occupied right now.</p>
+      <h2 class="visually-hidden">Areas</h2>
       <div class="cards">
         <ha-card>…</ha-card>
         <ha-card class="span-all">…</ha-card>   <!-- full-width card -->
@@ -137,6 +135,8 @@ the gap in the companion app. Register the panel with
 - A menu button appears on its own when the sidebar is hidden or the screen
   is narrow. Put toolbar buttons in `slot="actionItems"` (`ha-icon-button`
   with `.path` or `ha-button`).
+- The page tabs take the `title` slot: the sidebar already names the page, so
+  a title row would only cost height. `.page-tabs` fits them to the bar.
 - Tabs follow Developer tools: the indicator and active text use
   `--app-header-text-color`, inactive tabs are dimmed, no track line. For
   deep links, wrap the label in `<a href="/area-occupancy/learning">`; the
@@ -145,10 +145,30 @@ the gap in the companion app. Register the panel with
 - `.content` uses the full width of the page: 16px below the app bar (HA's
   settings pages use 28px, which read as dead space under our tabs), 20px
   each side, 28px at the foot. On the Area tab the room tabs come first
-  and are pulled up flush under the page tabs, as a second row. Intros, `.secondary` and `.caption` paragraphs in a card
-  stay at 80ch so prose doesn't run across a wide screen. `.cards` is a grid that fits as many
-  320px-minimum columns as there is room for; `.span-all` makes a card full
-  width.
+  and are pulled up flush under the page tabs, as a second row. `.cards` is a
+  grid that fits as many 320px-minimum columns as there is room for;
+  `.span-all` makes a card full width.
+
+### Words
+
+- **No title that repeats a tab** (the page's, or the room's or section's on
+  the Area tab).
+  Keep it for screen readers: a `.visually-hidden` heading inside the card's
+  content (not before it: HA pads `.card-content` differently when it isn't
+  first).
+- **No description by default.** Keep one, one line long, only where a user
+  would go wrong or lose data without it. Text uses its card's width.
+- **Useful but not needed every time** goes behind the card header's help:
+  `<div class="card-header"><h1 class="card-title">…</h1><span
+  class="header-end"><details class="help" data-key="help-…">…</details></span></div>`
+  (`helpHtml` and `headerHtml` in the panel). A native disclosure, so keyboard
+  and touch both open it; `data-key` keeps it open across refreshes; Escape or
+  a click outside closes it.
+
+### Card headers
+
+One compact header on every card: `--ha-font-size-xl` text, `--ha-space-3`
+above, `--ha-space-2` below, the content following straight on.
 
 ### Narrow mode
 
@@ -158,13 +178,124 @@ the host (see the code above) and on `ha-top-app-bar-fixed`. The CSS then:
 
 - tightens `.content` to 16px top and bottom, 8px each side (cards nearly
   edge to edge, as on HA's mobile dashboards) and the grid gap to 8px;
-- indents `.section-title` and `.section-intro` by 8px to line up with card
-  content;
 - shrinks the drivers' evidence meters to 40px.
 
 The grid drops to one column on its own; that doesn't depend on `narrow`.
 
+### Bottom sheets
+
+On a narrow screen a list or a dialog goes in HA's `ha-bottom-sheet`, through
+`phone-sheet.js`: it is registered on a custom panel page loaded cold (checked
+in 2027.1), modal, and brings Escape, the tap outside, a swipe down, the safe
+area and reduced motion.
+
+- Use it only when `useSheets()` says so; otherwise keep the wide layout. HA's
+  elements aren't a public API.
+- Add a close button of our own, and focus it on `after-show`, not a text box.
+- Its height stops at `70dvh`. Scroll an element inside it
+  (`overflow-y: auto; overscroll-behavior: contain`), under a sticky heading.
+- It is modal, so nothing under it can be pressed or dragged to. To work on the
+  page behind, close it and leave a fixed bar saying what's going on.
+- Make what's in it `inert` while it slides up (and for 400 ms at least), or
+  the second tap of a double tap picks whatever arrives under the finger.
+- Keep as much room under the page as a fixed bar is high: measure it.
+- Don't move an open sheet in the DOM: it stops being modal. Return focus once
+  it has `closed`, as the page takes none before.
+
+### Touch and hover
+
+Wall tablets are touch screens (#1023).
+
+- **Under `(pointer: coarse)`, a control's tap area is at least 44px both
+  ways.** Grow the reach, not the control: an invisible `::after` with
+  `inset: min(0px, calc((100% - 44px) / 2))` on a `position: relative` host.
+  Reaches must not meet, so give the room where controls are close (a row's
+  `min-height`, a wider gap). An `overflow: hidden` parent clips a reach.
+  Nothing changes under a mouse.
+- **Every `:hover` rule goes under `@media (hover: hover)`**, or it sticks
+  after a tap. Focus styles don't.
+- **Tag pills** are as wide as their time, so the shorter one is drawn nearer
+  the front (`--z`; hover never raises one), and a tap anywhere in the row's
+  reach opens the pill nearest the finger (`nearestPill`).
+
+### The Area tab
+
+`area-view.js` draws it (`areaLayoutHtml`): a column with the room's state,
+behaviour and the Settings and Sensors and rooms links, and beside it one
+section at a time (Timeline, the default; Sensors; Typical week; Room tracker;
+Details), chosen by a row of tabs (`role="tablist"`, arrows, Home and End).
+The section chosen stays across rooms and refreshes, and one a room has
+nothing for says so in a line (`emptySection`).
+
+- **The page doesn't scroll** where the screen is 560px tall or more: `fitArea`
+  gives the frame the height left under the app bar (`--area-height`), and
+  `.area-section` is the one scroller, the column only where the screen is too
+  short for it. Shorter (a phone on its side), the page scrolls.
+- **A redraw never replaces a scroller.** `updateArea` keeps the frame, the
+  column and the section, and puts the new cards in their `.area-fill`, which
+  holds its height until they have rendered. A replaced or emptied scroller
+  loses its place, flickers and drops a touch scroll. A change of room or
+  section starts at the top.
+- **Too narrow for two columns** (a panel under about 760px, by container
+  query, so a docked sidebar counts) it stacks and the page scrolls; the tabs
+  wrap.
+- A section's tab is its title: its card heading is only heard, and its help
+  sits at the end of the tabs' row (`_sectionHelp`). The timeline puts its
+  range and help in the row of its other controls (`inSection`), with "Accept
+  all 11" and Now shown only away from now.
+- A strip's name sits over the graph on a card-coloured plate, so it is kept
+  short: the room's name is dropped from it (`stripName`), except where that
+  would make two names in a room read alike. A long one is cut at the start
+  first, keeping the word that tells it from the others and any closing number
+  (`stripLabel`), with `dir="auto"` so right to left doesn't swap the parts.
+  The key and the tooltip have the whole name.
+- Links in: the Overview's "Moments to check" scrolls to "Was this right?";
+  Health opens Sensors for sensor problems, Room tracker for tracker ones.
+- Touch: tabs and links are 44px high on `(pointer: coarse)`; the tabs' hover
+  style only under `(hover: hover)`.
+- Its CSS is `areaViewCss` in `area-view.js`, adopted after the other sheets.
+- The typical week's colours run from 0% to 100% in every room, never
+  stretched to one room's own range.
+
 ## Overview contents
+
+Top to bottom: the summary, the rooms, the home timeline, then the admins'
+links. `overview.js` holds its markup helpers and CSS.
+
+### Summary
+
+One `.fact` per answer (a value and a few words, a link where there is a tab
+for it), in one line: occupied now, agreement, learning progress, and at the
+end the moments to check. A fact that says nothing is left out (learning once
+every room has learned, checks when there are none); the end is where a late
+one lands, so nothing before it moves. Where the card is narrow, `.kind`,
+`.with` and `.more` words are dropped (each fact's full wording is its
+tooltip) and the room's name is cut short. "This month" always stays: touch has
+no tooltip. A phone lines the facts up two by two, each value over its words.
+Values are `dir="ltr"` in effect, so "81–100%" reads the same in any layout.
+
+### Room tiles
+
+Three parts, in the same places whether the room is occupied or clear: name
+and state chip; the figure with what it's doing and why beside it; the meter.
+An occupied tile is tinted and ringed in the occupancy colour, to be seen from
+across a room. `grid-auto-rows: 1fr` and a fixed height for the words
+(`.tile-about`) keep one height per width and text size, whatever the rooms
+are doing. A clear room with no learned hour says nothing.
+
+Door closed and holding are words ahead of why, not more chips. They are never
+cut; the reason after them is shown only where a useful part (6em) fits.
+
+`fitTiles` measures what CSS can't: where a name would be cut the chip shows
+its icon alone, and where the held words can't share a line with an activity,
+the activity makes way. It runs after a redraw has laid out and on resize. On
+a phone the name takes a line, the chip sits beside the figure and why goes
+under the meter.
+
+The summary's two tighter wordings are queried in `em`, so they follow Home
+Assistant's text size.
+
+## Area tab and shared parts
 
 ### Area card: value, status, meter
 
@@ -231,7 +362,7 @@ a 4px, 64px `.meter` (40px when narrow); inactive rows show it in
 
 ### Area timeline
 
-`timeline.js` draws the card at the top of the Area tab: **one graph** on a
+`timeline.js` draws the Area tab's Timeline section: **one graph** on a
 0–100% axis. The probability is the bold `--primary-color` line (the
 theme's accent; a card-coloured halo keeps it readable over the bands)
 above the dashed threshold.
@@ -293,9 +424,80 @@ value, and the key says it is scaled.
 - Its CSS is `timelineCss` in `timeline.js`; the panel adopts it before
   `fallbackStyle`.
 
+#### Neighbouring rooms (Area tab)
+
+`neighbours.js` adds one 14px strip per configured neighbour (#838), after
+the graph, its tag band and its key with the captions, as rows of
+`.timeline`'s own grid, so they share the graph's time axis, window and
+zoom. Occupied takes HA's occupancy colour, clear the plain track, no data
+a hatch. The room's name (a button that opens it) sits beside its strip,
+above it when narrow. Strips are hovered and dragged on as the graph is,
+and the cursor and selection run across them all. Every neighbour gets a
+row, in name order; one no longer configured is skipped, and with none
+there is no section. Their history is a second
+`history/history_during_period` request, made after the graph's own.
+`neighbour-history.js` keeps it: one request at a time per window, and an
+answer for a window no longer on show is dropped. Strips stop at the last
+fetch once it is over two minutes old or the refresh failed; a graph
+frozen by a failed refresh asks for the rooms up to the same moment.
+
+#### Floor plan tab
+
+One frame for every mode (`floor-plan-frame.js`): a 40px row of controls,
+then the plan, then a 280–360px column. Nothing may move or resize the plan
+but a change to the plan itself:
+
+- New controls, panels, notices and questions go in the column (`mid`,
+  `foot`, or the page's `side`, `ask` and `alert` slots), never above or below
+  the plan. It is the only scroller there: nothing in it scrolls by itself. At
+  most one short line of help, for what is picked. Why something wasn't saved
+  is sticky at the top.
+- The mode's way out is **Done**, first in the row.
+- The frame takes the rooms of all floors plus `MARGIN`, the same in every
+  mode but drawing a room (`DRAW_MARGIN`, the one allowed resize), and is scaled to the space, at most `MAX_SCALE`. Under `STACK` px
+  wide, or on a phone on its side, it stacks and the page scrolls; the picked
+  thing's controls stick to the foot.
+- Unzoomed the whole frame always shows: there is no smallest scale. Stacked,
+  it ends within the screen with the page at the top, measured against the
+  small viewport (`svh`) and the safe area, so a collapsing address bar moves
+  nothing (`floor-plan-zoom.js`).
+- Zoom is a larger CSS `zoom` on the floors and a scroll of their boxes, so
+  pointer maths reads the plan's own box. It is kept as a place in metres:
+  redraws, floors and modes show the same spot; leaving the tab forgets it.
+  Stacked and zoomed, the box grows downwards with the plan, as it is pinched,
+  up to what the screen has below it and never under the buttons' 144px. While
+  fingers are down the point between them stays put, even if that leaves room
+  under a plan cut off above. Once a pinch or wheel zoom settles, the plan
+  slides over that room in 180ms (at once with reduced motion; a finger stops
+  it). Buttons, keys and double tap go straight there, and panning can't reach it.
+  A second finger or a pan is never a tap, a hold or a drag. Zoom buttons are
+  44px, hidden with a mouse on a wide screen until zoomed.
+- The skeleton is built once and only its parts are redrawn, so the column's
+  scroll and the slotted content survive.
+- Anything that settles after first paint needs a fixed box (the tabs'
+  `ha-icon`s): `.floors` is observed, but the plan shouldn't have to jump.
+- Names are never under 14px on screen, states never under 12px: drop the
+  state, then shorten the name (`floor-plan-labels.js`). Stacked or by touch,
+  a name with no space even for that is left out (the room keeps its
+  accessible name), and crowded icons shrink to 20px, without their readings,
+  sharing the reach between them.
+- Icons keep off a room's name: the label moves first, then drops its figure;
+  only then are icons drawn aside, to a free place in their own room, never
+  while placing. No stored position changes. A name still covered is drawn
+  again in `svg.names`, above the icons, taking no pointer events.
+- Anything that scrolls is positioned (`.side`, `.floors`, the tray's
+  `.list`): visually hidden text is `absolute`, and without that it escapes
+  the scroller and lengthens the page.
+- A row of controls with nothing in it is collapsed (`nobar`).
+- Hover looks go under `@media (hover: hover)`. Under `(pointer: coarse)`,
+  buttons, device icons, corners and doors get 44px to press (`::after`, or
+  an unseen `.o-reach` shape), looking no different with a mouse.
+- The floor's name is said once: on its tab, or in the row if there are no
+  tabs.
+
 #### Home timeline (Overview)
 
-The same graph at the top of the Overview, for the whole home
+The same graph under the Overview's rooms, for the whole home
 (`area_occupancy/home`: the All Areas device's probability and occupancy
 sensors, and each included area's). The bold line is the home's
 probability, which is the highest of its rooms', so there is no threshold
@@ -306,6 +508,48 @@ same colour, off until chosen in the key, on the graph's own 0–100% axis
 module's `sensors` (`colour`, `percent`, `active_label`, `idle_label`,
 `keep_order`), so the module has no home-specific code. Range, paging and
 series choices are shared with the Area tab's timeline.
+
+With `stripToggles`, the strips' names leave the plot for a column of their
+own at its start, before the 0–100% labels, so no data is under a name and no
+line crosses one. Each is a button that shows or hides the room's band and its
+probability line; the key doesn't name the rooms again. A hidden room keeps its
+slot, with a dashed outline and an eye-off icon, so it comes back where it
+went. Strips are at least 22px high, 30px on `(pointer: coarse)` and 26px on a
+phone (a container under 500px), so a home of many rooms makes a taller plot.
+That is under 44px on purpose: at 44px a dozen rooms filled the screen. On a
+phone the column is also narrower, and a long name is cut at its end ("Living R…"),
+or in the words it shares with another room's start ("M… Bedroom"). The
+plot's width is still the time axis, so hover, drag and zoom read it as before,
+in either direction.
+
+A room's probability line goes with its room. With no room shown, the "Each
+room's probability" key (or a one-room home's own) is disabled.
+
+## Accuracy tab
+
+`accuracy.js` (its own CSS, `accuracyCss`): one card holding one table, a row
+per room, so nine rooms, the headings and one key fit 1280×720 (#1023). Add to
+the fold, not to the row, or the page starts scrolling.
+
+- Row: room (a heading holding the button that opens it), agreement (the
+  household's own tags on a second line under it), the two wrong shares, the
+  month's chart, "Use N%" when a threshold would have done better, and the
+  unfold button. Rows are 48px; `table-layout: fixed` keeps columns still when
+  one unfolds.
+- Fold: scored days, exact minutes, unrated shares, the threshold sentence,
+  "Checked by you", the larger chart and every day as text. Which rows are
+  unfolded is kept in the panel's `_open`, so refreshes leave them.
+- Chart: occupied while empty is above the line, clear while someone was there
+  below it, so the two never rest on colour alone. **Every room shares one
+  scale**, the worst day of either kind, and the key says what it is.
+- Narrow, by the card's width: at 61em or less the threshold in use leaves
+  the row (screen readers still get it); at 50em the chart does too (the
+  unfolded row has it). In em, so HA's larger text does this sooner. Under
+  760px of screen, or 540px of card, rows stack;
+  the table roles are written out so the semantics survive that.
+- The explanation and key sit under the table, so the card starts where the
+  other tabs' do. Column headings are sticky. Text may wrap and rows grow with
+  HA's larger font sizes: no `nowrap` or fixed line heights in a cell.
 
 ### Text, empty, loading, notices
 
@@ -325,6 +569,15 @@ series choices are shared with the Area tab's timeline.
 ```
 
 `.empty` and `.loading` work inside a card or on their own.
+
+## Health contents
+
+Problems first, the learning table last. `health.js` draws one card with a row
+per room that has issues: its name (a link) beside its issues, each a line of
+name, kind and age over its sentence, with any fix at the end. Rooms without
+issues take no space. Where an issue names a sensor, its text is a
+`role="button"` that opens more-info (click, Enter or Space); the fix's button
+is beside it, never inside.
 
 ## Theme variables used
 

@@ -103,6 +103,7 @@ nav:
       - Configuration: getting-started/configuration.md
       - Why AOD: getting-started/why.md
       - Basic Usage: getting-started/basic-usage.md
+      - Works Well With: getting-started/works-well-with.md
   - Features:
       - Purpose: features/purpose.md
       - Sensors: features/sensors.md
@@ -111,6 +112,7 @@ nav:
       - Sensor Likelihoods: features/likelihood.md
       - Sensor Correlation: features/sensor-correlation.md
       - Adjacent Areas and House Context: features/adjacent-areas.md
+      - Floor Plan: features/floor-plan.md
       - Wasp in Box: features/wasp-in-box.md
       - Sleep Presence: features/sleep-presence.md
       - Activity Detection: features/activity-detection.md
@@ -118,6 +120,7 @@ nav:
       - Room Tracker: features/room-tracker.md
       - Decay: features/decay.md
       - Entities: features/entities.md
+      - Occupancy Forecast: features/forecast.md
       - Sensor Health: features/sensor-health.md
       - Services: features/services.md
       - Sharing Your Data: features/sharing-data.md
@@ -136,7 +139,10 @@ nav:
       - Entity Evidence: technical/entity-evidence.md
       - Likelihood Calculation: technical/likelihood-calculation.md
       - Where Learning Is Kept: technical/learning-storage.md
-      - Database Schema (legacy): technical/database-schema.md
+      - Floor Plan Format: technical/floor-plan-format.md
+      - Floor Plan API: technical/floor-plan-api.md
+      - For Integrations and Templates: technical/for-integrations.md
+      - Finding AOD's Entities: technical/entity-lookup.md
       - Pre-Releases: technical/prerelease.md
       - Diagnostics: technical/diagnostics.md
       - Debugging: technical/debug.md

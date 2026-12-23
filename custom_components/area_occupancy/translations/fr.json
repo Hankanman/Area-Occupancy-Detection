@@ -1024,7 +1024,7 @@
             },
             "reset_learning": {
                 "title": "Réinitialiser l'historique appris ?",
-                "description": "Cette action efface l'historique d'occupation appris de la pièce (probabilités a priori, corrélations, intervalles et caches) sans supprimer la pièce ni la configuration de ses capteurs. Le prochain cycle d'analyse reconstruira l'apprentissage à partir des données actuelles de l'enregistreur de Home Assistant.\n\nUtilisez-la si le comportement de la pièce n'est plus à jour (par exemple si son usage a changé, ou si vous avez reconfiguré des capteurs et que l'ancien apprentissage interfère).",
+                "description": "Cette action efface l'historique d'occupation appris de la pièce (probabilités a priori, vraisemblances des capteurs, transitions entre pièces, suivi de pièce et statistiques à long terme) sans supprimer la pièce ni la configuration de ses capteurs. Le prochain cycle d'analyse reconstruira l'apprentissage à partir des données actuelles de l'enregistreur de Home Assistant.\n\nUtilisez-la si le comportement de la pièce n'est plus à jour (par exemple si son usage a changé, ou si vous avez reconfiguré des capteurs et que l'ancien apprentissage interfère).",
                 "menu_options": {
                     "confirm_reset_learning": "Oui, réinitialiser l'apprentissage",
                     "cancel_reset_learning": "Annuler"
@@ -1131,6 +1131,9 @@
             },
             "sleeping": {
                 "name": "Sommeil"
+            },
+            "carried_devices": {
+              "name": "Appareils transportés"
             }
         },
         "sensor": {
@@ -1202,6 +1205,9 @@
             },
             "accuracy": {
                 "name": "Précision"
+            },
+            "occupancy_forecast": {
+                "name": "Prévision d’occupation"
             }
         },
         "number": {
@@ -1221,7 +1227,7 @@
         },
         "purge_area_history": {
             "name": "Purger l'historique de la pièce",
-            "description": "Supprime tout l'historique appris d'une pièce configurée (probabilités a priori, corrélations, intervalles, agrégats, intervalles d'occupation en cache) sans retirer la pièce de l'intégration. À utiliser lorsque le comportement appris d'une pièce n'est plus pertinent et que l'intégration doit tout réapprendre.",
+            "description": "Supprime tout l'historique appris d'une pièce configurée (probabilités a priori, vraisemblances des capteurs, transitions entre pièces, suivi de pièce et statistiques à long terme) sans retirer la pièce de l'intégration. À utiliser lorsque le comportement appris d'une pièce n'est plus pertinent et que l'intégration doit tout réapprendre.",
             "fields": {
                 "area_id": {
                     "name": "Pièce",
@@ -1260,6 +1266,24 @@
                 "area_id": {
                     "name": "Pièce",
                     "description": "Pièce Home Assistant facultative. Si elle est omise, la prévision de toutes les pièces configurées est renvoyée. Les identifiants agrégés (all_areas et floor_[floor_id]) sont également acceptés, mais le sélecteur ne propose que les vraies pièces Home Assistant : passez un identifiant agrégé en mode YAML."
+                }
+            }
+        },
+        "get_forecast": {
+            "name": "Obtenir la prévision d’occupation",
+            "description": "La probabilité apprise que chaque zone soit occupée, heure par heure. Renvoie uniquement des données de réponse.",
+            "fields": {
+                "area_id": {
+                    "name": "Zones",
+                    "description": "Une ou plusieurs zones configurées dans Area Occupancy."
+                },
+                "start": {
+                    "name": "Début",
+                    "description": "La première heure renvoyée est celle qui contient cet instant. Laisser vide pour l’heure suivante."
+                },
+                "end": {
+                    "name": "Fin",
+                    "description": "Les heures commençant à cet instant ou après sont exclues. Au plus 7 jours après le début ; laisser vide pour 24 heures."
                 }
             }
         },
@@ -1352,6 +1376,20 @@
                 "limit": {
                     "name": "Limite",
                     "description": "Nombre de moments à renvoyer."
+                }
+            }
+        },
+        "get_floor_plan": {
+            "name": "Obtenir le plan",
+            "description": "Le plan du logement sous forme de données : étages, pièces, portes, fenêtres, appareils placés et escaliers. Renvoie uniquement des données de réponse.",
+            "fields": {
+                "floor_id": {
+                    "name": "Étage",
+                    "description": "Laisser vide pour tous les étages."
+                },
+                "include_geo": {
+                    "name": "Inclure la position",
+                    "description": "Ajoute la latitude et la longitude du logement, si le plan les contient. Réservé à un administrateur ; jamais pour une automatisation."
                 }
             }
         }

@@ -614,8 +614,8 @@ class TestAreaOccupancyCoordinator:
                 coordinator, "async_save_learned_state", new=AsyncMock()
             ) as mock_save,
             patch.object(
-                coordinator, "async_finish_seeding", new=AsyncMock()
-            ) as mock_finish,
+                coordinator, "async_close_seed_source", new=AsyncMock()
+            ) as mock_close,
             patch(
                 "custom_components.area_occupancy.coordinator.async_track_point_in_time",
                 return_value=None,
@@ -626,9 +626,9 @@ class TestAreaOccupancyCoordinator:
             mock_prior.assert_called_once()
             mock_likelihoods.assert_awaited_once()
             mock_transitions.assert_awaited_once()
-            # What was learned is saved, and the seed database is let go.
+            # What was learned is saved, and what seeding read is let go.
             mock_save.assert_awaited_once()
-            mock_finish.assert_awaited_once()
+            mock_close.assert_awaited_once()
 
     async def test_run_analysis_with_error(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
@@ -780,8 +780,8 @@ class TestAreaOccupancyCoordinator:
         Cancels all three scheduled-work slots: analysis, decay, and
         save. The save slot was missed in the original wiring; without
         cancelling it, an in-flight ``_handle_save_timer`` callback
-        would still fire ``db.save_data`` in the executor pool and
-        reproduce the same shutdown-warning pathway.
+        would still save during shutdown and reproduce the same
+        warning.
         """
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
         analysis_cancel = Mock()
@@ -899,28 +899,26 @@ class TestAreaOccupancyCoordinator:
             await coordinator._handle_save_timer(dt_util.utcnow())
         stores.assert_awaited_once()
 
-    async def test_handle_save_timer_skips_executor_work_when_stopped(
+    async def test_handle_save_timer_skips_the_save_when_stopped(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock
     ) -> None:
-        """Save handler must not dispatch ``db.save_data`` after stop.
+        """Save handler must not save after stop.
 
         The cancellation in ``_on_homeassistant_stop`` covers the
         scheduled-but-not-fired case. This guard covers the "callback
-        already in-flight when stop fires" race — without it, the
-        executor would still run ``db.save_data`` and trip the
-        ``Thread is still running at shutdown`` warning.
+        already in-flight when stop fires" race.
         ``async_shutdown`` does its own final save, so this is safe.
         """
         coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
         coordinator._stop_requested = True
 
         with (
-            patch.object(coordinator.hass, "async_add_executor_job") as mock_executor,
+            patch.object(coordinator, "async_save_stores", new=AsyncMock()) as stores,
             patch.object(coordinator, "_start_save_timer") as mock_rearm,
         ):
             await coordinator._handle_save_timer(dt_util.utcnow())
 
-        mock_executor.assert_not_called()
+        stores.assert_not_awaited()
         mock_rearm.assert_not_called()
 
     async def test_handle_decay_timer_skips_refresh_and_rearm_when_stopped(
@@ -1592,49 +1590,6 @@ class TestAreaOccupancyCoordinator:
         else:
             # Should not raise exception
             test_coordinator._validate_areas_configured()
-
-    async def test_cleanup_removed_area(
-        self,
-        hass: HomeAssistant,
-        coordinator: AreaOccupancyCoordinator,
-    ) -> None:
-        """A removed area's statistics and saved state go with it (#721)."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        coordinator.learned_state.capture(area, {})
-        assert area.statistics_key in coordinator.learned_state.areas
-
-        with (
-            patch.object(area, "async_cleanup", new=AsyncMock()) as mock_cleanup,
-            patch.object(coordinator.prior_statistics, "remove") as prior_remove,
-            patch.object(coordinator.sensor_statistics, "remove") as sensor_remove,
-            patch(
-                "custom_components.area_occupancy.coordinator.dr.async_get"
-            ) as mock_dr_get,
-            patch(
-                "custom_components.area_occupancy.coordinator.er.async_get"
-            ) as mock_er_get,
-        ):
-            mock_device_registry = Mock()
-            mock_device = Mock()
-            mock_device.id = "device_id"
-            mock_device_registry.async_get_device_by_identifier.return_value = (
-                mock_device
-            )
-            mock_dr_get.return_value = mock_device_registry
-            mock_entity_registry = Mock()
-            mock_entity_registry.entities = {}
-            mock_er_get.return_value = mock_entity_registry
-
-            await coordinator._cleanup_removed_area(area_name, area)
-
-            mock_cleanup.assert_called_once()
-            prior_remove.assert_called_once_with(area_name, area.statistics_key)
-            sensor_remove.assert_called_once()
-            mock_device_registry.async_remove_device.assert_called_once_with(
-                "device_id"
-            )
-        assert area.statistics_key not in coordinator.learned_state.areas
 
 
 class TestRunAnalysisStepFailures:

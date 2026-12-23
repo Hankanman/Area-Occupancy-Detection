@@ -466,7 +466,7 @@ def test_time_prior_property(coordinator: AreaOccupancyCoordinator):
         # Initially cache is None
         assert prior._cached_time_priors is None
 
-        # Mock database get_stored_time_priors to return test data.
+        # Fill the cache with test data.
         # Derive "other" slot keys relative to current time so they never collide
         # with the current slot (avoids time-dependent test failures).
         current_day = prior.day_of_week

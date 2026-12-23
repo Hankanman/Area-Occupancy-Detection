@@ -76,13 +76,16 @@ response_variable: forecast
 - `slot_minutes`: Slot resolution in minutes (60)
 - `areas`: Dictionary mapping area name to:
     - `area_id`: The area's Home Assistant area id
-    - `global_prior`: The area's learned area-wide prior (absent on aggregate zones)
+    - `global_prior`: The area's learned area-wide prior; on aggregate zones
+      the zone's own empirical prior (`null` until the first analysis)
     - `slot_minutes`: Slot resolution, echoed per area
     - `current_slot`: the `"day,slot"` key covering *now* — the anchor that
       aligns the live estimate to the weekly grid
-    - `threshold`: the area's occupancy threshold
+    - `threshold`: the area's occupancy threshold (`null` on aggregate zones —
+      a zone has no threshold of its own)
     - `tau_slots`: how many slots the current evidence keeps influencing the
-      forecast, derived from the area's purpose
+      forecast, derived from the area's purpose (`null` on aggregate zones —
+      each member keeps its own persistence)
     - `slots`: `"day,slot"` → **evidence-conditioned** forecast. `day` is
       0=Monday…6=Sunday, `slot` is the hour index
     - `slots_baseline`: `"day,slot"` → the same forecast *without* live evidence
@@ -101,8 +104,8 @@ response_variable: forecast
 | Decide whether to trust a slot at all | `data_points` |
 
 `slots` folds in what the area knows *right now*: at `current_slot` it equals the
-area's `occupancy_probability` exactly, and the lift relaxes back to habit over the
-next few slots. That makes it a forecast **issued at the moment of the call** —
+area's `occupancy_probability` (up to rounding to four decimal places), and the
+lift relaxes back to habit over the next few slots. That makes it a forecast **issued at the moment of the call** —
 two calls a minute apart can differ, by design.
 
 `slots_baseline` is the stable weekly matrix: it only changes when the hourly
@@ -152,6 +155,21 @@ actions:
   `slots` changes continuously, because it tracks the live estimate.
 - A companion Lovelace card visualises the matrix. It ships with the integration and loads on
   every dashboard automatically — see [Time Priors Card](time-priors-card.md).
+
+## `area_occupancy.get_forecast`
+
+Returns the learned probability that one or more areas are occupied, hour by
+hour, for any range up to 7 days. Response only. See
+[Occupancy Forecast](forecast.md) for the fields, the matching sensor and an
+automation.
+
+## `area_occupancy.get_floor_plan`
+
+Returns the home's floor plan as data: floors, rooms, doors and windows, placed
+devices and stairs. Response only, with an optional `floor_id`. The home's
+location is included only when an administrator asks with `include_geo: true`,
+never for an automation. See the [Floor Plan API](../technical/floor-plan-api.md)
+for every field and an example.
 
 ## `area_occupancy.export_config`
 
@@ -212,7 +230,7 @@ data:
     All learned priors, likelihoods and transitions for the selected area are permanently deleted. The integration re-learns on the next analysis cycle (hourly by default), from the recorder's history and then live. Other areas are unaffected.
 
 !!! tip "Resetting everything"
-    To wipe learned history for *every* area, remove the integration entirely (which deletes its statistics, its Stores and the old database file) and reinstall. Use `purge_area_history` when you only want to reset one area.
+    To wipe learned history for *every* area, remove the integration entirely (which deletes its statistics, its Stores and, if there is one, the old database file) and reinstall. Use `purge_area_history` when you only want to reset one area.
 
 ### Resetting from the UI
 

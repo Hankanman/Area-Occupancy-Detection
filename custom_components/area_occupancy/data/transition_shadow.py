@@ -1,26 +1,20 @@
-"""Shadow-mode area transitions learned live, without the database (#603).
+"""Area transitions, learned live (#603).
 
-Adjacency learns which room people go to next from ``db.transitions``,
-which replays each area's occupied intervals out of SQLite every hour.
-The same detection can run as it happens: each area's live ground-truth
-label (:mod:`.ground_truth`) going occupied is a "start" and going empty
-an "end", and :class:`TransitionShadow` applies exactly the database's
-rules to that stream: the same transition and trajectory windows, the same
-adjacency check, 1-hop ``X -> Y`` and 2-hop ``W -> X -> Y`` chains bucketed
-by hour of week, and the same recency half-life.
-
-Shadow-mode contract: counted, persisted and compared daily with the
-database's counts (diagnostics ``transition_shadow``); the adjacency boost
-keeps reading the database snapshot until #603's switch-over.
+Which room people go to next: each area's live ground-truth label
+(:mod:`.ground_truth`) going occupied is a "start" and going empty an "end".
+:class:`TransitionShadow` counts 1-hop ``X -> Y`` and 2-hop ``W -> X -> Y``
+chains between adjacent areas from that stream, bucketed by hour of week,
+with a recency half-life.
 """
 
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import math
-from typing import Any, cast
+from typing import Any, Final, cast
 
 from ..const import (
     ADJACENCY_RECENCY_HALF_LIFE_DAYS,
@@ -29,11 +23,12 @@ from ..const import (
 )
 from ..time_utils import ensure_utc_datetime, to_local
 
-# A conditional next-room share needs this much decayed count behind it
-# before it is compared (a single walk-through is not a distribution).
-TRANSITION_MIN_COUNT = 5.0
+#: Starts the key of an area that isn't configured. No area name has it, so
+#: its counts never merge with those of an area named like its id (#1052).
+UNCONFIGURED: Final = "\0"
+
 # Decayed counts below this are dropped so dead chains do not pile up in
-# storage (far below TRANSITION_MIN_COUNT, so shares are unaffected in practice).
+# storage.
 MIN_KEPT_COUNT = 1e-4
 MAX_RECENT_ENDS = 8
 MAX_DIFF_HISTORY_DAYS = 90
@@ -45,6 +40,12 @@ Counts = dict[str, dict[int, dict[str, float]]]  # "from|mid" -> hour -> to -> n
 def _hour_of_week(ts: datetime) -> int:
     local = to_local(ts)
     return local.weekday() * 24 + local.hour
+
+
+def _total(counts: Counts) -> float:
+    return sum(
+        n for by_hour in counts.values() for t in by_hour.values() for n in t.values()
+    )
 
 
 def _as_count(value: object) -> float | None:
@@ -157,13 +158,13 @@ class TransitionShadowState:
 
     counts: Counts = field(default_factory=dict)
     last_decay: datetime | None = None
-    # Set once the database's counts have been copied in (#500); from then
-    # on these counts drive the adjacency boost instead of the database's.
+    # Set once the recorder's history has been counted in (#500).
     seeded: bool = False
     # Areas currently labelled occupied, and recent "end" events.
     occupied: dict[str, bool] = field(default_factory=dict)
     recent_ends: list[tuple[str, datetime]] = field(default_factory=list)
-    # Daily worst gap to the database's next-room shares, oldest first.
+    # Daily gaps to the old database's shares, from before 2026.12: kept as
+    # diagnostics report them, but nothing adds to them any more.
     diff_history: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -198,7 +199,7 @@ class TransitionShadowState:
 
 
 class TransitionShadow:
-    """Detects area transitions from live labels, as ``db.transitions`` does."""
+    """Detects area transitions from live labels."""
 
     def __init__(self, state: TransitionShadowState | None = None) -> None:
         """Initialize from persisted state (or empty)."""
@@ -226,20 +227,62 @@ class TransitionShadow:
                     del state.counts[chain]
         state.last_decay = now
 
+    def areas(self) -> set[str]:
+        """Every area the counts and the detector's memory mention."""
+        state = self.state
+        found = {*state.occupied, *(area for area, _ in state.recent_ends)}
+        for chain, by_hour in state.counts.items():
+            found.update(chain.split("|"))
+            found.update(to for tos in by_hour.values() for to in tos)
+        return found - {""}
+
+    def rekey(self, key_of: Callable[[str], str | None]) -> None:
+        """Rename every area, adding counts that land on the same one.
+
+        An area ``key_of`` gives ``None`` for is dropped.
+        """
+        state = self.state
+        counts: Counts = {}
+        for chain, by_hour in state.counts.items():
+            from_area, _, mid_area = chain.partition("|")
+            new_from = key_of(from_area)
+            new_mid = key_of(mid_area) if mid_area else ""
+            if new_from is None or new_mid is None:
+                continue
+            for hour, tos in by_hour.items():
+                for to_area, n in tos.items():
+                    if (to_key := key_of(to_area)) is None:
+                        continue
+                    target = counts.setdefault(f"{new_from}|{new_mid}", {})
+                    row = target.setdefault(hour, {})
+                    row[to_key] = row.get(to_key, 0.0) + n
+        state.counts = counts
+        state.occupied = {
+            key: v for a, v in state.occupied.items() if (key := key_of(a)) is not None
+        }
+        state.recent_ends = [
+            (key, t) for a, t in state.recent_ends if (key := key_of(a)) is not None
+        ]
+
     def seed(self, counts: Counts, now: datetime) -> None:
-        """Replace the counts with ones learned elsewhere (the database), once.
+        """Replace the counts with ones from the recorder's history, once.
 
         ``counts`` must be decayed up to ``now``; decay carries on from there.
+        Both cover the time up to now, so whichever holds more is kept: live
+        counts can go back further than the recorder does.
         """
-        self.state.counts = {
-            chain: {hour: dict(tos) for hour, tos in by_hour.items()}
-            for chain, by_hour in counts.items()
-        }
-        self.state.last_decay = ensure_utc_datetime(now)
+        now = ensure_utc_datetime(now)
+        self._decay(now)
+        if _total(counts) >= _total(self.state.counts):
+            self.state.counts = {
+                chain: {hour: dict(tos) for hour, tos in by_hour.items()}
+                for chain, by_hour in counts.items()
+            }
+            self.state.last_decay = now
         self.state.seeded = True
 
     def forget_area(self, area_name: str) -> None:
-        """Drop every chain through a removed area, as its database rows go."""
+        """Drop every chain through a removed area."""
         state = self.state
         for chain in list(state.counts):
             from_area, _, mid_area = chain.partition("|")
@@ -297,7 +340,7 @@ class TransitionShadow:
         )
 
         # Ends first, so an area emptying in the same tick another fills
-        # is a candidate "from" for it (the database orders by timestamp).
+        # is a candidate "from" for it.
         for area_name, label in labels.items():
             if state.occupied.get(area_name, False) and not label:
                 if ends and ends[-1][0] == area_name:
@@ -330,78 +373,3 @@ class TransitionShadow:
 
         state.occupied = dict(labels)
         state.recent_ends = list(ends)
-
-    @staticmethod
-    def _shares(counts: Counts) -> dict[str, dict[str, float]]:
-        """Next-room shares per chain, pooled over all hours of the week."""
-        shares: dict[str, dict[str, float]] = {}
-        for chain, by_hour in counts.items():
-            totals: dict[str, float] = {}
-            for tos in by_hour.values():
-                for to_area, n in tos.items():
-                    totals[to_area] = totals.get(to_area, 0.0) + n
-            total = sum(totals.values())
-            if total >= TRANSITION_MIN_COUNT:
-                shares[chain] = {t: n / total for t, n in totals.items()}
-        return shares
-
-    def compare(self, db_counts: Counts) -> dict[str, Any]:
-        """Compare next-room shares with the database's.
-
-        Returns:
-            Per chain both share maps, and ``max_diff``: the largest gap in
-            any next room's share where both sides have enough data.
-        """
-        live = self._shares(self.state.counts)
-        db = self._shares(db_counts)
-        chains: dict[str, dict[str, Any]] = {}
-        diffs: list[float] = []
-        for chain in sorted(set(live) | set(db)):
-            row: dict[str, Any] = {"live": live.get(chain), "db": db.get(chain)}
-            if chain in live and chain in db:
-                gap = max(
-                    (
-                        abs(live[chain].get(t, 0.0) - db[chain].get(t, 0.0))
-                        for t in set(live[chain]) | set(db[chain])
-                    ),
-                    default=0.0,
-                )
-                row["diff"] = round(gap, 4)
-                diffs.append(gap)
-            chains[chain] = row
-        return {"chains": chains, "max_diff": max(diffs, default=None)}
-
-    def record_divergence(self, day: str, max_diff: float | None) -> None:
-        """Fold a day's worst gap into the daily history (last 90 entries)."""
-        diff = _as_count(max_diff)
-        new_day = _parse_day(day)
-        if diff is None or new_day is None:
-            return
-        history = self.state.diff_history
-        last_day = _parse_day(history[-1]["date"]) if history else None
-        if last_day == new_day:
-            history[-1]["max_diff"] = max(history[-1]["max_diff"], diff)
-            return
-        if last_day is not None and new_day < last_day:
-            return  # Out-of-order day; keep the history sorted.
-        history.append({"date": day, "max_diff": diff})
-        del history[:-MAX_DIFF_HISTORY_DAYS]
-
-    def days_within_tolerance(self, tolerance: float) -> int:
-        """Consecutive most-recent days whose worst gap stayed in tolerance.
-
-        A missing day (no comparison recorded) ends the streak.
-        """
-        streak = 0
-        expected: date | None = None
-        for entry in reversed(self.state.diff_history):
-            day = _parse_day(entry.get("date"))
-            if day is None or (expected is not None and day != expected):
-                break
-            if entry.get("max_diff", math.inf) > tolerance:
-                break
-            streak += 1
-            if day == date.min:
-                break
-            expected = day - timedelta(days=1)
-        return streak

@@ -17,8 +17,6 @@ from homeassistant.util import dt as dt_util
 
 from ..const import (
     DEFAULT_BUTTON_PULSE_DURATION,
-    MAX_WEIGHT,
-    MIN_WEIGHT,
     SLEEP_PRESENCE_HALF_LIFE,
     get_sensor_type_mapping,
 )
@@ -27,7 +25,6 @@ from ..utils import map_binary_state_to_semantic
 from .decay import Decay
 from .entity_type import (
     BINARY_INPUT_TYPES,
-    DEFAULT_TYPES,
     AnalysisStatus,
     CorrelationType,
     EntityType,
@@ -39,7 +36,6 @@ from .types import GaussianParams
 
 if TYPE_CHECKING:
     from ..coordinator import AreaOccupancyCoordinator
-    from ..db import AreaOccupancyDB as DB
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -157,8 +153,8 @@ class Entity:
     correlation_type: str | None = None
     correlation_coefficient: float | None = None
     # Where the learned likelihoods came from: "statistics" once an analysis
-    # has learned them, "database" while they are still the old database's
-    # carried over by the upgrade (#721), "none" before anything.
+    # has learned them, "none" before anything ("database" may still be
+    # restored for a home whose upgrade to 2026.12 never finished).
     likelihood_source: str = "none"
     # Set by the health check when this sensor is flagged stuck active and
     # the user hasn't ignored the repair: the start of the stuck stretch.
@@ -976,191 +972,6 @@ class EntityFactory:
             )
         return self._sleep_override_provider
 
-    def create_from_db(self, entity_obj: DB.Entities) -> Entity:
-        """Create entity from storage data.
-
-        Args:
-            entity_obj: SQLAlchemy Entities object from database
-
-        Returns:
-            Entity: Properly constructed Entity object with Python types
-
-        Raises:
-            ValueError: If required fields are missing or invalid
-            TypeError: If type conversion fails
-        """
-        # Convert SQLAlchemy objects to Python types using to_dict()
-        # This ensures we get proper Python types rather than SQLAlchemy Column objects
-        entity_data = entity_obj.to_dict()
-
-        # Extract and validate required string fields
-        entity_id = str(entity_data["entity_id"])
-        entity_type_str = str(entity_data["entity_type"])
-
-        if not entity_id:
-            raise ValueError("Entity ID cannot be empty")
-        if not entity_type_str:
-            raise ValueError("Entity type cannot be empty")
-
-        # Convert numeric fields with validation
-        try:
-            db_weight = float(entity_data["weight"])
-            prob_given_true = float(entity_data["prob_given_true"])
-            prob_given_false = float(entity_data["prob_given_false"])
-        except (TypeError, ValueError) as e:
-            raise TypeError(f"Failed to convert numeric fields: {e}") from e
-
-        # Convert boolean field
-        is_decaying = bool(entity_data["is_decaying"])
-
-        # Handle datetime fields - ensure they're proper Python datetime objects
-        decay_start = entity_data["decay_start"]
-        last_updated = entity_data["last_updated"]
-
-        # Validate datetime objects are timezone-aware
-        if decay_start is not None:
-            decay_start = to_utc(decay_start)
-
-        if last_updated is not None:
-            last_updated = to_utc(last_updated)
-
-        # Convert evidence field - handle None case
-        previous_evidence = entity_data["evidence"]
-        if previous_evidence is not None:
-            previous_evidence = bool(previous_evidence)
-
-        # Create the entity type directly
-        input_type = InputType(entity_type_str)
-
-        # Extract overrides from config
-        config_weight = None
-        active_states = None
-        active_range = None
-
-        weights = getattr(self.config, "weights", None)
-        if weights:
-            weight_key = _WEIGHT_KEY_FOR_INPUT_TYPE.get(input_type, input_type.value)
-            weight_attr = getattr(weights, weight_key, None)
-            if weight_attr is not None:
-                config_weight = weight_attr
-
-        sensor_states = getattr(self.config, "sensor_states", None)
-        if sensor_states:
-            states_attr = getattr(sensor_states, input_type.value, None)
-            if states_attr is not None:
-                active_states = states_attr
-
-        range_config_attr = f"{input_type.value}_active_range"
-        range_attr = getattr(self.config, range_config_attr, None)
-        if range_attr is not None:
-            active_range = range_attr
-
-        entity_type = EntityType(
-            input_type,
-            weight=config_weight,
-            active_states=active_states,
-            active_range=active_range,
-        )
-
-        # DB weight should take priority over configured default
-        try:
-            if MIN_WEIGHT <= db_weight <= MAX_WEIGHT:
-                entity_type.weight = db_weight
-        except TypeError, ValueError:
-            # Weight is invalid, keep the default from EntityType initialization
-            pass
-
-        # Motion sensors use configured likelihoods (user-configurable per area)
-        # Do not use learned likelihoods from database for motion sensors
-        if input_type == InputType.MOTION:
-            # Get configured values from area config, fall back to defaults if not configured
-            motion_prob_given_true = getattr(
-                self.config.sensors,
-                "motion_prob_given_true",
-                DEFAULT_TYPES[InputType.MOTION]["prob_given_true"],
-            )
-            motion_prob_given_false = getattr(
-                self.config.sensors,
-                "motion_prob_given_false",
-                DEFAULT_TYPES[InputType.MOTION]["prob_given_false"],
-            )
-            prob_given_true = float(motion_prob_given_true)
-            prob_given_false = float(motion_prob_given_false)
-            _LOGGER.debug(
-                "Using configured likelihoods for motion sensor %s: prob_given_true=%.2f, prob_given_false=%.2f",
-                entity_id,
-                prob_given_true,
-                prob_given_false,
-            )
-
-        # Create decay object
-        # Sleep sensors use a very long half-life (persistent presence)
-        half_life = self.config.decay.half_life
-        # If half_life is 0, resolve from purpose
-        if half_life == 0:
-            half_life = get_default_decay_half_life(self.config.purpose)
-
-        area = self.coordinator.areas.get(self.area_name)
-        is_sleep = area and area.sleep_entity_id == entity_id
-        if is_sleep:
-            half_life = SLEEP_PRESENCE_HALF_LIFE
-
-        # Get sleep settings from integration config
-        # For SLEEP entities, bypass sleeping semantics
-        if is_sleep:
-            purpose_for_decay = None
-            sleep_start = None
-            sleep_end = None
-            sleep_override_provider = None
-        else:
-            sleep_start = getattr(
-                self.coordinator.integration_config, "sleep_start", None
-            )
-            sleep_end = getattr(self.coordinator.integration_config, "sleep_end", None)
-            purpose_for_decay = getattr(self.config, "purpose", None)
-            # Only Sleeping-purpose areas consult the sleep sensor (Decay
-            # returns early for any purpose without an awake_half_life).
-            sleep_override_provider = (
-                self._create_sleep_override_provider()
-                if purpose_for_decay == AreaPurpose.SLEEPING
-                else None
-            )
-
-        decay = Decay(
-            half_life=half_life,
-            is_decaying=is_decaying,
-            decay_start=decay_start,
-            purpose=purpose_for_decay,
-            sleep_start=sleep_start,
-            sleep_end=sleep_end,
-            sleep_override_provider=sleep_override_provider,
-        )
-
-        # Set default analysis_error based on entity type
-        # Motion and Sleep sensors are excluded from correlation analysis
-        analysis_error = (
-            AnalysisStatus.MOTION_EXCLUDED
-            if input_type in (InputType.MOTION, InputType.SLEEP)
-            else AnalysisStatus.NOT_ANALYZED
-        )
-
-        return Entity(
-            entity_id=entity_id,
-            type=entity_type,
-            prob_given_true=prob_given_true,
-            prob_given_false=prob_given_false,
-            decay=decay,
-            hass=self.coordinator.hass,
-            last_updated=last_updated,
-            previous_evidence=previous_evidence,
-            analysis_error=analysis_error,
-            button_pulse_duration=getattr(
-                self.config.sensors,
-                "button_pulse_duration",
-                DEFAULT_BUTTON_PULSE_DURATION,
-            ),
-        )
-
     def create_from_config_spec(self, entity_id: str, input_type: str) -> Entity:
         """Create entity from configuration specification."""
         # Create the entity type directly
@@ -1320,6 +1131,11 @@ class EntityFactory:
         sleep_sensors = self.config.sensors.get_sleep_sensors(self.coordinator)
         for entity_id in sleep_sensors:
             specs[entity_id] = InputType.SLEEP.value
+
+        # AOD's own carried-devices sensor, once it has registered (#1075).
+        area = self.coordinator.areas.get(self.area_name)
+        if carried := getattr(area, "carried_entity_id", None):
+            specs[carried] = InputType.CARRIED_DEVICES.value
 
         return specs
 

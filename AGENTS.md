@@ -72,7 +72,6 @@ persist, or learned values coming out pinned.
 ```bash
 scripts/harness profiles                      # what can be built: family (default), couple, home, minimal
 scripts/harness new                           # the family's nine-room house, 14 days lived through HA (backfill), started
-scripts/harness new --seed-db                 # the same in seconds: history written straight into the DB
 scripts/harness new --entry-version 18        # seed a pre-subentry entry so startup migrates
 scripts/harness new --name rel --with aod@latest   # the newest release instead of this checkout (@pre, @<tag>, @ref:next)
 scripts/harness new --name showcase --profile family --days 30 --detach  # a month, for the Occupancy page (family has a TV on a timer, a dropping-out and a stuck sensor)
@@ -112,7 +111,7 @@ The integration uses a **single-instance coordinator architecture** that manages
 
 ```
 AreaOccupancyCoordinator (global singleton)
-├── AreaOccupancyDB (SQLite database with SQLAlchemy)
+├── Statistics and Stores (what has been learned)
 ├── IntegrationConfig (global settings)
 └── areas: dict[str, Area]
     └── Area (per-room instance)
@@ -134,28 +133,23 @@ AreaOccupancyCoordinator (global singleton)
 - **Decay**: Gradual probability reduction when no new evidence arrives
 - Result: A probability (1-99%) that updates continuously
 
-**Database Architecture**: SQLite with SQLAlchemy ORM, organized in modules:
-- `db/core.py`: Database initialization and session management
-- `db/schema.py`: SQLAlchemy table definitions (Areas, Entities, Intervals, Aggregates, etc.)
-- `db/operations.py`: CRUD operations for entities and intervals
-- `db/aggregation.py`: Time-series aggregation (hourly, daily, weekly, monthly)
-- `db/correlation.py`: Statistical correlation analysis between sensors and occupancy
-- `db/queries.py`: Complex queries for occupied intervals and cache management
-- `db/sync.py`: Import entity states from Home Assistant recorder
-- `db/maintenance.py`: Health checks, pruning, backups
+**Where Learning Is Kept**: hourly totals in Home Assistant's long-term statistics, live state and results in JSON Stores (see `docs/docs/technical/learning-storage.md`). The old SQLite database (`area_occupancy.db`) went in 2027.1.1 (#721): nothing reads it, and only removing the integration deletes it.
+- `data/occupancy_statistics.py`, `data/prior_statistics.py`: occupied and observed time per hour, and the priors computed from them
+- `data/likelihood_statistics.py`, `data/sensor_statistics.py`: each sensor's hourly sums, and the likelihoods computed from them
+- `data/statistics_store.py`: reading and writing the recorder's statistics
+- `data/learned_state.py`: the Store that restores priors, likelihoods, decay and evidence at startup
+- `recorder_seed.py`: seeds a new area or sensor from the recorder's history
 
-**Analysis Pipeline**: Every hour (configurable), the coordinator runs 13 steps in order:
-1. Sync states from recorder → import recent entity state changes
-2. Database health check and pruning → validate integrity, remove old data
-3. Sensor health check → per-entity anomalies raised as HA repair issues
-4. Populate occupied intervals cache → identify when areas were occupied
-5. Interval aggregation → daily/weekly/monthly summaries
-6. Numeric aggregation → environmental sensor sample rollups
-7. Recalculate priors → update learned probabilities from historical data
-8. Correlation analysis → identify sensor relationships with occupancy
-9. Transition learning → record adjacent-area movement chains (adjacency feature)
-10. Pipeline health check → per-area calculation anomalies as repair issues
-11-13. Save, refresh coordinator, save again → persist and publish changes
+**Analysis Pipeline**: Every hour, `run_full_analysis()` runs 9 steps in order. A step that fails is logged and the rest still run:
+1. Sensor health check → per-entity anomalies raised as HA repair issues
+2. Recalculate priors → areas and zones, from long-term statistics
+3. Learn likelihoods → each sensor against the area's occupied time
+4. Seed transitions → once, adjacent-area movement from the recorder's history
+5. Shadow metrics → accuracy against the ground truth, learned fusion weights
+6. Learn activities → fit the detected-activity model
+7. Pipeline health check → per-area calculation anomalies as repair issues
+8. Refresh coordinator → publish the new probabilities
+9. Save the learned state
 
 ### Critical Files
 
@@ -167,9 +161,8 @@ AreaOccupancyCoordinator (global singleton)
 - `data/config.py`: Configuration management for both integration-level and area-level settings
 - `data/decay.py`: Time-based probability decay implementation
 - `data/purpose.py`: Room purpose definitions (social, work, sleep, etc.) with default decay settings
-- `data/adjacency.py` + `data/trajectory.py` + `db/transitions.py`: Adjacent-areas transition learning — Bayesian boost and decay modifier from learned room-to-room movement
-- `db/core.py`: Database initialization, connection management
-- `db/correlation.py`: Statistical analysis of sensor-occupancy relationships (660+ lines)
+- `data/adjacency.py` + `data/trajectory.py` + `data/transition_shadow.py`: Adjacent-areas transition learning — Bayesian boost and decay modifier from learned room-to-room movement
+- `recorder_seed.py`, `data/prior_statistics.py`, `data/sensor_statistics.py`: What is learned and where it is kept
 - `utils.py`: Sigmoid/logit-space probability calculations, state mapping utilities
 
 ### Configuration Flow
@@ -192,31 +185,42 @@ The integration uses Home Assistant's config flow with a **subentry-per-area arc
 
 **Timers**:
 - **Decay timer**: Every 10 seconds, refreshes if any area has decay enabled
-- **Analysis timer**: Every hour, runs full analysis pipeline (sync, aggregate, correlate, learn)
-- **Save timer**: Every 10 minutes, persists data to database
+- **Analysis timer**: Every hour, runs the full analysis pipeline
+- **Save timer**: Every 10 minutes, saves the Stores
 
 ### Testing Architecture
 
 Tests use `pytest-homeassistant`, Home Assistant's official test package (its version must match the `homeassistant` pin), with extensive mocking:
-- `tests/conftest.py`: Shared fixtures for Home Assistant, coordinator, database
+- `tests/conftest.py`: Shared fixtures for Home Assistant and the coordinator
 - Coverage: 85% enforced in CI (`fail_under` in pyproject.toml); aim for 90%+ on core calculation modules
-- Tests organized by component: area, coordinator, db, entities, config flow, etc.
+- Tests organized by component: area, coordinator, statistics, entities, config flow, etc.
 - Mock Home Assistant services, entity states, recorder data
 - Use `pytest-cov` for coverage reporting
 - `tests/test_harness_aod.py` covers the AOD plugin and tooling (the core's
   own tests live in ha-harness). The instance-level checks run through
   `scripts/harness verify`, not pytest
+- The frontend has its own tests in `tests/frontend/`, run with
+  `node --test tests/frontend/` (also in CI)
+
+## Dependency Rules
+
+- No runtime npm dependencies.
+- Third-party code copied into the repo keeps its LICENSE, records the
+  upstream commit SHA it came from and a short review note, and is updated only
+  by a deliberate PR.
+- Every `uses:` in a workflow is pinned to a full commit SHA, with the version
+  (or branch) in a trailing comment. Dependabot keeps the pins up to date.
 
 ## Important Development Notes
 
-### Database Operations
+### Recorder Reads
 
-All database operations must be run in executor to avoid blocking the event loop:
+Reading the recorder's history or statistics blocks, so it runs in the recorder's own executor, never in the event loop:
 ```python
-await self.hass.async_add_executor_job(self.db.save_data)
+await get_instance(hass).async_add_executor_job(read)
 ```
 
-Database sessions are managed with context managers. Never hold sessions across async boundaries.
+The recorder raises `SQLAlchemyError` when a read fails; catch it and keep the last learned values.
 
 ### Configuration Migrations
 
@@ -226,7 +230,7 @@ When updating `CONF_VERSION`, implement migration in `migrations.py`. Migrations
 - Log migration steps
 - Be idempotent (safe to run multiple times)
 
-`CONF_VERSION` (config-entry format) and `DB_SCHEMA_VERSION` (SQLite schema stamp, both in `const.py`) are independent. Bumping `CONF_VERSION` never touches the database. Bumping `DB_SCHEMA_VERSION` makes `db/maintenance.py` delete and recreate the database, wiping all learned history, so only do it for an incompatible schema change; a new *table* goes through `Base.metadata.create_all(checkfirst=True)` with no bump. A new *column* on an existing table does not: `create_all` only creates missing tables and leaves existing ones untouched, so an upgraded install keeps the old columns and later queries fail. Adding a column needs either an explicit `ALTER TABLE` migration or a `DB_SCHEMA_VERSION` bump, which costs the user their learned history.
+`CONF_VERSION` is the config-entry format only: bumping it never touches what has been learned. The Stores have their own format; a key added to one must be optional when read, and an older version must still be able to read what a newer one writes.
 
 ### Entity Evidence
 
@@ -240,7 +244,7 @@ This prevents unnecessary coordinator refreshes and ensures decay works correctl
 ### Time Handling
 
 The integration uses timezone-aware datetimes throughout:
-- Store UTC in database: `to_utc(dt)` from `time_utils.py`
+- Store and compare in UTC: `to_utc(dt)` from `time_utils.py`
 - Convert to local for bucketing/display: `to_local(dt, timezone)`
 - Time priors are bucketed by local time (day-of-week, hour) for accurate pattern learning
 
@@ -250,9 +254,8 @@ The integration uses timezone-aware datetimes throughout:
 
 ### Performance Considerations
 
-- Occupied intervals cache is validated before queries (hourly refresh)
-- Aggregations only process new data since last run
-- Database retention policies automatically prune old data
+- Nothing slow runs per tick: totals are counted in memory, and only completed hours are written
+- The analysis reads hourly rows, not raw states; raw history is only read to seed a new series
 - Correlation analysis requires minimum 50 samples for reliability
 
 ### Issues Before Pull Requests
@@ -292,7 +295,7 @@ Pre-commit runs ruff formatting and linting automatically. If it fails:
 ### Code Style
 
 - Use ruff for formatting and linting (matches Home Assistant core standards)
-- basedpyright type-checks `custom_components/area_occupancy` (config in `pyproject.toml`, recommended mode, `db/` excluded because it goes in 2026.12.1). Findings that existed when it was added are in `.basedpyright/baseline.json`, so only new ones fail. Fix some and shrink the baseline with `uv run basedpyright --writebaseline`; don't add suppressions to hide new findings. `Any` is allowed, as in Home Assistant's own APIs.
+- basedpyright type-checks `custom_components/area_occupancy` (config in `pyproject.toml`, recommended mode). Findings that existed when it was added are in `.basedpyright/baseline.json`, so only new ones fail. Fix some and shrink the baseline with `uv run basedpyright --writebaseline`; don't add suppressions to hide new findings. `Any` is allowed, as in Home Assistant's own APIs.
 - Full type annotations required
 - The dev/test environment runs Python 3.14 (`.python-version`, required by the pinned `homeassistant` test dependency). Shipped code must import on the Python of the oldest supported HA: `hacs.json`'s minimum, HA 2026.11.0, needs 3.14, so `[tool.ruff] target-version = "py314"` (and PEP 758's unparenthesised `except`) is safe. Lowering the HA minimum below a 3.14-only release means lowering the target too
 - Google-style docstrings for public APIs
@@ -309,8 +312,7 @@ Pre-commit runs ruff formatting and linting automatically. If it fails:
 4. Add configuration keys to `const.py` (e.g., `CONF_NEW_TYPE_SENSORS`)
 5. Update config flow in `config_flow.py` to allow sensor selection
 6. Add weight configuration (e.g., `CONF_WEIGHT_NEW_TYPE`)
-7. Update database schema if needed (add correlation tracking)
-8. Write tests
+7. Write tests
 
 ### Modifying Probability Calculation
 
@@ -321,19 +323,17 @@ Pre-commit runs ruff formatting and linting automatically. If it fails:
 5. Update tests in `tests/test_utils.py` or similar
 6. Ensure 100% coverage for calculation changes
 
-### Debugging Database Issues
+### Debugging Learning Issues
 
-Enable debug logging in Home Assistant's `configuration.yaml`:
+Download the diagnostics first: `storage`, and each area's `prior_statistics` and `sensor_statistics`, say what has been seeded and written. Enable debug logging in Home Assistant's `configuration.yaml`:
 ```yaml
 logger:
   default: info
   logs:
     custom_components.area_occupancy: debug
-    custom_components.area_occupancy.db: debug
 ```
 
 Check for:
-- Failed integrity checks (indicates schema issues)
-- Long-running queries (check indexes)
-- Pruning failures (retention policy issues)
-- Correlation analysis errors (insufficient data)
+- `Step N: … FAILED` lines, with a traceback
+- `Prior for area … deferred`: not enough observed time yet
+- A sensor's `analysis_error` (insufficient data)

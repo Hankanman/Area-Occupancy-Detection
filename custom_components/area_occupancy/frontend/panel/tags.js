@@ -68,6 +68,30 @@ export function tagSummary(tag) {
   return acts.length ? `${head} · ${acts.join(", ")}` : head;
 }
 
+/** The shorter a pill, the nearer the front, so none is buried (#1023). */
+const depth = (width) => 1001 - Math.round(width * 10);
+
+/** Half a finger, in px. */
+const REACH = 22;
+
+/**
+ * Which of the pills (their screen boxes) a finger at `x` means, or -1 for
+ * none within reach. A narrow one counts from its middle and a wide one from
+ * half a finger inside its ends, so a short pill keeps a share beside a long
+ * one, and two short ones split what is between them.
+ */
+export function nearestPill(boxes, x) {
+  let best = -1;
+  let near = Infinity;
+  boxes.forEach(({ left, right }, i) => {
+    if (x < left - REACH || x > right + REACH) return;
+    const inset = Math.min((right - left) / 2, REACH);
+    const d = Math.abs(x - Math.min(right - inset, Math.max(left + inset, x)));
+    if (d < near) [best, near] = [i, d];
+  });
+  return best;
+}
+
 /**
  * The band of tags under the time axis, over the window `start`..`end`
  * (epoch ms). Each tag is a button that opens it; a moment is a narrow mark.
@@ -88,7 +112,7 @@ export function tagRowHtml(tags, start, end, now = Date.now(), suggestions = [])
         ? ` · AOD ${Math.round(s.confidence * 100)}% sure` : "";
       return `<button type="button" class="tag-pill suggested ${s.occupied ? "occupied" : "clear"}${unsure ? " unsure" : ""}"
         data-suggestion="${i}" title="Suggested: ${escape(tagSummary(s))}${confidence}. Click to accept or correct."
-        style="inset-inline-start: ${left.toFixed(3)}%; width: max(6px, ${width.toFixed(3)}%)">
+        style="inset-inline-start: ${left.toFixed(3)}%; width: max(6px, ${width.toFixed(3)}%); --z: ${depth(width)}">
         <span>${escape(label)}</span></button>`;
     })
     .join("");
@@ -104,7 +128,7 @@ export function tagRowHtml(tags, start, end, now = Date.now(), suggestions = [])
       const open = tag.end ? "" : " open";
       return `<button type="button" class="tag-pill ${tag.occupied ? "occupied" : "clear"}${open}"
         data-tag-id="${escape(tag.id)}" title="${escape(label)}${tag.note ? ` — ${escape(tag.note)}` : ""}"
-        style="inset-inline-start: ${left.toFixed(3)}%; width: max(6px, ${width.toFixed(3)}%)">
+        style="inset-inline-start: ${left.toFixed(3)}%; width: max(6px, ${width.toFixed(3)}%); --z: ${depth(width)}">
         <span>${escape(label)}</span></button>`;
     })
     .join("");
@@ -382,7 +406,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
   padding: 2px var(--ha-space-2, 8px); color: var(--primary-color, #009ac7); background: none;
   border: 1px solid var(--divider-color, #0000001f); border-radius: var(--ha-border-radius-pill, 9999px);
 }
-.snap:hover { border-color: var(--primary-color, #009ac7); }
+@media (hover: hover) { .snap:hover { border-color: var(--primary-color, #009ac7); } }
 .context { margin-block-end: var(--ha-space-4, 16px); }
 .context:empty { display: none; }
 .context .field { font-weight: var(--ha-font-weight-medium, 500); display: block; margin-block-end: var(--ha-space-1, 4px); }
@@ -501,8 +525,8 @@ class TagEditor extends HTMLElement {
       ? ` AOD was ${Math.round(suggestion.confidence * 100)}% sure of the activity.` : "";
     const title = editing ? "Edit tag" : suggestion ? "Suggested tag" : "Tag a period";
     const intro = suggestion
-      ? `What AOD detected in ${escape(this._areaName)}.${escape(sure)} Accept it if it's right, or change it first.`
-      : `What really happened in ${escape(this._areaName)}. Tags are kept to check AOD against; they never change its occupancy.`;
+      ? `Detected in ${escape(this._areaName)}.${escape(sure)}`
+      : `${escape(this._areaName)}. Tags never change its occupancy.`;
     const saveLabel = suggestion ? (this._corrected() ? "Save correction" : "Accept") : "Save";
     const offered = this._activities.filter((a) => this._showAll || a.suggested || d.activities.includes(a.id));
     const hiddenCount = this._activities.length - offered.length;
@@ -845,7 +869,7 @@ if (!customElements.get("aod-tag-editor")) customElements.define("aod-tag-editor
 /** The tag band and the drag selection, inside the timeline card. */
 export const tagsCss = `
 .tag-row {
-  position: relative; height: 24px; margin-block-start: var(--ha-space-1, 4px);
+  position: relative; isolation: isolate; height: 24px; margin-block-start: var(--ha-space-1, 4px);
   border-radius: var(--ha-border-radius-sm, 4px);
   background: color-mix(in srgb, var(--divider-color, #0000001f) 35%, transparent);
 }
@@ -855,7 +879,7 @@ export const tagsCss = `
   color: var(--secondary-text-color, #5e5e5e);
 }
 .tag-pill {
-  position: absolute; inset-block: 2px; box-sizing: border-box; overflow: hidden;
+  position: absolute; z-index: var(--z); inset-block: 2px; box-sizing: border-box; overflow: hidden;
   display: flex; align-items: center; padding: 0 var(--ha-space-1, 4px);
   font: inherit; font-size: 11px; text-align: start; white-space: nowrap; cursor: pointer;
   color: var(--primary-text-color, #141414);
@@ -869,9 +893,15 @@ export const tagsCss = `
 .tag-pill.open { border-inline-end-style: dashed; }
 .tag-pill.suggested { border-style: dashed; opacity: .6; background: var(--card-background-color, #fff); }
 .tag-pill.suggested.unsure { --tag-c: var(--warning-color, #ffa600); opacity: .8; }
-.tag-pill.suggested:hover, .tag-pill.suggested:focus-visible, .tag-pill.suggested.linked { opacity: 1; }
-.tag-pill.suggested.linked { border-style: solid; outline: 2px solid var(--primary-color, #009ac7); z-index: 1; }
-.tag-pill:hover, .tag-pill:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 0; z-index: 1; }
+.tag-pill.suggested:focus-visible, .tag-pill.suggested.linked { opacity: 1; }
+.tag-pill.suggested.linked { border-style: solid; outline: 2px solid var(--primary-color, #009ac7); }
+.tag-pill:focus-visible { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 0; }
+/* Only these come to the front: hovering a long pill must not bury a short one */
+.tag-pill.suggested.linked, .tag-pill:focus-visible { z-index: 1002; }
+@media (hover: hover) {
+  .tag-pill.suggested:hover { opacity: 1; }
+  .tag-pill:hover { outline: 2px solid var(--primary-color, #009ac7); outline-offset: 0; }
+}
 .tag-selection {
   position: absolute; inset-block: 0; pointer-events: none; display: none;
   background: color-mix(in srgb, var(--primary-color, #009ac7) 18%, transparent);
@@ -880,11 +910,6 @@ export const tagsCss = `
 .timeline.selecting .tag-selection { display: block; }
 .timeline.selecting .tooltip { display: none !important; }
 .tag-button { margin-inline-start: auto; }
-.checked-by-you {
-  margin-block: var(--ha-space-3, 12px); padding-block-start: var(--ha-space-3, 12px);
-  border-block-start: 1px solid var(--divider-color, #0000001f);
-}
-p.checked-by-you { color: var(--secondary-text-color, #5e5e5e); }
 .prompts { margin-block-start: var(--ha-space-2, 8px); }
 .prompts-toggle {
   display: inline-flex; align-items: center; gap: var(--ha-space-1, 4px); padding: 0;

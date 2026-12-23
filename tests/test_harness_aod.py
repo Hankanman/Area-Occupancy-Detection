@@ -2,15 +2,14 @@
 
 Two layers: the bundled plugin (``harness.plugins.aod``), which seeds the
 integration without importing it and so has to be held to its constants
-here, and this repo's tooling on top (``harness_aod``) -- legacy entries,
-the database seed and upgrade testing. The harness's core is its own
-project, ha-harness, which holds the boundary and source tests.
+here, and this repo's tooling on top (``harness_aod``) -- legacy entries and
+upgrade testing. The harness's core is its own project, ha-harness, which
+holds the boundary and source tests.
 """
 
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 import json
 from pathlib import Path
 
@@ -18,16 +17,13 @@ from harness import cli, history, instance as instance_module, plugins, sources
 from harness.plugins import aod, household
 from harness.profiles import (
     CHANNELS,
-    FAULT_SILENT,
     PROFILES,
     AreaSpec,
-    Fault,
     OccupancySpec,
     Profile,
     get_profile,
 )
 import pytest
-import sqlalchemy as sa
 
 from custom_components.area_occupancy import const
 from custom_components.area_occupancy.const import (
@@ -36,16 +32,13 @@ from custom_components.area_occupancy.const import (
     CONF_DECAY_HALF_LIFE,
     CONF_MOTION_SENSORS,
     CONF_VERSION,
-    DB_NAME,
-    DB_SCHEMA_VERSION,
     DOMAIN,
     RETIRED_STORES,
     SUBENTRY_TYPE_AREA,
 )
-from custom_components.area_occupancy.data.ground_truth import is_pulse_like
-from custom_components.area_occupancy.db.schema import Entities
+from custom_components.area_occupancy.data.ground_truth import holds_like_presence
 import harness_aod
-from harness_aod import seed_db, upgrade
+from harness_aod import upgrade
 
 FIXED_END = datetime(2026, 3, 15, 12, 0, tzinfo=UTC)
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -77,12 +70,6 @@ def profile() -> Profile:
             ),
         ),
     )
-
-
-@pytest.fixture
-def generated(profile: Profile) -> dict[str, history.AreaHistory]:
-    """Two days of the test profile's history."""
-    return history.generate(profile, days=2, time_zone="UTC", seed=99, end=FIXED_END)
 
 
 def build(path: Path, *, plugin: plugins.Plugin | None = None, **options: object):
@@ -144,7 +131,6 @@ class TestPluginKeys:
 
     def test_every_channel_has_a_section_and_an_input_type(self) -> None:
         assert set(aod.SECTIONS) == set(CHANNELS)
-        assert set(seed_db.INPUT_TYPES) == set(CHANNELS)
         section_keys = {
             value
             for name, value in vars(const).items()
@@ -170,10 +156,8 @@ class TestPluginKeys:
 
 class TestSensorsAsTheIntegrationSeesThem:
     def test_the_integration_tells_pirs_from_mmwave(self) -> None:
-        # Held to the integration's own rule, which decides who gets the
-        # motion timeout. The minute-stepped chain once put every "PIR" on
-        # exactly 120 s, the line, and the integration took them all for
-        # presence sensors.
+        # Held to the integration's own rule for a sensor nothing identifies
+        # (#1055). The bathroom's visits are too short for it to tell a radar.
         generated = history.generate(
             get_profile("family"),
             days=7,
@@ -186,8 +170,10 @@ class TestSensorsAsTheIntegrationSeesThem:
                 if sensor.channel not in ("motion", "mmwave", "mmwave_slow"):
                     continue
                 stretches = [r.seconds for r in sensor.runs if r.active]
-                expected = sensor.channel == "motion"
-                assert is_pulse_like(stretches) is expected, sensor.entity_id
+                radar = (
+                    sensor.channel != "motion" and "bathroom" not in sensor.entity_id
+                )
+                assert holds_like_presence(stretches) is radar, sensor.entity_id
 
 
 class TestSeeding:
@@ -265,144 +251,6 @@ class TestSeeding:
             )
 
 
-class TestSeedDb:
-    def test_write_stamps_the_schema_and_fills_the_tables(
-        self, tmp_path, profile: Profile, generated: dict[str, history.AreaHistory]
-    ) -> None:
-        counts = seed_db.write(
-            tmp_path, profile, generated, entry_id="entry-1", with_priors=True
-        )
-
-        assert counts["areas"] == 2
-        assert counts["entities"] == 5
-        assert counts["intervals"] > 0
-        assert counts["numeric_samples"] > 0
-        assert counts["global_priors"] == 2
-
-        engine = sa.create_engine(f"sqlite:///{tmp_path / '.storage' / DB_NAME}")
-        try:
-            with engine.connect() as connection:
-                version = connection.execute(
-                    sa.text("SELECT value FROM metadata WHERE key = 'db_version'")
-                ).scalar_one()
-                # The stamp has to match or the integration wipes the database.
-                assert version == str(DB_SCHEMA_VERSION)
-
-                names = connection.execute(
-                    sa.text("SELECT area_name FROM areas ORDER BY area_name")
-                ).scalars()
-                # Keyed by display name, which is how the integration reads it.
-                assert list(names) == ["Kitchen", "Living Room"]
-
-                threshold = connection.execute(
-                    sa.text("SELECT threshold FROM areas WHERE area_name = 'Kitchen'")
-                ).scalar_one()
-                assert threshold == pytest.approx(0.5)
-
-                slots = connection.execute(
-                    sa.text(
-                        "SELECT COUNT(DISTINCT time_slot) FROM priors"
-                        " WHERE area_name = 'Kitchen'"
-                    )
-                ).scalar_one()
-                assert 0 < slots <= history.SLOTS_PER_DAY
-        finally:
-            engine.dispose()
-
-    def test_priors_can_be_left_out(
-        self, tmp_path, profile: Profile, generated: dict[str, history.AreaHistory]
-    ) -> None:
-        counts = seed_db.write(
-            tmp_path, profile, generated, entry_id="entry-1", with_priors=False
-        )
-        assert counts["priors"] == 0
-        assert counts["global_priors"] == 0
-        assert counts["intervals"] > 0
-
-    def test_intervals_are_stored_as_naive_utc(
-        self, tmp_path, profile: Profile, generated: dict[str, history.AreaHistory]
-    ) -> None:
-        seed_db.write(tmp_path, profile, generated, entry_id="entry-1")
-        engine = sa.create_engine(f"sqlite:///{tmp_path / '.storage' / DB_NAME}")
-        try:
-            with engine.connect() as connection:
-                start, end = connection.execute(
-                    sa.text("SELECT MIN(start_time), MAX(end_time) FROM intervals")
-                ).one()
-        finally:
-            engine.dispose()
-        # SQLite hands back naive strings; what matters is that the window is
-        # the one that was asked for, in UTC.
-        assert start.startswith("2026-03-13")
-        assert end.startswith("2026-03-15")
-        assert FIXED_END - datetime.fromisoformat(end).replace(tzinfo=UTC) < timedelta(
-            minutes=2
-        )
-
-    def test_a_silent_sensor_last_changed_at_the_start(
-        self, tmp_path, profile: Profile
-    ) -> None:
-        # No shipped profile has a silent sensor, so fit the test one with a
-        # second hallway door that never fires.
-        silent = replace(
-            profile,
-            areas=(
-                *profile.areas,
-                AreaSpec(
-                    slug="hallway",
-                    name="Hallway",
-                    purpose="passageway",
-                    channels={"motion": 1, "door": 2},
-                    occupancy=OccupancySpec(hourly=(0.05,) * 24),
-                    faults=(Fault("door", 2, FAULT_SILENT),),
-                ),
-            ),
-        )
-        generated = history.generate(
-            silent, days=2, time_zone="UTC", seed=3, end=FIXED_END
-        )
-        seed_db.write(tmp_path, silent, generated, entry_id="e")
-        # The file the harness wrote, not the integration's live database,
-        # so no session fixture applies; read it through the ORM model.
-        engine = sa.create_engine(f"sqlite:///{tmp_path / '.storage' / DB_NAME}")
-        try:
-            with engine.connect() as connection:
-                stamp = connection.execute(
-                    sa.select(Entities.last_updated).where(
-                        Entities.entity_id == "binary_sensor.hallway_door_2"
-                    )
-                ).scalar_one()
-        finally:
-            engine.dispose()
-        assert str(stamp).startswith(
-            (FIXED_END - timedelta(days=2)).strftime("%Y-%m-%d %H:%M")
-        )
-
-    def test_until_pairs_two_builds(self, tmp_path) -> None:
-        """Two builds ending at the same moment hold the same history: an A/B."""
-        rows = []
-        for name in ("a", "b"):
-            made = build(
-                tmp_path / name, profile_name="family", days=1, seed=7, until=FIXED_END
-            )
-            assert made.meta["until"] == FIXED_END.isoformat()
-            engine = sa.create_engine(f"sqlite:///{made.path / '.storage' / DB_NAME}")
-            try:
-                with engine.connect() as connection:
-                    rows.append(
-                        connection.execute(
-                            sa.text(
-                                "SELECT entity_id, state, start_time, end_time"
-                                " FROM intervals ORDER BY entity_id, start_time"
-                            )
-                        ).all()
-                    )
-            finally:
-                engine.dispose()
-        assert rows[0] == rows[1]
-        assert rows[0][-1][3].startswith(FIXED_END.strftime("%Y-%m-%d %H:%M"))
-
-
 class TestCommandLine:
     def test_the_dev_plugin_replaces_the_bundled_one_here(self) -> None:
         assert isinstance(plugins.available(REPO_ROOT)["aod"], harness_aod.AodDevPlugin)
@@ -410,9 +258,8 @@ class TestCommandLine:
 
     def test_the_tooling_adds_its_commands_and_options(self) -> None:
         parser = cli.build_parser(plugins.available(REPO_ROOT))
-        args = parser.parse_args(["new", "--entry-version", "18", "--no-priors"])
+        args = parser.parse_args(["new", "--entry-version", "18"])
         assert args.entry_version == 18
-        assert args.no_priors
         assert parser.parse_args(["verify"]).func.__name__ == "cmd_verify"
         assert parser.parse_args(["shots"]).func.__name__ == "cmd_shots"
         assert parser.parse_args(["upgrade-base", "--from", "x"]).name == "upgrade"
@@ -477,7 +324,7 @@ def _capture(**overrides: object) -> dict:
         },
         "services": ["run_analysis"],
         "stores": {"area_occupancy.online_prior.x": {"version": 1, "data": {"k": 1}}},
-        "db": {},
+        "old_database": {"area_occupancy.db": 4096, "area_occupancy.db-wal": 0},
         "diagnostics_ok": True,
         "log_problems": [],
     }
@@ -728,6 +575,17 @@ class TestUpgrade:
 
         assert upgrade.diff(_capture(), after).flags == [
             "binary_sensor.kitchen_occupancy_status became unavailable"
+        ]
+
+    def test_an_upgrade_that_deletes_the_old_database_is_flagged(self) -> None:
+        after = _capture()
+        # The -wal goes when the last connection closes: not a finding.
+        after["old_database"] = {"area_occupancy.db": 4096}
+        assert upgrade.diff(_capture(), after).flags == []
+
+        after["old_database"] = {}
+        assert upgrade.diff(_capture(), after).flags == [
+            "area_occupancy.db was deleted"
         ]
 
     def test_a_ref_installs_as_a_copy_and_working_as_a_link(self, tmp_path) -> None:

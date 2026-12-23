@@ -16,21 +16,17 @@ from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinato
 from custom_components.area_occupancy.data.config import PersonConfig
 from custom_components.area_occupancy.data.door_hold import DoorHold
 from custom_components.area_occupancy.data.entity_type import InputType
-from custom_components.area_occupancy.utils import (
-    device_info_identifiers,
-    generate_entity_unique_id,
-)
+from custom_components.area_occupancy.utils import generate_entity_unique_id
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import area_registry as ar
 from homeassistant.util import dt as dt_util
 
 # Add marker for tests that may have lingering timers due to HA internals
 pytestmark = [pytest.mark.parametrize("expected_lingering_timers", [True])]
 
 
-# ruff: noqa: SLF001, PLC0415
+# ruff: noqa: SLF001
 class TestOccupancy:
     """Test Occupancy binary sensor entity."""
 
@@ -382,75 +378,6 @@ class TestAsyncSetupEntry:
 
 class TestOccupancyEntityEdgeCases:
     """Test Occupancy entity edge cases."""
-
-    @pytest.mark.parametrize(
-        ("area_id", "expected_area_id", "should_register_config_entry"),
-        [
-            ("test_area_id", "test_area_id", True),  # With area_id configured
-            (None, None, False),  # No area_id configured
-        ],
-    )
-    async def test_device_registry_area_assignment(
-        self,
-        hass: HomeAssistant,
-        device_registry,
-        coordinator: AreaOccupancyCoordinator,
-        area_id: str | None,
-        expected_area_id: str | None,
-        should_register_config_entry: bool,
-    ) -> None:
-        """Test device registry area assignment in async_added_to_hass."""
-        if area_id is not None:
-            # The area has to exist (HA 2026.12 validates it on update)
-            ar.async_get(hass).async_get_or_create(area_id)
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        area.config.area_id = area_id
-
-        handle = coordinator.get_area_handle(area_name)
-        entity = Occupancy(area_handle=handle)
-        entity.hass = hass
-
-        # Register config entry in hass.config_entries so device registry can link to it
-        # Only needed when area_id is configured
-        if should_register_config_entry:
-            # Add setup_lock attribute to mock config entry for proper teardown
-            if not hasattr(coordinator.config_entry, "setup_lock"):
-                from asyncio import Lock
-
-                coordinator.config_entry.setup_lock = Lock()
-            hass.config_entries._entries[coordinator.entry_id] = (
-                coordinator.config_entry
-            )
-
-            # Create device in registry
-            device_entry = device_registry.async_get_or_create(
-                config_entry_id=coordinator.entry_id,
-                identifiers=device_info_identifiers(entity.device_info),
-                name=area_name,
-            )
-
-            # Initially device has no area_id
-            assert device_entry.area_id is None
-
-        # Mock parent method
-        with patch(
-            "homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass"
-        ):
-            await entity.async_added_to_hass()
-
-        # Verify results
-        if should_register_config_entry:
-            # Device should now have area_id assigned
-            device_entry = device_registry.async_get_device_by_identifier(
-                next(iter(device_info_identifiers(entity.device_info))),
-                coordinator.entry_id,
-            )
-            assert device_entry is not None
-            assert device_entry.area_id == expected_area_id
-        else:
-            # Should not raise and should set occupancy_entity_id
-            assert area.occupancy_entity_id == entity.entity_id
 
     def test_all_areas_occupancy_sensor(
         self,

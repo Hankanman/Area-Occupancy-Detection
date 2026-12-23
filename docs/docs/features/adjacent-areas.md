@@ -50,18 +50,11 @@ The [Diagnostics export](../technical/diagnostics.md) includes a `house_context`
 
 The Occupancy page's area view shows the shift as a change in the odds, under **House context**, whenever it is noticeable.
 
-!!! note "Not in 2026.12.1"
-    The Floor plan tab needs more work and returns in a later release. What follows describes how it will work.
+## Neighbours and the floor plan
 
-The page's **Floor plan** tab sketches the home from these neighbours and each area's purpose, one plan per Home Assistant floor. Each room starts at the size a room of its kind usually is, every pair of neighbours shares a wall with a door in it (a room added after the plan was saved goes in a row below it, joined to its neighbours by a dashed line until it's arranged), gardens go behind the house and driveways in front, and the stairs line up between floors. Each room is coloured by what decides it now, and a dot runs between neighbours when someone moves from one into the other.
+The Occupancy page's [Floor plan](floor-plan.md) sketches your home from these neighbours: rooms marked as adjacent share a wall with a door in it.
 
-An admin can choose **Arrange rooms** to turn the sketch into the real plan:
-
-- **Drag a wall** to resize the rooms either side of it; the house stays in one piece, and anything outside an outer wall moves with it.
-- **Select a room** to type in its measured width and depth. Its neighbours give way, and the room is marked as measured (a ruler beside its size): walls and swaps then go round it.
-- **Drag one room onto another**, or use the arrow keys, to swap them.
-
-A change that would leave two neighbours without a wall for their door is refused, with the reason. The plan is saved for everyone, in centimetres; it is not part of any area's settings. **Auto arrange** forgets it, measurements included, and sketches the plan again.
+It works the other way round too. Once you have drawn real doors on the plan, or if your plan comes from NeonPlan 3D or NextFloor, a **Doors and neighbours** card under it offers to fix the differences. It only asks about two neighbours with no door between them once every indoor room on that floor with a neighbour there has a door to another indoor room that isn't part of the same area, so a plan you're still drawing isn't questioned. See [Neighbour suggestions](floor-plan.md#neighbour-suggestions). Nothing changes until you choose.
 
 ## FAQ
 

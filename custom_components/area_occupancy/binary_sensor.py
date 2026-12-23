@@ -31,6 +31,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .area import AllAreas, AreaDeviceHandle, FloorAreas
+from .area_devices import suggest_matching_ids
+from .carried_sensor import carried_sensors
 from .config_helpers import areas_to_set_up
 from .const import (
     ALL_AREAS_IDENTIFIER,
@@ -50,7 +52,7 @@ from .const import (
     NAME_WASP_IN_BOX,
 )
 from .data.room_tracker import is_night, parse_time
-from .utils import assign_device_to_ha_area, generate_entity_unique_id
+from .utils import generate_entity_unique_id
 
 if TYPE_CHECKING:
     from .area import Area
@@ -129,12 +131,6 @@ class Occupancy(
         # Let the coordinator know our entity_id. Only for per-area entities, not aggregates.
         if self._handle is not None and (area := self._get_area()) is not None:
             area.occupancy_entity_id = self.entity_id
-            assign_device_to_ha_area(
-                self.hass,
-                self.device_info,
-                area.config.area_id,
-                self.coordinator.entry_id,
-            )
         await self._restore_state_since()
 
     async def _restore_state_since(self) -> None:
@@ -383,6 +379,8 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
             # sleep_entity_id is None at that point — we must register it now.
             area.entities.register_entity(self.entity_id, "sleep")
             _LOGGER.debug("Registered sleep entity %s in EntityManager", self.entity_id)
+            # The sensors AOD listens to were listed before this one existed.
+            await self._coordinator.async_track_area_entities()
 
         # Set up state tracking for all person + sleep confidence entities
         self._setup_entity_tracking()
@@ -661,6 +659,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up the Area Occupancy Detection binary sensors."""
     coordinator: AreaOccupancyCoordinator = config_entry.runtime_data
+    carried = carried_sensors(hass, config_entry, coordinator)
 
     # Create per-area entities, each under its area's subentry. Aggregate
     # entities ("All Areas", floors) span areas and stay on the entry.
@@ -700,6 +699,12 @@ async def async_setup_entry(
                         people=people_for_area,
                     )
                 )
+
+        if sensor := carried.get(area_name):
+            area_entities.append(sensor)
+
+        if area and area.config.area_id:
+            suggest_matching_ids(hass, config_entry, area.config.area_id, area_entities)
 
         async_add_entities(
             area_entities,

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "area-occupancy-detection"
-version = "2026.12.3"
+version = "2027.1.1-pre2"
 license = "Apache-2.0"
 description = "Home Assistant integration for intelligent room occupancy detection using learned, weighted sensor probability."
 readme = "README.md"  # Assuming you'll have a README.md
@@ -67,9 +67,6 @@ test = [
   "pytest-homeassistant==2026.12.2",
   "pytest-cov",
 ]
-viz = [
-  "matplotlib",
-]
 shots = [
   # Documentation screenshots only (scripts/harness shots); nothing else in
   # the harness or the test suite needs a browser.
@@ -97,8 +94,8 @@ include = ["custom_components.area_occupancy*"] # Find package within custom_com
 
 # The test harness (scripts/harness): what `new` installs without --with, and
 # this repo's own plugin, which replaces the harness's bundled `aod` with the
-# developer tooling in harness_aod/ (legacy entries, --seed-db, verify,
-# shots, upgrade testing). See docs/docs/technical/dev-harness.md.
+# developer tooling in harness_aod/ (legacy entries, verify, shots,
+# upgrade testing). See docs/docs/technical/dev-harness.md.
 [tool.harness]
 integrations = ["aod"]
 
@@ -121,16 +118,7 @@ markers = [
   "expected_lingering_timers: mark test as expected to have lingering timers (Home Assistant test plugin)"
 ]
 filterwarnings = [
-  "error::sqlalchemy.exc.SAWarning",
   "error:usefixtures\\(\\) in .* without arguments has no effect:UserWarning",  # pytest
-
-  # -- SQLite connection warnings in tests
-  # Python 3.13+ is very strict about unclosed resources. SQLite connections
-  # created during test setup/teardown may not be immediately closed, but
-  # they are properly cleaned up by SQLAlchemy's connection pooling.
-  "ignore::ResourceWarning:.*sqlite3.Connection",
-  "ignore:unclosed.*database.*sqlite3.Connection:ResourceWarning",
-  "ignore:unclosed database:ResourceWarning",
 
   # -- Asyncio warnings in CI environments
   "ignore:coroutine .* was never awaited:RuntimeWarning",
@@ -167,8 +155,6 @@ fail_under = 85 # Enforced global minimum; aim for 90%+ on core calculation modu
 # only new ones fail; shrink it with ``uv run basedpyright --writebaseline``
 # after fixing some.
 include = ["custom_components/area_occupancy"]
-# The SQLite code is retired in 2026.12.1 (#500), so it isn't worth typing.
-exclude = ["custom_components/area_occupancy/db"]
 venvPath = "."
 venv = ".venv"
 typeCheckingMode = "recommended"

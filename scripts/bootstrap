@@ -50,7 +50,7 @@ if [ ! -d ".venv" ]; then
 fi
 
 echo "==> Installing root project dependencies..."
-uv sync --extra dev --extra test --extra viz
+uv sync --extra dev --extra test
 
 echo "==> Installing docs dependencies..."
 (cd docs && unset VIRTUAL_ENV && uv sync --python ../.venv/bin/python)

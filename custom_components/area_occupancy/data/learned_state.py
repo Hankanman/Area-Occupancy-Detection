@@ -2,14 +2,12 @@
 
 The hourly analysis computes each area's prior and each sensor's
 likelihoods from long-term statistics. Between restarts, until the first
-analysis has run again, the last values are restored from here, as the old
-database's saved rows were. So are each sensor's decay and evidence, so a
-restart doesn't drop an area that was fading out.
+analysis has run again, the last values are restored from here. So are each
+sensor's decay and evidence, so a restart doesn't drop an area that was
+fading out.
 
 Keyed by the area's statistics key (its Home Assistant area id), which
-survives renaming the area. The first start after the upgrade fills it
-from the old database (:mod:`..database_seed`); ``migrated`` records that
-the old database is no longer needed.
+survives renaming the area.
 """
 
 from __future__ import annotations
@@ -26,7 +24,7 @@ from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN, MIN_CORRELATION_SAMPLES
 from ..time_utils import to_utc
-from .entity_type import CorrelationType, InputType
+from .entity_type import InputType
 from .types import GaussianParams
 
 if TYPE_CHECKING:
@@ -41,7 +39,7 @@ _LOGGER = logging.getLogger(__name__)
 STORE_VERSION: Final = 1
 STORE_KEY_PREFIX: Final = f"{DOMAIN}.learned_state"
 
-# Their likelihoods are configured, never learned (as the database restored).
+# Their likelihoods are configured, never learned.
 _CONFIGURED_LIKELIHOODS: Final = (InputType.MOTION, InputType.SLEEP)
 
 
@@ -82,8 +80,7 @@ def correlation_strength(
 ) -> float | None:
     """The live correlation multiplier a sensor's learned result gives.
 
-    The database's rule (``db.correlation.get_entity_correlations``): a
-    binary sensor's strength is its P(active | occupied); a numeric
+    A binary sensor's strength is its P(active | occupied); a numeric
     sensor's is its Pearson coefficient, when positive and from at least
     ``MIN_CORRELATION_SAMPLES`` samples. Anything else has no multiplier.
     """
@@ -154,7 +151,7 @@ def entity_snapshot(entity: Entity) -> dict[str, Any]:
 
 
 def restore_entity(entity: Entity, data: Mapping[str, Any]) -> None:
-    """Put an entity's saved state back (the database's ``load_data`` rule).
+    """Put an entity's saved state back.
 
     Motion and sleep sensors keep their configured likelihoods. The weight
     is never restored: it is configuration, and the area's config is the
@@ -212,59 +209,6 @@ def restore_entity(entity: Entity, data: Mapping[str, Any]) -> None:
         entity.likelihood_source = source
 
 
-def restore_entity_from_database(
-    entity: Entity,
-    row: Mapping[str, Any],
-    correlation: Mapping[str, Any] | None,
-) -> None:
-    """Put back what the old database saved for a sensor (the upgrade).
-
-    Mirrors ``db.operations._update_existing_entity``, except the weight
-    (configuration wins; the database kept whatever weight the sensor had
-    when its row was first written, so a weight changed since never took).
-    """
-    entity.update_decay(row.get("decay_start"), bool(row.get("is_decaying")))
-    entity.last_updated = row.get("last_updated")
-    entity.previous_evidence = row.get("evidence")
-    if entity.type.input_type in _CONFIGURED_LIKELIHOODS:
-        return
-    entity.likelihood_source = "database"
-    if correlation:
-        if correlation.get("correlation_type") == CorrelationType.BINARY_LIKELIHOOD:
-            entity.update_binary_likelihoods(
-                {
-                    "prob_given_true": correlation.get("mean_value_when_occupied"),
-                    "prob_given_false": correlation.get("mean_value_when_unoccupied"),
-                    "analysis_error": correlation.get("analysis_error"),
-                    "correlation_type": correlation.get("correlation_type"),
-                }
-            )
-        else:
-            entity.update_correlation(dict(correlation))
-        return
-    if row.get("prob_given_true") is not None:
-        entity.prob_given_true = row["prob_given_true"]
-    if row.get("prob_given_false") is not None:
-        entity.prob_given_false = row["prob_given_false"]
-
-
-def database_correlations(
-    entities: Mapping[str, Entity], correlations: Mapping[str, Mapping[str, Any]]
-) -> dict[str, float]:
-    """The correlation multipliers the old database's rows give (the upgrade)."""
-    result: dict[str, float] = {}
-    for entity_id, row in correlations.items():
-        if row.get("correlation_type") == CorrelationType.BINARY_LIKELIHOOD:
-            strength = correlation_strength(
-                True, {"prob_given_true": row.get("mean_value_when_occupied")}
-            )
-        else:
-            strength = correlation_strength(False, row)
-        if strength is not None and (entity_id in entities or not entities):
-            result[entity_id] = strength
-    return result
-
-
 # --- Priors ---
 
 
@@ -319,15 +263,17 @@ class LearnedState:
         self._store: Store[dict[str, Any]] = Store(
             hass, STORE_VERSION, f"{STORE_KEY_PREFIX}.{entry_id}"
         )
-        self.migrated: bool = False
         # statistics key -> saved area
         self.areas: dict[str, dict[str, Any]] = {}
+        # statistics key -> name when Stores were still keyed by name (#1052).
+        # Set once and never updated, so a Store that couldn't be rewritten
+        # is matched however often areas are renamed afterwards.
+        self.legacy_names: dict[str, str] = {}
         self.loaded: bool = False
 
     async def async_load(self) -> None:
         """Read the Store."""
         stored = await self._store.async_load() or {}
-        self.migrated = stored.get("migrated") is True
         areas = stored.get("areas")
         self.areas = (
             {
@@ -338,11 +284,25 @@ class LearnedState:
             if isinstance(areas, dict)
             else {}
         )
+        legacy = stored.get("legacy_names")
+        self.legacy_names = (
+            {str(k): str(v) for k, v in cast("dict[object, object]", legacy).items()}
+            if isinstance(legacy, dict)
+            else {}
+        )
         self.loaded = bool(stored)
 
     async def async_save(self) -> None:
         """Write the Store."""
-        await self._store.async_save({"migrated": self.migrated, "areas": self.areas})
+        await self._store.async_save(
+            {
+                # For 2026.12, if someone goes back to it: without this it
+                # would import the old database over what was learned since.
+                "migrated": True,
+                "areas": self.areas,
+                "legacy_names": self.legacy_names,
+            }
+        )
 
     async def async_remove(self) -> None:
         """Delete the Store (the entry was removed)."""
@@ -403,13 +363,11 @@ class LearnedState:
         self,
         area: Area,
         correlations: Mapping[str, float],
-        *,
-        created_at: datetime | None = None,
     ) -> None:
         """Record an area's live state."""
         saved = self.areas.setdefault(area.statistics_key, {})
-        if "created_at" not in saved or created_at is not None:
-            saved["created_at"] = _iso(created_at or dt_util.utcnow())
+        if "created_at" not in saved:
+            saved["created_at"] = _iso(dt_util.utcnow())
         saved["name"] = area.area_name
         saved["entity_ids"] = sorted(area.entities.entities)
         saved["prior"] = prior_snapshot(area.prior)

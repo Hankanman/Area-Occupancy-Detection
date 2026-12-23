@@ -9,9 +9,9 @@ export_config:
 purge_area_history:
   name: Purge Area History
   description: >-
-    Delete all learned history (priors, correlations, intervals, aggregates,
-    cached occupied intervals) for a single configured area, without removing
-    the area from the integration. Use this when a room's learned behavior is
+    Delete all learned history (priors, sensor likelihoods, area transitions,
+    room tracker and long-term statistics) for a single configured area, without
+    removing the area from the integration. Use this when a room's learned behavior is
     no longer accurate and you want the integration to re-learn from scratch.
   fields:
     area_id:
@@ -89,6 +89,36 @@ get_time_priors:
       required: false
       selector:
         area: {}
+
+get_forecast:
+  name: Get occupancy forecast
+  description: >-
+    The learned probability that each area is occupied, hour by hour. Returns
+    response data only.
+  fields:
+    area_id:
+      name: Areas
+      description: One or more areas configured in Area Occupancy.
+      required: true
+      selector:
+        area:
+          multiple: true
+    start:
+      name: Start
+      description: >-
+        The first hour returned is the one holding this time. Leave empty for
+        the next hour.
+      required: false
+      selector:
+        datetime:
+    end:
+      name: End
+      description: >-
+        Hours starting at or after this time are left out. At most 7 days after
+        the start; leave empty for 24 hours.
+      required: false
+      selector:
+        datetime:
 
 set_area_option:
   name: Set Area Option
@@ -277,3 +307,25 @@ get_prompts:
           min: 1
           max: 5
           mode: box
+
+get_floor_plan:
+  name: Get floor plan
+  description: >-
+    The home's floor plan as data: floors, rooms, doors, windows, placed
+    devices and stairs. Returns response data only.
+  fields:
+    floor_id:
+      name: Floor
+      description: Leave empty for every floor.
+      required: false
+      selector:
+        floor:
+    include_geo:
+      name: Include location
+      description: >-
+        Add the home's latitude and longitude, if the plan has them. Only for
+        an administrator; never for an automation.
+      required: false
+      default: false
+      selector:
+        boolean:

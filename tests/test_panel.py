@@ -3,17 +3,25 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import json
+import os
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.area_occupancy.const import DOMAIN, SIGNAL_LOADED
+from custom_components.area_occupancy.const import (
+    DOMAIN,
+    FLOOR_PLAN_STORE_KEY,
+    SIGNAL_LOADED,
+)
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import room_tracker as rt
 from custom_components.area_occupancy.data.activity import ActivityId, DetectedActivity
 from custom_components.area_occupancy.data.entity_type import AnalysisStatus
+from custom_components.area_occupancy.data.external_plan import NEONPLAN
 from custom_components.area_occupancy.data.health import HealthIssue, HealthIssueType
 from custom_components.area_occupancy.data.metrics import AccuracyTally
 from custom_components.area_occupancy.panel import (
@@ -22,19 +30,23 @@ from custom_components.area_occupancy.panel import (
     PANEL_URL_PATH,
     PanelFilesView,
     _probability_entity_id,
-    _saved_measured,
-    _saved_rooms,
     area_accuracy,
     area_detail,
     area_health,
     area_overview,
     async_register_panel,
     async_unregister_panel,
-    floor_plan,
     home,
     overview,
     ws_overview,
 )
+from custom_components.area_occupancy.panel_floor_plan import (
+    _floor_plan_store,
+    _saved_measured,
+    _saved_rooms,
+    floor_plan,
+)
+from custom_components.area_occupancy.panel_floor_plan_image import FloorPlanImageView
 from homeassistant.components import frontend
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -45,12 +57,14 @@ from homeassistant.util import dt as dt_util
 
 OVERVIEW_KEYS = {
     "area_name",
+    "carried_entity_id",
     "area_id",
     "purpose",
     "probability",
     "threshold",
     "occupied",
     "prior",
+    "prior_learned",
     "decay",
     "held",
     "occupancy_entity_id",
@@ -76,6 +90,23 @@ def test_area_overview_carries_the_detected_activity(
             "id": "showering",
             "confidence": 0.771,
         }
+
+
+def test_area_overview_says_whether_this_hour_is_learned(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    """The page says what's usual only for an hour with data behind it."""
+    area = coordinator.get_area(coordinator.get_area_names()[0])
+    area.prior.publish_time_priors({})
+    assert area_overview(hass, area)["prior_learned"] is False
+
+    slot = (area.prior.day_of_week, area.prior.time_slot)
+    other = (slot[0], (slot[1] + 1) % 24)
+    area.prior.publish_time_priors({other: (0.4, 1)})
+    assert area_overview(hass, area)["prior_learned"] is False
+
+    area.prior.publish_time_priors({slot: (0.4, 1)})
+    assert area_overview(hass, area)["prior_learned"] is True
 
 
 def test_area_overview_lists_what_drives_the_area(
@@ -199,6 +230,12 @@ async def test_overview_subscription_sends_now_and_on_refresh(
     assert second["type"] == "event"
     assert second["event"]["areas"]
 
+    # A saved floor plan is told at once (#937).
+    assert second["event"]["plan_revision"] == 0
+    await _floor_plan_store(hass).async_save({"floors": []})
+    third = await client.receive_json(timeout=5)
+    assert third["event"]["plan_revision"] == 1
+
 
 async def test_overview_without_the_integration_is_an_error(
     hass: HomeAssistant, hass_ws_client: Any
@@ -232,8 +269,9 @@ async def test_register_adds_the_sidebar_page(hass: HomeAssistant) -> None:
     ):
         await async_register_panel(hass)
 
-    view.assert_called_once()
-    assert isinstance(view.call_args.args[0], PanelFilesView)
+    files, pictures = (call.args[0] for call in view.call_args_list)
+    assert isinstance(files, PanelFilesView)
+    assert pictures is FloorPlanImageView
     kwargs = register.await_args.kwargs
     assert kwargs["frontend_url_path"] == PANEL_URL_PATH
     assert kwargs["webcomponent_name"] == PANEL_COMPONENT
@@ -872,12 +910,230 @@ async def test_floor_plan_save_round_trip(
         area_id: [120, 0, 420, 380]
     }
 
+    # The Store holds the building (#929): the room in metres, on the
+    # area's floor, with the home's location kept out of the reply.
+    await client.send_json({"id": 8, "type": f"{DOMAIN}/floor_plan"})
+    building = (await client.receive_json())["result"]["building"]
+    (room,) = [r for f in building["floors"] for r in f["rooms"]]
+    assert room["area_id"] == area_id
+    assert room["points"] == [[1.2, 0.0], [5.4, 0.0], [5.4, 3.8], [1.2, 3.8]]
+    assert room["measured"] is True
+    assert "geo" not in building
+
+    # Mid-reload a save fails rather than reporting one it couldn't make.
+    loaded = hass.data.pop(DOMAIN)
+    await client.send_json({"id": 10, "type": f"{DOMAIN}/floor_plan/save", "rooms": {}})
+    reply = await client.receive_json()
+    assert reply["error"]["code"] == "not_loaded"
+    hass.data[DOMAIN] = loaded
+
     # Only admins move rooms: it is everyone's plan.
     hass_admin_user.groups = []
-    await client.send_json({"id": 7, "type": f"{DOMAIN}/floor_plan/save", "rooms": {}})
+    await client.send_json({"id": 11, "type": f"{DOMAIN}/floor_plan/save", "rooms": {}})
     reply = await client.receive_json()
     assert reply["success"] is False
     assert reply["error"]["code"] == "unauthorized"
+
+
+async def test_floor_plan_save_outline(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_admin_user: Any,
+) -> None:
+    """#931: a room of any outline, checked by the server before it's kept."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+    tee = [[0, 0], [7, 0], [7, 2], [5, 2], [5, 6], [2, 6], [2, 2], [0, 2]]
+
+    await client.send_json(
+        {
+            "id": 1,
+            "type": f"{DOMAIN}/floor_plan/save_outline",
+            "area_id": area_id,
+            "points": tee,
+            "measured": True,
+        }
+    )
+    reply = await client.receive_json()
+    assert reply["success"] is True
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    (room,) = [r for f in result["building"]["floors"] for r in f["rooms"]]
+    assert (room["area_id"], room["measured"]) == (area_id, True)
+    assert room["points"] == [[float(x), float(z)] for x, z in tee]
+    assert result["rooms"] == {}  # a T isn't the rectangle editor's
+
+    # Refused, with the reason, and nothing changed.
+    bad = (
+        (3, area_id, [[0, 0], [4, 3], [4, 0], [0, 3]], "cross"),
+        (4, area_id, [[0, 0], [5000, 0], [0, 3]], ""),
+        (5, "no_such_area", tee, ""),
+    )
+    for msg_id, target, points, problem in bad:
+        await client.send_json(
+            {
+                "id": msg_id,
+                "type": f"{DOMAIN}/floor_plan/save_outline",
+                "area_id": target,
+                "points": points,
+            }
+        )
+        reply = await client.receive_json()
+        assert reply["success"] is False
+        assert problem in reply["error"]["message"]
+    await client.send_json({"id": 6, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    (room,) = [r for f in result["building"]["floors"] for r in f["rooms"]]
+    assert room["points"] == [[float(x), float(z)] for x, z in tee]
+
+    # Only admins: it is everyone's plan.
+    hass_admin_user.groups = []
+    await client.send_json(
+        {
+            "id": 7,
+            "type": f"{DOMAIN}/floor_plan/save_outline",
+            "area_id": area_id,
+            "points": tee,
+        }
+    )
+    assert (await client.receive_json())["error"]["code"] == "unauthorized"
+
+
+async def test_floor_plan_openings_are_saved_and_deleted(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_admin_user: Any,
+) -> None:
+    """#933: a door on a room's wall, checked by the server before it's kept."""
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+    msg_id = 0
+
+    async def send(command: str, **fields: Any) -> dict[str, Any]:
+        nonlocal msg_id
+        msg_id += 1
+        await client.send_json(
+            {"id": msg_id, "type": f"{DOMAIN}/floor_plan{command}", **fields}
+        )
+        return await client.receive_json()
+
+    square = [[0, 0], [4, 0], [4, 4], [0, 4]]
+    assert (await send("/save_outline", area_id=area_id, points=square))["success"]
+    building = (await send(""))["result"]["building"]
+    room_id = building["floors"][0]["rooms"][0]["id"]
+    door = {
+        "room_id": room_id,
+        "edge": 0,
+        "offset": 2,
+        "width": 0.8,
+        "type": "door",
+        "hinge": "right",
+        "contact": "binary_sensor.front_door",
+    }
+    saved = (await send("/save_opening", opening=door))["result"]["opening"]
+    building = (await send(""))["result"]["building"]
+    (shown,) = building["floors"][0]["openings"]
+    assert shown == {**door, "id": saved["id"]}
+
+    # Only what changes need be sent.
+    reply = await send(
+        "/save_opening", opening={"id": saved["id"], "contact": "cover.front_door"}
+    )
+    assert reply["result"]["opening"] == {**saved, "contact": "cover.front_door"}
+
+    for change, problem in (
+        ({"offset": 2.1}, "It overlaps a door"),
+        ({"type": "hatch"}, ""),
+        ({"contact": "light.lamp"}, ""),
+        ({"offset": "nan"}, ""),
+    ):
+        reply = await send("/save_opening", opening={**door, **change})
+        assert reply["success"] is False
+        assert problem in reply["error"]["message"]
+
+    # Only admins: it is everyone's plan.
+    groups, hass_admin_user.groups = hass_admin_user.groups, []
+    for command, fields in (
+        ("/save_opening", {"opening": door}),
+        ("/delete_opening", {"opening_id": saved["id"]}),
+    ):
+        assert (await send(command, **fields))["error"]["code"] == "unauthorized"
+    hass_admin_user.groups = groups
+
+    assert (await send("/delete_opening", opening_id=saved["id"]))["success"]
+    reply = await send("/delete_opening", opening_id=saved["id"])
+    assert reply["error"]["code"] == "not_found"
+    building = (await send(""))["result"]["building"]
+    assert building["floors"][0]["openings"] == []
+
+
+async def test_a_version_1_plan_on_disk_loads_as_a_building(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_storage: dict[str, Any],
+) -> None:
+    """A plan saved on 2026.12.x opens unchanged after the upgrade (#929)."""
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+    hass_storage[FLOOR_PLAN_STORE_KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": FLOOR_PLAN_STORE_KEY,
+        "data": {"rooms": {area_id: [120, 35, 420, 380]}, "measured": [area_id]},
+    }
+    hass.config.location_name = "Our House"
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    # The page's editor sees exactly the rectangle it saved.
+    assert result["rooms"] == {area_id: [120, 35, 420, 380]}
+    assert result["measured"] == [area_id]
+    (floor,) = result["building"]["floors"]
+    # The test area is on no HA floor: it stands on the home's floor.
+    assert (floor["id"], floor["name"], floor["elevation"]) == (
+        "aod-home",
+        "Our House",
+        0.0,
+    )
+    assert floor["rooms"][0]["points"] == [
+        [1.2, 0.35],
+        [5.4, 0.35],
+        [5.4, 4.15],
+        [1.2, 4.15],
+    ]
 
 
 def test_area_detail_carries_the_stored_settings(
@@ -891,3 +1147,215 @@ def test_area_detail_carries_the_stored_settings(
     assert settings["decay_half_life"] == stored.get("decay_half_life", 0)
     assert settings["purpose_half_life"] > 0
     assert settings["limits"] == {"threshold": [1, 100], "half_life": [10, 3600]}
+
+
+async def test_neonplans_plan_is_the_source_live_and_read_only(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    tmp_path: Path,
+) -> None:
+    """NeonPlan's plan is drawn, never copied or written (#965)."""
+    from tests.test_data_external_plan import neonplan_store, set_up  # noqa: PLC0415
+
+    set_up(hass)
+
+    hass.config.config_dir = str(tmp_path)
+    storage = tmp_path / ".storage"
+    storage.mkdir(exist_ok=True)
+    neon_file = storage / NEONPLAN.store_key
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    area_id = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+
+    # No NeonPlan: AOD's own plan, which the editor can save.
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    assert result["source"] == "aod"
+    assert "neonplan_reason" not in result
+    await client.send_json(
+        {
+            "id": 2,
+            "type": f"{DOMAIN}/floor_plan/save",
+            "rooms": {area_id: [0, 0, 300, 300]},
+        }
+    )
+    assert (await client.receive_json())["success"] is True
+
+    # NeonPlan draws a plan: it is the source.
+    store = neonplan_store()
+    store["data"]["building"]["geo"] = {"lat": 51.5, "lon": -0.12}
+    store["data"]["building"]["surroundings"] = {"lat": 51.5, "lon": -0.12}
+    raw = json.dumps(store).encode()
+    _ = neon_file.write_bytes(raw)
+    await client.send_json({"id": 3, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    assert (result["source"], result["revision"]) == ("neonplan", 42)
+    assert [f["id"] for f in result["building"]["floors"]] == ["ground", "first"]
+    # Only what drawing needs: never the home's location, wherever it sits.
+    assert set(result["building"]) == {"version", "floors", "settings"}
+    assert "51.5" not in json.dumps(result["building"])
+    # The rectangle editor has nothing of NeonPlan's to hold.
+    assert result["rooms"] == {}
+
+    # ... and AOD won't save over it.
+    await client.send_json(
+        {
+            "id": 4,
+            "type": f"{DOMAIN}/floor_plan/save",
+            "rooms": {area_id: [0, 0, 100, 100]},
+        }
+    )
+    reply = await client.receive_json()
+    assert reply["error"]["code"] == "read_only"
+    assert neon_file.read_bytes() == raw
+    await client.send_json(
+        {
+            "id": 5,
+            "type": f"{DOMAIN}/floor_plan/save_outline",
+            "area_id": area_id,
+            "points": [[0, 0], [3, 0], [3, 3], [0, 3]],
+        }
+    )
+    reply = await client.receive_json()
+    assert reply["error"]["code"] == "read_only"
+    assert neon_file.read_bytes() == raw
+
+    # An edit in NeonPlan shows on the next fetch.
+    store["data"]["revision"] = 43
+    store["data"]["building"]["floors"].pop()
+    _ = neon_file.write_bytes(json.dumps(store).encode())
+    stat = neon_file.stat()
+    os.utime(neon_file, (stat.st_atime, stat.st_mtime + 5))
+    await client.send_json({"id": 6, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    assert (result["revision"], len(result["building"]["floors"])) == (43, 1)
+
+    # A file it can't use: AOD's own plan, and why.
+    _ = neon_file.write_bytes(b"{not json")
+    os.utime(neon_file, (stat.st_atime, stat.st_mtime + 10))
+    await client.send_json({"id": 7, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    assert (result["source"], result["neonplan_reason"]) == ("aod", "malformed")
+
+    # JSON null is a file it can't use, not a missing one.
+    _ = neon_file.write_bytes(b"null")
+    os.utime(neon_file, (stat.st_atime, stat.st_mtime + 15))
+    await client.send_json({"id": 8, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    assert result["neonplan_reason"] == "malformed"
+    assert result["rooms"] == {area_id: [0, 0, 300, 300]}
+
+
+async def test_neighbour_suggestions_from_neonplans_doors(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    tmp_path: Path,
+) -> None:
+    """A door between two areas that aren't neighbours is suggested (#934)."""
+    hass.config.config_dir = str(tmp_path)
+    storage = tmp_path / ".storage"
+    storage.mkdir(exist_ok=True)
+    neon_file = storage / NEONPLAN.store_key
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.data[DOMAIN] = coordinator
+    with (
+        patch.object(hass.http, "register_view", Mock(), create=True),
+        patch(
+            "custom_components.area_occupancy.panel.panel_custom.async_register_panel",
+            AsyncMock(),
+        ),
+    ):
+        await async_register_panel(hass)
+    client = await hass_ws_client(hass)
+    from tests.conftest import create_test_area  # noqa: PLC0415
+    from tests.test_data_external_plan import set_up  # noqa: PLC0415
+
+    set_up(hass)
+
+    first = coordinator.areas[coordinator.get_area_names()[0]].config
+    second = create_test_area(coordinator, area_name="Plan Hall").config
+    first.adjacent_areas, second.adjacent_areas = [], []
+    a, b = first.area_id, second.area_id
+    assert a and b
+    # Two rooms with a 0.1 m wall between them, and a door through it.
+    store = {
+        "version": 1,
+        "minor_version": 2,
+        "key": NEONPLAN.store_key,
+        "data": {
+            "revision": 1,
+            "building": {
+                "version": 1,
+                "floors": [
+                    {
+                        "id": "ground",
+                        "name": "Ground",
+                        "rooms": [
+                            {
+                                "id": "r1",
+                                "area_id": a,
+                                "points": [[0, 0], [4, 0], [4, 3], [0, 3]],
+                            },
+                            {
+                                "id": "r2",
+                                "area_id": b,
+                                "points": [[4.1, 0], [8, 0], [8, 3], [4.1, 3]],
+                            },
+                        ],
+                        "openings": [
+                            {
+                                "id": "d1",
+                                "room_id": "r1",
+                                "edge": 1,
+                                "offset": 1.5,
+                                "width": 0.8,
+                                "type": "door",
+                            }
+                        ],
+                    }
+                ],
+            },
+        },
+    }
+    raw = json.dumps(store).encode()
+    _ = neon_file.write_bytes(raw)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/floor_plan"})
+    result = (await client.receive_json())["result"]
+    [suggestion] = result["neighbour_suggestions"]
+    assert suggestion["kind"] == "add"
+    assert suggestion["areas"] == sorted([a, b])
+    assert suggestion["openings"] == ["d1"]
+
+    # Dismissed, it isn't offered again; NeonPlan's file is untouched.
+    await client.send_json(
+        {
+            "id": 2,
+            "type": f"{DOMAIN}/floor_plan/dismiss_suggestion",
+            "key": suggestion["key"],
+        }
+    )
+    assert (await client.receive_json())["result"]["dismissed"] == [suggestion["key"]]
+    await client.send_json({"id": 3, "type": f"{DOMAIN}/floor_plan"})
+    assert (await client.receive_json())["result"]["neighbour_suggestions"] == []
+    assert neon_file.read_bytes() == raw
+
+    # Only a suggestion's key is accepted.
+    await client.send_json(
+        {
+            "id": 4,
+            "type": f"{DOMAIN}/floor_plan/dismiss_suggestion",
+            "key": "drop table",
+        }
+    )
+    assert (await client.receive_json())["error"]["code"] == "invalid_format"

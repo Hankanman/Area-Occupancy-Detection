@@ -67,6 +67,7 @@ class InputType(StrEnum):
     WIFI_CLIENTS = "wifi_clients"
     CUSTOM_BINARY = "custom_binary"
     CUSTOM_NUMERIC = "custom_numeric"
+    CARRIED_DEVICES = "carried_devices"
     UNKNOWN = "unknown"
 
 
@@ -217,11 +218,13 @@ PRESENCE_INPUT_TYPES: set[InputType] = {
     # matching how wifi_clients was judged in #515. See #531.
     InputType.CUSTOM_BINARY,
     InputType.CUSTOM_NUMERIC,
+    # AOD's own sensor for the devices people carry (#1075).
+    InputType.CARRIED_DEVICES,
 }
 
 # Types whose active time counts as occupancy ground truth: the occupied
 # intervals that priors, likelihoods and area transitions are learned from
-# are built from these (``db.queries.get_occupied_intervals``).
+# are built from these.
 GROUND_TRUTH_INPUT_TYPES: frozenset[InputType] = frozenset(
     {InputType.MOTION, InputType.MEDIA, InputType.SLEEP}
 )
@@ -233,6 +236,7 @@ BINARY_INPUT_TYPES: set[InputType] = {
     InputType.LOCK,
     InputType.WINDOW,
     InputType.CUSTOM_BINARY,
+    InputType.CARRIED_DEVICES,
 }
 
 ENVIRONMENTAL_INPUT_TYPES: set[InputType] = {
@@ -251,10 +255,8 @@ ENVIRONMENTAL_INPUT_TYPES: set[InputType] = {
 }
 
 # All numeric (active_range-based) input types, spanning both the
-# environmental and presence channels. Shared by db/sync.py and
-# db/correlation.py, which both need to distinguish numeric-sample storage
-# from discrete active_states storage regardless of which probability
-# channel a type feeds.
+# environmental and presence channels. A sensor is learned from as
+# numbers or as active states whichever probability channel its type feeds.
 NUMERIC_INPUT_TYPES: set[InputType] = ENVIRONMENTAL_INPUT_TYPES | {
     InputType.POWER,
     InputType.WIFI_CLIENTS,
@@ -483,6 +485,15 @@ DEFAULT_TYPES: dict[InputType, _TypeDefaults] = {
         # (CONF_CUSTOM_NUMERIC_ACTIVE_MIN/MAX) is expected to be tuned
         # per-install rather than relying on this default alone.
         "active_range": (1.0, float("inf")),
+        "strength_multiplier": 2.0,
+    },
+    # As CUSTOM_BINARY: a device in the room is a sign, not proof (#1075).
+    InputType.CARRIED_DEVICES: {
+        "weight": 0.4,
+        "prob_given_true": 0.6,
+        "prob_given_false": 0.05,
+        "active_states": [STATE_ON],
+        "active_range": None,
         "strength_multiplier": 2.0,
     },
     InputType.UNKNOWN: {

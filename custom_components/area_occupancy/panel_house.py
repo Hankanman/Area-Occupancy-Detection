@@ -1,4 +1,4 @@
-"""Home-wide settings and people, edited from the page (#712).
+"""Home-wide settings, people and carried devices, edited from the page (#712).
 
 Writes the same entry options as the options flow, through its schema and
 person validation. Admins only.
@@ -16,7 +16,7 @@ from homeassistant.components.websocket_api import (
     require_admin,
     websocket_command,  # pyright: ignore[reportUnknownVariableType]
 )
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.helpers.translation import async_get_translations
 
 from .config_flow import create_global_settings_schema
@@ -24,6 +24,7 @@ from .config_helpers import validate_person_input
 from .const import (
     AWAY_MODE_ENTITY_DOMAINS,
     CONF_AWAY_MODE_ENTITY,
+    CONF_CARRIED_DEVICES,
     CONF_PEOPLE,
     CONF_PERSON_CONFIDENCE_THRESHOLD,
     CONF_PERSON_DEVICE_TRACKER,
@@ -38,6 +39,7 @@ from .const import (
     DEFAULT_SLEEP_START,
     DOMAIN,
 )
+from .data.bermuda import carried_device_candidates
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -61,16 +63,51 @@ def _person(stored: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _carried_rows(hass: HomeAssistant, ticked: list[str]) -> list[dict[str, Any]]:
+    """The devices to list: Bermuda's, and any ticked one it no longer has."""
+    candidates = carried_device_candidates(hass)
+    rows: list[dict[str, Any]] = [
+        {
+            "device_id": device.device_id,
+            "name": device.name,
+            "area_id": device.area_id or "",
+            "people": list(device.people),
+            "status": device.status,
+        }
+        for device in candidates
+        if device.status != "missing" or device.device_id in ticked
+    ]
+    found = {device.device_id for device in candidates}
+    registry = dr.async_get(hass)
+    for device_id in ticked:
+        if device_id in found:
+            continue
+        device = registry.async_get(device_id)
+        rows.append(
+            {
+                "device_id": device_id,
+                "name": (device and (device.name_by_user or device.name)) or "",
+                "area_id": "",
+                "people": [],
+                "status": "missing",
+            }
+        )
+    return rows
+
+
 def house_setup(hass: HomeAssistant) -> dict[str, Any] | None:
     """What the sheet shows, or None while the integration isn't loaded."""
     if (coordinator := hass.data.get(DOMAIN)) is None:
         return None
     options = coordinator.config_entry.options
+    carried = list(options.get(CONF_CARRIED_DEVICES, []))
     return {
         CONF_SLEEP_START: options.get(CONF_SLEEP_START, DEFAULT_SLEEP_START),
         CONF_SLEEP_END: options.get(CONF_SLEEP_END, DEFAULT_SLEEP_END),
         CONF_AWAY_MODE_ENTITY: options.get(CONF_AWAY_MODE_ENTITY) or "",
         CONF_PEOPLE: [_person(p) for p in options.get(CONF_PEOPLE, [])],
+        CONF_CARRIED_DEVICES: carried,
+        "devices": _carried_rows(hass, carried),
         "areas": [
             {"value": area.id, "label": area.name}
             for area in sorted(
@@ -145,6 +182,13 @@ def save_house_setup(hass: HomeAssistant, changes: dict[str, Any]) -> str | None
         if not away:
             _ = options.pop(CONF_AWAY_MODE_ENTITY, None)
 
+    carried_changed = False
+    if CONF_CARRIED_DEVICES in changes:
+        # Missing ones are kept: only unticking removes a device.
+        ticked = list(dict.fromkeys(changes[CONF_CARRIED_DEVICES]))
+        carried_changed = set(ticked) != set(options.get(CONF_CARRIED_DEVICES, []))
+        options[CONF_CARRIED_DEVICES] = ticked
+
     people_changed = CONF_PEOPLE in changes
     if people_changed:
         try:
@@ -155,11 +199,14 @@ def save_house_setup(hass: HomeAssistant, changes: dict[str, Any]) -> str | None
             return str(err)
 
     _ = hass.config_entries.async_update_entry(entry, options=options)
-    if people_changed:
-        # Sleep presence sensors are added and removed by the platforms.
+    if people_changed or carried_changed:
+        # The platforms add and remove sleep presence and carried devices sensors.
         hass.config_entries.async_schedule_reload(entry.entry_id)
     return None
 
+
+# Far more than a home carries; bounds what is written to the entry.
+_MAX_CARRIED_DEVICES = 200
 
 _HOUSE_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/house"}
 
@@ -172,7 +219,7 @@ async def ws_house(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Send the home-wide settings and people."""
+    """Send the home-wide settings, people and carried devices."""
     if (result := house_setup(hass)) is None:
         connection.send_error(msg["id"], "not_loaded", "Area Occupancy is not loaded")
         return
@@ -198,6 +245,9 @@ _HOUSE_SAVE_SCHEMA: VolDictType = {
     vol.Optional(CONF_SLEEP_END): str,
     vol.Optional(CONF_AWAY_MODE_ENTITY): str,
     vol.Optional(CONF_PEOPLE): [_PERSON_SCHEMA],
+    vol.Optional(CONF_CARRIED_DEVICES): vol.All(
+        [vol.Match(r"^\w{1,64}$")], vol.Length(max=_MAX_CARRIED_DEVICES)
+    ),
 }
 
 _MESSAGES = {"invalid_settings": "Check the sleep times and the away mode entity."}

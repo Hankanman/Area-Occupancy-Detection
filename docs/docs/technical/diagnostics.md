@@ -109,7 +109,7 @@ Where learning is kept (see [Where learning is kept](learning-storage.md)).
 | Field | Meaning |
 |---|---|
 | `backend` | Always `statistics`: long-term statistics and Stores |
-| `migrated_from_database` | `true` once the upgrade has seeded everything from the old database (or there was none to migrate) |
+| `migrated_from_database` | Always `true` since 2027.1.1: nothing reads the old database any more. Kept so that the fields stay the same |
 | `all_seeded` | Whether every area, sensor, zone and the transitions have been seeded |
 | `zones` | For All Areas and each floor: whether its statistics are `seeded` and `ready` |
 

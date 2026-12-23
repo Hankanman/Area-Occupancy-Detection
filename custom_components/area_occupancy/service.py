@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Callable
 import contextlib
 from dataclasses import asdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 import json
 import logging
@@ -45,13 +45,16 @@ from .const import (
 )
 from .data import statistics_store
 from .data.forecast import build_aggregate_time_priors, build_area_time_priors
+from .data.forecast_hours import floor_hour, hourly_forecast, next_hour
 from .data.house_context import HOUSE_STATISTICS_KEY, house_series
 from .data.prior import DEFAULT_SLOT_MINUTES, PRIOR_FACTOR
 from .data.prompts import MAX_PROMPTS
 from .data.purpose import get_default_decay_half_life
 from .data.tags import ACTIVITIES, MAX_ACTIVITIES, MAX_NOTE_LENGTH, TagError, tag_store
 from .data.training_export import Point, RawArea, RawSensor, build_export
+from .floor_plan_api import GET_FLOOR_PLAN_SCHEMA, UnknownFloor, async_floor_plan
 from .panel import async_area_prompts, tagged_areas
+from .time_utils import to_local
 from .utils import get_coordinator
 
 if TYPE_CHECKING:
@@ -89,6 +92,22 @@ TRAINING_EXPORT_FILE = "area_occupancy_training_export.json"
 GET_TIME_PRIORS_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_AREA_ID): vol.All(str, vol.Length(min=1)),
+    }
+)
+
+# The learned forecast repeats weekly, so a longer range would add nothing.
+# Counted on the local calendar: a week can hold 169 hours.
+GET_FORECAST_MAX_RANGE = timedelta(days=7)
+
+GET_FORECAST_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_AREA_ID): vol.All(
+            cv.ensure_list,
+            [vol.All(str, vol.Length(min=1))],
+            vol.Length(min=1),
+        ),
+        vol.Optional("start"): cv.datetime,
+        vol.Optional("end"): cv.datetime,
     }
 )
 
@@ -401,8 +420,7 @@ async def async_purge_area_data(
     from configuration. The area's in-memory prior is cleared and a
     coordinator refresh is requested so the UI immediately reflects the
     purge. The next analysis seeds the area again from the recorder's
-    history (ten days by default), as the old database re-read a purged
-    area's sensors.
+    history (ten days by default).
 
     Shared by the public ``purge_area_history`` service and the options-flow
     "Reset learning" action — both want the same effect (data wiped, area
@@ -433,7 +451,6 @@ async def async_purge_area_data(
     area.entities.forget_learned()
     coordinator.forget_correlations(area_name)
     coordinator.learned_state.forget(area.statistics_key)
-    await coordinator.async_forget_seed_history(area_name)
     # Saved now, so a crash before the next periodic save can't bring the
     # purged history back. The area is saved again as it now is: unlearned.
     try:
@@ -700,7 +717,7 @@ async def _get_time_priors(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
         Cache load and forecast build must share the executor trip: the
         analysis pipeline can invalidate an area's time-prior cache between
         a separate warm-up and a later event-loop build, and the builders
-        would then reload the cache (a DB read) on the event loop.
+        would then reload the cache on the event loop.
         """
         data: dict[str, Any] = {}
         for area_name, area in coordinator.areas.items():
@@ -757,6 +774,84 @@ async def _get_time_priors(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
         "generated_at": dt_util.utcnow().isoformat(),
         "areas": areas_data,
     }
+
+
+_FORECAST_OUT_OF_RANGE = "start or end is out of range"
+
+
+def _forecast_range(
+    given_start: datetime | None, given_end: datetime | None
+) -> tuple[datetime, datetime]:
+    """Return the UTC range a get_forecast call asks for.
+
+    Raises:
+        ServiceValidationError: If it is empty or longer than seven days.
+        OverflowError: If it reaches past what a datetime can hold.
+    """
+    start = dt_util.as_utc(given_start) if given_start else next_hour()
+    if given_end is None:
+        # 24 entries, however far into its first hour the start is.
+        return start, floor_hour(start) + timedelta(hours=24)
+    end = dt_util.as_utc(given_end)
+    if end <= start:
+        raise ServiceValidationError("end must be later than start")
+    # Wall-clock arithmetic on the local time: the same time a week on.
+    if end > dt_util.as_utc(to_local(start) + GET_FORECAST_MAX_RANGE):
+        raise ServiceValidationError(
+            f"The range may be at most {GET_FORECAST_MAX_RANGE.days} days"
+        )
+    return start, end
+
+
+async def _get_forecast(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    """Return the learned forecast of some areas, hour by hour (#695).
+
+    The same numbers as the forecast sensor, and as ``slots_baseline`` of
+    ``get_time_priors``. A time given without an offset is local time.
+    """
+    coordinator = get_coordinator(hass)
+    try:
+        start, end = _forecast_range(call.data.get("start"), call.data.get("end"))
+    except OverflowError as err:
+        raise ServiceValidationError(_FORECAST_OUT_OF_RANGE) from err
+
+    areas: dict[str, dict[str, Any]] = {}
+    for area_id in call.data[CONF_AREA_ID]:
+        area_name, area = _find_area_by_area_id(coordinator, area_id)
+        if area is None:
+            known = sorted(
+                area.config.area_id
+                for area in coordinator.areas.values()
+                if area.config.area_id
+            )
+            raise ServiceValidationError(
+                f"No area found for area_id '{area_id}'. "
+                f"Known area_ids: {', '.join(known) if known else '(none)'}"
+            )
+        try:
+            forecast = hourly_forecast(area.prior, start, end)
+        except OverflowError as err:
+            raise ServiceValidationError(_FORECAST_OUT_OF_RANGE) from err
+        areas[area_id] = {"name": area_name, "forecast": forecast}
+    return {"slot_minutes": DEFAULT_SLOT_MINUTES, "areas": areas}
+
+
+async def _get_floor_plan(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
+    """Return the floor plan document (#939).
+
+    The caller's user decides whether the home's location may be given; an
+    automation has none.
+    """
+    user_id = call.context.user_id
+    try:
+        return await async_floor_plan(
+            hass,
+            floor_id=call.data.get("floor_id"),
+            include_geo=call.data["include_geo"],
+            user=await hass.auth.async_get_user(user_id) if user_id else None,
+        )
+    except UnknownFloor as err:
+        raise ServiceValidationError(str(err)) from err
 
 
 async def _set_area_option(hass: HomeAssistant, call: ServiceCall) -> dict[str, Any]:
@@ -951,6 +1046,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     async def handle_get_time_priors(call: ServiceCall) -> dict[str, Any]:
         return await _get_time_priors(hass, call)
 
+    async def handle_get_forecast(call: ServiceCall) -> dict[str, Any]:
+        return await _get_forecast(hass, call)
+
+    async def handle_get_floor_plan(call: ServiceCall) -> dict[str, Any]:
+        return await _get_floor_plan(hass, call)
+
     async def handle_set_area_option(call: ServiceCall) -> dict[str, Any]:
         return await _set_area_option(hass, call)
 
@@ -1012,7 +1113,23 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         supports_response=SupportsResponse.ONLY,
     )
 
+    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
+        DOMAIN,
+        "get_forecast",
+        handle_get_forecast,
+        schema=GET_FORECAST_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+
     hass.services.async_register(
+        DOMAIN,
+        "get_floor_plan",
+        handle_get_floor_plan,
+        schema=GET_FLOOR_PLAN_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+
+    hass.services.async_register(  # pyright: ignore[reportUnknownMemberType]
         DOMAIN,
         "set_area_option",
         handle_set_area_option,
@@ -1058,6 +1175,8 @@ def async_unload_services(hass: HomeAssistant) -> None:
         "backfill_room_tracker",
         "export_training_data",
         "get_time_priors",
+        "get_forecast",
+        "get_floor_plan",
         "set_area_option",
         "tag_area",
         "end_area_tag",

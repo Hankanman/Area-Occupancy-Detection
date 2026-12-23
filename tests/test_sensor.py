@@ -287,6 +287,12 @@ class TestEvidenceSensor:
         )  # Updated to match test setup
         assert attributes["details"][1]["decay_factor"] == 0.6
 
+        # A tick's worth of decay doesn't change the attributes (#1042).
+        inactive_entity.decay.decay_factor = 0.5914
+        assert sensor.extra_state_attributes == attributes
+        inactive_entity.decay.decay_factor = 0.52
+        assert sensor.extra_state_attributes["details"][1]["decay_factor"] == 0.5
+
     @pytest.mark.parametrize(
         ("sensor_class", "use_all_areas"),
         [
@@ -764,15 +770,15 @@ class TestAsyncSetupEntry:
         entities = []
         for call_args in mock_async_add_entities.call_args_list:
             entities.extend(call_args[0][0])
-        # Should have 10 sensors per area + 5 All Areas sensors (no Evidence/Activity/Health/Accuracy for All Areas)
-        # With 1 area: 10 (area) + 5 (All Areas) = 15 total
+        # Should have 11 sensors per area + 5 All Areas sensors (no Evidence/Activity/Health/Accuracy for All Areas)
+        # With 1 area: 11 (area) + 5 (All Areas) = 16 total
         # Area sensors: ProbabilitySensor, DecaySensor, PriorsSensor, EvidenceSensor,
         #               PresenceProbabilitySensor, EnvironmentalConfidenceSensor,
         #               DetectedActivitySensor, ActivityConfidenceSensor,
-        #               SensorHealthSensor, AccuracySensor
+        #               SensorHealthSensor, AccuracySensor, ForecastSensor
         # All Areas: ProbabilitySensor, DecaySensor, PriorsSensor,
         #            PresenceProbabilitySensor, EnvironmentalConfidenceSensor
-        assert len(entities) == 15
+        assert len(entities) == 16
 
         entity_types = [type(entity).__name__ for entity in entities]
         expected_types = [
@@ -786,6 +792,7 @@ class TestAsyncSetupEntry:
             "ActivityConfidenceSensor",
             "SensorHealthSensor",
             "AccuracySensor",
+            "ForecastSensor",
         ]
         # All expected types should be present (from area sensors)
         for expected_type in expected_types:
@@ -820,9 +827,9 @@ class TestAsyncSetupEntry:
         assert "DetectedActivitySensor" not in all_areas_types
         assert "ActivityConfidenceSensor" not in all_areas_types
 
-        # Should have 10 area sensors (one for each sensor type)
-        assert len(area_entities) == 10, (
-            f"Expected 10 area sensors, got {len(area_entities)}"
+        # Should have 11 area sensors (one for each sensor type)
+        assert len(area_entities) == 11, (
+            f"Expected 11 area sensors, got {len(area_entities)}"
         )
 
         # Verify all entities have correct coordinator assignment
@@ -1199,128 +1206,6 @@ class TestSensorIntegration:
 
 class TestSensorErrorHandling:
     """Test sensor error handling scenarios."""
-
-    async def test_async_added_to_hass_device_registry_error(
-        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test async_added_to_hass with device registry error."""
-        area_name = coordinator.get_area_names()[0]
-        handle = coordinator.get_area_handle(area_name)
-        sensor = ProbabilitySensor(area_handle=handle)
-        sensor.hass = hass
-
-        # Mock device registry to raise error when accessing
-        mock_registry = Mock()
-        mock_registry.async_get_device_by_identifier.side_effect = Exception(
-            "Registry error"
-        )
-        with (
-            patch(
-                "custom_components.area_occupancy.utils.dr.async_get",
-                return_value=mock_registry,
-            ),
-            pytest.raises(Exception, match="Registry error"),
-        ):
-            # Should handle error gracefully - exception occurs in the if block
-            # The code doesn't catch exceptions, so it will propagate
-            await sensor.async_added_to_hass()
-
-    async def test_async_added_to_hass_no_device(
-        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test async_added_to_hass when device doesn't exist."""
-        area_name = coordinator.get_area_names()[0]
-        handle = coordinator.get_area_handle(area_name)
-        sensor = ProbabilitySensor(area_handle=handle)
-        sensor.hass = hass
-
-        # Mock device registry to return None
-        mock_registry = Mock()
-        mock_registry.async_get_device_by_identifier.return_value = None
-        with patch(
-            "custom_components.area_occupancy.utils.dr.async_get",
-            return_value=mock_registry,
-        ):
-            # Should handle gracefully
-            await sensor.async_added_to_hass()
-
-    async def test_async_added_to_hass_device_registry_update(
-        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test async_added_to_hass updates device area_id when configured."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        handle = coordinator.get_area_handle(area_name)
-        sensor = ProbabilitySensor(area_handle=handle)
-        sensor.hass = hass
-
-        # Configure area with area_id
-        area.config.area_id = "test_area_id"
-
-        # Mock device registry
-        mock_device = Mock()
-        mock_device.id = "device_id"
-        mock_device.area_id = "different_area_id"  # Different from config
-
-        mock_registry = Mock()
-        mock_registry.async_get_device_by_identifier.return_value = mock_device
-        mock_registry.async_update_device = Mock()
-
-        with patch(
-            "custom_components.area_occupancy.utils.dr.async_get",
-            return_value=mock_registry,
-        ):
-            await sensor.async_added_to_hass()
-
-            # Verify device was updated with correct area_id
-            mock_registry.async_update_device.assert_called_once_with(
-                "device_id", area_id="test_area_id"
-            )
-
-    async def test_async_added_to_hass_all_areas_skipped(
-        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test async_added_to_hass skips device registry update for 'All Areas' sensors."""
-        all_areas = coordinator.get_all_areas()
-        sensor = ProbabilitySensor(all_areas=all_areas)
-        sensor.hass = hass
-
-        mock_registry = Mock()
-        mock_registry.async_get_device_by_identifier = Mock()
-
-        with patch(
-            "custom_components.area_occupancy.utils.dr.async_get",
-            return_value=mock_registry,
-        ):
-            await sensor.async_added_to_hass()
-
-            # Verify device registry was not accessed (All Areas sensors skip this)
-            mock_registry.async_get_device_by_identifier.assert_not_called()
-
-    async def test_async_added_to_hass_no_area_id_config(
-        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Test async_added_to_hass skips update when area_id not configured."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        handle = coordinator.get_area_handle(area_name)
-        sensor = ProbabilitySensor(area_handle=handle)
-        sensor.hass = hass
-
-        # Ensure area_id is not configured
-        area.config.area_id = None
-
-        mock_registry = Mock()
-        mock_registry.async_update_device = Mock()
-
-        with patch(
-            "custom_components.area_occupancy.utils.dr.async_get",
-            return_value=mock_registry,
-        ):
-            await sensor.async_added_to_hass()
-
-            # Verify device was not updated (no area_id configured)
-            mock_registry.async_update_device.assert_not_called()
 
     def test_get_area_returns_none_when_area_removed(
         self, coordinator: AreaOccupancyCoordinator

@@ -123,7 +123,7 @@ AOD is extensively documented [here](https://hankanman.github.io/Area-Occupancy-
 - **Sensor Health**: Flags sensors that are unavailable, stuck or never trigger, as repairs you can act on.
 - **No Separate Database**: Learning runs on Home Assistant's long-term statistics and its own storage, so there is no extra database file to manage.
 - **Training Data Export**: An action writes an anonymised history file to your config folder, which you can choose to share to help improve AOD. Nothing is sent anywhere. See [sharing your data](https://hankanman.github.io/Area-Occupancy-Detection/features/sharing-data/).
-- **Translations**: English, French, German and Turkish.
+- **Translations**: English, Dutch, French, German and Turkish.
 
 ## Planned Features
 
@@ -193,7 +193,7 @@ Key things to check in the logs:
 - Decay calculations.
 - Room tracker fits and engagement.
 
-The Occupancy page also shows each area's room tracker card and sensor health, which is often quicker than the logs.
+The Occupancy page also shows each area's room tracker (on the Area tab) and sensor health, which is often quicker than the logs.
 
 ## Support & Feedback
 

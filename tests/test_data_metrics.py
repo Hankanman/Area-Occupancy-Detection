@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime, timedelta
 import json
-from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -232,16 +231,11 @@ class TestShadowWiring:
     async def test_pipeline_step_caches_metrics(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        """_run_accuracy_metrics scores buffered ticks against DB truth."""
+        """_run_accuracy_metrics scores buffered ticks against the live labels."""
         area_name = coordinator.get_area_names()[0]
         await coordinator.update()
 
-        with patch.object(
-            coordinator.db,
-            "get_occupied_intervals",
-            return_value=[],
-        ):
-            await _run_shadow_metrics(coordinator)
+        await _run_shadow_metrics(coordinator)
 
         metrics = coordinator.accuracy_metrics_for(area_name)
         assert metrics is not None
@@ -535,8 +529,9 @@ class TestAccuracyHistory:
         await coordinator.async_save_accuracy_history()
         store = coordinator._accuracy_store  # noqa: SLF001
         saved = await store.async_load()
-        assert saved[area]["scored_until"] == T0.isoformat()
-        assert saved[area]["days"]["2026-10-06"]["samples"] == 7
+        key = coordinator.get_area(area).statistics_key
+        assert saved[key]["scored_until"] == T0.isoformat()
+        assert saved[key]["days"]["2026-10-06"]["samples"] == 7
         # The v1 daily rate snapshots can't be pooled: dropped on upgrade.
         v1 = {area: [{"date": "2026-10-06", "agreement": 0.9}]}
         assert await store._async_migrate_func(1, 1, v1) == {}  # noqa: SLF001
@@ -668,9 +663,9 @@ class TestLiveTruth:
             )
             for i in range(10)
         ]
-        db_truth = [(start, start + timedelta(seconds=40))]  # DB: first 4 ticks
+        intervals = [(start, start + timedelta(seconds=40))]  # First 4 ticks
 
-        metrics = compute_accuracy_metrics(samples, db_truth)
+        metrics = compute_accuracy_metrics(samples, intervals)
 
         # Scored against the live label: decision on throughout, label on
         # for 6 of 10 ticks -> agreement 0.6. Parity with the DB: they

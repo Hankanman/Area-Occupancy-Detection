@@ -28,18 +28,18 @@ The system consists of several conceptual components:
 - **Entity Manager:** Creates and maintains entity objects with evidence, likelihoods and decay data.
 - **Prior Manager:** Handles learning priors and likelihoods from historical recorder data and exposes time-based priors.
 - **Sigmoid Calculator:** Performs logit-space probability calculations, additively combining evidence with priors.
-- **Database:** Stores historical state intervals used for learning.
+- **Statistics and Stores:** Keep the history learned from in long-term statistics, and the results in JSON Stores (see [Where learning is kept](learning-storage.md)).
 - **Services:** Exposes services such as `run_analysis` for manual analysis triggers.
 
 For visual representations of data flow, see [Data Flow Diagrams](data-flow.md).
 
 ## Processing Steps
 
-1. **Initialization:** System loads configuration, sets up entities and loads any stored priors from the database.
+1. **Initialization:** System loads configuration, sets up entities and restores the priors saved in its Stores.
 2. **State Updates:** When a monitored entity changes state, the system updates the corresponding entity object and triggers a probability recalculation.
 3. **Probability Calculation:** A sigmoid/logit-space calculation combines entity evidence with the area and time priors additively, applying the configured weights.
 4. **Decay Handling:** If probability decreases, entity decay gradually reduces their influence until new evidence appears.
-5. **Learning Priors:** Periodically or via `run_analysis` service, the system analyses recorder history to update priors and likelihoods which are stored in the database.
+5. **Learning Priors:** Periodically or via `run_analysis` service, the system updates priors and likelihoods from its hourly statistics and saves the results.
 6. **Outputs:** The system updates Home Assistant entities (probability, status, priors, evidence, decay, threshold) with the latest values.
 
 This architecture allows the integration to react quickly to new sensor data while continuously refining its understanding of each entity's reliability over time.

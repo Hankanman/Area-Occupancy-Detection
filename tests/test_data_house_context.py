@@ -14,6 +14,7 @@ from custom_components.area_occupancy.const import (
     CONTEXT_PSEUDO_SECONDS,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.adjacency import AdjacencySnapshot
 from custom_components.area_occupancy.data.house_context import (
     ANYONE_HOME,
     COUNTED,
@@ -27,7 +28,6 @@ from custom_components.area_occupancy.data.house_context import (
     parse_cell,
 )
 from custom_components.area_occupancy.data.occupancy_statistics import utc
-from custom_components.area_occupancy.db.transitions import AdjacencySnapshot
 from custom_components.area_occupancy.utils import logit
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -234,7 +234,7 @@ class TestObserve:
                 home="home",
                 stat_key=KEY,
             )
-        context._pending[utc(2026, 12, 1, 8)] = {COUNTED: 3600.0}  # noqa: SLF001
+        context.book.pending[utc(2026, 12, 1, 8)] = {COUNTED: 3600.0}
         await context.async_save({"Hall": "hall_id", "Gone": "gone_id"})
         return context
 

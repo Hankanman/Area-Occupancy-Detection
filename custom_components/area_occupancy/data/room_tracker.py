@@ -156,9 +156,9 @@ STUCK_DAYS_TO_DISENGAGE = 2
 #: A gap between looks longer than this (a restart) counts as an edge on
 #: the step after it: a door may have opened unseen.
 MAX_GAP_SECONDS = 60.0
-#: In a room with no door sensor, the room's own sensors coming on after
-#: this long quiet count as an edge (#777): nothing else can say someone came
-#: in, and without a cue an arrival is explained as a phantom.
+#: In a room with no door sensor, its motion sensors coming on after this
+#: long quiet count as an edge (#777): nothing else can say someone came in,
+#: and without a cue an arrival is explained as a phantom.
 ONSET_QUIET_SECONDS = 60.0
 _ONSET_QUIET_STEPS = round(ONSET_QUIET_SECONDS / STEP_SECONDS)
 _HISTORY_STEPS = round(HISTORY_DAYS * 86400 / STEP_SECONDS)
@@ -1732,7 +1732,7 @@ class RoomTracker:
             observed: False when the room's motion sensors can't be read:
                 the step is recorded as unseen, not as quiet.
             has_doors: Whether the room has a door sensor. Without one, its
-                own sensors coming on after ``ONSET_QUIET_SECONDS`` of quiet
+                motion sensors coming on after ``ONSET_QUIET_SECONDS`` of quiet
                 count as an edge (#777).
             masked: A channel that is on reads off only because it is held
                 off (media while away, #831). The room isn't seen quiet, so
@@ -1788,18 +1788,23 @@ class RoomTracker:
             carried, self._last_look = self._last_look, list(on)
             on = held_pir(on, carried, self.state.kinds)
         self._started = True
+        motion = [
+            active
+            for active, kind in zip(on, self.state.kinds, strict=False)
+            if kind != KIND_MEDIA
+        ]
         edge = (
             resumed
             or _rising(
                 doors_open, neighbour_present, self._doors_open, self._neighbours
             )
-            or (not has_doors and self._onset(on, self._quiet_run))
+            or (not has_doors and self._onset(motion, self._quiet_run))
         )
         self._has_doors = has_doors
         # A held-off channel means the room wasn't quiet: a later look in
         # this step mustn't count an onset from the quiet before it.
         self._quiet_before = 0 if masked else self._quiet_run
-        self._quiet_run = 0 if any(on) or masked else self._quiet_run + 1
+        self._quiet_run = 0 if any(motion) or masked else self._quiet_run + 1
         self._before = (list(self._belief), self._doors_open, dict(self._neighbours))
         self._step_on = list(on)
         self._edge = edge
@@ -1847,19 +1852,24 @@ class RoomTracker:
         self._last_look = list(on)
         on = held_pir(on, self._step_on, self.state.kinds)
         self._step_on = list(on)
+        motion = [
+            active
+            for active, kind in zip(on, self.state.kinds, strict=False)
+            if kind != KIND_MEDIA
+        ]
         belief, doors_before, neighbours_before = self._before
         self._edge = (
             self._edge
             or _rising(doors_open, neighbour_present, doors_before, neighbours_before)
-            or (not has_doors and self._onset(on, self._quiet_before))
+            or (not has_doors and self._onset(motion, self._quiet_before))
         )
         if masked:
-            # As in observe: this look's own onset (a PIR) still counts, but
+            # As in observe: this look's own motion onset still counts, but
             # a later look in the step mustn't count the held-off player
             # reading on again as one.
             self._quiet_before = 0
         self._has_doors = has_doors
-        self._quiet_run = 0 if any(on) or masked else self._quiet_before + 1
+        self._quiet_run = 0 if any(motion) or masked else self._quiet_before + 1
         self._doors_open = doors_open
         self._neighbours = dict(neighbour_present)
         self.state.history.replace_last(

@@ -1,6 +1,6 @@
 ---
 name: aod-change-and-validation
-description: Use before opening, reviewing, or merging any PR against Area Occupancy Detection (AOD) — especially anything touching Bayesian math (utils.py sigmoid pipeline), priors, decay/half-life, likelihoods, config schema (const.py CONF_*/DEFAULT_*), the config-entry migration ladder (migrations.py), or the DB schema (db/schema.py). Also load when deciding how to reply to CodeRabbit, when bumping the release version, when someone proposes a new per-sensor config knob, or when you're unsure whether a change needs a version bump, a migration, or extra validation before merge. Also use when writing, reviewing, or deciding what evidence is required for ANY change to Area Occupancy Detection — before opening a PR, when asked "is this tested enough?", when adding a test for math/behavior/config/DB code, when coverage or CI is failing, or when a reviewer/CodeRabbit flags a test as rigged, redundant, or encoding a bug. Covers the evidence bar per change class, conftest.py fixture anatomy, the golden test-file map, and lint/coverage gates. Also use when turning a hunch, user report, or measurement into an accepted change to AOD's Bayesian/learning math — deciding whether a root-cause theory is proven, designing the discriminating experiment (DB query, replay of recorded timelines, or predicted-numbers test), shipping an experimental capability behind a config flag, or adversarially refuting a claimed bug/fix. Also load this before trusting any "verified" claim from a single home's data or a single refutation pass.
+description: Use before opening, reviewing, or merging any PR against Area Occupancy Detection (AOD) — especially anything touching Bayesian math (utils.py sigmoid pipeline), priors, decay/half-life, likelihoods, config schema (const.py CONF_*/DEFAULT_*), the config-entry migration ladder (migrations.py), or the Stores. Also load when deciding how to reply to CodeRabbit, when bumping the release version, when someone proposes a new per-sensor config knob, or when you're unsure whether a change needs a version bump, a migration, or extra validation before merge. Also use when writing, reviewing, or deciding what evidence is required for ANY change to Area Occupancy Detection — before opening a PR, when asked "is this tested enough?", when adding a test for math/behavior/config/storage code, when coverage or CI is failing, or when a reviewer/CodeRabbit flags a test as rigged, redundant, or encoding a bug. Covers the evidence bar per change class, conftest.py fixture anatomy, the golden test-file map, and lint/coverage gates. Also use when turning a hunch, user report, or measurement into an accepted change to AOD's Bayesian/learning math — deciding whether a root-cause theory is proven, designing the discriminating experiment (replay of recorded timelines, or predicted-numbers test), shipping an experimental capability behind a config flag, or adversarially refuting a claimed bug/fix. Also load this before trusting any "verified" claim from a single home's data or a single refutation pass.
 ---
 
 # AOD Change and Validation
@@ -86,7 +86,7 @@ mistake, not a style nit.
 validated with predicted numbers *before* running — worked by hand from a
 diagnostics export, by replaying recorded sensor timelines through the real
 classes in a scratch script (as #676's shower replay did), or against real
-recorder data (`scripts/visualize_distributions.py`). (The Flask simulator
+recorder data. (The Flask simulator
 that used to serve this purpose was removed in 2026.11.2.) State what you expect the numbers to
 do, then run it, then compare. (This is also the core discipline behind the
 research-methodology "hypothesis-predicts-numbers-before-running" house
@@ -134,45 +134,26 @@ not evidence a math change is safe — it's evidence nobody predicted the
 correct number independently before the test was written. A green test suite
 proves nothing if the assertions themselves are wrong. When you touch
 `utils.py` (sigmoid/logit pipeline), `data/prior.py`, `data/decay.py`, or
-correlation likelihood code in `db/correlation.py`, compute the expected
+likelihood code in `data/likelihood_statistics.py`, compute the expected
 output by hand or by replaying real data *before* trusting the test suite's green
 checkmark.
 
 ### Law 2 — NEVER BREAK USER CONFIGS
 
 **Rule**: migrations must be idempotent (safe to run twice), missing keys
-must be defaulted via `.get(KEY, DEFAULT)` rather than assumed present, and DB
-schema changes must not be destructive unless a `DB_SCHEMA_VERSION` bump is
-deliberately accepted (which wipes the whole DB — see below).
+must be defaulted via `.get(KEY, DEFAULT)` rather than assumed present, and what
+has been learned must survive an upgrade and, for a release, going back.
 
-**Why a DB version bump is dangerous**: `db/maintenance.py`'s
-`_ensure_schema_up_to_date` treats any mismatch between the stored DB version
-and `DB_SCHEMA_VERSION` (`const.py`) as fatal — it **deletes and recreates the
-entire database** (all learned priors, correlations, intervals, aggregates,
-for every area) rather than migrating it. There is no DB-level migration
-script, unlike the config-entry migrations in `migrations.py`. Until the
-`feat/config-ux` decoupling (2026-09) this check was keyed on `CONF_VERSION`,
-so a config-entry migration also wiped the DB; that is no longer true, and a
-`CONF_VERSION` bump on its own is now safe for learned data. Bumping
-`DB_SCHEMA_VERSION`
-for a schema change you don't actually need to gate is a real way to wipe
-every user's learned history on upgrade.
+**Stores** (`area_occupancy.*.<entry>`): make a new key optional when read, and
+keep writing anything the previous release needs. `learned_state` still writes
+`migrated: true` for exactly that reason: without it, going back to 2026.12
+would import the old database over newer learning. Read
+`docs/docs/technical/learning-storage.md` first.
 
-**Precedent for additive-only schema changes**: the `AreaTransitions` table
-and `Areas.adjacent_areas` column (feat/adjacent-areas, PR #454 — **merged to
-main 2026-07-06**, verify with `gh pr view 454 --json state,mergedAt`)
-deliberately does **not** bump `CONF_VERSION`, because the change is purely
-additive: a new JSON column with a default-on-missing value in the loader,
-plus a new table created via `Base.metadata.create_all(checkfirst=True)`.
-The `migrations.py` comment states the rationale explicitly: bump the
-version and every user's DB gets wiped for no reason, since
-`checkfirst=True` on `create_all` only adds what's missing without touching
-existing tables. `db/schema.py` on main now has 15 tables including
-`AreaTransitions`, and `CONF_VERSION` was **not** bumped for this change
-(unchanged — see §4). **Use `create_all(checkfirst=True)` for additive
-*tables*; it does not add columns to an existing table. Reserve a
-`DB_SCHEMA_VERSION` bump — not `CONF_VERSION`, which no longer touches the
-database — for changes that genuinely require the nuclear wipe.**
+**Never delete a user's data automatically.** The old SQLite database
+(`area_occupancy.db`, unread since 2027.1.1, #721) is deleted only when the
+integration is removed. Until 2026.11 a `DB_SCHEMA_VERSION` mismatch wiped it,
+and every learned value with it.
 
 **Config-entry migration pattern** (`migrations.py::async_migrate_entry`,
 current on `main`): runs under a module-level `asyncio.Lock` (prevents
@@ -207,6 +188,13 @@ restore beats `enabled_default` on re-registration. Don't assume
 delete+re-add is equivalent to a fresh install for entity-registry purposes —
 verify against the registry's actual restore behavior (or this test) before
 describing re-add semantics in a PR body.
+
+**Unique IDs are a public promise (Seb, 2026-12-22, #923)**: the pattern,
+device key and suffix of an existing entity's `unique_id` never change
+(`docs/docs/technical/for-integrations.md`). They are built from the `NAME_*`
+constants, so rewording one of those changes an ID.
+`tests/test_area_devices.py::test_unique_ids_are_a_promise` writes them all
+out: a new entity adds a line, and no line is ever edited.
 
 ### Law 3 — CONFIG SURFACE IS SACRED
 
@@ -260,12 +248,12 @@ and review depth is required.
 
 | Class | Examples | Requires |
 |---|---|---|
-| **Docs-only** | `docs/docs/**`, `README.md`, docstring wording | Standard PR + CI; no math/behavior review needed. Note: `docs/docs/features/sensor-health.md` and `docs/docs/technical/database-schema.md` are *already* known-stale vs code (thresholds and retention numbers) — don't propagate their numbers into a new doc without re-verifying against the source file |
+| **Docs-only** | `docs/docs/**`, `README.md`, docstring wording | Standard PR + CI; no math/behavior review needed. Note: `docs/docs/features/sensor-health.md` is *already* known-stale vs code (thresholds) — don't propagate their numbers into a new doc without re-verifying against the source file |
 | **Test-only** | New/changed test cases, fixtures, no production code touched | Standard PR + CI; if the test encodes a previously-buggy expected value, treat it as a math-affecting change in disguise (see Law 1's #483 lesson) |
 | **Behavior-affecting, non-math** | Health-check thresholds, repair-issue UX, service schemas, entity registry defaults | Standard PR + CI + manual verification of the specific behavior changed (e.g. `scripts/develop` + the synthetic sensor rig in `config/configuration.yaml`) |
-| **Math-affecting** | Anything touching `utils.py` (sigmoid/logit pipeline), `data/prior.py`, `data/decay.py`, correlation/likelihood code in `db/correlation.py`, adjacency boost/decay-modifier math | Law 1 applies: predicted numbers before running, a replay of real data or `scripts/visualize_distributions.py` validation, no reliance on tests alone |
+| **Math-affecting** | Anything touching `utils.py` (sigmoid/logit pipeline), `data/prior.py`, `data/decay.py`, likelihood code in `data/likelihood_statistics.py`, adjacency boost/decay-modifier math | Law 1 applies: predicted numbers before running, a replay of real data, no reliance on tests alone |
 | **Config-schema-affecting** | New `CONF_*`/`DEFAULT_*` in `const.py`, new options-flow field, new per-area setting | Law 3 applies: justify why a smart default can't cover it first; if shipped, `.get()`-based defaulting is mandatory, plus a migration-ladder entry if the key needs a version-gated introduction |
-| **DB-schema-affecting** | New table/column in `db/schema.py` | Law 2 applies: additive-only changes use `create_all(checkfirst=True)` and skip the `CONF_VERSION` bump; anything requiring an actual data transformation needs a real migration plan, not just a version bump (a bump alone triggers the destructive full-DB recreate) |
+| **Storage-affecting** | A Store key, a long-term statistics series | Law 2 applies: readable by the previous release, optional when read, and an upgrade test that starts from what that release wrote (`scripts/harness upgrade`) |
 
 ---
 
@@ -437,8 +425,8 @@ counts as proof for docs vs. behavior vs. math changes.
 | Change class | Minimum evidence before merge | Notes |
 |---|---|---|
 | Docs only (`docs/`, README, docstrings) | CI green (`lint.yml` + `test.yml` unaffected/pass) | No new tests required. Verify links/build via `aod-docs-and-positioning`. |
-| Behavior change (config flow, sensors, coordinator wiring, health monitor, DB CRUD) | A unit test that exercises the **real code path** — the actual entry point a user/HA would hit — not a shortcut that manipulates internal state to force the assertion true | See anti-pattern #1 below. Must pass locally (`uv run pytest <file> -v`) and coverage gate must still pass. |
-| Math change (anything touching `utils.py`'s sigmoid/logit pipeline, `data/prior.py`, `data/decay.py`, `data/analysis.py` prior/period logic, `data/adjacency.py`) | (1) Hand-computed expected number(s) written down **before** running the code, (2) cross-check via a replay of real data or a DB-backed test (real interval data, not synthetic zeros), (3) a regression test that encodes the **correct** behavior with the hand-computed number in the assertion | See anti-pattern #2 below. This is the highest-stakes class in the project — the maintainer's stated hardest problem is prior/likelihood learning accuracy on real homes. |
+| Behavior change (config flow, sensors, coordinator wiring, health monitor, Stores) | A unit test that exercises the **real code path** — the actual entry point a user/HA would hit — not a shortcut that manipulates internal state to force the assertion true | See anti-pattern #1 below. Must pass locally (`uv run pytest <file> -v`) and coverage gate must still pass. |
+| Math change (anything touching `utils.py`'s sigmoid/logit pipeline, `data/prior.py`, `data/decay.py`, `data/analysis.py` prior/period logic, `data/adjacency.py`) | (1) Hand-computed expected number(s) written down **before** running the code, (2) cross-check via a replay of real data or a test on real interval data, not synthetic zeros, (3) a regression test that encodes the **correct** behavior with the hand-computed number in the assertion | See anti-pattern #2 below. This is the highest-stakes class in the project — the maintainer's stated hardest problem is prior/likelihood learning accuracy on real homes. |
 
 Never make a silent math change — any modification to a probability/decay/prior formula must be called out explicitly in the PR description with before/after numbers, per the project's unwritten law "no silent math changes" (see §1, Law 1 above).
 
@@ -457,8 +445,7 @@ suite proves nothing if the assertions themselves are wrong.** The existing
 test `test_valid_calculation_sets_correct_prior` passed on every CI run
 right up until the fix — nothing failed, because the test's *expectation*
 (0.99) was itself the bug, not because the code was untested. For any math
-change, compute the expected number by hand (or via a replay of real data / a
-known-good DB query) **before** you run the code, then make the test assert
+change, compute the expected number by hand (or via a replay of real data) **before** you run the code, then make the test assert
 that number — never "whatever the code currently outputs."
 
 ## 8. Test suite anatomy
@@ -475,7 +462,6 @@ uv run pytest tests/test_area_area.py::TestAreaMethods::test_probability_with_en
 
 - Uses `pytest-homeassistant` (Home Assistant's official test package; its version equals the `homeassistant` pin, 2026.12.2, which follows the `ha-harness` pin), which supplies the `hass` fixture and HA-flavoured test infrastructure. It needs `-p no:respx` and the `hass_config_dir` override in `tests/conftest.py`.
 - `asyncio_mode = "auto"` — async test functions run without needing `@pytest.mark.asyncio`.
-- `filterwarnings = ["error::sqlalchemy.exc.SAWarning", ...]` — any SQLAlchemy warning (e.g. an unclosed session, a implicit-cartesian-product query) is promoted to a hard test failure. If you add a DB test and see a cryptic `SAWarning` failure, that is the gate working, not a flake — fix the session handling, don't suppress it.
 - Only one custom marker is registered: `expected_lingering_timers` (from `pytest-homeassistant`) — mark a test with `@pytest.mark.parametrize("expected_lingering_timers", [True])` (used in `test_config_flow.py`, `test_binary_sensor.py`, `test_coordinator.py`) when it deliberately leaves an HA timer running past teardown (e.g. testing the 10-second decay timer or hourly analysis timer) so the plugin doesn't fail the test for a timer leak.
 - `norecursedirs = [".git", "testing_config"]`, `testpaths = ["tests"]`.
 
@@ -483,13 +469,11 @@ uv run pytest tests/test_area_area.py::TestAreaMethods::test_probability_with_en
 
 | Fixture | Autouse? | What it gives you |
 |---|---|---|
-| `coordinator` | Yes (all tests) | A **real** `AreaOccupancyCoordinator` wired to a real `hass`, real areas loaded from `mock_realistic_config_entry`, and a real in-memory SQLite engine (`db_engine`). Not a mock — this is the primary integration-style fixture; most tests get it for free. |
+| `coordinator` | Yes (all tests) | A **real** `AreaOccupancyCoordinator` wired to a real `hass`, real areas loaded from `mock_realistic_config_entry`. Not a mock — this is the primary integration-style fixture; most tests get it for free. |
 | `coordinator_with_sensors` | No | Builds on `coordinator`: writes real states via `hass.states.async_set(...)` for a motion pair, a media player, and an appliance, appends them to the area's sensor config, and rebuilds `EntityManager` so entity evidence logic runs for real. Use this whenever a test needs live sensor state, not a `Mock` entity. |
 | `mock_config_entry` | No | A bare `MockConfigEntry` — use for config-entry-shape tests that don't need a live coordinator. |
-| `db_engine` | No | In-memory SQLite (`sqlite:///:memory:?cache=shared`, `StaticPool`, FK pragma on) with all tables created via `Base.metadata.create_all`. Use for any DB-layer test; never point tests at a real file-backed DB. |
-| `db_test_session` / `db_session` / `transactional_db_session` | No | Session variants over `db_engine` — the transactional one rolls back after each test for isolation. |
 | `config_flow_flow` / `config_flow_options_flow` | No | Bare `AreaOccupancyConfigFlow` / `AreaOccupancyOptionsFlow` instances with `hass` attached directly — **see the FlowManager caveat below before using these.** |
-| `mock_realistic_config_entry`, `mock_area_occupancy_db_data`, `sample_*_data` | No | Fixture data builders for areas/entities/intervals/priors — read `conftest.py` lines ~1013-1657 for exact shapes before hand-rolling your own test data. |
+| `mock_realistic_config_entry`, `sample_*_data` | No | Fixture data builders for areas/entities/intervals/priors — read `conftest.py` lines ~1013-1657 for exact shapes before hand-rolling your own test data. |
 | `auto_cancel_timers`, `mock_track_point_in_time_globally`, `mock_frame_helper`, `mock_data_update_coordinator_debouncer` | Yes | Housekeeping autouse fixtures that prevent HA's internal timer/debounce/frame-reporting machinery from causing unrelated test flakiness. You don't call these directly; know they exist so you don't reinvent them. |
 
 ### Config flow tests: prefer FlowManager, know the redundant-revalidation trade-off (PR #486 nit)
@@ -502,9 +486,9 @@ Guidance for new config-flow tests:
 - If you're testing wizard navigation, step sequencing, or draft-state bookkeeping, the existing direct-call pattern (matching `test_config_flow.py`) is consistent with the suite and fine to follow.
 - If you're testing anything that depends on voluptuous schema coercion/defaults/validation (numeric ranges, selector normalization, `vol.Required`/`vol.Optional` defaults), either add a schema-level test (validate the `vol.Schema` object itself, see `TestBaseOccupancyFlow` in `test_config_flow.py`) or explicitly note in the test docstring that it bypasses FlowManager coercion, so the next reader doesn't assume full end-to-end coverage.
 
-### DB layer tests: in-memory engine, not mocks
+### Statistics tests
 
-DB tests (`test_db_*.py`) should use the `db_engine` fixture (real SQLAlchemy engine, in-memory SQLite, real schema from `db/schema.py`) and exercise the real `db/operations.py` / `db/queries.py` functions — not a mocked `Session`. This is what lets `filterwarnings = ["error::sqlalchemy.exc.SAWarning"]` actually catch real ORM misuse (implicit I/O, uncommitted state, N+1 patterns) instead of nothing.
+Use the real recorder (`recorder_mock`) and long-term statistics rather than a mocked reader: see `tests/test_statistics_only.py` and `tests/test_recorder_seed.py`.
 
 ### Entity platform tests (sensor/binary_sensor/number)
 
@@ -527,7 +511,7 @@ Each row is the file(s) that guard a specific invariant — if you touch the nam
 | `utils.py` sigmoid/combine pipeline (`sigmoid_probability`, `presence_probability`, `environmental_confidence`, `combined_probability`) | `test_utils.py` | Core probability math: combining priors, sigmoid transforms, activity boost application, presence/environmental split. The now-dead `bayesian_probability()` and its `TestBayesianProbability` test class were removed in PR #529 (2026.8.1) — don't expect to find them. 93% file coverage as of 2026-07-06, pre-removal; re-measure if this matters to you. |
 | `data/decay.py` | `test_data_decay.py` (`TestDecay`, `TestDecayHalfLife`, `TestDecayModifierFactor`) | Decay curve correctness, invalid/very-large half-life handling, timezone-naive datetime handling (`test_timezone_naive_datetime_handling`), purpose-half-life compounding with adjacency decay-modifier factor via `_resolve_purpose_half_life()` (PR #493, merged 2026-07-06 — see `aod-debugging-and-history` for the #481 guard story). 100% file coverage. This file is the direct descendant of the costly historical "decay half-life config bug" — see `aod-debugging-and-history`. |
 | `data/prior.py` | `test_data_prior.py` | Prior class computation/update semantics. 99% file coverage. |
-| `data/analysis.py` (full hourly pipeline: sync → prune → cache → aggregate → prior → transition_learning → correlate, 13 steps on `main`) | `test_data_analysis.py` (`TestPriorAnalyzerCalculateAndUpdatePrior`, `TestTimePriorsDST`, `TestPriorAnalyzerCalculateTimePriors`, `TestOrchestrationFunctions`, `TestRunFullAnalysisCancellation`, `TestIsTimestampOccupied`, interval-merging classes) | The prior/period-window arithmetic (site of the #483 quiet-tail bug, fixed by PR #491, merged 2026-07-06), DST-safe time-of-day bucketing (`TestTimePriorsDST` — this project's costliest historical bug class), motion-interval segmentation/timeout logic, pipeline cancellation safety. 91% file coverage. |
+| `data/analysis.py` (full hourly pipeline, 9 steps) | `test_data_analysis.py` (`TestTimePriorsDST`, `TestSlotPriors`, `TestOrchestrationFunctions`, `TestRunFullAnalysisCancellation`, interval-merging classes) | The prior/period-window arithmetic (site of the #483 quiet-tail bug, fixed by PR #491, merged 2026-07-06), DST-safe time-of-day bucketing (`TestTimePriorsDST` — this project's costliest historical bug class), motion-interval segmentation/timeout logic, pipeline cancellation safety. 91% file coverage. |
 | `data/adjacency.py` + coordinator wiring | `test_data_adjacency.py` (`TestComputeAdjacencyBoost`, `TestApplyLogitBoost`, `TestComputeDecayModifier`), `test_coordinator_adjacency.py` (`TestLaggedProbabilities`, `TestAdjacencyBoostWiring`, `TestDecayModifierWiring`, `TestTrajectoryBookkeeping`) | Adjacent-areas Bayesian boost and decay-modifier math (Phase 4) and its coordinator-level wiring. PR #454 merged 2026-07-06 (#456 closed as merged into it) — on `main` now, but the feature remains unvalidated on real homes (still a candidate feature). 99% file coverage on `data/adjacency.py`. |
 | `data/trajectory.py` | `test_data_trajectory.py` | Household trajectory tracker (Phase 4b) used by adjacency boost. |
 | `data/health.py` | `test_data_health.py` (21 classes incl. `TestStuckActive`, `TestStuckInactive`, `TestPurposeAwareStuckActive`, `TestSanerDefaults`, `TestStickyIgnore`, `TestNaiveLastUpdatedRegression`, `TestPipelineHealth`) | Sensor health/repair-issue detection, purpose-aware stuck-active thresholds (#474), sticky-ignore preservation across condition flaps (#473), naive-datetime regression guard. |
@@ -538,23 +522,15 @@ Each row is the file(s) that guard a specific invariant — if you touch the nam
 | `time_utils.py` | `test_time_utils.py` (`TestTimeUtils`, incl. `test_to_local_uses_default_timezone`) | UTC storage / local-time bucketing conversions — guards the project's historical timezone/DST bug class jointly with `TestTimePriorsDST` above. |
 | `coordinator.py` | `test_coordinator.py` | Lifecycle, timers (decay/analysis/save), multi-area orchestration. 86% file coverage. Note: the analysis-timer re-arm in `run_analysis` moved out of the `finally` block (Python 3.14 `SyntaxWarning` fix, part of the #496 toolchain refresh). |
 | `area/area.py` | `test_area_area.py`, `test_area_all_areas.py` | Per-area config/entity/prior/calculation encapsulation. |
-| `config_flow.py` | `test_config_flow.py` | Wizard steps, options flow, schema construction/validation, sensor-keyword classification (door/window/weather detection). 74% file coverage — one of the lowest-covered files (see `db/relationships.py` below for the single lowest); a good place to add tests if you're looking for high-value coverage work. Note: PR #489 (merged 2026-07-06) removed `show_advanced_options` from this file. |
+| `config_flow.py` | `test_config_flow.py` | Wizard steps, options flow, schema construction/validation, sensor-keyword classification (door/window/weather detection). 74% file coverage — one of the lowest-covered files; a good place to add tests if you're looking for high-value coverage work. Note: PR #489 (merged 2026-07-06) removed `show_advanced_options` from this file. |
 | `migrations.py` | `test_migrations.py` | Config-entry migration idempotency and data preservation across `CONF_VERSION` bumps. 80% file coverage. |
-| `db/schema.py` | `test_db_schema.py` | Table definitions, constraints. 100% file coverage. |
-| `db/operations.py` | `test_db_operations.py` | CRUD for entities/intervals. |
-| `db/queries.py` | `test_db_queries.py` | Occupied-interval queries, cache validation. |
-| `db/aggregation.py` | `test_db_aggregation.py` | Hourly/daily/weekly/monthly rollups. |
-| `db/correlation.py` | `test_db_correlation.py` | Sensor-occupancy statistical correlation (minimum-50-sample rule). 89% file coverage. |
-| `db/sync.py` | `test_db_sync.py` | Recorder import correctness. 99% file coverage. |
-| `db/maintenance.py` | `test_db_maintenance.py` | Health checks, pruning, backups. 83% file coverage — second-lowest; validate carefully before trusting untested branches here. |
-| `db/transitions.py` | `test_db_transitions.py` | State-transition interval bookkeeping. |
-| `db/relationships.py` | `test_db_relationships.py` | ORM relationship integrity. **66% file coverage — the single lowest-covered production file in the repo as of 2026-07-06.** Treat changes here as needing new tests even for small edits. |
-| `db/core.py`, `db/utils.py` | `test_db_core.py`, `test_db_utils.py` | DB init/session management; shared DB helpers. |
+| `data/occupancy_statistics.py`, `data/prior_statistics.py`, `data/sensor_statistics.py`, `data/likelihood_statistics.py`, `data/statistics_store.py` | `test_data_*.py` of the same name, `test_statistics_only.py` | Hourly totals, and the priors and likelihoods computed from them. |
+| `recorder_seed.py` | `test_recorder_seed.py` | Seeding from the recorder's history. |
+| `data/learned_state.py`, `old_database.py` | `test_learning_survives_reload.py`, `test_old_database.py` | What survives a restart; the old file is never read or deleted. |
 | `sensor.py`, `binary_sensor.py`, `number.py` | `test_sensor.py` (82 tests), `test_binary_sensor.py`, `test_number.py` | Entity platform state/attribute correctness, diagnostic-default registration (#488, merged 2026-07-06) and sensor precision (#486, merged 2026-07-06). `binary_sensor.py` at 85% coverage. |
 | `diagnostics.py` | `test_diagnostics.py` | Config-entry diagnostics export shape/redaction. 77% coverage. |
 | `service.py` | `test_service.py` | Service call handlers. |
 | `data/activity.py` | `test_activity.py` (61 tests) | Detected-activity scoring. 94% file coverage. |
-| `const.py` | `test_const.py` | Constant-set sanity (small file, 4 tests, 96% coverage). |
 | Whole-integration setup | `test_init.py` | `async_setup_entry`/unload smoke test. |
 
 Regenerate this table's coverage numbers with `scripts/test` (or `uv run pytest --cov=custom_components/area_occupancy --cov-report=term-missing`) — the percentages above are a snapshot, not a contract.
@@ -671,8 +647,7 @@ the incident already narrated in full in §1, Law 1: the hypothesis committed to
 (~0.25, the kitchen's true occupancy rate) *before* the fix was validated, rather than accepting
 whatever the post-fix code happened to output. See § Law 1 above for the incident detail.
 
-**Takeaway for your own hypotheses:** before running a DB query, a `scripts/visualize_distributions.py`
-plot, or a replay script, write down the number(s) you expect and why. If you can't derive a
+**Takeaway for your own hypotheses:** before running a query or a replay script, write down the number(s) you expect and why. If you can't derive a
 number from the mechanism, you don't have a mechanism yet — you have a guess.
 
 ### The idea lifecycle here
@@ -680,14 +655,14 @@ number from the mechanism, you don't have a mechanism yet — you have a guess.
 ```
 issue / observation (usually from a real home)
    → hypothesis with predicted numbers
-   → discriminating experiment (DB query against config/.storage/area_occupancy.db,
-     scripts/visualize_distributions.py, or a replay of the reported timeline)
+   → discriminating experiment (the area's hourly statistics, or a replay of the
+     reported timeline)
    → PR with regression tests that encode the CORRECT behavior (not the old behavior)
    → CodeRabbit review + CI (Ruff, CI:Test, Hassfest, HACS validation)
    → maintainer merge
    → real-home soak (the fix rides along in the next release on the reporter's or maintainer's
      live install before being declared "done"; for learning-accuracy work this post-merge soak
-     comes ON TOP OF the pre-merge DB-copy check in aod-debugging-and-history Phase 4 —
+     comes ON TOP OF the pre-merge check on a copy of the data in aod-debugging-and-history Phase 4 —
      two stages, not one)
    → release notes with the measured numbers (not just "fixed a bug")
    → docs update (features/*.md or technical/*.md, mkdocs site)
@@ -695,10 +670,8 @@ issue / observation (usually from a real home)
 
 Notes on specific stages:
 
-- **Discriminating experiment.** For prior/likelihood questions this is almost always a SQL
-  query against `config/.storage/area_occupancy.db` (see `aod-math-reference` for
-  query recipes) or a `scripts/visualize_distributions.py` run to check whether a numeric
-  sensor's learned Gaussian actually fits its real occupied/unoccupied distributions. For
+- **Discriminating experiment.** For prior/likelihood questions, sum the hourly
+  statistics by hand and compare with the diagnostics export. For
   end-to-end questions, replay a recorded timeline through the real classes
   (`ShowerShadow`, `DoorHold`, `Entity`...) in a scratch script rather than
   reimplementing the maths.
@@ -814,7 +787,6 @@ Re-verification commands, by volatile fact category:
 - **Issue #159 / #466 maintainer responses**: `gh issue view 159 --json comments`; `gh issue view 466 --json comments`
 - **PR #438 CodeRabbit-reply example**: `gh api repos/Hankanman/Area-Occupancy-Detection/issues/438/comments --jq '.[] | select(.user.login=="Hankanman")'`
 - **PR #488 entity-registry restore test**: `grep -n "test_re_add_area_restores_previous_enabled_state" tests/test_sensor.py`
-- **AreaTransitions create_all precedent (now on `main` post-#454)**: `git show main:custom_components/area_occupancy/migrations.py | grep -n "create_all\|CONF_VERSION"`
 - Test count / pass/fail / coverage %: `scripts/test` (or `uv run pytest --cov=custom_components/area_occupancy --cov-report=term-missing`)
 - Test file inventory: `ls tests/*.py`
 - Pytest config (markers, filterwarnings, asyncio mode): `grep -n -A3 "\[tool.pytest.ini_options\]" pyproject.toml`

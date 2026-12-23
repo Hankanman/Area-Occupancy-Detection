@@ -23,19 +23,16 @@ from ..const import (
     TIME_PRIOR_MAX_BOUND,
     TIME_PRIOR_MIN_BOUND,
 )
-from ..db.correlation import (
-    CORRELATION_FAILURE_ERRORS,
-    get_correlatable_entities_by_area,
-)
-from ..db.utils import (
-    intersect_intervals,
-    merge_overlapping_intervals,
-    merge_with_tolerance,
-    subtract_intervals,
-)
 from ..time_utils import ensure_utc_datetime, to_local, to_utc
 from .entity import entity_signature
+from .intervals import (
+    intersect_intervals,
+    merge_overlapping_intervals,
+    observed_coverage,
+)
+from .likelihood_statistics import CORRELATION_FAILURE_ERRORS
 from .prior import DEFAULT_SLOT_MINUTES, Prior
+from .sensor_statistics import get_correlatable_entities_by_area
 from .types import ZonePriors
 
 if TYPE_CHECKING:
@@ -52,8 +49,8 @@ async def run_full_analysis(
     """Run the full analysis chain for all areas.
 
     Everything comes from Home Assistant's long-term statistics and AOD's
-    own Stores (#500, #721); nothing reads or writes a database, except to
-    seed something seen for the first time (``database_seed``).
+    own Stores (#500, #721). Something seen for the first time is seeded
+    from the recorder (``recorder_seed``).
 
     1. Sensor health check (per-entity anomalies → repair issues)
     2. Priors for every area and zone, from the statistics
@@ -167,8 +164,8 @@ async def run_full_analysis(
         raise
 
     finally:
-        # Whatever happened, don't leave the throwaway seed database behind.
-        await coordinator.async_finish_seeding()
+        # Whatever happened, let go of what seeding read.
+        await coordinator.async_close_seed_source()
         succeeded = total_steps - len(failed_steps)
         final_elapsed_ms = (time.perf_counter() - analysis_start_time) * 1000
         if cancelled:
@@ -270,9 +267,8 @@ def truth_intervals(
     """When the live ground-truth label was on, from the recorded ticks.
 
     Each tick's label holds until the next tick (the last one until
-    ``end``). The live label follows the rule the old database applied
-    after the fact (``data.ground_truth``), so this is the occupied time
-    it would have returned for the same window.
+    ``end``). The live label follows the ground-truth rule
+    (``data.ground_truth``), so this is the occupied time the prior counts.
     """
     spans: list[tuple[datetime, datetime]] = []
     if not samples:
@@ -511,49 +507,6 @@ async def start_prior_analysis(
     )
 
 
-def observed_coverage(
-    observed: list[tuple[datetime, datetime]],
-    occupied: list[tuple[datetime, datetime]],
-    period_start: datetime,
-    period_end: datetime,
-    excluded: Sequence[tuple[datetime, datetime]] = (),
-) -> tuple[list[tuple[datetime, datetime]], list[tuple[datetime, datetime]]]:
-    """The time a prior should learn from, and the occupied part of it (#574).
-
-    Observed time is when a motion sensor had a recorded state, plus any
-    occupied time (seen occupied is seen). Within the period, ``excluded``
-    spans (the household marked away, #584) are removed from both: that
-    time says nothing about the at-home pattern.
-
-    Args:
-        observed: Merged spans when the area's motion sensors reported.
-        occupied: Occupied spans.
-        period_start: Start of the learning window.
-        period_end: End of the learning window.
-        excluded: Spans to leave out entirely.
-
-    Returns:
-        ``(coverage, occupied_in_coverage)``, both merged and clipped.
-    """
-    start = ensure_utc_datetime(period_start)
-    end = ensure_utc_datetime(period_end)
-
-    def clip(spans: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
-        return [
-            (max(ensure_utc_datetime(s), start), min(ensure_utc_datetime(e), end))
-            for s, e in spans
-            if ensure_utc_datetime(e) > start and ensure_utc_datetime(s) < end
-        ]
-
-    removed = merge_with_tolerance(clip(list(excluded)), timedelta(0))
-    occupied_c = merge_with_tolerance(clip(occupied), timedelta(0))
-    coverage = merge_with_tolerance(clip(observed) + occupied_c, timedelta(0))
-    return (
-        subtract_intervals(coverage, removed),
-        subtract_intervals(occupied_c, removed),
-    )
-
-
 def _total_seconds(spans: list[tuple[datetime, datetime]]) -> float:
     return sum((end - start).total_seconds() for start, end in spans)
 
@@ -737,8 +690,7 @@ async def _recalculate_zone_priors(
     is watched), with the rooms' arithmetic. Runs after the rooms' own
     priors. A zone whose statistics aren't ready (the recorder isn't up)
     keeps its previous values; one with too little observed time for a
-    prior goes back to the max-of-rooms fallback, as the database's zone
-    prior did. A failure never fails the step.
+    prior goes back to the max-of-rooms fallback. A failure never fails the step.
     """
     now = dt_util.utcnow()
     for key, (zone, names) in coordinator.zone_members().items():

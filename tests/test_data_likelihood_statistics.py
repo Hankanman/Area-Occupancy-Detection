@@ -1,25 +1,26 @@
 """Tests for the hourly sensor statistics behind the likelihoods (#500).
 
-The parity tests build random histories in the database and compute the
-likelihoods both ways: with the database's own analysis, and from hourly
-sums of the same history.
+The parity tests hold the hourly sums of random histories to what the old
+database's own analysis gave for them, recorded before it was removed (#721).
 """
 
 from datetime import datetime, timedelta
 import random
 
-from freezegun.api import FrozenDateTimeFactory
 import pytest
 
-from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.data.entity_type import CorrelationType
+from custom_components.area_occupancy.data.intervals import (
+    merge_with_tolerance,
+    subtract_intervals,
+)
 from custom_components.area_occupancy.data.likelihood_statistics import (
     BinaryHour,
     NumericHour,
     SensorHourAccumulator,
     binary_likelihood,
     numeric_likelihood,
-    window_seconds,
+    watched_seconds,
     window_totals,
 )
 from custom_components.area_occupancy.data.occupancy_statistics import (
@@ -27,18 +28,45 @@ from custom_components.area_occupancy.data.occupancy_statistics import (
     seconds_per_hour,
     utc,
 )
-from custom_components.area_occupancy.db.correlation import (
-    analyze_binary_likelihoods,
-    analyze_correlation,
-)
-from custom_components.area_occupancy.db.utils import (
-    merge_with_tolerance,
-    subtract_intervals,
-)
 
 NOW = utc(2026, 11, 29, 14, 37)
 DAYS = 30
 Spans = list[tuple[datetime, datetime]]
+
+
+# The old database's results for the numeric histories below, by seed.
+DATABASE_CORRELATIONS: dict[int, dict[str, float]] = {
+    1: {
+        "correlation_coefficient": 0.9031382838857107,
+        "confidence": 0.8278767602285682,
+        "mean_value_when_occupied": 696.2123843393266,
+        "mean_value_when_unoccupied": 442.8730756427136,
+        "std_dev_when_occupied": 58.51299743291993,
+        "std_dev_when_unoccupied": 60.955190640870654,
+        "threshold_active": 754.7253817722466,
+        "threshold_inactive": 381.91788500184293,
+    },
+    2: {
+        "correlation_coefficient": 0.887965572748477,
+        "confidence": 0.8139684416861038,
+        "mean_value_when_occupied": 694.3740098296108,
+        "mean_value_when_unoccupied": 452.08865906636333,
+        "std_dev_when_occupied": 62.8399637044018,
+        "std_dev_when_unoccupied": 61.97414841679016,
+        "threshold_active": 757.2139735340127,
+        "threshold_inactive": 390.11451064957316,
+    },
+    3: {
+        "correlation_coefficient": 0.9022584289468842,
+        "confidence": 0.8270702265346439,
+        "mean_value_when_occupied": 699.9944469832877,
+        "mean_value_when_unoccupied": 453.71963694671524,
+        "std_dev_when_occupied": 56.52947019410977,
+        "std_dev_when_unoccupied": 60.87958074475915,
+        "threshold_active": 756.5239171773975,
+        "threshold_inactive": 392.8400562019561,
+    },
+}
 
 
 def _spans(rng: random.Random, start: datetime, count: int, longest_min: int) -> Spans:
@@ -55,58 +83,29 @@ def _intersect(a: Spans, b: Spans) -> Spans:
     return subtract_intervals(a, subtract_intervals(a, b))
 
 
-def _occupied_cache(coordinator: AreaOccupancyCoordinator, occupied: Spans) -> str:
-    db = coordinator.db
-    area_name = coordinator.get_area_names()[0]
-    db.save_area_data(area_name)
-    db.save_occupied_intervals_cache(area_name, occupied, "motion_sensors")
-    return area_name
-
-
 def _current(hours: dict[datetime, tuple[float, ...]]) -> tuple[float, ...] | None:
     return hours.pop(hour_start(NOW), None)
 
 
 class TestBinaryParity:
-    @pytest.mark.parametrize("seed", [1, 2, 3, 4])
+    @pytest.mark.parametrize(
+        ("seed", "p_true", "p_false"),
+        [
+            (1, 0.15852587229390902, 0.14473395933850614),
+            (2, 0.13949823524232396, 0.14983998681385616),
+            (3, 0.11681031586992173, 0.12243928071619457),
+            (4, 0.14040874461084948, 0.14381171356566855),
+        ],
+    )
     def test_same_likelihoods_as_the_database(
-        self,
-        coordinator: AreaOccupancyCoordinator,
-        freezer: FrozenDateTimeFactory,
-        seed: int,
+        self, seed: int, p_true: float, p_false: float
     ) -> None:
-        freezer.move_to(NOW)
         rng = random.Random(seed)
         start = NOW - timedelta(days=DAYS - 1)
         occupied = _spans(rng, start, 200, 120)
         # The sensor reports most of the time, with gaps (unavailable).
         reported = subtract_intervals([(start, NOW)], _spans(rng, start, 10, 600))
         active = _intersect(_spans(rng, start, 150, 90), reported)
-        area_name = _occupied_cache(coordinator, occupied)
-        db = coordinator.db
-        entity_id = "binary_sensor.test_door"
-        with db.get_session() as session:
-            inactive = subtract_intervals(reported, active)
-            for spans, state in ((active, "on"), (inactive, "off")):
-                for s, e in spans:
-                    session.add(
-                        db.Intervals(
-                            entry_id=db.coordinator.entry_id,
-                            area_name=area_name,
-                            entity_id=entity_id,
-                            start_time=s,
-                            end_time=e,
-                            state=state,
-                            duration_seconds=(e - s).total_seconds(),
-                        )
-                    )
-            session.commit()
-
-        db_result = analyze_binary_likelihoods(
-            db, area_name, entity_id, DAYS, active_states=["on"]
-        )
-        assert db_result is not None
-        assert db_result["analysis_error"] is None
 
         active_occupied = seconds_per_hour(_intersect(active, occupied))
         active_empty = seconds_per_hour(subtract_intervals(active, occupied))
@@ -126,33 +125,22 @@ class TestBinaryParity:
         assert sensor is not None
         assert occupied_total is not None
         mine = binary_likelihood(
-            BinaryHour(*sensor), occupied_total[0], window_seconds(window_start, NOW)
+            BinaryHour(*sensor),
+            occupied_total[0],
+            (NOW - window_start).total_seconds(),
         )
         assert mine.analysis_error is None
-        assert mine.prob_given_true == pytest.approx(
-            db_result["prob_given_true"], abs=1e-12
-        )
-        assert mine.prob_given_false == pytest.approx(
-            db_result["prob_given_false"], abs=1e-12
-        )
+        assert mine.prob_given_true == pytest.approx(p_true, abs=1e-12)
+        assert mine.prob_given_false == pytest.approx(p_false, abs=1e-12)
 
 
 class TestNumericParity:
     @pytest.mark.parametrize("seed", [1, 2, 3])
-    def test_same_correlation_as_the_database(
-        self,
-        coordinator: AreaOccupancyCoordinator,
-        freezer: FrozenDateTimeFactory,
-        seed: int,
-    ) -> None:
+    def test_same_correlation_as_the_database(self, seed: int) -> None:
         """Raw samples (the last 7 days): the same means, deviations and r."""
-        freezer.move_to(NOW)
         rng = random.Random(seed)
         start = NOW - timedelta(days=6)
         occupied = _spans(rng, start, 120, 120)
-        area_name = _occupied_cache(coordinator, occupied)
-        db = coordinator.db
-        entity_id = "sensor.test_co2"
         samples: list[tuple[datetime, float]] = []
         for _ in range(600):
             at = start + timedelta(
@@ -160,24 +148,6 @@ class TestNumericParity:
             )
             busy = any(s <= at < e for s, e in occupied)
             samples.append((at, rng.gauss(700 if busy else 450, 60)))
-        with db.get_session() as session:
-            for at, value in samples:
-                session.add(
-                    db.NumericSamples(
-                        entry_id=db.coordinator.entry_id,
-                        area_name=area_name,
-                        entity_id=entity_id,
-                        timestamp=at,
-                        value=value,
-                    )
-                )
-            session.commit()
-
-        db_result = analyze_correlation(
-            db, area_name, entity_id, DAYS, input_type=InputType.CO2
-        )
-        assert db_result is not None
-
         hours: dict[datetime, list[float]] = {}
         for at, value in samples:
             busy = any(s <= at <= e for s, e in occupied)
@@ -192,19 +162,11 @@ class TestNumericParity:
         )
         mine = numeric_likelihood(NumericHour(*totals) if totals else None)
 
-        for key in (
-            "correlation_coefficient",
-            "mean_value_when_occupied",
-            "mean_value_when_unoccupied",
-            "std_dev_when_occupied",
-            "std_dev_when_unoccupied",
-            "confidence",
-            "threshold_active",
-            "threshold_inactive",
-        ):
-            assert mine[key] == pytest.approx(db_result[key], rel=1e-9), key
-        for key in ("correlation_type", "analysis_error", "sample_count"):
-            assert mine[key] == db_result[key], key
+        for key, value in DATABASE_CORRELATIONS[seed].items():
+            assert mine[key] == pytest.approx(value, rel=1e-9), key
+        assert mine["correlation_type"] == CorrelationType.STRONG_POSITIVE
+        assert mine["analysis_error"] is None
+        assert mine["sample_count"] == 600
 
 
 class TestResults:
@@ -223,6 +185,27 @@ class TestResults:
         assert binary_likelihood(BinaryHour(0, 5, 50), 100, day).analysis_error == (
             "no_active_during_occupied"
         )
+
+    @pytest.mark.parametrize(
+        ("row", "occupied", "expected"),
+        [
+            # Always reporting: the area's own split.
+            (BinaryHour(600, 60, 3600), 1200, (1200, 2400)),
+            # Off for half the hour, occupied for all of what was watched.
+            (BinaryHour(600, 0, 1800), 1800, (1800, 0)),
+            # The sensor dropped out while the area was occupied all hour.
+            (BinaryHour(600, 0, 900), 3600, (900, 0)),
+            # Active in the empty part: that part was watched.
+            (BinaryHour(0, 1200, 1800), 1800, (600, 1200)),
+            # Rounding never leaves less time than the sensor was active.
+            (BinaryHour(601, 0, 3600), 600, (601, 2999)),
+            (BinaryHour(0, 0, 0), 3600, (0, 0)),
+        ],
+    )
+    def test_only_watched_time_counts(
+        self, row: BinaryHour, occupied: float, expected: tuple[float, float]
+    ) -> None:
+        assert watched_seconds(row, occupied) == expected
 
     def test_binary_clamps(self) -> None:
         result = binary_likelihood(BinaryHour(100, 0, 86400), 100, 86400 * 2)

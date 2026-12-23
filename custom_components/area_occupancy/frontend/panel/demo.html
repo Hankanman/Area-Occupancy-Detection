@@ -73,16 +73,14 @@
 <occupancy-preview></occupancy-preview>
 <template id="markup">
   <ha-top-app-bar-fixed>
-    <div slot="title">Occupancy</div>
-    <ha-tab-group slot="subRow">
+    <ha-tab-group slot="title" class="page-tabs">
       <ha-tab-group-tab slot="nav" panel="overview" active>Overview</ha-tab-group-tab>
       <ha-tab-group-tab slot="nav" panel="drivers">Drivers</ha-tab-group-tab>
       <ha-tab-group-tab slot="nav" panel="learning">Learning</ha-tab-group-tab>
     </ha-tab-group>
     <div class="content">
       <section class="section">
-        <h2 class="section-title">Areas</h2>
-        <p class="section-intro">How likely each area is to be occupied right now.</p>
+        <h2 class="visually-hidden">Areas</h2>
         <div class="cards">
           <ha-card>
             <h1 class="card-header">Living room</h1>

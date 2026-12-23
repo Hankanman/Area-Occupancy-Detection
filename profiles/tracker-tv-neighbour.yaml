@@ -1,0 +1,19 @@
+name: tracker-tv-neighbour
+description: >-
+  A social room with one PIR and a TV on a timer, next to a hall with its own
+  motion sensor: the neighbour's activity is a doorless edge for the living
+  room.
+
+rooms:
+  living_room:
+    purpose: social
+    adjacent: [hall]
+    sensors: {motion: 1, media: 1}
+    faults:
+      - {sensor: media, kind: timer}
+    occupancy: {night: 0.02, morning: 0.25, day: 0.2, evening: 0.7, visit: 60}
+  hall:
+    purpose: passageway
+    adjacent: [living_room]
+    sensors: {motion: 1}
+    occupancy: {night: 0.05, morning: 0.4, day: 0.5, evening: 0.6, visit: 8}

@@ -43,8 +43,9 @@ behind it.
   updates at most every 15 s (area) or 60 s (the others). Live entity state
   comes from `hass.states`.
 - `styles.js` exports `panelStyles` (host, app bar tabs, layout, occupancy
-  widgets, area, insight (figures, day chart, data table), fallback), each
-  also as CSS text, and `sheet(cssText)`.
+  widgets, area, insight (figures, data table), fallback), each also as CSS
+  text, and `sheet(cssText)`. The Accuracy table and its day charts are in
+  `accuracy.js` (`accuracyStyle`).
 - Status colours: wrong-on `--warning-color`, wrong-off `--error-color`,
   right `--success-color`. Links to other HA pages carry `data-navigate` and
   go through `history.pushState` + `location-changed` (no reload).
@@ -80,17 +81,20 @@ HA version moves.
 
 ## Rules that are easy to get wrong
 
-1. **Page frame:** `<ha-top-app-bar-fixed>` with `<div slot="title">`,
-   `<ha-tab-group slot="subRow">` holding
+1. **Page frame:** `<ha-top-app-bar-fixed>` with
+   `<ha-tab-group slot="title" class="page-tabs">` (no title text: the sidebar
+   names the page) holding
    `<ha-tab-group-tab slot="nav" panel="…" [active]>`, then
    `<div class="content">` → `.section` → `.cards` of `ha-card`s. This is how
-   Developer tools is built. The app bar scrolls the page: no extra scroller,
+   Developer tools is built, less its title row. The app bar scrolls the page: no extra scroller,
    no `:host` padding. Tab changes arrive as `wa-tab-show`
    (`event.detail.name`).
 2. **Narrow:** HA sets `narrow` at ≤870px. Reflect it as an attribute on the
    host *and* on `ha-top-app-bar-fixed`.
 3. **Cards:** light-DOM `.card-header`, `.card-content`, `.card-actions`
-   inside `ha-card`; don't restyle `.card-header`.
+   inside `ha-card`; `.card-header` is restyled once, compact, in `styles.js`
+   (#1023): don't restyle it elsewhere. No titles that repeat a tab, and no
+   descriptions by default (STYLE_GUIDE.md, "Words").
 4. **Objects are properties, never attributes:** `el.stateObj`, `el.hass`,
    `el.datetime`. Set them again whenever HA hands the panel a new `hass`.
    `ha-state-icon` takes `stateObj` (no `hass`).

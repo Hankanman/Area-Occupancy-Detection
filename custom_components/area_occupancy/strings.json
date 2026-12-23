@@ -1024,7 +1024,7 @@
             },
             "reset_learning": {
                 "title": "Reset learned history?",
-                "description": "This wipes the area's learned occupancy history (priors, correlations, intervals, and caches) without removing the area or any of its sensor configuration. The next analysis cycle will start rebuilding from current Home Assistant recorder data.\n\nUse this if the area's behavior has gone stale (e.g. the room's usage pattern changed, or you reconfigured sensors and the old learning is interfering).",
+                "description": "This wipes the area's learned occupancy history (priors, sensor likelihoods, area transitions, room tracker and long-term statistics) without removing the area or any of its sensor configuration. The next analysis cycle will start rebuilding from current Home Assistant recorder data.\n\nUse this if the area's behavior has gone stale (e.g. the room's usage pattern changed, or you reconfigured sensors and the old learning is interfering).",
                 "menu_options": {
                     "confirm_reset_learning": "Yes, reset learning",
                     "cancel_reset_learning": "Cancel"
@@ -1131,6 +1131,9 @@
             },
             "sleeping": {
                 "name": "Sleeping"
+            },
+            "carried_devices": {
+              "name": "Carried devices"
             }
         },
         "sensor": {
@@ -1202,6 +1205,9 @@
             },
             "accuracy": {
                 "name": "Accuracy"
+            },
+            "occupancy_forecast": {
+                "name": "Occupancy Forecast"
             }
         },
         "number": {
@@ -1547,7 +1553,7 @@
         },
         "purge_area_history": {
             "name": "Purge Area History",
-            "description": "Delete all learned history for a single configured area (priors, correlations, intervals, aggregates, cached occupied intervals) without removing the area from the integration. Use this when a room's learned behavior is no longer accurate and you want the integration to re-learn from scratch.",
+            "description": "Delete all learned history for a single configured area (priors, sensor likelihoods, area transitions, room tracker and long-term statistics) without removing the area from the integration. Use this when a room's learned behavior is no longer accurate and you want the integration to re-learn from scratch.",
             "fields": {
                 "area_id": {
                     "name": "Area",
@@ -1586,6 +1592,24 @@
                 "area_id": {
                     "name": "Area",
                     "description": "Optional Home Assistant area. When omitted, the forecast for all configured areas is returned. The aggregate zone ids (all_areas and floor_[floor_id]) are also accepted, but the area picker only lists real Home Assistant areas — pass an aggregate id in YAML mode."
+                }
+            }
+        },
+        "get_forecast": {
+            "name": "Get occupancy forecast",
+            "description": "The learned probability that each area is occupied, hour by hour. Returns response data only.",
+            "fields": {
+                "area_id": {
+                    "name": "Areas",
+                    "description": "One or more areas configured in Area Occupancy."
+                },
+                "start": {
+                    "name": "Start",
+                    "description": "The first hour returned is the one holding this time. Leave empty for the next hour."
+                },
+                "end": {
+                    "name": "End",
+                    "description": "Hours starting at or after this time are left out. At most 7 days after the start; leave empty for 24 hours."
                 }
             }
         },
@@ -1678,6 +1702,20 @@
                 "limit": {
                     "name": "Limit",
                     "description": "How many to return."
+                }
+            }
+        },
+        "get_floor_plan": {
+            "name": "Get floor plan",
+            "description": "The home's floor plan as data: floors, rooms, doors, windows, placed devices and stairs. Returns response data only.",
+            "fields": {
+                "floor_id": {
+                    "name": "Floor",
+                    "description": "Leave empty for every floor."
+                },
+                "include_geo": {
+                    "name": "Include location",
+                    "description": "Add the home's latitude and longitude, if the plan has them. Only for an administrator; never for an automation."
                 }
             }
         }
