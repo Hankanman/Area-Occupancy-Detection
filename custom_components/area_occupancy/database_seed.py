@@ -1,25 +1,19 @@
-"""Seeding statistics and Stores from a throwaway database (#500, #721).
+"""Seeding statistics and Stores from the old database, once (#500, #721).
 
 AOD runs on Home Assistant's long-term statistics and its own Stores. Each
 series starts from a seed: the history so far, computed exactly as the old
 database computed it, so the values from statistics equal the database's
 at the moment they take over and learning carries on live.
 
-The seed is computed in a **throwaway** database, never the real one:
+This module is the upgrade only. ``area_occupancy.db`` (and its write-ahead
+log) is copied file by file to a **throwaway** database, which is caught up
+from the recorder as the old hourly sync did. The real file is never opened,
+let alone written; it stays on disk untouched until a later release removes
+it. Everything after the upgrade seeds straight from the recorder, without a
+database: :mod:`.recorder_seed`, whose counting this module shares.
 
-* On the upgrade, ``area_occupancy.db`` (and its write-ahead log) is copied
-  file by file and the copy is caught up from the recorder, as the old
-  hourly sync did. The real file is never opened, let alone written; it
-  stays on disk untouched until a later release removes it.
-* Afterwards (a new install, an area or sensor added later), the throwaway
-  database starts empty and the same sync fills it from the recorder's
-  history, as the old database backfilled a sensor it hadn't seen.
-
-Everything that reads SQLite for this lives here and only here. The
-statistics modules take a seed callable and know nothing about SQLite, so
-the release that removes the database can replace this module with direct
-recorder reads. The arithmetic is kept apart from the reads, as pure
-functions, so it can be tested without a database.
+Everything that reads SQLite for this lives here and only here, so the
+release that drops the upgrade can delete this module with ``db/``.
 """
 
 from __future__ import annotations
@@ -39,32 +33,14 @@ from .const import (
     RETENTION_RAW_NUMERIC_SAMPLES_DAYS,
     SEED_DB_NAME,
 )
-from .data.analysis import observed_coverage
 from .data.entity_type import CorrelationType
-from .data.likelihood_statistics import (
-    LIKELIHOOD_WINDOW_DAYS,
-    BinaryHour,
-    NumericHour,
-    SensorHours,
-)
-from .data.occupancy_statistics import (
-    HourlyTotals,
-    HourTotals,
-    hour_start,
-    hourly_totals,
-    seconds_per_hour,
-)
+from .data.intervals import Span
+from .data.likelihood_statistics import LIKELIHOOD_WINDOW_DAYS
+from .data.occupancy_statistics import hour_start
+from .data.transition_shadow import Counts
 from .db.correlation import convert_hourly_aggregates_to_samples
 from .db.transitions import load_adjacency_snapshot, record_transitions_for_entry
-from .db.utils import (
-    get_occupied_intervals_for_analysis,
-    intersect_intervals,
-    is_timestamp_in_prepared_intervals,
-    merge_overlapping_intervals,
-    merge_with_tolerance,
-    prepare_occupied_intervals,
-    subtract_intervals,
-)
+from .recorder_seed import PriorSeed, SensorSeed, prior_hours, sensor_hours, zone_hours
 from .time_utils import ensure_utc_datetime, from_db_utc, to_db_utc
 from .utils import map_binary_state_to_semantic
 
@@ -73,8 +49,6 @@ if TYPE_CHECKING:
     from .db.core import AreaOccupancyDB
 
 _LOGGER = logging.getLogger(__name__)
-
-Span = tuple[datetime, datetime]
 
 
 def _sidecars(path: Path) -> list[Path]:
@@ -121,23 +95,21 @@ def real_database_path(coordinator: AreaOccupancyCoordinator) -> Path:
 
 @dataclass
 class SeedSource:
-    """The throwaway database seeds are read from, opened on first use.
+    """The upgrade's seeds, from a throwaway copy opened on first use.
+
+    Offers the same seeds as :class:`.recorder_seed.RecorderSeed`, which
+    everything after the upgrade uses.
 
     Args:
         coordinator: The coordinator.
-        from_file: Start from a copy of the real database (the upgrade);
-            otherwise start empty and fill from the recorder.
         forget_areas: Areas purged since the upgrade began: their rows are
             deleted from the copy before it catches up.
     """
 
     coordinator: AreaOccupancyCoordinator
-    from_file: bool
     forget_areas: frozenset[str] = frozenset()
     _db: AreaOccupancyDB | None = field(default=None, init=False)
     _caught_up: bool = field(default=False, init=False)
-    # Started empty: the sensors whose history has been read so far.
-    _synced: set[str] = field(default_factory=set, init=False)
     copied: bool = field(default=False, init=False)
     # Opening and closing take turns: a purge closing the source while it is
     # being copied would otherwise delete the copy under the open.
@@ -164,15 +136,10 @@ class SeedSource:
             coordinator = self.coordinator
             source = real_database_path(coordinator)
             path = self.path
-            from_file = self.from_file
 
             def build() -> tuple[AreaOccupancyDB, bool]:
                 # All of it blocks (copying, mkdir, opening SQLite).
-                copied = False
-                if from_file:
-                    copied = copy_database(source, path)
-                else:
-                    remove_seed_files(path)
+                copied = copy_database(source, path)
                 db = AreaOccupancyDB(coordinator, db_path=path)
                 db.initialize_database()
                 return db, copied
@@ -185,28 +152,19 @@ class SeedSource:
             )
             return db
 
-    async def async_database(
-        self, entity_ids: Sequence[str] | None = None
-    ) -> AreaOccupancyDB:
-        """The throwaway database, caught up from the recorder to now.
+    async def async_database(self) -> AreaOccupancyDB:
+        """The throwaway copy, caught up from the recorder to now.
 
         Catching up is what the old database's hourly analysis did before
         it computed anything: record the areas and sensors, read the
         recorder's history since its last sync (ten days for a sensor it
         has never seen), and learn the area transitions since.
-
-        Args:
-            entity_ids: The sensors the seed needs. Started empty, only
-                their history is read (a sensor added to one area doesn't
-                read the whole house's); ``None`` reads every sensor and
-                learns the transitions. A copy of the old database is
-                always caught up in full, as the old hourly sync was.
         """
         db = await self.async_open()
         if self._caught_up:
             return db
         try:
-            return await self._async_catch_up(db, entity_ids)
+            await self._async_catch_up(db)
         except BaseException:
             # A catch-up that failed part way can leave the copy with a gap
             # a retry wouldn't fill (intervals committed, numeric samples
@@ -214,35 +172,53 @@ class SeedSource:
             # from a fresh copy instead.
             await self.async_close()
             raise
-
-    async def _async_catch_up(
-        self, db: AreaOccupancyDB, entity_ids: Sequence[str] | None
-    ) -> AreaOccupancyDB:
-        hass = self.coordinator.hass
-        if not self._synced:
-            if self.copied:
-                for area_name in sorted(self.forget_areas):
-                    await hass.async_add_executor_job(db.delete_area_data, area_name)
-            await hass.async_add_executor_job(db.save_data)
-        if self.copied or entity_ids is None:
-            await db.sync_states()
-            _ = await hass.async_add_executor_job(
-                record_transitions_for_entry, db, self.coordinator.entry_id
-            )
-            self._caught_up = True
-            return db
-        needed = set(entity_ids) - self._synced
-        if needed:
-            await db.sync_states(only=needed)
-            self._synced |= needed
+        self._caught_up = True
         return db
+
+    async def _async_catch_up(self, db: AreaOccupancyDB) -> None:
+        hass = self.coordinator.hass
+        if self.copied:
+            for area_name in sorted(self.forget_areas):
+                await hass.async_add_executor_job(db.delete_area_data, area_name)
+        await hass.async_add_executor_job(db.save_data)
+        await db.sync_states()
+        _ = await hass.async_add_executor_job(
+            record_transitions_for_entry, db, self.coordinator.entry_id
+        )
+
+    async def async_prior(self, area_name: str, now: datetime) -> PriorSeed:
+        """An area's prior hours."""
+        db = await self.async_database()
+        return await async_prior_seed(self.coordinator, db, area_name, now)
+
+    async def async_zone(self, area_names: Sequence[str], now: datetime) -> PriorSeed:
+        """A zone's prior hours, from its member areas."""
+        db = await self.async_database()
+        return await async_zone_seed(self.coordinator, db, area_names, now)
+
+    async def async_sensors(
+        self,
+        area_name: str,
+        binary: Mapping[str, Sequence[str]],
+        numeric: Sequence[str],
+        now: datetime,
+    ) -> SensorSeed:
+        """The hours of an area's learnable sensors, only those named."""
+        db = await self.async_database()
+        return await async_sensor_seed(
+            self.coordinator, db, area_name, binary, numeric, now
+        )
+
+    async def async_transitions(self) -> Counts | None:
+        """The area-to-area transition counts, or ``None`` on a database error."""
+        db = await self.async_database()
+        return await async_transition_seed(self.coordinator, db)
 
     async def async_close(self) -> None:
         """Close and delete the throwaway database."""
         async with self._lock:
             db, self._db = self._db, None
             self._caught_up = False
-            self._synced = set()
             self.copied = False
             path = self.path
 
@@ -324,33 +300,12 @@ def read_saved_state(db: AreaOccupancyDB) -> dict[str, dict[str, Any]]:
 # --- The prior ---
 
 
-def prior_hours(
-    occupied: Sequence[Span],
-    observed: Sequence[Span],
-    away: Sequence[Span],
-    start: datetime,
-    now: datetime,
-) -> tuple[HourlyTotals, HourTotals]:
-    """The prior's hours from the database's spans, as its prior counts them.
-
-    Returns:
-        The completed hours, and the hour in progress.
-    """
-    coverage, occupied_in_coverage = observed_coverage(
-        list(observed), list(occupied), start, now, away
-    )
-    hours = hourly_totals(occupied_in_coverage, coverage)
-    current_hour = hour_start(now)
-    current = hours.pop(current_hour, HourTotals(0.0, 0.0))
-    return {h: v for h, v in hours.items() if h < current_hour}, current
-
-
 async def async_prior_seed(
     coordinator: AreaOccupancyCoordinator,
     db: AreaOccupancyDB,
     area_name: str,
     now: datetime,
-) -> tuple[HourlyTotals, HourTotals]:
+) -> PriorSeed:
     """Read an area's prior history from the database and turn it into hours."""
     start = hour_start(now - timedelta(days=DEFAULT_LOOKBACK_DAYS))
     hass = coordinator.hass
@@ -366,50 +321,12 @@ async def async_prior_seed(
 # --- Zones (All Areas, floors) ---
 
 
-def zone_hours(
-    member_occupied: Sequence[Sequence[Span]],
-    member_observed: Sequence[Sequence[Span]],
-    away: Sequence[Span],
-    start: datetime,
-    now: datetime,
-) -> tuple[HourlyTotals, HourTotals]:
-    """A zone's prior hours, as the old zone prior counted them (#557).
-
-    The zone is occupied whenever any member room is (the union of their
-    occupied spans), and watched only while every member is (the
-    intersection of their observed spans), plus any occupied time; away
-    time is left out of both. This is ``compute_zone_priors``' arithmetic,
-    turned into hours.
-
-    Returns:
-        The completed hours, and the hour in progress.
-    """
-    begin = ensure_utc_datetime(start)
-    end = ensure_utc_datetime(now)
-    union = merge_overlapping_intervals(
-        [
-            (max(ensure_utc_datetime(a), begin), min(ensure_utc_datetime(b), end))
-            for spans in member_occupied
-            for a, b in spans
-            if ensure_utc_datetime(b) > begin and ensure_utc_datetime(a) < end
-        ]
-    )
-    shared: list[Span] = [(begin, end)]
-    for spans in member_observed:
-        shared = intersect_intervals(shared, merge_overlapping_intervals(list(spans)))
-    coverage, occupied = observed_coverage(shared, union, begin, end, away)
-    hours = hourly_totals(occupied, coverage)
-    current_hour = hour_start(now)
-    current = hours.pop(current_hour, HourTotals(0.0, 0.0))
-    return {h: v for h, v in hours.items() if h < current_hour}, current
-
-
 async def async_zone_seed(
     coordinator: AreaOccupancyCoordinator,
     db: AreaOccupancyDB,
     area_names: Sequence[str],
     now: datetime,
-) -> tuple[HourlyTotals, HourTotals]:
+) -> PriorSeed:
     """Read a zone's members' history from the database and turn it into hours."""
     start = hour_start(now - timedelta(days=DEFAULT_LOOKBACK_DAYS))
     hass = coordinator.hass
@@ -438,57 +355,6 @@ class SensorHistory:
     numeric: Mapping[str, Sequence[tuple[datetime, float]]]
 
 
-def sensor_hours(
-    history: SensorHistory, now: datetime
-) -> tuple[dict[datetime, SensorHours], SensorHours]:
-    """Sensor hours from the database's history, as its analysis counts it.
-
-    Binary sensors are split by overlap with the occupied spans; a numeric
-    sample goes to the class of the instant it was taken (end exclusive),
-    exactly as ``db.correlation`` does.
-
-    Returns:
-        The completed hours, and the hour in progress.
-    """
-    occupied = merge_with_tolerance(list(history.occupied), timedelta(0))
-    occupied_hours = seconds_per_hour(occupied)
-    binary: dict[datetime, dict[str, BinaryHour]] = {}
-    for entity_id, (active, reported) in history.binary.items():
-        active = merge_with_tolerance(list(active), timedelta(0))
-        reported = merge_with_tolerance(list(reported), timedelta(0))
-        busy = seconds_per_hour(
-            subtract_intervals(active, subtract_intervals(active, occupied))
-        )
-        idle = seconds_per_hour(subtract_intervals(active, occupied))
-        seen = seconds_per_hour(reported)
-        for hour in set(busy) | set(idle) | set(seen):
-            binary.setdefault(hour, {})[entity_id] = BinaryHour(
-                busy.get(hour, 0.0), idle.get(hour, 0.0), seen.get(hour, 0.0)
-            )
-    starts, ends = prepare_occupied_intervals(list(history.occupied))
-    numeric: dict[datetime, dict[str, list[float]]] = {}
-    for entity_id, samples in history.numeric.items():
-        for at, value in samples:
-            row = numeric.setdefault(hour_start(at), {}).setdefault(
-                entity_id, [0.0] * 6
-            )
-            offset = 0 if is_timestamp_in_prepared_intervals(at, starts, ends) else 3
-            row[offset] += 1
-            row[offset + 1] += value
-            row[offset + 2] += value * value
-    hours = {
-        hour: SensorHours(
-            occupied=occupied_hours.get(hour, 0.0),
-            binary=binary.get(hour, {}),
-            numeric={k: NumericHour(*v) for k, v in numeric.get(hour, {}).items()},
-        )
-        for hour in set(occupied_hours) | set(binary) | set(numeric)
-    }
-    current_hour = hour_start(now)
-    current = hours.pop(current_hour, SensorHours(0.0, {}, {}))
-    return {h: v for h, v in hours.items() if h < current_hour}, current
-
-
 def read_sensor_history(
     db: AreaOccupancyDB,
     area_name: str,
@@ -507,7 +373,13 @@ def read_sensor_history(
     """
     entry_id = db.coordinator.entry_id
     start = now - timedelta(days=LIKELIHOOD_WINDOW_DAYS)
-    occupied = get_occupied_intervals_for_analysis(db, area_name, start, now)
+    # From the sensors' own rows: the old analysis kept these spans in a cache,
+    # but that is only as fresh as its last run and gone for a purged area.
+    occupied = [
+        (max(begin, start), min(end, now))
+        for begin, end in db.get_occupied_intervals(area_name, start)
+        if begin < now and end > start
+    ]
     binary_history: dict[str, tuple[list[Span], list[Span]]] = {}
     numeric_history: dict[str, list[tuple[datetime, float]]] = {}
     raw_cutoff = max(start, now - timedelta(days=RETENTION_RAW_NUMERIC_SAMPLES_DAYS))
@@ -568,7 +440,7 @@ def read_sensor_history(
 
 async def async_transition_seed(
     coordinator: AreaOccupancyCoordinator, db: AreaOccupancyDB
-) -> dict[str, dict[int, dict[str, float]]] | None:
+) -> Counts | None:
     """The database's transition counts, keyed like the live learner's.
 
     Read after the catch-up has run the database's own transition step,
@@ -593,9 +465,11 @@ async def async_sensor_seed(
     binary: Mapping[str, Sequence[str]],
     numeric: Sequence[str],
     now: datetime,
-) -> tuple[dict[datetime, SensorHours], SensorHours]:
+) -> SensorSeed:
     """Read an area's sensor history from the database and turn it into hours."""
     history = await coordinator.hass.async_add_executor_job(
         read_sensor_history, db, area_name, binary, numeric, now
     )
-    return sensor_hours(history, now)
+    return sensor_hours(
+        history.occupied, history.binary.items(), history.numeric.items(), now
+    )

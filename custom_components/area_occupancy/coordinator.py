@@ -4,7 +4,7 @@ from __future__ import annotations
 
 # Standard library imports
 from collections import deque
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 import contextlib
 from datetime import UTC, date, datetime, timedelta
 import logging
@@ -46,7 +46,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from . import database_seed
+from . import database_seed, recorder_seed
 
 # Local imports
 from .area import AllAreas, Area, AreaDeviceHandle, FloorAreas
@@ -340,9 +340,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # What was learned, restored at startup until the analysis has run
         # (#721). The old database is only ever read to fill it, once.
         self.learned_state: LearnedState = LearnedState(hass, self.entry_id)
-        # The throwaway database seeds are computed in, opened on demand
-        # (database_seed). None when nothing needs seeding.
-        self._seed_source: database_seed.SeedSource | None = None
+        # Where statistics that have never been counted start from: the
+        # recorder's history (recorder_seed) or, on the upgrade, a copy of
+        # the old database (database_seed). None when nothing needs seeding.
+        self._seed_source: (
+            database_seed.SeedSource | recorder_seed.RecorderSeed | None
+        ) = None
         # Areas purged before the upgrade finished seeding: their rows are
         # dropped from the old database's copy before it is used.
         self._purged_areas: set[str] = set()
@@ -538,6 +541,17 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 # Nothing to migrate: a new install (or the file is gone).
                 self.learned_state.migrated = True
+        else:
+            # A copy left behind by a crash: nothing else opens it any more.
+            leftover = database_seed.SeedSource(self).path
+            try:
+                await self.hass.async_add_executor_job(
+                    database_seed.remove_seed_files, leftover
+                )
+            except OSError as err:
+                _LOGGER.warning(
+                    "Could not delete the leftover seed database %s: %s", leftover, err
+                )
         restored = 0
         for area in self.areas.values():
             if self.learned_state.restore(area):
@@ -549,7 +563,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_restore_from_database(self) -> None:
         """Restore what the old database saved, from a copy of it (the upgrade)."""
-        source = self.seed_source()
+        source = database_seed.SeedSource(self, frozenset(self._purged_areas))
+        self._seed_source = source
         try:
             db = await source.async_open()
             if not source.copied:
@@ -569,7 +584,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 err,
             )
             await self.async_close_seed_source()
-            self._seed_source = database_seed.SeedSource(self, from_file=False)
+            self._seed_source = recorder_seed.RecorderSeed(self)
             return
         self.apply_saved_state(saved)
 
@@ -613,48 +628,22 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ", ".join(name for name in self.areas if name in saved) or "none",
         )
 
-    def seed_source(self) -> database_seed.SeedSource:
-        """The throwaway database seeds come from, opened on first use.
+    def seed_source(self) -> database_seed.SeedSource | recorder_seed.RecorderSeed:
+        """Where seeds come from, opened on first use.
 
         A copy of the old database until the upgrade has finished seeding;
-        afterwards an empty one, filled from the recorder.
+        afterwards the recorder's own history.
         """
         if self._seed_source is None:
-            self._seed_source = database_seed.SeedSource(
-                self,
-                from_file=not self.learned_state.migrated,
-                forget_areas=frozenset(self._purged_areas),
+            self._seed_source = (
+                recorder_seed.RecorderSeed(self)
+                if self.learned_state.migrated
+                else database_seed.SeedSource(self, frozenset(self._purged_areas))
             )
         return self._seed_source
 
-    async def async_seed_database(
-        self, *area_names: str, skip: Collection[str] = ()
-    ) -> Any:
-        """The throwaway database, caught up to now (for a seed callable).
-
-        Args:
-            area_names: The areas the seed reads; only their sensors'
-                history is fetched into a database that started empty.
-                None given: every sensor (the transitions need them all).
-            skip: Sensors of those areas the seed doesn't read (a seed for
-                one sensor added later skips the area's other learnable
-                sensors; the occupancy sensors are still read).
-        """
-        entity_ids: list[str] | None = None
-        if area_names:
-            entity_ids = sorted(
-                {
-                    entity_id
-                    for name in area_names
-                    if (area := self.areas.get(name)) is not None
-                    for entity_id in area.entities.entity_ids
-                    if entity_id not in skip
-                }
-            )
-        return await self.seed_source().async_database(entity_ids)
-
     async def async_close_seed_source(self) -> None:
-        """Delete the throwaway database, if one was made."""
+        """Drop what seeding read, and delete the upgrade's copy if one was made."""
         source, self._seed_source = self._seed_source, None
         if source is None:
             return
@@ -675,7 +664,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.learned_state.migrated:
             return
         self._purged_areas.add(area_name)
-        if self._seed_source is not None and self._seed_source.opened:
+        source = self._seed_source
+        if isinstance(source, database_seed.SeedSource) and source.opened:
             await self.async_close_seed_source()
 
     def set_correlations(self, area_name: str, correlations: dict[str, float]) -> None:
@@ -2046,8 +2036,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async def seed(
                 at: datetime, name: str = area_name
             ) -> tuple[HourlyTotals, HourTotals]:
-                db = await self.async_seed_database(name)
-                return await database_seed.async_prior_seed(self, db, name, at)
+                return await self.seed_source().async_prior(name, at)
 
             try:
                 await self.prior_statistics.async_prepare(
@@ -2064,8 +2053,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async def zone_seed(
                 at: datetime, members: list[str] = names
             ) -> tuple[HourlyTotals, HourTotals]:
-                db = await self.async_seed_database(*members)
-                return await database_seed.async_zone_seed(self, db, members, at)
+                return await self.seed_source().async_zone(members, at)
 
             try:
                 await self.zone_statistics.async_prepare(
@@ -2094,26 +2082,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             sensors = learnable_sensors(area.entities.entities)
 
             async def seed(
-                at: datetime,
-                learn: LearnableSensors,
-                name: str = area_name,
-                every: LearnableSensors = sensors,
+                at: datetime, learn: LearnableSensors, name: str = area_name
             ) -> tuple[dict[datetime, SensorHours], SensorHours]:
-                # Only the sensors being seeded, and what tells occupancy
-                # (motion, sleep and media: a media player is both learned
-                # and ground truth): a sensor added later doesn't read the
-                # rest of the area.
-                wanted = {*learn.binary, *learn.numeric}
-                entities = self.areas[name].entities.entities
-                skip = {
-                    entity_id
-                    for entity_id in {*every.binary, *every.numeric} - wanted
-                    if (entity := entities.get(entity_id)) is None
-                    or entity.type.input_type is not InputType.MEDIA
-                }
-                db = await self.async_seed_database(name, skip=skip)
-                return await database_seed.async_sensor_seed(
-                    self, db, name, learn.binary, learn.numeric, at
+                # Only the sensors being seeded: one added later doesn't
+                # read the rest of the area.
+                return await self.seed_source().async_sensors(
+                    name, learn.binary, learn.numeric, at
                 )
 
             try:
@@ -2167,7 +2141,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return True
 
     async def async_finish_seeding(self) -> None:
-        """Delete the throwaway database once an analysis is done with it.
+        """Let go of the seed source once an analysis is done with it.
 
         The upgrade is complete once everything has been seeded from the
         old database's copy; from then on, anything new seeds from the
@@ -2179,7 +2153,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         if (
             not self.learned_state.migrated
-            and self._seed_source.from_file
+            and isinstance(self._seed_source, database_seed.SeedSource)
             and self.statistics_seeded()
         ):
             self.learned_state.migrated = True
@@ -2582,16 +2556,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_seed_transitions(self) -> None:
         """Seed the live transition learner's counts, once (#500, #721).
 
-        From the throwaway database, whose catch-up ran the old database's
-        own transition step, so the counts are decayed and current to now.
-        The snapshot picks them up when it is rebuilt at the end of the
-        analysis.
+        From the recorder's history or, on the upgrade, the old database's
+        copy, whose catch-up ran its own transition step: either way the
+        counts are current to now. The snapshot picks them up when it is
+        rebuilt at the end of the analysis.
         """
         if self._transition_shadow.state.seeded:
             return
         try:
-            db = await self.async_seed_database()
-            counts = await database_seed.async_transition_seed(self, db)
+            counts = await self.seed_source().async_transitions()
         except (HomeAssistantError, SQLAlchemyError, OSError, RuntimeError) as err:
             _LOGGER.warning("Could not seed the area transitions: %s", err)
             return
@@ -2599,9 +2572,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._transition_shadow.seed(counts, dt_util.utcnow())
         await self.async_save_transition_shadow()
-        _LOGGER.info(
-            "Area transitions seeded from the database: %d chains", len(counts)
-        )
+        _LOGGER.info("Area transitions seeded: %d chains", len(counts))
 
     def trajectory_for(self, target_area: str, *, now: datetime) -> Trajectory:
         """Return the trajectory describing recent ends excluding target.
@@ -2727,7 +2698,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._all_areas = None
         self._floor_aggregators.clear()
 
-        # Step 9: Delete the throwaway seed database, if one is open
+        # Step 9: Delete the upgrade's throwaway database, if one is open
         await self.async_close_seed_source()
 
         # Step 10: Clear areas dict to release all area references

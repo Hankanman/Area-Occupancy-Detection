@@ -27,14 +27,13 @@ from ..db.correlation import (
     CORRELATION_FAILURE_ERRORS,
     get_correlatable_entities_by_area,
 )
-from ..db.utils import (
-    intersect_intervals,
-    merge_overlapping_intervals,
-    merge_with_tolerance,
-    subtract_intervals,
-)
 from ..time_utils import ensure_utc_datetime, to_local, to_utc
 from .entity import entity_signature
+from .intervals import (
+    intersect_intervals,
+    merge_overlapping_intervals,
+    observed_coverage,
+)
 from .prior import DEFAULT_SLOT_MINUTES, Prior
 from .types import ZonePriors
 
@@ -52,8 +51,9 @@ async def run_full_analysis(
     """Run the full analysis chain for all areas.
 
     Everything comes from Home Assistant's long-term statistics and AOD's
-    own Stores (#500, #721); nothing reads or writes a database, except to
-    seed something seen for the first time (``database_seed``).
+    own Stores (#500, #721). Something seen for the first time is seeded
+    from the recorder (``recorder_seed``); only the upgrade reads a copy of
+    the old database for that (``database_seed``).
 
     1. Sensor health check (per-entity anomalies → repair issues)
     2. Priors for every area and zone, from the statistics
@@ -167,7 +167,7 @@ async def run_full_analysis(
         raise
 
     finally:
-        # Whatever happened, don't leave the throwaway seed database behind.
+        # Whatever happened, let go of what seeding read (and the upgrade's copy).
         await coordinator.async_finish_seeding()
         succeeded = total_steps - len(failed_steps)
         final_elapsed_ms = (time.perf_counter() - analysis_start_time) * 1000
@@ -508,49 +508,6 @@ async def start_prior_analysis(
     prior.apply_statistics(result.global_prior, result.time_priors, result.data_points)
     _LOGGER.debug(
         "Prior for area %s from statistics: %.4f", area_name, result.global_prior
-    )
-
-
-def observed_coverage(
-    observed: list[tuple[datetime, datetime]],
-    occupied: list[tuple[datetime, datetime]],
-    period_start: datetime,
-    period_end: datetime,
-    excluded: Sequence[tuple[datetime, datetime]] = (),
-) -> tuple[list[tuple[datetime, datetime]], list[tuple[datetime, datetime]]]:
-    """The time a prior should learn from, and the occupied part of it (#574).
-
-    Observed time is when a motion sensor had a recorded state, plus any
-    occupied time (seen occupied is seen). Within the period, ``excluded``
-    spans (the household marked away, #584) are removed from both: that
-    time says nothing about the at-home pattern.
-
-    Args:
-        observed: Merged spans when the area's motion sensors reported.
-        occupied: Occupied spans.
-        period_start: Start of the learning window.
-        period_end: End of the learning window.
-        excluded: Spans to leave out entirely.
-
-    Returns:
-        ``(coverage, occupied_in_coverage)``, both merged and clipped.
-    """
-    start = ensure_utc_datetime(period_start)
-    end = ensure_utc_datetime(period_end)
-
-    def clip(spans: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
-        return [
-            (max(ensure_utc_datetime(s), start), min(ensure_utc_datetime(e), end))
-            for s, e in spans
-            if ensure_utc_datetime(e) > start and ensure_utc_datetime(s) < end
-        ]
-
-    removed = merge_with_tolerance(clip(list(excluded)), timedelta(0))
-    occupied_c = merge_with_tolerance(clip(occupied), timedelta(0))
-    coverage = merge_with_tolerance(clip(observed) + occupied_c, timedelta(0))
-    return (
-        subtract_intervals(coverage, removed),
-        subtract_intervals(occupied_c, removed),
     )
 
 

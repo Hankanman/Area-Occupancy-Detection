@@ -1334,7 +1334,7 @@ class TestPriorUsesObservedTime:
         from custom_components.area_occupancy.data.occupancy_statistics import (
             priors_from_hours,
         )
-        from custom_components.area_occupancy.database_seed import prior_hours
+        from custom_components.area_occupancy.recorder_seed import prior_hours
 
         area_name = coordinator.get_area_names()[0]
         db = coordinator.db

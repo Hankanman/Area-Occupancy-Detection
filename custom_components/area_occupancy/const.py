@@ -415,7 +415,7 @@ RETENTION_WEEKLY_NUMERIC_YEARS: Final = (
 
 # Database filename
 DB_NAME: Final = "area_occupancy.db"
-# The throwaway copy the statistics are seeded from, beside it in .storage
+# The throwaway copy the upgrade seeds the statistics from, beside it in .storage
 # (database_seed, #721).
 SEED_DB_NAME: Final = "area_occupancy.seed.db"
 

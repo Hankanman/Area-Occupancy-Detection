@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import datetime, timedelta
-import itertools
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -23,9 +22,17 @@ from ..const import (
     RETENTION_DAYS,
 )
 from ..data.entity_type import NUMERIC_INPUT_TYPES
+from ..data.intervals import (
+    COALESCE_TOLERANCE,
+    Row,
+    coalesce_state_rows,
+    entity_active_states,
+    is_active_state,
+    is_valid_state,
+)
 from ..time_utils import to_db_utc, to_utc
 from . import queries
-from .utils import chunked, entity_active_states, is_active_state, is_valid_state
+from .utils import chunked
 
 if TYPE_CHECKING:
     from .core import AreaOccupancyDB
@@ -259,67 +266,10 @@ def _states_to_intervals(
     return intervals
 
 
-# Rows of one state closer than this are one stretch: the sync can split a
-# state at a boundary by a fraction of a second.
-_COALESCE_TOLERANCE = timedelta(seconds=1)
 # Metadata key recording that the one-time heal of pre-#576 rows has run.
 # v2 reruns it once to drop the inverted rows 2026.9.4 could store (#588);
 # v3 to clip the provisional ends that overlap the next state.
 _COALESCED_METADATA_KEY = "intervals_coalesced_v3"
-
-Row = tuple[str, datetime, datetime]
-
-
-def coalesce_state_rows(
-    rows: list[Row],
-    active_states: frozenset[str] | set[str],
-    *,
-    cap_seconds: float = MAX_INTERVAL_SECONDS,
-) -> list[Row]:
-    """Merge one entity's overlapping or touching same-state rows.
-
-    Every hourly sync re-read the state still running at its watermark and
-    stored it again as a new row overlapping the last one by an hour (#576),
-    so a long stretch became a chain of rows. Summing them counted it once
-    per sync; per-row caps never saw it as long. Merging restores one row per
-    stretch, and an active stretch is then capped at ``cap_seconds`` from its
-    real start, as ``_states_to_intervals`` intends.
-
-    Args:
-        rows: ``(state, start, end)`` for one entity, in any order.
-        active_states: States that count as active for the entity.
-        cap_seconds: Longest active stretch kept.
-
-    Returns:
-        The merged rows, in start order.
-    """
-    merged: list[list[Any]] = []
-    # An inverted row has no stretch to keep; dropping it here also heals
-    # the ones a 2026.9.4 sync stored (#588).
-    valid = [r for r in rows if r[2] >= r[1]]
-    for state, start, end in sorted(valid, key=lambda r: (r[1], r[2])):
-        if (
-            merged
-            and merged[-1][0] == state
-            and start <= merged[-1][2] + _COALESCE_TOLERANCE
-        ):
-            merged[-1][2] = max(merged[-1][2], end)
-        else:
-            merged.append([state, start, end])
-    # A sensor is in one state at a time: a row running past the start of
-    # the next (different) state is a provisional end the sync wrote before
-    # it learned of the change, so the change wins.
-    for current, following in itertools.pairwise(merged):
-        current[2] = min(current[2], following[1])
-    cap = timedelta(seconds=cap_seconds)
-    result: list[Row] = []
-    for state, start, end in merged:
-        if end <= start:
-            continue
-        if is_active_state(state, active_states) and end - start > cap:
-            end = start + cap
-        result.append((state, start, end))
-    return result
 
 
 def _group_key(interval: dict[str, Any]) -> tuple[str, str, str]:
@@ -445,7 +395,7 @@ def _merge_intervals(
             )
             latest = base.order_by(db.Intervals.start_time.desc()).first()
             stored = base.filter(
-                db.Intervals.end_time >= watermark - _COALESCE_TOLERANCE
+                db.Intervals.end_time >= watermark - COALESCE_TOLERANCE
             ).all()
             if latest is not None and latest not in stored:
                 stored.append(latest)
