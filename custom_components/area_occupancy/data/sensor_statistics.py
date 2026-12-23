@@ -339,6 +339,9 @@ class AreaSensors(HourBook[Key, SensorHours]):
     # What the last seed covers (not saved): what is noted as seeded once it
     # lands. A sensor renamed meanwhile isn't: its rows moved half-way.
     covered: set[str] = field(default_factory=set)
+    # Goes up as a rename starts and as it ends (not saved), so an analysis
+    # can tell that its list of sensors is out of date.
+    renames: int = 0
     # While new sensors are seeded (not saved): the hours the live totals
     # completed, whose new sensors' share the seed then writes.
     rolled: dict[datetime, SensorHours] | None = None
@@ -518,12 +521,24 @@ class SensorStatistics:
         state = self._area(area_name, stat_key)
         learnable = {*sensors.binary, *sensors.numeric}
         series = _series_of(state, stat_key, area_name, sensors)
+        renames = state.renames
+
+        def outdated() -> bool:
+            # Removed, purged, or a sensor renamed: ``sensors`` has its old
+            # id, so the next analysis carries on.
+            return self._areas.get(area_name) is not state or state.renames != renames
+
         found = await state.async_read_back(self.hass, series)
-        if found is None or self._areas.get(area_name) is not state:
+        if found is None or outdated():
             return
         if state.unfinished and state.landed(series, found):
+            # Only what was looked for was seen to land. A sensor out of the
+            # area is still to be seeded if it comes back.
+            away = state.covered - learnable - {WHOLE_AREA}
+            state.covered = state.covered - away
+            state.unfinished = state.unfinished | away
             await self._async_seeded(state, area_name, stat_key)
-            if self._areas.get(area_name) is not state:
+            if outdated():
                 return
         lost = {e for e, _kind in state.lost(series, found)}
         replace = state.unfinished | lost
@@ -551,6 +566,8 @@ class SensorStatistics:
             state.accumulator.hour,
             skip_zero=True,
         )
+        if outdated():
+            return
         if new := learnable - state.sensors:
             await self._async_seed_sensors(
                 state, area_name, stat_key, now, sensors, new, seed
@@ -595,12 +612,13 @@ class SensorStatistics:
             hours, current = await seed(now, subset_of(new))
             # Saved before anything is written, as for the prior's seed.
             await self.async_save()
+            area = {_AREA_KEY: series_for(stat_key, area_name, [], [])[_AREA_KEY]}
+            counted = await async_read_series(
+                self.hass, area, datetime.fromtimestamp(0, tz=UTC)
+            )
         finally:
+            # After the last wait: an hour can end during any of them.
             rolled, state.rolled = state.rolled or {}, None
-        area = {_AREA_KEY: series_for(stat_key, area_name, [], [])[_AREA_KEY]}
-        counted = await async_read_series(
-            self.hass, area, datetime.fromtimestamp(0, tz=UTC)
-        )
         if self._areas.get(area_name) is not state:
             return
         first = min(counted, default=current_hour)
@@ -666,7 +684,12 @@ class SensorStatistics:
     ) -> None:
         """Seed the whole area, in place of any rows there."""
         state.seeded = False
-        state.start_seed({WHOLE_AREA, *sensors.binary, *sensors.numeric})
+        learnable = {*sensors.binary, *sensors.numeric}
+        # Sensors out of the area for now: this doesn't replace their rows,
+        # which may be a part of an interrupted seed.
+        away = (state.sensors or set()) - learnable
+        state.start_seed({WHOLE_AREA, *learnable})
+        state.unfinished = state.unfinished | away
         now = seed_cutoff(state.accumulator.last_tick, now)
         current_hour = hour_start(now)
         # The live totals at the seed's cut-off: ticks counted while it
@@ -753,6 +776,7 @@ class SensorStatistics:
         being taken as seeded with no history behind it.
         """
         if (pending := self._areas.get(area_name)) is not None:
+            pending.renames += 1
             if pending.unfinished:
                 # The rows moved may be part of a seed, so they're not taken
                 # for all of it at the next analysis (#721).
@@ -790,6 +814,7 @@ class SensorStatistics:
             # Removed or purged while they moved.
             clear_series(self.hass, [spec.statistic_id for spec in moves.values()])
         elif state is not None:
+            state.renames += 1
             state.accumulator.rename(old, new)
             if state.sums is not None:
                 state.sums = {
