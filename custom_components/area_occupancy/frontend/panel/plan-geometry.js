@@ -208,11 +208,12 @@ export function drawnFloors(building, areas, haFloors = []) {
           const over = outdoor ? order.slice(i + 1).map((r) => r.points) : [];
           return {
             id: room.id,
-            name: area?.area_name || room.name || "",
+            name: (ownName(room) && room.name) || area?.area_name || room.name || "",
             area_id: room.area_id || null,
             area,
             points: room.points,
             outdoor,
+            ground: outdoor ? GROUNDS.find((g) => g === room.ground) || null : null,
             label: labelPoint(room.points, over),
             size: polygonArea(room.points),
           };
@@ -220,6 +221,16 @@ export function drawnFloors(building, areas, haFloors = []) {
       };
     });
 }
+
+/** What open ground can be, in NeonPlan's and NextFloor's own words. */
+const GROUNDS = ["lawn", "wild", "terrace", "path", "driveway", "pool", "bed", "balcony"];
+
+/**
+ * Whether open ground goes by the name it has in the plan: a patio and a
+ * flowerbed often share one area, the garden. Not a name that's only its kind,
+ * which it was given for want of one.
+ */
+const ownName = (room) => room.outdoor === true && Boolean(room.ground) && String(room.name || "").toLowerCase() !== room.ground;
 
 /** Whether the plan shows a drawn floor when it isn't being edited. */
 export const shownPlain = (floor) => floor.rooms.length > 0 || !floor.picture?.hidden;
