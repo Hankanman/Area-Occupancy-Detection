@@ -10,11 +10,11 @@
 // closing slid one), sent}. `sent` is the plan it was sent from; "lost" while
 // a dropped connection leaves it unknown whether it was saved, "unsure" after.
 
-import { keptFloors, metres, nextSave } from "./floor-plan-outline.js";
+import { keptFloors, metres, nextSave, houseOf } from "./floor-plan-outline.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
 import { goToFloor, isShown, showFloor } from "./floor-plan-floors.js";
-import { FINE, GRID, overlaps, snapTo, wallLines } from "./outline-edit.js";
-import { bounds, contains, edgeDistance, notOnPlan } from "./plan-geometry.js";
+import { ALIGN, FINE, GRID, houseLines, overlaps, snapTo, wallLines } from "./outline-edit.js";
+import { bounds, contains, drawnBy, edgeDistance, notOnPlan } from "./plan-geometry.js";
 import { planFloor } from "./room-edit.js";
 
 /** A press this close to a corner (screen pixels) is that corner. */
@@ -40,18 +40,22 @@ const equal = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 
 /**
  * Where a corner pressed at `at` goes, after `points`: onto the other rooms'
  * (`lines`) and this one's own wall lines, else the grid, then level or
- * upright with the last corner. `free`: any angle, on a finer grid.
+ * upright with the last corner. `free`: any angle, on a finer grid, and past
+ * the `house` outline. One of this room's own lines in reach beats the
+ * outline, however near: a square room matters more than an approximate guide.
  */
-export function nextCorner(points, at, lines, free = false) {
+export function nextCorner(points, at, lines, free = false, house = []) {
   const own = wallLines([points]);
   const grid = free ? FINE : GRID;
-  const to = [snapTo(at[0], [...lines.xs, ...own.xs], grid), snapTo(at[1], [...lines.zs, ...own.zs], grid)];
   const last = points[points.length - 1];
-  if (!last || free) return to;
   // The shorter way off the last corner is given up, to keep the wall square.
-  const axis = Math.abs(at[0] - last[0]) >= Math.abs(at[1] - last[1]) ? 1 : 0;
-  to[axis] = last[axis];
-  return to;
+  const axis = !last || free ? null : Math.abs(at[0] - last[0]) >= Math.abs(at[1] - last[1]) ? 1 : 0;
+  const placed = at.map((v, i) => (i === axis ? last[i] : v));
+  return ["xs", "zs"].map((side, i) => {
+    if (i === axis) return last[i];
+    const mine = own[side].some((line) => Math.abs(line - at[i]) <= ALIGN + 1e-6);
+    return snapTo(at[i], [...lines[side], ...own[side]], grid, free || mine ? [] : houseLines(house, i, placed[1 - i]));
+  });
 }
 
 /** The length of the wall to `to` from the last corner, as words. */
@@ -174,7 +178,7 @@ export function tracedRoom(trace, plan) {
 
 /** Why a drawing can't go on with the plan as it now is; "" if it can. */
 export function ended(trace, plan) {
-  if (plan.source === "neonplan") return "NeonPlan 3D now draws the plan, so the room you were drawing was dropped.";
+  if (drawnBy(plan)) return `${drawnBy(plan)} now draws the plan, so the room you were drawing was dropped.`;
   const floor = planFloor(plan.building, trace.floor);
   const ids = new Set((floor?.rooms || []).map((r) => r.id));
   if ((!floor && trace.rooms.length) || trace.rooms.some((id) => !ids.has(id))) {
@@ -191,7 +195,7 @@ export function stop(el, note = "") {
   else if (floor) el._focusAfter = `[data-trace="start"][data-floor-id="${CSS.escape(floor)}"]`;
 }
 
-const editable = (el) => Boolean(el._outlines) && el._plan?.source !== "neonplan";
+const editable = (el) => Boolean(el._outlines) && !drawnBy(el._plan);
 const on = (el, floorId) => (el._trace?.floor === floorId ? el._trace : null);
 /** Sent, with no answer and no new plan since: nothing else may be done to it. */
 const waiting = (el) => Boolean(el._trace?.sent) && (el._trace.sent === el._plan || el._trace.sent === "lost");
@@ -202,7 +206,7 @@ function aim(el, at, free) {
   const { points } = el._trace;
   const near = CLOSE_PX / PX_PER_M / Number(el.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(el._trace.floor)}"]`)?.dataset.scale || 1);
   if (points.length >= 3 && Math.hypot(at[0] - points[0][0], at[1] - points[0][1]) <= near) return [...points[0]];
-  return nextCorner(points, at, wallLines(rooms(el).map((r) => r.points)), free);
+  return nextCorner(points, at, wallLines(rooms(el).map((r) => r.points)), free, houseOf(el));
 }
 
 /** Say something to a screen reader, and on the page. */

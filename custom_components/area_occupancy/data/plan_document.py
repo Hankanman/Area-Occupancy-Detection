@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import math
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from homeassistant.core import valid_entity_id
 
@@ -37,6 +37,10 @@ _AXES: Final = {
 }
 # NeonPlan's two built-in staircases, by the shape this document calls them.
 _STAIRS: Final = {"stairs": "straight", "stairs_u": "u"}
+# NextFloor keeps the shape of its one staircase in ``stair``.
+_STAIR_SHAPES: Final = frozenset(
+    {"straight", "quarter", "l", "half", "u", "spiral", "three_quarter"}
+)
 # A placement's fields, and what the page's view of it calls each.
 _PLACEMENT: Final = {
     "id": "id",
@@ -187,6 +191,10 @@ def _stair(floor_id: str, item: Mapping[str, Any]) -> dict[str, Any] | None:
     x, z = _within(item.get("x")), _within(item.get("z"))
     if shape is None or x is None or z is None:
         return None
+    stair = item.get("stair")
+    if item.get("type") == "stairs" and isinstance(stair, Mapping):
+        own = cast("Mapping[str, object]", stair).get("shape")
+        shape = own if isinstance(own, str) and own in _STAIR_SHAPES else shape
     width, depth = _size(item.get("w")), _size(item.get("d"))
     rotation = _turn(item.get("rotation"))
     outline = None
@@ -249,7 +257,7 @@ def plan_document(
 
     ``building`` is a cleaned plan (clean_building), ``floors`` those of its
     floors to give, ``placements`` what ``placements_view`` says of theirs,
-    and ``source`` "aod", "neonplan" or "none".
+    and ``source`` "aod", "neonplan", "nextfloor" or "none".
     """
     own_plan = source == "aod"
     reach = wall_reach(building)

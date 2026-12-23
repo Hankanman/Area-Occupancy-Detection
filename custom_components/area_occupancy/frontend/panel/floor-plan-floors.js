@@ -10,13 +10,6 @@ import { escape } from "./floor-plan-shared.js";
 import { HOME_FLOOR } from "./room-edit.js";
 
 export const STORE = "area-occupancy-floor";
-/** Stacked, a plan shrinks this far to fit; below, it scrolls, as text can't be read. */
-export const MIN_SCALE = 0.55;
-export const MAX_SCALE = 1.5;
-/** Of the window's height: the app bar, the card's words and the floor's name. */
-const CHROME = 320;
-/** A short window doesn't shrink a plan past this: it scrolls down instead. */
-const SHORT_SCALE = 0.85;
 /** A card narrower than this has the switcher above the plan. */
 export const NARROW = 600;
 
@@ -153,6 +146,8 @@ export function goToFloor(el, id) {
 /** Show a floor of the plan as drawn now. */
 export function showFloor(el, id) {
   if (!el._floors?.some((f) => f.id === id)) return;
+  // What's open over one floor closes as another is shown.
+  if (el._floor !== id) el._floorShown?.(el);
   goToFloor(el, id);
   for (const panel of el.shadowRoot.querySelectorAll("[data-floor-panel]")) panel.hidden = panel.dataset.floorPanel !== id;
   for (const tab of el.shadowRoot.querySelectorAll(".floor-tab")) {
@@ -162,73 +157,12 @@ export function showFloor(el, id) {
   }
   // A plan wider than the card stays where it was scrolled to, so floors
   // stay exactly on top of each other.
-  if (el._view) lookAt(el, false);
+  // The same place on the floor now shown.
+  el._placeZoom?.();
   hideElsewhere(el);
   // "Add room" is for the floor shown, until another is chosen.
   const add = el._addFloor ? null : el.shadowRoot.querySelector('select[name="add-floor"]');
   if (add) add.value = id;
-}
-
-/** Boxes this close (metres) are one building. */
-const JOINED = 1;
-
-/**
- * The middle, across, of the house: of the rooms' boxes on every floor, the
- * group that touch with the most floor in it, so a shed down the garden
- * doesn't pull the view off it. Null with no rooms.
- */
-export function houseMiddle(boxes) {
-  let groups = [];
-  for (const b of boxes) {
-    const near = (g) => g.some((o) => b.minX - o.maxX <= JOINED && o.minX - b.maxX <= JOINED && b.minZ - o.maxZ <= JOINED && o.minZ - b.maxZ <= JOINED);
-    groups = [...groups.filter((g) => !near(g)), [b, ...groups.filter(near).flat()]];
-  }
-  const area = (g) => g.reduce((sum, b) => sum + (b.maxX - b.minX) * (b.maxZ - b.minZ), 0);
-  const house = groups.sort((a, b) => area(b) - area(a))[0];
-  return house ? (Math.min(...house.map((b) => b.minX)) + Math.max(...house.map((b) => b.maxX))) / 2 : null;
-}
-
-const shownScroller = (el) => el.shadowRoot.querySelector(".floor:not([hidden]) .scroller");
-
-/** Scroll to the house: el._house, in the plan's own pixels. */
-function centre(el, scroller) {
-  const plan = scroller.querySelector(".plan");
-  if (!plan || el._house == null) return;
-  const seen = scroller.getBoundingClientRect();
-  const at = plan.getBoundingClientRect().left + el._house * (Number(plan.dataset.scale) || 1);
-  scroller.scrollLeft += at - (seen.left + seen.width / 2);
-}
-
-/** Put the shown floor where the card was looking, or on the house. */
-function lookAt(el, onHouse) {
-  const scroller = shownScroller(el);
-  if (!scroller?.clientWidth) return;
-  if (onHouse) centre(el, scroller);
-  else scroller.scrollLeft = el._view.x ?? 0;
-  // Read back: the browser keeps it within what there is to scroll.
-  el._view = { ...el._view, x: scroller.scrollLeft, width: scroller.clientWidth };
-}
-
-/**
- * After each fit: a plan wider than its scroller opens on the house, and a
- * redraw keeps where it was. Only an untouched plan being looked at is
- * centred again, when its width changes.
- */
-export function placeView(el) {
-  const width = shownScroller(el)?.clientWidth;
-  if (!width) return;
-  const fresh = !el._view;
-  const again = el._view?.free && el._view.width !== width && !el._outlines && !el._dragging;
-  if (fresh) el._view = { free: true };
-  lookAt(el, fresh || again);
-}
-
-/** A scroll the card didn't make: the user's, so it stays theirs. */
-export function viewScrolled(el, event) {
-  const scroller = event.target;
-  if (!el._view || scroller !== shownScroller(el)) return;
-  if (Math.abs(scroller.scrollLeft - el._view.x) <= 1) return;
-  Object.assign(el._view, { x: scroller.scrollLeft, free: false });
 }
 
 /** Show the floor something is on, before focus goes to it. */
@@ -279,14 +213,4 @@ export function floorKey(el, event) {
     press(el, tabs[to]);
   }
   return true;
-}
-
-/**
- * How large a floor is drawn on a stacked card, which may scroll: as wide as
- * the card and as tall as the window allow, within what stays readable. Beside
- * the right-hand place it always fits the space it has instead.
- */
-export function fitScale(width, height, room, viewport) {
-  const tall = viewport ? Math.max(SHORT_SCALE, (viewport - CHROME) / height) : MAX_SCALE;
-  return Math.max(MIN_SCALE, Math.min(MAX_SCALE, room / width, tall));
 }

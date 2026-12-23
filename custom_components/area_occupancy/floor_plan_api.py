@@ -25,6 +25,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import VolDictType
 
 from .const import DOMAIN
+from .data.external_plan import TOOLS
 from .data.plan_document import plan_document, select_floors
 from .panel_devices import placements_view
 from .panel_floor_plan import async_load_plans
@@ -44,7 +45,7 @@ def _geo(
         return None, "no_user"
     if not (user.is_active and user.is_admin):
         return None, "not_admin"
-    # AOD's own anchor only: nothing else of NeonPlan's file is given.
+    # AOD's own anchor only: nothing else of another tool's file is given.
     anchor = building.get("geo") if source == "aod" else None
     if anchor is None:
         return None, "not_set"
@@ -60,13 +61,13 @@ async def async_floor_plan(
 ) -> dict[str, Any]:
     """The floor plan document, of one floor or all.
 
-    NeonPlan 3D's plan when it has one, else AOD's own, as the Occupancy
-    page does. With neither, ``source`` is "none" and the lists are empty.
+    Another tool's plan while it is the source, else AOD's own, as the
+    Occupancy page does. With neither, ``source`` is "none" and the lists are empty.
     Raises UnknownFloor when there is a plan and no such floor on it.
     """
-    own, neon = await async_load_plans(hass)
-    building = own if neon.building is None else neon.building
-    source = "neonplan" if neon.building is not None else "aod"
+    own, external = await async_load_plans(hass)
+    building = own if external.building is None else external.building
+    source = external.tool.source if external.tool else "aod"
     floors: list[dict[str, Any]] = building["floors"]
     if not floors:
         source = "none"
@@ -77,13 +78,12 @@ async def async_floor_plan(
             raise UnknownFloor(
                 f"No floor '{floor_id}' on the plan. Its floors: {known}"
             )
-    placements = placements_view(
-        hass, {**building, "floors": floors}, neonplan=source == "neonplan"
-    )
+    placements = placements_view(hass, {**building, "floors": floors}, source=source)
     document = plan_document(building, floors, placements, source=source)
-    document["revision"] = neon.revision
-    # Why a NeonPlan file that is there isn't the source.
-    document["neonplan_problem"] = None if neon.reason == "missing" else neon.reason
+    document["revision"] = external.revision
+    # Why a set-up tool's file that is there isn't the source.
+    for tool in TOOLS:
+        document[f"{tool.source}_problem"] = external.problems.get(tool.source)
     document["geo"], document["geo_status"] = _geo(building, include_geo, user, source)
     return document
 

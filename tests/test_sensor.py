@@ -287,6 +287,12 @@ class TestEvidenceSensor:
         )  # Updated to match test setup
         assert attributes["details"][1]["decay_factor"] == 0.6
 
+        # A tick's worth of decay doesn't change the attributes (#1042).
+        inactive_entity.decay.decay_factor = 0.5914
+        assert sensor.extra_state_attributes == attributes
+        inactive_entity.decay.decay_factor = 0.52
+        assert sensor.extra_state_attributes["details"][1]["decay_factor"] == 0.5
+
     @pytest.mark.parametrize(
         ("sensor_class", "use_all_areas"),
         [

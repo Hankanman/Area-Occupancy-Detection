@@ -25,23 +25,30 @@ from custom_components.area_occupancy.data.analysis import (
     start_prior_analysis,
     truth_intervals,
 )
+from custom_components.area_occupancy.data.decay import Decay
+from custom_components.area_occupancy.data.entity import Entity
+from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.health import HealthIssueType
-from custom_components.area_occupancy.data.metrics import TickSample
-from custom_components.area_occupancy.data.occupancy_statistics import PriorsFromHours
-from custom_components.area_occupancy.db.correlation import CORRELATION_FAILURE_ERRORS
-from custom_components.area_occupancy.db.utils import (
-    apply_motion_timeout,
-    find_overlapping_motion_intervals,
-    is_timestamp_occupied,
-    merge_overlapping_intervals,
-    segment_interval_with_motion,
+from custom_components.area_occupancy.data.intervals import merge_overlapping_intervals
+from custom_components.area_occupancy.data.likelihood_statistics import (
+    CORRELATION_FAILURE_ERRORS,
 )
+from custom_components.area_occupancy.data.metrics import TickSample
+from custom_components.area_occupancy.data.occupancy_statistics import (
+    PriorsFromHours,
+    priors_from_hours,
+)
+from custom_components.area_occupancy.data.sensor_statistics import (
+    get_correlatable_entities_by_area,
+)
+from custom_components.area_occupancy.recorder_seed import prior_hours
+from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 
-# ruff: noqa: SLF001, PLC0415
+# ruff: noqa: SLF001
 def _get_next_monday_at_hour(now: datetime, hour: int, minute: int = 0) -> datetime:
     """Get next Monday at specified hour and minute.
 
@@ -595,7 +602,10 @@ class TestHealthEnabledToggle:
         """
         created = dt_util.utcnow() - timedelta(days=30)
         for area in coordinator.areas.values():
-            coordinator.learned_state.capture(area, {}, created_at=created)
+            coordinator.learned_state.capture(area, {})
+            coordinator.learned_state.areas[area.statistics_key]["created_at"] = (
+                created.isoformat()
+            )
         with patch.object(
             type(coordinator.integration_config),
             "health_enabled",
@@ -721,553 +731,6 @@ class TestMergeOverlappingIntervals:
         assert result == expected_intervals
 
 
-class TestFindOverlappingMotionIntervals:
-    """Test find_overlapping_motion_intervals function."""
-
-    def test_no_overlapping_intervals(self, freeze_time: datetime) -> None:
-        """Test find_overlapping_motion_intervals with no overlapping intervals."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=1))
-        motion_intervals = [
-            (now + timedelta(hours=2), now + timedelta(hours=3)),
-            (now + timedelta(hours=4), now + timedelta(hours=5)),
-        ]
-        result = find_overlapping_motion_intervals(merged_interval, motion_intervals)
-        assert result == []
-
-    def test_single_overlapping_interval(self, freeze_time: datetime) -> None:
-        """Test find_overlapping_motion_intervals with single overlapping interval."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=2))
-        motion_intervals = [
-            (now + timedelta(hours=1), now + timedelta(hours=3)),
-            (now + timedelta(hours=4), now + timedelta(hours=5)),
-        ]
-        result = find_overlapping_motion_intervals(merged_interval, motion_intervals)
-        assert len(result) == 1
-        assert result[0] == (now + timedelta(hours=1), now + timedelta(hours=3))
-
-    def test_multiple_overlapping_intervals(self, freeze_time: datetime) -> None:
-        """Test find_overlapping_motion_intervals with multiple overlapping intervals."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=3))
-        motion_intervals = [
-            (now - timedelta(hours=1), now + timedelta(hours=1)),  # Starts before
-            (now + timedelta(hours=1), now + timedelta(hours=2)),  # Within
-            (now + timedelta(hours=2), now + timedelta(hours=4)),  # Extends past
-            (now + timedelta(hours=5), now + timedelta(hours=6)),  # After
-        ]
-        result = find_overlapping_motion_intervals(merged_interval, motion_intervals)
-        assert len(result) == 3
-        assert (now - timedelta(hours=1), now + timedelta(hours=1)) in result
-        assert (now + timedelta(hours=1), now + timedelta(hours=2)) in result
-        assert (now + timedelta(hours=2), now + timedelta(hours=4)) in result
-
-    def test_partially_overlapping_intervals(self, freeze_time: datetime) -> None:
-        """Test find_overlapping_motion_intervals with partially overlapping intervals."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=2))
-        motion_intervals = [
-            (now + timedelta(minutes=30), now + timedelta(hours=1, minutes=30)),
-            (
-                now + timedelta(hours=1, minutes=45),
-                now + timedelta(hours=2, minutes=30),
-            ),
-        ]
-        result = find_overlapping_motion_intervals(merged_interval, motion_intervals)
-        assert len(result) == 2
-
-    def test_intervals_at_boundaries(self, freeze_time: datetime) -> None:
-        """Test find_overlapping_motion_intervals with intervals at boundaries."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=2))
-        motion_intervals = [
-            (now, now + timedelta(hours=1)),  # Starts at merged start
-            (now + timedelta(hours=1), now + timedelta(hours=2)),  # Ends at merged end
-            (
-                now + timedelta(hours=2),
-                now + timedelta(hours=3),
-            ),  # Starts at merged end (touching)
-        ]
-        result = find_overlapping_motion_intervals(merged_interval, motion_intervals)
-        # Current implementation treats touching intervals as overlapping
-        assert len(result) == 3
-        assert (now, now + timedelta(hours=1)) in result
-        assert (now + timedelta(hours=1), now + timedelta(hours=2)) in result
-        assert (now + timedelta(hours=2), now + timedelta(hours=3)) in result
-
-    def test_interval_completely_within_merged(self, freeze_time: datetime) -> None:
-        """Test find_overlapping_motion_intervals with interval completely within merged."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=3))
-        motion_intervals = [
-            (now + timedelta(hours=1), now + timedelta(hours=2)),
-        ]
-        result = find_overlapping_motion_intervals(merged_interval, motion_intervals)
-        assert len(result) == 1
-        assert result[0] == (now + timedelta(hours=1), now + timedelta(hours=2))
-
-    def test_empty_motion_intervals(self, freeze_time: datetime) -> None:
-        """Test find_overlapping_motion_intervals with empty motion_intervals."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=1))
-        result = find_overlapping_motion_intervals(merged_interval, [])
-        assert result == []
-
-    def test_motion_interval_exactly_same_as_merged(
-        self, freeze_time: datetime
-    ) -> None:
-        """Test find_overlapping_motion_intervals with motion interval exactly matching merged."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=2))
-        motion_intervals = [(now, now + timedelta(hours=2))]
-        result = find_overlapping_motion_intervals(merged_interval, motion_intervals)
-        assert len(result) == 1
-        assert result[0] == (now, now + timedelta(hours=2))
-
-    def test_motion_interval_starts_before_ends_after(
-        self, freeze_time: datetime
-    ) -> None:
-        """Test find_overlapping_motion_intervals with motion extending beyond merged."""
-        now = freeze_time
-        merged_interval = (now + timedelta(hours=1), now + timedelta(hours=2))
-        motion_intervals = [(now, now + timedelta(hours=3))]
-        result = find_overlapping_motion_intervals(merged_interval, motion_intervals)
-        assert len(result) == 1
-        assert result[0] == (now, now + timedelta(hours=3))
-
-    def test_motion_intervals_touching_at_start(self, freeze_time: datetime) -> None:
-        """Test find_overlapping_motion_intervals with motion touching merged start."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=2))
-        motion_intervals = [(now - timedelta(hours=1), now)]
-        result = find_overlapping_motion_intervals(merged_interval, motion_intervals)
-        # Current implementation treats touching as overlapping
-        assert len(result) == 1
-
-
-class TestSegmentIntervalWithMotion:
-    """Test segment_interval_with_motion function."""
-
-    def test_no_motion_overlap(self, freeze_time: datetime) -> None:
-        """Test segment_interval_with_motion with no motion overlap."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=2))
-        motion_intervals = [
-            (now + timedelta(hours=3), now + timedelta(hours=4)),
-        ]
-        result = segment_interval_with_motion(
-            merged_interval, motion_intervals, timeout_seconds=300
-        )
-        assert result == [merged_interval]
-
-    def test_motion_covers_entire_interval(self, freeze_time: datetime) -> None:
-        """Test segment_interval_with_motion with motion covering entire interval."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=2))
-        motion_intervals = [
-            (now, now + timedelta(hours=2)),
-        ]
-        timeout_seconds = 600
-        result = segment_interval_with_motion(
-            merged_interval, motion_intervals, timeout_seconds
-        )
-        # Should be single segment with timeout applied
-        assert len(result) == 1
-        assert result[0][0] == now
-        # End time should be clamped to merged_end (timeout extends motion end but is clamped)
-        # Implementation: motion_timeout_end = min(clamped_end + timeout_delta, merged_end)
-        # Since motion covers entire interval, clamped_end = merged_end, so timeout is clamped
-        assert result[0][1] == now + timedelta(hours=2)
-
-    def test_motion_at_start(self, freeze_time: datetime) -> None:
-        """Test segment_interval_with_motion with motion at start."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=2))
-        motion_intervals = [
-            (now, now + timedelta(hours=1)),
-        ]
-        timeout_seconds = 300
-        result = segment_interval_with_motion(
-            merged_interval, motion_intervals, timeout_seconds
-        )
-        # Should have: motion segment (with timeout) + after segment
-        assert len(result) == 2
-        assert result[0] == (now, now + timedelta(hours=1, seconds=timeout_seconds))
-        assert result[1] == (
-            now + timedelta(hours=1, seconds=timeout_seconds),
-            now + timedelta(hours=2),
-        )
-
-    def test_motion_at_end(self, freeze_time: datetime) -> None:
-        """Test segment_interval_with_motion with motion at end."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=2))
-        motion_intervals = [
-            (now + timedelta(hours=1), now + timedelta(hours=2)),
-        ]
-        timeout_seconds = 300
-        result = segment_interval_with_motion(
-            merged_interval, motion_intervals, timeout_seconds
-        )
-        # Should have: before segment + motion segment (with timeout)
-        assert len(result) >= 2
-        assert result[0][0] == now
-        assert result[0][1] == now + timedelta(hours=1)
-        assert result[1][0] == now + timedelta(hours=1)
-        assert result[1][1] >= now + timedelta(hours=2)
-
-    def test_motion_in_middle(self, freeze_time: datetime) -> None:
-        """Test segment_interval_with_motion with motion in middle."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=3))
-        motion_intervals = [
-            (now + timedelta(hours=1), now + timedelta(hours=2)),
-        ]
-        timeout_seconds = 300
-        result = segment_interval_with_motion(
-            merged_interval, motion_intervals, timeout_seconds
-        )
-        # Should have: before + motion (with timeout) + after
-        assert len(result) == 3
-        assert result[0] == (now, now + timedelta(hours=1))
-        assert result[1] == (
-            now + timedelta(hours=1),
-            now + timedelta(hours=2, seconds=timeout_seconds),
-        )
-        assert result[2] == (
-            now + timedelta(hours=2, seconds=timeout_seconds),
-            now + timedelta(hours=3),
-        )
-
-    def test_multiple_motion_intervals(self, freeze_time: datetime) -> None:
-        """Test segment_interval_with_motion with multiple motion intervals."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=3))
-        motion_intervals = [
-            (now + timedelta(hours=1), now + timedelta(hours=1, minutes=30)),
-            (now + timedelta(hours=1, minutes=45), now + timedelta(hours=2)),
-        ]
-        timeout_seconds = 300
-        result = segment_interval_with_motion(
-            merged_interval, motion_intervals, timeout_seconds
-        )
-        # Should have: before + motion1 (with timeout) + gap + motion2 (with timeout) + after
-        assert len(result) == 5
-        assert result[0] == (now, now + timedelta(hours=1))  # Before
-        assert result[1] == (
-            now + timedelta(hours=1),
-            now + timedelta(hours=1, minutes=30, seconds=timeout_seconds),
-        )  # Motion1 with timeout
-        assert result[2] == (
-            now + timedelta(hours=1, minutes=30, seconds=timeout_seconds),
-            now + timedelta(hours=1, minutes=45),
-        )  # Gap between motions
-        assert result[3] == (
-            now + timedelta(hours=1, minutes=45),
-            now + timedelta(hours=2, seconds=timeout_seconds),
-        )  # Motion2 with timeout
-        assert result[4] == (
-            now + timedelta(hours=2, seconds=timeout_seconds),
-            now + timedelta(hours=3),
-        )  # After
-
-    def test_timeout_application_only_to_motion(self, freeze_time: datetime) -> None:
-        """Test segment_interval_with_motion applies timeout only to motion segment."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=2))
-        motion_intervals = [
-            (now + timedelta(hours=1), now + timedelta(hours=1, minutes=30)),
-        ]
-        timeout_seconds = 600
-        result = segment_interval_with_motion(
-            merged_interval, motion_intervals, timeout_seconds
-        )
-        # Before segment should have no timeout
-        assert result[0] == (now, now + timedelta(hours=1))
-        # Motion segment should have timeout
-        assert result[1] == (
-            now + timedelta(hours=1),
-            now + timedelta(hours=1, minutes=30, seconds=timeout_seconds),
-        )
-        # After segment should have no timeout applied to it
-        assert result[2] == (
-            now + timedelta(hours=1, minutes=30, seconds=timeout_seconds),
-            now + timedelta(hours=2),
-        )
-
-    def test_motion_exactly_at_merged_start(self, freeze_time: datetime) -> None:
-        """Test segment_interval_with_motion with motion starting exactly at merged start."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=2))
-        motion_intervals = [(now, now + timedelta(hours=1))]
-        timeout_seconds = 300
-        result = segment_interval_with_motion(
-            merged_interval, motion_intervals, timeout_seconds
-        )
-        assert len(result) == 2
-        assert result[0][0] == now
-        assert result[1][0] == now + timedelta(hours=1, seconds=timeout_seconds)
-
-    def test_motion_exactly_at_merged_end(self, freeze_time: datetime) -> None:
-        """Test segment_interval_with_motion with motion ending exactly at merged end."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=2))
-        motion_intervals = [(now + timedelta(hours=1), now + timedelta(hours=2))]
-        timeout_seconds = 300
-        result = segment_interval_with_motion(
-            merged_interval, motion_intervals, timeout_seconds
-        )
-        assert len(result) == 2
-        assert result[0][1] == now + timedelta(hours=1)
-        assert result[1][0] == now + timedelta(hours=1)
-
-    def test_zero_timeout(self, freeze_time: datetime) -> None:
-        """Test segment_interval_with_motion with zero timeout."""
-        now = freeze_time
-        merged_interval = (now, now + timedelta(hours=2))
-        motion_intervals = [
-            (now + timedelta(hours=1), now + timedelta(hours=1, minutes=30))
-        ]
-        timeout_seconds = 0
-        result = segment_interval_with_motion(
-            merged_interval, motion_intervals, timeout_seconds
-        )
-        # Should still segment correctly, just no timeout extension
-        assert len(result) == 3
-        assert result[1][1] == now + timedelta(hours=1, minutes=30)
-
-
-class TestApplyMotionTimeout:
-    """Test apply_motion_timeout function."""
-
-    def test_empty_merged_intervals(self, freeze_time: datetime) -> None:
-        """Test apply_motion_timeout with empty merged intervals."""
-        result = apply_motion_timeout([], [], timeout_seconds=300)
-        assert result == []
-
-    def test_single_merged_interval_with_no_motion(self, freeze_time: datetime) -> None:
-        """Test apply_motion_timeout with single merged interval and no motion."""
-        now = freeze_time
-        merged_intervals = [(now, now + timedelta(hours=1))]
-        motion_intervals = []
-        result = apply_motion_timeout(
-            merged_intervals, motion_intervals, timeout_seconds=300
-        )
-        # Should return interval as-is
-        assert result == merged_intervals
-
-    def test_multiple_merged_intervals(self, freeze_time: datetime) -> None:
-        """Test apply_motion_timeout with multiple merged intervals."""
-        now = freeze_time
-        merged_intervals = [
-            (now, now + timedelta(hours=1)),
-            (now + timedelta(hours=2), now + timedelta(hours=3)),
-        ]
-        motion_intervals = [
-            (now + timedelta(minutes=30), now + timedelta(minutes=45)),
-        ]
-        timeout_seconds = 600
-        result = apply_motion_timeout(
-            merged_intervals, motion_intervals, timeout_seconds
-        )
-        # First interval should be segmented (before + motion+timeout + after = 3 segments)
-        # Second interval should be unchanged (1 segment)
-        # Total should be 4 segments (or fewer if segments merge)
-        assert len(result) >= 2
-        # First interval should be segmented
-        assert result[0][0] == now
-        # Second interval should remain unchanged - find it in results
-        second_interval_found = any(
-            start == now + timedelta(hours=2) and end == now + timedelta(hours=3)
-            for start, end in result
-        )
-        assert second_interval_found
-
-    def test_complex_merging_after_timeout(self, freeze_time: datetime) -> None:
-        """Test apply_motion_timeout with complex merging after timeout extension."""
-        now = freeze_time
-        merged_intervals = [
-            (now, now + timedelta(hours=1)),
-            (now + timedelta(hours=1, minutes=30), now + timedelta(hours=2)),
-        ]
-        motion_intervals = [
-            (now + timedelta(minutes=50), now + timedelta(hours=1, minutes=10)),
-        ]
-        timeout_seconds = 1800  # 30 minutes
-        result = apply_motion_timeout(
-            merged_intervals, motion_intervals, timeout_seconds
-        )
-        # Timeout extension is clamped to merged interval end
-        # Motion ends at 1h10m, but first merged interval ends at 1h
-        # So timeout is clamped to 1h, and intervals don't merge
-        assert isinstance(result, list)
-        assert len(result) == 2  # Intervals don't merge because timeout is clamped
-        # First interval should be segmented
-        assert result[0][0] == now
-        # Second interval should remain unchanged
-        assert result[1] == (
-            now + timedelta(hours=1, minutes=30),
-            now + timedelta(hours=2),
-        )
-
-    def test_timeout_creates_overlap(self, freeze_time: datetime) -> None:
-        """Test apply_motion_timeout where timeout creates overlap that merges."""
-        now = freeze_time
-        merged_intervals = [
-            (now, now + timedelta(hours=1)),
-            (now + timedelta(hours=1, minutes=5), now + timedelta(hours=2)),
-        ]
-        motion_intervals = [
-            (now + timedelta(minutes=55), now + timedelta(hours=1, minutes=5)),
-        ]
-        timeout_seconds = 600  # 10 minutes - should extend past second interval start
-        result = apply_motion_timeout(
-            merged_intervals, motion_intervals, timeout_seconds
-        )
-        # Should merge because timeout extension overlaps with second interval
-        assert len(result) >= 1
-        assert result[0][0] == now
-
-    def test_zero_timeout(self, freeze_time: datetime) -> None:
-        """Test apply_motion_timeout with zero timeout."""
-        now = freeze_time
-        merged_intervals = [(now, now + timedelta(hours=1))]
-        motion_intervals = [(now + timedelta(minutes=30), now + timedelta(minutes=45))]
-        result = apply_motion_timeout(
-            merged_intervals, motion_intervals, timeout_seconds=0
-        )
-        # Should still segment but without extension
-        assert isinstance(result, list)
-        assert len(result) >= 1
-
-    def test_very_large_timeout(self, freeze_time: datetime) -> None:
-        """Test apply_motion_timeout with very large timeout causing massive overlap."""
-        now = freeze_time
-        merged_intervals = [
-            (now, now + timedelta(hours=1)),
-            (now + timedelta(hours=2), now + timedelta(hours=3)),
-        ]
-        motion_intervals = [
-            (now + timedelta(minutes=55), now + timedelta(hours=1, minutes=5)),
-        ]
-        timeout_seconds = 86400  # 24 hours - should merge both intervals
-        result = apply_motion_timeout(
-            merged_intervals, motion_intervals, timeout_seconds
-        )
-        # Should merge due to large timeout extension
-        assert len(result) >= 1
-
-    def test_multiple_motion_intervals_per_merged(self, freeze_time: datetime) -> None:
-        """Test apply_motion_timeout with multiple motion intervals per merged interval."""
-        now = freeze_time
-        merged_intervals = [(now, now + timedelta(hours=3))]
-        motion_intervals = [
-            (now + timedelta(hours=1), now + timedelta(hours=1, minutes=30)),
-            (now + timedelta(hours=2), now + timedelta(hours=2, minutes=30)),
-        ]
-        timeout_seconds = 600
-        result = apply_motion_timeout(
-            merged_intervals, motion_intervals, timeout_seconds
-        )
-        # Should segment and potentially merge if timeouts overlap
-        assert isinstance(result, list)
-        assert len(result) >= 1
-
-
-class TestIsTimestampOccupied:
-    """Test is_timestamp_occupied function."""
-
-    def test_empty_occupied_intervals(self, freeze_time: datetime) -> None:
-        """Test is_timestamp_occupied with empty occupied_intervals."""
-        now = freeze_time
-        result = is_timestamp_occupied(now, [])
-        assert result is False
-
-    def test_timestamp_within_interval_middle(self, freeze_time: datetime) -> None:
-        """Test is_timestamp_occupied with timestamp in middle of interval."""
-        now = freeze_time
-        occupied_intervals = [
-            (now, now + timedelta(hours=1)),
-            (now + timedelta(hours=2), now + timedelta(hours=3)),
-        ]
-        result = is_timestamp_occupied(now + timedelta(minutes=30), occupied_intervals)
-        assert result is True
-
-    def test_single_point_interval(self, freeze_time: datetime) -> None:
-        """Test is_timestamp_occupied with single point interval."""
-        now = freeze_time
-        occupied_intervals = [
-            (now, now),  # Zero duration interval
-        ]
-        # start <= timestamp < end: now <= now < now is False (can't be < self)
-        result = is_timestamp_occupied(now, occupied_intervals)
-        assert result is False
-
-    def test_multiple_identical_intervals(self, freeze_time: datetime) -> None:
-        """Test is_timestamp_occupied with multiple identical intervals."""
-        now = freeze_time
-        occupied_intervals = [
-            (now, now + timedelta(hours=1)),
-            (now, now + timedelta(hours=1)),
-            (now, now + timedelta(hours=1)),
-        ]
-        result = is_timestamp_occupied(now + timedelta(minutes=30), occupied_intervals)
-        assert result is True
-
-    def test_very_large_interval(self, freeze_time: datetime) -> None:
-        """Test is_timestamp_occupied with very large interval."""
-        now = freeze_time
-        occupied_intervals = [
-            (now, now + timedelta(days=365)),
-        ]
-        result = is_timestamp_occupied(now + timedelta(days=100), occupied_intervals)
-        assert result is True
-
-    @pytest.mark.parametrize(
-        ("timestamp_offset", "expected_result", "description"),
-        [
-            # Before intervals
-            (timedelta(hours=-1), False, "timestamp before all intervals"),
-            # After intervals
-            (timedelta(hours=4), False, "timestamp after all intervals"),
-            # At interval start (inclusive)
-            (timedelta(hours=0), True, "timestamp at interval start"),
-            # Just before start (exclusive)
-            (timedelta(microseconds=-1), False, "timestamp just before start"),
-            # Just after end (exclusive)
-            (timedelta(hours=1, microseconds=1), False, "timestamp just after end"),
-            # In gap between intervals
-            (
-                timedelta(hours=1, minutes=30),
-                False,
-                "timestamp in gap between intervals",
-            ),
-            # Far future
-            (timedelta(days=1000), False, "timestamp far in future"),
-            # Far past
-            (timedelta(days=-1000), False, "timestamp far in past"),
-        ],
-    )
-    def test_timestamp_position(
-        self,
-        freeze_time: datetime,
-        timestamp_offset: timedelta,
-        expected_result: bool,
-        description: str,
-    ) -> None:
-        """Test is_timestamp_occupied with various timestamp positions."""
-        now = freeze_time
-        # Use intervals that work for all test cases
-        occupied_intervals = [
-            (now, now + timedelta(hours=1)),
-            (now + timedelta(hours=2), now + timedelta(hours=3)),
-        ]
-        timestamp = now + timestamp_offset
-        result = is_timestamp_occupied(timestamp, occupied_intervals)
-        assert result == expected_result, f"Failed for {description}"
-
-
 T0 = datetime(2026, 9, 20, 0, tzinfo=UTC)
 
 
@@ -1322,61 +785,17 @@ class TestObservedCoverage:
 class TestPriorUsesObservedTime:
     """Through the seed: the motion sensor's rows define observed time."""
 
-    def test_global_prior_over_observed_time(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """Motion rows 0-10h and 24-48h (offline between), occupied 3 h.
+    def test_global_prior_over_observed_time(self) -> None:
+        """Watched 0-10h and 24-48h (offline between), occupied 3 h.
 
         Expected 3/34 = 0.0882; the whole-window denominator gave 0.0625.
-        The seed reads the database's observed spans and turns them into the
-        hours the statistics keep; the prior from those hours is the answer.
         """
-        from custom_components.area_occupancy.data.occupancy_statistics import (
-            priors_from_hours,
-        )
-        from custom_components.area_occupancy.database_seed import prior_hours
-
-        area_name = coordinator.get_area_names()[0]
-        db = coordinator.db
-        db.save_area_data(area_name)
-        with db.get_session() as session:
-            session.add(
-                db.Entities(
-                    entry_id=coordinator.entry_id,
-                    area_name=area_name,
-                    entity_id="binary_sensor.motion_574",
-                    entity_type="motion",
-                )
-            )
-            for state, start, end in (
-                ("off", 0, 5),
-                ("on", 5, 7),
-                ("off", 7, 10),
-                ("off", 24, 40),
-                ("on", 40, 41),
-                ("off", 41, 48),
-            ):
-                session.add(
-                    db.Intervals(
-                        entry_id=coordinator.entry_id,
-                        area_name=area_name,
-                        entity_id="binary_sensor.motion_574",
-                        state=state,
-                        start_time=_h(start).replace(tzinfo=None),
-                        end_time=_h(end).replace(tzinfo=None),
-                        duration_seconds=(end - start) * 3600.0,
-                        aggregation_level="raw",
-                    )
-                )
-            session.commit()
-
-        with patch(
-            "custom_components.area_occupancy.db.queries.dt_util.utcnow",
-            return_value=_h(48),
-        ):
-            observed = db.get_observed_intervals(area_name, start_time=_h(0))
         hours, current = prior_hours(
-            [(_h(5), _h(7)), (_h(40), _h(41))], observed, [], _h(0), _h(48)
+            [(_h(5), _h(7)), (_h(40), _h(41))],
+            [(_h(0), _h(10)), (_h(24), _h(48))],
+            [],
+            _h(0),
+            _h(48),
         )
         result = priors_from_hours(hours, _h(0), _h(48), current)
 
@@ -1483,3 +902,104 @@ class TestTruthIntervals:
 
     def test_no_ticks_no_truth(self) -> None:
         assert truth_intervals([], _h(1)) == []
+
+
+class TestGetCorrelatableEntitiesByArea:
+    """Test get_correlatable_entities_by_area function.
+
+    Tests discovery of entities that can be analyzed for correlation:
+    - Binary sensors (media, appliances, doors, windows)
+    - Numeric sensors (temperature, humidity, etc.)
+    - Exclusion of motion sensors (they define occupancy, not correlate with it)
+    """
+
+    @pytest.mark.parametrize(
+        (
+            "entity_id",
+            "input_type",
+            "is_binary",
+            "active_states",
+            "active_range",
+            "state_provider",
+            "description",
+        ),
+        [
+            (
+                "media_player.tv",
+                InputType.MEDIA,
+                True,
+                [STATE_ON],
+                None,
+                lambda x: STATE_ON,
+                "binary sensors",
+            ),
+            (
+                "sensor.temperature",
+                InputType.TEMPERATURE,
+                False,
+                None,
+                None,
+                lambda x: "20.0",
+                "numeric sensors",
+            ),
+        ],
+    )
+    def test_get_correlatable_entities(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        entity_id,
+        input_type,
+        is_binary,
+        active_states,
+        active_range,
+        state_provider,
+        description,
+    ):
+        """Test discovery of correlatable entities (binary and numeric)."""
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+
+        # Create entity type
+        entity_type = EntityType(
+            input_type=input_type,
+            weight=0.7 if is_binary else 0.1,
+            prob_given_true=0.5,
+            prob_given_false=0.5,
+            active_states=active_states,
+            active_range=active_range,
+        )
+
+        # Create entity
+        entity = Entity(
+            entity_id=entity_id,
+            type=entity_type,
+            prob_given_true=0.5,
+            prob_given_false=0.5,
+            decay=Decay(half_life=60.0),
+            state_provider=state_provider,
+            last_updated=dt_util.utcnow(),
+        )
+        area.entities.entities[entity_id] = entity
+
+        result = get_correlatable_entities_by_area(coordinator)
+
+        assert area_name in result
+        assert entity_id in result[area_name]
+        assert result[area_name][entity_id]["is_binary"] is is_binary
+        assert result[area_name][entity_id]["active_states"] == active_states
+
+    def test_get_correlatable_entities_excludes_motion(
+        self, coordinator: AreaOccupancyCoordinator
+    ):
+        """Test that motion sensors are excluded from correlatable entities."""
+        area_name = coordinator.get_area_names()[0]
+
+        # Motion sensors should not appear in correlatable entities
+        result = get_correlatable_entities_by_area(coordinator)
+
+        # Check that motion sensors are not included
+        if area_name in result:
+            for entity_id in result[area_name]:
+                entity_info = result[area_name][entity_id]
+                # Should not have motion sensors
+                assert entity_info["input_type"] != InputType.MOTION

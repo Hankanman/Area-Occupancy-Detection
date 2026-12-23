@@ -54,7 +54,7 @@ The Occupancy page's area view shows the shift as a change in the odds, under **
 
 The Occupancy page's [Floor plan](floor-plan.md) sketches your home from these neighbours: rooms marked as adjacent share a wall with a door in it.
 
-It works the other way round too. Once you have drawn real doors on the plan, or if your plan comes from NeonPlan 3D, a **Doors and neighbours** card under it offers to fix the differences. It only asks about two neighbours with no door between them once every indoor room on that floor with a neighbour there has a door to another indoor room that isn't part of the same area, so a plan you're still drawing isn't questioned. See [Neighbour suggestions](floor-plan.md#neighbour-suggestions). Nothing changes until you choose.
+It works the other way round too. Once you have drawn real doors on the plan, or if your plan comes from NeonPlan 3D or NextFloor, a **Doors and neighbours** card under it offers to fix the differences. It only asks about two neighbours with no door between them once every indoor room on that floor with a neighbour there has a door to another indoor room that isn't part of the same area, so a plan you're still drawing isn't questioned. See [Neighbour suggestions](floor-plan.md#neighbour-suggestions). Nothing changes until you choose.
 
 ## FAQ
 

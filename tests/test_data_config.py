@@ -255,7 +255,6 @@ class TestAreaConfigInitialization:
         mock_coordinator = Mock(spec=AreaOccupancyCoordinator)
         mock_coordinator.hass = hass
         mock_coordinator.config_entry = None
-        mock_coordinator.db = Mock()
 
         with pytest.raises(ValueError, match="Coordinator config_entry cannot be None"):
             AreaConfig(mock_coordinator, area_name="Test Area")

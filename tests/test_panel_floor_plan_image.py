@@ -15,7 +15,7 @@ import pytest
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.neonplan import NEONPLAN_STORE_KEY
+from custom_components.area_occupancy.data.external_plan import NEONPLAN
 from custom_components.area_occupancy.panel import async_register_panel
 from custom_components.area_occupancy.panel_floor_plan import plan_change
 from custom_components.area_occupancy.panel_floor_plan_image import (
@@ -29,6 +29,7 @@ from homeassistant.helpers import area_registry as ar, floor_registry as fr
 from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
 from homeassistant.util.file import WriteError
+from tests.test_data_external_plan import set_up
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 JPEG = b"\xff\xd8\xff\xe0" + b"0" * 64
@@ -235,9 +236,12 @@ async def test_a_file_two_floors_use_stays_until_both_let_go(
     assert _files(media) == []
 
 
-async def test_neonplans_plan_takes_no_pictures(plan: Any, tmp_path: Path) -> None:
+async def test_neonplans_plan_takes_no_pictures(
+    hass: HomeAssistant, plan: Any, tmp_path: Path
+) -> None:
     call, http, floor, media = plan
-    path = tmp_path / ".storage" / NEONPLAN_STORE_KEY
+    set_up(hass)
+    path = tmp_path / ".storage" / NEONPLAN.store_key
     path.parent.mkdir(exist_ok=True)
     room = {"id": "r", "name": "R", "points": SQUARE}
     path.write_text(

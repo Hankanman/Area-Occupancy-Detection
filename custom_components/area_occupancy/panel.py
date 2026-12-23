@@ -111,6 +111,7 @@ from .panel_floor_plan import FLOOR_PLAN_COMMANDS, plan_revision
 from .panel_floor_plan_image import IMAGE_COMMANDS, FloorPlanImageView
 from .panel_house import ws_house, ws_house_save
 from .panel_osm import OSM_COMMANDS
+from .panel_position import ws_positions
 from .panel_setup import ws_area_setup, ws_area_setup_save
 from .utils import clamp_probability, evidence_value, logit
 
@@ -160,6 +161,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
             ws_house_save,
             ws_discover,
             ws_area_create,
+            ws_positions,
         ):
             async_register_command(hass, command)
         hass.data[_COMMANDS_KEY] = True
@@ -304,6 +306,8 @@ def area_overview(hass: HomeAssistant, area: Area) -> dict[str, Any]:
         "decay": round(area.decay(), 4),
         "held": bool(hold is not None and hold.held),
         "occupancy_entity_id": area.occupancy_entity_id,
+        # Its ``people_here`` attribute is read live from ``hass`` (#503).
+        "carried_entity_id": area.carried_entity_id,
         "drivers": drivers,
     }
 

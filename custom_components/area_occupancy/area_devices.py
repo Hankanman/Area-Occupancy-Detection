@@ -13,7 +13,7 @@ The "All Areas" and floor devices stand for no area and are never placed.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.const import Platform
@@ -22,13 +22,16 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
 )
+from homeassistant.helpers.entity_platform import current_platform
 from homeassistant.helpers.storage import Store
+from homeassistant.util import slugify
 
 from .const import DEVICE_AREA_STORE_KEY_PREFIX, DEVICE_AREA_STORE_VERSION, DOMAIN
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
+    from homeassistant.helpers.entity import Entity
 
     from .coordinator import AreaOccupancyCoordinator
 
@@ -65,6 +68,62 @@ def _has_main_entities(entities: er.EntityRegistry, device_id: str) -> bool:
     } >= _MAIN_ENTITIES
 
 
+def suggest_matching_ids(
+    hass: HomeAssistant, entry: ConfigEntry, area_id: str, entities: Iterable[Entity]
+) -> None:
+    """Name an area's new entities as its older ones are (#1065).
+
+    Home Assistant puts the area's name before the device's in the id of an
+    entity added to a placed device, so one that comes later than the rest
+    would be ``sensor.kitchen_kitchen_occupancy_forecast`` beside
+    ``sensor.kitchen_occupancy_probability``. Only an entity that isn't
+    registered yet gets a suggestion: an existing id never changes. Homes
+    whose ids already repeat the room, or that chose their own format, are
+    left to Home Assistant.
+    """
+    platform = current_platform.get()
+    registry = er.async_get(hass)
+    if platform is None or registry.settings.entity_id_parts is not None:
+        return
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, area_id), entry.entry_id
+    )
+    if device is None or device.area_id is None:
+        return
+    area = ar.async_get(hass).async_get_area(device.area_id)
+    name = device.name_by_user or device.name
+    main = next(
+        (
+            found.entity_id.partition(".")[2]
+            for found in er.async_entries_for_device(
+                registry, device.id, include_disabled_entities=True
+            )
+            if found.platform == DOMAIN
+            and found.domain == Platform.SENSOR
+            and found.translation_key == "occupancy_probability"
+        ),
+        None,
+    )
+    if (
+        area is None
+        or not name
+        or main is None
+        or not main.startswith(f"{slugify(name)}_")
+        or main.startswith(f"{slugify(f'{area.name} {name}')}_")
+    ):
+        return
+    for entity in entities:
+        if entity.unique_id is None or registry.async_get_entity_id(
+            platform.domain, DOMAIN, entity.unique_id
+        ):
+            continue
+        own_name = platform.platform_data.object_id_platform_translations.get(
+            f"component.{DOMAIN}.entity.{platform.domain}.{entity.translation_key}.name"
+        )
+        if own_name:
+            entity.entity_id = f"{platform.domain}.{slugify(f'{name} {own_name}')}"
+
+
 async def async_place_area_devices(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -74,8 +133,8 @@ async def async_place_area_devices(
 
     Call once the platforms have added their entities. A device is left for a
     later setup until its main entities are registered, so their ids don't
-    repeat the room (``sensor.kitchen_kitchen_...``). Entities added to an
-    already placed device later (sleeping, Wasp in Box) still get such ids.
+    repeat the room (``sensor.kitchen_kitchen_...``). For those added to an
+    already placed device later, see :func:`suggest_matching_ids`.
     """
     store: Store[Any] = Store(
         hass,

@@ -81,11 +81,12 @@ HA version moves.
 
 ## Rules that are easy to get wrong
 
-1. **Page frame:** `<ha-top-app-bar-fixed>` with `<div slot="title">`,
-   `<ha-tab-group slot="subRow">` holding
+1. **Page frame:** `<ha-top-app-bar-fixed>` with
+   `<ha-tab-group slot="title" class="page-tabs">` (no title text: the sidebar
+   names the page) holding
    `<ha-tab-group-tab slot="nav" panel="…" [active]>`, then
    `<div class="content">` → `.section` → `.cards` of `ha-card`s. This is how
-   Developer tools is built. The app bar scrolls the page: no extra scroller,
+   Developer tools is built, less its title row. The app bar scrolls the page: no extra scroller,
    no `:host` padding. Tab changes arrive as `wa-tab-show`
    (`event.detail.name`).
 2. **Narrow:** HA sets `narrow` at ≤870px. Reflect it as an attribute on the

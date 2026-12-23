@@ -1024,7 +1024,7 @@
             },
             "reset_learning": {
                 "title": "Geleerde geschiedenis resetten?",
-                "description": "Dit wist de geleerde bezettingsgeschiedenis van de ruimte (priors, correlaties, intervallen en caches) zonder de ruimte of haar sensorconfiguratie te verwijderen. De volgende analyseronde begint de geschiedenis opnieuw op te bouwen vanuit de huidige gegevens van de Home Assistant-recorder.\n\nGebruik dit als het gedrag van de ruimte verouderd is (bijv. omdat de kamer anders gebruikt wordt, of omdat je sensoren opnieuw hebt geconfigureerd en de eerder geleerde gegevens in de weg zitten).",
+                "description": "Dit wist de geleerde bezettingsgeschiedenis van de ruimte (priors, waarschijnlijkheden van sensoren, overgangen tussen ruimtes, ruimtetracker en langetermijnstatistieken) zonder de ruimte of haar sensorconfiguratie te verwijderen. De volgende analyseronde begint de geschiedenis opnieuw op te bouwen vanuit de huidige gegevens van de Home Assistant-recorder.\n\nGebruik dit als het gedrag van de ruimte verouderd is (bijv. omdat de kamer anders gebruikt wordt, of omdat je sensoren opnieuw hebt geconfigureerd en de eerder geleerde gegevens in de weg zitten).",
                 "menu_options": {
                     "confirm_reset_learning": "Ja, geleerde gegevens resetten",
                     "cancel_reset_learning": "Annuleren"
@@ -1131,6 +1131,9 @@
             },
             "sleeping": {
                 "name": "Slapen"
+            },
+            "carried_devices": {
+              "name": "Meegedragen apparaten"
             }
         },
         "sensor": {
@@ -1224,7 +1227,7 @@
         },
         "purge_area_history": {
             "name": "Geschiedenis van ruimte wissen",
-            "description": "Wis alle geleerde geschiedenis van één geconfigureerde ruimte (priors, correlaties, intervallen, aggregaten, gecachete bezette intervallen) zonder de ruimte uit de integratie te verwijderen. Gebruik dit als het geleerde gedrag van een kamer niet meer klopt en je wilt dat de integratie opnieuw vanaf nul leert.",
+            "description": "Wis alle geleerde geschiedenis van één geconfigureerde ruimte (priors, waarschijnlijkheden van sensoren, overgangen tussen ruimtes, ruimtetracker en langetermijnstatistieken) zonder de ruimte uit de integratie te verwijderen. Gebruik dit als het geleerde gedrag van een kamer niet meer klopt en je wilt dat de integratie opnieuw vanaf nul leert.",
             "fields": {
                 "area_id": {
                     "name": "Ruimte",

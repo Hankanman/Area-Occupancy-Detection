@@ -50,7 +50,7 @@ docs/
     │   ├── deep-dive.md, analysis-chain.md, bayesian-calculation.md,
     │   │   calculation-flow.md, data-flow.md, global-prior-flow.md,
     │   │   time-prior-flow.md, transition-learning.md, entity-evidence.md,
-    │   │   likelihood-calculation.md, database-schema.md, prerelease.md,
+    │   │   likelihood-calculation.md, learning-storage.md, prerelease.md,
     │   │   diagnostics.md, debug.md
     └── images/, assets/, javascript/
 ```
@@ -66,7 +66,7 @@ Doc-site build/deploy is `docs.yml` (GitHub Actions workflow, referenced by the 
 The newest and best exemplar pair for this split is **`features/adjacent-areas.md`** (user outcome) paired with **`technical/transition-learning.md`** (mechanism). Use this pair as the template when writing a new feature's docs:
 
 - `features/adjacent-areas.md` opens with the user-visible effect ("Adjacent Areas lets rooms that are physically connected... influence each other's occupancy calculation"), covers configuration steps, an "Example" walkthrough in plain language, an "Observing it" section pointing at diagnostics, and an FAQ. It explicitly punts implementation detail: *"Both effects come from **learned transition history**, not from a fixed 'influence' setting you configure. See [Transition Learning](../technical/transition-learning.md) for how that history is built and the underlying maths."*
-- `technical/transition-learning.md` opens with the storage schema (`AreaTransitions` table columns), the detection algorithm (pipeline step name, deque-based windowing, exact constants like `ADJACENCY_TRANSITION_WINDOW_S (60s)`), and a 6-level smoothing-fallback table with threshold constants — content a features page would never include.
+- `technical/transition-learning.md` opens with how the counts are stored, the detection rules (windows, exact constants like `ADJACENCY_TRANSITION_WINDOW_S (60s)`), and a 6-level smoothing-fallback table with threshold constants — content a features page would never include.
 
 When you write a new feature, produce both files as a pair, cross-linked in both directions, rather than one page that tries to do both jobs.
 
@@ -88,7 +88,7 @@ Exemplars, quoted directly:
    | Key | Description |
    |-----|-------------|
    | `area_id` | The area_id that was purged |
-   | `entities_deleted` | Number of entity rows removed from the database for this area |
+   | `entities_deleted` | Number of sensors whose learned history was cleared |
    ```
 3. **Mermaid sequence diagram** (`docs/docs/technical/data-flow.md:9-15`):
    ```
@@ -331,9 +331,9 @@ at minimum:
 4. **The exact metric** (precision/recall on occupied-interval detection,
    recorder-row count, false-repair rate, etc.) with its formula or query
    spelled out well enough that a future session could recompute it from the
-   same DB (`config/.storage/area_occupancy.db`) — see
+   same recorder history — see
    `aod-math-reference` for the actual measurement tools
-   (`scripts/visualize_distributions.py`, the `run_analysis` service, and
+   (the `run_analysis` service and
    timeline replays).
 5. **What's held constant**: same purpose/threshold/decay config across the
    before/after, unless the config change itself is the thing being measured.

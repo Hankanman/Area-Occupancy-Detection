@@ -62,6 +62,8 @@ fieldset { border: none; margin: 0 0 var(--ha-space-4, 16px); padding: 0; min-wi
 legend { font-weight: var(--ha-font-weight-medium, 500); margin-block-end: var(--ha-space-1, 4px); padding: 0; }
 .check input { flex: none; margin-block-start: 3px; }
 .check { display: flex; gap: var(--ha-space-2, 8px); align-items: start; margin-block-end: var(--ha-space-2, 8px); }
+.check.carried { min-height: 44px; align-items: center; cursor: pointer; overflow-wrap: anywhere; }
+.check.carried input { margin-block-start: 0; }
 .hint { display: block; color: var(--secondary-text-color, #5e5e5e); font-size: var(--ha-font-size-s, 12px); }
 [hidden] { display: none !important; }
 ul.plain { margin: 0; padding-inline-start: var(--ha-space-5, 20px); }

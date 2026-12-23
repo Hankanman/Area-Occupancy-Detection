@@ -72,13 +72,19 @@ If you have a drawing of your home (an estate agent's plan, a scan, a photo of a
 
 A floor with no rooms on the plan yet is listed beside the plan, so you can start by tracing. A photo taken at an angle won't scale evenly, and AOD can't straighten it by its corners: photograph the plan square on, or use a scan.
 
-Read [what's private](#whats-private) before you upload one. While a picture is showing, administrators see the plan as it is rather than the sketch. Pictures are for AOD's own plan, not one from NeonPlan 3D.
+Read [what's private](#whats-private) before you upload one. While a picture is showing, administrators see the plan as it is rather than the sketch. Pictures are for AOD's own plan, not one from NeonPlan 3D or NextFloor.
 
-### 3. Your plan from NeonPlan 3D
+### 3. Your plan from NeonPlan 3D or NextFloor
 
-If you have drawn your home in [NeonPlan 3D](https://github.com/Mastershort/neonplan3d) on the same Home Assistant, and given its rooms their areas, there is nothing to set up. The tab draws that plan as it is: rooms, walls, doors, windows and the devices you placed there, to scale.
+If you have drawn your home in [NeonPlan 3D](https://github.com/Mastershort/neonplan3d) or [NextFloor](https://github.com/therealMRBK/NextFloor) on the same Home Assistant, and given its rooms their areas, there is nothing to set up. The tab draws that plan as it is: rooms, walls, doors, windows and the devices you placed there, to scale.
 
-AOD reads NeonPlan's plan and **never changes it**. Change it in NeonPlan, and the tab shows the change the next time you open it. While NeonPlan's plan is shown there is no **Edit plan** or **Place devices**.
+A NextFloor *layer* without rooms (all the trees, say) isn't shown as a floor. Its devices appear on the floor with the same Home Assistant floor or, if the layer names none, the same elevation. Where no single floor matches, they are left out: give the layer that floor in NextFloor.
+
+Outdoor areas are coloured by what that plan says they are: green for a lawn, grey for a driveway, cream for a terrace, path or balcony, brown for a flowerbed and blue for a pool. Each shows the name you gave it there, so a patio and a flowerbed that share your Garden area can be told apart. Outdoor areas without a Home Assistant area aren't drawn.
+
+AOD reads that plan and **never changes it**. Change it where you drew it, and the tab shows the change the next time you open it. While it is shown there is no **Edit plan** or **Place devices**. If both have a plan, NeonPlan's is shown.
+
+The other tool's plan is used only while its integration is set up and not disabled. Once neither NeonPlan nor NextFloor is set up with a plan, the tab goes back to AOD's own plan (or the sketch), which you can edit, even though a removed tool's saved file is still there. Add the tool again and its plan is shown again; the one you drew in AOD is kept. Nothing is copied from one to the other.
 
 ### 4. Your house's outline from OpenStreetMap
 
@@ -98,6 +104,8 @@ The outline shows on every floor, in the same place. It's centred on your rooms 
 - Press **Done moving**, or Escape.
 
 Only the outline moves, never your rooms, doors or devices. **Remove the outline** takes it off again.
+
+Rooms line up with the outline too. On any floor, a room you [draw by its corners](#drawing-a-room-by-its-corners) or move, and a corner or wall you drag, goes onto its walls when within 10 cm, as it would onto another room's. A wall of the outline only counts beside it, not across the rest of the plan. The nearer of the two wins and a tie goes to the room, but a room you're drawing keeps itself square first. Hold **Shift** to ignore the outline. Where the outline's walls run at an angle, rooms line up only with its corners, from close by. It's only a guide: a room may cross it, as an outline from the map is often a little off and doesn't show how thick the walls are.
 
 - **New homes are often not on the map yet.** Draw your rooms without it, or trace them from a [picture](#2-a-picture-of-your-plan).
 - A terrace or a block may be drawn on the map as one building, and then the outline is the whole of it.
@@ -122,6 +130,8 @@ The doors in the sketch come with you, as [assumed doors](#assumed-doors).
 - With the keyboard, Tab reaches each corner and wall: Enter selects, the arrow keys move 5 cm (1 cm with Shift), Delete removes a corner and Escape lets go.
 
 A change that would make walls cross, or overlap another room, is refused with the reason.
+
+While you edit, the walls of the floor below show as thin, faint lines, so you can line yours up with them. The floor below is the next one down that has rooms; gardens and other open ground are left out, and the lowest floor has nothing under it. The lines are only a picture: rooms don't snap to them and they can't be selected.
 
 ### Drawing a room by its corners
 
@@ -189,7 +199,7 @@ A door with a sensor follows it live:
 
 A window works the same way: a thick bar when shut, two casements ajar when open, and a thin pane with no reading. A garage door is a solid bar when shut, shows its panel overhead when open, and is a dashed line with no reading. Outside the editor, select a door or window with a sensor to see the sensor's details.
 
-While NeonPlan's plan is shown, edit doors and windows in NeonPlan.
+While NeonPlan's or NextFloor's plan is shown, edit doors and windows there.
 
 ### Assumed doors
 
@@ -209,7 +219,7 @@ A plan you were already drawing before this gains no assumed doors.
 Where the doors on the plan disagree with the neighbours set in your areas, an administrator sees a **Doors and neighbours** card beside the plan:
 
 - **A door joins two areas that aren't neighbours.** **Make neighbours** sets them as neighbours, on both sides.
-- **Two neighbours on the same floor have no door between them.** Usually the plan is missing a door or an opening: add it (in NeonPlan, if that's your plan) and the suggestion goes. If they really aren't neighbours, **Not neighbours** clears it on both sides.
+- **Two neighbours on the same floor have no door between them.** Usually the plan is missing a door or an opening: add it (in NeonPlan or NextFloor, if that's your plan) and the suggestion goes. If they really aren't neighbours, **Not neighbours** clears it on both sides.
 
 A missing door is only asked about once every indoor area on that floor with a neighbour there has a door into an indoor room outside that area, so a plan you're still drawing isn't questioned. A door, an opening or a garage door counts, but an [assumed door](#assumed-doors) doesn't. Doors to the outside and windows don't, even where the garden is drawn as a room. There is also nothing to ask until at least one door on the floor joins two of your AOD areas.
 
@@ -224,6 +234,8 @@ Choose **Place devices**. The devices not yet on the plan are listed beside it (
 - Or select it, choose a **Room** and press **Place in room**. This works with the keyboard alone.
 
 Areas with a room on the plan are listed first. Dragging near the top or bottom of the screen scrolls the page.
+
+On a narrow screen the list is in a sheet instead: press **Devices to place** at the bottom of the screen. Choosing a device closes the sheet and leaves a bar naming it, so the plan is clear for you to press; the bar also has **Room**, **Place in room** and **Cancel**. Nothing is dragged from the sheet. **Close**, Escape, a press outside it or a swipe down closes it.
 
 To move a device, drag it, or focus it and use the arrow keys (5 cm, or 1 cm with **Shift**). Press Delete, or **Remove from the plan**, to take it off. Enter picks a device, and Enter again goes to its settings; Escape lets it go. A device dragged off the plan goes back where it was. To move one to another floor, select it and choose its **Floor**: it keeps the same position.
 
@@ -250,7 +262,15 @@ Select a device to set:
 
 Only what you say is saved: a height or heading left empty stays unknown. Empty a box to forget it. Numbers take a point or a comma (1.5 or 1,5); anything else is refused and the saved value kept. You can also drag the round handles round a selected sensor to set its heading, field of view and range, or focus one and use the arrow keys. The arrows move 5° or 25 cm (1° or 5 cm with **Shift**); **Home** and **End** give the smallest and largest. A device with no heading has a heading handle only: drag it, or press the arrow pointing the way the sensor faces. **Escape** cancels a drag.
 
-Devices are placed on AOD's own plan only. For a NeonPlan plan, place them in NeonPlan.
+Devices are placed on AOD's own plan only. For a NeonPlan or NextFloor plan, place them there.
+
+### Bluetooth receivers
+
+With [Bermuda](../getting-started/works-well-with.md#bermuda) set up, **Place devices** names the Bluetooth receivers it uses that aren't on the plan yet. Choose a name to place that device as any other. A placed receiver is marked when its Home Assistant area differs from the room it's drawn in, or when it has no area: Bermuda goes by the area, and can't tell a room from a receiver without one. AOD never changes an area; **Open its device page** takes you to where you can. On a NeonPlan or NextFloor plan, administrators see the same notes beside the plan.
+
+Three or more on a floor also give [a rough position](#roughly-where-in-the-room) for carried devices.
+
+A receiver is named only when Home Assistant's Bluetooth integration has exactly one device for the address Bermuda's distance sensors carry, so some may be left out, and none are known until Bermuda tracks a device.
 
 ## Using the plan
 
@@ -264,17 +284,61 @@ Devices are placed on AOD's own plan only. For a NeonPlan plan, place them in Ne
 | Striped | Motion it doesn't trust |
 | Dashed edge | Staying occupied: held on while the evidence is weak |
 | Grey | A room AOD doesn't track |
-| Green | Outdoors |
+| Green | Outdoors (see below for a NeonPlan or NextFloor plan) |
 
 Each room also shows its probability. Select a room to open its **Area** tab.
 
 A device's icon shows its live state in Home Assistant's colours: a light takes its own colour, motion pulses, an unavailable device is faded and an environment sensor shows its reading. A removed device shows as a question mark and a disabled one as an unplugged plug; both stay on the plan until you remove them.
 
+### Carried devices
+
+Devices ticked under [Carried devices](../getting-started/works-well-with.md#bermuda) show in the room [Bermuda](https://github.com/agittins/bermuda) puts them in, named after their owner when exactly one person uses them and that person has no other ticked device, else by the device's name. Bermuda names the room, so they sit together in a row under the room's name; with receivers placed on the plan, you can also see [roughly where in it](#roughly-where-in-the-room). They move as soon as the device's **Area** sensor does. Tap one for that sensor's details; where they don't all fit, **+2** (or however many) lists them all. A device Bermuda can't place is listed beside the plan as **Not found**, and one in a room the plan doesn't have as **Not on the plan**. They show on the drawn plan, not on the automatic sketch or while you edit rooms or place devices.
+
+### Roughly where in the room
+
+A soft shaded circle shows roughly where in its room a carried phone or tag is. It surrounds the device's marker, or a dashed line joins the two. Where a room has two circles, each carries its device's name if there is clear floor for it, and otherwise a line says which marker it belongs to. The circle is as big as the doubt: in simulation, the device is inside it about two times in three. It is never an exact spot, and it is often well out. Nothing else reads it: it doesn't affect occupancy, isn't recorded and isn't learnt from.
+
+To set it up:
+
+1. Set up [carried devices](../getting-started/works-well-with.md#bermuda).
+2. Place at least three of Bermuda's [receivers](#bluetooth-receivers) on the same floor of the plan, where they really are. On a NeonPlan or NextFloor plan, place them in that tool.
+3. Turn on each carried device's **Distance to** sensors for those receivers, which Bermuda leaves off. Administrators are told which in **Place devices** (on a NeonPlan or NextFloor plan, beside the plan), with a link to the device's page. AOD never turns them on itself.
+
+There is no circle, and the marker is as before, when:
+
+- fewer than three placed receivers on the room's floor have a distance from the last minute;
+- the distances don't narrow it down much more than "somewhere in this room";
+- the pattern between the distances (whichever is longer than which, and by what share) fits a spot more than a quarter of a metre outside the room better than any inside it. Distances that all read long or short together don't count against the room;
+- the area has more than one room on the plan;
+- its marker is folded into **+2**, or you are editing rooms or placing devices.
+
+So that it doesn't come and go as the distances wobble, a circle is kept more readily than it is started, and stays for up to 30 seconds after the distances last supported it. That means one can still be shown for half a minute after the fresh distances stop. It goes at once when Bermuda's room changes.
+
+The circle only says where in **Bermuda's room** the device may be, not whether it's in that room. While Bermuda still names a room someone has just left, the circle usually stays there with the marker.
+
+Bermuda's room always wins: the circle is only ever looked for inside it. A device just the other side of a wall can still be given one. You see a circle only if you can see the device's **Area** sensor.
+
+#### How far out it is
+
+These figures come from simulated homes with made-up noise in the distances, **not from a real home**. Much of the noise is assumed, so yours could do better or worse. Errors are in metres, given as median / 90th percentile (half of the answers are closer than the first; nine in ten are closer than the second). The room's centre and the nearest receiver are what you'd get by guessing either instead. The figures are for a circle worked out afresh: one that is being kept, or has not yet caught up with a move, can be further out. For a simulated phone lying still in a 4 × 4 m room, counting the kept circles raised the typical error from 0.90–1.03 m to about 1.05 m with receivers spread about, and left it about the same with four in the corners.
+
+| Receivers, room | Gives an answer | Circle's centre | Room's centre | Nearest receiver |
+|---|---|---|---|---|
+| 3, 4 × 4 m | 25% | 1.11 / 2.01 | 1.49 / 2.02 | 1.58 / 3.00 |
+| 4, 4 × 4 m | 30% | 1.05 / 2.14 | 1.46 / 1.97 | 1.53 / 3.16 |
+| 6, 4 × 4 m | 41% | 1.04 / 1.91 | 1.39 / 1.97 | 1.66 / 3.12 |
+| 4, 6 × 5 m | 32% | 1.51 / 2.93 | 1.94 / 2.73 | 2.33 / 4.50 |
+| 4 in the room's corners, 4 × 4 m | 60% | 0.94 / 1.53 | 1.51 / 2.04 | 1.03 / 2.19 |
+
+**A circle is shown more often than the "gives an answer" column says**, because it is kept for up to 30 seconds: for a simulated phone lying still in a 4 × 4 m room it was on screen 43–82% of the time, against 21–56% without keeping.
+
+With receivers spread through a home as usual, a fresh answer is mostly not to be had. When there is one, its centre is typically about 1 m out: about 0.4 m better than guessing the room's centre, though the bad cases are no better, and about a third of answers are worse than the centre. Only several receivers in the same room clearly help. `scripts/simulate_plan_position.py` reproduces the table; how often a kept circle shows was measured separately.
+
 ### Tap and hold
 
 ![Holding a media player shows its entities beside it](../images/floor-plan-hold.png)
 
-**Tap** an icon (or press Enter) for the device's usual action. **Hold** it (or right-click, or press **Shift+Enter** or the menu key) to see all its entities beside it, with their states. You can work switches, lights, fans and media players there, and open anything else for its details. Settings and diagnostic entities are listed separately. Escape, a press outside, tabbing past either end or scrolling the icon out of sight closes it. A press that drifts, scrolls or lasts half a second is never a tap.
+**Tap** an icon (or press Enter) for the device's usual action. **Hold** it (or right-click, or press **Shift+Enter** or the menu key) to see all its entities beside it, with their states. You can work switches, lights, fans and media players there, and open anything else for its details. Settings and diagnostic entities are listed separately. Escape, a press outside, tabbing past either end or scrolling the icon out of sight closes it. On a narrow screen they open in a sheet at the bottom of the screen; its close button, Escape, a press outside it or a swipe down closes it. A press that drifts, scrolls or lasts half a second is never a tap.
 
 A tap switches something only when Home Assistant leaves no doubt what the device is:
 
@@ -317,15 +381,26 @@ Home Assistant still decides what each user may do. It says so when it refuses. 
 | Thick | The sensor is detecting now (it pulses unless you ask for less motion) |
 | Grey | The sensor is unavailable or unknown |
 
-A device with **no heading has no cone**, as nobody has said which way it faces (one that sees all round, 360°, needs none). Walls block the view, whatever their height. A door counts as open even when it is shut, and only a camera sees through a window. On a NeonPlan plan, its free-standing walls block too (they aren't drawn here).
+A device with **no heading has no cone**, as nobody has said which way it faces (one that sees all round, 360°, needs none). Walls block the view, whatever their height. A door counts as open even when it is shut, and only a camera sees through a window. On a NeonPlan or NextFloor plan, its free-standing walls block too (they aren't drawn here).
 
 **Coverage is a picture only. It doesn't affect occupancy in any way.** It helps you check where your sensors point.
+
+## Zooming
+
+| To                  | Touch                                   | Mouse and keyboard                    |
+| ------------------- | --------------------------------------- | ------------------------------------- |
+| Zoom                | Pinch, or the **+** and **−** buttons   | Scroll, or the **+** and **−** buttons (or keys, with the focus on the plan) |
+| Zoom in on a spot   | Double-tap an empty part of the plan    |                                       |
+| Move about          | Drag with one finger                    | Drag, or scroll sideways              |
+| See the whole plan  | The button under **−**, or double-tap   | The button under **−**, or **0**      |
+
+Unzoomed, a finger on the plan scrolls the page as usual. On a phone the plan's space grows as you zoom, as far as the bottom of the screen; the spot between your fingers stays put while you pinch, and when you let go the plan slides up to fill any space left under it. Drag to see the rest. The zoom and the place you're looking at stay as you change floors or modes, and are forgotten when you leave the tab.
 
 ## On a phone
 
 ![The floor plan on a phone](../images/floor-plan-phone.png){ width="300" }
 
-The floor buttons are above the plan, and what stands in the right-hand column on a wide screen is under it, with the selected thing's controls kept at the bottom of the screen. Selecting a room scrolls it clear of them. A plan too wide to read at the screen's width scrolls sideways, and opens on the house rather than the garden; once you have scrolled it, it stays where you put it. There is no pinch to zoom in the plan itself.
+The floor buttons are above the plan, and what stands in the right-hand column on a wide screen is under it, with the selected thing's controls kept at the bottom of the screen. Selecting a room scrolls it clear of them. The whole floor shows at once, however large the garden: it is drawn small enough to fit both the width and the height of the screen. With little room a name is shortened or left out (the colour still says who's there), device icons shrink and readings are hidden. All of it comes back as you [zoom in](#zooming).
 
 ## What's private
 
@@ -341,6 +416,6 @@ The floor buttons are above the plan, and what stands in the right-hand column o
 - Walls are flat: coverage takes no account of their height or of furniture.
 - Auto-place only knows a device's room, not its wall.
 - A tap can't tell what a plain switch is wired to (see [above](#tap-and-hold)).
-- A NeonPlan plan is read only.
+- A NeonPlan or NextFloor plan is read only.
 
 How the plan is stored is described in the [Floor Plan Format](../technical/floor-plan-format.md).

@@ -150,6 +150,7 @@ class Area:
         # Entity IDs for platform entities (set by platform modules)
         self.occupancy_entity_id: str | None = None
         self.sleep_entity_id: str | None = None
+        self.carried_entity_id: str | None = None
 
         # Learned from the area's tags (#788); None until a fit finds an
         # activity ready, and the rules alone decide.
@@ -389,7 +390,7 @@ class Area:
             entities = {
                 eid: e
                 for eid, e in entities.items()
-                if e.type.input_type != InputType.SLEEP
+                if e.type.input_type not in (InputType.SLEEP, InputType.CARRIED_DEVICES)
             }
         if not entities:
             return MIN_PROBABILITY
@@ -452,7 +453,6 @@ class Area:
         """Get cached correlation strengths for this area.
 
         Returns correlations loaded asynchronously by the coordinator.
-        No DB calls are made in this method.
 
         Returns:
             Dict of entity_id -> correlation strength. Empty dict if no data.

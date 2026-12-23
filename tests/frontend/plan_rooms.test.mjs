@@ -88,6 +88,45 @@ test("outdoor rooms are drawn first, their names clear of the house over them", 
   assert.equal(contains(square(2, 2, 6), ...floor.rooms[0].label), false);
 });
 
+test("ground says what it is, and goes by its own name (#1068)", () => {
+  const ground = (id, name, kind, area_id = "garden") => ({ id, name, area_id, points: square(0, 0), outdoor: true, ground: kind });
+  const garden = { area_id: "garden", area_name: "Garden" };
+  const rooms = [
+    ground("a", "Patio", "terrace"),
+    ground("b", "Lawn", "lawn"), // only its kind: the area's name says more
+    { ...ground("c", "Old name", "x\" onload"), ground: undefined }, // AOD's own plan
+    ground("d", "Drive", "x\" onload"), // a kind nobody knows
+  ];
+  const [floor] = drawnFloors({ floors: [{ id: "g", rooms }] }, [garden], []);
+  const of = new Map(floor.rooms.map((r) => [r.id, [r.name, r.ground]]));
+  assert.deepEqual([...of.entries()].sort(), [
+    ["a", ["Patio", "terrace"]],
+    ["b", ["Garden", "lawn"]],
+    ["c", ["Garden", null]],
+    ["d", ["Drive", null]],
+  ]);
+});
+
+test("tracked ground keeps its colour through live updates, and says both names (#1068)", () => {
+  const rooms = [{ id: "p", name: "Patio", area_id: "garden", points: square(0, 0), outdoor: true, ground: "terrace" }];
+  const [floor] = drawnFloors({ floors: [{ id: "g", rooms }] }, [{ area_id: "garden", area_name: "Garden" }], []);
+  const el = { _floorOf: new Map(), _labels: new Map(), _live: new Map([["garden", { probability: 0.2, occupied: false }]]) };
+  const view = { floor, origin: { x: 0, y: 0 }, px: ([x, z]) => [x * 72, z * 72], editing: false };
+  const svg = DRAWN_LAYERS.map((layer) => (/class="ground"/.test(layer.svg?.toString() ?? "") ? layer.svg(el, view) : "")).join("");
+  assert.match(svg, /class="room outdoor g-terrace"[^>]*data-area-name="Garden"[^>]*data-ground="terrace" data-name="Patio"/);
+  const set = {};
+  const node = {
+    dataset: { areaId: "garden", areaName: "Garden", outdoor: "true", ground: "terrace", name: "Patio" },
+    classList: { contains: () => true },
+    setAttribute: (k, v) => (set[k] = v),
+    querySelector: () => null,
+  };
+  el.shadowRoot = { querySelectorAll: (q) => (q.startsWith(".room[data-area-id]") ? [node] : []) };
+  DRAWN_LAYERS.find((layer) => layer.update?.name === "updateRooms").update(el);
+  assert.match(set.class, /^room outdoor g-terrace s-/);
+  assert.match(set["aria-label"], /^Patio, Garden: .*20%$/);
+});
+
 test("the ground layer draws outdoor rooms; walls and the house leave them out", () => {
   const el = element();
   const floors = drawnFloors(el._plan.building, el._plan.areas);
@@ -96,7 +135,10 @@ test("the ground layer draws outdoor rooms; walls and the house leave them out",
   const [ground, walls, rooms] = DRAWN_LAYERS.slice(2, 5).map((layer) => layer.svg(el, view));
   assert.match(ground, /untracked outdoor[\s\S]*Lawn/);
   assert.doesNotMatch(rooms, /Lawn/);
-  assert.equal(walls.match(/<path/g).length, floor.rooms.length - 1);
+  const indoors = { ...floor, rooms: floor.rooms.filter((r) => !r.outdoor) };
+  assert.ok(indoors.rooms.length < floor.rooms.length);
+  assert.equal(walls, DRAWN_LAYERS[3].svg(el, { ...view, floor: indoors }));
+  assert.match(walls, /<path /);
   // Not edited: an untracked room can't be picked or opened, and says nothing.
   assert.doesNotMatch(ground + rooms, /data-room-id/);
   const hall = rooms.slice(rooms.indexOf('aria-label="Hallway"'));

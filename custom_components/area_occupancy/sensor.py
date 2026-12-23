@@ -19,6 +19,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .area import AllAreas, AreaDeviceHandle, FloorAreas
+from .area_devices import suggest_matching_ids
 from .config_helpers import areas_to_set_up
 from .const import ALL_AREAS_IDENTIFIER, DEFAULT_SENSOR_PRECISION
 from .data.activity import ActivityId
@@ -98,6 +99,11 @@ class AreaOccupancySensorBase(
 
 class PriorsSensor(AreaOccupancySensorBase):
     """Combined sensor for all priors."""
+
+    # Only the All Areas and floor sensors have "areas": every area's priors,
+    # so any one area moving gave the recorder the whole list again (#894).
+    # Each area's own prior sensor keeps its history.
+    _unrecorded_attributes: frozenset[str] = frozenset({"areas"})
 
     def __init__(
         self,
@@ -292,7 +298,10 @@ class EvidenceSensor(AreaOccupancySensorBase):
             )
 
             def _health_status(entity_id: str, input_type: InputType) -> str:
-                if entity_id in excluded_ids or input_type == InputType.SLEEP:
+                if entity_id in excluded_ids or input_type in (
+                    InputType.SLEEP,
+                    InputType.CARRIED_DEVICES,
+                ):
                     return "excluded"
                 issue = health_monitor.get_issue_for_entity(entity_id)
                 return issue.issue_type if issue else "healthy"
@@ -311,7 +320,9 @@ class EvidenceSensor(AreaOccupancySensorBase):
                         "weight": entity.weight,
                         "state": entity.state,
                         "decaying": entity.decay.is_decaying,
-                        "decay_factor": entity.decay.decay_factor,
+                        # In tenths: the exact factor moves every tick, and each
+                        # change sends the whole list to every open page (#1042).
+                        "decay_factor": round(entity.decay.decay_factor, 1),
                         "health_status": _health_status(
                             entity.entity_id, entity.type.input_type
                         ),
@@ -328,6 +339,10 @@ class EvidenceSensor(AreaOccupancySensorBase):
 
 class DecaySensor(AreaOccupancySensorBase):
     """Decay status sensor for area occupancy."""
+
+    # Each entry's decay moves on every refresh (#894). The average is the
+    # state, so its history is kept.
+    _unrecorded_attributes: frozenset[str] = frozenset({"decaying"})
 
     def __init__(
         self,
@@ -813,6 +828,8 @@ async def async_setup_entry(
             AccuracySensor(area_handle=area_handle),
             ForecastSensor(area_handle=area_handle),
         ]
+        if (area := coordinator.get_area(area_name)) and area.config.area_id:
+            suggest_matching_ids(hass, entry, area.config.area_id, area_entities)
 
         async_add_entities(
             area_entities,

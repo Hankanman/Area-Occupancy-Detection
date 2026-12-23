@@ -898,3 +898,34 @@ test("moves go one at a time, and a refused or lost one shows what's stored", as
   listeners[0][1]();
   assert.deepEqual([fetched, listeners.length], [before + 1, 0]);
 });
+
+test("another tool's plan is named: where it's from, where to edit it, and a refusal", () => {
+  const Panel = defined.get("area-occupancy-panel");
+  for (const [source, name] of [["neonplan", "NeonPlan 3D"], ["nextfloor", "NextFloor"]]) {
+    const panel = Object.create(Panel.prototype);
+    panel._hass = { user: { is_admin: true } };
+    const suggestion = { kind: "remove", key: "a|b", areas: ["a", "b"] };
+    panel._plan = { data: { source, areas: [], building: { floors: [] }, neighbour_suggestions: [suggestion] } };
+    const html = panel._renderPlan();
+    assert.ok(html.includes(`To change the plan, edit it in ${name}.`));
+    assert.ok(html.includes(`add it in ${name} instead`));
+    assert.doesNotMatch(html, /data-plan-action="(outlines|devices|arrange)"/);
+    const refused = { code: "read_only", message: `The floor plan comes from ${name}` };
+    assert.equal(problem(refused), `The floor plan comes from ${name}, so it can't take an outline here.`);
+  }
+});
+
+test("the drawn plan says which tool it is from, to scale", () => {
+  for (const [source, says] of [["neonplan", "From NeonPlan 3D, to scale"], ["nextfloor", "From NextFloor, to scale"], ["aod", ">To scale<"]]) {
+    const el = {
+      _plan: { source, areas: [], floors: [], building: { settings: {}, floors: [] } },
+      _outlines: false,
+      _frames: {},
+      _live: new Map(),
+      shadowRoot: { querySelector: () => null, querySelectorAll: () => [] },
+      _fit() {},
+    };
+    renderDrawn(el);
+    assert.ok(el.shadowRoot.innerHTML.includes(says), says);
+  }
+});

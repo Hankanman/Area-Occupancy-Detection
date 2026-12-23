@@ -3,7 +3,7 @@
 Exposes a structured, JSON-serializable snapshot of the integration's
 runtime state so users (and triagers) can inspect priors, per-entity
 weights/likelihoods, current evidence, decay state, learned correlations,
-sensor health, and database row counts without enabling DEBUG logging.
+sensor health, and learning progress without enabling DEBUG logging.
 
 Each section is captured defensively — a failure in one area must not
 prevent the rest of the diagnostic from being produced.
@@ -44,8 +44,8 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-# Canonical DB exception tuple used across db/queries.py and db/operations.py.
-_DB_EXCEPTIONS: tuple[type[BaseException], ...] = (
+# What reading learned state for the snapshot may raise.
+_READ_EXCEPTIONS: tuple[type[BaseException], ...] = (
     SQLAlchemyError,
     ValueError,
     TypeError,
@@ -205,7 +205,7 @@ def _prior_statistics(
         "last_hour_written": series.last_written.isoformat()
         if series and series.last_written
         else None,
-        "pending_hours": len(series.pending) if series else 0,
+        "pending_hours": series.waiting if series else 0,
         "current_hour_occupied_seconds": round(occupied, 1),
         "current_hour_observed_seconds": round(observed, 1),
     }
@@ -300,7 +300,7 @@ def area_snapshot(
             "last_hour_written": sensors.last_written.isoformat()
             if sensors and sensors.last_written
             else None,
-            "pending_hours": len(sensors.pending) if sensors else 0,
+            "pending_hours": sensors.waiting if sensors else 0,
             "from_statistics": sorted(
                 entity_id
                 for entity_id, entity in area.entities.entities.items()
@@ -403,7 +403,7 @@ def area_snapshot(
 
 
 def _storage_section(coordinator: AreaOccupancyCoordinator) -> dict[str, Any]:
-    """Where learning is kept, and how far the upgrade's seeding has got (#721)."""
+    """Where learning is kept, and how far seeding has got (#721)."""
     zones: dict[str, Any] = {}
     for key in coordinator.zone_members():
         series = coordinator.zone_statistics.series(key)
@@ -412,10 +412,9 @@ def _storage_section(coordinator: AreaOccupancyCoordinator) -> dict[str, Any]:
             "ready": series.ready if series else False,
         }
     return {
-        # Long-term statistics and Stores; the old database is only read
-        # to seed them, from a copy, until migrated is true.
         "backend": "statistics",
-        "migrated_from_database": coordinator.learned_state.migrated,
+        # Only 2026.12 read the old database: nothing waits for it now.
+        "migrated_from_database": True,
         "all_seeded": coordinator.statistics_seeded(),
         "zones": zones,
     }

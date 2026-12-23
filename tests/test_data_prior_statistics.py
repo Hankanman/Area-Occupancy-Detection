@@ -22,9 +22,11 @@ from custom_components.area_occupancy.data.prior_statistics import (
     PriorStatistics,
 )
 from custom_components.area_occupancy.data.statistics_store import async_read_hours
-from custom_components.area_occupancy.database_seed import prior_hours
+from custom_components.area_occupancy.recorder_seed import prior_hours
 from homeassistant.components.recorder import Recorder, get_instance
+from homeassistant.components.recorder.tasks import SynchronizeTask
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 # The recorder must be set up before ``hass``; see test_data_statistics_store.
 
@@ -198,6 +200,110 @@ async def test_hours_wait_until_ready_then_flush(
     hours = await async_read_hours(hass, "lounge", later.replace(minute=0))
     # 17:37 to 18:00: all in the second half-hour.
     assert hours[later.replace(minute=0)] == pytest.approx((0.0, 23 * 60, 0.0, 0.0))
+
+
+# The analysis's time, and the area's turn: the same hour, the hour turning
+# before it, the hour turning while the seed loads, and between two ticks.
+TURNS = [
+    (utc(2026, 11, 29, 12, 20), utc(2026, 11, 29, 12, 40)),
+    (utc(2026, 11, 29, 12, 50), utc(2026, 11, 29, 13, 10)),
+    (utc(2026, 11, 29, 12, 50), utc(2026, 11, 29, 12, 59)),
+    (
+        utc(2026, 11, 29, 12, 20) + timedelta(seconds=3),
+        utc(2026, 11, 29, 12, 20) + timedelta(seconds=7),
+    ),
+]
+
+
+@pytest.mark.parametrize(("analysis", "turn"), TURNS)
+async def test_every_second_around_the_seed_counts_once(
+    recorder_mock: Recorder, hass: HomeAssistant, analysis: datetime, turn: datetime
+) -> None:
+    """An area waits its turn while live counting goes on.
+
+    Occupied from 11:00 on, counted live every ten seconds from 12:05: each
+    hour holds 3600 s, however long after the analysis began it is seeded.
+    """
+    stats = PriorStatistics(hass, "entry")
+    start = utc(2026, 11, 29, 11)
+    clock = utc(2026, 11, 29, 12, 5)
+
+    def tick_until(end: datetime) -> None:
+        nonlocal clock
+        while clock <= end:
+            stats.observe(
+                "Lounge",
+                "lounge",
+                clock,
+                occupied=True,
+                observed=True,
+                max_gap_seconds=600,
+            )
+            clock += timedelta(seconds=10)
+
+    async def seed(now: datetime) -> tuple[HourlyTotals, HourTotals]:
+        tick_until(turn + timedelta(minutes=2))
+        span = [(start, now)]
+        return prior_hours(span, span, [], start, now)
+
+    tick_until(turn)
+    await stats.async_prepare("Lounge", "lounge", analysis, seed)
+    tick_until(utc(2026, 11, 29, 14, 1))
+    await async_wait_recording_done(hass)
+
+    hours = await async_read_hours(hass, "lounge", start)
+    assert hours == {
+        start + timedelta(hours=h): pytest.approx((3600.0, 3600.0, 1800.0, 1800.0))
+        for h in range(3)
+    }
+
+
+@pytest.mark.parametrize("waited", [601, 86400])
+async def test_a_seed_runs_to_now_when_the_last_tick_is_old(
+    recorder_mock: Recorder, hass: HomeAssistant, waited: int
+) -> None:
+    """The next tick won't count the gap, so the seed must."""
+    stats = PriorStatistics(hass, "entry")
+    stats.observe(
+        "Lounge",
+        "lounge",
+        NOW - timedelta(seconds=waited),
+        occupied=True,
+        observed=True,
+        max_gap_seconds=600,
+    )
+    asked: list[datetime] = []
+
+    async def seed(now: datetime) -> tuple[HourlyTotals, HourTotals]:
+        asked.append(now)
+        return {}, HourTotals(0.0, 0.0)
+
+    await stats.async_prepare("Lounge", "lounge", NOW, seed)
+    assert asked == [NOW]
+
+
+async def test_a_seed_never_runs_to_a_tick_still_to_come(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """The clock was a day ahead, then put right: that day hasn't happened."""
+    now = dt_util.utcnow()
+    stats = PriorStatistics(hass, "entry")
+    stats.observe(
+        "Lounge",
+        "lounge",
+        now + timedelta(days=1),
+        occupied=True,
+        observed=True,
+        max_gap_seconds=600,
+    )
+    asked: list[datetime] = []
+
+    async def seed(end: datetime) -> tuple[HourlyTotals, HourTotals]:
+        asked.append(end)
+        return {}, HourTotals(0.0, 0.0)
+
+    await stats.async_prepare("Lounge", "lounge", now, seed)
+    assert asked == [now]
 
 
 async def test_remove_clears_the_area(
@@ -379,18 +485,19 @@ async def test_the_read_waits_for_the_recorder(
     stats, _ = await _seeded(hass)
     order: list[str] = []
     instance = get_instance(hass)
-    real_block = instance.async_block_till_done
+    real_queue = instance.queue_task
 
-    async def _block() -> None:
-        order.append("wait")
-        await real_block()
+    def _queue(task: object) -> None:
+        if isinstance(task, SynchronizeTask):
+            order.append("wait")
+        real_queue(task)  # type: ignore[arg-type]
 
     async def _read(*args: object, **kwargs: object) -> dict:
         order.append("read")
         return await async_read_hours(*args, **kwargs)  # type: ignore[arg-type]
 
     with (
-        patch.object(instance, "async_block_till_done", _block),
+        patch.object(instance, "queue_task", _queue),
         patch(
             "custom_components.area_occupancy.data.prior_statistics.statistics_store.async_read_hours",
             _read,
@@ -407,11 +514,8 @@ async def test_a_stuck_recorder_doesnt_hang_the_read(
     stats, _ = await _seeded(hass)
     instance = get_instance(hass)
 
-    async def _never() -> None:
-        await asyncio.Event().wait()
-
     with (
-        patch.object(instance, "async_block_till_done", _never),
+        patch.object(instance, "queue_task"),
         patch(
             "custom_components.area_occupancy.data.statistics_store.RECORDER_WAIT_SECONDS",
             0.05,

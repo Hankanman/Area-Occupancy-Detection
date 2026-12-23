@@ -60,9 +60,9 @@ from ..const import (
 from ..time_utils import ensure_utc_datetime
 from ..utils import clamp_probability, logit
 from . import statistics_store
-from .occupancy_statistics import HOUR, hour_start
+from .occupancy_statistics import HOUR, clock_went_back, hour_start
 from .prior_statistics import recorder_ready
-from .statistics_store import Series
+from .statistics_store import HourBook, Series
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -82,9 +82,6 @@ NEIGHBOUR_BIN_LABELS: Final[tuple[str, ...]] = ("<1m", "1-3m", "3-10m", ">10m")
 MAX_OTHERS_BUCKET: Final = 3
 # Observed time a cell needs before diagnostics report its share.
 MIN_CELL_SECONDS: Final = 3600.0
-# Completed house hours held while the statistics aren't ready, as for the
-# prior (``prior_statistics.MAX_PENDING_HOURS``).
-MAX_PENDING_HOURS: Final = 48
 
 HOME_STATES: Final[tuple[Home, ...]] = ("home", "away", "unknown")
 _HOME_BY_NAME: Final[dict[str, Home]] = {state: state for state in HOME_STATES}
@@ -196,9 +193,12 @@ class ContextCounts:
         """
         now = ensure_utc_datetime(now)
         last = self.last_tick
-        if last is not None and now < last:
+        if last is not None and 0 < (last - now).total_seconds() <= (
+            MAX_TICK_GAP_SECONDS
+        ):
             # Older than what's held (the clock stepped back): keep the
-            # newest sample's cell and label with its own timestamp.
+            # newest sample's cell and label with its own timestamp. After a
+            # larger step, start again from the new time.
             return
         if last is not None and self.last_cell is not None:
             gap = (now - last).total_seconds()
@@ -353,6 +353,10 @@ class HouseHours:
         """Record one tick; returns any hours it completed, by start."""
         now = ensure_utc_datetime(now)
         completed: dict[datetime, dict[str, float]] = {}
+        if clock_went_back(now, self.last_tick, self.hour, MAX_TICK_GAP_SECONDS):
+            if self.hour is not None and self.totals.get(COUNTED, 0.0) > 0:
+                completed[self.hour] = dict(self.totals)
+            self.hour, self.totals, self.last_tick = hour_start(now), {}, None
         last = self.last_tick
         if last is not None and now < last:
             # The clock stepped back: keep the newest sample's rates.
@@ -412,6 +416,14 @@ class HouseHours:
         )
 
 
+def _merge_house_hours(a: dict[str, float], b: dict[str, float]) -> dict[str, float]:
+    """One hour counted in two parts, as ``merge_hours`` does the prior's."""
+    both = {kind: a.get(kind, 0.0) + b.get(kind, 0.0) for kind in HOUSE_KINDS}
+    if both[COUNTED] <= 3600:
+        return both
+    return max(a, b, key=lambda totals: totals.get(COUNTED, 0.0))
+
+
 def house_series(stat_key: str) -> dict[str, Series]:
     """The house-wide series, by kind, under ``stat_key`` (``zone_house``)."""
     return {
@@ -441,16 +453,14 @@ class HouseContext:
         self._last_occupied: dict[str, datetime] = {}
         self.hours: HouseHours = HouseHours()
         self.last_context: dict[str, Any] = {}
-        # Running sums and the last hour written, read back from the
-        # recorder; ``None`` until then.
-        self._sums: dict[str, float] | None = None
-        self._last_written: datetime | None = None
-        self._pending: dict[datetime, dict[str, float]] = {}
+        # The house's hours on their way to the recorder. There's no history
+        # to seed: collection started with 2026.12.1.
+        self.book: HourBook[str, dict[str, float]] = HourBook(seeded=True)
 
     @property
     def statistics_ready(self) -> bool:
         """Whether completed hours go straight to the recorder."""
-        return self._sums is not None
+        return self.book.ready
 
     def counts_for(self, area_name: str) -> ContextCounts | None:
         """An area's context counts, if any were recorded."""
@@ -510,11 +520,9 @@ class HouseContext:
                 hour = _when(raw_hour)
                 if hour is not None and isinstance(raw_totals, dict):
                     totals = cast(dict[object, object], raw_totals)
-                    self._pending[hour] = {
+                    self.book.pending[hour] = {
                         kind: _seconds(totals.get(kind)) for kind in HOUSE_KINDS
                     }
-            for hour in sorted(self._pending)[:-MAX_PENDING_HOURS]:
-                del self._pending[hour]
 
     async def async_save(self, area_keys: Mapping[str, str]) -> None:
         """Save counts, recent occupancy, the hour in progress and held hours.
@@ -540,7 +548,7 @@ class HouseContext:
                 # after a restart, skipping any already there.
                 "pending": {
                     hour.isoformat(): dict(totals)
-                    for hour, totals in self._pending.items()
+                    for hour, totals in self.book.pending.items()
                 },
             }
         )
@@ -570,6 +578,12 @@ class HouseContext:
         for name, label in labels.items():
             if label:
                 self._last_occupied[name] = now
+        # A time from a clock that was ahead says nothing about how long ago.
+        self._last_occupied = {
+            name: seen
+            for name, seen in self._last_occupied.items()
+            if (seen - now).total_seconds() <= MAX_TICK_GAP_SECONDS
+        }
         occupied_total = sum(1 for label in labels.values() if label)
         cells: dict[str, str] = {}
         for name, label in labels.items():
@@ -605,45 +619,23 @@ class HouseContext:
         )
         if not done:
             return
+        self.book.hold(done, _merge_house_hours)
         if self.statistics_ready and recorder_ready(self.hass):
-            # Hours held while the recorder was away go first, in the same
-            # batch: written after a newer hour, the watermark would already
-            # be past them and they'd be skipped.
-            batch = {**self._pending, **done}
-            self._pending = {}
-            self._write(stat_key, batch)
-            return
-        self._pending.update(done)
-        for hour in sorted(self._pending)[:-MAX_PENDING_HOURS]:
-            del self._pending[hour]
-
-    def _write(self, stat_key: str, hours: Mapping[datetime, dict[str, float]]) -> None:
-        last = self._last_written
-        new = {h: v for h, v in hours.items() if last is None or h > last}
-        if not new:
-            return
-        self._sums = statistics_store.write_series(
-            self.hass, house_series(stat_key), new, self._sums or {}, skip_zero=True
-        )
-        self._last_written = max(new)
+            # With any held while the recorder was away, in one batch.
+            self.book.send(
+                self.hass, house_series(stat_key), dict, self.hours.hour, skip_zero=True
+            )
 
     async def async_prepare(self, stat_key: str) -> None:
-        """Read the running sums back from the recorder, then flush held hours.
-
-        There's no history to seed: collection starts with this release.
-        """
+        """Read the running sums back from the recorder, then flush held hours."""
         if not recorder_ready(self.hass):
             return
-        if self._sums is None:
-            (
-                self._last_written,
-                self._sums,
-            ) = await statistics_store.async_last_series(
-                self.hass, house_series(stat_key)
+        series = house_series(stat_key)
+        found = await self.book.async_read_back(self.hass, series)
+        if found is not None:
+            await self.book.async_flush(
+                self.hass, series, found, dict, self.hours.hour, skip_zero=True
             )
-        if self._pending:
-            self._write(stat_key, self._pending)
-            self._pending = {}
 
     def forget_area(self, area_name: str) -> None:
         """Drop a removed area's counts."""
@@ -656,7 +648,7 @@ class HouseContext:
             "current": dict(self.last_context),
             "statistics_ready": self.statistics_ready,
             "last_hour_written": (
-                self._last_written.isoformat() if self._last_written else None
+                self.book.last_written.isoformat() if self.book.last_written else None
             ),
-            "pending_hours": len(self._pending),
+            "pending_hours": self.book.waiting,
         }

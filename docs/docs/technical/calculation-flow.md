@@ -20,7 +20,7 @@ Key steps:
 1. Load areas from configuration
 2. Validate at least one area exists
 3. Initialize each area's components
-4. Load stored data from database
+4. Restore what was learned from the Stores
 5. Track entity state changes
 6. Start periodic timers (decay, save, analysis)
 
@@ -35,16 +35,18 @@ Components created:
 - **Prior**: Handles prior probability calculations and caching
 - **Purpose**: Manages area purpose and decay settings
 
-### Database Loading
+### Restoring What Was Learned
 
-Historical data is loaded from the database to restore learned priors and likelihoods.
-
-The database stores:
+AOD's Stores hold the results of the last analysis, so an area carries on
+after a restart as it was:
 
 - Global priors for each area
 - Time-based priors (day of week × time slot)
 - Entity likelihoods (`P(Active|Occupied)` and `P(Active|Not Occupied)`)
-- Entity configurations and states
+- Each entity's decay and evidence
+
+The history they are computed from is in Home Assistant's long-term
+statistics. See [Where learning is kept](learning-storage.md).
 
 ### Prior Analysis
 
@@ -98,7 +100,7 @@ The system combines the global prior with the time-based prior for the current t
 
 Process:
 
-1. Gets global prior from database (learned from history)
+1. Gets the global prior (learned from history)
 2. Gets time-based prior for current day-of-week and time-slot
 3. Combines using weighted average in logit space
 4. Applies prior factor (1.05) to slightly increase baseline probability

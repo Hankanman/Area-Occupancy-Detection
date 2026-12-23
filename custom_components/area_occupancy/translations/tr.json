@@ -1024,7 +1024,7 @@
             },
             "reset_learning": {
                 "title": "Öğrenilen geçmiş sıfırlansın mı?",
-                "description": "Bu işlem, alanı veya sensör yapılandırmasını kaldırmadan alanın öğrenilen doluluk geçmişini (önsel değerler, korelasyonlar, aralıklar ve önbellekler) siler. Bir sonraki analiz döngüsü, güncel Home Assistant kaydedici verilerinden yeniden oluşturmaya başlar.\n\nAlanın davranışı güncelliğini yitirdiyse (ör. odanın kullanım düzeni değiştiyse veya sensörleri yeniden yapılandırdıysanız ve eski öğrenme verileri etki ediyorsa) bunu kullanın.",
+                "description": "Bu işlem, alanı veya sensör yapılandırmasını kaldırmadan alanın öğrenilen doluluk geçmişini (önsel değerler, sensör olabilirlikleri, alanlar arası geçişler, oda takipçisi ve uzun dönemli istatistikler) siler. Bir sonraki analiz döngüsü, güncel Home Assistant kaydedici verilerinden yeniden oluşturmaya başlar.\n\nAlanın davranışı güncelliğini yitirdiyse (ör. odanın kullanım düzeni değiştiyse veya sensörleri yeniden yapılandırdıysanız ve eski öğrenme verileri etki ediyorsa) bunu kullanın.",
                 "menu_options": {
                     "confirm_reset_learning": "Evet, öğrenmeyi sıfırla",
                     "cancel_reset_learning": "İptal"
@@ -1131,6 +1131,9 @@
             },
             "sleeping": {
                 "name": "Uyku"
+            },
+            "carried_devices": {
+              "name": "Taşınan cihazlar"
             }
         },
         "sensor": {
@@ -1224,7 +1227,7 @@
         },
         "purge_area_history": {
             "name": "Alan Geçmişini Temizle",
-            "description": "Alanı entegrasyondan kaldırmadan tek bir yapılandırılmış alanın öğrenilen tüm geçmişini (önsel değerler, korelasyonlar, aralıklar, toplamlar, önbelleğe alınmış dolu aralıklar) silin. Bir odanın öğrenilen davranışı artık doğru olmadığında ve entegrasyonun sıfırdan yeniden öğrenmesini istediğinizde bunu kullanın.",
+            "description": "Alanı entegrasyondan kaldırmadan tek bir yapılandırılmış alanın öğrenilen tüm geçmişini (önsel değerler, sensör olabilirlikleri, alanlar arası geçişler, oda takipçisi ve uzun dönemli istatistikler) silin. Bir odanın öğrenilen davranışı artık doğru olmadığında ve entegrasyonun sıfırdan yeniden öğrenmesini istediğinizde bunu kullanın.",
             "fields": {
                 "area_id": {
                     "name": "Alan",

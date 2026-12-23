@@ -1,7 +1,8 @@
 // The drawn plan (#970): the stored plan to scale, built up in layers.
 
+import { carriedLayer, carriedNote, focusedCarried } from "./floor-plan-carried.js";
 import { coverageLegend } from "./floor-plan-coverage.js";
-import { floorView, floorsUpdate, focusedTab, hideElsewhere, houseMiddle, revealFloor } from "./floor-plan-floors.js";
+import { floorView, floorsUpdate, focusedTab, hideElsewhere, revealFloor } from "./floor-plan-floors.js";
 import { paint, seeInSide, uncover } from "./floor-plan-frame.js";
 import { layoutLabels } from "./floor-plan-labels.js";
 import { liveLayer } from "./floor-plan-live.js";
@@ -10,6 +11,7 @@ import { moveBar, moving, osmMoveLayer } from "./floor-plan-osm-move.js";
 import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-plan-opening-edit.js";
 import { assumedLegend, openingLegend, openingsLayer } from "./floor-plan-openings.js";
 import { focusedDevice, placementsLayer } from "./floor-plan-placements.js";
+import { positionsLayer, positionsLegend } from "./floor-plan-position.js";
 import { focusedHandle, keptFloors, outlineBar, outlineLayer } from "./floor-plan-outline.js";
 import { pictureEditLayer, pictureLayer } from "./floor-plan-picture.js";
 import { floorControls, resketchLayer } from "./floor-plan-resketch.js";
@@ -17,7 +19,7 @@ import { addSection, roomControls, roomEditLayer } from "./floor-plan-rooms.js";
 import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
 import { traceLayer } from "./floor-plan-trace.js";
 import { HOME_FLOOR } from "./room-edit.js";
-import { bounds, drawnFloors, notOnPlan, pathOf, shownPlain, wallThickness } from "./plan-geometry.js";
+import { bounds, drawnBy, drawnFloors, notOnPlan, pathOf, shownPlain, wallStrokes, wallThickness } from "./plan-geometry.js";
 
 /** The boxes whose typing a redraw must keep. */
 const TYPED = ["length", "opening-width", "room-name", "add-name", "picture-length", "picture-rotation", "trace-name"];
@@ -51,7 +53,7 @@ export function renderDrawn(el) {
   // `_owed`: focus sent somewhere that couldn't take it yet. Devices keep it
   // in the plain view too, where they're buttons (#937).
   const due = editing ? DRAWN_LAYERS.map((layer) => layer.focus?.(el)).find(Boolean) : null;
-  const focusAfter = typed ? null : due ?? el._focusAfter ?? focusedTab(el) ?? (editing ? (focusedHandle(el) ?? el._owed) : (focusedDevice(el) ?? (el.devices ? el._owed : null)));
+  const focusAfter = typed ? null : due ?? el._focusAfter ?? focusedTab(el) ?? (editing ? (focusedHandle(el) ?? el._owed) : (focusedDevice(el) ?? focusedCarried(el) ?? (el.devices ? el._owed : null)));
   el._focusAfter = null;
   // The room and the opening being edited, as they're being drawn.
   const shaped = el._outlinePoints
@@ -89,10 +91,6 @@ export function renderDrawn(el) {
     el._frame = { x: all.minX, z: all.minZ, width: (all.maxX - all.minX) * PX_PER_M, height: (all.maxZ - all.minZ) * PX_PER_M };
   }
   for (const floor of floors) el._frames[floor.id] = el._frame;
-  const all = floors.flatMap((f) => f.rooms);
-  const indoors = all.filter((r) => !r.outdoor);
-  const middle = houseMiddle((indoors.length ? indoors : all).map((r) => bounds(r.points)));
-  el._house = middle === null ? null : (middle - el._frame.x) * PX_PER_M;
   const shown = floorView(
     el,
     floors.map((floor) => ({
@@ -112,11 +110,14 @@ export function renderDrawn(el) {
   // Per floor, what goes in the row of controls and in the right-hand place.
   let tools = "";
   let beside = "";
-  const html = floors.map((floor) => {
+  const html = floors.map((floor, index) => {
     const origin = el._frames[floor.id];
     const { width, height } = origin;
     const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
-    const view = { floor, px, origin, wall, editing };
+    // Listed top first, so the floor under this one is the next lower with
+    // walls. One at the same height (floors with no level) isn't under it.
+    const under = editing ? floors.slice(index + 1).find((lower) => lower.elevation < floor.elevation && lower.rooms.some((r) => !r.outdoor)) : null;
+    const view = { floor, under, px, origin, wall, editing };
     el._views.push(view);
     // The re-sketch question goes beside the plan, its button staying put.
     const asked = editing && el._resketch === floor.id;
@@ -158,7 +159,8 @@ export function renderDrawn(el) {
     : "";
   const offplan = editing ? addSection(el) : listed;
   const untracked = floors.some((f) => f.rooms.some((r) => !r.area && !r.outdoor));
-  const outdoor = floors.some((f) => f.rooms.some((r) => r.outdoor));
+  // Ground of a known kind has its own colour, and its name on it.
+  const outdoor = floors.some((f) => f.rooms.some((r) => r.outdoor && !r.ground));
   const bar = editing ? moveBar(el) || openingBar(el) || outlineBar(el, addButtons(), roomControls(el)) : "";
   const foot = editing ? DRAWN_LAYERS.map((layer) => layer.foot?.(el, floors) ?? "").join("") : "";
   // Placing devices, the right-hand place is the device list's alone.
@@ -175,15 +177,16 @@ export function renderDrawn(el) {
         ${openingLegend(plan.building)}
         ${assumedLegend(floors, wall)}
         ${coverageLegend(el)}
+        ${positionsLegend(el)}
         ${outlineLegend(plan.building)}
-        <span class="scale">${plan.source === "neonplan" ? "From NeonPlan 3D, to scale" : "To scale"}</span>
+        <span class="scale">${drawnBy(plan) ? `From ${drawnBy(plan)}, to scale` : "To scale"}</span>
       </div>`;
   paint(el, {
     bar: tools,
     view: `<div class="floor-view">${shown.tabs}<div class="floors">${html.join("")}</div></div>`,
     // A refusal's reason heads what's picked, and sticks in view.
     mid: (editing ? `<div class="note" role="status">${escape(el._note || "")}</div>` : "") + bar + beside + foot,
-    foot: offplan + key,
+    foot: offplan + carriedNote(el) + key,
   });
   el._fit();
   drawnUpdate(el);
@@ -243,12 +246,13 @@ function updateRooms(el) {
     const isRoom = node.classList.contains("room");
     const holding = live?.method === "tracker" && live?.tracker?.holding;
     const selected = isRoom && el._outlines && node.dataset.roomId === el._outlineRoom;
-    const ground = node.dataset.outdoor ? " outdoor" : "";
+    const ground = node.dataset.outdoor ? ` outdoor${node.dataset.ground ? ` g-${node.dataset.ground}` : ""}` : "";
     node.setAttribute("class", `${isRoom ? "room" : "chip"}${ground} s-${state.key}${holding ? " holding" : ""}${selected ? ` selected${el._outlineBad ? " bad" : ""}` : ""}`);
     const pct = live ? `${Math.round(Number(live.probability ?? 0) * 100)}%` : "";
     const detail = node.querySelector(isRoom ? ".detail" : ".pct");
     if (detail) detail.textContent = isRoom ? [state.label, pct].filter(Boolean).join(" · ") : pct;
-    node.setAttribute("aria-label", `${node.dataset.areaName}: ${state.label}${pct ? `, ${pct}` : ""}`);
+    const named = node.dataset.name ? `${node.dataset.name}, ${node.dataset.areaName}` : node.dataset.areaName;
+    node.setAttribute("aria-label", `${named}: ${state.label}${pct ? `, ${pct}` : ""}`);
   }
   // The words have changed width, perhaps.
   layoutLabels(el);
@@ -270,9 +274,10 @@ function roomSvg(el, { floor, px, origin, editing }, room) {
     : `${picks}${editing ? ` tabindex="0" role="button"` : ""} aria-label="${escape(room.name)}"`;
   // A small room (a WC) shows its name alone.
   const detail = tracked && room.size >= 2.5 ? `<text class="detail" x="${lx}" y="${ly + 16}"></text>` : "";
-  const kind = `${tracked ? "" : " untracked"}${room.outdoor ? " outdoor" : ""}`;
+  const kind = `${tracked ? "" : " untracked"}${room.outdoor ? " outdoor" : ""}${room.ground ? ` g-${room.ground}` : ""}`;
+  const ground = `${room.outdoor ? ` data-outdoor="true"` : ""}${room.ground ? ` data-ground="${room.ground}"` : ""}${tracked && room.name !== room.area.area_name ? ` data-name="${escape(room.name)}"` : ""}`;
   return `
-            <g data-room="${escape(room.id)}" class="room${kind}${editing && room.id === el._outlineRoom ? ` selected${el._outlineBad ? " bad" : ""}` : ""}"${attrs}${room.outdoor ? ` data-outdoor="true"` : ""}>
+            <g data-room="${escape(room.id)}" class="room${kind}${editing && room.id === el._outlineRoom ? ` selected${el._outlineBad ? " bad" : ""}` : ""}"${attrs}${ground}>
               <title>${escape(room.name)}${tracked ? "" : " (not tracked by Area Occupancy)"}</title>
               <path d="${pathOf(room.points, origin, PX_PER_M)}"></path>
               <text class="name" x="${lx}" y="${detail ? ly - 2 : ly + 5}">${escape(room.name)}</text>
@@ -293,13 +298,16 @@ const groundLayer = {
   },
 };
 
-/** The walls under the rooms: every indoor outline drawn a wall thick. */
+/**
+ * The walls under the rooms, drawn a wall thick either side of their lines.
+ * All in one path: paths laid over each other darken their soft edges where
+ * they overlap, which shows as little steps along a wall (#1013).
+ */
 const wallsLayer = {
   svg(el, { floor, origin, wall }) {
-    return `<g class="walls" style="stroke-width:${2 * wall * PX_PER_M}px">${floor.rooms
-      .filter((r) => !r.outdoor)
-      .map((room) => `<path d="${pathOf(room.points, origin, PX_PER_M)}"></path>`)
-      .join("")}</g>`;
+    const lines = wallStrokes(floor.rooms.filter((r) => !r.outdoor).map((r) => r.points));
+    const d = lines.map(({ points, closed }) => pathOf(points, origin, PX_PER_M, closed)).join(" ");
+    return `<g class="walls" style="stroke-width:${2 * wall * PX_PER_M}px">${d ? `<path d="${d}"></path>` : ""}</g>`;
   },
 };
 
@@ -323,11 +331,25 @@ const roomsLayer = {
 };
 
 /**
+ * The walls of the floor below, to line this one's up with (#940): a thin, faint
+ * line while shapes are edited. Only a picture: never named, coloured,
+ * focused or pressed. Over the rooms, as their fill would hide a wall that's
+ * slightly out, which is the one to see.
+ */
+const belowLayer = {
+  svg(el, { under, origin }) {
+    if (!under) return "";
+    const walls = under.rooms.filter((r) => !r.outdoor).map((r) => pathOf(r.points, origin, PX_PER_M));
+    return `<path class="floor-below" d="${walls.join(" ")}" aria-hidden="true"></path>`;
+  },
+};
+
+/**
  * The drawn plan's layers, bottom first: each draws its own SVG in every
  * floor, and takes events from the top down. A layer is an object with any of:
  *
  * - `svg(el, view)`: its markup for one floor, normally one `<g>` with a class
- *   of its own. `view` is {floor (from drawnFloors), px ([x, z] metres to
+ *   of its own. `view` is {floor (from drawnFloors), under (the floor below it, while edited), px ([x, z] metres to
  *   pixels), origin, wall (thickness, metres), editing}.
  * - `html(el, view)`: markup over the SVG, for what isn't drawn in it.
  * - `points(el, floor)`: places ([x, z] metres) the floor's frame must take
@@ -349,7 +371,7 @@ const roomsLayer = {
  * using them in the plain view (#937) is the layer over that. A room being
  * drawn (#942) is last, to take each press.
  */
-export const DRAWN_LAYERS = [pictureLayer, osmLayer, groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, osmMoveLayer, traceLayer];
+export const DRAWN_LAYERS = [pictureLayer, osmLayer, groundLayer, wallsLayer, roomsLayer, belowLayer, openingsLayer, positionsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, carriedLayer, osmMoveLayer, traceLayer];
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {

@@ -4,7 +4,7 @@ This page is for people reading the data. To draw and use a plan, see the [Floor
 
 AOD keeps the home's floor plan in the same layout as [NeonPlan 3D](https://github.com/Mastershort/neonplan3d), the most-used floor plan for Home Assistant. It uses a subset of NeonPlan's building format, with the same names and conventions:
 
-- **A plan drawn in NeonPlan** is used as it is, with nothing to convert (#965).
+- **A plan drawn in NeonPlan or NextFloor** is used as it is, with nothing to convert (#965).
 - **The format is proven** in thousands of homes.
 - **Other floor plans** have one well-documented layout to read.
 
@@ -16,12 +16,16 @@ AOD's own plan is kept in `.storage/area_occupancy.floor_plan`, Store version 2.
 
 ## Where the plan comes from
 
-When NeonPlan 3D holds a plan on the same Home Assistant, **that plan is AOD's floor plan**, live and read-only. AOD reads `.storage/neonplan3d.building` directly and never writes to it, so there's no copy to fall out of date. Edit the plan in NeonPlan, and the Occupancy page shows the change the next time it loads the plan.
+When NeonPlan 3D, or its fork [NextFloor](https://github.com/therealMRBK/NextFloor), is set up on the same Home Assistant and holds a plan, **that plan is AOD's floor plan**, live and read-only. AOD reads `.storage/neonplan3d.building` or `.storage/nextfloor.building` directly and never writes to it, so there's no copy to fall out of date. Edit the plan there, and the Occupancy page shows the change the next time it loads the plan.
 
-- NeonPlan's plan is used when its file has versions AOD knows (Store version 1, any minor version; building version 1) and at least one room.
-- Otherwise AOD uses its own plan. The page is told why when NeonPlan's file exists but can't be used (`malformed`, `unknown_version` or `empty`).
-- While NeonPlan is the source, AOD's own editor doesn't save: the plan is edited in NeonPlan.
-- Both plans go through the same cleaning, so a damaged room is dropped rather than failing the page, and the home's location is never sent to it.
+- A tool is set up when its integration has a config entry you haven't disabled. One that is still starting, or failing and retrying, counts. A file left behind by a removed integration doesn't.
+- Its plan is used when the file has versions AOD knows (Store version 1, any minor version; building version 1) and at least one room.
+- With a usable plan in each, NeonPlan's is used.
+- Otherwise AOD uses its own plan. The page is told why when a set-up tool's file exists but can't be used (`malformed`, `unknown_version` or `empty`).
+- While another tool's plan is the source, AOD's own editor doesn't save: the plan is edited in that tool. AOD's own plan is kept as it was.
+- All of them go through the same cleaning, so a damaged room is dropped rather than failing the page, and the home's location is never sent to it.
+
+NextFloor's plan differs in a few places. It has no `contact_invert`, so any left in the file is ignored. A layer with no room (all the trees, say) isn't shown as a floor; its devices go to the one floor with the same `ha_floor` (or, if it names none, the same `elevation`), and are left out if there is no such floor. A device marked *outside* belongs to no room. Its staircase keeps its shape in `stair.shape`. A wall split into parts with a thickness each doesn't matter to AOD, which doesn't use wall thicknesses per wall.
 
 ## Conventions
 
@@ -136,7 +140,7 @@ Putting an area on the plan never adds it to AOD's config, and a room of an area
 
 A room can be taken off the plan. The doors and windows on its walls go with it, and the reply lists them. Placed devices sit on the floor rather than in a room, so they stay. The area and its AOD config are untouched; an AOD area without a room is offered as not on the plan.
 
-NeonPlan keeps outdoor surfaces (lawns, terraces, drives and so on) apart from its rooms, in a floor's `outdoor` list. As NeonPlan itself does, AOD reads each one that has a Home Assistant area, other than a hedge, fence or pergola, as that area's room, flagged `outdoor`. They come first among the floor's rooms, so the house is drawn over a garden that surrounds it.
+NeonPlan and NextFloor keep outdoor surfaces (lawns, terraces, drives and so on) apart from rooms, in a floor's `outdoor` list. As they do themselves, AOD reads each one that has a Home Assistant area, other than a hedge, fence or pergola, as that area's room, flagged `outdoor`. They come first among the floor's rooms, so the house is drawn over a garden that surrounds it.
 
 ## Room outlines
 
@@ -147,7 +151,7 @@ A room in AOD's own plan can have any outline, an L or a T for example, not only
 - no wall crosses or touches another, apart from neighbouring walls meeting at their corner (this also rules out a room with no floor area);
 - it doesn't overlap another room on the same floor. Sharing a wall, part of one, or a corner is fine.
 
-The check works to the millimetre in exact arithmetic, so a shared wall is never mistaken for a sliver of overlap. An outline that fails isn't saved, and the reason is given. While NeonPlan's plan is the one drawn, outlines are edited in NeonPlan, not here.
+The check works to the millimetre in exact arithmetic, so a shared wall is never mistaken for a sliver of overlap. An outline that fails isn't saved, and the reason is given. While NeonPlan's or NextFloor's plan is the one drawn, outlines are edited there, not here.
 
 ## Doors and windows
 
@@ -198,7 +202,7 @@ The page's reads give `tap` as it can be used now: `"info"` with `tap_lost: true
 
 A device has at most one placement, and so does an entity; a device and one of its entities can both be placed. AOD's own devices, services, Zigbee2MQTT groups and disabled devices can't be newly placed. When a placed device or entity is deleted from Home Assistant, the placement is kept and read as `orphaned` until you move it to another device or delete it. An entity is looked for by its registry id and then by its `entity_id`, so if another entity has taken over the id (a sensor swapped for new hardware under the same name), the placement follows it, as your automations do, and isn't orphaned.
 
-NeonPlan's placements have no `id`, so one is made from the floor and entity when read (`neonplan:ground:light.hall`, numbered if repeated) and never written to NeonPlan's file.
+NeonPlan's and NextFloor's placements have no `id`, so one is made from the floor and entity when read (`neonplan:ground:light.hall` or `nextfloor:ground:light.hall`, numbered if repeated) and never written to their files.
 
 Identifiers, addresses and serial numbers aren't sent as fields. Names, makers and models are cleaned of the device's own identifiers (those with a digit), connections and serial number, and of anything that looks like an address. That is best effort: a name is free text, and `entity_id` is sent as it is.
 
@@ -280,7 +284,7 @@ An administrator can ask AOD to find the house on [OpenStreetMap](https://www.op
 - **Moving it:** the outline can be shifted and turned by quarter turns about the middle of its box, to line it up with rooms already drawn. The page sends `area_occupancy/floor_plan/osm_move` (administrators only) with `points` (the outline as it was seen), `dx` and `dz` (metres) and `turns` (0 to 3, clockwise). The outline's `north`, `settings.north` (unless changed by hand since) and `geo` follow, so every corner stays at the same place on Earth, and Remove still restores `north_before`. Rooms, openings and placements don't move. A move made from an outline that has since changed is refused.
 - The outline is attributed wherever it is sent: **© OpenStreetMap contributors**, with [its licence](https://www.openstreetmap.org/copyright). Anything that draws it must show both. OpenStreetMap data is under the [Open Database Licence](https://opendatacommons.org/licenses/odbl/).
 - It isn't part of the [Floor Plan API](floor-plan-api.md) document. Like any plan there, `geo` is given only once the plan has a floor.
-- While NeonPlan's plan is the one drawn, nothing can be looked up or accepted, and nothing is sent. An outline AOD kept before can still be removed.
+- While NeonPlan's or NextFloor's plan is the one drawn, nothing can be looked up or accepted, and nothing is sent. An outline AOD kept before can still be removed.
 
 ### Finding your house: what is sent
 
@@ -291,7 +295,7 @@ Nothing is asked of anyone until an administrator agrees. Then the page shows a 
 | **What is asked for** | Map tiles of the area on screen: pictures from `tile.openstreetmap.org` and building shapes from `vector.openstreetmap.org`. |
 | **By whom** | Your Home Assistant server, never your browser. |
 | **What OpenStreetMap learns** | Which part of the map is shown. It opens on your home, so that shows them where your home is to within a few houses (the most detailed picture is about 47 m across at 52° north). Clicking while zoomed out moves the map to the house clicked, which shows them that too. They also see your home's internet address. Both servers are run by the OpenStreetMap Foundation, which has its [own privacy policy](https://osmfoundation.org/wiki/Privacy_Policy). |
-| **What is kept** | Only if you use a building: its outline, north and the anchor, in AOD's plan file in Home Assistant (and so in its backups). While NeonPlan's plan is the one drawn, the page tells an administrator that AOD still holds an outline, without where, so it can be removed. |
+| **What is kept** | Only if you use a building: its outline, north and the anchor, in AOD's plan file in Home Assistant (and so in its backups). While NeonPlan's or NextFloor's plan is the one drawn, the page tells an administrator that AOD still holds an outline, without where, so it can be removed. |
 
 Saving sends the chosen corners and their place from the page to your Home Assistant, which works out north, the size and the anchor itself. AOD never writes them to its logs or diagnostics. Home Assistant's own debug logging of `websocket_api`, if you turn it on, records every command from the page, this one included.
 

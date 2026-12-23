@@ -36,6 +36,7 @@ from ..const import (
     SENSOR_HEALTH_IGNORE_STORE_VERSION,
 )
 from .entity_type import BINARY_INPUT_TYPES, InputType
+from .likelihood_statistics import rekey
 from .purpose import AreaPurpose
 
 if TYPE_CHECKING:
@@ -63,6 +64,8 @@ _STUCK_CHECK_TYPES: set[InputType] = BINARY_INPUT_TYPES | {
 # Input types excluded from all health checks
 _EXCLUDED_TYPES: set[InputType] = {
     InputType.SLEEP,
+    # AOD's own sensor: unavailable without Bermuda is not a fault to repair.
+    InputType.CARRIED_DEVICES,
 }
 
 # How long a binary sensor can be stuck in its *active* state before flagging.
@@ -140,7 +143,7 @@ SLOW_ANALYSIS_THRESHOLD_MS: float = 180_000.0
 # Fraction of correlatable entities whose ``analysis_error`` indicates a real
 # failure (not a designed exclusion) before we flag the area's correlation
 # pipeline as broken. 0.5 = "half or more failed". The set of failure
-# strings themselves is owned by ``db.correlation.CORRELATION_FAILURE_ERRORS``
+# strings themselves is owned by ``data.likelihood_statistics.CORRELATION_FAILURE_ERRORS``
 # — single source of truth alongside the code that emits them.
 CORRELATION_FAILURE_RATIO: float = 0.5
 
@@ -160,7 +163,7 @@ class HealthIssueType(StrEnum):
 
     # Pipeline-scope (per-area, no entity_id)
     INSUFFICIENT_PRIORS = "insufficient_priors"
-    # Retired with the database (#842) and never raised now. It stays listed so
+    # Retired with the old database (#842) and never raised now. It stays listed so
     # a repair stored by an older release is loaded, then resolved.
     STALE_INTERVALS_CACHE = "stale_intervals_cache"
     SLOW_ANALYSIS = "slow_analysis"
@@ -293,6 +296,14 @@ def _is_ignored(hass: HomeAssistant, issue_id: str) -> bool:
     return isinstance(getattr(entry, "dismissed_version", None), str)
 
 
+def _renamed_issues(issues: list[HealthIssue], old: str, new: str) -> list[HealthIssue]:
+    """The same findings, with a renamed sensor's new entity id."""
+    return [
+        replace(issue, entity_id=new) if issue.entity_id == old else issue
+        for issue in issues
+    ]
+
+
 class SensorHealthRepairs:
     """Publish one sensor repair across all of the coordinator's areas.
 
@@ -313,6 +324,9 @@ class SensorHealthRepairs:
             hass, SENSOR_HEALTH_IGNORE_STORE_VERSION, SENSOR_HEALTH_IGNORE_STORE_KEY
         )
         self._shutting_down = False
+        # Nothing to save until the saved choices have been read.
+        self._loaded: bool = False
+        self._active_issue_ids: set[str] = set()
         try:
             self._active_issue_ids = {
                 issue_id
@@ -320,16 +334,19 @@ class SensorHealthRepairs:
                 if domain == DOMAIN and issue_id.startswith("sensor_health_")
             }
         except AttributeError, KeyError, TypeError:
-            self._active_issue_ids = set()
+            _LOGGER.debug("The repairs from before this start could not be read")
 
     async def async_load(self) -> None:
         """Restore Ignore choices for sensor problems replaced by another type."""
         self._ignored_issue_ids = set(await self._ignore_store.async_load() or [])
+        self._loaded = True
 
     async def async_shutdown(self) -> None:
         """Flush saved choices and preserve repairs during coordinator teardown."""
         self._shutting_down = True
-        await self._ignore_store.async_save(sorted(self._ignored_issue_ids))
+        # Never an empty set over choices that weren't read.
+        if self._loaded or self._ignored_issue_ids:
+            await self._ignore_store.async_save(sorted(self._ignored_issue_ids))
 
     async def async_remove(self) -> None:
         """Remove repairs and saved choices when the integration is deleted."""
@@ -399,6 +416,45 @@ class SensorHealthRepairs:
             self._ignored_issue_ids.difference_update(removed_ignores)
             self._save_ignores()
         self._publish()
+
+    def rename_entity(self, old: str, new: str) -> None:
+        """Move a sensor's repair and Ignore choices to its new entity id."""
+        for area_id, (area_name, issues) in self._areas.items():
+            self._areas[area_id] = (area_name, _renamed_issues(issues, old, new))
+        for area_id, entity_ids in self._entities.items():
+            if old in entity_ids:
+                self._entities[area_id] = (entity_ids - {old}) | {new}
+        findings = [
+            (area_name, issue)
+            for area_name, issues in self._areas.values()
+            for issue in issues
+            if issue.entity_id == new
+        ]
+        for issue_type in HealthIssueType:
+            if issue_type in _PIPELINE_ISSUE_TYPES:
+                continue
+            old_id = _issue_id("", old, issue_type)
+            new_id = _issue_id("", new, issue_type)
+            # Left by another sensor that once had this id: not this one's.
+            if new_id in self._active_issue_ids:
+                ir.async_delete_issue(self._hass, DOMAIN, new_id)
+                self._active_issue_ids.discard(new_id)
+            if new_id in self._ignored_issue_ids:
+                self._ignored_issue_ids.remove(new_id)
+                self._save_ignores()
+            if old_id in self._ignored_issue_ids:
+                self._ignored_issue_ids.remove(old_id)
+                self._ignored_issue_ids.add(new_id)
+                self._save_ignores()
+            if old_id in self._active_issue_ids and (
+                findings or _is_ignored(self._hass, old_id)
+            ):
+                self._retire_repair(old_id, new_id)
+        # Only this sensor's: before the first check after a restart nothing
+        # is known of the others, and publishing would delete their repairs.
+        # Nor of this one, whose repair then stays until that check moves it.
+        if findings:
+            self._active_issue_ids.add(self._publish_sensor(new, findings))
 
     def clear(self) -> None:
         """Clear sensor repairs together when global monitoring is disabled."""
@@ -750,6 +806,17 @@ class HealthMonitor:
         self._update_repair_issues()
         self._flag_stuck_entities(entities, issues)
         return issues
+
+    def rename_entity(self, old: str, new: str) -> None:
+        """Keep a renamed sensor's outage clocks and findings.
+
+        Its repair is shared by every room: ``SensorHealthRepairs`` moves that.
+        """
+        rekey(self._unavailable_since, old, new)
+        rekey(self._back_online_at, old, new)
+        if old in self._entity_ids:
+            self._entity_ids = (self._entity_ids - {old}) | {new}
+        self._issues = _renamed_issues(self._issues, old, new)
 
     def entity_changed(self, entity: Entity) -> bool:
         """Take down this sensor's repairs that its state change has resolved.
@@ -1180,7 +1247,7 @@ class HealthMonitor:
         Duration is measured from when *this* health monitor saw the sensor
         go offline (or first saw it offline, if it already was) in the
         current HA session, not from ``entity.last_updated``.
-        ``last_updated`` is persisted in the DB and tracks the last evidence
+        ``last_updated`` is persisted in the learned state and tracks the last evidence
         transition, so a sensor that's been functioning for weeks will have
         an ancient timestamp — feeding that into the duration calc would
         instantly cross the 1h threshold the moment the source integration
@@ -1237,7 +1304,7 @@ class HealthMonitor:
     ) -> HealthIssue | None:
         """Check if a binary sensor has never been active.
 
-        Uses the persisted entity.last_updated field (stored in DB, survives
+        Uses the persisted entity.last_updated field (in the learned state, survives
         restarts). An entity that has never transitioned will have last_updated
         still at its initial value from when it was first created. If that
         timestamp is older than NEVER_TRIGGERED_THRESHOLD and the entity is
@@ -1263,7 +1330,7 @@ class HealthMonitor:
             return None
 
         # Check if last_updated is old enough to flag as never-triggered.
-        # Entity.last_updated is persisted in the DB and only advances on
+        # Entity.last_updated is persisted and only advances on
         # evidence transitions, so a sensor that has never triggered will
         # have last_updated close to its creation time.
         since = self._inactive_since(entity) or entity.last_updated

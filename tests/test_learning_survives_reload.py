@@ -1,0 +1,388 @@
+"""A real setup: nothing learned is lost by a reload or restart, and AOD listens."""
+
+from datetime import timedelta
+from typing import Any
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+
+from custom_components.area_occupancy.binary_sensor import SleepPresenceSensor
+from custom_components.area_occupancy.const import (
+    CONF_AREA_ID,
+    CONF_CLOSED_DOOR_HOLD,
+    CONF_DOOR_SENSORS,
+    CONF_MOTION_SENSORS,
+    CONF_PEOPLE,
+    CONF_PERSON_ENTITY,
+    CONF_PERSON_SLEEP_AREA,
+    CONF_PERSON_SLEEP_SENSORS,
+    CONF_VERSION,
+    DOMAIN,
+    SENSOR_HEALTH_IGNORE_STORE_KEY,
+    SUBENTRY_TYPE_AREA,
+)
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.away import AwayPrior, AwayPriorState
+from custom_components.area_occupancy.data.door_hold import DoorHold, DoorHoldState
+from custom_components.area_occupancy.data.fusion import FusionLearner, FusionState
+from custom_components.area_occupancy.data.ground_truth import LabelerState, LiveLabeler
+from custom_components.area_occupancy.data.house_context import ContextCounts, cell_key
+from custom_components.area_occupancy.data.metrics import AccuracyTally
+from custom_components.area_occupancy.data.prior_statistics import AreaSeries
+from custom_components.area_occupancy.data.sensor_statistics import AreaSensors
+from homeassistant.components.recorder import Recorder
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+# ruff: noqa: SLF001
+
+# The recorder must be set up before ``hass``; these conftest fixtures are
+# autouse and request ``hass`` first, so they're replaced here.
+
+
+@pytest.fixture
+def coordinator() -> None:
+    """The integration builds it."""
+
+
+@pytest.fixture
+def mock_realistic_config_entry() -> None:
+    """Each test builds its own entry."""
+
+
+@pytest.fixture
+def ensure_config_entries_have_state() -> None:
+    """Real entries only."""
+
+
+@pytest.fixture
+def mock_frame_helper() -> None:
+    """Real ``hass`` sets it up."""
+
+
+@pytest.fixture
+def mock_track_point_in_time_globally() -> None:
+    """Real timers: Home Assistant stops and reloads here."""
+
+
+@pytest.fixture
+def mock_data_update_coordinator_debouncer() -> None:
+    """The real debouncer."""
+
+
+#: Stores keyed by area id, so their files must never name an area.
+ID_KEYED = (
+    "accuracy",
+    "learned_fusion",
+    "away_shadow",
+    "ground_truth",
+    "door_hold",
+    "room_tracker",
+)
+CELL = cell_key("home", 0, 0)
+
+
+@pytest.fixture
+def no_analysis() -> Any:
+    """The first analysis would relearn over the planted values."""
+    with patch.object(AreaOccupancyCoordinator, "run_analysis", new=AsyncMock()):
+        yield
+
+
+def _house(hass: HomeAssistant, *names: str) -> tuple[list[str], MockConfigEntry]:
+    registry = ar.async_get(hass)
+    ids = [registry.async_create(name).id for name in names]
+    for area_id in ids:
+        hass.states.async_set(f"binary_sensor.{area_id}_motion", "off")
+        hass.states.async_set(f"binary_sensor.{area_id}_door", "off")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=CONF_VERSION,
+        data={},
+        subentries_data=[
+            {
+                "data": {
+                    CONF_AREA_ID: area_id,
+                    CONF_MOTION_SENSORS: [f"binary_sensor.{area_id}_motion"],
+                    CONF_DOOR_SENSORS: [f"binary_sensor.{area_id}_door"],
+                    CONF_CLOSED_DOOR_HOLD: True,
+                },
+                "subentry_type": SUBENTRY_TYPE_AREA,
+                "title": area_id,
+                "unique_id": area_id,
+            }
+            for area_id in ids
+        ],
+    )
+    entry.add_to_hass(hass)
+    return ids, entry
+
+
+def _by_id(entry: MockConfigEntry) -> dict[str, str]:
+    return {a.config.area_id: n for n, a in entry.runtime_data.areas.items()}
+
+
+async def _learn(entry: MockConfigEntry, ids: list[str]) -> None:
+    """Give every learner of every area a value of its own, and save."""
+    c = entry.runtime_data
+    names = _by_id(entry)
+    held = dt_util.utcnow() - timedelta(minutes=1)
+    for marker, area_id in enumerate(ids, 1):
+        name = names[area_id]
+        c.areas[name].prior.set_global_prior(marker / 10)
+        c._accuracy_days[name] = {"2026-12-01": AccuracyTally(samples=marker)}
+        c._fusion_learners[name] = FusionLearner(FusionState(samples=marker))
+        c._away_priors[name] = AwayPrior(AwayPriorState(away_seconds=float(marker)))
+        c._labelers[name] = LiveLabeler(
+            LabelerState(durations={"binary_sensor.a": [float(marker)]})
+        )
+        c._door_holds[name] = DoorHold(
+            DoorHoldState(held_from=held, held_since=held, doors_open=False)
+        )
+        c._room_trackers[name].state.stuck_days = marker
+        c.house_context._counts[name] = ContextCounts(
+            cells={CELL: [1000.0 * marker, 5000.0 * marker]}
+        )
+        c.prior_statistics._series[name] = AreaSeries(seeded=True)
+        c.sensor_statistics._areas[name] = AreaSensors(seeded=True)
+    c.zone_statistics._series["all_areas"] = AreaSeries(seeded=True)
+    first, second = (names[i] for i in ids)
+    c.transition_shadow.state.counts = {f"{first}|": {5: {second: 3.0}}}
+    c.transition_shadow.state.seeded = True
+    c.sensor_health_repairs._ignored_issue_ids = {"kept"}
+    c.sensor_health_repairs._save_ignores()
+    c._room_tracker_saved = None
+    await c.async_save_stores()
+
+
+def _check(
+    entry: MockConfigEntry, hass_storage: dict[str, Any], ids: list[str]
+) -> None:
+    c = entry.runtime_data
+    names = _by_id(entry)
+    for marker, area_id in enumerate(ids, 1):
+        name = names[area_id]
+        assert c.areas[name].prior.global_prior == pytest.approx(marker / 10)
+        assert c.accuracy_days_for(name)["2026-12-01"].samples == marker
+        assert c.fusion_learner_for(name).state.samples == marker
+        assert c.away_prior_for(name).state.away_seconds == marker
+        assert c._labelers[name].state.durations["binary_sensor.a"] == [marker]
+        assert c.door_hold_for(name).state.held_since is not None
+        assert c.room_tracker_for(name).state.stuck_days == marker
+        assert c.house_context._counts[name].cells[CELL] == pytest.approx(
+            [1000.0 * marker, 5000.0 * marker], abs=60
+        )
+        assert c.prior_statistics.series(name).seeded
+        assert c.sensor_statistics.area(name).seeded
+    assert c.zone_statistics.series("all_areas").seeded
+    first, second = (names[i] for i in ids)
+    assert c.transition_shadow.state.counts[f"{first}|"][5][second] == pytest.approx(
+        3.0, abs=0.01
+    )
+    assert c.sensor_health_repairs.is_ignored("kept")
+    for kind in ID_KEYED:
+        data = hass_storage[f"{DOMAIN}.{kind}.{entry.entry_id}"]["data"]
+        assert set(data) == {*ids, "_keyed_by"}, kind
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["reload", "restart", "live rename", "live swap"],
+)
+async def test_everything_learned_survives(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    hass_storage: dict[str, Any],
+    no_analysis: None,
+    change: str,
+) -> None:
+    ids, entry = _house(hass, "Office", "Den")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await _learn(entry, ids)
+    registry = ar.async_get(hass)
+
+    if change == "restart":
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+        on_disk = {k: v for k, v in hass_storage.items() if k.startswith(DOMAIN)}
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        hass_storage.update(on_disk)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+    else:
+        if change == "live rename":
+            registry.async_update(ids[0], name="Library")
+        elif change == "live swap":
+            registry.async_update(ids[0], name="Temporary")
+            registry.async_update(ids[1], name="Office")
+            registry.async_update(ids[0], name="Den")
+        assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    _check(entry, hass_storage, ids)
+    # And once more, from what that start saved.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    _check(entry, hass_storage, ids)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def _files(hass_storage: dict[str, Any]) -> dict[str, Any]:
+    return {
+        k: v["data"]
+        for k, v in hass_storage.items()
+        if k.startswith(f"{DOMAIN}.") or k == SENSOR_HEALTH_IGNORE_STORE_KEY
+    }
+
+
+@pytest.mark.parametrize(
+    "fails_at",
+    [
+        "async_validate_areas",
+        "house_context",
+        "_async_restore_learned_state",
+        "zone_statistics",
+    ],
+)
+async def test_a_setup_that_fails_part_way_writes_no_store(
+    hass: HomeAssistant, hass_storage: dict[str, Any], fails_at: str
+) -> None:
+    _, entry = _house(hass, "Office", "Den")
+    for kind in (*ID_KEYED, "learned_state", "house_context", "zone_statistics"):
+        key = f"{DOMAIN}.{kind}.{entry.entry_id}"
+        hass_storage[key] = {"version": 1, "key": key, "data": {"keep": {}}}
+    hass_storage[SENSOR_HEALTH_IGNORE_STORE_KEY] = {
+        "version": 1,
+        "key": SENSOR_HEALTH_IGNORE_STORE_KEY,
+        "data": ["kept"],
+    }
+    hass_storage[f"{DOMAIN}.accuracy.{entry.entry_id}"]["version"] = 2
+    before = _files(hass_storage)
+    coordinator = AreaOccupancyCoordinator(hass, entry)
+    target, attribute = {
+        "async_validate_areas": (coordinator, "_validate_areas_configured"),
+        "house_context": (coordinator.house_context, "async_load"),
+        "_async_restore_learned_state": (coordinator, fails_at),
+        "zone_statistics": (coordinator.zone_statistics, "async_load"),
+    }[fails_at]
+
+    with (
+        patch.object(target, attribute, side_effect=RuntimeError("broken")),
+        pytest.raises(Exception, match="broken"),
+    ):
+        await coordinator.setup()
+    # What Home Assistant then does with it.
+    await coordinator.async_shutdown()
+
+    assert _files(hass_storage) == before
+
+
+@pytest.mark.parametrize("saves", range(1, 8))
+async def test_a_crash_while_carrying_over_loses_nothing(
+    hass: HomeAssistant, hass_storage: dict[str, Any], saves: int
+) -> None:
+    """The learned state, which holds the old names, is saved last."""
+    ids, entry = _house(hass, "Office", "Den")
+    registry = ar.async_get(hass)
+    for area_id, name in zip(ids, ("Temporary", "Other"), strict=True):
+        registry.async_update(area_id, name=name)
+
+    def put(kind: str, data: dict[str, Any], version: int = 1) -> None:
+        key = f"{DOMAIN}.{kind}.{entry.entry_id}"
+        hass_storage[key] = {"version": version, "key": key, "data": data}
+
+    put(
+        "learned_state",
+        {
+            "migrated": True,
+            "areas": {ids[0]: {"name": "Office"}, ids[1]: {"name": "Den"}},
+        },
+    )
+    put(
+        "accuracy",
+        {
+            name: {"days": {"2026-12-01": AccuracyTally(samples=m).to_dict()}}
+            for m, name in enumerate(("Office", "Den"), 1)
+        },
+        2,
+    )
+    put(
+        "learned_fusion",
+        {
+            name: FusionState(samples=m).to_dict()
+            for m, name in enumerate(("Office", "Den"), 1)
+        },
+    )
+    written: list[str] = []
+    real = Store.async_save
+
+    async def crashing(store: Store[Any], data: Any) -> None:
+        if store.key.startswith(f"{DOMAIN}."):
+            if len(written) >= saves:
+                return
+            written.append(store.key)
+        await real(store, data)
+
+    async def start() -> AreaOccupancyCoordinator:
+        coordinator = AreaOccupancyCoordinator(hass, entry)
+        with (
+            patch.object(coordinator, "track_entity_state_changes", new=AsyncMock()),
+            patch.object(coordinator, "_start_decay_timer"),
+            patch.object(coordinator, "_start_save_timer"),
+            patch.object(coordinator, "_start_analysis_timer", new=AsyncMock()),
+        ):
+            await coordinator.setup()
+        return coordinator
+
+    with patch.object(Store, "async_save", crashing):
+        dead = await start()
+    dead._cancel_timers_and_listeners()
+    coordinator = await start()
+
+    for marker, name in enumerate(("Temporary", "Other"), 1):
+        assert coordinator.accuracy_days_for(name)["2026-12-01"].samples == marker
+        assert coordinator.fusion_learner_for(name).state.samples == marker
+    coordinator._cancel_timers_and_listeners()
+
+
+async def test_a_room_reacts_as_soon_as_its_sleeping_sensor_changes(
+    recorder_mock: Recorder,
+    enable_custom_integrations: None,
+    hass: HomeAssistant,
+    no_analysis: None,
+) -> None:
+    """The sensor registers after AOD first lists what it listens to (#1081)."""
+    (bedroom,), entry = _house(hass, "Bedroom")
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            CONF_PEOPLE: [
+                {
+                    CONF_PERSON_ENTITY: "person.sam",
+                    CONF_PERSON_SLEEP_AREA: bedroom,
+                    CONF_PERSON_SLEEP_SENSORS: ["binary_sensor.in_bed"],
+                }
+            ]
+        },
+    )
+    hass.states.async_set("person.sam", "home")
+    hass.states.async_set("binary_sensor.in_bed", "off")
+    with patch.object(SleepPresenceSensor, "_in_sleep_window", return_value=True):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        coordinator = entry.runtime_data
+        (name,) = coordinator.areas
+        awake = coordinator.data[name]["probability"]
+
+        hass.states.async_set("binary_sensor.in_bed", "on")
+        await hass.async_block_till_done()
+
+        assert hass.states.get(coordinator.areas[name].sleep_entity_id).state == "on"
+        assert coordinator.data[name]["probability"] > awake
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()

@@ -32,6 +32,7 @@
 import { panelStyles } from "./styles.js";
 import { accuracyHtml, accuracyStyle, toggleRow } from "./accuracy.js";
 import { factHtml, fitTiles, overviewStyle, summaryHtml } from "./overview.js";
+import { peopleHtml, peopleText, updatePeople } from "./people.js";
 import { healthStyle, problemsHtml } from "./health.js";
 import {
   areaLayoutHtml,
@@ -70,12 +71,13 @@ import { connectionLost, errorText } from "./errors.js";
 import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
 import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
+import { receiverNote } from "./placement-edit.js";
 import { lost, unsaved } from "./floor-plan-trace.js";
 import { coverageOn, sighted, toggleCoverage } from "./floor-plan-coverage.js";
 import { DEVICES_SLOT, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
 import { mountOutline } from "./floor-plan-osm.js";
 import { partedDoors } from "./opening-edit.js";
-import { isDrawn } from "./plan-geometry.js";
+import { drawnBy, isDrawn } from "./plan-geometry.js";
 import "./config.js";
 import "./setup.js";
 import "./house.js";
@@ -163,6 +165,7 @@ const TYPE_ICONS = {
   button: "mdi:gesture-tap-button",
   power: "mdi:flash",
   wifi_clients: "mdi:wifi",
+  carried_devices: "mdi:cellphone-marker",
 };
 
 // Localised short weekday names, Monday first (AOD's day 0 is Monday).
@@ -188,7 +191,11 @@ const escape = (text) =>
 
 const percent = (value) => Math.round((Number(value) || 0) * 100);
 
+// The sensor is already called "Carried devices"; say where it's from instead.
+const TYPE_NAMES = { carried_devices: "Bermuda" };
+
 const typeLabel = (inputType) =>
+  TYPE_NAMES[inputType] ||
   String(inputType || "sensor")
     .replace(/_/g, " ")
     .replace(/^./, (c) => c.toUpperCase());
@@ -238,7 +245,7 @@ const headerHtml = (title, help, extra = "") =>
   `<div class="card-header"><h2 class="card-title">${escape(title)}</h2><span class="header-end">${extra}${help}</span></div>`;
 
 // Why a sensor's likelihoods weren't learned, in plain words (the codes are
-// db/correlation.py's and data/likelihood_statistics.py's).
+// data/likelihood_statistics.py's).
 const ANALYSIS_REASONS = {
   no_occupied_intervals: "no occupied time recorded yet",
   no_occupied_time: "no occupied time recorded yet",
@@ -1224,8 +1231,7 @@ class AreaOccupancyPanel extends HTMLElement {
   _renderFrame() {
     this.shadowRoot.innerHTML = `
       <ha-top-app-bar-fixed>
-        <div slot="title">Occupancy</div>
-        <ha-tab-group slot="subRow" class="page-tabs">
+        <ha-tab-group slot="title" class="page-tabs">
           <ha-tab-group-tab slot="nav" panel="overview" active>Overview</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="plan">Floor plan</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="area">Area</ha-tab-group-tab>
@@ -1569,6 +1575,10 @@ class AreaOccupancyPanel extends HTMLElement {
     // the page: note which control had it and give it to its replacement.
     const focused = this._focusNext ?? this._focusedControl();
     this._focusNext = null;
+    // How closely the plan is looked at outlives the element, not the visit.
+    // An element's own word goes, unzoomed (null) too.
+    const shown = this._planElement();
+    this._plan.zoomed = this._tab !== "plan" ? null : shown ? shown.zoomed : this._plan.zoomed;
     // The outline editor's selection, carried to the element that replaces it.
     const selection = this._plan.outlines ? (this._planElement()?.selection ?? this._plan.selection) : null;
     if (this._plan.outlines && this._planElement()) this._plan.selection = selection;
@@ -1894,7 +1904,8 @@ class AreaOccupancyPanel extends HTMLElement {
     const whyTitle = [...held.map(([, title]) => title), drivers.map((d) => d.name).join(", ")].filter(Boolean).join(". ");
     return `
       <ha-card class="area-tile${occupied ? " occupied" : ""}" data-area="${escape(area.area_name)}" role="button" tabindex="0"
-        aria-label="${escape(area.area_name)}: ${occupied ? "occupied" : "clear"}, ${probability}%${held.map(([text]) => `, ${text.toLowerCase()}`).join("")}">
+        aria-label="${escape(area.area_name)}: ${occupied ? "occupied" : "clear"}, ${probability}%${held.map(([text]) => `, ${text.toLowerCase()}`).join("")}"
+        aria-description="${escape(peopleText(this._hass?.states, area.carried_entity_id))}">
         <div class="tile-head">
           <span class="tile-name" title="${escape(area.area_name)}">${escape(area.area_name)}</span>
           ${status}
@@ -1902,7 +1913,7 @@ class AreaOccupancyPanel extends HTMLElement {
         <span class="probability-value">${probability}<span class="unit">%</span></span>
         <div class="tile-about">${doing ? `<div class="tile-doing"><ha-icon icon="mdi:run"></ha-icon><span>${escape(doing)}</span></div>` : ""}${
           why ? `<div class="caption tile-why${held.length ? " held" : ""}" title="${escape(whyTitle)}">${why}</div>` : ""
-        }</div>
+        }${peopleHtml(this._hass?.states, area.carried_entity_id)}</div>
         <div class="meter${occupied ? " occupied" : ""}" role="meter" title="Occupied above ${percent(onLevel)}%"
              aria-label="Occupancy probability" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${probability}"
              style="--value: ${Number(area.probability) || 0}; --threshold: ${Number(onLevel) || 0}">
@@ -1976,6 +1987,7 @@ class AreaOccupancyPanel extends HTMLElement {
           ${hiddenTitle}
           <div class="summary">
             <div class="probability-value">${probability}<span class="unit">%</span></div>
+            ${peopleHtml(this._hass?.states, area.carried_entity_id)}
             <span>${held}${holding}${status}</span>
           </div>
           ${activity}
@@ -2867,7 +2879,7 @@ class AreaOccupancyPanel extends HTMLElement {
       data.drawn = isDrawn(data);
       // A reply older than an edit, or than a save still in flight, is
       // dropped and fetched again once the saves settle: it may hold news
-      // the edit didn't (NeonPlan's plan now being the one drawn, say).
+      // the edit didn't (another tool's plan now being the one drawn, say).
       if (quiet && state.data && (this._planBusy() || JSON.stringify(data) === JSON.stringify(state.data))) {
         // Begun on meanwhile: left for the next overview.
         state.stale = this._planBusy();
@@ -2940,7 +2952,7 @@ class AreaOccupancyPanel extends HTMLElement {
       state.saveError = null;
     } catch (err) {
       state.saveError = errorText(err);
-      // Refused: the plan may have changed under the page (NeonPlan's plan
+      // Refused: the plan may have changed under the page (another tool's plan
       // is now the one drawn, say), so show the server's own, once no
       // other save is on its way.
       state.again = true;
@@ -3127,6 +3139,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const plan = this._planElement();
     // Once it's removed, what was picked and typed can't be asked of it.
     if (plan && this._plan.outlines) this._plan.selection = plan.selection;
+    if (plan) this._plan.zoomed = plan.zoomed;
     if (plan) plan.remove(); // the fast path in _renderContent no longer applies
     this._renderContent();
   }
@@ -3139,7 +3152,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const state = this._plan;
     const data = state.data;
     if (!data) return "";
-    return JSON.stringify([data.source, data.drawn, Boolean(data.location_held), !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, data.neighbour_suggestions ?? [], state.asking && this._arrangeLosses()]);
+    return JSON.stringify([data.source, data.drawn, Boolean(data.location_held), !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, data.neighbour_suggestions ?? [], state.asking && this._arrangeLosses(), drawnBy(data) ? receiverNote(data) : ""]);
   }
 
   /**
@@ -3203,11 +3216,11 @@ class AreaOccupancyPanel extends HTMLElement {
     // A drawn plan has no arranging: leave it, or rooms stop opening and
     // the arranging help stays with no button to close it.
     if (drawn) state.editing = false;
-    const fromNeon = state.data.source === "neonplan";
-    // Shapes are edited on AOD's own plan only; NeonPlan's is edited there.
-    if (fromNeon) state.outlines = false;
+    const tool = drawnBy(state.data);
+    // Shapes are edited on AOD's own plan only; another tool's is edited there.
+    if (tool) state.outlines = false;
     // Devices are placed by admins, on AOD's own plan.
-    if (fromNeon || !admin) state.devices = false;
+    if (tool || !admin) state.devices = false;
     const noNeighbours = !drawn && state.data.areas.every((a) => !a.neighbours.length);
     const buttons = [];
     if (admin && !drawn && !state.outlines && !state.devices) {
@@ -3217,19 +3230,19 @@ class AreaOccupancyPanel extends HTMLElement {
             title="Forget the arrangement and any measurements, and sketch the plan again">Auto arrange</ha-button>`
       );
     }
-    if (admin && !fromNeon && !state.editing && !state.devices) {
+    if (admin && !tool && !state.editing && !state.devices) {
       buttons.push(
         `<ha-button appearance="plain" data-plan-action="outlines"
             title="Give rooms any shape, and place doors and windows">${state.outlines ? "Done" : "Edit plan"}</ha-button>`
       );
     }
-    if (drawn && !fromNeon && !state.outlines && !state.devices && this._sketchHidden()) {
+    if (drawn && !tool && !state.outlines && !state.devices && this._sketchHidden()) {
       buttons.push(
         `<ha-button appearance="plain" data-plan-action="sketch"
             title="Show every area again, in the sketch">Back to the sketch</ha-button>`
       );
     }
-    if (admin && !fromNeon && !state.editing && !state.outlines) {
+    if (admin && !tool && !state.editing && !state.outlines) {
       buttons.push(
         `<ha-button appearance="plain" data-plan-action="devices">${state.devices ? "Done" : "Place devices"}</ha-button>`
       );
@@ -3265,9 +3278,10 @@ class AreaOccupancyPanel extends HTMLElement {
               <div slot="ask">${ask}
                 ${noNeighbours ? `<ha-alert alert-type="info">No neighbours set, so rooms stand apart: add them in each area's Adjacent Areas.</ha-alert>` : ""}
               </div>
-              ${fromNeon ? `<p class="secondary" slot="side">To change the plan, edit it in NeonPlan 3D.</p>` : ""}
+              ${tool ? `<p class="secondary" slot="side">To change the plan, edit it in ${tool}.</p>` : ""}
+              ${tool && admin ? receiverNote(state.data) : ""}
               ${state.outlines ? `<p class="secondary" slot="side">Changes save for everyone at once, with no undo.</p>` : ""}
-              ${admin && (state.outlines || (fromNeon && state.data.location_held)) ? `<div data-osm-slot slot="side"></div>` : ""}
+              ${admin && (state.outlines || (tool && state.data.location_held)) ? `<div data-osm-slot slot="side"></div>` : ""}
               ${state.devices ? DEVICES_SLOT : ""}
               <div slot="side">${admin ? this._renderPlanSuggestions() : ""}</div>
             </aod-floor-plan>
@@ -3287,7 +3301,7 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!list.length && !state.suggestError) return "";
     const nameOf = new Map(state.data.areas.map((a) => [a.area_id, a.area_name]));
     const name = (id) => `<b>${escape(nameOf.get(id) ?? id)}</b>`;
-    const fromNeon = state.data.source === "neonplan";
+    const tool = drawnBy(state.data);
     const rows = list
       .map((s) => {
         const [a, b] = s.areas;
@@ -3296,7 +3310,7 @@ class AreaOccupancyPanel extends HTMLElement {
           s.kind === "add"
             ? `${name(a)} and ${name(b)}: a door joins them on the plan, but they aren't set as neighbours.`
             : `${name(a)} and ${name(b)} are set as neighbours, but no door joins them on the plan.
-               <span class="secondary">If a door or opening joins them, add it${fromNeon ? " in NeonPlan 3D" : " to the plan"} instead.</span>`;
+               <span class="secondary">If a door or opening joins them, add it${tool ? ` in ${tool}` : " to the plan"} instead.</span>`;
         return `
           <div class="plan-suggestion">
             <ha-icon icon="${s.kind === "add" ? "mdi:door-open" : "mdi:wall"}"></ha-icon>
@@ -3526,6 +3540,7 @@ class AreaOccupancyPanel extends HTMLElement {
     plan.areas = this._data?.areas ?? [];
     plan.outlines = Boolean(this._plan.outlines);
     planState(this._plan, plan);
+    plan.zoomed = this._plan.zoomed;
     plan.selection = selection;
     plan.plan = this._plan.data;
     plan.editing = this._plan.editing;
@@ -3536,6 +3551,7 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!this._hass || !this._content) return;
     const plan = this._planElement();
     if (plan) plan.hass = this._hass;
+    updatePeople(this._content, this._hass.states);
     for (const icon of this._content.querySelectorAll("ha-state-icon[data-entity]")) {
       const stateObj = this._hass.states[icon.dataset.entity];
       if (stateObj) {

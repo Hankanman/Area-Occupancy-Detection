@@ -35,7 +35,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Sentinel distinguishing "caller didn't pass calculation_date" (fresh
 # calculation just completed -> default to now) from "caller explicitly
-# passed calculation_date=None" (loaded a legacy DB row with no recorded
+# passed calculation_date=None" (loaded a legacy row with no recorded
 # timestamp -> must stay None, not silently become now). `None` itself
 # can't serve as the "not passed" default since it's also the valid explicit
 # value for the legacy case.
@@ -106,8 +106,8 @@ class Prior:
         # published, so they can be saved and restored exactly.
         self._learned_slots: dict[tuple[int, int], tuple[float, int]] = {}
         # Where the live prior came from: "statistics" once an analysis has
-        # computed it, "database" while it is still the old database's
-        # value carried over by the upgrade, "none" before anything.
+        # computed it, "none" before anything ("database" may still be
+        # restored for a home whose upgrade to 2026.12 never finished).
         self.source: str = "none"
 
     @property
@@ -358,7 +358,7 @@ class Prior:
                 *recomputed*, not when it was last *loaded* — otherwise a
                 restart would reset the staleness clock and mask a frozen
                 prior (#520 Bug A) until another full grace period elapsed.
-                An explicit ``None`` (a legacy DB row with no recorded
+                An explicit ``None`` (a legacy row with no recorded
                 timestamp) is preserved as ``None`` rather than defaulting to
                 now — coercing it would make the legacy case indistinguishable
                 from a fresh calculation and defeat the staleness check

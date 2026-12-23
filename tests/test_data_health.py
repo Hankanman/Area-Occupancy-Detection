@@ -2799,6 +2799,109 @@ class TestSharedSensorRepairs:
         monitors[1].clear_all_issues()
         assert self._repairs(hass) == []
 
+    async def test_ignore_and_outage_follow_a_renamed_sensor(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Ignored under its old entity id, a warning stays ignored (#1086)."""
+        new = "binary_sensor.renamed"
+        monitors = self._monitors(hass)
+        repairs = monitors[0]._sensor_repairs
+        # Ignored while shown, and one saved from an earlier problem.
+        for monitor in monitors:
+            monitor.check_health({self.SENSOR: self._entity()})
+        ir.async_ignore_issue(hass, DOMAIN, self._repairs(hass)[0].issue_id, True)
+        saved = f"sensor_health_{self.SENSOR}_{HealthIssueType.UNAVAILABLE}"
+        repairs._ignored_issue_ids.add(saved)
+        since = dt_util.utcnow() - timedelta(hours=3)
+        monitors[0]._unavailable_since[self.SENSOR] = since
+        monitors[0]._back_online_at[self.SENSOR] = since
+        caplog.clear()
+
+        for monitor in monitors:
+            monitor.rename_entity(self.SENSOR, new)
+        repairs.rename_entity(self.SENSOR, new)
+
+        def one_ignored_repair() -> bool:
+            (repair,) = self._repairs(hass)
+            return new in repair.issue_id and repair.dismissed_version is not None
+
+        assert one_ignored_repair()
+        assert monitors[0].issues[0].entity_id == new
+        assert monitors[0]._unavailable_since == {new: since}
+        assert monitors[0]._back_online_at == {new: since}
+        assert monitors[0]._entity_ids == {new}
+        assert all(ids == {new} for ids in repairs._entities.values())
+        assert repairs.is_ignored(f"sensor_health_{new}_{HealthIssueType.UNAVAILABLE}")
+        assert not repairs.is_ignored(saved)
+        for monitor in monitors:
+            entity = self._entity()
+            entity.entity_id = new
+            monitor.check_health({new: entity})
+        assert one_ignored_repair()
+        assert not any("New sensor health issues" in r.message for r in caplog.records)
+
+    async def test_a_rename_before_the_first_check_leaves_other_warnings(
+        self, hass: HomeAssistant
+    ) -> None:
+        """After a restart nothing is known yet; that isn't "all is well"."""
+        other = self._entity()
+        other.entity_id = "binary_sensor.other_motion"
+        monitor, _ = self._monitors(hass)
+        monitor.check_health({self.SENSOR: self._entity(), other.entity_id: other})
+        before = {r.issue_id for r in self._repairs(hass)}
+        assert len(before) == 2
+
+        monitor, _ = self._monitors(hass)
+        new = "binary_sensor.renamed"
+        monitor.rename_entity(self.SENSOR, new)
+        monitor._sensor_repairs.rename_entity(self.SENSOR, new)
+        assert {r.issue_id for r in self._repairs(hass)} == before
+
+        # The first check moves the renamed sensor's.
+        renamed = self._entity()
+        renamed.entity_id = new
+        monitor.check_health({new: renamed, other.entity_id: other})
+        assert {
+            r.translation_placeholders["entity_id"] for r in self._repairs(hass)
+        } == {
+            new,
+            other.entity_id,
+        }
+
+    async def test_an_ignore_left_by_another_sensor_is_not_inherited(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Renamed to an id that a removed sensor once had."""
+        new = "binary_sensor.renamed"
+        monitor, _ = self._monitors(hass)
+        repairs = monitor._sensor_repairs
+        gone = self._entity()
+        gone.entity_id = new
+        monitor.check_health({new: gone})
+        ir.async_ignore_issue(hass, DOMAIN, self._repairs(hass)[0].issue_id, True)
+        repairs._ignored_issue_ids.add(f"sensor_health_{new}_unavailable")
+        monitor.check_health({self.SENSOR: self._entity()})
+
+        monitor.rename_entity(self.SENSOR, new)
+        repairs.rename_entity(self.SENSOR, new)
+
+        (repair,) = self._repairs(hass)
+        assert repair.translation_placeholders["entity_id"] == new
+        assert repair.dismissed_version is None
+        assert not repairs._ignored_issue_ids
+
+    async def test_a_warning_not_ignored_moves_to_the_new_id(
+        self, hass: HomeAssistant
+    ) -> None:
+        """One repair, under the new id, still not ignored (#1086)."""
+        monitors = self._monitors(hass)
+        monitors[0].check_health({self.SENSOR: self._entity()})
+        monitors[0].rename_entity(self.SENSOR, "binary_sensor.renamed")
+        monitors[0]._sensor_repairs.rename_entity(self.SENSOR, "binary_sensor.renamed")
+        (repair,) = self._repairs(hass)
+        assert repair.translation_placeholders["entity_id"] == "binary_sensor.renamed"
+        assert repair.dismissed_version is None
+
     @pytest.mark.parametrize(
         ("state", "input_type", "issue_type"),
         [

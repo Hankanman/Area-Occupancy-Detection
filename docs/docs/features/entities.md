@@ -42,7 +42,7 @@ The IDs below are the defaults in an English-language Home Assistant: the device
 *   **`sensor.<area_name>_presence_confidence` (Presence Confidence)**
     *   **State:** Numeric value (0.0 to 100.0)
     *   **Unit:** `%`
-    *   **Description:** Shows the probability calculated from strong presence indicators only (motion, media, appliances, doors, locks, windows, covers, power, sleep). This isolates the "hard evidence" of occupancy from environmental support.
+    *   **Description:** Shows the probability calculated from strong presence indicators only (motion, media, appliances, doors, locks, windows, covers, power, sleep, carried devices). This isolates the "hard evidence" of occupancy from environmental support.
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
 
@@ -67,6 +67,14 @@ The IDs below are the defaults in an English-language Home Assistant: the device
     *   **Description:** Shows the confidence score of the detected activity as a percentage.
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
+
+*   **`binary_sensor.<area_name>_carried_devices` (Carried devices)**
+    *   **State:** `on` while a ticked [Bermuda](../getting-started/works-well-with.md#bermuda) device has been in the area for 10 seconds, `off` otherwise. `unavailable` when none of the ticked devices has a working Area sensor. Just after a restart it can read `unknown` for a few seconds.
+    *   **Description:** Only there once a device is ticked, and removed when none is. It is extra evidence for the area, never evidence that it is empty.
+    *   **Device Class:** `occupancy`
+    *   **Attributes:**
+        *   `devices_here`: How many ticked devices are counted here.
+        *   `people_here`: Entity ids of the [people](https://www.home-assistant.io/integrations/person/) probably in the area, sorted; empty unless the area is occupied. Not kept in the recorder's history. A person is listed when a ticked device that has been there for 10 seconds uses one of their trackers, even a device whose Area sensor you added to the room by hand. Nobody is listed for a device several people share, or while they are out: any state but `home`, `unknown` or `unavailable`, so a named zone such as `Work` counts as out. With devices in different rooms, a person is listed only where one arrived last (if several arrived together, where the one with the highest device id is). A device back within 5 minutes in the room it last counted in hasn't newly arrived, so a phone left behind whose signal flickers doesn't take the name back.
 
 *   **`binary_sensor.<area_name>_sleeping` (Sleeping)**
     *   **State:** `on` / `off`
@@ -109,7 +117,7 @@ These entities provide insight into the internal calculations and are useful for
         *   `evidence`: Comma-separated list of active entity names.
         *   `no_evidence`: Comma-separated list of inactive entity names.
         *   `total`: Total number of entities.
-        *   `details`: Detailed information for each entity including probabilities and decay status.
+        *   `details`: Detailed information for each entity including probabilities and decay status. `decay_factor` is in steps of 0.1, so the list only changes when something worth showing does; the Decay sensor has the current level.
 
 *   **`sensor.<area_name>_sensor_health` (Sensor Health)**
     *   **State:** Number of current health issues (0 = all sensors healthy)
@@ -144,7 +152,7 @@ These entities provide insight into the internal calculations and are useful for
     *   **Description:** Indicates the progress of the probability decay when active. `0.0` means decay is not active. A value increasing towards `100.0` suggests decay is in progress. (100% likely corresponds to reaching the minimum probability limit or the configured decay window duration).
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
-    *   **Attributes:** `decaying`: the sensors now fading, each with its `id`, `decay` and `half_life`.
+    *   **Attributes:** `decaying`: the sensors now fading, each with its `id`, `decay` and `half_life` (excluded from the recorder; the state keeps the history).
 
 ## All Areas Aggregation Device
 
@@ -184,6 +192,7 @@ The "All Areas" device creates the following entities (using `all_areas` instead
     *   **Description:** How often anyone is in any included area at this time of the week, before considering current sensor evidence. Learned from the combined occupancy history of all included areas (each hourly analysis). Until the first analysis after startup, the highest area prior stands in.
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
+    *   **Attributes:** `areas`: each included area's priors. The floor sensors have it too. Excluded from the recorder; enable an area's own Prior Probability sensor to keep its history.
     *   **Use Case:** Useful for understanding overall occupancy patterns across your home.
 
 *   **`sensor.all_areas_decay_status` (All Areas Decay Status)**
@@ -192,6 +201,7 @@ The "All Areas" device creates the following entities (using `all_areas` instead
     *   **Description:** Average decay status across all areas. Indicates the overall progress of probability decay when activity decreases.
     *   **State Class:** `measurement`
     *   **Entity Category:** `diagnostic`
+    *   **Attributes:** `decaying`, as for the per-area sensor, with each entry's `area`. The floor sensors have it too. Excluded from the recorder.
     *   **Use Case:** Helps understand when overall occupancy is decreasing across multiple areas.
 
 *   **`sensor.all_areas_presence_confidence` (All Areas Presence Confidence)**

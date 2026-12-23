@@ -6,7 +6,10 @@ Built from an area's recorded occupied/clear state and its Detected activity:
 - occupied and ``idle``: an occupied suggestion with no activity;
 - clear: a clear suggestion.
 
-Runs shorter than ``MIN_RUN`` merge into their longer neighbour, so the
+Occupied and clear are settled first: a change shorter than ``MIN_RUN`` merges
+into its longer neighbour, so a short visit keeps a suggestion of its own
+(#1066). Each occupied run is then split by activity, where one shorter than
+``MIN_ACTIVITY_RUN`` merges into the longer activity beside it, so the
 household sees "Watching TV 19:40-22:15", not slivers. A suggestion is cut
 where a real tag already covers the time. Nothing here is stored: a
 suggestion becomes a tag only when it is accepted or corrected.
@@ -15,7 +18,7 @@ suggestion becomes a tag only when it is accepted or corrected.
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import itertools
@@ -24,7 +27,8 @@ from typing import Any, Final
 from .activity import NON_ACTIVITY_STATES
 from .tags import ACTIVITIES, Tag
 
-MIN_RUN: Final = timedelta(minutes=5)
+MIN_RUN: Final = timedelta(seconds=30)
+MIN_ACTIVITY_RUN: Final = timedelta(minutes=2)
 # Widest window suggested at once: the timeline's widest view is a day.
 MAX_SUGGEST_WINDOW: Final = timedelta(days=2)
 _NON_ACTIVITIES: Final = frozenset(a.value for a in NON_ACTIVITY_STATES)
@@ -88,25 +92,23 @@ def suggest_tags(
     if end <= start:
         return []
     now = now or end
+
+    def activity_label(when: datetime) -> tuple[bool, str | None]:
+        act = _value_at(activity, when)
+        return True, (act if act in ACTIVITIES and act not in _NON_ACTIVITIES else None)
+
     # (start, end, label); label is None where occupancy was unknown.
     runs: list[list[Any]] = []
-    points = _cuts((occupied, activity), start, end)
-    for a, b in itertools.pairwise(points):
-        occ = _value_at(occupied, a)
-        if occ is None:
-            label = None
-        elif not occ:
-            label = (False, None)
+    for a, b, occ in _absorb_short(
+        _runs(occupied, start, end, lambda when: _value_at(occupied, when)), MIN_RUN
+    ):
+        if occ:
+            # On its own, so an activity never merges into a clear stretch.
+            within = _runs(activity, a, b, activity_label)
+            runs += _absorb_short(within, MIN_ACTIVITY_RUN)
         else:
-            act = _value_at(activity, a)
-            act = act if act in ACTIVITIES and act not in _NON_ACTIVITIES else None
-            label = (True, act)
-        if runs and runs[-1][2] == label and runs[-1][1] == a:
-            runs[-1][1] = b
-        else:
-            runs.append([a, b, label])
+            runs.append([a, b, None if occ is None else (False, None)])
 
-    runs = _absorb_short(runs)
     out: list[Suggestion] = []
     covered = sorted((t.start, t.ends(now)) for t in tags)
     for a, b, label in runs:
@@ -127,18 +129,36 @@ def suggest_tags(
     return out
 
 
-def _absorb_short(runs: list[list[Any]]) -> list[list[Any]]:
-    """Merge runs shorter than MIN_RUN into their longer known neighbour.
+def _runs(
+    states: list[tuple[datetime, Any]],
+    start: datetime,
+    end: datetime,
+    label: Callable[[datetime], Any],
+) -> list[list[Any]]:
+    """``[start, end, label]`` over the window, one per change of label."""
+    runs: list[list[Any]] = []
+    for a, b in itertools.pairwise(_cuts((states,), start, end)):
+        value = label(a)
+        if runs and runs[-1][2] == value:
+            runs[-1][1] = b
+        else:
+            runs.append([a, b, value])
+    return runs
+
+
+def _absorb_short(runs: list[list[Any]], shortest: timedelta) -> list[list[Any]]:
+    """Merge runs shorter than ``shortest`` into their longer known neighbour.
 
     The shortest is merged first, so a sliver between two halves of one
-    activity joins them. Unknown stretches are never grown nor absorbed.
+    activity joins them. Unknown stretches are never grown nor absorbed. A run
+    that fills the whole period stays, however short.
     """
     runs = [r[:] for r in runs]
     while True:
         short = [
-            i for i, r in enumerate(runs) if r[2] is not None and r[1] - r[0] < MIN_RUN
+            i for i, r in enumerate(runs) if r[2] is not None and r[1] - r[0] < shortest
         ]
-        if not short:
+        if not short or len(runs) == 1:
             return runs
         i = min(short, key=lambda k: runs[k][1] - runs[k][0])
         neighbours = [

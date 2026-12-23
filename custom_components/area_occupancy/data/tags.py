@@ -31,7 +31,7 @@ from homeassistant.util import dt as dt_util
 from ..const import TAGS_STORE_KEY, TAGS_STORE_VERSION
 from .purpose import AreaPurpose
 
-# Per area; past this the oldest tags are dropped.
+# Per area; past this the oldest tags are dropped, accepted suggestions first.
 MAX_TAGS_PER_AREA: Final = 1000
 # Longest a single tag may run: a week covers a holiday away.
 MAX_TAG_DURATION: Final = timedelta(days=7)
@@ -591,9 +591,20 @@ class TagStore:
                     f"Overlaps the tag from {clash.start.isoformat()}",
                 )
             kept = sorted([*tags, *pieces], key=lambda t: t.start)
-            # At the cap the oldest go. If that's the tag being saved, say
-            # so rather than report it saved and drop it (#887).
-            dropped = {id(t) for t in kept[: max(len(kept) - MAX_TAGS_PER_AREA, 0)]}
+            # At the cap the oldest go, but accepted suggestions before any the
+            # household wrote: they only repeat what AOD said (#1066). If one
+            # to go is the tag being saved, say so rather than report it saved
+            # and drop it (#887).
+            new = {id(t) for t in (*pieces, saved)}
+            going = sorted(
+                kept,
+                key=lambda t: (
+                    t.source != SOURCE_ACCEPTED
+                    or id(t) in new
+                    or _overlaps(t, tag, now)
+                ),
+            )
+            dropped = {id(t) for t in going[: max(len(kept) - MAX_TAGS_PER_AREA, 0)]}
             # A combine also saves stretches it shares with older tags; they
             # sit in ``tags``, inside the new tag's span, so check every
             # dropped tag there too.
@@ -608,8 +619,7 @@ class TagStore:
                 )
             for other, _ in closed:
                 other.updated = now
-            tags = kept
-            areas[area_id] = tags[-MAX_TAGS_PER_AREA:]
+            areas[area_id] = [t for t in kept if id(t) not in dropped]
             await self._save(areas)
             return saved
 

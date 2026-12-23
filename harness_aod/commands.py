@@ -30,9 +30,6 @@ def cmd_verify(args: argparse.Namespace) -> int:
     else:
         if args.integrations is None:
             args.integrations = ["aod"]
-        # The checks read the history from the integration's database, and
-        # seeding it is seconds where living it is minutes.
-        args.seed_db = True
         instance = cli.build(args, args.available)
         print(f"\nstarting {instance.path} ...")
         instance.start()
@@ -170,7 +167,9 @@ def add(subparsers: Any, available: dict[str, Any]) -> None:
     check.add_argument(
         "--verbose", action="store_true", help="show the detail of passing checks too"
     )
-    check.set_defaults(func=cmd_verify)
+    # The history is lived through Home Assistant, a few minutes a day. Two
+    # days are enough to learn every prior (25 observed hours).
+    check.set_defaults(func=cmd_verify, days=2)
 
     shots = subparsers.add_parser(
         "shots", help="[aod] capture the documentation screenshots from an instance"

@@ -21,7 +21,7 @@ import yaml
 
 from custom_components.area_occupancy.const import DOMAIN, FLOOR_PLAN_STORE_KEY
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.neonplan import NEONPLAN_STORE_KEY
+from custom_components.area_occupancy.data.external_plan import NEONPLAN
 from custom_components.area_occupancy.data.plan_document import DOCUMENT_VERSION
 from custom_components.area_occupancy.panel import async_register_panel
 from custom_components.area_occupancy.service import (
@@ -32,6 +32,7 @@ from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
+from tests.test_data_external_plan import set_up
 
 MAC = "AA:BB:CC:11:22:33"
 SERIAL = "SN99887766"
@@ -178,7 +179,8 @@ def neon_file(hass: HomeAssistant, tmp_path: Path) -> Path:
     """Where NeonPlan would keep its plan on this home; not yet there."""
     hass.config.config_dir = str(tmp_path)
     (tmp_path / ".storage").mkdir(exist_ok=True)
-    return tmp_path / ".storage" / NEONPLAN_STORE_KEY
+    set_up(hass)
+    return tmp_path / ".storage" / NEONPLAN.store_key
 
 
 @pytest.fixture
@@ -224,6 +226,7 @@ def _expected(home: dict[str, str]) -> dict[str, Any]:
         "source": "aod",
         "revision": None,
         "neonplan_problem": None,
+        "nextfloor_problem": None,
         "units": {"length": "m", "area": "m2", "angle": "degrees"},
         "axes": {
             "x": "right on the plan",
@@ -478,7 +481,7 @@ def _neon(home: dict[str, str]) -> dict[str, Any]:
     return {
         "version": 1,
         "minor_version": 2,
-        "key": NEONPLAN_STORE_KEY,
+        "key": NEONPLAN.store_key,
         "data": {"revision": 7, "building": plan},
     }
 

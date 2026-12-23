@@ -7,12 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.area_occupancy.time_utils import (
-    from_db_utc,
-    to_db_utc,
-    to_local,
-    to_utc,
-)
+from custom_components.area_occupancy.time_utils import to_local, to_utc
 from homeassistant.util import dt as dt_util
 
 
@@ -40,18 +35,6 @@ class TestTimeUtils:
         assert out.tzinfo == dt_util.UTC
         # 12:00 in NY (winter, UTC-5) => 17:00 UTC
         assert out.hour == 17
-
-    def test_to_db_utc_returns_naive(self) -> None:
-        value = datetime(2025, 1, 1, 12, 0, 0, tzinfo=dt_util.UTC)
-        out = to_db_utc(value)
-        assert out.tzinfo is None
-        assert out == datetime(2025, 1, 1, 12, 0, 0)
-
-    def test_from_db_utc_returns_aware(self) -> None:
-        value = datetime(2025, 1, 1, 12, 0, 0)  # naive from DB
-        out = from_db_utc(value)
-        assert out.tzinfo == dt_util.UTC
-        assert out.hour == 12
 
     def test_to_local_uses_default_timezone(self, set_tz_america_new_york) -> None:
         value = datetime(2025, 1, 1, 12, 0, 0, tzinfo=dt_util.UTC)

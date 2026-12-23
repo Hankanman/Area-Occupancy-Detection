@@ -28,7 +28,7 @@ from .data.osm_outline import (
     remove_outline_from,
     set_outline_from,
 )
-from .panel_floor_plan import neonplan_is_source, plan_change, save_plan
+from .panel_floor_plan import external_refusal, plan_change, save_plan
 
 
 def _known(
@@ -65,10 +65,8 @@ async def _own_plan(
     """Whether AOD's own plan is the one drawn, so can take an outline."""
     if not _loaded(hass, connection, msg):
         return False
-    if await neonplan_is_source(hass):
-        connection.send_error(
-            msg["id"], "read_only", "The floor plan comes from NeonPlan 3D"
-        )
+    if refusal := await external_refusal(hass):
+        connection.send_error(msg["id"], "read_only", refusal)
         return False
     return True
 
@@ -189,7 +187,7 @@ async def ws_osm_remove(
     """Take OpenStreetMap's outline, and the anchor, off the plan."""
     if not _known(connection, msg, _REMOVE_SCHEMA):
         return
-    # Even while NeonPlan's plan is drawn: this only takes our own data away.
+    # Even while another tool's plan is drawn: this only takes our own data away.
     if not _loaded(hass, connection, msg):
         return
     async with plan_change(hass) as plan:

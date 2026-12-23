@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from custom_components.area_occupancy import panel_floor_plan
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.data.neonplan import NEONPLAN_STORE_KEY
+from custom_components.area_occupancy.data.external_plan import NEONPLAN
 from custom_components.area_occupancy.panel import async_register_panel, overview
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, floor_registry as fr
@@ -136,11 +136,13 @@ async def test_any_area_can_be_put_on_the_plan_and_taken_off(
     opening = (await call("/save_opening", opening=door))["result"]["opening"]
 
     # While NeonPlan's plan is the source, AOD's isn't changed.
-    from tests.test_data_neonplan import neonplan_store  # noqa: PLC0415
+    from tests.test_data_external_plan import neonplan_store, set_up  # noqa: PLC0415
+
+    set_up(hass)
 
     storage = tmp_path / ".storage"
     storage.mkdir(exist_ok=True)
-    neon_file = storage / NEONPLAN_STORE_KEY
+    neon_file = storage / NEONPLAN.store_key
     _ = neon_file.write_text(json.dumps(neonplan_store()))
     reply = await call("/delete_room", room_id="room")
     assert reply["error"]["code"] == "read_only"

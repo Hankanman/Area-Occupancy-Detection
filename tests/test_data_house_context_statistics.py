@@ -92,8 +92,8 @@ async def test_held_hours_are_written_before_a_newer_one(
     10:00 hour, the watermark would already be past it.
     """
     context = HouseContext(hass, "entry")
-    context._sums = {}  # the sums are known: the recorder is ready  # noqa: SLF001
-    context._pending[utc(2026, 12, 1, 9)] = {  # noqa: SLF001
+    context.book.sums = {}  # the sums are known: the recorder is ready
+    context.book.pending[utc(2026, 12, 1, 9)] = {
         COUNTED: 3600.0,
         ROOMS_OCCUPIED: 3600.0,
         ANYONE_HOME: 3600.0,

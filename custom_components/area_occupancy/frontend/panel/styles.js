@@ -6,7 +6,7 @@
 // the user's theme. This module only covers what HA has no element for:
 //
 //   hostStyle       page background, base typography
-//   appBarStyle     tabs in the app bar's sub-row (as Developer tools does)
+//   appBarStyle     tabs in the app bar's title slot, beside the menu button
 //   layoutStyle     content column and card grid, narrow variant
 //   occupancyStyle  probability meter, status label, drivers list, states
 //   fallbackStyle   a plain look for HA elements that are not defined yet
@@ -53,9 +53,10 @@ export const hostCss = `
 a { color: var(--primary-color, #009ac7); }
 `;
 
-// Tabs live in ha-top-app-bar-fixed's "subRow" slot. These are the exact
-// overrides HA's Developer tools page (ha-panel-tools) applies there: the
-// indicator and active text take the app-bar text colour, no track line.
+// The page's tabs stand in ha-top-app-bar-fixed's "title" slot, beside the
+// menu button: a title would only repeat the sidebar, and cost a row. The
+// colours are those HA's Developer tools page (ha-panel-tools) gives its tabs:
+// the indicator and active text take the app-bar text colour, no track line.
 // A tab holding an <a href> (for deep links) gets its padding from the link
 // so the whole tab is clickable.
 export const appBarCss = `
@@ -63,6 +64,13 @@ ha-tab-group {
   --ha-tab-active-text-color: var(--app-header-text-color, white);
   --ha-tab-indicator-color: var(--app-header-text-color, white);
   --ha-tab-track-color: transparent;
+}
+/* As tall as the bar, whatever line height the title slot hands down, so the
+   indicator lies on the bar's lower edge */
+.page-tabs { min-width: 0; font-size: var(--ha-font-size-m, 14px); line-height: normal; }
+.page-tabs ha-tab-group-tab::part(base) {
+  height: calc(var(--header-height, 56px) - 2px); /* 2px of indicator */
+  padding-block: 0;
 }
 ha-tab-group-tab:has(> a)::part(base) { padding: 0; }
 ha-tab-group-tab > a {
@@ -212,6 +220,19 @@ export const occupancyCss = `
   gap: var(--ha-space-3, 12px);
   margin-bottom: var(--ha-space-3, 12px);
 }
+/* Who is probably here (#503): beside the figure, in height it already has */
+.summary .people {
+  flex: 1;
+  min-width: 0;
+  margin-inline: var(--ha-space-2, 8px);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.summary .people:empty { visibility: hidden; }
 .activity {
   display: flex;
   align-items: center;
@@ -384,22 +405,15 @@ export const fallbackCss = `
 ha-top-app-bar-fixed:not(:defined) { display: block; }
 ha-top-app-bar-fixed:not(:defined) > [slot="title"] {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   height: var(--header-height, 56px);
-  padding-inline-start: var(--ha-space-6, 24px);
-  background: var(--app-header-background-color, #fff);
-  color: var(--app-header-text-color, #141414);
-  font-size: var(--ha-font-size-xl, 20px);
-}
-ha-top-app-bar-fixed:not(:defined) > [slot="navigationIcon"],
-ha-top-app-bar-fixed:not(:defined) > [slot="actionItems"] { display: none; }
-ha-top-app-bar-fixed:not(:defined) > [slot="subRow"] {
-  display: flex;
   overflow-x: auto;
   background: var(--app-header-background-color, #fff);
   color: var(--app-header-text-color, #141414);
   border-bottom: var(--app-header-border-bottom, 1px solid var(--divider-color, #0000001f));
 }
+ha-top-app-bar-fixed:not(:defined) > [slot="navigationIcon"],
+ha-top-app-bar-fixed:not(:defined) > [slot="actionItems"] { display: none; }
 ha-tab-group-tab:not(:defined) { display: block; padding: 1em 1.5em; opacity: .8; }
 ha-tab-group-tab:not(:defined)[active] { opacity: 1; box-shadow: inset 0 -2px 0 currentColor; }
 ha-tab-group-tab:not(:defined) > a { padding: 0; }

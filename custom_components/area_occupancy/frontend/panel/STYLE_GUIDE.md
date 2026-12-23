@@ -114,8 +114,7 @@ the gap in the companion app. Register the panel with
 
 ```html
 <ha-top-app-bar-fixed>                       <!-- add narrow when narrow -->
-  <div slot="title">Occupancy</div>
-  <ha-tab-group slot="subRow">
+  <ha-tab-group slot="title" class="page-tabs">
     <ha-tab-group-tab slot="nav" panel="overview" active>Overview</ha-tab-group-tab>
     <ha-tab-group-tab slot="nav" panel="learning">Learning</ha-tab-group-tab>
   </ha-tab-group>
@@ -136,6 +135,8 @@ the gap in the companion app. Register the panel with
 - A menu button appears on its own when the sidebar is hidden or the screen
   is narrow. Put toolbar buttons in `slot="actionItems"` (`ha-icon-button`
   with `.path` or `ha-button`).
+- The page tabs take the `title` slot: the sidebar already names the page, so
+  a title row would only cost height. `.page-tabs` fits them to the bar.
 - Tabs follow Developer tools: the indicator and active text use
   `--app-header-text-color`, inactive tabs are dimmed, no track line. For
   deep links, wrap the label in `<a href="/area-occupancy/learning">`; the
@@ -180,6 +181,26 @@ the host (see the code above) and on `ha-top-app-bar-fixed`. The CSS then:
 - shrinks the drivers' evidence meters to 40px.
 
 The grid drops to one column on its own; that doesn't depend on `narrow`.
+
+### Bottom sheets
+
+On a narrow screen a list or a dialog goes in HA's `ha-bottom-sheet`, through
+`phone-sheet.js`: it is registered on a custom panel page loaded cold (checked
+in 2027.1), modal, and brings Escape, the tap outside, a swipe down, the safe
+area and reduced motion.
+
+- Use it only when `useSheets()` says so; otherwise keep the wide layout. HA's
+  elements aren't a public API.
+- Add a close button of our own, and focus it on `after-show`, not a text box.
+- Its height stops at `70dvh`. Scroll an element inside it
+  (`overflow-y: auto; overscroll-behavior: contain`), under a sticky heading.
+- It is modal, so nothing under it can be pressed or dragged to. To work on the
+  page behind, close it and leave a fixed bar saying what's going on.
+- Make what's in it `inert` while it slides up (and for 400 ms at least), or
+  the second tap of a double tap picks whatever arrives under the finger.
+- Keep as much room under the page as a fixed bar is high: measure it.
+- Don't move an open sheet in the DOM: it stops being modal. Return focus once
+  it has `closed`, as the page takes none before.
 
 ### Touch and hover
 
@@ -434,14 +455,32 @@ but a change to the plan itself:
 - The mode's way out is **Done**, first in the row.
 - The frame takes the rooms of all floors plus `MARGIN`, the same in every
   mode but drawing a room (`DRAW_MARGIN`, the one allowed resize), and is scaled to the space, at most `MAX_SCALE`. Under `STACK` px
-  wide it stacks and the page scrolls; the picked thing's controls stick to
-  the foot.
+  wide, or on a phone on its side, it stacks and the page scrolls; the picked
+  thing's controls stick to the foot.
+- Unzoomed the whole frame always shows: there is no smallest scale. Stacked,
+  it ends within the screen with the page at the top, measured against the
+  small viewport (`svh`) and the safe area, so a collapsing address bar moves
+  nothing (`floor-plan-zoom.js`).
+- Zoom is a larger CSS `zoom` on the floors and a scroll of their boxes, so
+  pointer maths reads the plan's own box. It is kept as a place in metres:
+  redraws, floors and modes show the same spot; leaving the tab forgets it.
+  Stacked and zoomed, the box grows downwards with the plan, as it is pinched,
+  up to what the screen has below it and never under the buttons' 144px. While
+  fingers are down the point between them stays put, even if that leaves room
+  under a plan cut off above. Once a pinch or wheel zoom settles, the plan
+  slides over that room in 180ms (at once with reduced motion; a finger stops
+  it). Buttons, keys and double tap go straight there, and panning can't reach it.
+  A second finger or a pan is never a tap, a hold or a drag. Zoom buttons are
+  44px, hidden with a mouse on a wide screen until zoomed.
 - The skeleton is built once and only its parts are redrawn, so the column's
   scroll and the slotted content survive.
 - Anything that settles after first paint needs a fixed box (the tabs'
   `ha-icon`s): `.floors` is observed, but the plan shouldn't have to jump.
 - Names are never under 14px on screen, states never under 12px: drop the
-  state, then shorten the name (`floor-plan-labels.js`).
+  state, then shorten the name (`floor-plan-labels.js`). Stacked or by touch,
+  a name with no space even for that is left out (the room keeps its
+  accessible name), and crowded icons shrink to 20px, without their readings,
+  sharing the reach between them.
 - Icons keep off a room's name: the label moves first, then drops its figure;
   only then are icons drawn aside, to a free place in their own room, never
   while placing. No stored position changes. A name still covered is drawn

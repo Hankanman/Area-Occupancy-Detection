@@ -8,6 +8,7 @@
 // is), and a name still covered is drawn again above them, with a halo of the
 // room's colour.
 
+import { sizeIcons, tight } from "./floor-plan-zoom.js";
 import { escape, PX_PER_M } from "./floor-plan-shared.js";
 
 /** An icon's radius on screen (px), with a little air round it. */
@@ -28,7 +29,7 @@ const hits = ([x, y], w, h, icon) =>
   Math.hypot(Math.max(Math.abs(icon.x - x) - w / 2, 0), Math.max(Math.abs(icon.y - y) - h / 2, 0)) < icon.r;
 
 /** The points of a grid over a room's box, nearest first by `far`. */
-function places(points, [w, h], step, far) {
+export function places(points, [w, h], step, far) {
   const xs = points.map((p) => p[0]);
   const ys = points.map((p) => p[1]);
   const spots = [];
@@ -38,7 +39,21 @@ function places(points, [w, h], step, far) {
   return spots.sort((a, b) => far(a) - far(b));
 }
 
-const within = ([x, y], w, h, points) =>
+/** Whether a wall runs through a box: its corners alone miss a U's notch. */
+export function walled(points, [x0, y0, x1, y1]) {
+  return points.some(([ax, ay], i) => {
+    const [bx, by] = points[(i + 1) % points.length];
+    let [from, to] = [0, 1];
+    for (const [p, q] of [[ax - bx, ax - x0], [bx - ax, x1 - ax], [ay - by, ay - y0], [by - ay, y1 - ay]]) {
+      if (p === 0 && q <= 0) return false;
+      if (p < 0) from = Math.max(from, q / p);
+      else if (p > 0) to = Math.min(to, q / p);
+    }
+    return from < to;
+  });
+}
+
+export const within = ([x, y], w, h, points) =>
   [-1, 1].every((i) => [-1, 1].every((j) => inside([x + (i * w) / 2, y + (j * h) / 2], points)));
 
 /**
@@ -81,20 +96,23 @@ export function layoutLabels(el) {
       plan.dataset.scale,
       Boolean(el.devices),
       devices.map((node) => [node.dataset.device, node.style.left, node.style.top, Boolean(node.querySelector(".badge"))]),
+      tight(el),
       groups.map((group) => [group.querySelector(".detail")?.textContent, group.getAttribute?.("class")]),
     ]);
     if (plan._laid === laid) continue;
     plan._laid = laid;
     const unzoom = 1 / (Number(plan.dataset.scale) || 1);
     const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
-    const icons = devices.flatMap((node) => {
+    // Before the names, which keep clear of the icons as they're drawn.
+    const sizes = sizeIcons(devices, 1 / unzoom, tight(el));
+    const icons = devices.flatMap((node, i) => {
       node.style.marginBlockStart = node.style.marginInlineStart = "";
       const [x, y] = [parseFloat(node.style.left), parseFloat(node.style.top)];
-      const icon = { node, x, y, r: ICON * unzoom };
+      const icon = { node, x, y, r: ICON * unzoom * sizes[i] };
       // A reading hangs under its icon, wider than it, and covers a name just
       // as well: three circles along it.
       const reading = [-14, 0, 14].map((dx) => ({ node, x: x + dx * unzoom, y: y + 24 * unzoom, r: 10 * unzoom }));
-      return node.querySelector(".badge") ? [icon, ...reading] : [icon];
+      return node.querySelector(".badge") && !node.classList?.contains("cramped") ? [icon, ...reading] : [icon];
     });
     let above = "";
     for (const group of groups) {
@@ -104,7 +122,10 @@ export function layoutLabels(el) {
     }
     const names = plan.querySelector?.("svg.names");
     if (names) names.innerHTML = above;
+    // Where the icons ended up, for what else keeps clear of them (#1076).
+    plan._icons = icons;
   }
+  el._labelsLaid?.(el);
 }
 
 /** The name, cut with an ellipsis until it takes no more than `most`. */
@@ -137,6 +158,15 @@ function label(el, group, room, points, [lx, ly], unzoom, icons) {
   const alone = { w: (plain + 4) * size, h: 18 * size };
   const home = (box) => [lx, ly + (box === both ? 3 : 1)];
   const roomy = detail && name.textContent === full && both.w <= across && both.h <= tall;
+  // Read from a phone, a name cut to a letter or two says less than the colour
+  // does: it comes back as the room is zoomed. The room keeps its accessible name.
+  const lost = tight(el) && name.textContent !== full && (name.textContent.replace("…", "").length < 3 || plain * size > across || alone.h > tall);
+  name.style.display = lost ? "none" : "";
+  group._box = null;
+  if (lost) {
+    if (detail) detail.style.display = "none";
+    return "";
+  }
   let box = roomy ? both : alone;
   const step = STEP * unzoom;
   let at = freeSpot(points, home(box), box.w, box.h, icons, step);
@@ -149,6 +179,7 @@ function label(el, group, room, points, [lx, ly], unzoom, icons) {
     if (!el.devices) clearOff(points, { at, w: box.w, h: box.h }, icons, step);
   }
   const [x, y] = at;
+  group._box = { x, y, w: box.w, h: box.h };
   const baseline = y - box.h / 2 + 13 * size;
   name.setAttribute("x", x);
   name.setAttribute("y", baseline);
@@ -185,7 +216,34 @@ export function layoutTiles(el) {
     const [name, state, pct, mark] = [".name", ".state", ".pct", ".top > ha-icon"].map((s) => tile.querySelector(s));
     const extras = [state, pct, mark].filter(Boolean);
     for (const node of extras) node.hidden = false;
+    if (name) name.hidden = false;
     if (state && (state.scrollWidth > state.clientWidth || tile.scrollHeight > tile.clientHeight + 2)) state.hidden = true;
     for (const node of [mark, pct]) if (node && name && name.scrollWidth > name.clientWidth) node.hidden = true;
+    // Cut to nothing that can be read: the colour says it, the label stays.
+    if (tight(el) && name && name.scrollWidth > name.clientWidth && (name.clientWidth < 3 * 9 * (Number(tile.closest(".plan")?.style.getPropertyValue("--unzoom")) || 1) || tile.scrollHeight > tile.clientHeight + 2)) name.hidden = true;
+    fitStairs(tile);
   }
+}
+
+/**
+ * The line naming what's up or down the stairs, never cut in a word (#1013):
+ * one line, else wrapped, else the first name and how many more, else the
+ * icon alone. Its title and the tile's description keep every name.
+ */
+function fitStairs(tile) {
+  const line = tile.querySelector(".stairs");
+  const text = line?.querySelector("span");
+  if (!text) return;
+  const { full, first, more } = text.dataset;
+  for (const words of Number(more) ? [full, `${first} +${more}`] : [full]) {
+    text.textContent = words;
+    line.classList.remove("wrap");
+    if (text.scrollWidth <= text.clientWidth) return;
+    // A second line only where the tile has the height for it.
+    const most = Math.max(tile.scrollHeight, tile.clientHeight + 2);
+    line.classList.add("wrap");
+    if (text.scrollWidth <= text.clientWidth && tile.scrollHeight <= most) return;
+  }
+  line.classList.remove("wrap");
+  text.textContent = "";
 }

@@ -6,22 +6,23 @@ every tick. Completed hours go to Home Assistant's long-term statistics
 window back to compute the prior (:func:`priors_from_hours`).
 
 Statistics start from a seed: the first analysis asks the caller's seed for
-the history so far (computed in a throwaway database by
-:mod:`..database_seed`, from a copy of the old database on the upgrade or
-from the recorder otherwise), so the prior read from statistics equals the
-database's at that moment, and live accumulation carries on from there.
-This module never reads a database itself.
+the history so far (from the recorder, :mod:`..recorder_seed`), and live
+accumulation carries on from there.
 
 Until an area's statistics are ready (the running sums read back from the
-recorder, and the area seeded), completed hours wait in memory; the seed
-replaces them, since it holds the same hours.
+recorder, and the area seeded), completed hours wait; the seed replaces
+them, since it holds the same hours. A seed is marked as unfinished before
+it is written and as done once it is seen in the recorder, so one cut short
+is written again, whole. An area whose rows are gone is seeded again too.
 
 The zones ("All Areas" and each floor, #557) use the same class, keyed by
 zone, with their own Store.
 
-Only the hour in progress is kept in a JSON Store; everything else lives in
-the recorder, which is also where the running sums are read back from, so a
-Store saved a little behind the recorder can't make a sum go backwards.
+Only the hour in progress and the hours the recorder hasn't been seen to
+hold are kept in a JSON Store; everything else lives in the recorder, which
+is also where the running sums are read back from
+(:class:`.statistics_store.HourBook`), so a Store saved a little behind the
+recorder can't make a sum go backwards.
 """
 
 from __future__ import annotations
@@ -33,7 +34,6 @@ import hashlib
 import logging
 from typing import Any, Final, cast
 
-from homeassistant.components.recorder import get_instance
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
@@ -45,19 +45,17 @@ from .occupancy_statistics import (
     HourTotals,
     PriorsFromHours,
     hour_start,
+    merge_hours,
     priors_from_hours,
+    seed_cutoff,
 )
+from .statistics_store import HourBook, prior_series, prior_values
 
 _LOGGER = logging.getLogger(__name__)
 
 STORE_VERSION: Final = 1
 STORE_KEY_PREFIX: Final = f"{DOMAIN}.prior_statistics"
 ZONE_STORE_KEY_PREFIX: Final = f"{DOMAIN}.zone_statistics"
-# Completed hours kept while an area's statistics aren't ready. The first
-# analysis runs within minutes of startup, so this is only reached when
-# the recorder keeps failing; the seed (or the next restart) fills the gap
-# from the database.
-MAX_PENDING_HOURS: Final = 48
 
 # Given now: the completed hours so far, and the hour in progress.
 PriorSeed = Callable[[datetime], Awaitable[tuple[HourlyTotals, HourTotals]]]
@@ -144,23 +142,25 @@ def recorder_ready(hass: HomeAssistant) -> bool:
     return "recorder" in hass.config.components
 
 
+def warn_lost(area_name: str, what: str) -> None:
+    """Say that statistics vanished; once, as the area is then seeded again."""
+    _LOGGER.warning(
+        "Statistics of %s in area %s are missing from the recorder (cleared in "
+        "Developer tools, say, or its database was replaced); learning again "
+        "from the recorder's history",
+        what,
+        area_name,
+    )
+
+
 @dataclass
-class AreaSeries:
+class AreaSeries(HourBook[str, HourTotals]):
     """One area's statistics state."""
 
     accumulator: HourAccumulator = field(default_factory=HourAccumulator)
-    # Set once the database history has been replayed into statistics.
-    seeded: bool = False
-    # Running sums and last hour written, read back from the recorder;
-    # ``None`` until then.
-    sums: dict[str, float] | None = None
-    last_written: datetime | None = None
-    pending: HourlyTotals = field(default_factory=dict)
-
-    @property
-    def ready(self) -> bool:
-        """Whether completed hours can go straight to the recorder."""
-        return self.seeded and self.sums is not None
+    # A seed was started and not seen to finish (or the area was purged):
+    # whatever rows there are get replaced.
+    unfinished: bool = False
 
 
 class PriorStatistics:
@@ -188,6 +188,15 @@ class PriorStatistics:
         # Each area's statistics key (its area id), which the Store is keyed
         # by so a rename keeps the hour in progress (#892).
         self._keys: dict[str, str] = {}
+        # Areas removed or purged: their old rows may still be there.
+        self._removed: set[str] = set()
+
+    def _area(self, area_name: str, stat_key: str) -> AreaSeries:
+        """An area's state, new if it has none."""
+        self._keys[area_name] = stat_key
+        return self._series.setdefault(
+            area_name, AreaSeries(unfinished=stat_key in self._removed)
+        )
 
     def series(self, area_name: str) -> AreaSeries | None:
         """An area's state, if it has any."""
@@ -213,9 +222,13 @@ class PriorStatistics:
             # Downtime isn't observed time: the first tick after a restart
             # sets the state and credits nothing (#891).
             restored.last_tick = None
-            self._series[name] = AreaSeries(
-                accumulator=restored, seeded=data.get("seeded") is True
+            series = AreaSeries(
+                accumulator=restored,
+                seeded=data.get("seeded") is True,
+                unfinished=data.get("unfinished") is True,
             )
+            series.restore(data, lambda raw: HourAccumulator.from_dict(raw).current)
+            self._series[name] = series
 
     async def async_save(self) -> None:
         """Save the hours in progress and seeded flags."""
@@ -225,6 +238,8 @@ class PriorStatistics:
                     self._keys.get(name, name): {
                         "accumulator": series.accumulator.to_dict(),
                         "seeded": series.seeded,
+                        "unfinished": series.unfinished,
+                        **series.saved(HourTotals._asdict),
                     }
                     for name, series in self._series.items()
                 }
@@ -242,32 +257,20 @@ class PriorStatistics:
         max_gap_seconds: float,
     ) -> None:
         """Record one tick, writing (or holding) any hour it completed."""
-        self._keys[area_name] = stat_key
-        series = self._series.setdefault(area_name, AreaSeries())
+        series = self._area(area_name, stat_key)
         done = series.accumulator.observe(
             now, occupied=occupied, observed=observed, max_gap_seconds=max_gap_seconds
         )
         if not done:
             return
+        series.hold(done, merge_hours)
         if series.ready and recorder_ready(self.hass):
-            self._write(series, stat_key, area_name, done)
-            return
-        series.pending.update(done)
-        for hour in sorted(series.pending)[:-MAX_PENDING_HOURS]:
-            del series.pending[hour]
-
-    def _write(
-        self, series: AreaSeries, stat_key: str, area_name: str, hours: HourlyTotals
-    ) -> None:
-        """Queue hours later than the last one written."""
-        last = series.last_written
-        new = {h: v for h, v in hours.items() if last is None or h > last}
-        if not new:
-            return
-        series.sums = statistics_store.write_hours(
-            self.hass, stat_key, area_name, new, series.sums or {}
-        )
-        series.last_written = max(new)
+            series.send(
+                self.hass,
+                prior_series(stat_key, area_name),
+                prior_values,
+                series.accumulator.hour,
+            )
 
     async def async_prepare(
         self,
@@ -276,34 +279,41 @@ class PriorStatistics:
         now: datetime,
         seed: PriorSeed,
     ) -> None:
-        """Make an area's statistics ready: read the sums, seed once, flush.
+        """Make an area's statistics ready: read the rows, seed if need be, flush.
 
         Args:
             area_name: The area.
             stat_key: The area's statistics key (its area id).
             now: The time of the analysis.
             seed: Returns the history so far; only called when the area
-                hasn't been seeded.
+                hasn't been seeded, or has lost rows since.
         """
-        self._keys[area_name] = stat_key
         if not recorder_ready(self.hass):
             return
-        series = self._series.setdefault(area_name, AreaSeries())
-        if series.sums is None:
-            (
-                series.last_written,
-                series.sums,
-            ) = await statistics_store.async_last_written(self.hass, stat_key)
-            if series.last_written is not None:
-                # Statistics exist, so the area was seeded, even if the
-                # Store that said so was lost.
-                series.seeded = True
-        if not series.seeded:
+        series = self._area(area_name, stat_key)
+        spec = prior_series(stat_key, area_name)
+        found = await series.async_read_back(self.hass, spec)
+        if found is None or self._series.get(area_name) is not series:
+            return
+        if series.unfinished and series.landed(spec, found):
+            await self._async_seeded(series, area_name, stat_key)
+            if self._series.get(area_name) is not series:
+                return
+        # Every hour has a row in all of an area's series, so one without
+        # any beside the others was lost, or never written.
+        partial = bool(found) and len(found) < len(spec)
+        lost = partial or series.never_seeded(found) or bool(series.lost(spec, found))
+        if lost and series.seeded:
+            warn_lost(area_name, "the prior")
+        if series.unfinished or lost:
             await self._async_seed(series, area_name, stat_key, now, seed)
             return
-        if series.pending:
-            self._write(series, stat_key, area_name, series.pending)
-            series.pending = {}
+        # Statistics exist, so the area was seeded, even if the Store that
+        # said so was lost.
+        series.seeded = True
+        await series.async_flush(
+            self.hass, spec, found, prior_values, series.accumulator.hour
+        )
 
     async def _async_seed(
         self,
@@ -313,7 +323,9 @@ class PriorStatistics:
         now: datetime,
         seed: PriorSeed,
     ) -> None:
-        """Write the seed's history into statistics, once."""
+        """Write the seed's history into statistics, in place of any there."""
+        series.seeded, series.unfinished = False, True
+        now = seed_cutoff(series.accumulator.last_tick, now)
         current_hour = hour_start(now)
         # The live totals at the seed's cut-off: ticks counted while it
         # loads are kept on top of it, not lost.
@@ -322,6 +334,11 @@ class PriorStatistics:
         if self._series.get(area_name) is not series:
             # The area was removed or purged while the history loaded.
             return
+        # Saved before anything is written, so if that is cut short the next
+        # start knows the rows there are only part of it.
+        await self.async_save()
+        if self._series.get(area_name) is not series:
+            return
         completed = {h: v for h, v in hours.items() if h < current_hour}
         # Hours held while not seeded: those up to the cut-off are the
         # seed's; any completed since are live, after it.
@@ -329,19 +346,30 @@ class PriorStatistics:
         completed.update(
             series.accumulator.hand_over(current_hour, current, before, rolled)
         )
-        series.sums = statistics_store.write_hours(
-            self.hass, stat_key, area_name, completed, series.sums or {}
-        )
-        if completed:
-            series.last_written = max(completed)
         series.pending = {}
-        series.seeded = True
-        await get_instance(self.hass).async_block_till_done()
-        _LOGGER.info(
-            "Prior statistics for area %s seeded: %d hours",
-            area_name,
-            len(completed),
-        )
+        if not await series.async_replace(
+            self.hass,
+            prior_series(stat_key, area_name),
+            {hour: prior_values(totals) for hour, totals in completed.items()},
+        ):
+            _LOGGER.warning(
+                "The seed for area %s hasn't reached the recorder yet; checking "
+                "again at the next analysis",
+                area_name,
+            )
+            return
+        await self._async_seeded(series, area_name, stat_key)
+
+    async def _async_seeded(
+        self, series: AreaSeries, area_name: str, stat_key: str
+    ) -> None:
+        """Note that an area's seed is complete, once it's in the recorder."""
+        if self._series.get(area_name) is not series:
+            return
+        series.seeded, series.unfinished = True, False
+        self._removed.discard(stat_key)
+        await self.async_save()
+        _LOGGER.info("Prior statistics for area %s seeded", area_name)
 
     async def async_priors(
         self, area_name: str, stat_key: str, now: datetime, days: int
@@ -356,15 +384,20 @@ class PriorStatistics:
         current = series.accumulator.current
         # An hour that just completed is queued, not yet committed: wait for
         # the recorder so the read includes it (#893).
-        await statistics_store.async_recorder_settled(self.hass)
+        _ = await statistics_store.async_recorder_settled(self.hass)
         hours = await statistics_store.async_read_hours(
             self.hass, stat_key, hour_start(window_start)
         )
+        if self._series.get(area_name) is not series:
+            return None  # Removed or purged meanwhile.
+        # Anything it still hasn't got is counted from here.
+        hours = {**series.pending, **hours}
         return priors_from_hours(hours, window_start, now, current)
 
     def remove(self, area_name: str, stat_key: str) -> None:
         """Forget an area and delete its statistics (the area was removed)."""
         _ = self._series.pop(area_name, None)
         _ = self._keys.pop(area_name, None)
+        self._removed.add(stat_key)
         if recorder_ready(self.hass):
             statistics_store.clear(self.hass, stat_key)
