@@ -48,7 +48,7 @@ class Link:
     openings: tuple[str, ...]
 
 
-def _contains(points: list[list[float]], x: float, z: float) -> bool:
+def contains(points: list[list[float]], x: float, z: float) -> bool:
     """Whether the point is inside the outline (even-odd)."""
     inside = False
     j = len(points) - 1
@@ -140,7 +140,7 @@ def _beyond(
     for step in range(1, steps + 1):
         x, z = cx - nx * step * _STEP, cz - nz * step * _STEP
         for other in others:
-            if _contains(other["points"], x, z):
+            if contains(other["points"], x, z):
                 return other
     return None
 
