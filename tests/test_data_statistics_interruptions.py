@@ -25,6 +25,7 @@ from custom_components.area_occupancy.data.likelihood_statistics import (
     BinaryHour,
     NumericHour,
     SensorHours,
+    merge_sensor_hours,
 )
 from custom_components.area_occupancy.data.occupancy_statistics import (
     HourlyTotals,
@@ -982,6 +983,104 @@ async def test_an_hour_the_recorder_failed_to_take_still_counts(
     assert priors.observed_seconds == 3600
     assert found is not None
     assert found[DOOR]["prob_given_true"] == pytest.approx(1 / 6, abs=0.03)
+
+
+# --- One record of a numeric hour, whole ---
+
+
+def test_two_parts_of_an_hour_below_zero_add_up():
+    a = SensorHours(60.0, {}, {CO2: NumericHour(1, -5, 25, 1, -1, 1)})
+    b = SensorHours(60.0, {}, {CO2: NumericHour(1, -7, 49, 1, -2, 4)})
+    assert merge_sensor_hours(a, b).numeric[CO2] == (2, -12, 74, 2, -3, 5)
+
+
+@pytest.mark.parametrize("held_samples", [2, 100])
+async def test_the_record_with_more_samples_is_kept_whole(
+    recorder_mock: Recorder, hass: HomeAssistant, held_samples: int
+):
+    """Frost: a sum nearer zero can be the later one."""
+    stats = SensorStatistics(hass, "entry")
+    learn = LearnableSensors({}, [CO2])
+    await stats.async_prepare("A", "a", learn, T0, Seed(1).sensors)
+    # Written part way through the hour by a clock that was ahead, so the
+    # rest of the hour waits for the analysis.
+    kinds = ("occupied_count", "occupied_sum", "occupied_squares")
+    held = dict(zip(kinds, (held_samples, -50.0, 1250.0), strict=True))
+    series = {kind: SENSOR_SERIES[(CO2, kind)] for kind in kinds}
+    _ = store.write_series(hass, series, {T0: held}, {})
+    state = stats.area("A")
+    assert state is not None
+    state.last_written = T0 + H
+    for minute in range(61):
+        stats.observe(
+            "A",
+            "a",
+            T0 + minute * M,
+            occupied=True,
+            binary={},
+            numeric={CO2: {0: -25.0, 1: -24.0, 2: 29.0}.get(minute, 0.0)},
+            max_gap_seconds=600,
+        )
+    await stats.async_prepare("A", "a", learn, T0 + H + M, Seed().sensors)
+    assert not state.pending
+    rows = await async_series_rows(hass, series)
+    found = {kind: rows[kind][T0][0] for kind in kinds}
+    counted = dict(zip(kinds, (4.0, -20.0, 625.0 + 576.0 + 841.0), strict=True))
+    assert found == (held if held_samples == 100 else counted)
+
+
+async def test_a_sensor_reading_not_a_number_counts_for_nothing(
+    recorder_mock: Recorder, hass: HomeAssistant
+):
+    """Added up, it would spoil its hour, and the hour never be seen written."""
+    stats = SensorStatistics(hass, "entry")
+    learn = LearnableSensors({}, [CO2])
+    await stats.async_prepare("A", "a", learn, T0, Seed(1).sensors)
+    for minute in range(65):
+        stats.observe(
+            "A",
+            "a",
+            T0 + minute * M,
+            occupied=True,
+            binary={},
+            numeric={CO2: float("nan") if minute % 2 else 20.0},
+            max_gap_seconds=600,
+        )
+    await stats.async_prepare("A", "a", learn, T0 + H + 5 * M, Seed().sensors)
+    state = stats.area("A")
+    assert state is not None
+    assert not state.pending
+    rows = await async_series_rows(hass, SENSOR_SERIES)
+    assert rows[(CO2, "occupied_sum")][T0][0] == 20.0
+
+
+# --- Purged while it is being read ---
+
+
+async def test_purged_while_its_statistics_are_read(
+    recorder_mock: Recorder, hass: HomeAssistant
+):
+    """What was counted before the purge isn't learned from after it."""
+    stats, sensors = PriorStatistics(hass, "entry"), SensorStatistics(hass, "entry")
+    await analyse(stats, T0, Seed(48))
+    await sensors.async_prepare("A", "a", SENSORS, T0, Seed(48).sensors)
+    real_hours, real_series = store.async_read_hours, store.async_read_series
+
+    async def hours(*args: Any) -> Any:
+        stats.remove("A", "a")
+        return await real_hours(*args)
+
+    async def series(*args: Any) -> Any:
+        sensors.remove("A", "a", [DOOR, CO2])
+        return await real_series(*args)
+
+    module = "custom_components.area_occupancy.data.sensor_statistics"
+    with (
+        patch.object(store, "async_read_hours", hours),
+        patch(f"{module}.async_read_series", series),
+    ):
+        assert await stats.async_priors("A", "a", T0, 60) is None
+        assert await sensors.async_likelihoods("A", "a", SENSORS, T0) is None
 
 
 # --- All of it at random, against the truth ---

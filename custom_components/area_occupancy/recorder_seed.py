@@ -183,6 +183,8 @@ def sensor_hours(
     numeric_hours: dict[datetime, dict[str, list[float]]] = {}
     for entity_id, samples in numeric:
         for at, value in samples:
+            if not math.isfinite(value):
+                continue
             row = numeric_hours.setdefault(hour_start(at), {}).setdefault(
                 entity_id, [0.0] * 6
             )

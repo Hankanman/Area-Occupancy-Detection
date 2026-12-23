@@ -63,6 +63,7 @@ from .statistics_store import (
     async_read_series,
     async_recorder_settled,
     clear_series,
+    fuller,
     object_id,
 )
 
@@ -280,6 +281,13 @@ class AreaSensors(HourBook[Key, SensorHours]):
     # While new sensors are seeded (not saved): the hours the live totals
     # completed, whose new sensors' share the seed then writes.
     rolled: dict[datetime, SensorHours] | None = None
+
+    def measure(self, key: Key) -> Key:
+        """A numeric sensor's sums go by its samples; seconds by themselves."""
+        entity, kind = key
+        if kind in NUMERIC_KINDS:
+            return entity, f"{kind.split('_')[0]}_count"
+        return key
 
     def values(self, hours: SensorHours) -> dict[Key, float]:
         """An hour's value of each series, for the sensors seeded so far."""
@@ -635,11 +643,15 @@ class SensorStatistics:
         _ = await async_recorder_settled(self.hass)
         series = series_for(stat_key, area_name, list(sensors.binary), sensors.numeric)
         values = await async_read_series(self.hass, series, hour_start(window_start))
+        if self._areas.get(area_name) is not state:
+            return None  # Removed or purged meanwhile.
         # Anything it still hasn't got is counted from here.
         for hour, totals in state.pending.items():
-            for key, value in state.values(totals).items():
-                if value and key in series:
-                    _ = values.setdefault(hour, {}).setdefault(key, value)
+            held = values.get(hour, {})
+            counted = fuller(held, state.values(totals), state.measure)
+            waiting = {k: v for k, v in counted.items() if v and k in series}
+            if waiting:
+                values[hour] = held | waiting
         hours = {hour: _from_values(row, sensors) for hour, row in values.items()}
         return likelihoods_from_hours(hours, current, sensors, now)
 

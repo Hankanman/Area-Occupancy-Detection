@@ -388,6 +388,8 @@ class PriorStatistics:
         hours = await statistics_store.async_read_hours(
             self.hass, stat_key, hour_start(window_start)
         )
+        if self._series.get(area_name) is not series:
+            return None  # Removed or purged meanwhile.
         # Anything it still hasn't got is counted from here.
         hours = {**series.pending, **hours}
         return priors_from_hours(hours, window_start, now, current)

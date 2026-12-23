@@ -157,3 +157,15 @@ def test_seeded_likelihoods_equal_the_databases(
         assert mine[CO2][key] == pytest.approx(db_numeric[key], rel=1e-9), key
     for key in ("correlation_type", "analysis_error", "sample_count"):
         assert mine[CO2][key] == db_numeric[key], key
+
+
+def test_a_seed_leaves_out_what_is_not_a_number() -> None:
+    """Added up, it would spoil its hour, and the seed never be seen written."""
+    at = utc(2026, 11, 2)
+    sensor = CO2
+    samples = [
+        (at + timedelta(minutes=minute), value)
+        for minute, value in enumerate((20.0, float("nan"), float("inf")))
+    ]
+    hours, _ = sensor_hours([], [], [(sensor, samples)], at + timedelta(hours=2))
+    assert hours[at].numeric[sensor] == (0, 0, 0, 1, 20, 400)
