@@ -120,7 +120,8 @@ recorder and `truth.jsonl` with ha-harness's public scoring helpers.
 
 `scripts/harness verify` builds an instance, runs every check and prints a
 report. Nothing raises on a failure, so one run reports every problem rather
-than only the first, and the exit code is non-zero if any check failed.
+than only the first, and the exit code is non-zero if any check failed. It
+lives two days of history unless `--days` says otherwise.
 
 | Check | What it holds the integration to |
 | --- | --- |

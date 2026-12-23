@@ -167,7 +167,9 @@ def add(subparsers: Any, available: dict[str, Any]) -> None:
     check.add_argument(
         "--verbose", action="store_true", help="show the detail of passing checks too"
     )
-    check.set_defaults(func=cmd_verify)
+    # The history is lived through Home Assistant, a few minutes a day. Two
+    # days are enough to learn every prior (25 observed hours).
+    check.set_defaults(func=cmd_verify, days=2)
 
     shots = subparsers.add_parser(
         "shots", help="[aod] capture the documentation screenshots from an instance"
