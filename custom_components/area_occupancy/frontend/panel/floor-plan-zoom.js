@@ -1,8 +1,8 @@
 // How large the floor plan is drawn, and looking closer (#940).
 //
 // Unzoomed, the whole frame shows: beside the right-hand place it fits the
-// space it has, and stacked it ends within the screen. A pinch, ctrl+wheel,
-// a double tap, the buttons or + - 0 look closer; a drag then moves the plan
+// space it has, and stacked it ends within the screen. A pinch, the wheel, a
+// double tap, the buttons or + - 0 look closer; a drag then moves the plan
 // about in its place. Zoom is only a larger CSS `zoom` on each floor and a
 // scroll of its box, so every pointer is read against the plan's own box as
 // it is, and names, icons and handles are laid out again for the new size.
@@ -230,24 +230,26 @@ function buttons(el) {
     bar.innerHTML = BUTTONS.map(([action, icon, says]) => `<button type="button" data-zoom="${action}" title="${says}" aria-label="${says}"><ha-icon icon="${icon}"></ha-icon></button>`).join("");
     space.append(bar);
   }
+  const small = Boolean(el.hasAttribute?.("stacked"));
   for (const button of bar.querySelectorAll("button")) {
     const action = button.dataset.zoom;
-    // Unzoomed only "+" is any use, and one button covers least.
-    button.hidden = action !== "in" && !el._zoom;
-    button.setAttribute("aria-disabled", String(action === "in" && (el._zoom?.scale ?? 0) >= closest(el) * 0.99));
+    // Unzoomed only "+" is any use. Stacked it's alone, as one button covers
+    // least; beside the right-hand place all three stay where they are.
+    button.hidden = action !== "in" && !el._zoom && small;
+    button.setAttribute("aria-disabled", String(action === "in" ? (el._zoom?.scale ?? 0) >= closest(el) * 0.99 : !el._zoom));
   }
   // Chosen unzoomed only, so they don't hop about under a finger.
-  if (!el._zoom) el._corner = emptiest(el, space);
+  if (!el._zoom) el._corner = emptiest(el, space, small ? 48 : BUTTONS_TALL);
   [bar.style.alignSelf, bar.style.justifySelf] = el._corner ?? ["end", "end"];
 }
 
-function emptiest(el, space) {
+function emptiest(el, space, tall) {
   const under = [...(floorBox(el)?.querySelectorAll(".room, .tile, .device") ?? [])].map((node) => node.getBoundingClientRect());
   const box = space.getBoundingClientRect();
   const covered = (corner) => {
     const [block, inline] = corner.split(" ");
-    const [left, top] = [inline === "end" ? box.right - 48 : box.left, block === "end" ? box.bottom - 48 : box.top];
-    return under.reduce((sum, r) => sum + Math.max(0, Math.min(left + 48, r.right) - Math.max(left, r.left)) * Math.max(0, Math.min(top + 48, r.bottom) - Math.max(top, r.top)), 0);
+    const [left, top] = [inline === "end" ? box.right - 48 : box.left, block === "end" ? box.bottom - tall : box.top];
+    return under.reduce((sum, r) => sum + Math.max(0, Math.min(left + 48, r.right) - Math.max(left, r.left)) * Math.max(0, Math.min(top + tall, r.bottom) - Math.max(top, r.top)), 0);
   };
   return ["end end", "end start", "start end", "start start"].map((c) => [covered(c), c]).sort((a, b) => a[0] - b[0])[0][1].split(" ");
 }
@@ -293,12 +295,8 @@ function press(el, factor) {
   const had = el.shadowRoot.activeElement?.dataset?.zoom;
   step(el, factor);
   if (!had || el._zoom) return;
-  // Unzoomed only "+" is left, and with a mouse on a wide screen not that.
-  const plus = el.shadowRoot.querySelector('[data-zoom="in"]');
-  if (plus && globalThis.getComputedStyle?.(plus.parentNode).display !== "none") return plus.focus({ preventScroll: true });
-  const box = floorBox(el);
-  if (box) box.tabIndex = -1;
-  box?.focus({ preventScroll: true });
+  // Stacked and unzoomed only "+" is left.
+  if (el.hasAttribute?.("stacked")) el.shadowRoot.querySelector('[data-zoom="in"]')?.focus({ preventScroll: true });
 }
 
 const FACTORS = { in: 1.6, out: 1 / 1.6, all: 0 };
@@ -451,11 +449,15 @@ export function wireZoom(el) {
   root.addEventListener(
     "wheel",
     (event) => {
-      if (!event.target.closest?.(".floors") || !(event.ctrlKey || el._zoom)) return;
+      if (!event.target.closest?.(".floors")) return;
+      // Sideways, or with Shift, it moves a zoomed plan about.
+      const across = !event.ctrlKey && (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY));
+      // Nothing to move, or no further out to go: the page's, to scroll by.
+      if (!el._zoom && !event.ctrlKey && (across || event.deltaY > 0)) return;
       event.preventDefault();
       // Lines or pages, from some browsers, not pixels.
       const unit = [1, 16, 100][event.deltaMode] ?? 1;
-      if (event.ctrlKey) {
+      if (!across) {
         const by = Math.max(-WHEEL_STEP, Math.min(WHEEL_STEP, event.deltaY * unit));
         zoomTo(el, (el._zoom?.scale ?? el._fitted) * Math.exp(-by / 100), [event.clientX, event.clientY], { settle: false });
         clearTimeout(settle);

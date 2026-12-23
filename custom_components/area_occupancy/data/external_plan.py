@@ -37,6 +37,10 @@ STORE_VERSION: Final = 1
 BUILDING_VERSION: Final = 1
 # Outdoor kinds that stand on the ground, with no surface to be a room.
 _STANDING: Final = frozenset({"hedge", "fence", "pergola"})
+# What the ground is, for its colour on the page (#1068).
+_GROUNDS: Final = frozenset(
+    {"lawn", "wild", "terrace", "path", "driveway", "pool", "bed", "balcony"}
+)
 
 
 @dataclass(frozen=True)
@@ -102,6 +106,7 @@ def _with_outdoor_rooms(floor: dict[str, Any]) -> dict[str, Any]:
             "area_id": item["area_id"],
             "points": item.get("points"),
             "outdoor": True,
+            **({"ground": item["type"]} if item.get("type") in _GROUNDS else {}),
         }
         for item in dicts(floor.get("outdoor"))
         if isinstance(item.get("area_id"), str)

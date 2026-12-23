@@ -80,6 +80,8 @@ If you have drawn your home in [NeonPlan 3D](https://github.com/Mastershort/neon
 
 A NextFloor *layer* without rooms (all the trees, say) isn't shown as a floor. Its devices appear on the floor with the same Home Assistant floor or, if the layer names none, the same elevation. Where no single floor matches, they are left out: give the layer that floor in NextFloor.
 
+Outdoor areas are coloured by what that plan says they are: green for a lawn, grey for a driveway, cream for a terrace, path or balcony, brown for a flowerbed and blue for a pool. Each shows the name you gave it there, so a patio and a flowerbed that share your Garden area can be told apart. Outdoor areas without a Home Assistant area aren't drawn.
+
 AOD reads that plan and **never changes it**. Change it where you drew it, and the tab shows the change the next time you open it. While it is shown there is no **Edit plan** or **Place devices**. If both have a plan, NeonPlan's is shown.
 
 The other tool's plan is used only while its integration is set up and not disabled. Once neither NeonPlan nor NextFloor is set up with a plan, the tab goes back to AOD's own plan (or the sketch), which you can edit, even though a removed tool's saved file is still there. Add the tool again and its plan is shown again; the one you drew in AOD is kept. Nothing is copied from one to the other.
@@ -274,7 +276,7 @@ Devices are placed on AOD's own plan only. For a NeonPlan or NextFloor plan, pla
 | Striped | Motion it doesn't trust |
 | Dashed edge | Staying occupied: held on while the evidence is weak |
 | Grey | A room AOD doesn't track |
-| Green | Outdoors |
+| Green | Outdoors (see below for a NeonPlan or NextFloor plan) |
 
 Each room also shows its probability. Select a room to open its **Area** tab.
 
@@ -335,12 +337,12 @@ A device with **no heading has no cone**, as nobody has said which way it faces 
 
 | To                  | Touch                                   | Mouse and keyboard                    |
 | ------------------- | --------------------------------------- | ------------------------------------- |
-| Zoom                | Pinch, or the **+** and **−** buttons   | Ctrl+wheel (or a trackpad pinch), **+** and **−** with the focus on the plan |
+| Zoom                | Pinch, or the **+** and **−** buttons   | Scroll, or the **+** and **−** buttons (or keys, with the focus on the plan) |
 | Zoom in on a spot   | Double-tap an empty part of the plan    |                                       |
-| Move about          | Drag with one finger                    | Drag, or the wheel                    |
-| See the whole plan  | The button under **−**, or double-tap   | **0**                                 |
+| Move about          | Drag with one finger                    | Drag, or scroll sideways              |
+| See the whole plan  | The button under **−**, or double-tap   | The button under **−**, or **0**      |
 
-Unzoomed, a finger on the plan scrolls the page as usual. On a phone the plan's space grows as you zoom, as far as the bottom of the screen; the spot between your fingers stays put while you pinch, and when you let go the plan slides up to fill any space left under it. Drag to see the rest. The zoom and the place you're looking at stay as you change floors or modes, and are forgotten when you leave the tab. On a wide screen with a mouse the buttons only appear once you have zoomed.
+Unzoomed, a finger on the plan scrolls the page as usual. On a phone the plan's space grows as you zoom, as far as the bottom of the screen; the spot between your fingers stays put while you pinch, and when you let go the plan slides up to fill any space left under it. Drag to see the rest. The zoom and the place you're looking at stay as you change floors or modes, and are forgotten when you leave the tab.
 
 ## On a phone
 

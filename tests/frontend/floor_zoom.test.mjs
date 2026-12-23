@@ -413,21 +413,16 @@ function focusing(bar, { coarse = false } = {}) {
   return { ...made, focused, zoomer, scroller, el, coarse };
 }
 
-test("the focus on a button that goes moves to one that's there, or the plan", () => {
-  const style = globalThis.getComputedStyle;
-  globalThis.getComputedStyle = (node) => ({ display: node.display });
-  try {
-    for (const [bar, key, to] of [["flex", "0", ["plus"]], ["none", "-", ["plan"]], ["flex", "+", []]]) {
-      const made = focusing(bar);
-      zoomTo(made.el, 0.8, [200, 300]);
-      made.root.activeElement = { dataset: { zoom: "out" } };
-      // With the focus on a button the keys work all the same.
-      const target = { closest: (s) => (s === ".floors" || s.includes(".zoomer") ? {} : null) };
-      assert.equal(zoomKey(made.el, { key, target, preventDefault() {} }), true);
-      assert.deepEqual(made.focused, to, `${bar} ${key}`);
-    }
-  } finally {
-    globalThis.getComputedStyle = style;
+test("the focus on a button that goes moves to +; one that stays keeps it", () => {
+  for (const [stacked, key, to] of [[true, "0", ["plus"]], [false, "-", []], [true, "+", []]]) {
+    const made = focusing("flex");
+    made.el.toggleAttribute("stacked", stacked);
+    zoomTo(made.el, 0.8, [200, 300]);
+    made.root.activeElement = { dataset: { zoom: "out" } };
+    // With the focus on a button the keys work all the same.
+    const target = { closest: (s) => (s === ".floors" || s.includes(".zoomer") ? {} : null) };
+    assert.equal(zoomKey(made.el, { key, target, preventDefault() {} }), true);
+    assert.deepEqual(made.focused, to, `${stacked} ${key}`);
   }
 });
 
@@ -441,8 +436,15 @@ test("a wheel's notch is a step, not a leap, and a pinch's small ones pass whole
     root.fire("wheel", event);
     return event;
   };
-  // Unzoomed, a plain wheel is the page's.
+  // Unzoomed there's nothing further out, or to the side: the page scrolls.
   assert.equal(wheel({ ctrlKey: false, deltaY: 100 }).prevented, undefined);
+  assert.equal(wheel({ ctrlKey: false, deltaX: -100, deltaY: -10 }).prevented, undefined);
+  assert.equal(el._zoom, null);
+  // Scrolling zooms, with or without Ctrl (#1068), and all the way out again.
+  assert.equal(wheel({ ctrlKey: false, deltaY: -120 }).prevented, true);
+  near([Number(plan.dataset.scale)], [0.5 * Math.exp(0.25)]);
+  assert.equal(wheel({ ctrlKey: false, deltaY: 120 }).prevented, true);
+  assert.equal(el._zoom, null);
   wheel({ deltaY: -120 });
   near([Number(plan.dataset.scale)], [0.5 * Math.exp(0.25)]);
   wheel({ deltaY: -4 });
@@ -450,7 +452,7 @@ test("a wheel's notch is a step, not a leap, and a pinch's small ones pass whole
   // Three lines, as Firefox says a notch.
   wheel({ deltaY: -3, deltaMode: 1 });
   near([Number(plan.dataset.scale)], [0.5 * Math.exp(0.54)]);
-  // Zoomed, a plain wheel moves about, and the place is remembered.
+  // Zoomed, a sideways one moves about, and the place is remembered.
   const [left, x] = [scroller.scrollLeft, el._zoom.x];
   assert.equal(wheel({ ctrlKey: false, deltaX: 2, deltaMode: 1 }).prevented, true);
   assert.equal(scroller.scrollLeft, left + 32);
@@ -521,7 +523,7 @@ test("a press on a zoom button starts no gesture, and reaches no one else", () =
   });
 });
 
-test("unzoomed only + shows, and at the limit it says it can't", () => {
+test("unzoomed every button shows, but stacked only +, and those of no use say so", () => {
   const made = card();
   const { el, root } = made;
   const buttons = ["in", "out", "all"].map((zoom) => ({ dataset: { zoom }, set: {}, setAttribute(k, v) { this.set[k] = v; } }));
@@ -533,11 +535,16 @@ test("unzoomed only + shows, and at the limit it says it can't", () => {
   globalThis.document = {};
   try {
     const shown = () => buttons.filter((b) => !b.hidden).map((b) => b.dataset.zoom);
+    const off = () => buttons.map((b) => b.set["aria-disabled"]);
+    placeZoom(el);
+    assert.deepEqual([shown(), off()], [["in", "out", "all"], ["false", "true", "true"]]);
+    el.toggleAttribute("stacked", true);
     placeZoom(el);
     assert.deepEqual(shown(), ["in"]);
+    el.toggleAttribute("stacked", false);
     zoomTo(el, 99, [200, 300], { settle: false });
     placeZoom(el);
-    assert.deepEqual([shown(), buttons[0].set["aria-disabled"]], [["in", "out", "all"], "true"]);
+    assert.deepEqual([shown(), off()], [["in", "out", "all"], ["true", "false", "false"]]);
   } finally {
     globalThis.document = was;
   }

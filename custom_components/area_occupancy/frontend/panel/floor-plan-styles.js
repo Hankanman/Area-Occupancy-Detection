@@ -116,9 +116,7 @@ export const planStyle = sheet(`
 .scroller { direction: ltr; }
 :host([short]) .bar { min-height: 0; }
 /* Only its buttons take a press: the plan under the rest is the plan's. */
-.zoomer { grid-area: 1 / 1; place-self: end; z-index: 6; display: none; flex-direction: column; gap: 2px; margin: 2px; pointer-events: none; }
-:host([stacked]) .zoomer, :host([zoomed]) .zoomer { display: flex; }
-@media (pointer: coarse) { .zoomer { display: flex; } }
+.zoomer { grid-area: 1 / 1; place-self: end; z-index: 6; display: flex; flex-direction: column; gap: 2px; margin: 2px; pointer-events: none; }
 .zoomer button { pointer-events: auto; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; padding: 0; cursor: pointer;
   border: 1px solid var(--divider-color); border-radius: 50%; background: var(--card-background-color, #fff); color: var(--primary-text-color); }
 .zoomer button[hidden] { display: none; }
@@ -280,7 +278,7 @@ svg.names { position: absolute; inset: 0; overflow: visible; pointer-events: non
   stroke: var(--card-background-color, #fff); stroke-width: calc(5px * var(--unzoom, 1)); stroke-linejoin: round; }
 .names .untracked text { font-weight: normal; fill: var(--secondary-text-color);
   stroke: color-mix(in srgb, var(--secondary-text-color, #5e5e5e) 8%, var(--card-background-color, #fff)); }
-.names .outdoor text { stroke: color-mix(in srgb, var(--green-color, #4caf50) 13%, var(--card-background-color, #fff)); }
+.names .outdoor text { fill: var(--primary-text-color); stroke: color-mix(in srgb, var(--ground, var(--green-color, #4caf50)) var(--tint, 13%), var(--card-background-color, #fff)); }
 .names .s-active text { stroke: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff)); }
 .names .s-still text, .names .s-occupied text { stroke: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff)); }
 /* The floor below, while shapes are edited: well under the walls being edited. */
@@ -325,9 +323,19 @@ svg.names { position: absolute; inset: 0; overflow: visible; pointer-events: non
 .room.untracked .name { font-weight: normal; fill: var(--secondary-text-color); }
 /* Open ground: quiet, thin-edged and without walls. Green like the sketch's,
    never the occupancy colour; before the states, so someone there still shows. */
-.room.outdoor path { fill: color-mix(in srgb, var(--green-color, #4caf50) 13%, var(--card-background-color, #fff));
-  stroke: color-mix(in srgb, var(--green-color, #4caf50) 55%, var(--card-background-color, #fff)); stroke-width: 1; }
-.room.untracked.outdoor path { fill: color-mix(in srgb, var(--green-color, #4caf50) 13%, var(--card-background-color, #fff)); }
+.room.outdoor path { fill: color-mix(in srgb, var(--ground, var(--green-color, #4caf50)) var(--tint, 13%), var(--card-background-color, #fff));
+  stroke: color-mix(in srgb, var(--ground, var(--green-color, #4caf50)) 55%, var(--card-background-color, #fff)); stroke-width: 1; }
+.room.untracked.outdoor path { fill: color-mix(in srgb, var(--ground, var(--green-color, #4caf50)) var(--tint, 13%), var(--card-background-color, #fff)); }
+.room.outdoor .name, .room.outdoor .detail { fill: var(--primary-text-color); }
+/* What the ground is, when the plan says: earth's colours, not the theme's,
+   and none near the occupancy colour. */
+.g-lawn, .g-wild, .g-terrace, .g-path, .g-driveway, .g-pool, .g-bed, .g-balcony { --tint: 30%; }
+.g-lawn { --ground: #5f9e4e; }
+.g-wild { --ground: #6f8a3c; }
+.g-terrace, .g-path, .g-balcony { --ground: #d8c9a0; }
+.g-driveway { --ground: #8c8c8c; }
+.g-bed { --ground: #8a5a3c; }
+.g-pool { --ground: #3aa6d8; }
 .room.outdoor:focus-visible path { stroke: var(--primary-color); stroke-width: 3; }
 .room.s-active path { fill: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff)); }
 .room.s-still path, .room.s-occupied path { fill: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff)); }

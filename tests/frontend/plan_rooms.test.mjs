@@ -88,6 +88,25 @@ test("outdoor rooms are drawn first, their names clear of the house over them", 
   assert.equal(contains(square(2, 2, 6), ...floor.rooms[0].label), false);
 });
 
+test("ground says what it is, and goes by its own name (#1068)", () => {
+  const ground = (id, name, kind, area_id = "garden") => ({ id, name, area_id, points: square(0, 0), outdoor: true, ground: kind });
+  const garden = { area_id: "garden", area_name: "Garden" };
+  const rooms = [
+    ground("a", "Patio", "terrace"),
+    ground("b", "Lawn", "lawn"), // only its kind: the area's name says more
+    { ...ground("c", "Old name", "x\" onload"), ground: undefined }, // AOD's own plan
+    ground("d", "Drive", "x\" onload"), // a kind nobody knows
+  ];
+  const [floor] = drawnFloors({ floors: [{ id: "g", rooms }] }, [garden], []);
+  const of = new Map(floor.rooms.map((r) => [r.id, [r.name, r.ground]]));
+  assert.deepEqual([...of.entries()].sort(), [
+    ["a", ["Patio", "terrace"]],
+    ["b", ["Garden", "lawn"]],
+    ["c", ["Garden", null]],
+    ["d", ["Drive", null]],
+  ]);
+});
+
 test("the ground layer draws outdoor rooms; walls and the house leave them out", () => {
   const el = element();
   const floors = drawnFloors(el._plan.building, el._plan.areas);

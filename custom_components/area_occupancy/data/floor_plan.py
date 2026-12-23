@@ -253,7 +253,15 @@ def clean_building(raw: object) -> dict[str, Any]:
 # and energy entities, card templates), and none of that is the page's.
 _PAGE_SETTINGS: Final = ("north", "wall_exterior", "wall_interior", "grid", "units")
 _PAGE_FLOOR: Final = ("id", "name", "elevation", "height", "ha_floor")
-_PAGE_ROOM: Final = ("id", "name", "area_id", "points", "measured", "outdoor")
+_PAGE_ROOM: Final = (
+    "id",
+    "name",
+    "area_id",
+    "points",
+    "measured",
+    "outdoor",
+    "ground",
+)
 _PAGE_OUTLINE: Final = (
     "points",
     "source",

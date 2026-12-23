@@ -157,7 +157,8 @@ export function renderDrawn(el) {
     : "";
   const offplan = editing ? addSection(el) : listed;
   const untracked = floors.some((f) => f.rooms.some((r) => !r.area && !r.outdoor));
-  const outdoor = floors.some((f) => f.rooms.some((r) => r.outdoor));
+  // Ground of a known kind has its own colour, and its name on it.
+  const outdoor = floors.some((f) => f.rooms.some((r) => r.outdoor && !r.ground));
   const bar = editing ? moveBar(el) || openingBar(el) || outlineBar(el, addButtons(), roomControls(el)) : "";
   const foot = editing ? DRAWN_LAYERS.map((layer) => layer.foot?.(el, floors) ?? "").join("") : "";
   // Placing devices, the right-hand place is the device list's alone.
@@ -242,12 +243,13 @@ function updateRooms(el) {
     const isRoom = node.classList.contains("room");
     const holding = live?.method === "tracker" && live?.tracker?.holding;
     const selected = isRoom && el._outlines && node.dataset.roomId === el._outlineRoom;
-    const ground = node.dataset.outdoor ? " outdoor" : "";
+    const ground = node.dataset.outdoor ? ` outdoor${node.dataset.ground ? ` g-${node.dataset.ground}` : ""}` : "";
     node.setAttribute("class", `${isRoom ? "room" : "chip"}${ground} s-${state.key}${holding ? " holding" : ""}${selected ? ` selected${el._outlineBad ? " bad" : ""}` : ""}`);
     const pct = live ? `${Math.round(Number(live.probability ?? 0) * 100)}%` : "";
     const detail = node.querySelector(isRoom ? ".detail" : ".pct");
     if (detail) detail.textContent = isRoom ? [state.label, pct].filter(Boolean).join(" · ") : pct;
-    node.setAttribute("aria-label", `${node.dataset.areaName}: ${state.label}${pct ? `, ${pct}` : ""}`);
+    const named = node.dataset.name ? `${node.dataset.name}, ${node.dataset.areaName}` : node.dataset.areaName;
+    node.setAttribute("aria-label", `${named}: ${state.label}${pct ? `, ${pct}` : ""}`);
   }
   // The words have changed width, perhaps.
   layoutLabels(el);
@@ -269,9 +271,10 @@ function roomSvg(el, { floor, px, origin, editing }, room) {
     : `${picks}${editing ? ` tabindex="0" role="button"` : ""} aria-label="${escape(room.name)}"`;
   // A small room (a WC) shows its name alone.
   const detail = tracked && room.size >= 2.5 ? `<text class="detail" x="${lx}" y="${ly + 16}"></text>` : "";
-  const kind = `${tracked ? "" : " untracked"}${room.outdoor ? " outdoor" : ""}`;
+  const kind = `${tracked ? "" : " untracked"}${room.outdoor ? " outdoor" : ""}${room.ground ? ` g-${room.ground}` : ""}`;
+  const ground = `${room.outdoor ? ` data-outdoor="true"` : ""}${room.ground ? ` data-ground="${room.ground}"` : ""}${tracked && room.name !== room.area.area_name ? ` data-name="${escape(room.name)}"` : ""}`;
   return `
-            <g data-room="${escape(room.id)}" class="room${kind}${editing && room.id === el._outlineRoom ? ` selected${el._outlineBad ? " bad" : ""}` : ""}"${attrs}${room.outdoor ? ` data-outdoor="true"` : ""}>
+            <g data-room="${escape(room.id)}" class="room${kind}${editing && room.id === el._outlineRoom ? ` selected${el._outlineBad ? " bad" : ""}` : ""}"${attrs}${ground}>
               <title>${escape(room.name)}${tracked ? "" : " (not tracked by Area Occupancy)"}</title>
               <path d="${pathOf(room.points, origin, PX_PER_M)}"></path>
               <text class="name" x="${lx}" y="${detail ? ly - 2 : ly + 5}">${escape(room.name)}</text>
