@@ -45,6 +45,7 @@ from .data.external_plan import (
     PlanRead,
     PlanReason,
     Tool,
+    has_own_name,
     parse_plan,
 )
 from .data.floor_plan import (
@@ -433,10 +434,15 @@ _FLOOR_PLAN_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/floor_plan"}
 
 
 def _named_by_ha(hass: HomeAssistant, plan: dict[str, Any]) -> dict[str, Any]:
-    """The page's copy of a plan, its areas' rooms under HA's current names."""
+    """The page's copy of a plan, its areas' rooms under HA's current names.
+
+    Open ground keeps the name another tool's plan gives it (#1068).
+    """
     area_reg = ar.async_get(hass)
     for floor in plan["floors"]:
         for room in floor["rooms"]:
+            if has_own_name(room):
+                continue
             if room["area_id"] and (area := area_reg.async_get_area(room["area_id"])):
                 room["name"] = area.name
     return plan

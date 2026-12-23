@@ -29,6 +29,7 @@ from homeassistant.config_entries import (
     ConfigEntryState,
 )
 from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.helpers import area_registry as ar
 from homeassistant.setup import async_setup_component
 from tests.test_data_external_plan import neonplan_store, set_up
 
@@ -384,3 +385,32 @@ def test_odd_values_in_a_nextfloor_plan_are_no_reason_to_fail() -> None:
     read = parse_plan(store, NEXTFLOOR)
     assert read.building
     assert read.building["floors"][0]["openings"] == ["?", None]
+
+
+async def test_open_ground_keeps_the_name_the_plan_gives_it(
+    hass: HomeAssistant,
+    send: Any,
+    storage: Path,
+    area_registry: ar.AreaRegistry,
+) -> None:
+    """A patio in the Garden area is the patio; rooms go by their area (#1068)."""
+    garden = area_registry.async_get_or_create("Garden").id
+    snug = area_registry.async_get_or_create("The snug").id
+    store = nextfloor_store()
+    floor = store["data"]["building"]["floors"][0]
+    floor["rooms"][0]["area_id"] = snug
+    # A room of the house takes no name of its own, whatever its file says.
+    floor["rooms"][0] |= {"outdoor": True, "ground": ["odd"]}
+    square = [[5, 0], [9, 0], [9, 4]]
+    floor["outdoor"] = [
+        {"id": "a", "type": "terrace", "name": "Patio", "area_id": garden},
+        {"id": "b", "type": "lawn", "area_id": garden},
+        {"id": "c", "type": "odd", "name": "Odd", "area_id": garden},
+    ]
+    for item in floor["outdoor"]:
+        item["points"] = square
+    set_up(hass, NEXTFLOOR)
+    _write(storage, NEXTFLOOR, store)
+    building = (await send())["result"]["building"]
+    names = {r["id"]: r["name"] for r in building["floors"][0]["rooms"]}
+    assert names == {"a": "Patio", "b": "Garden", "c": "Garden", "n1": "The snug"}

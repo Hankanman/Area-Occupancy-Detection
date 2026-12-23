@@ -93,6 +93,21 @@ def _is_version(value: object, known: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value == known
 
 
+def has_own_name(room: dict[str, Any]) -> bool:
+    """Whether open ground goes by its name in the plan, not its area's.
+
+    A patio and a flowerbed often share one area, the garden. A name that's
+    only its kind was given for want of one, so the area's says more.
+    """
+    ground = room.get("ground")
+    return bool(
+        room.get("outdoor") is True
+        and isinstance(ground, str)
+        and ground in _GROUNDS
+        and room["name"].casefold() != ground
+    )
+
+
 def _with_outdoor_rooms(floor: dict[str, Any]) -> dict[str, Any]:
     """The floor with its outdoor areas among its rooms.
 
