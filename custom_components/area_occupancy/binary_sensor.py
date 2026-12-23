@@ -379,6 +379,8 @@ class SleepPresenceSensor(RestoreEntity, BinarySensorEntity):
             # sleep_entity_id is None at that point — we must register it now.
             area.entities.register_entity(self.entity_id, "sleep")
             _LOGGER.debug("Registered sleep entity %s in EntityManager", self.entity_id)
+            # The sensors AOD listens to were listed before this one existed.
+            await self._coordinator.async_track_area_entities()
 
         # Set up state tracking for all person + sleep confidence entities
         self._setup_entity_tracking()
