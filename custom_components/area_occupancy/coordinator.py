@@ -3022,6 +3022,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 rekey(state.last_off, old, new)
                 rekey(state.durations, old, new)
                 rekey(state.pulse, old, new)
+            # Its learned weight, and the ticks still to be learned from: an
+            # old id left in either reads as a sensor that left the room,
+            # which also clears the room's scores (#1083).
+            learner = self._fusion_learners.get(area_name)
+            if learner is not None:
+                rekey(learner.state.weights, old, new)
+                rekey(learner.state.entity_samples, old, new)
+                rekey(learner.state.signatures, old, new)
+            for tick in self._fusion_ticks.get(area_name, ()):
+                rekey(tick.features, old, new)
             try:
                 await self.sensor_statistics.async_rename_entity(
                     area_name, area.statistics_key, old, new
