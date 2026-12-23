@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from datetime import datetime, timedelta
 import random
 from typing import Any
@@ -14,7 +15,13 @@ from custom_components.area_occupancy.const import MAX_PRIOR, MIN_CORRELATION_SA
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import statistics_store
 from custom_components.area_occupancy.data.analysis import compute_zone_priors
+from custom_components.area_occupancy.data.entity import entity_signature
 from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.data.fusion import (
+    FusionLearner,
+    FusionState,
+    FusionTick,
+)
 from custom_components.area_occupancy.data.learned_state import (
     LearnedState,
     correlation_strength,
@@ -429,6 +436,38 @@ async def test_a_renamed_sensor_keeps_what_it_learned(
     assert coordinator.get_cached_correlations(area_name) == {new: 0.71}
     moved.assert_awaited_once_with(area_name, area.statistics_key, old, new)
     rewrite.assert_called_once_with(old, new)
+
+
+async def test_a_renamed_sensor_keeps_its_learned_weight(
+    coordinator: AreaOccupancyCoordinator,
+) -> None:
+    """And the room keeps the scores that let it use learned weights (#1083)."""
+    area_name = coordinator.get_area_names()[0]
+    area = coordinator.get_area(area_name)
+    old = _a_learnable_binary_sensor(area)
+    new = f"{old}_renamed"
+    state = FusionState(
+        weights={old: 0.42},
+        entity_samples={old: 900},
+        signatures={old: entity_signature(area.entities.get_entity(old))},
+        score_days={"2026-12-01": {}},
+    )
+    coordinator._fusion_learners[area_name] = FusionLearner(state)
+    tick = FusionTick(dt_util.utcnow(), 0.0, {old: 1.0})
+    coordinator._fusion_ticks[area_name] = deque([tick])
+
+    with (
+        patch.object(coordinator.sensor_statistics, "async_rename_entity", AsyncMock()),
+        patch.object(coordinator, "_rewrite_config_entity_id"),
+        patch.object(coordinator, "async_save_stores", AsyncMock()),
+    ):
+        await coordinator.async_rename_source_entity(old, new)
+    _ = coordinator.apply_learned_fusion(area_name)
+
+    assert state.weights == {new: 0.42}
+    assert state.entity_samples == {new: 900}
+    assert state.score_days == {"2026-12-01": {}}
+    assert tick.features == {new: 1.0}
 
 
 async def test_learned_state_saved_under_the_old_id_is_found_for_the_new_one(
