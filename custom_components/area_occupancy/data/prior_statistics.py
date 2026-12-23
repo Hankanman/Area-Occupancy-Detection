@@ -49,6 +49,7 @@ from .occupancy_statistics import (
     hour_start,
     merge_hours,
     priors_from_hours,
+    seed_cutoff,
 )
 from .statistics_store import HourBook, prior_series, prior_values
 
@@ -315,6 +316,7 @@ class PriorStatistics:
     ) -> None:
         """Write the seed's history into statistics, in place of any there."""
         series.seeded, series.unfinished = False, True
+        now = seed_cutoff(series.accumulator.last_tick, now)
         current_hour = hour_start(now)
         # The live totals at the seed's cut-off: ticks counted while it
         # loads are kept on top of it, not lost.

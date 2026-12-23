@@ -217,6 +217,89 @@ async def test_a_sensor_added_later_is_seeded_on_its_own(
     )
 
 
+# The analysis's time, and the area's turn: the same hour, the hour turning
+# before it, the hour turning while the seed loads, and between two ticks.
+TURNS = [
+    (utc(2026, 11, 29, 12, 20), utc(2026, 11, 29, 12, 40)),
+    (utc(2026, 11, 29, 12, 50), utc(2026, 11, 29, 13, 10)),
+    (utc(2026, 11, 29, 12, 50), utc(2026, 11, 29, 12, 59)),
+    (
+        utc(2026, 11, 29, 12, 20) + timedelta(seconds=3),
+        utc(2026, 11, 29, 12, 20) + timedelta(seconds=7),
+    ),
+]
+
+
+@pytest.mark.parametrize("added_later", [False, True])
+@pytest.mark.parametrize(("analysis", "turn"), TURNS)
+async def test_every_second_around_the_seed_counts_once(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    analysis: datetime,
+    turn: datetime,
+    added_later: bool,
+) -> None:
+    """An area waits its turn while live counting goes on.
+
+    The room occupied and the door active from 11:00 on, counted live every
+    ten seconds from 12:05: each hour holds 3600 s. The same for a door
+    added to an area seeded before.
+    """
+    stats = SensorStatistics(hass, "entry")
+    start = utc(2026, 11, 29, 11)
+    clock = utc(2026, 11, 29, 12, 5)
+    door = LearnableSensors(binary={DOOR: ["on"]}, numeric=[])
+
+    def tick_until(end: datetime) -> None:
+        nonlocal clock
+        while clock <= end:
+            stats.observe(
+                "Lounge",
+                "lounge",
+                clock,
+                occupied=True,
+                binary={DOOR: (True, True)},
+                numeric={},
+                max_gap_seconds=600,
+            )
+            clock += timedelta(seconds=10)
+
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
+        if sensors.binary:
+            tick_until(turn + timedelta(minutes=2))
+        rows: dict[datetime, SensorHours] = {}
+        hour = start
+        while hour < now:
+            seconds = min(3600.0, (now - hour).total_seconds())
+            rows[hour] = SensorHours(
+                seconds,
+                {e: BinaryHour(seconds, 0.0, seconds) for e in sensors.binary},
+                {},
+            )
+            hour += timedelta(hours=1)
+        return rows, rows.pop(hour_start(now), SensorHours(0.0, {}, {}))
+
+    if added_later:
+        nobody = LearnableSensors(binary={}, numeric=[])
+        await stats.async_prepare("Lounge", "lounge", nobody, start, seed)
+    tick_until(turn)
+    await stats.async_prepare("Lounge", "lounge", door, analysis, seed)
+    tick_until(utc(2026, 11, 29, 14, 1))
+    await async_wait_recording_done(hass)
+
+    values = await store.async_read_series(
+        hass, series_for("lounge", "Lounge", [DOOR], []), start
+    )
+    counted = {
+        hour: row.get((DOOR, "active_occupied"))
+        for hour, row in values.items()
+        if (DOOR, "active_occupied") in row
+    }
+    assert counted == {
+        start + timedelta(hours=h): pytest.approx(3600.0) for h in range(3)
+    }
+
+
 async def test_a_returning_sensor_does_not_stop_a_new_one_being_seeded(
     recorder_mock: Recorder, hass: HomeAssistant
 ) -> None:

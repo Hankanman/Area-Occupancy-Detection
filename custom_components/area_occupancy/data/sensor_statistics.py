@@ -49,7 +49,7 @@ from .likelihood_statistics import (
     window_seconds,
     window_totals,
 )
-from .occupancy_statistics import hour_start
+from .occupancy_statistics import hour_start, seed_cutoff
 from .prior_statistics import keyed_store_data, recorder_ready, stored_by_area
 from .statistics_store import (
     HourBook,
@@ -488,6 +488,7 @@ class SensorStatistics:
                 if key != _AREA_KEY
             }
 
+        now = seed_cutoff(state.accumulator.last_tick, now)
         current_hour = hour_start(now)
         # The live totals at the seed's cut-off, and the hours they complete
         # while it loads: the area writes those without the new sensors.
@@ -551,6 +552,7 @@ class SensorStatistics:
     ) -> None:
         """Seed the whole area, in place of any rows there."""
         state.seeded, state.unfinished = False, {WHOLE_AREA}
+        now = seed_cutoff(state.accumulator.last_tick, now)
         current_hour = hour_start(now)
         # The live totals at the seed's cut-off: ticks counted while it
         # loads are kept on top of it, not lost.
