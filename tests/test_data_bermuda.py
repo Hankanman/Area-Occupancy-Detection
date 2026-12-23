@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.data.bermuda import (
@@ -9,7 +10,8 @@ from custom_components.area_occupancy.data.bermuda import (
     area_id_from_state,
     carried_device_candidates,
 )
-from homeassistant.core import HomeAssistant, State
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import CoreState, HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 
@@ -21,12 +23,15 @@ def add_device(
     area: str | None = "kitchen",
     sensor_disabled: bool = False,
     tracker_disabled: bool = False,
+    identifier: tuple[str, str] | None = None,
 ) -> tuple[dr.DeviceEntry, str, str]:
     """A device as Bermuda registers it; returns it, its sensor and tracker."""
-    entry = MockConfigEntry(domain="bermuda")
+    entry = MockConfigEntry(domain="bermuda", state=ConfigEntryState.LOADED)
     entry.add_to_hass(hass)
     device = dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, identifiers={("bermuda", uid)}, name=name
+        config_entry_id=entry.entry_id,
+        identifiers={identifier or ("bermuda", uid)},
+        name=name,
     )
     entities = er.async_get(hass)
     ids: dict[str, str] = {}
@@ -43,8 +48,10 @@ def add_device(
             device_id=device.id,
             disabled_by=er.RegistryEntryDisabler.USER if disabled else None,
         ).entity_id
-    if area is not None:
-        hass.states.async_set(ids[uid], area.title(), {"area_id": area})
+    if not sensor_disabled:
+        hass.states.async_set(
+            ids[uid], area.title() if area else "unknown", {"area_id": area}
+        )
     return device, ids[uid], ids["device_tracker"]
 
 
@@ -64,7 +71,9 @@ def test_renames_are_followed_and_the_person_linked(hass: HomeAssistant) -> None
     )
 
     assert carried_device_candidates(hass) == [
-        CarriedDevice(device.id, "Watch", "sensor.wrist", "study", "person.sam")
+        CarriedDevice(
+            device.id, "Watch", "sensor.wrist", "study", ("person.sam",), "present"
+        )
     ]
 
 
@@ -106,3 +115,105 @@ def test_area_from_state() -> None:
     assert area_id_from_state(state("unavailable")) is None
     assert area_id_from_state(state("Nowhere", area_id=None)) is None
     assert area_id_from_state(None) is None
+
+
+def add_private_ble(hass: HomeAssistant, irk: str) -> str:
+    """Private BLE Device's own entry for a phone; returns its tracker."""
+    entry = MockConfigEntry(domain="private_ble_device")
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("private_ble_device", irk)}
+    )
+    return (
+        er.async_get(hass)
+        .async_get_or_create(
+            "device_tracker",
+            "private_ble_device",
+            irk,
+            config_entry=entry,
+            device_id=device.id,
+            disabled_by=er.RegistryEntryDisabler.USER,
+        )
+        .entity_id
+    )
+
+
+@pytest.mark.parametrize("private_first", [True, False])
+def test_owner_found_across_separate_device_entries(
+    hass: HomeAssistant, private_first: bool
+) -> None:
+    identifier = ("private_ble_device", "irk1")
+    if private_first:
+        tracker = add_private_ble(hass, "irk1")
+    phone, _, _ = add_device(hass, "irk1", "Phone", identifier=identifier)
+    if not private_first:
+        tracker = add_private_ble(hass, "irk1")
+    owner = er.async_get(hass).async_get(tracker)
+    assert owner is not None and owner.device_id != phone.id
+    for person in ("person.sam", "person.alex"):
+        hass.states.async_set(person, "home", {"device_trackers": [tracker]})
+
+    (found,) = carried_device_candidates(hass)
+    assert found.device_id == phone.id
+    assert found.people == ("person.alex", "person.sam")
+
+
+def test_owner_found_on_one_merged_device_entry(hass: HomeAssistant) -> None:
+    phone, _, _ = add_device(
+        hass, "irk1", "Phone", identifier=("private_ble_device", "irk1")
+    )
+    other = er.async_get(hass).async_get_or_create(
+        "device_tracker", "private_ble_device", "irk1", device_id=phone.id
+    )
+    hass.states.async_set("person.sam", "home", {"device_trackers": [other.entity_id]})
+    (found,) = carried_device_candidates(hass)
+    assert found.people == ("person.sam",)
+
+
+def test_a_tracker_without_an_area_sensor_is_not_a_device(
+    hass: HomeAssistant,
+) -> None:
+    entry = MockConfigEntry(domain="bermuda")
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("bermuda", "aa")}
+    )
+    entities = er.async_get(hass)
+    entities.async_get_or_create("device_tracker", "bermuda", "aa", device_id=device.id)
+    entities.async_get_or_create("sensor", "bermuda", "aa_floor", device_id=device.id)
+    assert carried_device_candidates(hass) == []
+
+
+def test_a_receiver_bluetooth_knows_is_left_out(hass: HomeAssistant) -> None:
+    mac = (dr.CONNECTION_BLUETOOTH, "AA:BB:CC:DD:EE:FF")
+    adapter = MockConfigEntry(domain="bluetooth")
+    adapter.add_to_hass(hass)
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=adapter.entry_id, connections={mac}
+    )
+    proxy, _, _ = add_device(hass, "aa", "Proxy")
+    dr.async_get(hass).async_update_device(proxy.id, merge_connections={mac})
+    assert carried_device_candidates(hass) == []
+
+
+def test_missing_and_waiting(hass: HomeAssistant) -> None:
+    _, sensor, _ = add_device(hass, "aa", "Phone")
+
+    def found() -> tuple[str, str | None]:
+        (device,) = carried_device_candidates(hass)
+        return device.status, device.area_id
+
+    hass.states.async_remove(sensor)
+    assert found() == ("missing", None)
+    hass.states.async_set(sensor, "unavailable", {"restored": True})
+    assert found() == ("missing", None)
+    hass.states.async_set(sensor, "unavailable")
+    assert found() == ("present", None)
+
+    hass.states.async_remove(sensor)
+    hass.set_state(CoreState.starting)
+    assert found() == ("waiting", None)
+    hass.set_state(CoreState.running)
+    (entry,) = hass.config_entries.async_entries("bermuda")
+    entry.mock_state(hass, ConfigEntryState.SETUP_RETRY)
+    assert found() == ("waiting", None)

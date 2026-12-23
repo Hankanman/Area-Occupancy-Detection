@@ -5,22 +5,40 @@ without it there is simply nothing to find.
 
 Bermuda gives each device it tracks an "Area" sensor and a ``device_tracker``
 that share one unique id (the device's own, with no suffix). That pairing is
-what marks a device here. Its global sensors and its scanners have no such
-pair, and names and entity ids are never parsed, as people rename them.
+what marks a device here; its global sensors have no such pair. Names and
+entity ids are never parsed, as people rename them.
+
+A scanner Bermuda also tracks has the pair too. It is left out when the
+Bluetooth integration has a device for it, which it does for every adapter and
+proxy it receives from. A receiver unknown to that integration is listed.
+
+Home Assistant gives each integration its own device entry, even for the same
+physical device, so what belongs to a device (a person's tracker, a receiver)
+is looked for on every entry sharing an identifier or connection with it.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import ATTR_RESTORED, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import CoreState
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant, State
 
 BERMUDA_PLATFORM = "bermuda"
+
+DeviceStatus = Literal["present", "sensor_off", "missing", "waiting"]
+"""Whether a device's Area sensor can say where it is.
+
+``sensor_off``: the sensor is disabled. ``missing``: Bermuda is loaded but no
+longer provides it. ``waiting``: Bermuda is starting or not loaded, so nothing
+can be said yet.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,8 +51,9 @@ class CarriedDevice:
     """The "Area" sensor's entity id, or None while it is disabled."""
     area_id: str | None
     """The Home Assistant area the device is in now, if Bermuda knows."""
-    person: str | None
-    """The ``person`` entity that uses this device's tracker."""
+    people: tuple[str, ...]
+    """The ``person`` entities that use one of this device's trackers."""
+    status: DeviceStatus
 
 
 def area_id_from_state(state: State | None) -> str | None:
@@ -45,20 +64,58 @@ def area_id_from_state(state: State | None) -> str | None:
     return area_id if isinstance(area_id, str) and area_id else None
 
 
-def _people_by_tracker(hass: HomeAssistant) -> dict[str, str]:
-    """Which person each device tracker belongs to."""
-    people: dict[str, str] = {}
+def _people_by_tracker(hass: HomeAssistant) -> dict[str, set[str]]:
+    """Who each device tracker belongs to."""
+    people: dict[str, set[str]] = {}
     for state in hass.states.async_all("person"):
         trackers: list[str] = state.attributes.get("device_trackers") or []
-        people.update(dict.fromkeys(trackers, state.entity_id))
+        for tracker in trackers:
+            people.setdefault(tracker, set()).add(state.entity_id)
     return people
 
 
+def _is_receiver(hass: HomeAssistant, related: list[dr.DeviceEntry]) -> bool:
+    """Whether the Bluetooth integration receives through this device."""
+    return any(
+        (entry := hass.config_entries.async_get_entry(device.config_entry_id))
+        is not None
+        and entry.domain == "bluetooth"
+        for device in related
+    )
+
+
+def _status(hass: HomeAssistant, sensor: er.RegistryEntry) -> DeviceStatus:
+    """What can be said about a device from its "Area" sensor."""
+    if sensor.disabled:
+        return "sensor_off"
+    entry = (
+        hass.config_entries.async_get_entry(sensor.config_entry_id)
+        if sensor.config_entry_id
+        else None
+    )
+    if (
+        hass.state is not CoreState.running
+        or entry is None
+        or entry.state is not ConfigEntryState.LOADED
+    ):
+        return "waiting"
+    # A device Bermuda no longer tracks keeps its registry entry, with no state
+    # or only the one Home Assistant restores for it.
+    state = hass.states.get(sensor.entity_id)
+    if state is None or state.attributes.get(ATTR_RESTORED):
+        return "missing"
+    return "present"
+
+
 def carried_device_candidates(hass: HomeAssistant) -> list[CarriedDevice]:
-    """Every device Bermuda tracks, sorted by name."""
+    """Every device Bermuda has registered, sorted by name.
+
+    That includes ones it no longer tracks (``status`` of ``missing``).
+    """
+    entities = er.async_get(hass)
     entries = [
         entry
-        for entry in er.async_get(hass).entities.values()
+        for entry in entities.entities.values()
         if entry.platform == BERMUDA_PLATFORM and entry.device_id
     ]
     sensors = {
@@ -73,17 +130,32 @@ def carried_device_candidates(hass: HomeAssistant) -> list[CarriedDevice]:
         if tracker.domain != "device_tracker" or tracker.device_id is None:
             continue
         sensor = sensors.get((tracker.device_id, tracker.unique_id))
-        device = devices.async_get(tracker.device_id)
+        device = devices.async_get(tracker.device_id, include_child_devices=False)
         if sensor is None or device is None:
             continue
+        related = [
+            device,
+            *devices.async_get_devices(
+                identifiers=device.identifiers, connections=device.connections
+            ),
+        ]
+        if _is_receiver(hass, related):
+            continue
+        owners: set[str] = set()
+        for other in related:
+            for entity in er.async_entries_for_device(entities, other.id, True):
+                if entity.domain == "device_tracker":
+                    owners |= people.get(entity.entity_id, set())
+        status = _status(hass, sensor)
         area_sensor = None if sensor.disabled else sensor.entity_id
         found[device.id] = CarriedDevice(
             device_id=device.id,
             name=device.name_by_user or device.name or "Unnamed device",
             area_sensor=area_sensor,
-            area_id=area_id_from_state(
-                hass.states.get(area_sensor) if area_sensor else None
-            ),
-            person=people.get(tracker.entity_id),
+            area_id=area_id_from_state(hass.states.get(sensor.entity_id))
+            if status == "present"
+            else None,
+            people=tuple(sorted(owners)),
+            status=status,
         )
     return sorted(found.values(), key=lambda d: (d.name.lower(), d.device_id))

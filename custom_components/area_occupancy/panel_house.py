@@ -64,18 +64,20 @@ def _person(stored: dict[str, Any]) -> dict[str, Any]:
 
 
 def _carried_rows(hass: HomeAssistant, ticked: list[str]) -> list[dict[str, Any]]:
-    """The devices to list: Bermuda's, then ticked ones it doesn't have now."""
+    """The devices to list: Bermuda's, and any ticked one it no longer has."""
+    candidates = carried_device_candidates(hass)
     rows: list[dict[str, Any]] = [
         {
             "device_id": device.device_id,
             "name": device.name,
             "area_id": device.area_id or "",
-            "person": device.person or "",
-            "missing": False,
+            "people": list(device.people),
+            "status": device.status,
         }
-        for device in carried_device_candidates(hass)
+        for device in candidates
+        if device.status != "missing" or device.device_id in ticked
     ]
-    found = {row["device_id"] for row in rows}
+    found = {device.device_id for device in candidates}
     registry = dr.async_get(hass)
     for device_id in ticked:
         if device_id in found:
@@ -86,8 +88,8 @@ def _carried_rows(hass: HomeAssistant, ticked: list[str]) -> list[dict[str, Any]
                 "device_id": device_id,
                 "name": (device and (device.name_by_user or device.name)) or "",
                 "area_id": "",
-                "person": "",
-                "missing": True,
+                "people": [],
+                "status": "missing",
             }
         )
     return rows
@@ -202,6 +204,9 @@ def save_house_setup(hass: HomeAssistant, changes: dict[str, Any]) -> str | None
     return None
 
 
+# Far more than a home carries; bounds what is written to the entry.
+_MAX_CARRIED_DEVICES = 200
+
 _HOUSE_SCHEMA: VolDictType = {vol.Required("type"): f"{DOMAIN}/house"}
 
 
@@ -239,7 +244,9 @@ _HOUSE_SAVE_SCHEMA: VolDictType = {
     vol.Optional(CONF_SLEEP_END): str,
     vol.Optional(CONF_AWAY_MODE_ENTITY): str,
     vol.Optional(CONF_PEOPLE): [_PERSON_SCHEMA],
-    vol.Optional(CONF_CARRIED_DEVICES): [vol.Match(r"^\w{1,64}$")],
+    vol.Optional(CONF_CARRIED_DEVICES): vol.All(
+        [vol.Match(r"^\w{1,64}$")], vol.Length(max=_MAX_CARRIED_DEVICES)
+    ),
 }
 
 _MESSAGES = {"invalid_settings": "Check the sleep times and the away mode entity."}

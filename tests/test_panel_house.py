@@ -97,15 +97,25 @@ def test_carried_devices_are_listed_saved_and_kept_while_missing(
         identifiers={("bermuda", "bb")},
         name="Spare tag",
     )
+    # Removed from Bermuda's list: kept in the registries, without a state.
+    removed, sensor, _ = add_device(hass, "cc", "Old watch")
+    hass.states.async_remove(sensor)
     hass.data[DOMAIN] = coordinator
     coordinator.config_entry.options = {"carried_devices": [spare.id, "gone"]}
     setup = house_setup(hass)
     assert setup is not None
     assert setup["carried_devices"] == [spare.id, "gone"]
-    assert [(d["name"], d["area_id"], d["missing"]) for d in setup["devices"]] == [
-        ("Phone", "kitchen", False),
-        ("Spare tag", "", True),
-        ("", "", True),
+    assert [(d["name"], d["area_id"], d["status"]) for d in setup["devices"]] == [
+        ("Phone", "kitchen", "present"),
+        ("Spare tag", "", "missing"),
+        ("", "", "missing"),
+    ]
+    coordinator.config_entry.options = {"carried_devices": [removed.id]}
+    setup = house_setup(hass)
+    assert setup is not None
+    assert [(d["name"], d["status"]) for d in setup["devices"]] == [
+        ("Old watch", "missing"),
+        ("Phone", "present"),
     ]
 
     error, saved, reloaded = _save(
@@ -138,14 +148,15 @@ async def test_carried_devices_command_is_strict_and_for_admins(
     hass.data[DOMAIN] = coordinator
     client = await hass_ws_client(hass)
     with patch.object(hass.config_entries, "async_update_entry") as update:
-        for msg_id, bad in enumerate(("abc", [1], [""], ["a b"], [["a"]]), start=1):
+        refused = ("abc", [1], [""], ["a b"], [["a"]], ["a" * 65], ["a"] * 201)
+        for msg_id, bad in enumerate(refused, start=1):
             await client.send_json(
                 {"id": msg_id, "type": f"{DOMAIN}/house/save", "carried_devices": bad}
             )
             assert (await client.receive_json())["error"]["code"] == "invalid_format"
         hass_admin_user.groups = []
         await client.send_json(
-            {"id": 9, "type": f"{DOMAIN}/house/save", "carried_devices": []}
+            {"id": 20, "type": f"{DOMAIN}/house/save", "carried_devices": []}
         )
         assert (await client.receive_json())["error"]["code"] == "unauthorized"
     assert not update.called

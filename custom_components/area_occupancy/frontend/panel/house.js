@@ -26,11 +26,15 @@ export const changedHouse = (before, draft) => {
 export const carriedHtml = (devices = [], ticked = [], areas = [], name = (id) => id) => {
   if (!devices.length) return "";
   const rows = devices.map((d) => {
-    const room = areas.find((a) => a.value === d.area_id)?.label ?? "Not found";
-    const where = d.missing ? "Missing: Bermuda no longer lists it" : room;
-    const detail = d.person ? `${name(d.person)} · ${where}` : where;
+    const where = {
+      present: areas.find((a) => a.value === d.area_id)?.label ?? "Not found",
+      sensor_off: "Area sensor is turned off in Home Assistant",
+      missing: "Missing: Bermuda no longer lists it",
+    }[d.status];
+    // While Bermuda is starting there is nothing to say about where it is.
+    const detail = [d.people.map(name).join(", "), where].filter(Boolean).join(" · ");
     return `<label class="check carried"><input type="checkbox" data-carried="${escape(d.device_id)}"${ticked.includes(d.device_id) ? " checked" : ""}>
-      <span>${escape(d.name || "Unknown device")} <small class="hint">${escape(detail)}</small></span></label>`;
+      <span>${escape(d.name || "Unknown device")}${detail ? ` <small class="hint">${escape(detail)}</small>` : ""}</span></label>`;
   });
   return `<h3>Carried devices</h3>
     <p class="hint">Tick what people carry, not pets, keys left at home or appliances.</p>
