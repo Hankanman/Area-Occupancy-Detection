@@ -64,6 +64,12 @@ when the seed is needed.
   times. All of it runs in the recorder's own executor. If a read fails,
   nothing is marked as seeded and the next analysis starts over.
 
+  Two things differ from the old database's own history. It kept at most 13
+  hours of any stretch in an active state; now only the sensors that tell
+  occupancy have a limit, as in live counting, so a door left open for two
+  days counts for two days. And a sensor in two areas counts in both, not
+  just the last one.
+
 A sensor added to an area that is already seeded is seeded on its own: its
 hours aren't written until then, and it keeps its last (or default)
 likelihoods meanwhile.

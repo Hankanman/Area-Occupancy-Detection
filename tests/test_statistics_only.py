@@ -136,6 +136,18 @@ async def test_a_copy_left_by_a_crash_is_removed(
     assert not _exists(seed)
 
 
+async def test_a_copy_that_cant_be_removed_doesnt_stop_setup(
+    coordinator: AreaOccupancyCoordinator, caplog: pytest.LogCaptureFixture
+) -> None:
+    coordinator.learned_state.migrated = True
+    with patch(
+        "custom_components.area_occupancy.database_seed.remove_seed_files",
+        side_effect=PermissionError("read-only"),
+    ):
+        await coordinator._async_restore_learned_state()
+    assert "Could not delete the leftover seed database" in caplog.text
+
+
 # --- The upgrade ---
 
 

@@ -27,6 +27,8 @@ export const planStyle = sheet(`
 ::slotted([slot="alert"]) { position: sticky; inset-block-start: 0; z-index: 5; flex: none; background: var(--card-background-color, #fff); }
 .picked { display: contents; }
 :host([stacked]) { height: auto; min-height: 0; }
+/* Nothing is left under the device bar at the foot of a narrow screen. */
+:host([docked]) { padding-block-end: var(--aod-dock, 64px); }
 /* Room for two rows of buttons is kept, and more taken if it takes more. */
 :host([stacked]) .bar { height: auto; min-height: 88px; flex-wrap: wrap; align-content: center; row-gap: 4px; overflow: visible; white-space: normal; }
 :host([stacked][slim]) .bar { height: auto; min-height: 0; }
@@ -171,7 +173,9 @@ svg.pulses { z-index: 3; }
 .tile .mark { position: absolute; inset-block: -3px; width: 2px; background: var(--primary-text-color); opacity: 0.6; }
 .tile .mark.clear { opacity: 0.35; }
 .tile .stairs { font-size: var(--ha-font-size-xs, 10px); color: var(--secondary-text-color);
-  display: flex; align-items: center; gap: 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  display: flex; align-items: center; gap: 2px; overflow: hidden; white-space: nowrap; flex: none; }
+.tile .stairs span { min-width: 0; }
+.tile .stairs.wrap span { white-space: normal; }
 .tile .stairs ha-icon { --mdc-icon-size: 12px; }
 /* Open ground: tinted green, no walls of its own. Before the states, so
    someone in the garden still colours it. */
@@ -279,6 +283,9 @@ svg.names { position: absolute; inset: 0; overflow: visible; pointer-events: non
 .names .outdoor text { stroke: color-mix(in srgb, var(--green-color, #4caf50) 13%, var(--card-background-color, #fff)); }
 .names .s-active text { stroke: color-mix(in srgb, ${OCCUPIED} 65%, var(--card-background-color, #fff)); }
 .names .s-still text, .names .s-occupied text { stroke: color-mix(in srgb, ${OCCUPIED} 20%, var(--card-background-color, #fff)); }
+/* The floor below, while shapes are edited: well under the walls being edited. */
+.floor-below { fill: none; stroke: var(--secondary-text-color); stroke-opacity: 0.4; stroke-width: calc(1px * var(--unzoom, 1));
+  pointer-events: none; }
 /* Doors and windows. */
 .opening .cut { fill: var(--card-background-color, #fff); }
 .opening .leaf { stroke: var(--secondary-text-color); stroke-width: 2; stroke-linecap: round; }

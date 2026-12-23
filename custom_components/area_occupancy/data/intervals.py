@@ -179,7 +179,7 @@ def coalesce_state_rows(
     rows: list[Row],
     active_states: frozenset[str] | set[str],
     *,
-    cap_seconds: float = MAX_INTERVAL_SECONDS,
+    cap_seconds: float | None = MAX_INTERVAL_SECONDS,
 ) -> list[Row]:
     """Merge one entity's overlapping or touching same-state rows.
 
@@ -193,7 +193,7 @@ def coalesce_state_rows(
     Args:
         rows: ``(state, start, end)`` for one entity, in any order.
         active_states: States that count as active for the entity.
-        cap_seconds: Longest active stretch kept.
+        cap_seconds: Longest active stretch kept; ``None`` for no limit.
 
     Returns:
         The merged rows, in start order.
@@ -216,12 +216,12 @@ def coalesce_state_rows(
     # it learned of the change, so the change wins.
     for current, following in itertools.pairwise(merged):
         current[2] = min(current[2], following[1])
-    cap = timedelta(seconds=cap_seconds)
+    cap = None if cap_seconds is None else timedelta(seconds=cap_seconds)
     result: list[Row] = []
     for state, start, end in merged:
         if end <= start:
             continue
-        if end - start > cap and is_active_state(state, active_states):
+        if cap and end - start > cap and is_active_state(state, active_states):
             end = start + cap
         result.append((state, start, end))
     return result

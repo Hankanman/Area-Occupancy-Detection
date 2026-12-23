@@ -543,9 +543,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.learned_state.migrated = True
         else:
             # A copy left behind by a crash: nothing else opens it any more.
-            await self.hass.async_add_executor_job(
-                database_seed.remove_seed_files, database_seed.SeedSource(self).path
-            )
+            leftover = database_seed.SeedSource(self).path
+            try:
+                await self.hass.async_add_executor_job(
+                    database_seed.remove_seed_files, leftover
+                )
+            except OSError as err:
+                _LOGGER.warning(
+                    "Could not delete the leftover seed database %s: %s", leftover, err
+                )
         restored = 0
         for area in self.areas.values():
             if self.learned_state.restore(area):

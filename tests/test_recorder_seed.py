@@ -331,7 +331,7 @@ async def test_a_sleeping_person_occupies_the_room(hass: HomeAssistant) -> None:
 
 
 async def test_sensor_hours_split_by_occupancy(hass: HomeAssistant) -> None:
-    """The door shut 12:00-13:00, the room occupied 12:30-13:30."""
+    """The door shut 12:00-13:00, the room occupied 12:20-13:30."""
     house = make_house(
         hass,
         {
@@ -351,12 +351,12 @@ async def test_sensor_hours_split_by_occupancy(hass: HomeAssistant) -> None:
     await record(
         hass,
         {
-            MOTION: [(at(0), "off"), (at(30), "on"), (at(90), "off")],
+            MOTION: [(at(0), "off"), (at(20), "on"), (at(90), "off")],
             DOOR: [(at(0), "off"), (at(60), "on"), (at(120), "unavailable")],
             CO2: [
                 (ago(days=8), "1000"),  # older than numeric history goes
                 (at(10), "400"),
-                (at(30), "600"),  # the instant occupancy starts: occupied
+                (at(20), "600"),  # the instant occupancy starts: occupied
                 (at(40), "unavailable"),
                 (at(45), "nan"),
                 (at(50), "800"),
@@ -370,8 +370,8 @@ async def test_sensor_hours_split_by_occupancy(hass: HomeAssistant) -> None:
     )
 
     assert set(hours) == {noon, at(60)}
-    assert hours[noon].occupied == 1800.0
-    assert hours[noon].binary == {DOOR: BinaryHour(1800.0, 1800.0, 3600.0)}
+    assert hours[noon].occupied == 2400.0
+    assert hours[noon].binary == {DOOR: BinaryHour(2400.0, 1200.0, 3600.0)}
     assert hours[noon].numeric == {
         CO2: NumericHour(2.0, 1400.0, 1_000_000.0, 1.0, 400.0, 160_000.0)
     }
@@ -383,6 +383,74 @@ async def test_sensor_hours_split_by_occupancy(hass: HomeAssistant) -> None:
     assert current.occupied == 0.0
     assert not current.binary
     assert not current.numeric
+
+
+async def test_a_door_open_for_days_counts_in_full(hass: HomeAssistant) -> None:
+    """Only evidence of occupancy is limited, as in live counting."""
+    house = make_house(
+        hass,
+        {
+            "Lounge": {
+                "motion_sensors": [MOTION],
+                "door_sensors": [DOOR],
+                "media_devices": [TV],
+            }
+        },
+    )
+    await record(
+        hass,
+        {
+            MOTION: [(ago(hours=60), "off")],
+            DOOR: [(ago(hours=50), "on"), (ago(hours=4), "off")],
+            TV: [(ago(hours=50), "playing"), (ago(hours=4), "off")],
+        },
+    )
+    hours, _ = await RecorderSeed(house).async_sensors(
+        "Lounge", {DOOR: ["open"], TV: ["playing"]}, [], NOW
+    )
+    rows = [h.binary[DOOR] for h in hours.values() if DOOR in h.binary]
+    assert sum(r.active_occupied + r.active_empty for r in rows) == 46 * 3600
+    # A TV both tells occupancy (up to its limit) and is learned from.
+    rows = [h.binary[TV] for h in hours.values() if TV in h.binary]
+    assert sum(r.active_occupied + r.active_empty for r in rows) == 46 * 3600
+    assert 0 < sum(h.occupied for h in hours.values()) <= 13 * 3600
+
+
+async def test_a_repeated_state_is_read(hass: HomeAssistant) -> None:
+    """A restart records the running state again: watched afresh from there."""
+    house = make_house(hass, {"Lounge": {"motion_sensors": [MOTION]}})
+    await record(hass, {MOTION: [(ago(hours=25), "on"), (ago(hours=5), "on")]})
+    hours, current = await RecorderSeed(house).async_prior("Lounge", NOW)
+    watched = sum(h.observed for h in hours.values()) + current.observed
+    assert watched == pytest.approx((13 + 5) * 3600)
+
+
+async def test_sensors_stop_where_the_rooms_history_does(
+    hass: HomeAssistant,
+) -> None:
+    """Read later in the analysis, a door isn't counted against an unread room."""
+    house = make_house(
+        hass, {"Lounge": {"motion_sensors": [MOTION], "door_sensors": [DOOR]}}
+    )
+    await record(hass, {MOTION: [(ago(hours=2), "on")], DOOR: [(ago(hours=2), "on")]})
+    source = RecorderSeed(house)
+    await source.async_prior("Lounge", NOW)
+    _, current = await source.async_sensors(
+        "Lounge", {DOOR: ["open"]}, [], NOW + timedelta(minutes=10)
+    )
+    assert current.binary[DOOR] == BinaryHour(1800.0, 0.0, 1800.0)
+
+
+async def test_the_motion_timeout_doesnt_reach_past_now(hass: HomeAssistant) -> None:
+    house = make_house(
+        hass, {"Lounge": {"motion_sensors": [MOTION], "motion_timeout": 600}}
+    )
+    await record(
+        hass,
+        {MOTION: [(ago(minutes=20), "on"), (ago(minutes=1), "off")]},
+    )
+    _, current = await RecorderSeed(house).async_sensors("Lounge", {}, [], NOW)
+    assert current.occupied == pytest.approx(1200.0)
 
 
 async def test_transitions_between_neighbours(hass: HomeAssistant) -> None:
@@ -454,6 +522,7 @@ def test_rows_leave_out_blinks_outages_and_the_tail_of_a_long_stretch() -> None:
         ],
         NOW,
         {"on"},
+        13 * 3600,
     )
     assert rows == [
         ("off", ago(hours=40), ago(hours=39)),
@@ -473,8 +542,13 @@ def test_a_state_recorded_again_continues_its_row() -> None:
 
 def test_a_state_recorded_again_after_the_cap_is_a_fresh_stretch() -> None:
     """On for 13 of its first 20 hours; the state seen again counts anew."""
-    rows = state_rows([(ago(hours=25), "on"), (ago(hours=5), "on")], NOW, {"on"})
-    assert rows == [("on", ago(hours=25), ago(hours=12)), ("on", ago(hours=5), NOW)]
+    states: States_ = [(ago(hours=25), "on"), (ago(hours=5), "on")]
+    assert state_rows(states, NOW, {"on"}, 13 * 3600) == [
+        ("on", ago(hours=25), ago(hours=12)),
+        ("on", ago(hours=5), NOW),
+    ]
+    # What a sensor is learned from has no limit.
+    assert state_rows(states, NOW, {"on"}) == [("on", ago(hours=25), NOW)]
 
 
 def test_samples_are_finite_and_one_per_instant() -> None:
@@ -530,6 +604,11 @@ async def test_only_what_a_seed_needs_is_read_once_and_off_the_event_loop(
         read.clear()
         await source.async_zone(["Lounge", "Hall"], NOW)
         assert read == ["binary_sensor.hall"]
+        read.clear()
+        # The next analysis reads afresh.
+        await source.async_close()
+        await source.async_prior("Lounge", NOW)
+        assert sorted(read) == [MOTION, TV]
 
 
 async def test_a_failed_read_is_logged_and_tried_again(

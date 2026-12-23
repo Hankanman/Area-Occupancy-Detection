@@ -17,7 +17,7 @@ import { addSection, roomControls, roomEditLayer } from "./floor-plan-rooms.js";
 import { PX_PER_M, escape, roomState } from "./floor-plan-shared.js";
 import { traceLayer } from "./floor-plan-trace.js";
 import { HOME_FLOOR } from "./room-edit.js";
-import { bounds, drawnBy, drawnFloors, notOnPlan, pathOf, shownPlain, wallThickness } from "./plan-geometry.js";
+import { bounds, drawnBy, drawnFloors, notOnPlan, pathOf, shownPlain, wallStrokes, wallThickness } from "./plan-geometry.js";
 
 /** The boxes whose typing a redraw must keep. */
 const TYPED = ["length", "opening-width", "room-name", "add-name", "picture-length", "picture-rotation", "trace-name"];
@@ -108,11 +108,14 @@ export function renderDrawn(el) {
   // Per floor, what goes in the row of controls and in the right-hand place.
   let tools = "";
   let beside = "";
-  const html = floors.map((floor) => {
+  const html = floors.map((floor, index) => {
     const origin = el._frames[floor.id];
     const { width, height } = origin;
     const px = ([x, z]) => [(x - origin.x) * PX_PER_M, (z - origin.z) * PX_PER_M];
-    const view = { floor, px, origin, wall, editing };
+    // Listed top first, so the floor under this one is the next lower with
+    // walls. One at the same height (floors with no level) isn't under it.
+    const under = editing ? floors.slice(index + 1).find((lower) => lower.elevation < floor.elevation && lower.rooms.some((r) => !r.outdoor)) : null;
+    const view = { floor, under, px, origin, wall, editing };
     el._views.push(view);
     // The re-sketch question goes beside the plan, its button staying put.
     const asked = editing && el._resketch === floor.id;
@@ -289,13 +292,16 @@ const groundLayer = {
   },
 };
 
-/** The walls under the rooms: every indoor outline drawn a wall thick. */
+/**
+ * The walls under the rooms, drawn a wall thick either side of their lines.
+ * All in one path: paths laid over each other darken their soft edges where
+ * they overlap, which shows as little steps along a wall (#1013).
+ */
 const wallsLayer = {
   svg(el, { floor, origin, wall }) {
-    return `<g class="walls" style="stroke-width:${2 * wall * PX_PER_M}px">${floor.rooms
-      .filter((r) => !r.outdoor)
-      .map((room) => `<path d="${pathOf(room.points, origin, PX_PER_M)}"></path>`)
-      .join("")}</g>`;
+    const lines = wallStrokes(floor.rooms.filter((r) => !r.outdoor).map((r) => r.points));
+    const d = lines.map(({ points, closed }) => pathOf(points, origin, PX_PER_M, closed)).join(" ");
+    return `<g class="walls" style="stroke-width:${2 * wall * PX_PER_M}px">${d ? `<path d="${d}"></path>` : ""}</g>`;
   },
 };
 
@@ -319,11 +325,25 @@ const roomsLayer = {
 };
 
 /**
+ * The walls of the floor below, to line this one's up with (#940): a thin, faint
+ * line while shapes are edited. Only a picture: never named, coloured,
+ * focused or pressed. Over the rooms, as their fill would hide a wall that's
+ * slightly out, which is the one to see.
+ */
+const belowLayer = {
+  svg(el, { under, origin }) {
+    if (!under) return "";
+    const walls = under.rooms.filter((r) => !r.outdoor).map((r) => pathOf(r.points, origin, PX_PER_M));
+    return `<path class="floor-below" d="${walls.join(" ")}" aria-hidden="true"></path>`;
+  },
+};
+
+/**
  * The drawn plan's layers, bottom first: each draws its own SVG in every
  * floor, and takes events from the top down. A layer is an object with any of:
  *
  * - `svg(el, view)`: its markup for one floor, normally one `<g>` with a class
- *   of its own. `view` is {floor (from drawnFloors), px ([x, z] metres to
+ *   of its own. `view` is {floor (from drawnFloors), under (the floor below it, while edited), px ([x, z] metres to
  *   pixels), origin, wall (thickness, metres), editing}.
  * - `html(el, view)`: markup over the SVG, for what isn't drawn in it.
  * - `points(el, floor)`: places ([x, z] metres) the floor's frame must take
@@ -345,7 +365,7 @@ const roomsLayer = {
  * using them in the plain view (#937) is the layer over that. A room being
  * drawn (#942) is last, to take each press.
  */
-export const DRAWN_LAYERS = [pictureLayer, osmLayer, groundLayer, wallsLayer, roomsLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, osmMoveLayer, traceLayer];
+export const DRAWN_LAYERS = [pictureLayer, osmLayer, groundLayer, wallsLayer, roomsLayer, belowLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, osmMoveLayer, traceLayer];
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {

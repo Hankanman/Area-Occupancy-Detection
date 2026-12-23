@@ -5,9 +5,8 @@ Delete this file in the PR that deletes ``db/`` (#721): it runs the old code.
 
 Both sides read one recorder history. The old side is what a new install
 ran: an empty throwaway database, filled by ``db.sync_states`` and read by
-:mod:`database_seed`. One read fills it for every area; and the occupied
-spans its sensor seed reads are put in its cache first, which the runtime
-no longer did (see the last tests for what each of those changes).
+:mod:`database_seed`. One read fills it for every area (see the last tests
+for what that and the other differences change).
 """
 
 from collections.abc import Iterable
@@ -22,7 +21,6 @@ import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
 from custom_components.area_occupancy import database_seed
-from custom_components.area_occupancy.const import DEFAULT_LOOKBACK_DAYS
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.data.likelihood_statistics import SensorHours
@@ -171,12 +169,26 @@ def _motion(rng: random.Random, visits: list[Any], *, pulses: bool) -> States_:
 def _switching(
     rng: random.Random, start: datetime, now: datetime, states: Iterable[str], mean: int
 ) -> States_:
-    """A sensor going from state to state, now and then for most of a day."""
+    """A sensor going from state to state, never 13 h in one.
+
+    The old sync cut longer stretches short even for sensors that only
+    learn; that difference has its own test.
+    """
     choices, result, at = list(states), [], start
     while at < now:
-        result.append((at, rng.choice(choices)))
+        before = result[-1][1] if result else None
+        result.append((at, rng.choice([s for s in choices if s != before])))
+        at += timedelta(seconds=min(rng.expovariate(1 / mean), 4 * 3600))
+    return result
+
+
+def _sleeping(rng: random.Random, start: datetime, now: datetime) -> States_:
+    """A sleep sensor, now and then on for most of a day."""
+    result, at = [], start
+    while at < now:
+        result.append((at, rng.choice(["on", "off"])))
         hours = 20 if rng.random() < 0.05 else 0
-        at += timedelta(seconds=rng.expovariate(1 / mean), hours=hours)
+        at += timedelta(seconds=rng.expovariate(1 / 30000), hours=hours)
     return result
 
 
@@ -199,7 +211,7 @@ def _history(rng: random.Random, now: datetime, days: float) -> dict[str, States
         "binary_sensor.lounge": _motion(rng, visits["Lounge"], pulses=False),
         "binary_sensor.hall_pir": _motion(rng, visits["Hall"], pulses=True),
         "binary_sensor.bedroom": _motion(rng, visits["Bedroom"], pulses=False),
-        SLEEPER: _switching(rng, start, now, onoff, 30000),
+        SLEEPER: _sleeping(rng, start, now),
         "media_player.lounge_tv": _switching(
             rng, start, now, ("playing", "paused", "idle", "off"), 6000
         ),
@@ -238,14 +250,6 @@ async def _old_database(
     db = await house.hass.async_add_executor_job(build)
     await db.sync_states(only=only)
     return db
-
-
-def _fill_cache(db: AreaOccupancyDB, area_name: str, now: datetime) -> None:
-    """The area's occupied spans, where the old hourly analysis kept them."""
-    spans = db.get_occupied_intervals(
-        area_name, now - timedelta(days=DEFAULT_LOOKBACK_DAYS)
-    )
-    db.save_occupied_intervals_cache(area_name, spans, "motion_sensors")
 
 
 def _assert_same(new: Any, old: Any) -> None:
@@ -305,7 +309,6 @@ async def test_the_recorder_seed_equals_the_old_databases(
             _assert_same(await new.async_prior(name, now), old_prior)
             occupied += sum(h.occupied for h in old_prior[0].values())
 
-            await hass.async_add_executor_job(_fill_cache, db, name, now)
             learn = learnable_sensors(house.areas[name].entities.entities)
             old_sensors = await database_seed.async_sensor_seed(
                 house, db, name, learn.binary, learn.numeric, now
@@ -371,51 +374,95 @@ async def test_a_renamed_sensors_history_is_read_under_its_new_id(
     await hass.async_add_executor_job(db.engine.dispose)
 
 
-# --- Where the two differ, on purpose ---
-
 NOW = utc(2026, 11, 29, 14, 30)
 PIR = "binary_sensor.pir"
 KETTLE = "binary_sensor.kettle"
 LIGHT = "sensor.light"
+DOOR = "binary_sensor.door"
 
 
 def _ago(hours: float) -> datetime:
     return NOW - timedelta(hours=hours)
 
 
-async def test_the_old_sensor_seed_never_saw_the_room_occupied(
+# --- The upgrade's own seed ---
+
+
+@pytest.mark.parametrize("purged", [True, False])
+async def test_the_upgrade_seeds_sensors_against_every_occupied_hour(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    tmp_path: Path,
+    purged: bool,
+) -> None:
+    """Neither a purged area nor one last analysed hours ago misses any.
+
+    The old analysis cached an area's occupied spans; the cache ends at its
+    last run and is deleted with the area.
+    """
+    house = make_house(
+        hass, {"Lounge": {"motion_sensors": [PIR], "appliances": [KETTLE]}}
+    )
+    states = [(_ago(230), "off")]
+    for day in range(9, -1, -1):
+        # Three hours a day, the last three after the old database's last run.
+        states += [(_ago(24 * day + 4), "on"), (_ago(24 * day + 1), "off")]
+    await record(hass, {PIR: states, KETTLE: states})
+    old = tmp_path / "area_occupancy.db"
+    freezer.move_to(_ago(6))
+    db = await _old_database(house, old)
+    spans = db.get_occupied_intervals("Lounge", _ago(24 * 30))
+    assert sum((b - a).total_seconds() for a, b in spans) == 27 * 3600
+    db.save_occupied_intervals_cache("Lounge", spans, "motion_sensors")
+    await hass.async_add_executor_job(db.engine.dispose)
+
+    freezer.move_to(NOW)
+    with patch.object(database_seed, "real_database_path", return_value=old):
+        source = database_seed.SeedSource(
+            house, frozenset({"Lounge"}) if purged else frozenset()
+        )
+        hours, current = await source.async_sensors("Lounge", {KETTLE: ["on"]}, [], NOW)
+        await source.async_close()
+    assert sum(h.occupied for h in hours.values()) == pytest.approx(30 * 3600)
+    kettle = [h.binary[KETTLE] for h in hours.values() if KETTLE in h.binary]
+    assert sum(k.active_occupied for k in kettle) == pytest.approx(30 * 3600)
+    assert sum(k.active_empty for k in kettle) == 0
+    assert current.occupied == 0
+
+
+# --- Where the two differ, on purpose ---
+
+
+async def test_a_door_open_for_days_is_no_longer_cut_short(
     recorder_mock: Recorder,
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     tmp_path: Path,
 ) -> None:
-    """Its occupied spans came from a cache nothing filled any more (#744).
-
-    So every new install, area and sensor learned its likelihoods as if the
-    room had been empty throughout. Clearly wrong; the new seed isn't.
-    """
+    """The old sync kept 13 h of any active stretch; live counting never did."""
     freezer.move_to(NOW)
     house = make_house(
-        hass, {"Lounge": {"motion_sensors": [PIR], "appliances": [KETTLE]}}
+        hass, {"Lounge": {"motion_sensors": [PIR], "door_sensors": [DOOR]}}
     )
-    states = [(_ago(6), "off"), (_ago(5), "on"), (_ago(4), "off")]
-    await record(hass, {PIR: states, KETTLE: states})
+    await record(
+        hass,
+        {
+            PIR: [(_ago(60), "off")],
+            DOOR: [(_ago(50), "off"), (_ago(48), "on"), (_ago(2), "off")],
+        },
+    )
     db = await _old_database(house, tmp_path / "old.db")
-    learn = {KETTLE: ["on"]}
+    learn = {DOOR: ["open"]}
 
-    def totals(seed: Any) -> tuple[float, float, float]:
-        rows = seed[0].values()
-        kettle = [h.binary[KETTLE] for h in rows if KETTLE in h.binary]
-        return (
-            sum(h.occupied for h in rows),
-            sum(k.active_occupied for k in kettle),
-            sum(k.active_empty for k in kettle),
-        )
+    def shut(seed: Any) -> float:
+        rows = [h.binary[DOOR] for h in seed[0].values() if DOOR in h.binary]
+        return sum(r.active_empty for r in rows) / 3600
 
     old = await database_seed.async_sensor_seed(house, db, "Lounge", learn, [], NOW)
     new = await RecorderSeed(house).async_sensors("Lounge", learn, [], NOW)
-    assert totals(old) == pytest.approx((0.0, 0.0, 3600.0))
-    assert totals(new) == pytest.approx((3600.0, 3600.0, 0.0))
+    # The house's door counts as active when closed ("off").
+    assert (shut(old), shut(new)) == (pytest.approx(13.0), pytest.approx(46.0))
     await hass.async_add_executor_job(db.engine.dispose)
 
 
