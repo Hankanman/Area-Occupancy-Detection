@@ -24,6 +24,7 @@ from custom_components.area_occupancy.data.prior_statistics import (
 from custom_components.area_occupancy.data.statistics_store import async_read_hours
 from custom_components.area_occupancy.recorder_seed import prior_hours
 from homeassistant.components.recorder import Recorder, get_instance
+from homeassistant.components.recorder.tasks import SynchronizeTask
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -484,18 +485,19 @@ async def test_the_read_waits_for_the_recorder(
     stats, _ = await _seeded(hass)
     order: list[str] = []
     instance = get_instance(hass)
-    real_block = instance.async_block_till_done
+    real_queue = instance.queue_task
 
-    async def _block() -> None:
-        order.append("wait")
-        await real_block()
+    def _queue(task: object) -> None:
+        if isinstance(task, SynchronizeTask):
+            order.append("wait")
+        real_queue(task)  # type: ignore[arg-type]
 
     async def _read(*args: object, **kwargs: object) -> dict:
         order.append("read")
         return await async_read_hours(*args, **kwargs)  # type: ignore[arg-type]
 
     with (
-        patch.object(instance, "async_block_till_done", _block),
+        patch.object(instance, "queue_task", _queue),
         patch(
             "custom_components.area_occupancy.data.prior_statistics.statistics_store.async_read_hours",
             _read,
@@ -512,11 +514,8 @@ async def test_a_stuck_recorder_doesnt_hang_the_read(
     stats, _ = await _seeded(hass)
     instance = get_instance(hass)
 
-    async def _never() -> None:
-        await asyncio.Event().wait()
-
     with (
-        patch.object(instance, "async_block_till_done", _never),
+        patch.object(instance, "queue_task"),
         patch(
             "custom_components.area_occupancy.data.statistics_store.RECORDER_WAIT_SECONDS",
             0.05,

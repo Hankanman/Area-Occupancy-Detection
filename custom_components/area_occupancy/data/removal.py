@@ -124,7 +124,7 @@ def tracked_statistic_ids(coordinator: AreaOccupancyCoordinator) -> set[str]:
 
 async def async_statistic_ids(hass: HomeAssistant) -> set[str]:
     """Every statistic AOD has in the recorder."""
-    await async_recorder_settled(hass)
+    _ = await async_recorder_settled(hass)
     found = await get_instance(hass).async_add_executor_job(
         partial(get_metadata, hass, statistic_source=DOMAIN)
     )

@@ -86,9 +86,38 @@ def _less(a: HourTotals, b: HourTotals) -> HourTotals:
     return HourTotals(*(max(0.0, x - y) for x, y in zip(a, b, strict=True)))
 
 
+def merge_hours(a: HourTotals, b: HourTotals) -> HourTotals:
+    """One hour counted in two parts, around a change of the clock.
+
+    Parts that don't fit in an hour can't both be right (the clock was
+    wrong for one of them), so the fuller one is kept.
+    """
+    both = _plus(a, b)
+    if all(observed <= 1800 for _, _, observed in both.halves(datetime.min)):
+        return both
+    return max(a, b, key=lambda totals: totals.observed)
+
+
 def hour_start(moment: datetime) -> datetime:
     """The UTC hour ``moment`` falls in."""
     return ensure_utc_datetime(moment).replace(minute=0, second=0, microsecond=0)
+
+
+def clock_went_back(
+    now: datetime,
+    last_tick: datetime | None,
+    hour: datetime | None,
+    max_gap_seconds: float,
+) -> bool:
+    """Whether the clock was set back past what's been counted.
+
+    A small step back is waited out. After a larger one (the clock was days
+    ahead, say) waiting would stop the counting until the old time comes
+    round again, so the counting starts afresh from the new time.
+    """
+    if last_tick is None:  # just restored
+        return hour is not None and hour_start(now) < hour
+    return (last_tick - now).total_seconds() > max_gap_seconds
 
 
 def seconds_per_half_hour(spans: Iterable[Span]) -> dict[datetime, float]:
@@ -350,6 +379,11 @@ class HourAccumulator:
         """
         now = ensure_utc_datetime(now)
         completed: HourlyTotals = {}
+        if clock_went_back(now, self.last_tick, self.hour, max_gap_seconds):
+            if self.hour is not None and self.observed > 0:
+                completed[self.hour] = self.current
+            self.start_hour(hour_start(now), HourTotals(0.0, 0.0))
+            self.last_tick = None
         last = self.last_tick
         if last is not None and now > last:
             gap = (now - last).total_seconds()

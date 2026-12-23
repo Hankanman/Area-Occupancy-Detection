@@ -320,8 +320,15 @@ class LearnedState:
             hass, STORE_VERSION, f"{STORE_KEY_PREFIX}.{entry_id}"
         )
         self.migrated: bool = False
+        # The old database couldn't be read before areas were seeded without
+        # it. ``migrated`` can be set all the same: only this says that the
+        # file still holds history that was never used.
+        self.not_imported: bool = False
         # statistics key -> saved area
         self.areas: dict[str, dict[str, Any]] = {}
+        # Statistics keys of the areas forgotten before the upgrade finished:
+        # what the old database holds of them is never read again.
+        self.forgotten: set[str] = set()
         # statistics key -> name when Stores were still keyed by name (#1052).
         # Set once and never updated, so a Store that couldn't be rewritten
         # is matched however often areas are renamed afterwards.
@@ -332,6 +339,7 @@ class LearnedState:
         """Read the Store."""
         stored = await self._store.async_load() or {}
         self.migrated = stored.get("migrated") is True
+        self.not_imported = stored.get("not_imported") is True
         areas = stored.get("areas")
         self.areas = (
             {
@@ -348,6 +356,12 @@ class LearnedState:
             if isinstance(legacy, dict)
             else {}
         )
+        forgotten = stored.get("forgotten")
+        self.forgotten = (
+            {str(key) for key in cast("list[object]", forgotten)}
+            if isinstance(forgotten, list)
+            else set()
+        )
         self.loaded = bool(stored)
 
     async def async_save(self) -> None:
@@ -355,8 +369,10 @@ class LearnedState:
         await self._store.async_save(
             {
                 "migrated": self.migrated,
+                "not_imported": self.not_imported,
                 "areas": self.areas,
                 "legacy_names": self.legacy_names,
+                "forgotten": [] if self.migrated else sorted(self.forgotten),
             }
         )
 
@@ -444,6 +460,8 @@ class LearnedState:
     def forget(self, key: str) -> None:
         """Drop an area (removed or purged)."""
         _ = self.areas.pop(key, None)
+        if not self.migrated:
+            self.forgotten.add(key)
 
     def rename_entity(self, old: str, new: str) -> None:
         """Move a sensor's saved state to its new entity id."""

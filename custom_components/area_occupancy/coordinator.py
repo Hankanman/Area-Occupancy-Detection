@@ -142,6 +142,7 @@ from .data.sensor_statistics import (
     SensorStatistics,
     learnable_sensors,
 )
+from .data.statistics_store import one_wait
 from .data.trajectory import TrajectoryTracker
 from .data.transition_shadow import (
     UNCONFIGURED,
@@ -354,9 +355,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._seed_source: (
             database_seed.SeedSource | recorder_seed.RecorderSeed | None
         ) = None
-        # Areas purged before the upgrade finished seeding: their rows are
-        # dropped from the old database's copy before it is used.
-        self._purged_areas: set[str] = set()
+        # Whether this start read the old database.
+        self._old_database_read: bool = False
 
         # Integration-level configuration (global settings for entire integration)
         self.integration_config = IntegrationConfig(self, config_entry)
@@ -669,7 +669,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_restore_from_database(self) -> None:
         """Restore what the old database saved, from a copy of it (the upgrade)."""
-        source = database_seed.SeedSource(self, frozenset(self._purged_areas))
+        source = database_seed.SeedSource(self, frozenset(self.learned_state.forgotten))
         self._seed_source = source
         try:
             db = await source.async_open()
@@ -690,9 +690,17 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 err,
             )
             await self.async_close_seed_source()
+            self._upgrade_counts = None
+            self.learned_state.not_imported = True
             self._seed_source = recorder_seed.RecorderSeed(self)
             return
-        self.apply_saved_state(saved)
+        self._old_database_read = True
+        # Learned since the read failed: newer than what the old database has.
+        # Either half counts: the restart may have come between the two.
+        learned = {name for name in self.areas if any(self._halves_seeded(name))}
+        if not learned:
+            self.learned_state.not_imported = False
+        self.apply_saved_state({n: s for n, s in saved.items() if n not in learned})
 
     def apply_saved_state(self, saved: dict[str, dict[str, Any]]) -> None:
         """Put the old database's saved state back, as its ``load_data`` did.
@@ -744,7 +752,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._seed_source = (
                 recorder_seed.RecorderSeed(self)
                 if self.learned_state.migrated
-                else database_seed.SeedSource(self, frozenset(self._purged_areas))
+                else database_seed.SeedSource(
+                    self, frozenset(self.learned_state.forgotten)
+                )
             )
         return self._seed_source
 
@@ -763,15 +773,23 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Before the upgrade has finished seeding, the seed is a copy of the
         old database; the area's rows are deleted from each copy before it
-        catches up, so its sensors are backfilled from the recorder instead,
-        as the old database did after a purge. Any copy already made is
-        dropped so the next one starts clean.
+        is read, so its sensors are backfilled from the recorder instead,
+        as the old database did after a purge. Any copy already made, or
+        being made, is dropped so the next one starts clean.
         """
         if self.learned_state.migrated:
             return
-        self._purged_areas.add(area_name)
+        if self._upgrade_counts is not None:
+            self._upgrade_counts = {
+                chain: {
+                    hour: {to: n for to, n in counts.items() if to != area_name}
+                    for hour, counts in by_hour.items()
+                }
+                for chain, by_hour in self._upgrade_counts.items()
+                if area_name not in chain
+            }
         source = self._seed_source
-        if isinstance(source, database_seed.SeedSource) and source.opened:
+        if isinstance(source, database_seed.SeedSource):
             await self.async_close_seed_source()
 
     def set_correlations(self, area_name: str, correlations: dict[str, float]) -> None:
@@ -2280,17 +2298,18 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     correlations[entity_id] = strength
             self.set_correlations(area_name, correlations)
 
+    def _halves_seeded(self, area_name: str) -> tuple[bool, bool]:
+        """Whether an area's prior, and its sensors, have been seeded."""
+        prior = self.prior_statistics.series(area_name)
+        sensors = self.sensor_statistics.area(area_name)
+        return bool(prior and prior.seeded), bool(sensors and sensors.seeded)
+
     def statistics_seeded(self) -> bool:
         """Whether every area, zone and the transitions have been seeded."""
         if not self.areas or not self._transition_shadow.state.seeded:
             return False
-        for area_name in self.areas:
-            prior = self.prior_statistics.series(area_name)
-            sensors = self.sensor_statistics.area(area_name)
-            if prior is None or not prior.seeded or sensors is None:
-                return False
-            if not sensors.seeded:
-                return False
+        if not all(all(self._halves_seeded(name)) for name in self.areas):
+            return False
         for key in self.zone_members():
             zone = self.zone_statistics.series(key)
             if zone is None or not zone.seeded:
@@ -2304,13 +2323,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         old database's copy; from then on, anything new seeds from the
         recorder, and the old file is never needed again. Until then (the
         recorder wasn't ready for an area, say), the next analysis copies
-        it afresh, so it is caught up to that analysis's time.
+        it afresh, so it is caught up to that analysis's time. A seed the
+        recorder was slow to write is only found there by a later analysis,
+        which may not have needed a source itself. If the old database
+        couldn't be read, it isn't complete: the next start tries again.
         """
-        if self._seed_source is None:
-            return
         if (
             not self.learned_state.migrated
-            and isinstance(self._seed_source, database_seed.SeedSource)
+            and self._old_database_read
             and self.statistics_seeded()
         ):
             self.learned_state.migrated = True
@@ -3396,9 +3416,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _failed = False
         try:
             # Run the full analysis chain
-            await run_full_analysis(self, _now)
-            if not self._stop_requested:
-                await async_sweep_removed(self)
+            with one_wait(self.hass):
+                await run_full_analysis(self, _now)
+                if not self._stop_requested:
+                    await async_sweep_removed(self)
         except (HomeAssistantError, OSError, RuntimeError) as err:
             _LOGGER.error("Failed to run historical analysis: %s", err)
             _failed = True
