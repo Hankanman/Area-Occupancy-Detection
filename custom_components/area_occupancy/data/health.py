@@ -313,6 +313,8 @@ class SensorHealthRepairs:
             hass, SENSOR_HEALTH_IGNORE_STORE_VERSION, SENSOR_HEALTH_IGNORE_STORE_KEY
         )
         self._shutting_down = False
+        # Nothing to save until the saved choices have been read.
+        self._loaded: bool = False
         try:
             self._active_issue_ids = {
                 issue_id
@@ -325,11 +327,14 @@ class SensorHealthRepairs:
     async def async_load(self) -> None:
         """Restore Ignore choices for sensor problems replaced by another type."""
         self._ignored_issue_ids = set(await self._ignore_store.async_load() or [])
+        self._loaded = True
 
     async def async_shutdown(self) -> None:
         """Flush saved choices and preserve repairs during coordinator teardown."""
         self._shutting_down = True
-        await self._ignore_store.async_save(sorted(self._ignored_issue_ids))
+        # Never an empty set over choices that weren't read.
+        if self._loaded or self._ignored_issue_ids:
+            await self._ignore_store.async_save(sorted(self._ignored_issue_ids))
 
     async def async_remove(self) -> None:
         """Remove repairs and saved choices when the integration is deleted."""

@@ -38,7 +38,9 @@ hours and is shared between them equally.
 | `area_occupancy.learned_fusion.<entry>` | Per area: each sensor's learned weight and sample count (#501), and the daily scores of configured against learned weights that decide whether the area uses them. Replaces the shadow learner's `area_occupancy.fusion`, which is deleted at startup. |
 
 The Stores are saved every ten minutes, when Home Assistant stops, and at
-the end of every analysis.
+the end of every analysis. The accuracy history, ground-truth labellers,
+room trackers, closed-door holds, away priors, learned fusion weights and
+transition counts have Stores of their own too.
 
 ## Seeding
 
@@ -73,6 +75,58 @@ when the seed is needed.
 A sensor added to an area that is already seeded is seeded on its own: its
 hours aren't written until then, and it keeps its last (or default)
 likelihoods meanwhile.
+
+## Renaming an area
+
+Everything learned is kept by **area id**, so renaming an area in Home
+Assistant keeps it, including two areas swapping names.
+
+2026.12.x and earlier kept some Stores (the list above, after the accuracy
+history) by area name. They are carried over at the first start: the learned
+state records the name each area had when it was last saved, so this also
+works for a rename made while Home Assistant was off, or one not yet
+followed by a restart. Those names are kept, so a Store that couldn't be
+rewritten at the time is still matched at a later start. It can't recover what an earlier release had already
+dropped, that is, after a rename followed by a restart on 2026.12.x.
+
+Going back to 2026.12.x is safe but loses that learning: it reads those
+Stores by name, finds nothing under ids, and starts the accuracy history,
+fusion weights, away priors, room trackers and area transitions afresh (the
+transitions aren't seeded again). Statistics are unaffected.
+
+## Removing areas, sensors and AOD
+
+What is still wanted is decided from the saved configuration, never from
+live state, so an unavailable sensor, a disabled entry or a failed setup
+deletes nothing. Nor does anything go while a configured area is missing
+from Home Assistant's area registry.
+
+- **A sensor or area removed**, or a floor zone left with no configured
+  area: after each analysis, statistics that neither the configuration nor a
+  running area uses (those left by earlier releases included) are marked
+  with the day. They are deleted once they have been seen unused on more
+  than **seven separate days**, so a clock that jumps can't delete anything
+  early. After more than three days without a sighting (AOD not running, or
+  its analyses failing) the count starts again. A removed area's area
+  transitions go with them.
+- **Added back before then**, a sensor carries on from its history, and so
+  does an area's prior, likelihoods and transitions. A removed area's other
+  learning (fusion weights, accuracy history, away prior, house context,
+  room tracker) is dropped straight away: the room tracker is rebuilt from
+  the recorder's history, the rest starts again.
+- **After that**, adding it back seeds it from the recorder's history (ten
+  days by default).
+- **Deleting the Home Assistant area itself** removes the area from AOD and
+  its statistics at the next start.
+- **Removing AOD** deletes, at once, every statistic it wrote and its
+  learned Stores.
+
+**Your tags and floor plan are never deleted**, not when an area is removed
+nor when AOD is, since removing and adding an integration again is a common
+way to fix a problem. To get rid of them, stop Home Assistant and delete
+`.storage/area_occupancy.tags` and `.storage/area_occupancy.floor_plan` from
+your configuration folder. Pictures uploaded under the floor plan are in the
+`area_occupancy/floor_plans` folder of your media folder.
 
 ## Following entity id changes
 

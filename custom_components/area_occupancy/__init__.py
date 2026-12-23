@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 import logging
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
@@ -13,7 +12,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import (
-    area_registry as ar,
     config_validation as cv,
     device_registry as dr,
     issue_registry as ir,
@@ -62,10 +60,8 @@ from .const import (
 from .coordinator import AreaOccupancyCoordinator
 from .data.health import SensorHealthRepairs, delete_pipeline_repairs
 from .data.house_context import (
-    HOUSE_STATISTICS_KEY,
     STORE_KEY_PREFIX as HOUSE_CONTEXT_STORE_KEY_PREFIX,
     STORE_VERSION as HOUSE_CONTEXT_STORE_VERSION,
-    house_statistic_ids,
 )
 from .data.learned_state import (
     STORE_KEY_PREFIX as LEARNED_STATE_STORE_KEY_PREFIX,
@@ -75,16 +71,17 @@ from .data.prior_statistics import (
     STORE_KEY_PREFIX as PRIOR_STATISTICS_STORE_KEY_PREFIX,
     STORE_VERSION as PRIOR_STATISTICS_STORE_VERSION,
     ZONE_STORE_KEY_PREFIX,
-    recorder_ready,
-    zone_statistics_keys,
+)
+from .data.removal import (
+    STORE_KEY_PREFIX as REMOVED_STORE_KEY_PREFIX,
+    STORE_VERSION as REMOVED_STORE_VERSION,
+    async_delete_entry_statistics,
 )
 from .data.room_tracker import preload_defaults
 from .data.sensor_statistics import (
     STORE_KEY_PREFIX as SENSOR_STATISTICS_STORE_KEY_PREFIX,
     STORE_VERSION as SENSOR_STATISTICS_STORE_VERSION,
-    statistic_ids as sensor_statistic_ids,
 )
-from .data.statistics_store import clear as clear_area_statistics, clear_series
 from .migrations import async_migrate_entry, async_rescue_stranded_areas
 from .panel import async_register_panel, async_unregister_panel
 from .service import async_setup_services, async_unload_services
@@ -365,91 +362,6 @@ def _delete_entry_pipeline_repairs(hass: HomeAssistant, entry: ConfigEntry) -> N
             delete_pipeline_repairs(hass, str(data[CONF_AREA_ID]))
 
 
-def _entity_ids(area_data: Mapping[str, Any]) -> list[str]:
-    """Every entity id an area's stored config names, at any depth."""
-    found: list[str] = []
-
-    def walk(value: object) -> None:
-        if isinstance(value, str):
-            if "." in value and " " not in value:
-                found.append(value)
-        elif isinstance(value, Mapping):
-            for item in cast(Mapping[object, object], value).values():
-                walk(item)
-        elif isinstance(value, list | tuple):
-            for item in cast(list[object], value):
-                walk(item)
-
-    walk(area_data)
-    return sorted(set(found))
-
-
-async def _async_remove_prior_statistics(
-    hass: HomeAssistant, entry: ConfigEntry, area_configs: list[dict[str, Any]]
-) -> None:
-    """Remove the statistics (#500) of a removed entry.
-
-    The hour-in-progress Stores, and each area's prior and sensor
-    long-term statistics in the recorder. Never raises, like the rest of
-    the entry removal.
-    """
-    try:
-        await Store(
-            hass,
-            PRIOR_STATISTICS_STORE_VERSION,
-            f"{PRIOR_STATISTICS_STORE_KEY_PREFIX}.{entry.entry_id}",
-        ).async_remove()
-        await Store(
-            hass,
-            SENSOR_STATISTICS_STORE_VERSION,
-            f"{SENSOR_STATISTICS_STORE_KEY_PREFIX}.{entry.entry_id}",
-        ).async_remove()
-        if recorder_ready(hass):
-            for area_data in area_configs:
-                if area_id := area_data.get(CONF_AREA_ID):
-                    clear_area_statistics(hass, area_id)
-                    clear_series(
-                        hass, sensor_statistic_ids(area_id, _entity_ids(area_data))
-                    )
-            # The zones' series: All Areas, and each floor any area was on.
-            floors = {"all_areas"}
-            area_registry = ar.async_get(hass)
-            for area_data in area_configs:
-                area_entry = area_registry.async_get_area(
-                    str(area_data.get(CONF_AREA_ID) or "")
-                )
-                if area_entry is not None and area_entry.floor_id:
-                    floors.add(f"floor_{area_entry.floor_id}")
-            area_keys = {
-                str(area_id)
-                for area_data in area_configs
-                if (area_id := area_data.get(CONF_AREA_ID))
-            }
-            for key in zone_statistics_keys(floors, area_keys).values():
-                clear_area_statistics(hass, key)
-    except Exception:
-        _LOGGER.exception(
-            "Failed to remove prior statistics during entry removal %s",
-            entry.entry_id,
-        )
-
-
-def _remove_house_statistics(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove the house-wide context series (#690) of a removed entry.
-
-    On its own guard, so a failure removing the prior statistics or a
-    Store can't leave these behind. Never raises.
-    """
-    try:
-        if recorder_ready(hass):
-            clear_series(hass, house_statistic_ids(HOUSE_STATISTICS_KEY))
-    except Exception:
-        _LOGGER.exception(
-            "Failed to remove house context statistics during entry removal %s",
-            entry.entry_id,
-        )
-
-
 #: The per-entry HA Stores removed with an entry: (label, version, key prefix).
 _ENTRY_STORES: tuple[tuple[str, int, str], ...] = (
     # Retired in 2026.12.1, but still on disk for an entry that hasn't
@@ -470,6 +382,17 @@ _ENTRY_STORES: tuple[tuple[str, int, str], ...] = (
     ("learned state", LEARNED_STATE_STORE_VERSION, LEARNED_STATE_STORE_KEY_PREFIX),
     ("zone statistics", PRIOR_STATISTICS_STORE_VERSION, ZONE_STORE_KEY_PREFIX),
     ("house context", HOUSE_CONTEXT_STORE_VERSION, HOUSE_CONTEXT_STORE_KEY_PREFIX),
+    (
+        "prior statistics",
+        PRIOR_STATISTICS_STORE_VERSION,
+        PRIOR_STATISTICS_STORE_KEY_PREFIX,
+    ),
+    (
+        "sensor statistics",
+        SENSOR_STATISTICS_STORE_VERSION,
+        SENSOR_STATISTICS_STORE_KEY_PREFIX,
+    ),
+    ("removed areas", REMOVED_STORE_VERSION, REMOVED_STORE_KEY_PREFIX),
 )
 
 
@@ -494,8 +417,6 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     )
 
     try:
-        area_configs = [data for _, data in iter_area_subentries(entry)]
-
         db_path = _resolve_db_path(hass)
 
         other_entries = [
@@ -516,8 +437,13 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
                     entry.entry_id,
                 )
 
-        await _async_remove_prior_statistics(hass, entry, area_configs)
-        _remove_house_statistics(hass, entry)
+        # On its own guard, so a recorder failure can't stop the rest.
+        try:
+            await async_delete_entry_statistics(hass, entry)
+        except Exception:
+            _LOGGER.exception(
+                "Failed to remove statistics during entry removal %s", entry.entry_id
+            )
 
         # When no other entries remain, drop the whole database so a re-install
         # starts clean.

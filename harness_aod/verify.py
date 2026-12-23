@@ -775,11 +775,11 @@ def check_transitions(instance: Instance) -> Result:
         return _fail("transitions", "no transition Store was saved")
     counts = stored.get("counts") or {}
     chain_areas = {part for chain in counts for part in str(chain).split("|") if part}
-    names = {area.name for area in instance.profile.areas}
+    ids = {area.slug for area in instance.profile.areas}
     problems: list[str] = []
     if not stored.get("seeded"):
         problems.append("the transitions were never seeded")
-    if unknown := sorted(chain_areas - names):
+    if unknown := sorted(chain_areas - ids):
         problems.append(f"transitions name unknown areas {unknown}")
     if not counts:
         problems.append("no transitions were learned from the seeded history")
