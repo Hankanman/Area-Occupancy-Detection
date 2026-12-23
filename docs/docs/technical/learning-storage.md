@@ -56,6 +56,10 @@ analysis that used it is done.
   hourly sync did, and every area, sensor, zone and the transitions are
   seeded from it. Once all are seeded, `migrated` is set and the old file
   is never read again.
+  If the copy can't be made or read, learning starts from the recorder and
+  the next start tries again. Until `migrated` is set, `learned_state` also
+  keeps the ids of the areas purged or removed (`forgotten`): what the old
+  database holds of them is deleted from every copy before it is read.
 - **Afterwards.** A new install, an area or sensor added later, or an area
   whose history was purged seeds from an empty throwaway database filled
   from the recorder's history (ten days by default), as the old database

@@ -154,7 +154,9 @@ async def test_the_upgrade_seeds_sensors_against_every_occupied_hour(
         source = database_seed.SeedSource(
             house,
             from_file=True,
-            forget_areas=frozenset({"Lounge"}) if purged else frozenset(),
+            forget_areas=frozenset(
+                {house.areas["Lounge"].statistics_key} if purged else ()
+            ),
         )
         copy = await source.async_database()
         hours, current = await database_seed.async_sensor_seed(

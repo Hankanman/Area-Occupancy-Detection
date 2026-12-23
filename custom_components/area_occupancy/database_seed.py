@@ -114,6 +114,40 @@ def copy_database(source: Path, target: Path) -> bool:
     return True
 
 
+def forget_in_copy(db: AreaOccupancyDB, keys: frozenset[str]) -> None:
+    """Delete forgotten areas from a copy of the old database (blocking).
+
+    Its rows go by name: the names it has for those areas, and the ones they
+    have now, as an area renamed since is looked up by its new name.
+
+    Raises:
+        RuntimeError: They couldn't be deleted, so the copy can't be used.
+    """
+    names = {
+        name
+        for name, area in db.coordinator.areas.items()
+        if area.statistics_key in keys
+    }
+    with db.get_session() as session:
+        names |= {
+            name
+            for (name,) in session.query(db.Areas.area_name).filter(
+                db.Areas.area_id.in_(keys)
+            )
+        }
+    for name in sorted(names):
+        _ = db.delete_area_data(name)
+    chains = db.AreaTransitions
+    with db.get_session() as session:
+        for area in (chains.from_area, chains.mid_area, chains.to_area):
+            session.query(chains).filter(area.in_(names)).delete(
+                synchronize_session=False
+            )
+        session.commit()
+        if session.query(db.Areas).filter(db.Areas.area_name.in_(names)).count():
+            raise RuntimeError("could not delete a purged area from the copy")
+
+
 def real_database_path(coordinator: AreaOccupancyCoordinator) -> Path:
     """Where the old database lives (it may not exist)."""
     return Path(coordinator.hass.config.config_dir) / ".storage" / DB_NAME
@@ -127,8 +161,8 @@ class SeedSource:
         coordinator: The coordinator.
         from_file: Start from a copy of the real database (the upgrade);
             otherwise start empty and fill from the recorder.
-        forget_areas: Areas purged since the upgrade began: their rows are
-            deleted from the copy before it catches up.
+        forget_areas: Areas forgotten since the upgrade began, by statistics
+            key: their rows are deleted from the copy before it is read.
     """
 
     coordinator: AreaOccupancyCoordinator
@@ -165,6 +199,7 @@ class SeedSource:
             source = real_database_path(coordinator)
             path = self.path
             from_file = self.from_file
+            forget = self.forget_areas
 
             def build() -> tuple[AreaOccupancyDB, bool]:
                 # All of it blocks (copying, mkdir, opening SQLite).
@@ -175,6 +210,8 @@ class SeedSource:
                     remove_seed_files(path)
                 db = AreaOccupancyDB(coordinator, db_path=path)
                 db.initialize_database()
+                if copied and forget:
+                    forget_in_copy(db, forget)
                 return db, copied
 
             db, self.copied = await coordinator.hass.async_add_executor_job(build)
@@ -220,9 +257,6 @@ class SeedSource:
     ) -> AreaOccupancyDB:
         hass = self.coordinator.hass
         if not self._synced:
-            if self.copied:
-                for area_name in sorted(self.forget_areas):
-                    await hass.async_add_executor_job(db.delete_area_data, area_name)
             await hass.async_add_executor_job(db.save_data)
         if self.copied or entity_ids is None:
             await db.sync_states()
