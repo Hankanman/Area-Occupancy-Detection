@@ -26,6 +26,8 @@ const BUTTONS_TALL = 144;
 const SLIDE = 180;
 /** The most one step of a wheel zooms by (a notch is 100 or more; a pinch far less). */
 const WHEEL_STEP = 25;
+/** A pause this long ends one roll of the wheel, a trackpad's glide included. */
+const ROLL_MS = 200;
 /** How far a press moves before it pans; two taps this near are a double one. */
 const SLOP = 10;
 const DOUBLE_MS = 300;
@@ -446,20 +448,31 @@ export function wireZoom(el) {
     true
   );
   let settle = null;
+  // One roll of the wheel or a trackpad: when it last moved, and the scale it
+  // has asked for, as steps too small to show alone add up.
+  let rolled = -Infinity;
+  let asked = 0;
   root.addEventListener(
     "wheel",
     (event) => {
       if (!event.target.closest?.(".floors")) return;
+      // Something being dragged stays under the pointer.
+      if (el._dragging) return event.preventDefault();
+      const rolling = event.timeStamp - rolled < ROLL_MS;
       // Sideways, or with Shift, it moves a zoomed plan about.
       const across = !event.ctrlKey && (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY));
       // Nothing to move, or no further out to go: the page's, to scroll by.
-      if (!el._zoom && !event.ctrlKey && (across || event.deltaY > 0)) return;
+      // Not the end of the roll that zoomed out, or the page would jump.
+      if (!el._zoom && !event.ctrlKey && !rolling && (across || event.deltaY > 0)) return;
       event.preventDefault();
       // Lines or pages, from some browsers, not pixels.
       const unit = [1, 16, 100][event.deltaMode] ?? 1;
       if (!across) {
         const by = Math.max(-WHEEL_STEP, Math.min(WHEEL_STEP, event.deltaY * unit));
-        zoomTo(el, (el._zoom?.scale ?? el._fitted) * Math.exp(-by / 100), [event.clientX, event.clientY], { settle: false });
+        const from = el._zoom?.scale ?? (rolling ? Math.max(asked, el._fitted) : el._fitted);
+        asked = from * Math.exp(-by / 100);
+        rolled = event.timeStamp;
+        zoomTo(el, asked, [event.clientX, event.clientY], { settle: false });
         clearTimeout(settle);
         settle = setTimeout(() => {
           el._settleZoom();
@@ -469,8 +482,10 @@ export function wireZoom(el) {
       }
       const box = floorBox(el);
       if (!box) return;
-      box.scrollLeft += event.deltaX * unit;
-      box.scrollTop += event.deltaY * unit;
+      // Some browsers turn a wheel sideways for Shift, others leave that to us.
+      const turned = event.shiftKey && !event.deltaX;
+      box.scrollLeft += (turned ? event.deltaY : event.deltaX) * unit;
+      box.scrollTop += turned ? 0 : event.deltaY * unit;
       if (el._loose) trim(box, box.querySelector(".plan"), el._zoom.scale);
       remember(el);
     },

@@ -459,6 +459,38 @@ test("a wheel's notch is a step, not a leap, and a pinch's small ones pass whole
   near([el._zoom.x], [x + 32 / el._zoom.scale / 72]);
 });
 
+test("one roll of the wheel: small steps add up, and the page never jumps at its end (#1068)", () => {
+  const made = card();
+  const { el, plan, root, scroller } = made;
+  wireZoom(el);
+  const target = { closest: (s) => (s === ".floors" ? {} : null) };
+  const wheel = (timeStamp, more) => {
+    const event = { target, clientX: 200, clientY: 300, deltaX: 0, deltaY: 0, deltaMode: 0, timeStamp, preventDefault: () => (event.prevented = true), ...more };
+    root.fire("wheel", event);
+    return Boolean(event.prevented);
+  };
+  // Each too small to show alone.
+  for (let i = 0; i < 5; i += 1) wheel(1000 + i * 16, { deltaY: -0.5 });
+  near([Number(plan.dataset.scale)], [0.5 * Math.exp(0.025)]);
+  // Out to the whole plan, and the glide after it is still the plan's.
+  assert.equal(wheel(1100, { deltaY: 100 }), true);
+  assert.equal(el._zoom, null);
+  assert.equal(wheel(1200, { deltaY: 40 }), true);
+  assert.equal(wheel(1350, { deltaY: 5 }), true);
+  // After a pause the page scrolls again.
+  assert.equal(wheel(1700, { deltaY: 100 }), false);
+  // Shift with an unturned wheel goes sideways only.
+  wheel(3000, { deltaY: -100 });
+  const [left, top] = [scroller.scrollLeft, scroller.scrollTop];
+  wheel(3010, { deltaY: 30, shiftKey: true });
+  assert.deepEqual([scroller.scrollLeft, scroller.scrollTop], [left + 30, top]);
+  // A drag isn't zoomed from under the pointer.
+  const scale = plan.dataset.scale;
+  el._dragging = true;
+  assert.equal(wheel(3020, { deltaY: -100 }), true);
+  assert.equal(plan.dataset.scale, scale);
+});
+
 test("a scroll the browser made, as for focus, is remembered", () => {
   const made = card();
   const { el, scroller, root } = made;
