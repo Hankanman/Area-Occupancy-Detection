@@ -273,6 +273,11 @@ async def test_the_house_series_cleared_while_running(
     store.clear_series(hass, house_statistic_ids("zone_house"))
     ticks(T0 + 10 * H, T0 + 12 * H)
     await house.async_prepare("zone_house")
+    # Found empty by an analysis with no hour waiting, too.
+    store.clear_series(hass, house_statistic_ids("zone_house"))
+    await house.async_prepare("zone_house")
+    assert house.book.sums == {}
+    ticks(T0 + 12 * H, T0 + 14 * H)
     counted = (await async_series_rows(hass, house_series("zone_house")))[COUNTED]
     assert len(counted) == 2
     assert [change for _, change, _ in counted.values()] == [3600, 3600]

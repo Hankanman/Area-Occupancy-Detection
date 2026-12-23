@@ -449,9 +449,9 @@ class HourBook[K, T]:
         found: Mapping[K, Rows],
         in_progress: datetime | None = None,
     ) -> None:
-        """Carry on from the rows found."""
+        """Carry on from the rows found, or from nothing where there are none."""
         self.sums = {
-            **(self.sums or {}),
+            **{k: total for k, total in (self.sums or {}).items() if k not in series},
             **{key: rows[max(rows)][1] for key, rows in found.items()},
         }
         # Later than the hour in progress when a clock was ahead: hours then
@@ -499,7 +499,10 @@ class HourBook[K, T]:
         ):
             return False
         last = self.last_written
-        self._adopt(series, {k: r for k, r in found.items() if k in self.awaited})
+        self._adopt(
+            {k: s for k, s in series.items() if k in self.awaited},
+            {k: r for k, r in found.items() if k in self.awaited},
+        )
         self.last_written = max(
             (h for h in (last, self.last_written) if h), default=None
         )
