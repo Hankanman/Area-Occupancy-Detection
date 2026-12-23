@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
@@ -589,6 +590,57 @@ async def test_an_analysis_under_way_keeps_the_mark_of_a_renamed_sensor(
         await async_wait_recording_done(hass)
 
     assert await _sample_counts(stats, _with(NEW_ID)) == {NEW_ID: FULL}
+
+
+@pytest.mark.parametrize("moment", ["loading", "writing"])
+async def test_a_sensor_renamed_while_its_room_is_seeded_again(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    moment: str,
+) -> None:
+    """The room's seed is for the old id; the rows under the new are a part."""
+    stats = SensorStatistics(hass, "entry")
+    due = False
+
+    async def rename() -> None:
+        nonlocal due
+        if due:
+            due = False
+            await stats.async_rename_entity("Lounge", "lounge", CO2, NEW_ID)
+
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
+        if moment == "loading":
+            await rename()
+        return _numeric_history(sensors)
+
+    await stats.async_prepare("Lounge", "lounge", _with(), NOW, seed)
+    await async_wait_recording_done(hass)
+    await _half_seeded(hass, stats, CO2)
+    area = stats.area("Lounge")
+    assert area is not None
+    area.unfinished = {""}
+    due = True
+    real = store.HourBook.async_read_back
+
+    async def read_back(self: Any, *args: Any) -> Any:
+        found = await real(self, *args)
+        if moment == "writing" and "" in area.covered:
+            await rename()
+        return found
+
+    area.covered = set()
+    monkeypatch.setattr(store.HourBook, "async_read_back", read_back)
+    await stats.async_prepare("Lounge", "lounge", _with(CO2), NOW, seed)
+    await async_wait_recording_done(hass)
+    assert not due
+    for _ in range(2):
+        await stats.async_prepare("Lounge", "lounge", _with(NEW_ID), NOW, seed)
+        await async_wait_recording_done(hass)
+    await stats.async_prepare("Lounge", "lounge", _with(NEW_ID), NOW, _no_seed)
+
+    assert await _sample_counts(stats, _with(NEW_ID)) == {NEW_ID: FULL}
+    assert area.unfinished == set()
 
 
 async def test_a_half_seeded_sensor_away_for_a_while_is_seeded_again(

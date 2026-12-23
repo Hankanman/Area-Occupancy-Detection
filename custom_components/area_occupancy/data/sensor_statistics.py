@@ -336,12 +336,25 @@ class AreaSensors(HourBook[Key, SensorHours]):
     # current ids (WHOLE_AREA: all of the area's): whatever rows they have
     # get replaced.
     unfinished: set[str] = field(default_factory=set)
-    # Those the last seed written was for (not saved): what is noted as
-    # seeded once it lands.
-    written: set[str] = field(default_factory=set)
+    # What the last seed covers (not saved): what is noted as seeded once it
+    # lands. A sensor renamed meanwhile isn't: its rows moved half-way.
+    covered: set[str] = field(default_factory=set)
     # While new sensors are seeded (not saved): the hours the live totals
     # completed, whose new sensors' share the seed then writes.
     rolled: dict[datetime, SensorHours] | None = None
+
+    def start_seed(self, ids: set[str]) -> None:
+        """Mark what a seed is about to cover, beside any others marked.
+
+        Those are sensors renamed since the analysis began, or out of the
+        area for now.
+        """
+        self.covered = ids
+        if WHOLE_AREA in ids:
+            self.unfinished = (self.unfinished - ids) | {WHOLE_AREA}
+        else:
+            self.unfinished = self.unfinished | ids
+        self.awaited: dict[Key, tuple[datetime, float]] | None = None
 
     @override
     def measure(self, key: Key) -> Key:
@@ -509,9 +522,7 @@ class SensorStatistics:
         if found is None or self._areas.get(area_name) is not state:
             return
         if state.unfinished and state.landed(series, found):
-            await self._async_seeded(
-                state, area_name, stat_key, state.unfinished & state.written
-            )
+            await self._async_seeded(state, area_name, stat_key)
             if self._areas.get(area_name) is not state:
                 return
         lost = {e for e, _kind in state.lost(series, found)}
@@ -578,9 +589,7 @@ class SensorStatistics:
         # The live totals at the seed's cut-off, and the hours they complete
         # while it loads: the area writes those without the new sensors.
         before = state.accumulator.snapshot()
-        # Beside any marked before: one renamed since this analysis began, or
-        # out of the area for now.
-        state.unfinished = state.unfinished | new
+        state.start_seed(set(new))
         state.rolled = {}
         try:
             hours, current = await seed(now, subset_of(new))
@@ -609,7 +618,7 @@ class SensorStatistics:
             return
         # A sensor renamed while its history loaded is left out: its new id
         # is seeded on its own at the next analysis.
-        new &= state.unfinished
+        new &= state.covered
         if not new:
             return
         series = sensor_series(new)
@@ -621,24 +630,23 @@ class SensorStatistics:
             hour: {k: v for k, v in _values(_only(row, new)).items() if k != _AREA_KEY}
             for hour, row in merged.items()
         }
-        state.written = set(new)
         if not await state.async_replace(self.hass, series, values, skip_zero=True):
             _warn_not_landed(area_name)
             return
-        # Less any renamed while it was written.
-        await self._async_seeded(state, area_name, stat_key, new & state.unfinished)
+        await self._async_seeded(state, area_name, stat_key)
 
     async def _async_seeded(
-        self, state: AreaSensors, area_name: str, stat_key: str, seeded: set[str]
+        self, state: AreaSensors, area_name: str, stat_key: str
     ) -> None:
         """Note that a seed is complete, once it's in the recorder."""
         if self._areas.get(area_name) is not state:
             return
+        # Any renamed meanwhile is still to be seeded, under its new id.
+        seeded = state.covered
         if WHOLE_AREA in seeded:
             state.seeded = True
             self._removed.discard(stat_key)
         state.sensors = (state.sensors or set()) | (seeded - {WHOLE_AREA})
-        # Any renamed meanwhile is still to be seeded, under its new id.
         state.unfinished = state.unfinished - seeded
         await self.async_save()
         _LOGGER.info(
@@ -657,7 +665,8 @@ class SensorStatistics:
         seed: SensorSeed,
     ) -> None:
         """Seed the whole area, in place of any rows there."""
-        state.seeded, state.unfinished = False, {WHOLE_AREA}
+        state.seeded = False
+        state.start_seed({WHOLE_AREA, *sensors.binary, *sensors.numeric})
         now = seed_cutoff(state.accumulator.last_tick, now)
         current_hour = hour_start(now)
         # The live totals at the seed's cut-off: ticks counted while it
@@ -677,9 +686,8 @@ class SensorStatistics:
         completed.update(
             state.accumulator.hand_over(current_hour, current, before, rolled)
         )
-        state.sensors = {*sensors.binary, *sensors.numeric}
+        state.sensors = state.covered - {WHOLE_AREA}
         state.pending = {}
-        state.written = {WHOLE_AREA}
         if not await state.async_replace(
             self.hass,
             series_for(stat_key, area_name, list(sensors.binary), sensors.numeric),
@@ -688,7 +696,7 @@ class SensorStatistics:
         ):
             _warn_not_landed(area_name)
             return
-        await self._async_seeded(state, area_name, stat_key, {WHOLE_AREA})
+        await self._async_seeded(state, area_name, stat_key)
 
     async def async_likelihoods(
         self,
@@ -749,8 +757,9 @@ class SensorStatistics:
                 # The rows moved may be part of a seed, so they're not taken
                 # for all of it at the next analysis (#721).
                 pending.awaited = None
-            if old in pending.unfinished:
-                # A seed in flight for the old id writes nothing for it.
+            # A seed in flight covers neither id any more.
+            pending.covered = pending.covered - {old, new}
+            if {old, WHOLE_AREA} & pending.unfinished:
                 pending.unfinished = (pending.unfinished - {old}) | {new}
         if not recorder_ready(self.hass):
             return
