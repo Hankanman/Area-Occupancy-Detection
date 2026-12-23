@@ -12,6 +12,7 @@ from unittest.mock import patch
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 from sqlalchemy.exc import OperationalError
 
 from custom_components.area_occupancy.const import CONF_VERSION, DOMAIN
@@ -26,6 +27,7 @@ from custom_components.area_occupancy.data.transition_shadow import Counts
 from custom_components.area_occupancy.recorder_seed import (
     RecorderSeed,
     numeric_samples,
+    sensor_hours,
     state_rows,
 )
 from custom_components.area_occupancy.time_utils import to_local
@@ -34,7 +36,7 @@ from homeassistant.components.recorder.db_schema import States, StatesMeta
 from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.components.recorder.util import session_scope
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 
 from .conftest import make_area_subentries
 
@@ -223,6 +225,58 @@ async def test_stuck_sensors_count_up_to_their_limit(hass: HomeAssistant) -> Non
     assert sum(h.observed for h in hours.values()) == pytest.approx(
         13 * 3600 + 86400 - 1800
     )
+
+
+@pytest.mark.parametrize(("purpose", "hours"), [("social", 8), ("relaxing", 13)])
+async def test_the_stuck_limit_follows_the_purpose(
+    hass: HomeAssistant, purpose: str, hours: int
+) -> None:
+    """A media room's 32 h limit is longer than any one stretch counts for."""
+    house = make_house(
+        hass, {"Lounge": {"purpose": purpose, "motion_sensors": [MOTION]}}
+    )
+    await record(hass, {MOTION: [(ago(days=5), "on"), (ago(days=1), "off")]})
+    seeded, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
+    assert sum(h.occupied for h in seeded.values()) == pytest.approx(hours * 3600)
+
+
+async def test_a_renamed_sensors_history_is_read_under_its_new_id(
+    hass: HomeAssistant,
+) -> None:
+    """The recorder moves the history with the id."""
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "binary_sensor", "test", "pir", suggested_object_id="old_pir"
+    )
+    await record(
+        hass,
+        {
+            "binary_sensor.old_pir": [
+                (ago(hours=9), "off"),
+                (ago(hours=8), "on"),
+                (ago(hours=7), "off"),
+            ]
+        },
+    )
+    registry.async_update_entity(
+        "binary_sensor.old_pir", new_entity_id="binary_sensor.new_pir"
+    )
+    await async_wait_recording_done(hass)
+    house = make_house(hass, {"Lounge": {"motion_sensors": ["binary_sensor.new_pir"]}})
+    hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
+    assert sum(h.occupied for h in hours.values()) == pytest.approx(3600.0)
+
+
+async def test_a_sensor_in_two_areas_counts_in_both(hass: HomeAssistant) -> None:
+    house = make_house(
+        hass,
+        {"Lounge": {"motion_sensors": [MOTION]}, "Diner": {"motion_sensors": [MOTION]}},
+    )
+    await record(hass, {MOTION: [(ago(hours=6), "on"), (ago(hours=5), "off")]})
+    seed = RecorderSeed(house)
+    lounge = await seed.async_prior("Lounge", NOW)
+    assert sum(h.occupied for h in lounge[0].values()) == pytest.approx(3600.0)
+    assert await seed.async_prior("Diner", NOW) == lounge
 
 
 async def test_media_counts_in_its_configured_states_only(hass: HomeAssistant) -> None:
@@ -544,6 +598,17 @@ def test_a_state_recorded_again_after_the_cap_is_a_fresh_stretch() -> None:
     ]
     # What a sensor is learned from has no limit.
     assert state_rows(states, NOW, {"on"}) == [("on", ago(hours=25), NOW)]
+
+
+def test_a_seed_leaves_out_what_is_not_a_number() -> None:
+    """Added up, it would spoil its hour, and the seed never be seen written."""
+    at = utc(2026, 11, 2)
+    samples = [
+        (at + timedelta(minutes=minute), value)
+        for minute, value in enumerate((20.0, float("nan"), float("inf")))
+    ]
+    hours, _ = sensor_hours([], [], [(CO2, samples)], at + timedelta(hours=2))
+    assert hours[at].numeric[CO2] == (0, 0, 0, 1, 20, 400)
 
 
 def test_samples_are_finite_and_one_per_instant() -> None:

@@ -114,6 +114,37 @@ async def test_seeded_likelihoods_equal_the_seed(
     assert results[CO2]["analysis_error"] is None
 
 
+def test_empty_time_starts_with_the_sensors_history() -> None:
+    """A lamp first seen six hours ago isn't counted as off before that.
+
+    On for the first two and a half of its six hours; the room is empty in
+    the first and occupied in the other five. Dividing by the window's empty
+    time instead made p(on | empty) nearly nothing.
+    """
+    now = utc(2026, 11, 29, 14)
+    on = {6: (0.0, 3600.0), 5: (3600.0, 0.0), 4: (1800.0, 0.0)}
+    hours = {
+        now - timedelta(hours=ago): SensorHours(
+            3600.0,
+            {DOOR: BinaryHour(*on.get(ago, (0.0, 0.0)), 3600.0)},
+            {},
+        )
+        if ago < 6
+        else SensorHours(
+            0.0, {DOOR: BinaryHour(*on[6], 3600.0)} if ago == 6 else {}, {}
+        )
+        for ago in range(1, 25)
+    }
+    # Occupied before the lamp was there: no evidence about it either.
+    hours[now - timedelta(hours=20)] = SensorHours(3600.0, {}, {})
+    result = likelihoods_from_hours(
+        hours, SensorHours(0.0, {}, {}), LearnableSensors({DOOR: ["on"]}, []), now
+    )[DOOR]
+    assert result["analysis_error"] is None
+    assert result["prob_given_true"] == pytest.approx(0.3)
+    assert result["prob_given_false"] == pytest.approx(0.95)  # 1.0, clamped
+
+
 async def test_live_ticks_are_written_and_counted(
     recorder_mock: Recorder, hass: HomeAssistant
 ) -> None:

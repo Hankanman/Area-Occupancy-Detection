@@ -1,17 +1,20 @@
 """Tests for the interval and active-state helpers in data/intervals."""
 
 from datetime import UTC, datetime, timedelta, timezone
+import itertools
 from types import SimpleNamespace
 from typing import Any
 
 from custom_components.area_occupancy.const import (
     DEFAULT_MEDIA_ACTIVE_STATES,
     DEFAULT_WINDOW_ACTIVE_STATE,
+    MAX_INTERVAL_SECONDS,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.data.intervals import (
     area_active_states_by_type,
+    coalesce_state_rows,
     entity_active_states,
     intersect_intervals,
     is_active_state,
@@ -260,3 +263,109 @@ class TestSpanHelpers:
             [(self._h(0), self._h(5)), (self._h(6), self._h(9))],
             [(self._h(4), self._h(7))],
         ) == [(self._h(4), self._h(5)), (self._h(6), self._h(7))]
+
+
+class TestCoalesceStateRows:
+    """One stored row per stretch, never a chain of overlapping ones (#576)."""
+
+    T0 = datetime(2026, 9, 27, 10, 52, 18)
+
+    def _at(self, hours: float = 0, minutes: float = 0, seconds: float = 0):
+        return self.T0 + timedelta(hours=hours, minutes=minutes, seconds=seconds)
+
+    def test_the_live_chain_becomes_one_row(self) -> None:
+        """The rows found on a live install, each overlapping the last by 1h."""
+        chain = [
+            ("on", self.T0, datetime(2026, 9, 27, 11, 57, 30)),
+            (
+                "on",
+                datetime(2026, 9, 27, 10, 57, 30),
+                datetime(2026, 9, 27, 12, 57, 30),
+            ),
+            (
+                "on",
+                datetime(2026, 9, 27, 11, 57, 30),
+                datetime(2026, 9, 27, 13, 57, 30),
+            ),
+        ]
+
+        assert coalesce_state_rows(chain, {"on"}) == [
+            ("on", self.T0, datetime(2026, 9, 27, 13, 57, 30))
+        ]
+
+    def test_different_states_stay_apart(self) -> None:
+        rows = [
+            ("on", self._at(), self._at(minutes=5)),
+            ("off", self._at(minutes=5), self._at(hours=1)),
+        ]
+
+        assert coalesce_state_rows(rows, {"on"}) == rows
+
+    def test_rows_within_a_second_are_one_stretch(self) -> None:
+        rows = [
+            ("off", self._at(), self._at(minutes=5)),
+            ("off", self._at(minutes=5, seconds=1), self._at(minutes=9)),
+        ]
+
+        assert coalesce_state_rows(rows, {"on"}) == [
+            ("off", self._at(), self._at(minutes=9))
+        ]
+
+    def test_active_stretch_is_capped_from_its_real_start(self) -> None:
+        """25h of rows: kept as the first MAX_INTERVAL_SECONDS; off is never capped."""
+        on_chain = [("on", self._at(hours=h), self._at(hours=h + 2)) for h in range(24)]
+        off = [("off", self._at(hours=26), self._at(hours=60))]
+
+        merged = coalesce_state_rows(on_chain + off, {"on"})
+
+        assert merged == [
+            ("on", self._at(), self._at(seconds=MAX_INTERVAL_SECONDS)),
+            ("off", self._at(hours=26), self._at(hours=60)),
+        ]
+
+    def test_an_inverted_row_does_not_cut_the_row_it_falls_in(self) -> None:
+        rows = [
+            ("on", self._at(), self._at(hours=4)),
+            ("off", self._at(hours=2), self._at(hours=1)),
+        ]
+
+        assert coalesce_state_rows(rows, {"on"}) == rows[:1]
+
+    def test_inverted_rows_are_dropped(self) -> None:
+        t = datetime(2026, 10, 3, 13, 0)
+        rows = [
+            ("on", t + timedelta(hours=1, minutes=2), t + timedelta(minutes=7)),
+            ("on", t + timedelta(hours=1, minutes=2), t + timedelta(hours=2)),
+        ]
+
+        assert coalesce_state_rows(rows, {"on"}) == [
+            ("on", t + timedelta(hours=1, minutes=2), t + timedelta(hours=2))
+        ]
+
+
+class TestCrossStateOverlap:
+    """A provisional end never overlaps the next state (live leftovers)."""
+
+    def test_earlier_row_is_clipped_at_the_next_state(self) -> None:
+        t = datetime(2026, 10, 5, 21, 0)
+        rows = [
+            ("on", t, t + timedelta(minutes=30)),  # provisional end
+            ("off", t + timedelta(minutes=10), t + timedelta(minutes=40)),
+        ]
+
+        assert coalesce_state_rows(rows, {"on"}) == [
+            ("on", t, t + timedelta(minutes=10)),
+            ("off", t + timedelta(minutes=10), t + timedelta(minutes=40)),
+        ]
+
+    def test_a_row_swallowed_by_the_next_state_is_dropped(self) -> None:
+        t = datetime(2026, 10, 5, 21, 0)
+        rows = [
+            ("off", t, t + timedelta(minutes=5)),
+            ("on", t, t + timedelta(minutes=20)),
+        ]
+
+        merged = coalesce_state_rows(rows, {"on"})
+
+        assert all(end > start for _, start, end in merged)
+        assert all(a[2] <= b[1] for a, b in itertools.pairwise(merged))

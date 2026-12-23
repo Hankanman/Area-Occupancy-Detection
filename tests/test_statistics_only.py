@@ -89,6 +89,8 @@ async def test_saved_state_round_trips(coordinator: AreaOccupancyCoordinator) ->
     entity.prob_given_true = 0.66
     entity.prob_given_false = 0.04
     entity.likelihood_source = "statistics"
+    entity.analysis_error = "no_correlation"
+    updated = entity.last_updated = dt_util.utcnow() - timedelta(hours=3)
     area.prior.apply_statistics(0.31, {(2, 14): 0.5}, {(2, 14): 4})
     coordinator.set_correlations(area_name, {sensor: 0.66})
     await coordinator.async_save_learned_state()
@@ -99,6 +101,8 @@ async def test_saved_state_round_trips(coordinator: AreaOccupancyCoordinator) ->
     entity.prob_given_true = 0.1
     entity.prob_given_false = 0.3
     entity.likelihood_source = "none"
+    entity.analysis_error = None
+    entity.last_updated = None
     area.prior.clear_cache()
     area.prior.source = "none"
     assert restored.restore(area)
@@ -106,6 +110,8 @@ async def test_saved_state_round_trips(coordinator: AreaOccupancyCoordinator) ->
 
     assert entity.prob_given_true == pytest.approx(0.66)
     assert entity.likelihood_source == "statistics"
+    assert entity.analysis_error == "no_correlation"
+    assert entity.last_updated == updated
     assert area.prior.global_prior == pytest.approx(0.31)
     assert area.prior.source == "statistics"
     assert area.prior._cached_time_priors[(2, 14)] == pytest.approx(0.5)

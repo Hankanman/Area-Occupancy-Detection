@@ -93,6 +93,140 @@ class TestDetection:
         )
 
 
+def _walked(
+    *steps: tuple[float, str, bool], adjacency: dict[str, set[str]] = ADJACENCY
+) -> dict[str, dict[str, float]]:
+    """The counts after these steps, over all hours: chain -> to -> count."""
+    shadow = TransitionShadow()
+    labels: dict[str, bool] = {}
+    for seconds, area, occupied in steps:
+        labels[area] = occupied
+        shadow.observe(now=_t(seconds), labels=dict(labels), adjacency=adjacency)
+    return _over_hours(shadow)
+
+
+def _over_hours(shadow: TransitionShadow) -> dict[str, dict[str, float]]:
+    totals: dict[str, dict[str, float]] = {}
+    for chain, by_hour in shadow.state.counts.items():
+        for tos in by_hour.values():
+            for to_area, n in tos.items():
+                row = totals.setdefault(chain, {})
+                row[to_area] = round(row.get(to_area, 0.0) + n, 2)
+    return totals
+
+
+class TestDetectTransitions:
+    """Which walks count, and which are too slow or not walks at all."""
+
+    @pytest.mark.parametrize(("gap", "counted"), [(60, True), (61, False)])
+    def test_transition_outside_window_skipped(self, gap: int, counted: bool) -> None:
+        counts = _walked(
+            (0, "Hall", True), (100, "Hall", False), (100 + gap, "Kitchen", True)
+        )
+        assert counts == ({"Hall|": {"Kitchen": 1.0}} if counted else {})
+
+    def test_two_hop_chain_emitted_alongside_one_hop(self) -> None:
+        assert _walked(
+            (0, "Bedroom", True),
+            (60, "Bedroom", False),
+            (90, "Hall", True),
+            (120, "Hall", False),
+            (150, "Kitchen", True),
+        ) == {
+            "Bedroom|": {"Hall": 1.0},
+            "Hall|": {"Kitchen": 1.0},
+            "Bedroom|Hall": {"Kitchen": 1.0},
+        }
+
+    def test_two_hop_skipped_when_the_first_pair_is_not_adjacent(self) -> None:
+        assert _walked(
+            (0, "Lounge", True),
+            (60, "Lounge", False),
+            (90, "Hall", True),
+            (120, "Hall", False),
+            (150, "Bedroom", True),
+        ) == {"Hall|": {"Bedroom": 1.0}}
+
+    def test_self_transition_never_recorded(self) -> None:
+        """Even if the area is set as its own neighbour."""
+        assert (
+            _walked(
+                (0, "Lounge", True),
+                (60, "Lounge", False),
+                (90, "Lounge", True),
+                adjacency={"Lounge": {"Lounge"}},
+            )
+            == {}
+        )
+
+    @pytest.mark.parametrize("order", [("Hall", "Kitchen"), ("Kitchen", "Hall")])
+    def test_leaving_and_arriving_in_one_tick_counts(
+        self, order: tuple[str, str]
+    ) -> None:
+        """Whichever area is looked at first."""
+        shadow = TransitionShadow()
+        for seconds, occupied in ((0, "Hall"), (60, "Kitchen")):
+            shadow.observe(
+                now=_t(seconds),
+                labels={name: name == occupied for name in order},
+                adjacency=ADJACENCY,
+            )
+        assert _over_hours(shadow) == {"Hall|": {"Kitchen": 1.0}}
+
+    def test_a_flicker_in_the_middle_room_keeps_the_two_hop_chain(self) -> None:
+        """The hall's ends in a row are one, so the bedroom is still before it."""
+        counts = _walked(
+            (0, "Bedroom", True),
+            (60, "Bedroom", False),
+            (90, "Hall", True),
+            (120, "Hall", False),
+            (130, "Hall", True),
+            (140, "Hall", False),
+            (150, "Kitchen", True),
+        )
+        assert counts["Bedroom|Hall"] == {"Kitchen": 1.0}
+
+    @pytest.mark.parametrize(("arrives", "chained"), [(360, True), (361, False)])
+    def test_a_two_hop_chain_starts_within_five_minutes(
+        self, arrives: int, chained: bool
+    ) -> None:
+        """Bedroom left at 60 s; only the arrival in the kitchen is later."""
+        counts = _walked(
+            (0, "Bedroom", True),
+            (60, "Bedroom", False),
+            (90, "Hall", True),
+            (340, "Hall", False),
+            (arrives, "Kitchen", True),
+        )
+        assert counts["Hall|"] == {"Kitchen": 1.0}
+        assert ("Bedroom|Hall" in counts) is chained
+
+    @pytest.mark.parametrize(("left", "chained"), [(300, True), (301, False)])
+    def test_the_two_ends_of_a_chain_are_within_five_minutes(
+        self, left: int, chained: bool
+    ) -> None:
+        """Also after a clock went back.
+
+        The end recorded under the wrong, later time comes first, so the
+        old ones behind it aren't dropped before the kitchen fills.
+        """
+        shadow = TransitionShadow(
+            TransitionShadowState(
+                occupied={"Hall": True},
+                recent_ends=[("Lounge", _t(7200)), ("Bedroom", _t(0))],
+            )
+        )
+        for seconds, kitchen in ((left, False), (left + 10, True)):
+            shadow.observe(
+                now=_t(seconds),
+                labels={"Hall": False, "Kitchen": kitchen},
+                adjacency=ADJACENCY,
+            )
+        counts = _over_hours(shadow)
+        assert counts["Hall|"] == {"Kitchen": 1.0}
+        assert ("Bedroom|Hall" in counts) is chained
+
+
 class TestRobustness:
     """Bad stored data, out-of-order ticks and dead counts (#673)."""
 
