@@ -459,6 +459,7 @@ async def test_a_renamed_sensor_keeps_its_learned_weight(
     coordinator._door_holds[area_name] = hold
     issue = f"sensor_health_{old}_unavailable"
     coordinator.sensor_health_repairs._ignored_issue_ids.add(issue)
+    area.health_monitor._unavailable_since[old] = tick.timestamp
     coordinator._fusion_ticks[area_name] = deque([tick])
 
     with (
@@ -474,6 +475,7 @@ async def test_a_renamed_sensor_keeps_its_learned_weight(
     assert state.score_days == {"2026-12-01": {}}
     assert tick.features == {new: 1.0}
     assert hold.state.motion_active == [new]
+    assert area.health_monitor._unavailable_since == {new: tick.timestamp}
     assert coordinator.sensor_health_repairs.is_ignored(issue.replace(old, new))
 
 

@@ -424,18 +424,37 @@ class SensorHealthRepairs:
         for area_id, entity_ids in self._entities.items():
             if old in entity_ids:
                 self._entities[area_id] = (entity_ids - {old}) | {new}
+        findings = [
+            (area_name, issue)
+            for area_name, issues in self._areas.values()
+            for issue in issues
+            if issue.entity_id == new
+        ]
         for issue_type in HealthIssueType:
             if issue_type in _PIPELINE_ISSUE_TYPES:
                 continue
             old_id = _issue_id("", old, issue_type)
             new_id = _issue_id("", new, issue_type)
+            # Left by another sensor that once had this id: not this one's.
+            if new_id in self._active_issue_ids:
+                ir.async_delete_issue(self._hass, DOMAIN, new_id)
+                self._active_issue_ids.discard(new_id)
+            if new_id in self._ignored_issue_ids:
+                self._ignored_issue_ids.remove(new_id)
+                self._save_ignores()
             if old_id in self._ignored_issue_ids:
                 self._ignored_issue_ids.remove(old_id)
                 self._ignored_issue_ids.add(new_id)
                 self._save_ignores()
-            if old_id in self._active_issue_ids:
+            if old_id in self._active_issue_ids and (
+                findings or _is_ignored(self._hass, old_id)
+            ):
                 self._retire_repair(old_id, new_id)
-        self._publish()
+        # Only this sensor's: before the first check after a restart nothing
+        # is known of the others, and publishing would delete their repairs.
+        # Nor of this one, whose repair then stays until that check moves it.
+        if findings:
+            self._active_issue_ids.add(self._publish_sensor(new, findings))
 
     def clear(self) -> None:
         """Clear sensor repairs together when global monitoring is disabled."""
