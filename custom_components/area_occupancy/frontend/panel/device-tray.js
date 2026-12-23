@@ -13,7 +13,7 @@ import { drawnFloors, shownPlain } from "./plan-geometry.js";
 import { deviceSelector, planPoint } from "./floor-plan-placements.js";
 import { NARROW_SCREEN, makeSheet, useSheets } from "./phone-sheet.js";
 import { tapParts } from "./tap-choice.js";
-import { KINDS, LIMITS, MAX_AUTO, MISSING, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, mainEntity, missingReceivers, parseNumber, planRooms, roomSpots, untouchedGuess, usualHeight } from "./placement-edit.js";
+import { KINDS, LIMITS, MAX_AUTO, MISSING, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, mainEntity, missingReceivers, parseNumber, planRooms, roomSpots, sensorsNote, untouchedGuess, usualHeight } from "./placement-edit.js";
 import { sheet } from "./styles.js";
 
 const UNPLACED = "area_occupancy/floor_plan/list_unplaced";
@@ -66,6 +66,7 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .ask span { display: block; }
 .receivers:empty { display: none; }
 .receivers :is(button, span) { padding-inline: 6px; }
+.receivers a { color: var(--primary-color); }
 .receivers { overflow-wrap: anywhere; }
 .receivers button { max-width: 100%; white-space: normal; text-align: start; text-decoration: underline; }
 .warn a { color: var(--primary-color); }
@@ -437,7 +438,7 @@ class AodDeviceTray extends HTMLElement {
         ? `<button type="button" name="receiver" data-device="${escape(r.device_id)}">${escape(r.name)}</button>`
         : `<span>${escape(r.name)}</span>`
     );
-    const html = names.length ? `<p class="hint">${MISSING} ${names.join(" ")}</p>` : "";
+    const html = (names.length ? `<p class="hint">${MISSING} ${names.join(" ")}</p>` : "") + sensorsNote(this.data);
     if (this._receivers !== html) node.innerHTML = this._receivers = html;
   }
 

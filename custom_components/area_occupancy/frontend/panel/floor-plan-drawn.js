@@ -11,6 +11,7 @@ import { moveBar, moving, osmMoveLayer } from "./floor-plan-osm-move.js";
 import { addButtons, openingBar, openingEditLayer, withDraft } from "./floor-plan-opening-edit.js";
 import { assumedLegend, openingLegend, openingsLayer } from "./floor-plan-openings.js";
 import { focusedDevice, placementsLayer } from "./floor-plan-placements.js";
+import { positionsLayer, positionsLegend } from "./floor-plan-position.js";
 import { focusedHandle, keptFloors, outlineBar, outlineLayer } from "./floor-plan-outline.js";
 import { pictureEditLayer, pictureLayer } from "./floor-plan-picture.js";
 import { floorControls, resketchLayer } from "./floor-plan-resketch.js";
@@ -176,6 +177,7 @@ export function renderDrawn(el) {
         ${openingLegend(plan.building)}
         ${assumedLegend(floors, wall)}
         ${coverageLegend(el)}
+        ${positionsLegend(el)}
         ${outlineLegend(plan.building)}
         <span class="scale">${drawnBy(plan) ? `From ${drawnBy(plan)}, to scale` : "To scale"}</span>
       </div>`;
@@ -369,7 +371,7 @@ const belowLayer = {
  * using them in the plain view (#937) is the layer over that. A room being
  * drawn (#942) is last, to take each press.
  */
-export const DRAWN_LAYERS = [pictureLayer, osmLayer, groundLayer, wallsLayer, roomsLayer, belowLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, carriedLayer, osmMoveLayer, traceLayer];
+export const DRAWN_LAYERS = [pictureLayer, osmLayer, groundLayer, wallsLayer, roomsLayer, belowLayer, openingsLayer, positionsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, carriedLayer, osmMoveLayer, traceLayer];
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {

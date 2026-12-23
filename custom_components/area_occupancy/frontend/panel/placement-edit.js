@@ -100,6 +100,16 @@ export function missingReceivers(data, placing = []) {
 export const MISSING = "Bluetooth receivers not on the plan:";
 
 /**
+ * The Bermuda sensors an admin must turn on for a rough position in the room
+ * (#1077), per carried device. Home Assistant has them off; AOD leaves them.
+ */
+export function sensorsNote(data, cls = "hint", slot = "") {
+  return (data.distance_sensors || [])
+    .map((d) => `<p class="${cls}"${slot}>To show roughly where ${escape(d.name)} is in a room, turn on: ${escape(d.sensors.join(", "))}. <a href="/config/devices/device/${encodeURIComponent(d.device_id)}" data-navigate>Open its device page</a></p>`)
+    .join("");
+}
+
+/**
  * What another tool's plan lacks or has wrong for Bermuda, to be put right
  * there or in Home Assistant: nothing is placed from here.
  */
@@ -108,7 +118,8 @@ export function receiverNote(data) {
   const wrong = (data.placements || [])
     .filter((p) => p.bermuda_problem)
     .map((p) => `<p class="secondary" slot="side">${escape(describe(p).name)}: ${escape(p.bermuda_problem)} <a href="/config/devices/device/${encodeURIComponent(p.device_id)}" data-navigate>Open its device page</a></p>`);
-  return (missing.length ? `<p class="secondary" slot="side">${MISSING} ${escape(missing.join(", "))}</p>` : "") + wrong.join("");
+  const off = sensorsNote(data, "secondary", ` slot="side"`);
+  return (missing.length ? `<p class="secondary" slot="side">${MISSING} ${escape(missing.join(", "))}</p>` : "") + wrong.join("") + off;
 }
 
 /** The plan's rooms with their floor's name, lowest floor first. */

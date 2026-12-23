@@ -20,6 +20,16 @@ globalThis.HTMLElement = class {
 globalThis.customElements = { get: () => undefined, define: (name, cls) => name === "aod-floor-plan" && (Plan = cls) };
 await import("../../custom_components/area_occupancy/frontend/panel/floor-plan.js");
 
+test("taken off the page, it stops listening for rough positions", async () => {
+  const el = element();
+  let stopped = false;
+  el._resize = { disconnect() {} };
+  el._watching = Promise.resolve(() => (stopped = true));
+  el.disconnectedCallback();
+  await Promise.resolve();
+  assert.equal(stopped, true);
+});
+
 const element = () => {
   const el = new Plan();
   el.renders = 0;
