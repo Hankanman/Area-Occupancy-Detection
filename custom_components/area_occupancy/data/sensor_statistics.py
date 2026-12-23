@@ -489,6 +489,17 @@ class SensorStatistics:
         state.rolled = {}
         try:
             hours, current = await seed(now, subset_of(new))
+            area = series_for(stat_key, area_name, [], [])
+            start = hour_start(now - timedelta(days=LIKELIHOOD_WINDOW_DAYS))
+            counted = await async_read_series(self.hass, area, start)
+            first = min(counted, default=current_hour)
+            if any(row.occupied > 0 and hour < first for hour, row in hours.items()):
+                # 2026.12.1 to 2026.12.3 only counted the area as occupied from
+                # part way through the hour it was added in (#1049). A sensor's
+                # time before that has nothing to be measured against.
+                hours = {hour: row for hour, row in hours.items() if hour > first}
+                if first == current_hour:
+                    current = SensorHours(0.0, {}, {})
         finally:
             seeding, state.seeding = state.seeding, set()
             rolled, state.rolled = state.rolled or {}, None

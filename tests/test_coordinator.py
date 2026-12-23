@@ -815,6 +815,7 @@ class TestAreaOccupancyCoordinator:
         database.
         """
         hass = coordinator.hass
+        coordinator._stores_loaded = True  # as setup leaves it
         save_names = [
             "async_save_learned_state",
             "async_save_transition_shadow",
@@ -845,6 +846,7 @@ class TestAreaOccupancyCoordinator:
     async def test_one_failed_store_save_does_not_stop_the_rest(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
+        coordinator._stores_loaded = True  # as setup leaves it
         with (
             patch.object(
                 coordinator,

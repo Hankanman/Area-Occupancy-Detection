@@ -325,20 +325,17 @@ class TestThreshold:
         assert device_entry is not None
         assert device_entry.area_id == "test_area_id"
 
-        # Mock update_device to verify it's not called
-        mock_update_device = patch.object(
-            device_registry, "async_update_device"
-        ).start()
-
-        # Act
-        with patch(
-            "homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass"
+        # Act, with update_device mocked to verify it's not called
+        with (
+            patch.object(device_registry, "async_update_device") as mock_update_device,
+            patch(
+                "homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass"
+            ),
         ):
             await threshold_entity_with_hass.async_added_to_hass()
 
         # Assert: update_device should not be called since area_id matches
         mock_update_device.assert_not_called()
-        patch.stopall()
 
     async def test_async_added_to_hass_device_not_in_registry(
         self,
