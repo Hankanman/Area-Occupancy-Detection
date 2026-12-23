@@ -1,20 +1,20 @@
 ---
 name: aod-build-run-and-release
-description: Use when setting up, resetting, or debugging the local development environment for Area Occupancy Detection — bootstrap fails, `uv sync` errors, wrong Python version, ruff or pytest behaving differently locally vs CI, uv.lock showing unexpected diffs, devcontainer questions, or anything mentioning scripts/bootstrap, scripts/setup, scripts/lint, scripts/test, libturbojpeg, or "three uv projects" — and when you need to actually run the integration or its satellite tools — launch the devcontainer's Home Assistant instance, add an area through the config-flow UI, enable debug logging, find the SQLite DB, read or interpret the hourly analysis pipeline's log lines, or understand the release/HACS/docs-deploy machinery. Triggers on "how do I run this", "start HA", "add an area", "where's the database", "Step N FAILED", "sync_states", "cut a release", "HACS", or "docs site".
+description: Use when setting up, resetting, or debugging the local development environment for Area Occupancy Detection — bootstrap fails, `uv sync` errors, wrong Python version, ruff or pytest behaving differently locally vs CI, uv.lock showing unexpected diffs, devcontainer questions, or anything mentioning scripts/bootstrap, scripts/setup, scripts/lint, scripts/test, libturbojpeg, or "three uv projects" — and when you need to actually run the integration or its satellite tools — launch the devcontainer's Home Assistant instance, add an area through the config-flow UI, enable debug logging, find what has been learned, read or interpret the hourly analysis pipeline's log lines, or understand the release/HACS/docs-deploy machinery. Triggers on "how do I run this", "start HA", "add an area", "where's the database", "Step N FAILED", "cut a release", "HACS", or "docs site".
 ---
 
 # AOD Build, Run, and Release
 
 ## What this covers
 
-How to recreate this repo's dev environment from a clean clone (two independent `uv` projects, devcontainer, bootstrap script sequence), the differences between local `scripts/lint`/`scripts/test` and their CI counterparts, and the specific environment traps that have wasted time here before: Python-version skew between CI and local, ruff triple-version skew, `pytest-homeassistant` quirks, the test-only DB-init env var, and uv.lock churn. It also covers command anatomy and artifact conventions for actually operating this project: starting the devcontainer's Home Assistant instance and adding an area through the UI, the debug-logging recipe, where the SQLite database lives (real install vs. tests), the hourly analysis pipeline as an operational process (steps, log lines, failure/backoff), recorder-sync watermark mechanics, and the release / HACS / docs-deploy machinery.
+How to recreate this repo's dev environment from a clean clone (two independent `uv` projects, devcontainer, bootstrap script sequence), the differences between local `scripts/lint`/`scripts/test` and their CI counterparts, and the specific environment traps that have wasted time here before: Python-version skew between CI and local, ruff triple-version skew, `pytest-homeassistant` quirks, and uv.lock churn. It also covers command anatomy and artifact conventions for actually operating this project: starting the devcontainer's Home Assistant instance and adding an area through the UI, the debug-logging recipe, where learning is kept, the hourly analysis pipeline as an operational process (steps, log lines, failure/backoff), and the release / HACS / docs-deploy machinery.
 
 ## When NOT to use this
 
 - Writing or fixing tests / coverage strategy beyond "why does pytest behave oddly" → `aod-change-and-validation`
 - Runtime debugging of the running integration (HA logs, coordinator behavior) → `aod-debugging-and-history`
 - Debugging *why a probability number is wrong* (math, priors, likelihoods, decay) → `aod-debugging-and-history` and `aod-math-reference`. This skill gets you to a running system and tells you what the logs mean structurally; it does not interpret Bayesian output.
-- Diagnostic tooling/scripts for analyzing data — including diagnostics.json field-by-field, `db/maintenance.py` integrity checks, `scripts/visualize_distributions.py` → `aod-diagnostics-and-tooling`
+- Diagnostic tooling/scripts for analyzing data — including diagnostics.json field-by-field → `aod-diagnostics-and-tooling`
 - Release/branching/version-bump *policy* (what may change, gates, the three-file bump rule, CalVer scheme) → `aod-change-and-validation`. This skill only covers the mechanical commands to cut a release.
 
 ---
@@ -36,7 +36,7 @@ scripts/bootstrap
 1. **Install `uv`** if not already on PATH (via `curl -LsSf https://astral.sh/uv/install.sh | sh`), falling back to checking `$HOME/.local/bin` and `/usr/local/bin`.
 2. **Install `libturbojpeg`**, a system (non-Python) dependency required by Home Assistant's camera component (`PyTurboJPEG`, listed in `pyproject.toml` dependencies). Debian/Ubuntu: `apt-get install -y libturbojpeg0`. Fedora/RHEL: `dnf install -y turbojpeg`. Anything else: warns and continues (camera snapshot support degraded, not fatal).
 3. **Create the venv pinned to Python 3.14**: `uv venv --python 3.14` (only if `.venv` doesn't already exist).
-4. **Sync root project deps**: `uv sync --extra dev --extra test --extra viz`.
+4. **Sync root project deps**: `uv sync --extra dev --extra test`.
 5. **Sync docs deps**, in its own directory, explicitly unsetting `VIRTUAL_ENV` first and pointing at the root venv's interpreter: `(cd docs && unset VIRTUAL_ENV && uv sync --python ../.venv/bin/python)`.
 6. **Install pre-commit hooks**: `uv run pre-commit install`.
 
@@ -87,7 +87,7 @@ uv run pytest --cov=custom_components/area_occupancy --cov-report=xml --cov-repo
 
 Coverage gate: `[tool.coverage.report] fail_under = 85` in `pyproject.toml` (line 113). **SETTLED (2026-07-06):** the adjacent comment used to read `# Enforce 90% coverage minimum`, which was stale and contradicted the actual `fail_under = 85` — that mismatch was fixed as part of the 2026-07-06 merge wave and now reads `# Enforced global minimum; aim for 90%+ on core calculation modules (AGENTS.md)`, correctly distinguishing the enforced 85% floor from the 90% aspiration. AGENTS.md's "85%+ coverage requirement (90% for core calculations)" phrasing is consistent with this: 85 is the enforced CI gate, 90 remains an unenforced aspiration for calculation-critical files, not a tool-config gate.
 
-CI's `test.yml` runs the identical pytest invocation but additionally sets `AREA_OCCUPANCY_AUTO_INIT_DB: "1"` as a job-level env var (see trap below — `tests/conftest.py` already sets this for you locally, so you don't normally need to set it by hand).
+CI's `test.yml` runs the identical pytest invocation.
 
 ### Traps (verified, with fixes)
 
@@ -148,23 +148,9 @@ Since 2026.12.1 the tests use `pytest-homeassistant`, Home Assistant's official 
 
 - **`expected_lingering_timers` marker**: registered in `pyproject.toml` (`markers = ["expected_lingering_timers: mark test as expected to have lingering timers (Home Assistant test plugin)"]`). Apply it to a test when HA's test harness would otherwise fail the test for leaving a timer running past teardown — but only when the lingering timer is actually expected/benign for that test, not as a blanket suppressor.
 - **`asyncio_mode = "auto"`**: set in `[tool.pytest.ini_options]` — async test functions run without needing `@pytest.mark.asyncio` on each one. `asyncio_default_fixture_loop_scope = "function"` is also set alongside it.
-- **`SAWarning` promoted to a hard error**: `filterwarnings = ["error::sqlalchemy.exc.SAWarning", ...]`. Any SQLAlchemy warning (e.g. from a malformed query or an implicit cartesian product) fails the test outright instead of just printing. If a test fails with an `SAWarning`-turned-exception, that's a real SQLAlchemy usage issue to fix, not a warning to silence — don't add a blanket `ignore` for it.
-- Other deliberate `filterwarnings` ignores worth knowing about before you "fix" a warning that isn't actually a problem: unclosed-sqlite-connection `ResourceWarning`s (Python 3.13 is stricter about unclosed resources than SQLAlchemy's pooling teardown timing allows for), and a couple of asyncio-loop `DeprecationWarning`s specific to CI environments. See `pyproject.toml` `[tool.pytest.ini_options] filterwarnings` for the exact list and inline comments explaining each.
+- Other deliberate `filterwarnings` ignores worth knowing about before you "fix" a warning that isn't actually a problem: a couple of asyncio-loop `DeprecationWarning`s specific to CI environments. See `pyproject.toml` `[tool.pytest.ini_options] filterwarnings` for the exact list and inline comments explaining each.
 
-#### 4. `AREA_OCCUPANCY_AUTO_INIT_DB=1` — test-only executor bypass, never use in production code
-
-`custom_components/area_occupancy/db/core.py` (`AreaOccupancyDB.__init__`) does:
-```python
-if os.getenv("AREA_OCCUPANCY_AUTO_INIT_DB") == "1":
-    self.initialize_database()
-```
-`initialize_database()` performs **blocking I/O** (`maintenance.ensure_db_exists`). Its own docstring says explicitly: *"In production environments, it should be called via `hass.async_add_executor_job()`... In test environments (when `AREA_OCCUPANCY_AUTO_INIT_DB=1` is set), this method may be called directly."*
-
-- `tests/conftest.py` sets it unconditionally at import time: `os.environ["AREA_OCCUPANCY_AUTO_INIT_DB"] = "1"` — this is why you don't need to export it yourself for `scripts/test` to work locally.
-- CI's `test.yml` also sets it explicitly as a job-level `env:` (belt-and-suspenders with conftest).
-- **Never** gate this env var into any code path that isn't test setup. If you're tempted to reach for it to "quickly init the DB" in a script or a migration, use `hass.async_add_executor_job(...)` instead, per AGENTS.md's "Database Operations" rule — this var exists purely to let synchronous test fixtures avoid needing an event loop for DB setup, not as a general sync/async escape hatch.
-
-#### 5. uv.lock churn from `uv run`/`uv sync`
+#### 4. uv.lock churn from `uv run`/`uv sync`
 
 Several dependencies in the root `pyproject.toml` (e.g. `pre-commit`, unpinned or loosely pinned) have no upper-bound version pin. Running `uv sync` or `uv run <anything>` can silently re-resolve and rewrite `uv.lock` to a newer transitively-compatible version even when you didn't touch `pyproject.toml` — producing a lock-file diff unrelated to your actual change. Confirmed historical example: commit `b297d54` ("Bump pre-commit version from 4.5.0 to 4.5.1 in uv.lock") touched only `uv.lock`, with no `pyproject.toml` change, purely from a routine `uv` re-resolution picking up a newer `pre-commit` release.
 
@@ -191,7 +177,6 @@ Re-verification commands, by volatile fact:
 | Ruff version skew (3 sources) | `grep required-version pyproject.toml`; `grep "rev:" .pre-commit-config.yaml`; `uv run ruff --version` |
 | pytest-homeassistant pin | `grep pytest-homeassistant pyproject.toml` |
 | pytest markers/filterwarnings | `grep -A15 '\[tool.pytest.ini_options\]' pyproject.toml` |
-| `AREA_OCCUPANCY_AUTO_INIT_DB` usage sites | `grep -rn AREA_OCCUPANCY_AUTO_INIT_DB --include='*.py' .` |
 | uv.lock churn precedent | `git log --oneline -- uv.lock \| head -20` |
 
 ---
@@ -245,37 +230,29 @@ Verified: `config/configuration.yaml` lines 1–21; `docs/docs/technical/debug.m
 
 ---
 
-### 3. Where the SQLite database lives
+### 3. Where learning is kept
 
-`DB_NAME = "area_occupancy.db"` (`const.py:265`). The path is always `<hass.config.config_dir>/.storage/area_occupancy.db`, computed in `AreaOccupancyDB._setup_paths()` (`db/core.py`). In the devcontainer that resolves to `config/.storage/area_occupancy.db` from repo root — confirmed present on disk with a `.db.backup` sibling (the periodic-backup mechanism in `db/maintenance.py` copies the file, after a WAL checkpoint, on a configurable interval). Engine: SQLAlchemy `sqlite:///{db_path}`, `NullPool`, `check_same_thread=False`, `timeout=10s`.
+In Home Assistant's long-term statistics (`area_occupancy:…` ids, in `home-assistant_v2.db`) and JSON Stores (`config/.storage/area_occupancy.*.<entry>`). `docs/docs/technical/learning-storage.md` lists every one. Stop HA, or copy the files, before reading them; the diagnostics export is usually quicker.
 
-It's a normal SQLite3 file — inspect it directly with `sqlite3 config/.storage/area_occupancy.db` from repo root, or with `scripts/visualize_distributions.py --db-path <path>` for a matplotlib entry point. Reads are safe anytime; stop HA (or accept WAL-mode concurrent-read semantics) before writing directly.
-
-**In tests**, there is no real file by default: the `db_engine` fixture in `tests/conftest.py` creates an **in-memory** SQLite engine (`sqlite:///:memory:?cache=shared`, `StaticPool`, `check_same_thread=False`) so state is visible across executor-thread connections within one test process. A separate helper, `setup_test_db_engine(db, db_path)`, exists for the minority of tests that need a real file-backed DB (e.g. testing backup/restore), pointed at a `tmp_path`-style path.
-
-Verified: `custom_components/area_occupancy/const.py:265`; `custom_components/area_occupancy/db/core.py` `_setup_paths`/`_setup_engine`; `ls -la config/.storage/` (area_occupancy.db 966,656 bytes + area_occupancy.db.backup 516,096 bytes present); `db/maintenance.py` `_backup_database`/`periodic_health_check`; `tests/conftest.py` `db_engine` fixture and `setup_test_db_engine` helper.
+A `config/.storage/area_occupancy.db` is what 2026.11 and earlier learned in. Nothing reads it since 2027.1.1 (#721), and AOD deletes it only when it is removed.
 
 ---
 
 ### 4. The analysis pipeline as an operational process
 
-`run_full_analysis()` in `data/analysis.py` runs on an hourly timer (see below) and orchestrates the whole learning loop. **On `main` at HEAD (2026.5.17, commit `17b71d2`) it is 13 steps** — PR #454 ("adjacent-areas", merged 2026-07-06) inserted a `transition_learning` step between correlation analysis and pipeline health check. Each step is wrapped by an inner `_run_step()` that times it, logs on success/failure, and — critically — **swallows the exception and continues to the next step** rather than aborting the whole run:
+`run_full_analysis()` in `data/analysis.py` runs on an hourly timer (see below) and orchestrates the whole learning loop. Each of its 9 steps is wrapped by an inner `_run_step()` that times it, logs on success/failure, and — critically — **swallows the exception and continues to the next step** rather than aborting the whole run:
 
 | # | Step name (as logged) | What it does |
 |---|---|---|
-| 1 | `sync_states` | Pull recorder history since the last watermark (§5) |
-| 2 | `health_check_and_prune` | DB integrity check + backup + prune intervals older than `RETENTION_DAYS` (365) |
-| 3 | `sensor_health_check` | Per-entity anomaly detection → HA repair issues (skipped entirely if the integration-level `health_enabled` toggle is off) |
-| 4 | `populate_occupied_intervals_cache` | Rebuild the motion-ground-truth cache, only if stale/invalid |
-| 5 | `interval_aggregation` | Raw intervals → daily/weekly/monthly rollups |
-| 6 | `numeric_aggregation` | Raw numeric samples → hourly/weekly rollups (feeds Gaussian correlation) |
-| 7 | `recalculate_priors` | Per-area `PriorAnalyzer`: global prior + 168 (day-of-week × hour) time-priors |
-| 8 | `correlation_analysis` | `db/correlation.py`: statistical sensor↔occupancy correlation, needs ≥`MIN_CORRELATION_SAMPLES` (50) |
-| 9 | `transition_learning` | Adjacent-areas Phase 3: count room-to-room transition observations into `AreaTransitions`, feeding the Bayesian boost and decay modifier (§ adjacency remains unvalidated on real homes — see below) |
-| 10 | `pipeline_health_check` | Area-scope anomalies (no global prior after grace period, stale cache, slow analysis, high correlation-failure rate) → repair issues |
-| 11 | `save_data_before_refresh` | Persist DB (preserves decay state ahead of the refresh) |
-| 12 | `refresh_coordinator` | Recompute `probability()` for every area |
-| 13 | `save_data_after_refresh` | Persist DB again |
+| 1 | `sensor_health_check` | Per-entity anomaly detection → HA repair issues (skipped if the integration-level `health_enabled` toggle is off) |
+| 2 | `recalculate_priors` | Global prior + 168 (day-of-week × hour) time priors per area, then the zones, from long-term statistics |
+| 3 | `learn_likelihoods` | Every learnable sensor's likelihoods from 30 days of hourly sums; numeric ones need ≥`MIN_CORRELATION_SAMPLES` (50) |
+| 4 | `seed_transitions` | Once: adjacent-area movement from the recorder's history. Live counting happens on every tick |
+| 5 | `shadow_metrics` | Accuracy against the live ground truth, and learned fusion weights |
+| 6 | `learn_activities` | Fits the detected-activity model |
+| 7 | `pipeline_health_check` | Area-scope anomalies (no global prior after the grace period, slow analysis, high correlation-failure rate) → repair issues |
+| 8 | `refresh_coordinator` | Recompute `probability()` for every area |
+| 9 | `save_learned_state` | Save the results to the learned-state Store |
 
 Each step logs one of:
 
@@ -284,37 +261,26 @@ Step N: <step_name> completed in X.XX ms      # INFO, on success
 Step N: <step_name> FAILED in X.XX ms          # ERROR (via _LOGGER.exception, includes traceback), on any exception
 ```
 
-**What "Step N FAILED" means operationally:** that one step raised (any `Exception`), the pipeline logged it and moved on to step N+1 — a failure in `correlation_analysis` does not stop `pipeline_health_check` or the refresh from running. At the end of the run you get one summary line:
+**What "Step N FAILED" means operationally:** that one step raised (any `Exception`), the pipeline logged it and moved on to step N+1 — a failure in `learn_likelihoods` does not stop `pipeline_health_check` or the refresh from running. At the end of the run you get one summary line:
 
 ```
-Analysis completed: S/13 steps succeeded (FAILED: step_a, step_b) in X.XX ms   # WARNING, if any step failed
-Full analysis completed: 13/13 steps succeeded in X.XX ms                      # INFO, if all succeeded
+Analysis completed: S/9 steps succeeded (FAILED: step_a, step_b) in X.XX ms   # WARNING, if any step failed
+Full analysis completed: 9/9 steps succeeded in X.XX ms                      # INFO, if all succeeded
 ```
 
 If *any* step failed, `run_full_analysis` raises `HomeAssistantError` after the finally-block summary, which the coordinator's timer handler (`coordinator.run_analysis`) catches. **Backoff on failure: retry in 15 minutes** instead of the normal hourly cadence (`coordinator.py`, `run_analysis`: `next_update = _now + timedelta(minutes=15)` when `_failed`). On a clean run it reschedules for `analysis_interval` seconds later (`ANALYSIS_INTERVAL = 3600`, not currently exposed as a config-flow option — it's a fixed constant, not per-area). Note: the analysis-timer re-arm logic was moved out of the `finally` block in this same merge wave (Python 3.14 `SyntaxWarning` fix) — functionally identical, but if you're diffing `coordinator.run_analysis` against an older read of this code, that's why the shape changed.
 
 Two shutdown-safety details worth knowing when reading logs: if HA starts shutting down mid-pipeline, remaining steps log `Step N: <name> skipped — shutdown in progress` (DEBUG) rather than FAILED, and the run's duration is deliberately **not** persisted (a fast, aborted run must not mask a previously-slow one in the health check's slow-analysis threshold). The **first** analysis run after HA (re)starts is deferred via `async_at_started` plus an additional fixed 5-minute delay, specifically so analysis never blocks HA's own bootstrap.
 
-**Adjacent-areas feature status:** PR #454 is merged and `transition_learning` runs on every pipeline cycle now, but the feature itself remains an **unvalidated candidate** — it hasn't been proven out against real-home data yet, only tested (the 4 adjacency test files landed with #454). Treat boost/decay-modifier behavior from adjacency as something to watch, not a settled result.
+**Adjacent-areas feature status:** PR #454 is merged and transitions are counted on every tick, but the feature itself remains an **unvalidated candidate** — it hasn't been proven out against real-home data yet, only tested (the 4 adjacency test files landed with #454). Treat boost/decay-modifier behavior from adjacency as something to watch, not a settled result.
 
-Verified directly: `custom_components/area_occupancy/data/analysis.py` (`git show main:...`) lines 35–235 (`run_full_analysis`, `_run_step`, docstring listing all 13 steps, the `total_steps = 13` literal, and every `_LOGGER` call); `custom_components/area_occupancy/coordinator.py` (`git show main:...`) `_start_analysis_timer`/`run_analysis` (5-minute post-boot defer, 15-minute failure backoff re-armed outside `finally`, `ANALYSIS_INTERVAL`); `custom_components/area_occupancy/const.py:323,343` (`MIN_CORRELATION_SAMPLES=50`, `ANALYSIS_INTERVAL=3600`); `gh pr view 454 --json state,mergedAt` (state MERGED, `mergedAt` 2026-07-06T16:50:40Z).
-
-Two other always-on timers worth knowing about while reading logs: a **decay timer** (`DECAY_INTERVAL=10s`, `const.py:342`) ticks every area's decay and triggers a coordinator refresh if any area has decay enabled, and a **save timer** (`SAVE_INTERVAL=600s`, `const.py:344`) persists the DB every 10 minutes independent of the analysis pipeline.
+Two other always-on timers worth knowing about while reading logs: a **decay timer** (`DECAY_INTERVAL=10s`, `const.py:342`) ticks every area's decay and triggers a coordinator refresh if any area has decay enabled, and a **save timer** (`SAVE_INTERVAL=600s`, `const.py:344`) saves the Stores every 10 minutes independent of the analysis pipeline.
 
 ---
 
-### 5. Recorder sync mechanics (step 1)
+### 5. Seeding from the recorder
 
-`sync_states(db)` (`db/sync.py`) is the pipeline's step 1. It computes a time window and pulls HA recorder history for the union of every configured entity across all areas:
-
-- `start_time = queries.get_latest_interval(db)` — a **single global watermark**, not per-entity/per-area: `SELECT max(end_time) FROM intervals`, minus a fixed **1-hour overlap** to re-catch any interval whose end time was still open when last synced.
-- **First run** (empty/missing `intervals` table, or any `SQLAlchemyError`/`ValueError`/etc. reading it): the watermark defaults to `utcnow() - 10 days` — a 10-day backfill window.
-- `end_time = dt_util.utcnow()`.
-- States are fetched via HA's `get_significant_states(hass, start_time, end_time, entity_ids, minimal_response=False)`, converted to `Intervals` and `NumericSamples` rows, and committed in dedup-checked batches of 250.
-
-If the recorder call raises (`SQLAlchemyError`, `HomeAssistantError`, `TimeoutError`, `OSError`, `RuntimeError` — e.g. a concurrent recorder purge), `sync_states` logs `"Failed to sync states: %s"` and re-raises as `HomeAssistantError`, which is exactly what produces `Step 1: sync_states FAILED` in the pipeline log. Because the watermark is global (not per-area), a sync failure blocks fresh interval data for **every** area that cycle, not just one.
-
-Verified: `custom_components/area_occupancy/db/sync.py` (`git show main:...`) `sync_states` (lines ~301–366) and `custom_components/area_occupancy/db/queries.py` `get_latest_interval` (lines 42–66, including the 10-day and 1-hour constants).
+A new area, sensor or zone starts from the recorder's history (`recorder_seed.py`), during the next analysis; everything after that is counted live. If a read fails, nothing is marked as seeded and the next analysis tries again.
 
 ---
 
@@ -358,11 +324,9 @@ Re-verification commands for volatile facts:
 
 | Fact category | Re-check with |
 |---|---|
-| Current version / step count / whether PR #454 has merged | `git log -1 --format=%H main`; `grep '"version"' custom_components/area_occupancy/manifest.json`; `grep -n 'total_steps' custom_components/area_occupancy/data/analysis.py`; `gh pr view 454 --json state,mergedAt` |
+| Current version / step count / whether PR #454 has merged | `git log -1 --format=%H main`; `grep '"version"' custom_components/area_occupancy/manifest.json`; `grep -n 'total_steps' custom_components/area_occupancy/data/analysis.py` |
 | Analysis pipeline step list/order | `grep -n '_run_step(' custom_components/area_occupancy/data/analysis.py` |
 | Analysis timer intervals / backoff | `grep -n 'ANALYSIS_INTERVAL\|DECAY_INTERVAL\|SAVE_INTERVAL' custom_components/area_occupancy/const.py`; `grep -n 'timedelta(minutes=15)\|timedelta(minutes=5)' custom_components/area_occupancy/coordinator.py` |
-| Recorder sync watermark constants | `grep -n 'timedelta(days=10)\|timedelta(hours=1)' custom_components/area_occupancy/db/queries.py` |
-| DB location | `grep -n 'DB_NAME' custom_components/area_occupancy/const.py`; `ls -la config/.storage/` |
 | Release list / changelog | `gh release list --limit 10` |
 | Branch strategy reality (dev/preview/rc dead?) | `git ls-remote --heads origin`; `gh pr list --state merged --limit 15 --json number,baseRefName` |
 | HACS / validate.yml cron and floating refs | `cat .github/workflows/validate.yml` |

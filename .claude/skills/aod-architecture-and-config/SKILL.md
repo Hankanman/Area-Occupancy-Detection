@@ -1,13 +1,13 @@
 ---
 name: aod-architecture-and-config
-description: Use when you need to understand WHY Area Occupancy Detection is built the way it is before changing coordinator.py, area/area.py, utils.py, data/analysis.py, data/decay.py, data/entity.py, or anything under db/ — the single-coordinator-many-areas design, the exact probability pipeline order, the three timers, DB session/executor rules, or the list of invariants a change must not violate. Load this before any PR that touches Bayesian math, timers, DB schema, or entity evidence, and whenever asked "why does this work this way" or "is it safe to change X". Also use when adding, renaming, removing, or debugging any CONF_* / DEFAULT_* configuration key, config_flow.py schema, strings.json/translations entry, migrations.py version bump, or sensor default in Area Occupancy Detection; when a user reports a setting "not sticking", reverting, or silently overwritten (e.g. decay half-life, threshold, sensor precision); or when deciding whether a change needs a CONF_VERSION bump. Covers the full CONF_* catalog with defaults/ranges/stability, the decay half-life 0-sentinel, the #440 normalisation rule, and the add-a-new-option checklist.
+description: Use when you need to understand WHY Area Occupancy Detection is built the way it is before changing coordinator.py, area/area.py, utils.py, data/analysis.py, data/decay.py, data/entity.py, or where learning is kept — the single-coordinator-many-areas design, the exact probability pipeline order, the three timers, the recorder/executor rules, or the list of invariants a change must not violate. Load this before any PR that touches Bayesian math, timers, Stores, or entity evidence, and whenever asked "why does this work this way" or "is it safe to change X". Also use when adding, renaming, removing, or debugging any CONF_* / DEFAULT_* configuration key, config_flow.py schema, strings.json/translations entry, migrations.py version bump, or sensor default in Area Occupancy Detection; when a user reports a setting "not sticking", reverting, or silently overwritten (e.g. decay half-life, threshold, sensor precision); or when deciding whether a change needs a CONF_VERSION bump. Covers the full CONF_* catalog with defaults/ranges/stability, the decay half-life 0-sentinel, the #440 normalisation rule, and the add-a-new-option checklist.
 ---
 
 # AOD Architecture and Config
 
 ## What this covers
 
-The load-bearing design decisions in Area Occupancy Detection (AOD) and why they exist: the single-coordinator/many-areas shape, the exact probability pipeline, the three background timers, entity/evidence semantics, the database layout and its concurrency rules, and the hard invariants a change must never break. It also states known weak points plainly so you don't mistake "it's unmerged/untested" for "it's proven."
+The load-bearing design decisions in Area Occupancy Detection (AOD) and why they exist: the single-coordinator/many-areas shape, the exact probability pipeline, the three background timers, entity/evidence semantics, where learning is kept and its concurrency rules, and the hard invariants a change must never break. It also states known weak points plainly so you don't mistake "it's unmerged/untested" for "it's proven."
 
 The complete configuration surface of Area Occupancy Detection: every `CONF_*`/`DEFAULT_*` key in `const.py`, the `IntegrationConfig` vs `AreaConfig` split, config-flow/options-flow schema wiring, the decay-half-life sentinel and its #440 anti-clobber rule, `migrations.py`'s version ladder, and the checklist (with re-verification commands) for adding a new option safely. This is the "what does this setting do, what's its default/range, and how do I add one without breaking existing users" skill.
 
@@ -16,18 +16,18 @@ The complete configuration surface of Area Occupancy Detection: every `CONF_*`/`
 - The math itself (formulas, worked examples, why sigmoid/logit) → `aod-math-reference`
 - Reproducing/fixing a specific bug, or prior/likelihood accuracy work → `aod-debugging-and-history`
 - Whether a change is safe to ship / needs a version bump philosophy and review process → `aod-change-and-validation`
-- Debugging a *running* instance's config (inspecting a live DB/entry) → `aod-diagnostics-and-tooling` or `aod-debugging-and-history`
+- Debugging a *running* instance's config (inspecting a live entry) → `aod-diagnostics-and-tooling` or `aod-debugging-and-history`
 - Adjacent-areas' Bayesian boost/decay-modifier math itself (not the config keys) → `aod-research-frontier` (feature merged 2026-07-06, PR #454; still unvalidated on real homes)
 
 ## Status: PR #454 (adjacent-areas) merged 2026-07-06
 
-PR #454 merged into `main` on 2026-07-06 (main HEAD `17b71d2`); the working tree is now on `main`. Adjacency (phase-3 boost + decay-modifier, the `area_transitions` table, and the 13-step analysis pipeline) is **current on `main`**, not a pending branch — described as such throughout this file. It remains functionally unvalidated against real-home data (see "Known weak points" below), which is a maturity caveat, not a merge-status one. Re-verify with `gh pr view 454 --json state,mergedAt` if in doubt.
+PR #454 merged into `main` on 2026-07-06 (main HEAD `17b71d2`); the working tree is now on `main`. Adjacency (phase-3 boost + decay-modifier) is **current on `main`**, not a pending branch — described as such throughout this file. It remains functionally unvalidated against real-home data (see "Known weak points" below), which is a maturity caveat, not a merge-status one. Re-verify with `gh pr view 454 --json state,mergedAt` if in doubt.
 
 ## The core design: one coordinator, many areas
 
 ```
 AreaOccupancyCoordinator (global singleton, one per config entry)
-├── AreaOccupancyDB (one SQLite DB, shared by all areas)
+├── Statistics and Stores (what has been learned)
 ├── IntegrationConfig (global settings)
 └── areas: dict[str, Area]        # coordinator.py:62
     └── Area (per-room instance)
@@ -36,10 +36,10 @@ AreaOccupancyCoordinator (global singleton, one per config entry)
 Why a single coordinator instead of one per area (the pattern most HA integrations use):
 
 - **One state listener for all entities.** `coordinator.py` registers exactly one `async_track_state_change_event` call for the union of every configured entity across every area, stored under the sentinel key `"_all"` in `_area_state_listeners`. The inline comment says it outright: *"Create single listener for all entities (more efficient than per-area listeners)"* (`coordinator.py` ~line 1192). On each firing, the callback maps the changed entity to whichever area(s) contain it and only refreshes those areas' evidence — one listener, N-area fan-out, not N listeners.
-- **One shared database.** All areas write into the same `AreaOccupancyDB` instance/session factory — no per-area DB files, no per-area connection pools.
-- **One analysis pipeline.** The hourly analysis pipeline (below) runs once per coordinator tick and iterates areas internally, rather than each area independently scheduling its own sync/aggregate/learn cycle.
+- **One set of Stores.** Each Store (`area_occupancy.<name>.<entry>`) holds every area, keyed by area id; the hourly series are HA long-term statistics.
+- **One analysis pipeline.** The hourly analysis pipeline (below) runs once per coordinator tick and iterates areas internally, rather than each area independently scheduling its own learning cycle.
 
-Consequence: a bug in the shared listener, shared DB session handling, or shared timer affects every configured area simultaneously — there is no per-area blast-radius containment. Treat coordinator-level code with more caution than area-level code for exactly this reason.
+Consequence: a bug in the shared listener, shared Store, or shared timer affects every configured area simultaneously — there is no per-area blast-radius containment. Treat coordinator-level code with more caution than area-level code for exactly this reason.
 
 ## The probability pipeline (verified on `main`)
 
@@ -73,32 +73,30 @@ After activity boost, a **phase 3** now runs on `main`: `boost = coordinator.adj
 | Timer | Interval | Const | Why this cadence |
 |---|---|---|---|
 | Decay | 10s | `DECAY_INTERVAL` (`const.py:342`, main) | Fast enough that probability decay feels continuous to automations without re-running the full analysis pipeline; only refreshes the coordinator if at least one area has `decay.enabled`. |
-| Analysis | 3600s (1h) | `ANALYSIS_INTERVAL` (`const.py:343`) | Expensive (DB sync, aggregation, prior/correlation recompute) — hourly balances freshness against DB/CPU load. First run is deliberately deferred via `homeassistant.helpers.start.async_at_started` plus an additional 5-minute delay, specifically so it never competes with HA's own startup. |
-| Save | 600s (10min) | `SAVE_INTERVAL` (`const.py:344`) | Periodic persistence so a crash between saves loses at most 10 minutes of learned state, without writing to SQLite continuously. |
+| Analysis | 3600s (1h) | `ANALYSIS_INTERVAL` (`const.py:343`) | Expensive (statistics reads, prior/likelihood recompute) — hourly balances freshness against load. First run is deliberately deferred via `homeassistant.helpers.start.async_at_started` plus an additional 5-minute delay, specifically so it never competes with HA's own startup. |
+| Save | 600s (10min) | `SAVE_INTERVAL` (`const.py:344`) | Periodic persistence so a crash between saves loses at most 10 minutes of learned state, without writing to disk continuously. |
 
 All three timers check `self._stop_requested` **both before doing work and before rearming** (`coordinator.py::_handle_decay_timer` / `_handle_save_timer` / analysis equivalent), and `EVENT_HOMEASSISTANT_STOP` synchronously cancels all three registered timer handles. This exists to close a race where a timer that had already fired (but not yet run its callback body) could otherwise still kick off executor work after shutdown began — read the inline comments in `_handle_decay_timer`/`_handle_save_timer` before touching this logic; they document why the check appears twice, not once.
 
-Analysis timer retry-on-failure backoff is **15 minutes**, not the normal hourly cadence (`coordinator.py`, analysis timer handler: `if _failed: next_update = _now + timedelta(minutes=15)`), so a transient failure (recorder purge collision, momentary DB lock) doesn't wait a full hour to retry.
+Analysis timer retry-on-failure backoff is **15 minutes**, not the normal hourly cadence (`coordinator.py`, analysis timer handler: `if _failed: next_update = _now + timedelta(minutes=15)`), so a transient failure (e.g. a recorder purge collision) doesn't wait a full hour to retry.
 
-### The hourly analysis pipeline — exact order (verified on `main`: **13 steps**, since PR #454 merged 2026-07-06)
+### The hourly analysis pipeline — exact order (9 steps)
 
-`data/analysis.py::run_full_analysis()`, `total_steps = 13`:
+`data/analysis.py::run_full_analysis()`, `total_steps = 9`:
 
-1. `sync_states` — import recent entity state changes from the HA recorder
-2. `health_check_and_prune` — DB integrity check (`PRAGMA integrity_check`) + prune intervals older than `RETENTION_DAYS`
-3. `sensor_health_check` — per-entity anomaly detection → HA repairs
-4. `populate_occupied_intervals_cache` — motion-sensor-only ground truth, only if cache invalid/stale
-5. `interval_aggregation` — raw → daily/weekly/monthly rollups
-6. `numeric_aggregation` — raw numeric samples → hourly/weekly (feeds Gaussian correlation)
-7. `recalculate_priors` — per-area global prior + 168 time-priors
-8. `correlation_analysis` — sensor/occupancy statistical correlation (needs ≥50 samples, see invariants)
-9. `transition_learning` — learns area-to-area adjacency transitions feeding phase-3 boost (PR #454)
-10. `pipeline_health_check` — area-scope anomalies (stale cache, slow analysis, insufficient priors, correlation failure ratio)
-11. `save_data_before_refresh`
-12. `refresh_coordinator` — recompute `probability()` for every area
-13. `save_data_after_refresh`
+| # | Step name (as logged) | What it does |
+|---|---|---|
+| 1 | `sensor_health_check` | Per-entity anomaly detection → HA repair issues (skipped if the integration-level `health_enabled` toggle is off) |
+| 2 | `recalculate_priors` | Global prior + 168 (day-of-week × hour) time priors per area, then the zones, from long-term statistics |
+| 3 | `learn_likelihoods` | Every learnable sensor's likelihoods from 30 days of hourly sums; numeric ones need ≥`MIN_CORRELATION_SAMPLES` (50) |
+| 4 | `seed_transitions` | Once: adjacent-area movement from the recorder's history. Live counting happens on every tick |
+| 5 | `shadow_metrics` | Accuracy against the live ground truth, and learned fusion weights |
+| 6 | `learn_activities` | Fits the detected-activity model |
+| 7 | `pipeline_health_check` | Area-scope anomalies (no global prior after the grace period, slow analysis, high correlation-failure rate) → repair issues |
+| 8 | `refresh_coordinator` | Recompute `probability()` for every area |
+| 9 | `save_learned_state` | Save the results to the learned-state Store |
 
-Each step is wrapped by an internal `_run_step()` helper that times it independently and catches all exceptions into a `failed_steps` list — **a failing step does not abort the run; all 13 steps always attempt to execute.** Only after all steps run does a non-empty `failed_steps` raise `HomeAssistantError` (triggering the 15-minute retry backoff above). If `EVENT_HOMEASSISTANT_STOP` fires mid-run, remaining steps are skipped, the run is marked cancelled, and `_last_analysis_duration_ms` is deliberately **not** written — so a fast, aborted partial run can never mask a genuinely slow prior run in the `SLOW_ANALYSIS` health check.
+Each step is wrapped by an internal `_run_step()` helper that times it independently and catches all exceptions into a `failed_steps` list — **a failing step does not abort the run; all 9 steps always attempt to execute.** Only after all steps run does a non-empty `failed_steps` raise `HomeAssistantError` (triggering the 15-minute retry backoff above). If `EVENT_HOMEASSISTANT_STOP` fires mid-run, remaining steps are skipped, the run is marked cancelled, and `_last_analysis_duration_ms` is deliberately **not** written — so a fast, aborted partial run can never mask a genuinely slow prior run in the `SLOW_ANALYSIS` health check.
 
 ## Entity / evidence semantics
 
@@ -114,26 +112,23 @@ Each step is wrapped by an internal `_run_step()` helper that times it independe
 
 `effective_weight = weight × information_gain` is used everywhere in place of raw config weight (`data/entity.py::information_gain`, `utils.py`). `information_gain` measures `|prob_given_true - prob_given_false| / max(pgt, pgf, 0.01)`, clamped to `[0,1]`; entities whose correlation analysis produced a real failure are force-clamped to `information_gain = 0.1` regardless of their configured likelihoods. This is the automatic mechanism by which an uninformative sensor gets down-weighted without the user's configured `weight` ever changing — useful to know when a user asks "why isn't my sensor influencing the probability like I configured it to."
 
-## Database layout and the executor rule
-
-Modules (`db/`), each with one job:
+## Where learning is kept, and the executor rule
 
 | Module | Responsibility |
 |---|---|
-| `core.py` | Session management (`get_session()` context manager), path setup, delegated-method wiring |
-| `schema.py` | SQLAlchemy declarative table definitions |
-| `operations.py` | CRUD for entities/intervals, `prune_old_intervals` |
-| `aggregation.py` | Time-series rollups (hourly/daily/weekly/monthly) |
-| `correlation.py` | Sensor↔occupancy statistical correlation |
-| `queries.py` | Complex queries, occupied-intervals cache validity |
-| `sync.py` | Global-watermark recorder import (`sync_states`) |
-| `maintenance.py` | Integrity check, corruption recovery, backups, pruning |
+| `data/statistics_store.py` | Read and write HA long-term statistics |
+| `data/occupancy_statistics.py`, `data/prior_statistics.py` | Occupied and observed time per hour; priors from them |
+| `data/likelihood_statistics.py`, `data/sensor_statistics.py` | Each sensor's hourly sums; likelihoods from them |
+| `data/transition_shadow.py`, `data/adjacency.py` | Live transition counts, and the lookup snapshot |
+| `data/learned_state.py` | The Store that restores priors, likelihoods, decay and evidence at startup |
+| `recorder_seed.py` | Seeds a new series from the recorder's history |
+| `old_database.py` | The paths of the pre-2026.12 `area_occupancy.db`: never read, deleted only with the last config entry |
 
-**Verified table count on `main`: 15** (since PR #454 merged 2026-07-06) — `areas, entities, priors, intervals, metadata, interval_aggregates, occupied_intervals_cache, global_priors, numeric_samples, numeric_aggregates, correlations, entity_statistics, area_relationships, area_transitions, cross_area_stats` (`db/schema.py`, grep `__tablename__`). `area_relationships`/`cross_area_stats` were relationship-storage scaffolding (`db/relationships.py`) added ahead of the feature; `area_transitions` is PR #454's own table. The producer/consumer wiring (transition learning step 9, phase-3 boost) is now live on `main` — see the pipeline and invariants sections above/below.
+Read `docs/docs/technical/learning-storage.md` before changing any of these.
 
-**Executor rule (non-negotiable, matches AGENTS.md):** `AreaOccupancyDB.get_session()` (`db/core.py::get_session`) is a synchronous `@contextmanager` — every `with self.db.get_session() as session:` block opens, uses, and closes the session entirely inside a function run via `hass.async_add_executor_job(...)`. **Sessions never cross an `await` boundary.** All DB entry points delegate through the executor from `coordinator.py`. If you write new DB-calling code, wrap it in `async_add_executor_job` the same way — do not call session-opening DB methods directly from async code, even "just to read one row."
+**Executor rule:** the recorder's history and statistics are read in its own executor (`get_instance(hass).async_add_executor_job(...)`), never in the event loop. A failed read raises `SQLAlchemyError`: catch it and keep the last learned values.
 
-Schema-version mismatch handling is destructive by design: `_ensure_schema_up_to_date` (`db/maintenance.py`) deletes and recreates the **entire DB** on any mismatch — there is no migration-script path for the DB schema (unlike `migrations.py`'s config-entry `CONF_VERSION` ladder, which is additive/idempotent). **Since `feat/config-ux` (2026-09) the DB stamp is compared against `DB_SCHEMA_VERSION` (`const.py`), not `CONF_VERSION`.** Before that decoupling, any config-entry version bump wiped every user's learned history, which is why the adjacent-areas feature deliberately did **not** bump `CONF_VERSION` for its purely-additive schema change. Today: bump `CONF_VERSION` freely for config-entry migrations; bump `DB_SCHEMA_VERSION` only for an incompatible SQLite change, and expect it to wipe learned data. Any DB schema change must ask: does this need `Base.metadata.create_all(checkfirst=True)` (additive, safe) or does it require a real version bump (destructive, wipes history)?
+**Stores must stay readable by the previous release**, so someone can go back: make a new key optional when read, and don't stop writing one an older version needs (`learned_state`'s `migrated: true` is kept for that alone).
 
 ## Invariants (verified on `main`)
 
@@ -141,9 +136,8 @@ Schema-version mismatch handling is destructive by design: `_ensure_schema_up_to
 |---|---|
 | Probability and prior always clamped to `[0.01, 0.99]` | `utils.py::clamp_probability`; `const.py: MIN_PROBABILITY, MAX_PROBABILITY, MIN_PRIOR, MAX_PRIOR` |
 | Time-priors bucketed tighter: `[0.03, 0.9]` | `const.py: TIME_PRIOR_MIN_BOUND, TIME_PRIOR_MAX_BOUND` |
-| UTC stored in DB; local wall-clock used for the 168 (day-of-week × hour) time-prior buckets, DST-safe by walking hour-by-hour in UTC and deriving bucket keys from local time | `data/analysis.py::calculate_time_priors` — this exact bug class (timezone/DST) is one of the two costliest historical failure modes; see `aod-debugging-and-history` |
-| Correlation analysis requires ≥50 samples before it's trusted | `const.py: MIN_CORRELATION_SAMPLES = 50`; used in 3 places in `db/correlation.py` — sample-count gate, confidence discount, staleness re-check on reload |
-| Occupied-intervals cache is validated before being queried | `db/queries.py::is_occupied_intervals_cache_valid`; rebuilt hourly, health-checked stale at 25h |
+| UTC stored; local wall-clock used for the 168 (day-of-week × hour) time-prior buckets, DST-safe by keeping UTC half-hours and deriving bucket keys from local time | `data/occupancy_statistics.py::priors_from_hours` — this exact bug class (timezone/DST) is one of the two costliest historical failure modes; see `aod-debugging-and-history` |
+| Correlation analysis requires ≥50 samples before it's trusted | `const.py: MIN_CORRELATION_SAMPLES = 50`; used in `data/likelihood_statistics.py` (sample-count gate, confidence discount) and `data/learned_state.py` (re-check on restore) |
 | A configured/purpose prior floor can never by itself push probability above the occupancy threshold | `data/prior.py`; floor capped at `max(MIN_PRIOR, threshold - 0.01)` — fix for issue #435, don't regress it |
 | Purpose half-life matching only compares against the **selected** purpose's own default, never "any purpose whose default happens to match" | `data/purpose.py::Purpose.is_purpose_half_life` — fix for issue #439/#440; the same bug class recurred for Bedroom/SLEEPING (#481, fixed in PR #493, merged 2026-07-06: `data/decay.py::_resolve_purpose_half_life()` now guards `_base_half_life != purpose.half_life → return base` before applying the adjacency modifier) |
 | Decay-modifier is clamped to `≥1.0` — adjacency silence can only *slow* decay, never speed it up (merged PR #454, 2026-07-06) | `data/decay.py::set_modifier_factor` — `max(1.0, float(factor))`, current on `main` |
@@ -180,11 +174,11 @@ Re-verification commands, by volatile fact:
 | Single state listener | `grep -n "_area_state_listeners\[.\"_all\"" custom_components/area_occupancy/coordinator.py` |
 | Probability pipeline order | `sed -n '1,300p' custom_components/area_occupancy/area/area.py` on `main` |
 | `occupied()` uses raw float | `grep -n "def occupied" -A3 custom_components/area_occupancy/area/area.py` |
-| 13-step analysis pipeline (includes `transition_learning` from PR #454) | `grep -n "total_steps\|_run_step(" custom_components/area_occupancy/data/analysis.py` |
+| Analysis pipeline steps | `grep -n "total_steps\|_run_step(" custom_components/area_occupancy/data/analysis.py` |
 | Timer intervals | `grep -n "DECAY_INTERVAL\|ANALYSIS_INTERVAL\|SAVE_INTERVAL" custom_components/area_occupancy/const.py` |
 | Analysis retry backoff | `grep -n "minutes=15" custom_components/area_occupancy/coordinator.py` |
 | DOOR active_states gotcha | `grep -n "InputType.DOOR" -A6 custom_components/area_occupancy/data/entity_type.py` |
-| DB table count (15, includes `area_transitions` from PR #454) | `grep -c "__tablename__" custom_components/area_occupancy/db/schema.py` on `main` |
+| Which Stores exist | `grep -rn "STORE_KEY\|Store(" custom_components/area_occupancy --include='*.py'` |
 | Decay-modifier clamp / lagged-probability read (both current on `main`) | `grep -n modifier_factor custom_components/area_occupancy/data/decay.py; grep -n lagged custom_components/area_occupancy/coordinator.py` |
 | Correlation min-sample threshold | `grep -n MIN_CORRELATION_SAMPLES custom_components/area_occupancy/const.py` |
 | Probability clamp bounds | `grep -n "MIN_PROBABILITY\|MAX_PROBABILITY" custom_components/area_occupancy/const.py` |
@@ -251,8 +245,6 @@ Motion is the **only** InputType with a user-configurable `prob_given_true`/`pro
 | `CONF_WASP_WEIGHT` (not `CONF_WEIGHT_WASP`!) | `DEFAULT_WASP_WEIGHT`=0.8 | 0-1 | production |
 
 `CONF_WEIGHT_WASP` ("weight_wasp") and `CONF_WEIGHT_SLEEP` ("weight_sleep") are declared in `const.py` (lines 118, 109) but **never referenced anywhere else** — dead consts. The wasp weight actually used is `CONF_WASP_WEIGHT` ("wasp_weight", defined in the Virtual Sensor section of `const.py`), and it feeds **two** dataclass fields from one config key: `Weights.wasp` and `WaspInBox.weight` both read `data.get(CONF_WASP_WEIGHT, DEFAULT_WASP_WEIGHT)` (`data/config.py:570,588`). Don't be fooled into wiring the dead `CONF_WEIGHT_WASP`/`CONF_WEIGHT_SLEEP` keys when extending this area.
-
-Separately, `const.py` also defines `MIN_WEIGHT=0.01`/`MAX_WEIGHT=0.99` — these are **not** the config-flow validation bounds; they're used only in `data/entity.py:731` as a sanity clamp when loading a weight value back out of the database.
 
 ### Thresholds / priors
 
@@ -392,7 +384,7 @@ Two real precedents, both confirmed in the repo:
 1. **PR #486** (`CONF_SENSOR_PRECISION`, merged 2026-07-06, commit `7e3a856`) added a brand-new global option with zero `CONF_VERSION` involvement — it lives in `config_entry.options`, read live via `.get()` with a clamped default. No migration, no version touch. `git show 7e3a856 -- custom_components/area_occupancy/const.py | grep CONF_VERSION` → no output.
 2. **v17→v18** (`CONF_EXCLUDE_FROM_ALL_AREAS`, `migrations.py:571-581`) *did* bump `CONF_VERSION`, but the migration itself does no data mutation — the comment says so explicitly: "No data changes needed — missing key handled by `AreaConfig._load_config()`." The bump here was belt-and-suspenders (a version marker for tooling/tests), not a technical requirement of the additive change itself.
 
-Rule of thumb: **a purely additive, `.get()`-defaulted key never needs a `CONF_VERSION` bump.** Only bump when you need to (a) mutate/rename/restructure existing stored data, or (b) force a one-time side effect (e.g. a DB reset) on upgrade. Since the `DB_SCHEMA_VERSION` decoupling (see the DB layout section above), bumping `CONF_VERSION` no longer touches the database — the destructive `_ensure_schema_up_to_date` path in `db/maintenance.py` is keyed on `DB_SCHEMA_VERSION` alone. That is the constant to leave alone: a mismatch there **deletes and recreates the entire SQLite database**, wiping all learned priors/history. This is exactly why the adjacent-areas feature's own `AreaTransitions` table and `adjacent_areas` column were deliberately kept out of the version bump (`migrations.py:583-588`, merged to `main` 2026-07-06 as part of PR #454, `CONF_VERSION` still 18): it's additive (new column defaults on load, new `AreaTransitions` table — one of 15 tables in `db/schema.py` now — created via `Base.metadata.create_all(checkfirst=True)`), so bumping would have wiped every user's learned history for no reason.
+Rule of thumb: **a purely additive, `.get()`-defaulted key never needs a `CONF_VERSION` bump.** Only bump when you need to (a) mutate/rename/restructure existing stored data, or (b) force a one-time side effect on upgrade. Bumping `CONF_VERSION` never touches what has been learned.
 
 ## migrations.py rules
 
@@ -400,14 +392,13 @@ Rule of thumb: **a purely additive, `.get()`-defaulted key never needs a `CONF_V
 
 | From → To | What happens | Idempotent? |
 |---|---|---|
-| `< 14` | `async_reset_database_if_needed()` deletes `.storage/area_occupancy.db` (+`-wal`/`-shm`) — breaking schema change from v13 | yes, guarded by file-exists checks |
 | `13 <= v < 15` | `_migrate_energy_to_power()` strips legacy `energy_sensors`/`weight_energy` keys; unconditionally bumps to 16 even if nothing was found | yes (gated by version range) |
 | `== 16` | `_migrate_sleep_sensor_to_list()` converts `CONF_PERSON_SLEEP_SENSOR` (str) → `CONF_PERSON_SLEEP_SENSORS` (list) in both `data` and `options`; bumps to 17 | yes |
 | `== 17` | Pure version bump to 18 for `CONF_EXCLUDE_FROM_ALL_AREAS` — no data mutation | yes |
-| `== 18` | `_migrate_areas_to_subentries()` moves each `CONF_AREAS` row into its own `SUBENTRY_TYPE_AREA` subentry, relinks the area's device and entities, and strips `CONF_AREAS` from `data`/`options` only once every area has a subentry; bumps to 19 (#542). Does **not** touch the database: the SQLite reset is keyed on `DB_SCHEMA_VERSION` since #542 | yes (skips areas whose subentry already exists) |
+| `== 18` | `_migrate_areas_to_subentries()` moves each `CONF_AREAS` row into its own `SUBENTRY_TYPE_AREA` subentry, relinks the area's device and entities, and strips `CONF_AREAS` from `data`/`options` only once every area has a subentry; bumps to 19 (#542). | yes (skips areas whose subentry already exists) |
 | `< 13` (true legacy single-area entries) | `_combine_config_entries()` merges every such entry into one target entry's `CONF_AREAS` list (deterministic target = lowest `entry_id`); invalid areas dropped; old entries marked deleted, registries cleaned | yes (only entries still `< 13` are touched) |
 
-All numeric-version branches are gated with `if config_entry.version == N` (or a range check), so re-running the whole function on an already-migrated entry is a no-op — this is the idempotency guarantee AGENTS.md requires. When you add a new migration step: gate it the same way, mutate both `data` and `options` dicts if the key could live in either, and log what you did.
+No step touches what has been learned, or an old `area_occupancy.db` (entries below 14 used to delete it). All numeric-version branches are gated with `if config_entry.version == N` (or a range check), so re-running the whole function on an already-migrated entry is a no-op — this is the idempotency guarantee AGENTS.md requires. When you add a new migration step: gate it the same way, mutate both `data` and `options` dicts if the key could live in either, and log what you did.
 
 ## Checklist: adding a new config option
 
@@ -484,7 +475,7 @@ gh pr view 493 --json state,mergedAt
 
 Date-stamped 2026-07-06 (post-merge sweep), integration version still 2026.5.17 — none of the 2026-07-06 merge wave is in a tagged release yet (main branch HEAD `17b71d2`; HEAD drifts — re-derive with `git log -1 --oneline origin/main`). Facts in this skill were verified directly against the repo unless noted otherwise:
 
-- Directly verified by reading source: full `const.py` (all `CONF_*`/`DEFAULT_*`/`ADJACENCY_*` lines and values), `data/config.py` (`IntegrationConfig`, `AreaConfig`, `Sensors`/`Weights`/`DecayConfig`/`WaspInBox` dataclasses, `_load_config`, `update_config`), `data/purpose.py` (`is_purpose_half_life`, `PURPOSE_DEFINITIONS`, `get_default_decay_half_life`), `migrations.py` (`async_migrate_entry` full ladder, the adjacency no-version-bump comment at `migrations.py:583-588`), `config_flow.py` (`_create_global_settings_schema`, `_apply_purpose_based_decay_default`, `_validate_config`, `_normalize_adjacent_areas`/`_apply_symmetric_adjacency`/`_strip_adjacency_references`), `sensor.py` (`set_enabled_default` call sites), `data/entity.py:731` (`MIN_WEIGHT`/`MAX_WEIGHT` usage), `number.py` (`Threshold` entity bounds), `data/decay.py` (`_resolve_purpose_half_life()`'s #481 guard and the `modifier_factor` multiply in `half_life`), `db/schema.py` (`AreaTransitions`, now one of 15 tables).
+- Directly verified by reading source: full `const.py` (all `CONF_*`/`DEFAULT_*`/`ADJACENCY_*` lines and values), `data/config.py` (`IntegrationConfig`, `AreaConfig`, `Sensors`/`Weights`/`DecayConfig`/`WaspInBox` dataclasses, `_load_config`, `update_config`), `data/purpose.py` (`is_purpose_half_life`, `PURPOSE_DEFINITIONS`, `get_default_decay_half_life`), `migrations.py` (`async_migrate_entry` full ladder, the adjacency no-version-bump comment at `migrations.py:583-588`), `config_flow.py` (`_create_global_settings_schema`, `_apply_purpose_based_decay_default`, `_validate_config`, `_normalize_adjacent_areas`/`_apply_symmetric_adjacency`/`_strip_adjacency_references`), `sensor.py` (`set_enabled_default` call sites), `data/entity.py:731` (`MIN_WEIGHT`/`MAX_WEIGHT` usage), `number.py` (`Threshold` entity bounds), `data/decay.py` (`_resolve_purpose_half_life()`'s #481 guard and the `modifier_factor` multiply in `half_life`).
 - Directly verified by command: `git log -1 --oneline` (confirmed working tree is on `main` at `17b71d2`, post-merge); `grep -c ADJACENCY_ const.py` → non-zero (adjacency merged); `gh pr view 454/486/488/491/492/493/494/495/496/472` all report `MERGED`; `git show 7e3a856 --stat` (PR #486's file list) and `git show 7e3a856 -- const.py | grep CONF_VERSION` → empty; the Python key-diff script for `strings.json` vs `en.json` (10 keys only in en.json, 0 only in strings.json); dead-const grep for `CONF_WEIGHT_SLEEP`, `CONF_WEIGHT_WASP`, `DEFAULT_SLEEP_WEIGHT`, and the per-type `const.py` probability constants.
 - Taken from the discovery dossier and spot-checked (not independently re-derived line-by-line): the exact historical narrative timing of issues #439/#481/#467/#435 and PR #440's commit hash (`68d576b`) — the causal chain and current code state were verified directly, but the dossier's issue-comment quotes were not re-fetched via `gh issue view` in this session.
 - PRs #491, #492, #493, #494, #454 (and #486, #488, #495, #496) are **merged to `main`** — all confirmed `MERGED` via `gh pr view <n>` as of 2026-07-06. None have shipped in a tagged release yet (integration version is still 2026.5.17); phrase user-facing claims accordingly.

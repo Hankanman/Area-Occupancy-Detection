@@ -505,22 +505,6 @@ def mock_frame_helper(hass: HomeAssistant) -> Generator[Mock]:
         yield mock_frame_hass
 
 
-# Utility functions for common test patterns
-
-
-def create_db_data_with_entities(entry_id: str, entities: dict) -> dict[str, Any]:
-    """Create database data with specific entities for new per-entry format."""
-    return {
-        "name": f"Test Area {entry_id}",
-        "probability": 0.5,
-        "prior": 0.3,
-        "threshold": 0.5,
-        "last_updated": dt_util.utcnow().isoformat(),
-        "entities": entities,
-        "entity_types": {},
-    }
-
-
 # Additional centralized fixtures for common patterns across test files
 
 

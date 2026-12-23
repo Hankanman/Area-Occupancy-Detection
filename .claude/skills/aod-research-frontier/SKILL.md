@@ -44,11 +44,11 @@ prove (or falsify) the idea — without re-deriving any of this from scratch.
 | Test coverage gate | `fail_under = 85` in pyproject, comment now reads "Enforced global minimum; aim for 90%+ on core calculation modules" — the old stale-comment mismatch was fixed by #495 (CI hygiene) | `grep -n fail_under pyproject.toml` |
 | Live probability engine | sigmoid/logit pipeline in `utils.py` (`sigmoid_probability`, `presence_probability`, `environmental_confidence`, `combined_probability`), driven from `area/area.py::Area._base_probability/probability` | `grep -n "def sigmoid_probability\|def presence_probability\|def combined_probability" custom_components/area_occupancy/utils.py` |
 | Legacy engine, now removed | `utils.py::bayesian_probability()` (classic log-odds accumulator) had zero production call sites for its whole life and was deleted in PR #529 (2026.8.1), one release after the codebase audit (#506) flagged it and the maintainer chose to keep it dormant as a revert safety net first. AGENTS.md's "Modifying Probability Calculation" workflow now starts from `sigmoid_probability`/`presence_probability` directly. | `grep -rn "bayesian_probability(" custom_components/area_occupancy/` (should return nothing) |
-| Adjacent-areas feature (frontier #2 asset) | **Merged 2026-07-06** — PR #454 merged into `main` (squash), superseding PR #456 which was closed as merged into it. `data/adjacency.py`, `data/trajectory.py`, `db/transitions.py`, the `AreaTransitions` table, and all `ADJACENCY_*` constants are on `main` now. Still **unvalidated on real homes** — candidate/open labeling for the research question stays even though the code shipped. | `gh pr view 454 --json state,mergeStateStatus` |
+| Adjacent-areas feature (frontier #2 asset) | **Merged 2026-07-06** — PR #454 merged into `main` (squash), superseding PR #456 which was closed as merged into it. `data/adjacency.py`, `data/trajectory.py`, `data/transition_shadow.py`, and all `ADJACENCY_*` constants are on `main` now. Still **unvalidated on real homes** — candidate/open labeling for the research question stays even though the code shipped. | `gh pr view 454 --json state,mergeStateStatus` |
 | Prior/decay/sleep accuracy fixes | PRs #491 (prior quiet-tail), #492 (sleep unknown-presence), #493 (bedroom half-life), #494 (README link) — **all merged 2026-07-06, on `main`** | `gh pr view 491` / `492` / `493` / `494` |
 
 `main` HEAD is now `17b71d2`. The `data/adjacency.py`, `data/trajectory.py`,
-`db/transitions.py` code paths described under Frontier #2 exist on `main`
+`data/transition_shadow.py` code paths described under Frontier #2 exist on `main`
 today — confirm with
 `git show main:custom_components/area_occupancy/const.py | grep -c ADJACENCY_`
 (returns `10` on main as of this writing, not `0`).
@@ -65,7 +65,7 @@ frontier; it is the live version of the corresponding section below.
 | # | Epic | Maps to | Sequencing |
 |---|---|---|---|
 | [#499](https://github.com/Hankanman/Area-Occupancy-Detection/issues/499) | Per-area trust score: calibration error, false-transition rate, earned auto-threshold | Frontier 1 (Reliability King) | **First** — it is the measurement harness every other epic validates against |
-| [#500](https://github.com/Hankanman/Area-Occupancy-Detection/issues/500) | Retire the sidecar SQLite DB: online learning via sufficient statistics | Frontier 4 enabler (removes the core-quality blocker) | Second, parallel with #501; shadow-mode only until diffed for 30 days |
+| [#500](https://github.com/Hankanman/Area-Occupancy-Detection/issues/500) | Retire the sidecar SQLite DB: online learning via sufficient statistics (**done**: live in 2026.12, database removed in 2027.1.1, #721) | Frontier 4 enabler (removes the core-quality blocker) | Second, parallel with #501; shadow-mode only until diffed for 30 days |
 | [#501](https://github.com/Hankanman/Area-Occupancy-Detection/issues/501) | Learned sensor fusion: per-home trained weights/likelihoods (subsumes #93/#159/#458) | Frontier 2 (learned-model research) | Second, parallel with #500 |
 | [#502](https://github.com/Hankanman/Area-Occupancy-Detection/issues/502) | Predictive occupancy: P(occupied within N min) + likely-next-area | Frontier 3 | Third — needs adjacency data maturity + #499 scoring |
 | [#503](https://github.com/Hankanman/Area-Occupancy-Detection/issues/503) | Person-level occupancy: Bermuda identity fusion (continues #25) | Near frontier → promoted | Whenever Bermuda ships their side; steps 1–2 unblocked today |
@@ -94,30 +94,25 @@ the claim with a number, not stating it).
 **This project's specific asset:** a full pipeline already deployed on real
 homes that fuses evidence across `InputType`s (motion, media, appliance,
 door, environmental — see `data/entity_type.py`), learns a per-area,
-per-168-hour-bucket time prior (`data/prior.py`, `db/schema.py` `Priors`
-table), and applies purpose-aware decay (`data/decay.py`,
+per-168-hour-bucket time prior (`data/prior.py`), and applies purpose-aware decay (`data/decay.py`,
 `data/purpose.py`) — plus a recorder-backed history
-(`db/queries.py::get_occupied_intervals`) that already reconstructs
+(`recorder_seed.py`) that already reconstructs
 "was this area actually occupied" ground truth from motion-only intervals.
 Nothing today, however, measures *false transition rate* — this is unbuilt.
 
 **First three concrete steps in this repo:**
-1. Define the metric precisely against `db/queries.py::get_occupied_intervals`
-   (the existing motion-ground-truth reconstruction) — e.g. count of
+1. Define the metric precisely against the live ground truth
+   (`data/ground_truth.py`) — e.g. count of
    occupied→unoccupied→occupied flips within a short window (say 2× the
    area's configured decay half-life) as a proxy for "spurious," and diff
    that count between the raw motion-only ground truth and AOD's
    `probability() >= threshold` occupied series over the same historical
    window. Write this definition down in a design note before touching code
    — it is the single most falsifiable choice in this whole skill.
-2. Build a comparator harness as an offline script (see
-   **aod-math-reference** for where existing analysis scripts
-   like `scripts/visualize_distributions.py` already replay analysis
-   output — extend one of those rather than
-   starting cold) that replays recorder history through both "raw motion
+2. Build a comparator harness as an offline script that replays recorder history through both "raw motion
    sensor" and "AOD `probability()`" and counts flips for each.
 3. Run it against at least one real, already-configured area's history
-   (via `db.sync_states` + `get_occupied_intervals`, no live HA needed) and
+   (from a copy of its recorder database, no live HA needed) and
    publish the method (not just the number) as a doc page under
    `docs/docs/technical/` so the comparison is reproducible by a skeptic.
 
@@ -142,15 +137,15 @@ day, or to the fact that some adjacent-area pairs are much more predictive
 than others (a hallway→bedroom transition at 11pm is very different signal
 than the same pair at 2pm).
 
-**This project's specific asset:** the `AreaTransitions` table
-(`db/schema.py`, class defined around line 692 — **merged to `main` 2026-07-06
+**This project's specific asset:** the learned transition counts
+(`data/transition_shadow.py` — **merged to `main` 2026-07-06
 via PR #454**) is a genuinely novel local
 dataset: it records observed `(from_area, mid_area, to_area, hour_of_week)`
 transition counts with exponential recency decay
 (`ADJACENCY_RECENCY_HALF_LIFE_DAYS = 30`), supporting both 1-hop
 (`mid_area = ""` sentinel) and 2-hop chains, bucketed into the same 168
 day-of-week × hour-of-day grid as the existing time-priors. The lookup
-(`db/transitions.py::AdjacencySnapshot.lookup`) already implements a
+(`data/adjacency.py::AdjacencySnapshot.lookup`) already implements a
 6-level specificity-with-minimum-sample-size smoothing fallback
 (`ADJACENCY_N_SPECIFIC=5` for a specific 2-hop/hour-of-week chain, down to
 `ADJACENCY_N_PAIR=20` for an un-bucketed 1-hop pair, down to a static
@@ -216,21 +211,18 @@ in the space. There is no anticipatory signal on the market built from a
 home's own learned movement history.
 
 **This project's specific asset:** the same two learned structures as
-Frontier 1 and 2 — the 168-bucket time-priors (`data/prior.py`,
-`Priors` table in `db/schema.py`) already encode "how likely is this area
+Frontier 1 and 2 — the 168-bucket time-priors (`data/prior.py`) already encode "how likely is this area
 occupied at this day/hour," and (merged 2026-07-06 via PR #454) the
-1-hop/2-hop `AreaTransitions` chains encode "given the last one or two areas
+1-hop/2-hop transition chains encode "given the last one or two areas
 occupied, where does the person go next." Combined, these are exactly the
 inputs a next-area predictor needs, and they are **already being learned
 today** — no new data collection is required to start the offline
 evaluation.
 
 **First three concrete steps in this repo:**
-1. Do this **entirely offline against existing DB history first** — do not
+1. Do this **entirely offline against existing recorder history first** — do not
    create a new entity or sensor yet. Write an evaluation script that, for
-   each historical occupied-interval transition in `AreaTransitions`
-   (now populated directly on `main`; cross-check against
-   `get_occupied_intervals` across all areas in an entry), checks whether
+   each historical move between areas, checks whether
    the time-prior + transition-chain
    combination would have predicted the *next* area correctly within N
    minutes, using a held-out time split (train on weeks 1–3, evaluate on
@@ -329,7 +321,7 @@ shipped today's merge wave yet, so "shipped in release" language should
 still say "on `main`, not yet released"). Swept post-merge-wave 2026-07-06:
 `feat/adjacent-areas` (PR #454) has merged into `main`; `main` HEAD is now
 `17b71d2`. Frontier 2's code paths (`data/adjacency.py`, `data/trajectory.py`,
-`db/transitions.py`, the `AreaTransitions` table, all `ADJACENCY_*`
+`data/transition_shadow.py`, all `ADJACENCY_*`
 constants) are live on `main` today — the *research question* (is adjacency
 actually helping) remains open/unvalidated even though the code shipped.
 

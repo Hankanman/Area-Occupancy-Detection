@@ -27,7 +27,7 @@ The integration combines the area prior (learned from history) with a time-based
 
 The prior combination process:
 
-1. Gets global prior from database (learned from historical sensor data)
+1. Gets the global prior (learned from historical sensor data)
 2. Gets time-based prior for current day-of-week and time-slot
 3. Converts both to logit space: `logit(p) = log(p / (1-p))`
 4. Combines using weighted average: `combined_logit = area_weight * area_logit + time_weight * time_logit`

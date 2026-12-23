@@ -78,48 +78,11 @@ contribution_false = log(p_f) * entity.weight
 
 Higher weights mean the entity's evidence has more influence on the final probability.
 
-## Database Schema
+## Where They Are Kept
 
-### Correlations Table
-
-Stores analysis results for both numeric sensors and binary sensors:
-
-**For Numeric Sensors** (Gaussian parameters):
-
-- `area_name`, `entity_id`
-- `correlation_type`: "strong_positive", "strong_negative", or "none"
-- `mean_value_when_occupied`, `std_dev_when_occupied`
-- `mean_value_when_unoccupied`, `std_dev_when_unoccupied`
-- `correlation_coefficient`, `confidence`
-
-**For Binary Sensors** (static probabilities):
-
-- `area_name`, `entity_id`
-- `correlation_type`: "binary_likelihood"
-- `mean_value_when_occupied`: Stores `prob_given_true`
-- `mean_value_when_unoccupied`: Stores `prob_given_false`
-- `correlation_coefficient`: `None` (not applicable for binary sensors)
-
-**For Both Types**:
-
-- `analysis_error`: Reason why analysis failed or was not performed (e.g., "no_correlation", "too_few_samples", "no_occupied_intervals"). This value is persisted and restored when entities are reloaded.
-
-### Entities Table
-
-Stores current entity state and configuration:
-
-- `prob_given_true`: Probability sensor is active when occupied (for binary sensors, loaded from Correlations table)
-- `prob_given_false`: Probability sensor is active when unoccupied (for binary sensors, loaded from Correlations table)
-- `learned_gaussian_params`: JSON field storing Gaussian parameters (for numeric sensors, loaded from Correlations table)
-- `analysis_error`: Reason why analysis failed or was not performed (loaded from Correlations table)
-
-### NumericSamples Table
-
-Stores raw numeric sensor values with timestamps.
-
-### Intervals Table
-
-Stores binary sensor state intervals (on/off periods) used for duration-based analysis.
+Each sensor's hourly totals are long-term statistics, and the results of the
+last analysis are in the learned-state Store, `analysis_error` included. See
+[Where learning is kept](learning-storage.md).
 
 ## Default Likelihoods
 
@@ -131,7 +94,7 @@ Default values vary by entity type:
 - Media players: Medium `P(Active | Occupied)`, very low `P(Active | Not Occupied)`
 - Environmental sensors: Low `P(Active | Occupied)`, low `P(Active | Not Occupied)`
 
-**Note:** These defaults are used directly from `EntityType` when Gaussian parameters are unavailable. The system does not store fallback values in the database for non-motion sensors.
+**Note:** These defaults are used directly from `EntityType` when Gaussian parameters are unavailable. Fallback values are never saved for non-motion sensors.
 
 For non-motion sensors, these defaults are replaced by learned values once sufficient historical data is available.
 

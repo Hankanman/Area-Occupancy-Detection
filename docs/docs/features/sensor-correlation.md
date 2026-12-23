@@ -55,7 +55,7 @@ If a sensor qualifies, the system learns two statistical distributions:
 1. **Occupied Distribution**: $(\mu_{occ}, \sigma_{occ})$ - The pattern when the room is _known_ to be occupied.
 2. **Unoccupied Distribution**: $(\mu_{unocc}, \sigma_{unocc})$ - The pattern when the room is _known_ to be empty.
 
-These parameters are stored in the `Correlations` database table.
+These parameters are saved with the rest of what AOD has learned (see [Where learning is kept](../technical/learning-storage.md)).
 
 #### 3. Calculating Dynamic Likelihood
 

@@ -1,11 +1,5 @@
 # Data Flow Diagrams
 
-!!! warning "Since 2026.12.1"
-    Learned history lives in long-term statistics and live state in Stores;
-    the database diagrams below describe the old database, which now only
-    seeds the statistics on the upgrade. See
-    [Where learning is kept](learning-storage.md).
-
 This document provides visual flow diagrams showing how data moves through the area occupancy calculation system.
 
 ## Initialization Flow
@@ -17,7 +11,7 @@ sequenceDiagram
     participant HA as Home Assistant
     participant Coord as Coordinator
     participant Area as Area
-    participant DB as Database
+    participant Store as Stores
     participant Prior as Prior
     participant Entities as EntityManager
     participant Analysis as Analysis
@@ -26,14 +20,11 @@ sequenceDiagram
     Coord->>Coord: setup()
     Coord->>Area: Load areas from config
     Area->>Area: Initialize components
-    Coord->>DB: async_init_database()
-    DB-->>Coord: Database ready
-    Coord->>DB: load_data()
-    DB->>Prior: Load global priors
-    DB->>Entities: Load entity configs
-    DB->>Entities: Load likelihoods
-    Prior-->>Coord: Priors loaded
-    Entities-->>Coord: Entities loaded
+    Coord->>Store: Load every Store
+    Store->>Prior: Restore priors and weekly slots
+    Store->>Entities: Restore likelihoods, decay and evidence
+    Prior-->>Coord: Priors restored
+    Entities-->>Coord: Entities restored
     Coord->>Coord: track_entity_state_changes()
     Coord->>Coord: Start timers (decay, save, analysis)
     Coord-->>HA: Setup complete
@@ -45,32 +36,21 @@ The learning phase flowchart shows how priors and likelihoods are learned from h
 
 ```mermaid
 flowchart TD
-    Start([Analysis Timer Fires]) --> Sync[Sync States from Recorder]
-    Sync --> HealthCheck[Database Health Check]
-    HealthCheck --> Prune[Prune Old Intervals]
-    Prune --> PriorAnalysis[Run Prior Analysis]
+    Start([Analysis Timer Fires]) --> Prepare[Seed New Areas from the Recorder]
+    Prepare --> ReadPrior[Read 60 Days of Hourly Totals]
+    ReadPrior --> CalcGlobal[Calculate Global Prior]
+    CalcGlobal --> CalcTime[Calculate Time Prior per Slot]
+    CalcTime --> SetMemory[Set in Prior Object]
 
-    PriorAnalysis --> GetMotion[Get Motion Intervals]
-    GetMotion --> CalcPeriod[Calculate Data Period]
-    CalcPeriod --> CalcGlobal[Calculate Global Prior]
-    CalcGlobal --> SetMemory[Set in Prior Object]
-    SetMemory --> SaveGlobal[Save Global Prior to DB]
-    SaveGlobal --> TimePrior[Calculate Time Priors]
-    TimePrior --> Aggregate[Aggregate by Day/Slot]
-    Aggregate --> CalcTime[Calculate Prior per Slot]
-    CalcTime --> SaveTime[Save Time Priors]
-
-    SaveTime --> LikelihoodAnalysis[Run Likelihood Analysis]
-    LikelihoodAnalysis --> GetOccupied[Get Occupied Intervals]
-    GetOccupied --> ForEach[For Each Entity]
-    ForEach --> GetIntervals[Get Entity Intervals]
-    GetIntervals --> Correlate[Correlate with Occupied]
-    Correlate --> CalcLikelihood[Calculate Likelihoods]
-    CalcLikelihood --> SaveLikelihood[Save Likelihoods]
-    SaveLikelihood --> MoreEntities{More Entities?}
+    SetMemory --> SeedSensors[Seed New Sensors from the Recorder]
+    SeedSensors --> ReadSensors[Read 30 Days of Sensor Totals]
+    ReadSensors --> ForEach[For Each Entity]
+    ForEach --> CalcLikelihood[Calculate Likelihoods]
+    CalcLikelihood --> UpdateEntity[Update the Entity]
+    UpdateEntity --> MoreEntities{More Entities?}
     MoreEntities -->|Yes| ForEach
     MoreEntities -->|No| Refresh[Refresh Coordinator]
-    Refresh --> Save[Save to Database]
+    Refresh --> Save[Save the Learned State]
     Save --> End([Analysis Complete])
 ```
 
@@ -185,7 +165,8 @@ graph TB
     subgraph "Home Assistant"
         HA[Home Assistant Core]
         States[State Registry]
-        Recorder[Recorder Database]
+        Recorder[Recorder History]
+        LTS[(Long-Term Statistics)]
     end
 
     subgraph "Area Occupancy Integration"
@@ -200,13 +181,13 @@ graph TB
         end
 
         subgraph "Analysis"
-            PriorAnalysis[PriorAnalyzer]
-            CorrelationAnalysis[Correlation Analysis]
+            PriorAnalysis[Prior Analysis]
+            LikelihoodAnalysis[Likelihood Analysis]
         end
 
-        subgraph "Database"
-            DB[(AreaOccupancyDB)]
-            Tables[Tables: Areas, Entities, Priors, Intervals]
+        subgraph "Learning"
+            Hourly[Hourly Totals]
+            Stores[(Stores)]
         end
 
         subgraph "Calculation"
@@ -222,7 +203,8 @@ graph TB
 
     HA -->|State Changes| Coord
     States -->|Get State| Entities
-    Recorder -->|Sync History| DB
+    Recorder -->|Seeds| Hourly
+    Hourly <-->|Completed Hours| LTS
 
     Coord -->|Manages| Area
     Area -->|Contains| Config
@@ -232,11 +214,13 @@ graph TB
 
     Coord -->|Orchestrates| PriorAnalysis
     Coord -->|Orchestrates| LikelihoodAnalysis
-    PriorAnalysis -->|Reads/Writes| DB
-    LikelihoodAnalysis -->|Reads/Writes| DB
-
-    Prior -->|Gets Data| DB
-    Entities -->|Gets Data| DB
+    Coord -->|Counts Each Tick| Hourly
+    PriorAnalysis -->|Reads| Hourly
+    LikelihoodAnalysis -->|Reads| Hourly
+    PriorAnalysis -->|Updates| Prior
+    LikelihoodAnalysis -->|Updates| Entities
+    Stores <-->|Saved and Restored| Prior
+    Stores <-->|Saved and Restored| Entities
     Entities -->|Manages| Decay
 
     Area -->|Calls| Utils
@@ -246,68 +230,23 @@ graph TB
 
     Coord -->|Updates| Sensors
     Area -->|Provides Data| Binary
-
-    DB -->|Stores| Tables
 ```
 
-## Database Data Flow
+## Learned Data Flow
 
-This diagram shows how data flows through the database:
+This diagram shows where what is learned is kept. See
+[Where learning is kept](learning-storage.md).
 
 ```mermaid
 flowchart LR
-    subgraph "Data Sources"
-        Recorder[HA Recorder]
-        Config[Configuration]
-        Analysis[Analysis Results]
-    end
-
-    subgraph "Database Operations"
-        Sync[Sync States]
-        Save[Save Data]
-        Load[Load Data]
-    end
-
-    subgraph "Database Tables"
-        Intervals[(Intervals)]
-        Entities[(Entities)]
-        Areas[(Areas)]
-        Priors[(Priors)]
-        GlobalPriors[(GlobalPriors)]
-    end
-
-    subgraph "In-Memory Objects"
-        EntityObjs[Entity Objects]
-        PriorObj[Prior Object]
-        AreaObj[Area Object]
-    end
-
-    Recorder -->|State History| Sync
-    Sync -->|Create Intervals| Intervals
-
-    Config -->|Entity Config| Save
-    Save -->|Store Config| Entities
-    Save -->|Store State| Entities
-
-    Analysis -->|Global Prior| Save
-    Analysis -->|Time Priors| Save
-    Save -->|Store Global| GlobalPriors
-    Save -->|Store Time| Priors
-    Analysis -->|Likelihoods| Save
-    Save -->|Update| Entities
-
-    Load -->|Read Config| Entities
-    Load -->|Read Priors| GlobalPriors
-    Load -->|Read Time| Priors
-    Load -->|Read Likelihoods| Entities
-
-    Entities -->|Create| EntityObjs
-    GlobalPriors -->|Set| PriorObj
-    Priors -->|Get| PriorObj
-    Entities -->|Update| EntityObjs
-
-    EntityObjs -->|Used By| AreaObj
-    PriorObj -->|Used By| AreaObj
+    Tick[Every Tick] -->|Adds to| Hour[Hour in Progress]
+    Recorder[Recorder History] -->|Seeds, Once| LTS
+    Hour -->|When Complete| LTS[(Long-Term Statistics)]
+    Hour <-->|Every 10 Minutes| Stores[(Stores)]
+    LTS -->|Hourly Analysis| Results[Priors and Likelihoods]
+    Results -->|Used by| Area[Area]
+    Results -->|Saved| Stores
+    Stores -->|Restored at Startup| Results
 ```
 
 ## Decay Flow

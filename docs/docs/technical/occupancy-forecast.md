@@ -33,8 +33,7 @@ exposes that profile for arbitrary — including future — slots.
 |---|---|
 | `data/forecast.py` | Forecast maths and service-response shaping. Holds no state |
 | `data/prior.py` | `Prior` — cache accessors `all_time_priors()`, `all_time_prior_points()`, `prior_for()` |
-| `data/analysis.py` | `calculate_time_priors()` — builds the weekly matrix from occupied intervals |
-| `db/queries.py` | `get_stored_time_priors()` (learned slots only), `get_all_time_priors()` (grid, defaults filled) |
+| `data/occupancy_statistics.py` | `priors_from_hours()`: builds the weekly matrix from the hourly totals |
 | `service.py` | `area_occupancy.get_time_priors` — the read-only service entry point |
 | `frontend/area-occupancy-time-priors-card.js` | Heatmap card rendering the weekly matrix, served by the integration |
 
@@ -101,15 +100,15 @@ Returns `None` when there are no members.
 
 ## The maths, end to end
 
-### Step 1 — Occupied intervals
+### Step 1 — Occupied time
 
-Ground truth is motion sensors only, merged and extended by the motion timeout
-(`db/queries.py:get_occupied_intervals`). Using a single sensor class keeps the
-denominator consistent; see [Time Prior Flow](time-prior-flow.md).
+Occupied time is the area's live ground-truth label (`data/ground_truth.py`),
+summed per hour in long-term statistics; see
+[Time Prior Flow](time-prior-flow.md).
 
 ### Step 2 — Per-slot ratio
 
-For each weekly slot, `calculate_time_priors()` accumulates occupied seconds and
+For each weekly slot, `priors_from_hours()` accumulates occupied seconds and
 total available seconds over the analysis period, bucketing by **Home Assistant
 local wall-clock time** while doing the overlap arithmetic in UTC (so DST
 transitions neither duplicate nor lose an hour):

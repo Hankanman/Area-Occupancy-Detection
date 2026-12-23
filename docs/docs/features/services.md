@@ -227,7 +227,7 @@ data:
     All learned priors, likelihoods and transitions for the selected area are permanently deleted. The integration re-learns on the next analysis cycle (hourly by default), from the recorder's history and then live. Other areas are unaffected.
 
 !!! tip "Resetting everything"
-    To wipe learned history for *every* area, remove the integration entirely (which deletes its statistics, its Stores and the old database file) and reinstall. Use `purge_area_history` when you only want to reset one area.
+    To wipe learned history for *every* area, remove the integration entirely (which deletes its statistics, its Stores and, if there is one, the old database file) and reinstall. Use `purge_area_history` when you only want to reset one area.
 
 ### Resetting from the UI
 
