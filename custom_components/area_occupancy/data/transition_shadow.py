@@ -17,10 +17,11 @@ keeps reading the database snapshot until #603's switch-over.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import math
-from typing import Any, cast
+from typing import Any, Final, cast
 
 from ..const import (
     ADJACENCY_RECENCY_HALF_LIFE_DAYS,
@@ -28,6 +29,10 @@ from ..const import (
     ADJACENCY_TRANSITION_WINDOW_S,
 )
 from ..time_utils import ensure_utc_datetime, to_local
+
+#: Starts the key of an area that isn't configured. No area name has it, so
+#: its counts never merge with those of an area named like its id (#1052).
+UNCONFIGURED: Final = "\0"
 
 # A conditional next-room share needs this much decayed count behind it
 # before it is compared (a single walk-through is not a distribution).
@@ -225,6 +230,43 @@ class TransitionShadow:
                 if not by_hour:
                     del state.counts[chain]
         state.last_decay = now
+
+    def areas(self) -> set[str]:
+        """Every area the counts and the detector's memory mention."""
+        state = self.state
+        found = {*state.occupied, *(area for area, _ in state.recent_ends)}
+        for chain, by_hour in state.counts.items():
+            found.update(chain.split("|"))
+            found.update(to for tos in by_hour.values() for to in tos)
+        return found - {""}
+
+    def rekey(self, key_of: Callable[[str], str | None]) -> None:
+        """Rename every area, adding counts that land on the same one.
+
+        An area ``key_of`` gives ``None`` for is dropped.
+        """
+        state = self.state
+        counts: Counts = {}
+        for chain, by_hour in state.counts.items():
+            from_area, _, mid_area = chain.partition("|")
+            new_from = key_of(from_area)
+            new_mid = key_of(mid_area) if mid_area else ""
+            if new_from is None or new_mid is None:
+                continue
+            for hour, tos in by_hour.items():
+                for to_area, n in tos.items():
+                    if (to_key := key_of(to_area)) is None:
+                        continue
+                    target = counts.setdefault(f"{new_from}|{new_mid}", {})
+                    row = target.setdefault(hour, {})
+                    row[to_key] = row.get(to_key, 0.0) + n
+        state.counts = counts
+        state.occupied = {
+            key: v for a, v in state.occupied.items() if (key := key_of(a)) is not None
+        }
+        state.recent_ends = [
+            (key, t) for a, t in state.recent_ends if (key := key_of(a)) is not None
+        ]
 
     def seed(self, counts: Counts, now: datetime) -> None:
         """Replace the counts with ones learned elsewhere (the database), once.

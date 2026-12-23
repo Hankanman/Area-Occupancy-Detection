@@ -333,7 +333,10 @@ class TestStoreIsJsonSafe:
 
         with patch.object(coordinator._room_tracker_store, "async_save", _save):
             await coordinator.async_save_room_trackers()
-        assert type(saved[0][area_name]["occupied"]) is bool
+        assert (
+            type(saved[0][coordinator.get_area(area_name).statistics_key]["occupied"])
+            is bool
+        )
         json_bytes(saved[0])  # raises on a numpy bool
 
     def test_the_live_decision_is_a_plain_bool(
@@ -432,7 +435,7 @@ class TestReviewFixes:
             await coordinator.async_rename_source_entity(old, new)
 
         save.assert_awaited_once()
-        saved = save.call_args.args[0][area_name]
+        saved = save.call_args.args[0][coordinator.get_area(area_name).statistics_key]
         assert saved["channels"] == [new, *other_channels]
         assert saved["history"] == history
         channels, kinds, group = coordinator._room_tracker_inputs(area_name, area)
@@ -578,7 +581,9 @@ class TestReviewFixes:
 
         with patch.object(coordinator._room_tracker_store, "async_save", _save):
             await coordinator.async_save_room_trackers()
-        assert saved[0][area_name]["occupied"] is True
+        assert (
+            saved[0][coordinator.get_area(area_name).statistics_key]["occupied"] is True
+        )
 
     async def test_any_failed_fit_waits_a_day(
         self, coordinator: AreaOccupancyCoordinator, area_name: str

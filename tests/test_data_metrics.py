@@ -535,8 +535,9 @@ class TestAccuracyHistory:
         await coordinator.async_save_accuracy_history()
         store = coordinator._accuracy_store  # noqa: SLF001
         saved = await store.async_load()
-        assert saved[area]["scored_until"] == T0.isoformat()
-        assert saved[area]["days"]["2026-10-06"]["samples"] == 7
+        key = coordinator.get_area(area).statistics_key
+        assert saved[key]["scored_until"] == T0.isoformat()
+        assert saved[key]["days"]["2026-10-06"]["samples"] == 7
         # The v1 daily rate snapshots can't be pooled: dropped on upgrade.
         v1 = {area: [{"date": "2026-10-06", "agreement": 0.9}]}
         assert await store._async_migrate_func(1, 1, v1) == {}  # noqa: SLF001

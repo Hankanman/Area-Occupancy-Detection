@@ -864,6 +864,7 @@ class TestCoordinatorWiring:
 
         await coordinator.async_save_fusion_state()
         stored = await coordinator._fusion_store.async_load()  # noqa: SLF001
-        restored = FusionState.from_dict(stored[area_name])
+        key = coordinator.get_area(area_name).statistics_key
+        restored = FusionState.from_dict(stored[key])
         assert restored.weights == {"binary_sensor.test": 0.33}
         assert restored.samples == 42

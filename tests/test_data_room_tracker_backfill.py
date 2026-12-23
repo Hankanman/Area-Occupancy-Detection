@@ -349,7 +349,10 @@ class TestCoordinatorBackfill:
         assert result["backfilled"] is True
         assert result["engaged"] is True
         assert saved, "the backfill writes the store straight away"
-        assert type(saved[-1][area_name]["occupied"]) is bool
+        assert (
+            type(saved[-1][coordinator.get_area(area_name).statistics_key]["occupied"])
+            is bool
+        )
         json_bytes(saved[-1])
 
     async def test_backfill_keeps_a_longer_live_history(
