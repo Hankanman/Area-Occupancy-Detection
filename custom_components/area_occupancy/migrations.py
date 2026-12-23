@@ -6,7 +6,6 @@ import asyncio
 from collections.abc import Collection
 from difflib import SequenceMatcher
 import logging
-from pathlib import Path
 from types import MappingProxyType
 from typing import Any, cast
 
@@ -31,7 +30,6 @@ from .const import (
     CONF_PERSON_SLEEP_SENSORS,
     CONF_VERSION,
     CONF_WASP_ENABLED,
-    DB_NAME,
     DEFAULT_MOTION_TIMEOUT,
     DOMAIN,
     LEGACY_DEFAULT_MOTION_TIMEOUT,
@@ -44,82 +42,6 @@ _LOGGER = logging.getLogger(__name__)
 
 # Module-level lock to prevent concurrent migrations
 _migration_lock = asyncio.Lock()
-
-
-# ============================================================================
-# Database Migrations
-# ============================================================================
-
-
-async def async_reset_database_if_needed(hass: HomeAssistant, version: int) -> None:
-    """Delete database file for schema migration if needed.
-
-    Args:
-        hass: Home Assistant instance
-        version: Version number from the config entry
-    """
-    storage_dir = Path(hass.config.config_dir) / ".storage"
-    db_path = storage_dir / DB_NAME
-
-    def _delete_database_file() -> None:
-        """Blocking helper: delete database file if entry version requires migration."""
-        # Check if entry version requires database reset
-        # Version 13 introduced breaking changes requiring DB reset
-        if version >= 14:
-            _LOGGER.debug(
-                "Config entry version %d is current, no database migration needed",
-                version,
-            )
-            return
-
-        # Version is older than 13, migration is needed
-        if not db_path.exists():
-            _LOGGER.debug(
-                "Database file does not exist for version %d migration, "
-                "will be created with new schema",
-                version,
-            )
-            return
-
-        # Re-check existence to handle race conditions
-        # The asyncio.Lock (_migration_lock) already serializes access within the process
-        if not db_path.exists():
-            _LOGGER.debug(
-                "Database file already deleted by another process, skipping deletion"
-            )
-            return
-
-        _LOGGER.info(
-            "Config entry version %d is older than current version %d. "
-            "Deleting database file to allow recreation with new schema.",
-            version,
-            CONF_VERSION,
-        )
-
-        # Delete database file and associated WAL files
-        try:
-            db_path.unlink()
-            _LOGGER.debug("Deleted database file: %s", db_path)
-        except FileNotFoundError:
-            # Handled by exists check, but safe to catch just in case
-            pass
-        except OSError as e:
-            _LOGGER.warning(
-                "Failed to delete database file %s: %s", db_path, e, exc_info=True
-            )
-
-        # Delete WAL and shared memory files if they exist
-        wal_path = storage_dir / (DB_NAME + "-wal")
-        shm_path = storage_dir / (DB_NAME + "-shm")
-        for path in [wal_path, shm_path]:
-            if path.exists():
-                try:
-                    path.unlink()
-                    _LOGGER.debug("Deleted database file: %s", path)
-                except OSError as e:
-                    _LOGGER.debug("Failed to delete %s: %s", path, e, exc_info=True)
-
-    await hass.async_add_executor_job(_delete_database_file)
 
 
 # ============================================================================
@@ -532,8 +454,7 @@ def _migrate_areas_to_subentries(
 
     Areas are keyed by their Home Assistant ``area_id``, which is also the
     subentry's ``unique_id``, so the resulting ``Area`` objects keep the same
-    names and the learned history in SQLite -- which is keyed by area name --
-    is untouched.
+    names, and what was learned, keyed by that id, is untouched.
 
     Existing devices are re-linked to their new subentry here rather than
     left for the entity platforms, so the integration page shows each device
@@ -823,11 +744,7 @@ def _step_up_to_current(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
         )
 
     # Note: adjacent_areas (introduced by feat/adjacent-areas) does NOT
-    # bump CONF_VERSION. Historically a bump also wiped the SQLite
-    # database, because _ensure_schema_up_to_date compared its stamp
-    # against CONF_VERSION. That is no longer true -- the stamp is
-    # DB_SCHEMA_VERSION now -- but adjacent_areas remains additive and
-    # needs no migration either way.
+    # bump CONF_VERSION: it is additive and needs no migration.
 
     if config_entry.version == 18:
         _migrate_areas_to_subentries(hass, config_entry)
@@ -891,10 +808,6 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
 
     # Acquire async lock to prevent concurrent migration attempts
     async with _migration_lock:
-        # Handle v13 breaking change: reset database if needed for older versions
-        # Moved inside lock to serialize DB deletion across concurrent setup attempts
-        await async_reset_database_if_needed(hass, config_entry.version)
-
         _step_up_to_current(hass, config_entry)
 
         # If entry is already at current version or higher, no migration needed

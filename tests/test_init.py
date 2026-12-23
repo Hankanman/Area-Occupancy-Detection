@@ -8,8 +8,6 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
 from custom_components.area_occupancy import (
     _async_entry_updated,
@@ -26,14 +24,12 @@ from custom_components.area_occupancy.const import (
     RETIRED_STORES,
     ROOM_TRACKER_STORE_KEY_PREFIX,
     ROOM_TRACKER_STORE_VERSION,
+    SEED_DB_NAME,
     SENSOR_HEALTH_IGNORE_STORE_KEY,
     SENSOR_HEALTH_IGNORE_STORE_VERSION,
     WASP_IN_BOX_DEPRECATION_ISSUE,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.database_seed import SEED_DB_NAME
-from custom_components.area_occupancy.db import Base
-from custom_components.area_occupancy.db.schema import Areas, Entities
 from custom_components.area_occupancy.service import async_setup_services
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -808,45 +804,14 @@ def _path_exists(path: Path) -> bool:
     return path.exists()
 
 
+def _write_bytes(path: Path, content: bytes) -> None:
+    """Sync wrapper around Path.write_bytes for async tests (see _path_exists)."""
+    path.write_bytes(content)
+
+
 def _read_bytes(path: Path) -> bytes:
     """Sync wrapper around Path.read_bytes for async tests (see _path_exists)."""
     return path.read_bytes()
-
-
-def _seed_test_db(db_path: Path, areas: list[tuple[str, str, str]]) -> None:
-    """Create a SQLite DB file and seed it with Areas + Entities for testing.
-
-    Each tuple is (area_name, area_id, entry_id).
-    """
-    engine = create_engine(f"sqlite:///{db_path}")
-    try:
-        Base.metadata.create_all(engine)
-        SessionLocal = sessionmaker(bind=engine)
-        session = SessionLocal()
-        try:
-            for area_name, area_id, entry_id in areas:
-                session.add(
-                    Areas(
-                        entry_id=entry_id,
-                        area_name=area_name,
-                        area_id=area_id,
-                        purpose="social",
-                        threshold=0.5,
-                    )
-                )
-                session.add(
-                    Entities(
-                        entry_id=entry_id,
-                        area_name=area_name,
-                        entity_id=f"binary_sensor.{area_name.lower()}_motion",
-                        entity_type="motion",
-                    )
-                )
-            session.commit()
-        finally:
-            session.close()
-    finally:
-        engine.dispose()
 
 
 class TestAsyncRemoveEntry:
@@ -858,7 +823,7 @@ class TestAsyncRemoveEntry:
         storage_dir = tmp_path / ".storage"
         storage_dir.mkdir(exist_ok=True)
         db_path = storage_dir / DB_NAME
-        # Redirect hass.config.config_dir so _resolve_db_path finds tmp_path
+        # Redirect hass.config.config_dir so old_database_path finds tmp_path
         object.__setattr__(hass.config, "config_dir", str(tmp_path))
         return db_path
 
@@ -869,20 +834,12 @@ class TestAsyncRemoveEntry:
         isolated_db: Path,
     ) -> None:
         """Uninstalling (the last entry) removes the old database file."""
-        entry_id = mock_config_entry.entry_id
-        _seed_test_db(
-            isolated_db,
-            [
-                ("Kitchen", "kitchen_id", entry_id),
-                ("LivingRoom", "living_id", entry_id),
-            ],
-        )
-        assert _path_exists(isolated_db)
+        _write_bytes(isolated_db, b"SQLite format 3")
 
-        # Simulate SQLite sidecar files that WAL-mode leaves behind.
+        # What SQLite's WAL mode leaves behind, and AOD's own backup.
         sidecar_paths = [
             isolated_db.with_name(isolated_db.name + suffix)
-            for suffix in ("-wal", "-shm", "-journal")
+            for suffix in ("-wal", "-shm", "-journal", ".backup")
         ]
         # A throwaway seed copy left by an interrupted upgrade goes too.
         sidecar_paths.append(isolated_db.with_name(SEED_DB_NAME))
@@ -940,18 +897,12 @@ class TestAsyncRemoveEntry:
     ) -> None:
         """Other entries remain: the old database isn't touched at all (#721).
 
-        It is kept as it was, as a way back, until a later release removes
-        it: not a row is deleted, the file's bytes are unchanged.
+        Nor is its backup: the files' bytes are unchanged.
         """
-        entry_id = mock_config_entry.entry_id
         other_entry_id = "other_entry_id"
-        _seed_test_db(
-            isolated_db,
-            [
-                ("Kitchen", "kitchen_id", entry_id),
-                ("Bedroom", "bedroom_id", other_entry_id),
-            ],
-        )
+        backup = isolated_db.with_name(f"{DB_NAME}.backup")
+        _write_bytes(isolated_db, b"SQLite format 3")
+        _write_bytes(backup, b"backup")
 
         object.__setattr__(mock_config_entry, "data", {})
         object.__setattr__(mock_config_entry, "options", {})
@@ -973,6 +924,7 @@ class TestAsyncRemoveEntry:
 
         assert _path_exists(isolated_db)
         assert _read_bytes(isolated_db) == before
+        assert _read_bytes(backup) == b"backup"
 
     async def test_removes_retired_stores_and_room_tracker(
         self,

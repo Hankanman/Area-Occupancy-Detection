@@ -14,8 +14,8 @@ wrote. This module builds that state the honest way:
 2. ``upgrade`` restores that snapshot, swaps in another ref (or the working
    tree), boots it, and diffs a second capture against the baseline: config
    entry and per-area values, entity registry (renames, enabled state,
-   unique ids), entity availability, services, persisted stores, the
-   integration database, diagnostics, and log errors. The standard
+   unique ids), entity availability, services, persisted stores, the old
+   database's files, diagnostics, and log errors. The standard
    ``harness verify`` checks run on top.
 
 The config flow is filled generically: each form's schema comes back from
@@ -372,10 +372,8 @@ def write_recorder_history(
 ) -> int:
     """Backfill generated sensor history into the recorder database.
 
-    The regular harness seeds the integration's own database directly, in the
-    current schema. An old release has to learn from the recorder like it
-    would in a real home, so here the same generated history becomes
-    recorder ``states`` rows instead. Home Assistant must be stopped, and
+    The integration learns from the recorder, as it would in a real home, so
+    the generated history becomes recorder ``states`` rows. Home Assistant must be stopped, and
     must have run once so the recorder schema exists.
 
     Args:
@@ -783,45 +781,17 @@ def _areas_by_id(entry: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return areas
 
 
-def _db_summary(path: Path) -> dict[str, Any]:
-    """Row counts, metadata and global priors from the integration database.
+def _old_database(instance: Instance) -> dict[str, int]:
+    """The old SQLite database's files and their sizes in bytes.
 
-    Args:
-        path: The database file.
-
-    Returns:
-        The summary, empty if there is no database.
+    Releases before 2027.1.1 have one. It's the user's: an upgrade must
+    leave it alone.
     """
-    if not path.exists():
-        return {}
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    try:
-        tables = [
-            row[0]
-            for row in connection.execute(
-                "select name from sqlite_master where type='table' and name not like 'sqlite_%'"
-            )
-        ]
-        counts = {
-            table: connection.execute(f'select count(*) from "{table}"').fetchone()[0]  # noqa: S608
-            for table in tables
-        }
-        metadata = (
-            dict(connection.execute("select key, value from metadata"))
-            if "metadata" in tables
-            else {}
-        )
-        priors = {}
-        if "global_priors" in tables:
-            priors = {
-                name: round(value, 4)
-                for name, value in connection.execute(
-                    "select area_name, prior_value from global_priors"
-                )
-            }
-        return {"tables": counts, "metadata": metadata, "global_priors": priors}
-    finally:
-        connection.close()
+    storage_dir = instance.path / ".storage"
+    return {
+        path.name: path.stat().st_size
+        for path in sorted(storage_dir.glob(f"{DOMAIN}.db*"))
+    }
 
 
 def _log_problems(instance: Instance) -> list[str]:
@@ -937,7 +907,7 @@ def capture(instance: Instance, label: str) -> dict[str, Any]:
         "diagnostics_ok": diagnostics_ok,
         "diagnostics": diagnostics,
         "stores": stores,
-        "db": _db_summary(instance.path / ".storage" / f"{DOMAIN}.db"),
+        "old_database": _old_database(instance),
         "log_problems": _log_problems(instance),
     }
     folder = instance.path / "captures"
@@ -1187,18 +1157,20 @@ def diff(before: dict[str, Any], after: dict[str, Any]) -> Report:
         _diff_stores(before["stores"], after["stores"], flags, retired),
     )
 
-    old_db, new_db = before["db"], after["db"]
-    lines = [f"- metadata {old_db.get('metadata')} -> {new_db.get('metadata')}"]
-    for table in sorted(set(old_db.get("tables", {})) | set(new_db.get("tables", {}))):
-        lines.append(
-            f"- {table}: {old_db.get('tables', {}).get(table, '-')} -> "
-            f"{new_db.get('tables', {}).get(table, '-')}"
-        )
-    for area, prior in sorted(new_db.get("global_priors", {}).items()):
-        lines.append(
-            f"- global prior {area}: {old_db.get('global_priors', {}).get(area)} -> {prior}"
-        )
-    section("Integration database", lines)
+    old_files, files = before["old_database"], after["old_database"]
+    flags.extend(
+        f"{name} was deleted"
+        for name in old_files
+        # SQLite removes these two itself when it closes the file.
+        if name not in files and not name.endswith(("-wal", "-shm"))
+    )
+    section(
+        "Old database",
+        [
+            f"- {name}: {old_files.get(name, '-')} -> {files.get(name, '-')} bytes"
+            for name in sorted({*old_files, *files})
+        ],
+    )
 
     if not after["diagnostics_ok"]:
         flags.append("diagnostics download failed")

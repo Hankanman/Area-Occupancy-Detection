@@ -7,26 +7,15 @@ from collections.abc import Generator
 import contextlib
 from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta
-import os
-from pathlib import Path
 import types
+
+# ruff: noqa: SLF001
+from types import MappingProxyType
 from typing import Any
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-import sqlalchemy as sa
-from sqlalchemy import create_engine
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import sessionmaker
-
-from homeassistant.helpers import area_registry as ar
-
-# Set environment variable for auto database initialization in tests
-os.environ["AREA_OCCUPANCY_AUTO_INIT_DB"] = "1"
-
-# ruff: noqa: SLF001
-from types import MappingProxyType
 
 from custom_components.area_occupancy.area.area import Area
 from custom_components.area_occupancy.config_flow import (
@@ -95,7 +84,6 @@ from custom_components.area_occupancy.data.entity import Entity, EntityManager
 from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.prior import Prior as PriorClass
 from custom_components.area_occupancy.data.purpose import AreaPurpose, Purpose
-from custom_components.area_occupancy.db import AreaOccupancyDB, Base
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryState,
@@ -104,6 +92,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -121,7 +110,7 @@ def hass_config_dir(hass_tmp_config_dir: str) -> str:
 
     pytest-homeassistant's ``hass`` uses a shared, uncreated
     ``tests/testing_config`` by default; the integration writes its
-    database and Stores under ``.storage``, so it needs a real directory.
+    Stores under ``.storage``, so it needs a real directory.
     """
     return hass_tmp_config_dir
 
@@ -353,7 +342,6 @@ def setup_area_registry(hass: HomeAssistant) -> dict[str, str]:
 def coordinator(
     hass: HomeAssistant,
     mock_realistic_config_entry: Mock,
-    db_engine: Any,
 ) -> AreaOccupancyCoordinator:
     """Primary fixture for coordinator testing (autouse).
 
@@ -363,7 +351,6 @@ def coordinator(
     - Areas loaded from config entry
     - Real coordinator behavior
     - Proper initialization
-    - In-memory SQLite database (via db_engine)
 
     Tests can access the coordinator by including it in their function signature
     if needed, but it's automatically available for all tests.
@@ -377,31 +364,6 @@ def coordinator(
     # As after a setup: its tests save without one.
     coordinator._stores_loaded = True
 
-    # The runtime no longer has a database (#721): learning runs on
-    # statistics and Stores. The ``db`` package still seeds them, so its own
-    # tests get a database here, as ``coordinator.db``, on the in-memory
-    # engine. Nothing outside ``db/`` and ``database_seed`` reads it.
-    db = AreaOccupancyDB(coordinator)
-    coordinator.db = db  # type: ignore[attr-defined]
-
-    # Dispose of the original engine if it exists (to prevent leaks)
-    if db.engine:
-        with suppress(Exception):
-            db.engine.dispose()
-
-    # Use the shared in-memory engine
-    db.engine = db_engine
-
-    # Update session maker
-    SessionLocal = sessionmaker(
-        bind=db_engine,
-        expire_on_commit=False,
-        autoflush=False,
-        autocommit=False,
-    )
-    db._session_maker = SessionLocal
-
-    # Now load areas (which might use the DB)
     coordinator._load_areas_from_config()
     return coordinator
 
@@ -455,36 +417,6 @@ def mock_entity_type() -> EntityType:
 def mock_purpose_manager() -> Purpose:
     """Create a real Purpose for testing."""
     return Purpose(AreaPurpose.SOCIAL)
-
-
-@pytest.fixture
-def mock_area_occupancy_db_patches() -> list[Any]:
-    """Provide common patches for AreaOccupancyDB tests."""
-    return [
-        patch(
-            "custom_components.area_occupancy.db.AreaOccupancyDB.__init__",
-            return_value=None,
-        ),
-        patch(
-            "custom_components.area_occupancy.db.AreaOccupancyDB.load_data",
-            new_callable=AsyncMock,
-        ),
-        patch(
-            "custom_components.area_occupancy.db.AreaOccupancyDB.save_data",
-            new_callable=AsyncMock,
-        ),
-        patch(
-            "custom_components.area_occupancy.db.AreaOccupancyDB.save_area_data",
-            new_callable=AsyncMock,
-        ),
-        patch(
-            "custom_components.area_occupancy.db.AreaOccupancyDB.save_entity_data",
-            new_callable=AsyncMock,
-        ),
-        patch(
-            "homeassistant.helpers.event.async_track_point_in_time", return_value=Mock()
-        ),
-    ]
 
 
 @pytest.fixture
@@ -1457,149 +1389,6 @@ def auto_cancel_timers(monkeypatch: Any) -> Generator[None]:
                 handle.cancel()
 
 
-# SQLAlchemy Database Testing Fixtures
-# Following best practices for in-memory SQLite testing with proper isolation
-
-
-@pytest.fixture
-def db_engine() -> Generator[Any]:
-    """Create an in-memory SQLite engine for testing.
-
-    StaticPool hands every caller the same connection, so data saved from
-    one executor thread is visible to the others. (A ``?cache=shared`` query
-    string does nothing here: pysqlite ignores it without ``uri=true``, and
-    SQLAlchemy 2.1 warns about it.)
-    """
-    # We'll explicitly close all connections in cleanup
-    engine = create_engine(
-        "sqlite:///:memory:",
-        echo=False,
-        pool_pre_ping=False,  # Not needed for in-memory
-        poolclass=sa.pool.StaticPool,  # One connection shared by every thread
-        connect_args={"check_same_thread": False},
-        # Explicitly close connections when returned to pool
-        pool_reset_on_return="commit",
-    )
-
-    # Enable foreign key constraints for SQLite
-    @sa.event.listens_for(engine, "connect")
-    def set_sqlite_pragma(dbapi_conn, _connection_record):
-        cursor = dbapi_conn.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-
-    # Create all tables
-    Base.metadata.create_all(engine)
-
-    try:
-        yield engine
-    finally:
-        # Clean up - use public disposal APIs to close connections
-        # This prevents ResourceWarnings from unclosed connections
-        # Dispose pool connections if pool has dispose method
-        with suppress(SQLAlchemyError, OSError):
-            pool = engine.pool
-            if pool:
-                pool_dispose = getattr(pool, "dispose", None)
-                if pool_dispose:
-                    pool_dispose()
-            # Dispose engine to close any remaining connections
-            engine.dispose(close=True)
-        # Drop tables
-        with suppress(SQLAlchemyError, OSError):
-            Base.metadata.drop_all(engine)
-
-
-@pytest.fixture
-def db_test_session(coordinator: AreaOccupancyCoordinator) -> Generator[Any]:
-    """Provide a fresh database session for each test with automatic rollback.
-
-    This fixture provides per-test session isolation. Each test gets a fresh
-    session that is automatically rolled back after the test completes.
-
-    Example:
-        def test_with_session(coordinator: AreaOccupancyCoordinator, db_test_session):
-            session = db_test_session
-            # Use session for direct database operations
-            session.add(...)
-            session.commit()
-            # Changes are automatically rolled back after test
-    """
-    session = coordinator.db._session_maker()
-
-    try:
-        yield session
-    finally:
-        # Rollback any uncommitted changes and close session
-        # Ensure connection is properly closed to prevent ResourceWarnings
-        with suppress(Exception):
-            session.rollback()
-        # Expunge all objects before closing to ensure cleanup
-        if hasattr(session, "expunge_all"):
-            session.expunge_all()
-        # Close session - this should close the underlying connection
-        session.close()
-        # Explicitly close any bound connection
-        if hasattr(session, "bind") and hasattr(session.bind, "invalidate"):
-            with suppress(Exception):
-                session.bind.invalidate()
-
-
-@pytest.fixture
-def db_session(db_engine: Any) -> Generator[Any]:
-    """Create a database session for testing with automatic rollback."""
-    # Create session factory bound to the test engine
-    SessionLocal = sessionmaker(bind=db_engine)
-    session = SessionLocal()
-
-    try:
-        yield session
-    finally:
-        # Rollback any uncommitted changes and close session
-        # Also close any bound connections to prevent ResourceWarnings
-        with suppress(Exception):
-            session.rollback()
-        # Expunge all objects before closing to ensure cleanup
-        if hasattr(session, "expunge_all"):
-            session.expunge_all()
-        # Close session - this should close the underlying connection
-        session.close()
-        # Explicitly invalidate any bound connection
-        if hasattr(session, "bind") and hasattr(session.bind, "invalidate"):
-            with suppress(Exception):
-                session.bind.invalidate()
-
-
-@pytest.fixture
-def transactional_db_session(db_engine: Any) -> Generator[Any]:
-    """Create a database session with nested transaction for maximum isolation."""
-    # Create connection and start transaction
-    connection = db_engine.connect()
-    trans = connection.begin()
-
-    # Create session bound to the connection
-    Session = sessionmaker(bind=connection)
-    session = Session()
-
-    # Start nested SAVEPOINT for maximum isolation
-    session.begin_nested()
-
-    try:
-        yield session
-    finally:
-        # Rollback nested transaction, then outer transaction
-        # Close session first, then connection
-        session.rollback()
-        session.close()
-        trans.rollback()
-        connection.close()
-
-
-# Removed redundant fixture: seeded_db_session (use db_session directly)
-# Removed deprecated fixtures: mock_area_occupancy_db, db_with_engine, mock_db_with_engine
-# Use coordinator.db for all database testing needs
-
-
 def _create_sample_data() -> dict[str, Any]:
     """Create sample data for testing."""
     now = dt_util.utcnow()
@@ -1935,24 +1724,3 @@ def create_user_input(name: str = "Test Area", **overrides: Any) -> dict[str, An
     }
     input_dict.update(overrides)
     return input_dict
-
-
-def setup_test_db_engine(db: Any, db_path: Path) -> None:
-    """Helper function to set up a test database engine with standard configuration.
-
-    This function creates a SQLite engine pointing to the specified path and
-    configures the session maker. Use this helper to avoid duplicating engine
-    setup code across multiple tests.
-
-    Args:
-        db: AreaOccupancyDB instance to configure
-        db_path: Path to the database file
-    """
-    db.db_path = db_path
-    db.engine = create_engine(
-        f"sqlite:///{db_path}",
-        echo=False,
-        pool_pre_ping=True,
-        connect_args={"check_same_thread": False, "timeout": 30},
-    )
-    db._session_maker = sessionmaker(bind=db.engine)

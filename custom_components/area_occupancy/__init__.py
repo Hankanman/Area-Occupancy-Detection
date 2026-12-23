@@ -32,7 +32,6 @@ from .const import (
     AWAY_STORE_VERSION,
     CONF_AREA_ID,
     CONF_VERSION,
-    DB_NAME,
     DEVICE_AREA_STORE_KEY_PREFIX,
     DEVICE_AREA_STORE_VERSION,
     DOMAIN,
@@ -50,7 +49,6 @@ from .const import (
     RETIRED_STORES,
     ROOM_TRACKER_STORE_KEY_PREFIX,
     ROOM_TRACKER_STORE_VERSION,
-    SEED_DB_NAME,
     SIGNAL_LOADED,
     TIME_PRIORS_CARD_FILENAME,
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
@@ -83,6 +81,7 @@ from .data.sensor_statistics import (
     STORE_VERSION as SENSOR_STATISTICS_STORE_VERSION,
 )
 from .migrations import async_migrate_entry, async_rescue_stranded_areas
+from .old_database import delete_files, old_database_files, seed_copy_files
 from .panel import async_register_panel, async_unregister_panel
 from .service import async_setup_services, async_unload_services
 
@@ -109,8 +108,7 @@ def _validate_migration_result(migration_result: bool, entry_id: str) -> None:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Area Occupancy Detection from a config entry (fast startup mode).
 
-    NOTE: Heavy database operations (integrity checks, historical analysis) are
-    deferred to background tasks to ensure HA startup completes quickly.
+    NOTE: The historical analysis is deferred to a background task to ensure HA startup completes quickly.
 
     With single-instance architecture, there should only be one config entry.
     A single global coordinator manages all areas.
@@ -320,39 +318,17 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
     hass.data[FRONTEND_REGISTERED_KEY] = True
 
 
-def _resolve_db_path(hass: HomeAssistant) -> Path | None:
-    """Return the absolute path to the Area Occupancy SQLite database, if any."""
-    config_dir = getattr(hass.config, "config_dir", None)
-    if not config_dir:
-        return None
-    return Path(config_dir) / ".storage" / DB_NAME
-
-
-def _delete_db_file(db_path: Path) -> bool:
-    """Delete the old SQLite database, its WAL/SHM siblings and any seed copy.
+def _delete_old_database(hass: HomeAssistant) -> None:
+    """Delete the old SQLite database, its backup and any seed copy (blocking).
 
     Only when the last entry is removed (the integration is uninstalled):
-    while AOD is installed the old file is left untouched, as a way back.
+    while AOD is installed the old file is left untouched (#721).
     """
-    deleted_any = False
-    targets = [
-        db_path.with_name(db_path.name + suffix) if suffix else db_path
-        for suffix in ("", "-wal", "-shm", "-journal")
-    ]
-    seed = db_path.with_name(SEED_DB_NAME)
-    targets += [
-        seed.with_name(seed.name + suffix) if suffix else seed
-        for suffix in ("", "-wal", "-shm", "-journal", ".backup")
-    ]
-    for target in targets:
-        try:
-            if target.exists():
-                target.unlink()
-                deleted_any = True
-                _LOGGER.info("Removed Area Occupancy database file: %s", target)
-        except OSError:
-            _LOGGER.exception("Failed to remove database file %s", target)
-    return deleted_any
+    deleted, errors = delete_files([*old_database_files(hass), *seed_copy_files(hass)])
+    for file in deleted:
+        _LOGGER.info("Removed Area Occupancy database file: %s", file)
+    for err in errors:
+        _LOGGER.error("Failed to remove a database file: %s", err)
 
 
 def _delete_entry_pipeline_repairs(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -401,7 +377,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     Deletes the entry's Stores and long-term statistics. When this is the
     last config entry for the domain (AOD is being uninstalled), the old
-    SQLite database file is removed too, so a fresh install starts with a
+    SQLite database and its backup are removed too, so a fresh install starts with a
     clean slate; until then it is never touched.
 
     Idempotent and never raises: failures are logged but must not prevent
@@ -417,8 +393,6 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     )
 
     try:
-        db_path = _resolve_db_path(hass)
-
         other_entries = [
             e
             for e in hass.config_entries.async_entries(DOMAIN)
@@ -445,13 +419,12 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 "Failed to remove statistics during entry removal %s", entry.entry_id
             )
 
-        # When no other entries remain, drop the whole database so a re-install
-        # starts clean.
+        # When no other entries remain, delete the old database too so a
+        # re-install starts clean.
         if not other_entries:
             await SensorHealthRepairs(hass).async_remove()
-        if not other_entries and db_path is not None:
             try:
-                await hass.async_add_executor_job(_delete_db_file, db_path)
+                await hass.async_add_executor_job(_delete_old_database, hass)
             except Exception:
                 _LOGGER.exception(
                     "Failed to remove database file during entry removal %s",

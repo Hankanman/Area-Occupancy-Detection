@@ -1,6 +1,6 @@
-"""Hourly occupancy statistics: the prior's inputs without the database (#500).
+"""Hourly occupancy statistics: the prior's inputs (#500).
 
-The database prior is fully determined by two series per area:
+The prior is fully determined by two series per area:
 
 * occupied seconds (the live ground truth, :mod:`.ground_truth`), and
 * observed seconds: when a motion sensor of the area was reporting, plus
@@ -12,17 +12,16 @@ it (local wall clock), with the number of distinct weeks behind it.
 
 This module keeps those two series as hourly totals, which Home Assistant
 stores as long-term statistics (running sums, one row per hour), with the
-first half-hour of each kept as well. This file holds the pure arithmetic,
-so it can be checked against the database's own functions; reading and
-writing the recorder lives beside it.
+first half-hour of each kept as well. This file holds the pure arithmetic;
+reading and writing the recorder lives beside it.
 
 Hours are UTC hours, as long-term statistics are. Slots are built from
 half-hours, each counted in the local hour it starts in. That is exact
 wherever local time is a whole number of half-hours from UTC, which covers
 India, Iran, Newfoundland and central Australia as well as whole-hour
 zones. Where it isn't (Nepal, the Chatham Islands), a half-hour spans two
-local hours and is shared between them equally: close to the database's
-minute-exact slots, though not identical (:func:`half_hour_offsets`).
+local hours and is shared between them equally: close to minute-exact
+slots, though not identical (:func:`half_hour_offsets`).
 """
 
 from __future__ import annotations
@@ -181,7 +180,7 @@ def half_hour_offsets(now: datetime) -> bool:
     """Whether local time is a whole number of half-hours from UTC, now and half a year ago.
 
     Only then does each UTC half-hour fall in exactly one local hour, so
-    the weekly slots from the statistics match the database's. Checking
+    the weekly slots are exact. Checking
     half a year back catches either side of a clock change.
     """
     return all(
@@ -215,7 +214,7 @@ def priors_from_hours(
     now: datetime,
     current: HourTotals | None = None,
 ) -> PriorsFromHours:
-    """The global prior and the weekly time priors, as the database computes them.
+    """The global prior and the weekly time priors.
 
     Mirrors ``PriorAnalyzer.calculate_and_update_prior`` and
     ``compute_slot_priors``: the global prior counts every hour in the
@@ -231,7 +230,7 @@ def priors_from_hours(
         current: The hour in progress so far.
 
     Returns:
-        The priors, clamped to the database's bounds.
+        The priors, clamped to their bounds.
     """
     start = ensure_utc_datetime(window_start)
     current_hour = hour_start(now)
@@ -345,7 +344,7 @@ class HourAccumulator:
     Each tick credits the time since the previous tick to the previous
     tick's state, split at half-hour boundaries. A gap longer than
     ``max_gap_seconds`` (Home Assistant was down) credits nothing, so it
-    is neither occupied nor observed, as the database treats an outage.
+    is neither occupied nor observed: an outage.
     """
 
     hour: datetime | None = None
@@ -429,7 +428,7 @@ class HourAccumulator:
         self.first_occupied = self.first_observed = 0.0
 
     def start_hour(self, hour: datetime, totals: HourTotals) -> None:
-        """Continue ``hour`` from totals gathered elsewhere (the database)."""
+        """Continue ``hour`` from totals gathered elsewhere (the seed)."""
         self.hour = hour
         self.occupied, self.observed = totals.occupied, totals.observed
         self.first_occupied = totals.first_occupied

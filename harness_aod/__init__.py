@@ -7,8 +7,6 @@ it needs, and it reads the integration's own code to do it:
 
 - ``new --entry-version 18`` seeds a pre-subentry entry, so starting the
   instance runs the real migration;
-- ``new --seed-db`` writes the history straight into the integration's
-  database (``seed_db``), ``--no-priors`` without the priors it implies;
 - ``verify`` builds an instance and runs every check (``verify``);
 - ``shots`` captures the documentation screenshots (``screenshots``);
 - ``upgrade-base`` and ``upgrade`` live on a release, swap in another and
@@ -26,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 from harness import storage
-from harness.history import AreaHistory
 from harness.instance import Instance
 from harness.plugins import BuildContext, Configured, PluginError
 from harness.plugins.aod import DOMAIN, TITLE, AodPlugin, area_config, entry_options
@@ -82,7 +79,7 @@ class AodDevPlugin(AodPlugin):
     """The bundled plugin, plus what developing the integration needs."""
 
     def add_build_arguments(self, parser: argparse.ArgumentParser) -> None:
-        """``--entry-version`` and ``--no-priors``."""
+        """``--entry-version``."""
         parser.add_argument(
             "--entry-version",
             type=int,
@@ -93,11 +90,6 @@ class AodDevPlugin(AodPlugin):
                 "pre-subentry entry so startup runs the real migration "
                 "(default: whatever the installed code writes)"
             ),
-        )
-        parser.add_argument(
-            "--no-priors",
-            action="store_true",
-            help="[aod] with --seed-db, seed intervals but not the priors they imply",
         )
 
     def configure(self, context: BuildContext) -> Configured:
@@ -120,23 +112,6 @@ class AodDevPlugin(AodPlugin):
         return Configured(
             entries=[entry],
             meta={"entry_id": entry["entry_id"], "entry_version": LEGACY_ENTRY_VERSION},
-        )
-
-    def seed_history(
-        self,
-        context: BuildContext,
-        histories: Mapping[str, AreaHistory],
-        meta: Mapping[str, Any],
-    ) -> dict[str, int] | None:
-        """Write the history into the integration's database."""
-        from . import seed_db  # noqa: PLC0415
-
-        return seed_db.write(
-            context.config_dir,
-            context.profile,
-            histories,
-            entry_id=str(meta["entry_id"]),
-            with_priors=not context.options.get("no_priors"),
         )
 
     def add_commands(self, subparsers: Any, available: Mapping[str, Any]) -> None:

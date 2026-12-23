@@ -30,9 +30,6 @@ def cmd_verify(args: argparse.Namespace) -> int:
     else:
         if args.integrations is None:
             args.integrations = ["aod"]
-        # The checks read the history from the integration's database, and
-        # seeding it is seconds where living it is minutes.
-        args.seed_db = True
         instance = cli.build(args, args.available)
         print(f"\nstarting {instance.path} ...")
         instance.start()

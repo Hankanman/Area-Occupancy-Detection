@@ -2,10 +2,7 @@
 
 A series that has never been counted (a new install, an area or sensor added
 later, a purged area) starts from the history the recorder still has: its
-state changes are read directly and counted with the arithmetic the old
-database used, so a seed equals what the database would have given. The
-upgrade from the old database is :mod:`.database_seed`, which shares the
-counting below.
+state changes are read directly and counted as the live learners count.
 
 Each area's occupancy sensors (motion, media, sleep) are read once and kept
 as spans while an analysis needs them. The learnable sensors are read one at
@@ -81,7 +78,7 @@ SensorSeed = tuple[dict[datetime, SensorHours], SensorHours]
 GROUND_TRUTH_TYPES = (InputType.MOTION, InputType.MEDIA, InputType.SLEEP)
 
 
-# --- Counting spans into hours (shared with the upgrade) ---
+# --- Counting spans into hours ---
 
 
 def _completed(hours: HourlyTotals, now: datetime) -> PriorSeed:

@@ -420,8 +420,7 @@ async def async_purge_area_data(
     from configuration. The area's in-memory prior is cleared and a
     coordinator refresh is requested so the UI immediately reflects the
     purge. The next analysis seeds the area again from the recorder's
-    history (ten days by default), as the old database re-read a purged
-    area's sensors.
+    history (ten days by default).
 
     Shared by the public ``purge_area_history`` service and the options-flow
     "Reset learning" action — both want the same effect (data wiped, area
@@ -452,7 +451,6 @@ async def async_purge_area_data(
     area.entities.forget_learned()
     coordinator.forget_correlations(area_name)
     coordinator.learned_state.forget(area.statistics_key)
-    await coordinator.async_forget_seed_history(area_name)
     # Saved now, so a crash before the next periodic save can't bring the
     # purged history back. The area is saved again as it now is: unlearned.
     try:
@@ -719,7 +717,7 @@ async def _get_time_priors(hass: HomeAssistant, call: ServiceCall) -> dict[str, 
         Cache load and forecast build must share the executor trip: the
         analysis pipeline can invalidate an area's time-prior cache between
         a separate warm-up and a later event-loop build, and the builders
-        would then reload the cache (a DB read) on the event loop.
+        would then reload the cache on the event loop.
         """
         data: dict[str, Any] = {}
         for area_name, area in coordinator.areas.items():

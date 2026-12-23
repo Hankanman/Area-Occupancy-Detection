@@ -14,9 +14,9 @@ is comes from its own history: PIR "on" stretches are short (typically
 10-90 s), presence sensors hold for minutes. A sensor without enough
 history to judge is treated as PIR, the case the timeout was built for.
 
-The rule is shared by the database path (``db.queries``, applied after the
-fact) and :class:`LiveLabeler` (applied as each moment happens), so both
-always give the same answer: the parity that lets the database be retired.
+The rule is shared by the recorder seed (:mod:`..recorder_seed`, applied
+after the fact) and :class:`LiveLabeler` (applied as each moment happens), so
+both always give the same answer.
 """
 
 from __future__ import annotations
@@ -158,7 +158,7 @@ class LabelerState:
 class LiveLabeler:
     """Labels each moment occupied or not, live, by the ground-truth rule.
 
-    The same definition the database path builds after the fact: a
+    The same definition the recorder seed builds after the fact: a
     ground-truth sensor active now, or a PIR-like motion sensor that went
     off less than the area's motion timeout ago. Because the timeout only
     ever extends forward from an activation, it can be applied as it

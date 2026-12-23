@@ -614,8 +614,8 @@ class TestAreaOccupancyCoordinator:
                 coordinator, "async_save_learned_state", new=AsyncMock()
             ) as mock_save,
             patch.object(
-                coordinator, "async_finish_seeding", new=AsyncMock()
-            ) as mock_finish,
+                coordinator, "async_close_seed_source", new=AsyncMock()
+            ) as mock_close,
             patch(
                 "custom_components.area_occupancy.coordinator.async_track_point_in_time",
                 return_value=None,
@@ -626,9 +626,9 @@ class TestAreaOccupancyCoordinator:
             mock_prior.assert_called_once()
             mock_likelihoods.assert_awaited_once()
             mock_transitions.assert_awaited_once()
-            # What was learned is saved, and the seed database is let go.
+            # What was learned is saved, and what seeding read is let go.
             mock_save.assert_awaited_once()
-            mock_finish.assert_awaited_once()
+            mock_close.assert_awaited_once()
 
     async def test_run_analysis_with_error(
         self, hass: HomeAssistant, mock_realistic_config_entry: Mock

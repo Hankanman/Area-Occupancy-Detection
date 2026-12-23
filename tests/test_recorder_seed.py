@@ -1,14 +1,10 @@
 """Seeding from the recorder's history, against numbers worked out by hand.
 
-``test_recorder_seed_parity`` holds the same code to the old database's
-results on random histories, until the database is deleted (#721). These
-stay: each history here is small enough to count on paper.
+Each history here is small enough to count on paper.
 """
 
-import ast
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
-from pathlib import Path
 import threading
 from typing import Any
 from unittest.mock import patch
@@ -96,7 +92,6 @@ def make_house(
     entry.add_to_hass(hass)
     house = AreaOccupancyCoordinator(hass, entry)
     house._load_areas_from_config()  # noqa: SLF001
-    house.learned_state.migrated = True
     return house
 
 
@@ -628,7 +623,7 @@ async def test_a_failed_read_is_logged_and_tried_again(
         await house.async_apply_sensor_statistics()
     assert "Could not prepare the prior statistics for area Lounge" in caplog.text
     assert not house.statistics_seeded()
-    await house.async_finish_seeding()
+    await house.async_close_seed_source()
 
     await house.async_prepare_prior_statistics()
     await house.async_apply_sensor_statistics()
@@ -637,23 +632,3 @@ async def test_a_failed_read_is_logged_and_tried_again(
     series = house.prior_statistics.series("Lounge")
     assert series is not None
     assert series.seeded
-
-
-# --- What the module may use ---
-
-
-@pytest.mark.parametrize("module", ["recorder_seed.py", "data/intervals.py"])
-def test_no_database_code(module: str) -> None:
-    """It outlasts ``db/`` (#721), so it can't lean on it."""
-    path = (
-        Path(__file__).parent.parent / "custom_components" / "area_occupancy" / module
-    )
-    names: list[str] = []
-    for node in ast.walk(ast.parse(path.read_text())):
-        if isinstance(node, ast.Import):
-            names += [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            names.append(node.module or "")
-    assert names
-    database = {"db", "sqlalchemy", "sqlite3", "database_seed"}
-    assert not [name for name in names if name.split(".")[0] in database]

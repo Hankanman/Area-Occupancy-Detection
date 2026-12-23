@@ -221,7 +221,7 @@ PRESENCE_INPUT_TYPES: set[InputType] = {
 
 # Types whose active time counts as occupancy ground truth: the occupied
 # intervals that priors, likelihoods and area transitions are learned from
-# are built from these (``db.queries.get_occupied_intervals``).
+# are built from these.
 GROUND_TRUTH_INPUT_TYPES: frozenset[InputType] = frozenset(
     {InputType.MOTION, InputType.MEDIA, InputType.SLEEP}
 )
@@ -251,10 +251,8 @@ ENVIRONMENTAL_INPUT_TYPES: set[InputType] = {
 }
 
 # All numeric (active_range-based) input types, spanning both the
-# environmental and presence channels. Shared by db/sync.py and
-# db/correlation.py, which both need to distinguish numeric-sample storage
-# from discrete active_states storage regardless of which probability
-# channel a type feeds.
+# environmental and presence channels. A sensor is learned from as
+# numbers or as active states whichever probability channel its type feeds.
 NUMERIC_INPUT_TYPES: set[InputType] = ENVIRONMENTAL_INPUT_TYPES | {
     InputType.POWER,
     InputType.WIFI_CLIENTS,

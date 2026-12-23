@@ -14,10 +14,6 @@ from custom_components.area_occupancy.data.transition_shadow import (
     TransitionShadowState,
     _hour_of_week,
 )
-from custom_components.area_occupancy.db.transitions import (
-    _AreaEvent,
-    _detect_transitions,
-)
 
 T = datetime(2026, 10, 7, 12, tzinfo=UTC)
 ADJACENCY = {
@@ -75,14 +71,6 @@ class TestDetection:
                 ("Bedroom", "Hall", "Kitchen", hour),
             ]
         )
-
-    def test_matches_the_database_detector(self) -> None:
-        """The same event stream through db.transitions gives the same set."""
-        events = [
-            _AreaEvent(timestamp=_t(s), area_name=a, is_start=occ)
-            for s, a, occ in STEPS
-        ]
-        assert sorted(_detect_transitions(events, ADJACENCY)) == _flatten(_live())
 
     def test_non_adjacent_rooms_are_not_counted(self) -> None:
         shadow = TransitionShadow()
@@ -184,36 +172,9 @@ class TestRobustness:
         assert state.counts == {"Hall|": {12: {"Kitchen": 2.0}}}
         assert state.occupied == {"Hall": True}
 
-    def test_a_streak_reaching_the_first_date_stops_there(self) -> None:
-        shadow = TransitionShadow(
-            TransitionShadowState(
-                diff_history=[
-                    {"date": "0001-01-01", "max_diff": 0.0},
-                    {"date": "0001-01-02", "max_diff": 0.0},
-                ]
-            )
-        )
-        assert shadow.days_within_tolerance(0.05) == 2
-
     @pytest.mark.parametrize("data", [None, [], "x", 3])
     def test_a_non_mapping_restores_empty(self, data: object) -> None:
         assert TransitionShadowState.from_dict(data) == TransitionShadowState()
-
-
-class TestCompare:
-    def test_next_room_shares(self) -> None:
-        """Live Hall -> Kitchen 4, Bedroom 1 (0.8/0.2); DB 3/2 (0.6/0.4): 0.2."""
-        shadow = TransitionShadow(
-            TransitionShadowState(counts={"Hall|": {12: {"Kitchen": 4, "Bedroom": 1}}})
-        )
-        result = shadow.compare({"Hall|": {12: {"Kitchen": 3, "Bedroom": 2}}})
-        assert result["max_diff"] == pytest.approx(0.2)
-
-    def test_thin_chains_are_not_compared(self) -> None:
-        shadow = TransitionShadow(
-            TransitionShadowState(counts={"Hall|": {12: {"Kitchen": 2}}})
-        )
-        assert shadow.compare({"Hall|": {12: {"Bedroom": 9}}})["max_diff"] is None
 
     def test_round_trip(self) -> None:
         shadow = _live()
@@ -230,7 +191,7 @@ class TestCoordinatorWiring:
 
 
 class TestSeedAndSwitch:
-    """The live counts take over from the database's once seeded (#500)."""
+    """The live counts carry on from the recorder's history (#500)."""
 
     def test_seed_replaces_the_counts_and_decays_from_then(self) -> None:
         shadow = _live()
@@ -241,6 +202,19 @@ class TestSeedAndSwitch:
         assert shadow.state.counts["Hall|"][12]["Kitchen"] == pytest.approx(4.0)
         restored = TransitionShadowState.from_dict(shadow.state.to_dict())
         assert restored.seeded
+
+    def test_live_counts_that_go_back_further_are_kept(self) -> None:
+        """A month of live counts isn't swapped for ten days of history."""
+        shadow = TransitionShadow(
+            TransitionShadowState(
+                counts={"Hall|": {12: {"Kitchen": 40.0}}}, last_decay=T
+            )
+        )
+        shadow.seed({"Hall|": {12: {"Kitchen": 8.0}}}, T + timedelta(days=30))
+        assert shadow.state.seeded
+        # Decayed by one half-life to the time of the seed: 20 > 8.
+        assert shadow.state.counts["Hall|"][12]["Kitchen"] == pytest.approx(20.0)
+        assert shadow.state.last_decay == T + timedelta(days=30)
 
     def test_forget_area_drops_its_chains(self) -> None:
         shadow = _live()
@@ -256,8 +230,8 @@ class TestSeedAndSwitch:
     async def test_coordinator_seeds_once_and_the_snapshot_uses_live_counts(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
-        database = {"A|": {5: {"B": 3.0}}}
-        seed = AsyncMock(return_value=database)
+        history = {"A|": {5: {"B": 3.0}}}
+        seed = AsyncMock(return_value=history)
         with patch.object(
             coordinator, "seed_source", return_value=Mock(async_transitions=seed)
         ):

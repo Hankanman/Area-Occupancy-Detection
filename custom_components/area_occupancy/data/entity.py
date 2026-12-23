@@ -153,8 +153,8 @@ class Entity:
     correlation_type: str | None = None
     correlation_coefficient: float | None = None
     # Where the learned likelihoods came from: "statistics" once an analysis
-    # has learned them, "database" while they are still the old database's
-    # carried over by the upgrade (#721), "none" before anything.
+    # has learned them, "none" before anything ("database" may still be
+    # restored for a home whose upgrade to 2026.12 never finished).
     likelihood_source: str = "none"
     # Set by the health check when this sensor is flagged stuck active and
     # the user hasn't ignored the repair: the start of the stuck stretch.
