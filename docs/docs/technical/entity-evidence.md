@@ -8,12 +8,16 @@ Evidence collection is the process of determining whether each configured sensor
 
 ### Button Evidence
 
-Buttons are event-based rather than state-based entities. When Home Assistant
-fires a `button.press` service event for a configured button, the coordinator
-records the press time on that entity. The entity reports positive evidence
-until its configured button pulse duration expires. This keeps a button press
-as a short-lived but direct presence signal without treating the button as
-continuous occupancy evidence.
+Buttons are event-based rather than state-based entities. Both `button`
+and `event` entities carry the press time as their state — for `event`
+entities (what Zigbee2MQTT buttons expose) the action is reported in the
+`event_type` attribute, and every press, including a repeated action,
+writes a fresh timestamp state. The coordinator records the press time on
+a state change and the entity reports positive evidence until its
+configured button pulse duration expires. This keeps a button press as a
+short-lived but direct presence signal without treating the button as
+continuous occupancy evidence. The coordinator skips button presses
+entirely while the area's probability is at or above its threshold.
 
 ## Entity State Tracking
 

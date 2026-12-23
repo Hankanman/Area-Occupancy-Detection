@@ -12,7 +12,7 @@ You will be prompted to select entities for various categories. You only need to
 | Window Sensors               | `binary_sensor`                     | Relevant window sensors.                                             | `Open`               |
 | Media Devices                | `media_player`                      | Relevant media players.                                              | `playing`, `paused`  |
 | Appliances                   | `switch`, `binary_sensor`, `sensor` | Relevant switch or sensor entities representing appliances.          | `on`, `standby`      |
-| Presence Buttons             | `button`                           | Buttons whose press is treated as a short, direct presence signal.    | 5-second pulse        |
+| Presence Buttons             | `button`, `event`                 | Buttons whose press is treated as a short, direct presence signal.    | 5-second pulse        |
 | Illuminance Sensors          | `sensor`                            | Illuminance sensors measuring light levels (lux)                     | `30.0 - 100000.0`    |
 | Temperature Sensors          | `sensor`                            | Temperature sensors measuring temperature                            | `18.0 - 24.0`        |
 | Humidity Sensors             | `sensor`                            | Humidity sensors measuring humidity                                  | `70.0 - 100.0`       |
@@ -37,11 +37,17 @@ You will be prompted to select entities for various categories. You only need to
     Custom sensors have **no domain or device_class filter at all** — every other section restricts you to entities HA can identify as door, motion, power, etc. Use custom sensors when your entity doesn't fit any of the typed sections above, such as an MQTT or [HASS.Agent](https://hassagent.spablo.com) sensor with unique state semantics. The active states and range can't be inferred from the entity, so the defaults (`on`, and a band of `1` to `1,000,000`) are only a starting point — set them to match your sensor in the Custom Sensors section.
 
 !!! note
-    A button press is recorded when Home Assistant calls `button.press` for
-    the configured entity. It contributes presence evidence for the configured
-    button pulse duration (5 seconds to 10 minutes, default 5 seconds), then
-    expires automatically. A button is therefore a strong indication that
-    someone was present recently, not a permanent occupancy state.
+    A press is recorded whenever a configured `button` or `event` entity
+    gets a new timestamp state. `event` entities — what Zigbee2MQTT
+    buttons like the IKEA Bilresa expose — report the action in their
+    `event_type` attribute, and every press writes a fresh timestamp, so
+    repeated actions count too. It contributes presence evidence for the
+    configured button pulse duration (5 seconds to 10 minutes, default 5
+    seconds), then expires automatically. A button is therefore a strong
+    indication that someone was present recently, not a permanent
+    occupancy state. Presses are ignored while the area's probability is
+    already at or above its threshold — the room reads occupied anyway,
+    so the press adds nothing.
 
 ## Sensor Weights
 
