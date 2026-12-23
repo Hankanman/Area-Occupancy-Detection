@@ -1,9 +1,11 @@
 """Learned statistics through interruptions: clears, purges, crashes, clocks (#1051)."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+import contextlib
 from datetime import datetime, timedelta
 import random
+import threading
 import time
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -273,6 +275,12 @@ async def test_the_house_series_cleared_while_running(
     store.clear_series(hass, house_statistic_ids("zone_house"))
     ticks(T0 + 10 * H, T0 + 12 * H)
     await house.async_prepare("zone_house")
+    # Sent before the clear was noticed, on top of the old sum: put right.
+    rows = await async_series_rows(hass, house_series("zone_house"))
+    assert list(rows[COUNTED].values()) == [
+        (3600, 3600, 3600),
+        (3600, 3600, 7200),
+    ]
     # Found empty by an analysis with no hour waiting, too.
     store.clear_series(hass, house_statistic_ids("zone_house"))
     await house.async_prepare("zone_house")
@@ -288,9 +296,32 @@ async def test_the_house_series_cleared_while_running(
 
 class _Busy(RecorderTask):
     commit_before = False
+    done = False
 
     def run(self, instance: Recorder) -> None:
         time.sleep(0.5)
+        self.done = True
+
+
+class _Blocked(RecorderTask):
+    commit_before = False
+
+    def __init__(self, release: threading.Event) -> None:
+        self.release = release
+
+    def run(self, instance: Recorder) -> None:
+        self.release.wait()
+
+
+@contextlib.contextmanager
+def stuck_recorder(hass: HomeAssistant) -> Iterator[None]:
+    """Nothing queued is done until the end."""
+    release = threading.Event()
+    get_instance(hass).queue_task(_Blocked(release))
+    try:
+        yield
+    finally:
+        release.set()
 
 
 async def test_purge_then_analysis_with_a_busy_recorder(
@@ -370,20 +401,23 @@ async def test_an_area_without_history_is_seeded_once(
 # --- 4. Stopped in the first seed ---
 
 
-def _only_first(real: Callable[..., None]) -> Callable[..., None]:
+def _only_first(real: Callable[..., None], landing: int = 1) -> Callable[..., None]:
     count = 0
 
     def queue(*args: Any) -> None:
         nonlocal count
         count += 1
-        if count == 1:
+        if count <= landing:
             real(*args)
 
     return queue
 
 
-async def test_a_crash_during_the_seed(recorder_mock: Recorder, hass: HomeAssistant):
-    """Each series commits on its own; only the first got there."""
+@pytest.mark.parametrize("landing", [1, 2, 3])
+async def test_a_crash_during_the_seed(
+    recorder_mock: Recorder, hass: HomeAssistant, landing: int
+):
+    """Each series commits on its own; only the first few got there."""
     stats, sensors = PriorStatistics(hass, "entry"), SensorStatistics(hass, "entry")
     seed = Seed(200)
     for prepare in (
@@ -391,7 +425,9 @@ async def test_a_crash_during_the_seed(recorder_mock: Recorder, hass: HomeAssist
         lambda: sensors.async_prepare("A", "a", SENSORS, T0, seed.sensors),
     ):
         real = store.async_add_external_statistics
-        with patch.object(store, "async_add_external_statistics", _only_first(real)):
+        with patch.object(
+            store, "async_add_external_statistics", _only_first(real, landing)
+        ):
             await prepare()
     # Not saved again: the power went. The next start seeds afresh.
     prior, observed = await analyse(await restarted(hass), T0 + H, seed)
@@ -558,21 +594,19 @@ async def test_a_stuck_recorder_hangs_nothing(
     stats, sensors = PriorStatistics(hass, "entry"), SensorStatistics(hass, "entry")
     seed = Seed(24)
 
-    async def never() -> None:
-        await asyncio.Event().wait()
-
-    instance = get_instance(hass)
     door_only = LearnableSensors({DOOR: ["on"]}, [])
     with patch.object(store, "RECORDER_WAIT_SECONDS", 0.05):
         async with asyncio.timeout(10):
-            with patch.object(instance, "async_block_till_done", never):
+            with stuck_recorder(hass):
                 await stats.async_prepare("A", "a", T0, seed.prior)
                 await sensors.async_prepare("A", "a", door_only, T0, seed.sensors)
+            await async_wait_recording_done(hass)
             assert await stats.async_priors("A", "a", T0, 60) is None
             await sensors.async_prepare("A", "a", door_only, T0, seed.sensors)
-            with patch.object(instance, "async_block_till_done", never):
+            with stuck_recorder(hass):
                 await sensors.async_prepare("A", "a", SENSORS, T0, seed.sensors)
                 await sensors.async_rename_entity("A", "a", DOOR, "binary_sensor.d2")
+    await async_wait_recording_done(hass)
     assert (await analyse(stats, T0, seed))[1] == 24
 
 
@@ -648,6 +682,306 @@ async def test_a_failed_write_is_made_again(
     assert observed == pytest.approx(4, abs=0.02)
     rows = (await prior_rows(hass))[store.OBSERVED]
     assert [state for state, *_ in rows.values()] == [3600] * 4
+
+
+# --- A sensor added to an area whose own series starts late ---
+
+LAMP = "switch.lamp"
+WITH_LAMP = LearnableSensors({DOOR: ["on"], LAMP: ["on"]}, [CO2])
+AREA_SERIES = {"area": SENSOR_SERIES[("", "occupied_time_with_away")]}
+
+
+async def _lamp_seed(now: datetime, wanted: LearnableSensors) -> SensorHistory:
+    """Ten days, half of each hour occupied; the lamp is on for a fifth of that."""
+    current = hour_start(now)
+    binary = {
+        e: BinaryHour(360.0, 0.0, 3600.0) for e in wanted.binary if e in (DOOR, LAMP)
+    }
+    row = SensorHours(1800.0, binary, {})
+    return {current - n * H: row for n in range(1, 241)}, SensorHours(0.0, {}, {})
+
+
+async def _live_hours(stats: SensorStatistics, start: datetime, hours: int) -> None:
+    at = start
+    while at < start + hours * H:
+        at += 5 * M
+        half = (at - M).minute < 30
+        stats.observe(
+            "A",
+            "a",
+            at,
+            occupied=half,
+            binary={DOOR: ((at - M).minute < 5, True)},
+            numeric={},
+            max_gap_seconds=600,
+        )
+
+
+@pytest.mark.parametrize("days", [3, 7])
+async def test_a_sensor_added_where_the_area_was_never_seeded(
+    recorder_mock: Recorder, hass: HomeAssistant, days: int
+):
+    """2026.12.1 to .3 began the area's occupied time at its first live hour.
+
+    The lamp's ten days were divided by the ``days`` counted since.
+    """
+    stats = SensorStatistics(hass, "entry")
+    await stats.async_prepare("A", "a", SENSORS, T0, Seed().sensors)
+    await _live_hours(stats, T0, days * 24)
+    now = T0 + timedelta(days=days)
+    await stats.async_prepare("A", "a", SENSORS, now, _lamp_seed)
+    before = (await async_series_rows(hass, AREA_SERIES))["area"]
+    assert min(before) == T0
+
+    seed = AsyncMock(side_effect=_lamp_seed)
+    for hour in range(3):
+        at = now + hour * H
+        await stats.async_prepare("A", "a", WITH_LAMP, at, seed)
+        found = await stats.async_likelihoods("A", "a", WITH_LAMP, at)
+        assert found is not None
+        assert found[LAMP]["prob_given_true"] == pytest.approx(0.2, abs=0.01)
+        await _live_hours(stats, at, 1)
+        await stats.async_save()
+        stats = await restarted_sensors(hass)
+    assert seed.await_count == 1
+    after = (await async_series_rows(hass, AREA_SERIES))["area"]
+    assert {h: after[h][0] for h in before} == {h: r[0] for h, r in before.items()}
+    assert min(after) == now - timedelta(days=10)
+    for state, change, _ in after.values():
+        assert change == pytest.approx(state, abs=0.01)
+
+
+@pytest.mark.parametrize("empty_at_first", [False, True])
+async def test_a_sensor_added_to_a_seeded_area_leaves_its_series_alone(
+    recorder_mock: Recorder, hass: HomeAssistant, empty_at_first: bool
+):
+    """Longer than the recorder's history, or empty for the first days of it."""
+    stats = SensorStatistics(hass, "entry")
+
+    async def seed(now: datetime, wanted: LearnableSensors) -> SensorHistory:
+        hours, current = await _lamp_seed(now, wanted)
+        if empty_at_first:
+            hours = {
+                h: row if h >= T0 - 48 * H else SensorHours(0.0, row.binary, {})
+                for h, row in hours.items()
+            }
+        return hours, current
+
+    whole = seed if empty_at_first else Seed(700, occupied=900.0).sensors
+    await stats.async_prepare("A", "a", SENSORS, T0, whole)
+    before = await async_series_rows(hass, AREA_SERIES)
+    again = AsyncMock(side_effect=seed)
+    await stats.async_prepare("A", "a", WITH_LAMP, T0, again)
+    await stats.async_prepare("A", "a", WITH_LAMP, T0 + M, again)
+    assert again.await_count == 1
+    assert await async_series_rows(hass, AREA_SERIES) == before
+
+
+# --- What lost statistics and a slow recorder say, and cost ---
+
+
+async def test_lost_statistics_are_reported_once(
+    recorder_mock: Recorder, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+):
+    stats, sensors = PriorStatistics(hass, "entry"), SensorStatistics(hass, "entry")
+
+    async def analysis(seed: Seed) -> list[str]:
+        caplog.clear()
+        with contextlib.suppress(OSError):
+            await stats.async_prepare("A", "a", T0, seed.prior)
+        with contextlib.suppress(OSError):
+            await sensors.async_prepare("A", "a", SENSORS, T0, seed.sensors)
+        return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+    good, broken = Seed(24), Seed(24)
+    broken.prior = broken.sensors = AsyncMock(side_effect=OSError)  # type: ignore[method-assign]
+    assert await analysis(good) == []
+    store.clear_series(hass, [SENSOR_SERIES[(DOOR, "reported")].statistic_id])
+    said = await analysis(broken)
+    assert len(said) == 1
+    assert f"{DOOR} in area A are missing" in said[0]
+    assert await analysis(broken) == []
+    assert await analysis(good) == []
+
+    store.clear(hass, "a")
+    store.clear_series(hass, [s.statistic_id for s in SENSOR_SERIES.values()])
+    said = await analysis(broken)
+    assert len(said) == 2
+    assert "the prior in area A are missing" in said[0]
+    assert "every sensor in area A are missing" in said[1]
+    assert await analysis(broken) == []
+    assert await analysis(good) == []
+
+
+async def test_the_wait_covers_a_task_already_running(
+    recorder_mock: Recorder, hass: HomeAssistant
+):
+    """The recorder's own wait returns while the last task still runs."""
+    instance = get_instance(hass)
+    await async_wait_recording_done(hass)
+    for _ in range(3):
+        task = _Busy()
+        instance.queue_task(task)
+        while not instance._queue.empty():  # noqa: SLF001
+            await asyncio.sleep(0.001)
+        assert await store.async_recorder_settled(hass)
+        assert task.done
+
+
+async def test_one_wait_for_a_stuck_recorder(
+    recorder_mock: Recorder, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+):
+    """The rest of the analysis doesn't wait, until the recorder is back."""
+    with patch.object(store, "RECORDER_WAIT_SECONDS", 0.2), stuck_recorder(hass):
+        started = time.monotonic()
+        for _ in range(10):
+            assert not await store.async_recorder_settled(hass)
+        assert time.monotonic() - started < 1
+    assert caplog.text.count("didn't settle") == 1
+    await async_wait_recording_done(hass)
+    assert await store.async_recorder_settled(hass)
+
+
+async def test_a_large_seed_is_given_longer(
+    recorder_mock: Recorder, hass: HomeAssistant
+):
+    stats = PriorStatistics(hass, "entry")
+    real = store.clear_series
+
+    def slowly(*args: Any) -> None:
+        get_instance(hass).queue_task(_Busy())
+        real(*args)
+
+    with (
+        patch.object(store, "RECORDER_WAIT_SECONDS", 0.1),
+        patch.object(store, "clear_series", slowly),
+    ):
+        await stats.async_prepare("A", "a", T0, Seed(400).prior)
+    series = stats.series("A")
+    assert series is not None
+    assert series.seeded
+
+
+# --- Smaller rules ---
+
+
+async def test_one_row_seen_twice_is_not_lost(
+    recorder_mock: Recorder, hass: HomeAssistant
+):
+    """The newest row seen is still the only one."""
+    stats, seed = PriorStatistics(hass, "entry"), Seed()
+    await analyse(stats, T0, seed)
+    tick_prior(stats, T0, T0 + H + M, True)
+    for _ in range(3):
+        await analyse(stats, T0 + H + M, seed)
+    assert len(seed.calls) == 1
+
+
+async def test_a_seed_half_finished_by_2026_12_3(
+    recorder_mock: Recorder, hass: HomeAssistant
+):
+    """One series of four has rows, and no Store says why."""
+    _ = store.write_series(
+        hass,
+        {store.OCCUPIED: PRIOR[store.OCCUPIED]},
+        {T0 - n * H: {store.OCCUPIED: 1800.0} for n in range(1, 25)},
+        {},
+    )
+    seed = Seed(48)
+    assert await analyse(PriorStatistics(hass, "entry"), T0, seed) == (0.5, 48)
+    rows = await prior_rows(hass)
+    assert {len(series) for series in rows.values()} == {48}
+
+
+async def test_a_purged_area_stopped_before_its_seed_was_written(
+    recorder_mock: Recorder, hass: HomeAssistant
+):
+    """Neither the clear nor the seed got there: the old rows don't count."""
+    stats, sensors = PriorStatistics(hass, "entry"), SensorStatistics(hass, "entry")
+    old = Seed(300, occupied=3600.0)
+    await analyse(stats, T0, old)
+    await sensors.async_prepare("A", "a", SENSORS, T0, old.sensors)
+    new = Seed(48, occupied=0.0)
+    with (
+        patch.object(store, "clear_series"),
+        patch("custom_components.area_occupancy.data.sensor_statistics.clear_series"),
+        patch.object(store, "async_add_external_statistics"),
+    ):
+        stats.remove("A", "a")
+        sensors.remove("A", "a", [DOOR, CO2])
+        await stats.async_save()
+        await sensors.async_save()
+        await stats.async_prepare("A", "a", T0, new.prior)
+        await sensors.async_prepare("A", "a", SENSORS, T0, new.sensors)
+    prior, observed = await analyse(await restarted(hass), T0, new)
+    assert (prior, observed) == (pytest.approx(0.01), 48)
+    again = await restarted_sensors(hass)
+    await again.async_prepare("A", "a", SENSORS, T0, new.sensors)
+    rows = await async_series_rows(hass, SENSOR_SERIES)
+    assert len(rows[(DOOR, "reported")]) == 48
+
+
+async def test_cleared_just_after_a_rename(
+    recorder_mock: Recorder, hass: HomeAssistant
+):
+    """The new id is known to have had rows before any analysis has seen it."""
+    stats = SensorStatistics(hass, "entry")
+    renamed = "binary_sensor.d2"
+    only_door = LearnableSensors({DOOR: ["on"]}, [])
+    await stats.async_prepare("A", "a", only_door, T0, Seed(48).sensors)
+    await stats.async_rename_entity("A", "a", DOOR, renamed)
+    ids = [
+        spec.statistic_id
+        for (entity, _), spec in series_for("a", "A", [renamed], []).items()
+        if entity
+    ]
+    store.clear_series(hass, ids)
+    seed = Seed()
+    await stats.async_prepare(
+        "A", "a", LearnableSensors({renamed: ["on"]}, []), T0, seed.sensors
+    )
+    assert seed.calls == [{renamed}]
+
+
+async def test_cleared_after_a_clock_was_ahead(
+    recorder_mock: Recorder, hass: HomeAssistant
+):
+    """A row seen in the future doesn't hide that the others went."""
+    stats, seed = PriorStatistics(hass, "entry"), Seed(48)
+    await analyse(stats, T0, seed)
+    tick_prior(stats, T0, T0 + 2 * M, True)
+    ahead = T0 + timedelta(days=400) + 59 * M
+    tick_prior(stats, ahead, ahead + 2 * M, True)
+    tick_prior(stats, T0 + 5 * M, T0 + 6 * M, True)
+    await stats.async_prepare("A", "a", T0 + 6 * M, seed.prior)
+    store.clear(hass, "a")
+    tick_prior(stats, T0 + 7 * M, T0 + H + 5 * M, True)
+    await stats.async_prepare("A", "a", T0 + H + 5 * M, seed.prior)
+    assert len(seed.calls) == 2
+
+
+async def test_an_hour_the_recorder_failed_to_take_still_counts(
+    recorder_mock: Recorder, hass: HomeAssistant
+):
+    """Learned from memory until the next analysis writes it."""
+    stats, sensors = PriorStatistics(hass, "entry"), SensorStatistics(hass, "entry")
+    only_door = LearnableSensors({DOOR: ["on"]}, [])
+    await analyse(stats, T0, Seed())
+    await sensors.async_prepare("A", "a", only_door, T0, Seed().sensors)
+
+    def full(*_args: object) -> None:
+        raise OperationalError("insert", {}, Exception("disk is full"))
+
+    now = T0 + H
+    with patch.object(rs, "_import_statistics_with_session", full):
+        tick_prior(stats, T0, now, True)
+        await _live_hours(sensors, T0, 1)
+        priors = await stats.async_priors("A", "a", now, 60)
+        found = await sensors.async_likelihoods("A", "a", only_door, now)
+    assert priors is not None
+    assert priors.observed_seconds == 3600
+    assert found is not None
+    assert found[DOOR]["prob_given_true"] == pytest.approx(1 / 6, abs=0.03)
 
 
 # --- All of it at random, against the truth ---

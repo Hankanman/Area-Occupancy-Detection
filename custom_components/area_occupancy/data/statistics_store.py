@@ -34,8 +34,10 @@ from homeassistant.components.recorder.statistics import (
     get_last_statistics,
     statistics_during_period,
 )
+from homeassistant.components.recorder.tasks import SynchronizeTask
 from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant
+from homeassistant.util.hass_dict import HassKey
 
 from ..const import DOMAIN
 from .occupancy_statistics import HourlyTotals, HourTotals
@@ -59,6 +61,8 @@ _NAMES: Final = {
 RECORDER_WAIT_SECONDS: Final = 30.0
 # A slow machine's pace, for the time allowed to a large write.
 RECORDER_ROWS_PER_SECOND: Final = 500.0
+# A wait that was given up on, until the recorder gets round to it.
+_UNANSWERED: HassKey[asyncio.Future[None]] = HassKey(f"{DOMAIN}_recorder_wait")
 
 
 async def async_recorder_settled(hass: HomeAssistant, rows: int = 0) -> bool:
@@ -67,7 +71,11 @@ async def async_recorder_settled(hass: HomeAssistant, rows: int = 0) -> bool:
     The wait only ends when the recorder thread handles it, so a stopped or
     dead recorder would hang the caller for good: skip it while stopping or
     when the thread isn't running, and give up after
-    ``RECORDER_WAIT_SECONDS`` (#893).
+    ``RECORDER_WAIT_SECONDS`` (#893). Until the recorder answers a wait that
+    was given up on, later ones don't wait at all, so an analysis pays once.
+
+    The recorder's own ``async_block_till_done`` won't do: it returns at once
+    while the last task in the queue is still running.
 
     Args:
         hass: Home Assistant.
@@ -83,10 +91,16 @@ async def async_recorder_settled(hass: HomeAssistant, rows: int = 0) -> bool:
     instance = get_instance(hass)
     if not instance.is_alive():
         return False
+    earlier = hass.data.get(_UNANSWERED)
+    if earlier is not None and not earlier.done():
+        return False
+    done: asyncio.Future[None] = hass.loop.create_future()
+    instance.queue_task(SynchronizeTask(done))
     try:
         async with asyncio.timeout(timeout):
-            await instance.async_block_till_done()
+            await asyncio.shield(done)
     except TimeoutError:
+        hass.data[_UNANSWERED] = done
         _LOGGER.warning(
             "The recorder didn't settle within %.0f s; reading without the latest hour",
             timeout,
@@ -293,8 +307,9 @@ class HourBook[K, T]:
     known: dict[str, float] | None = None
     # Whether the history before AOD's own counting has been written.
     seeded: bool = False
-    # While a seed is on its way (not saved): each series' last row in it.
-    awaited: dict[K, datetime] | None = None
+    # While a seed is on its way (not saved): each series' last row in it,
+    # as its hour and the running sum.
+    awaited: dict[K, tuple[datetime, float]] | None = None
 
     @property
     def ready(self) -> bool:
@@ -441,14 +456,9 @@ class HourBook[K, T]:
             for hour, totals in self.pending.items()
             if hour in late or not (in_progress is None or hour < in_progress)
         }
-        self._adopt(series, found, in_progress)
+        self._adopt(series, found)
 
-    def _adopt(
-        self,
-        series: Mapping[K, Series],
-        found: Mapping[K, Rows],
-        in_progress: datetime | None = None,
-    ) -> None:
+    def _adopt(self, series: Mapping[K, Series], found: Mapping[K, Rows]) -> None:
         """Carry on from the rows found, or from nothing where there are none."""
         self.sums = {
             **{k: total for k, total in (self.sums or {}).items() if k not in series},
@@ -457,11 +467,13 @@ class HourBook[K, T]:
         # Later than the hour in progress when a clock was ahead: hours then
         # wait for the analysis, which writes them among the rows there.
         self.last_written = max((max(rows) for rows in found.values()), default=None)
-        known = dict(self.known or {})
-        for key, rows in found.items():
-            if past := [h for h in rows if in_progress is None or h < in_progress]:
-                known[series[key].statistic_id] = max(past).timestamp()
-        self.known = known
+        self.known = {
+            **(self.known or {}),
+            **{
+                series[key].statistic_id: max(rows).timestamp()
+                for key, rows in found.items()
+            },
+        }
 
     async def async_replace(
         self,
@@ -481,23 +493,58 @@ class HourBook[K, T]:
         clear_series(hass, ids)
         self.known = {k: v for k, v in (self.known or {}).items() if k not in ids}
         self.sums = {k: v for k, v in (self.sums or {}).items() if k not in series}
-        _ = write_series(hass, series, hours, {}, skip_zero=skip_zero)
-        self.awaited = {}
-        for hour in sorted(hours):
-            for key, value in hours[hour].items():
-                if key in series and not (skip_zero and value == 0):
-                    self.awaited[key] = hour
+        sums = write_series(hass, series, hours, {}, skip_zero=skip_zero)
+        self.awaited = {
+            key: (hour, sums[key])
+            for hour in sorted(hours)
+            for key, value in hours[hour].items()
+            if key in series and not (skip_zero and value == 0)
+        }
         written = sum(len(values) for values in hours.values())
         found = await self.async_read_back(hass, series, written)
         return found is not None and self.landed(series, found)
 
+    async def async_fill_in(
+        self,
+        hass: HomeAssistant,
+        key: K,
+        spec: Series,
+        hours: Mapping[datetime, float],
+    ) -> None:
+        """Add hours from before a series' first row, keeping its own rows.
+
+        The rows are written again whole, in one go, so their sums still add
+        up; nothing is cleared, so nothing can be lost.
+        """
+        rows = await get_instance(hass).async_add_executor_job(
+            _newest_rows, hass, spec.statistic_id, datetime.fromtimestamp(0, tz=UTC)
+        )
+        first = min(rows, default=None)
+        held = {hour: value for hour, (value, _sum) in rows.items()}
+        earlier = {
+            hour: value
+            for hour, value in hours.items()
+            if (first is None or hour <= first) and value > held.get(hour, 0.0)
+        }
+        # That many rows go back further than any seed.
+        if earlier and len(rows) < _MANY_ROWS:
+            every = {hour: {key: value} for hour, value in (held | earlier).items()}
+            self.sums = {
+                **(self.sums or {}),
+                **write_series(hass, {key: spec}, every, {}),
+            }
+
     def landed(self, series: Mapping[K, Series], found: Mapping[K, Rows]) -> bool:
         """Whether the seed last written is there, up to its last rows."""
-        if self.awaited is None or any(
-            key in series and (key not in found or max(found[key]) != hour)
-            for key, hour in self.awaited.items()
-        ):
+        if self.awaited is None:
             return False
+        for key, (hour, total) in self.awaited.items():
+            rows = found.get(key, {})
+            if key in series and not (
+                hour == max(rows, default=None)
+                and math.isclose(rows[hour][1], total, abs_tol=0.01)
+            ):
+                return False
         last = self.last_written
         self._adopt(
             {k: s for k, s in series.items() if k in self.awaited},

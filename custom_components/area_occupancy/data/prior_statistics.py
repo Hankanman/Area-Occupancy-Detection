@@ -144,6 +144,17 @@ def recorder_ready(hass: HomeAssistant) -> bool:
     return "recorder" in hass.config.components
 
 
+def warn_lost(area_name: str, what: str) -> None:
+    """Say that statistics vanished; once, as the area is then seeded again."""
+    _LOGGER.warning(
+        "Statistics of %s in area %s are missing from the recorder (cleared in "
+        "Developer tools, say, or its database was replaced); learning again "
+        "from the recorder's history",
+        what,
+        area_name,
+    )
+
+
 @dataclass
 class AreaSeries(HourBook[str, HourTotals]):
     """One area's statistics state."""
@@ -291,12 +302,10 @@ class PriorStatistics:
         # Every hour has a row in all of an area's series, so one without
         # any beside the others was lost, or never written.
         partial = bool(found) and len(found) < len(spec)
-        if (
-            series.unfinished
-            or partial
-            or series.never_seeded(found)
-            or series.lost(spec, found)
-        ):
+        lost = partial or series.never_seeded(found) or bool(series.lost(spec, found))
+        if lost and series.seeded:
+            warn_lost(area_name, "the prior")
+        if series.unfinished or lost:
             await self._async_seed(series, area_name, stat_key, now, seed)
             return
         # Statistics exist, so the area was seeded, even if the Store that

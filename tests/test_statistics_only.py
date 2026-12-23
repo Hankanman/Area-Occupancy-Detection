@@ -288,6 +288,32 @@ async def test_finishing_the_seed_marks_the_upgrade_done(
     assert _exists(path)
 
 
+async def test_a_seed_found_by_a_later_analysis_finishes_the_upgrade(
+    coordinator: AreaOccupancyCoordinator, config_dir: Path
+) -> None:
+    """A slow recorder: that analysis reads no seed, so it has no source.
+
+    Left unfinished, the next start would restore the old database's values.
+    """
+    area_name = coordinator.get_area_names()[0]
+    sensor = _a_learnable_binary_sensor(coordinator.get_area(area_name))
+    await coordinator.hass.async_add_executor_job(
+        _write_old_database, coordinator, area_name, sensor
+    )
+    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
+    await coordinator._async_restore_learned_state()
+    with patch.object(coordinator, "statistics_seeded", return_value=False):
+        await coordinator.async_finish_seeding()
+    assert coordinator._seed_source is None
+
+    with patch.object(coordinator, "statistics_seeded", return_value=True):
+        await coordinator.async_finish_seeding()
+    assert coordinator.learned_state.migrated is True
+    again = LearnedState(coordinator.hass, coordinator.entry_id)
+    await again.async_load()
+    assert again.migrated is True
+
+
 def test_the_runtime_never_reads_a_coordinator_database() -> None:
     """Only ``db/`` and the seed may touch a database.
 

@@ -2304,15 +2304,11 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         old database's copy; from then on, anything new seeds from the
         recorder, and the old file is never needed again. Until then (the
         recorder wasn't ready for an area, say), the next analysis copies
-        it afresh, so it is caught up to that analysis's time.
+        it afresh, so it is caught up to that analysis's time. A seed the
+        recorder was slow to write is only found there by a later analysis,
+        which may not have needed a source itself.
         """
-        if self._seed_source is None:
-            return
-        if (
-            not self.learned_state.migrated
-            and isinstance(self._seed_source, database_seed.SeedSource)
-            and self.statistics_seeded()
-        ):
+        if not self.learned_state.migrated and self.statistics_seeded():
             self.learned_state.migrated = True
             try:
                 await self.learned_state.async_save()
@@ -2321,9 +2317,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # copy is deleted all the same.
                 _LOGGER.warning("Could not save the learned state: %s", err)
             _LOGGER.info(
-                "Statistics seeded from the old database for areas: %s. "
-                "Learning now runs on statistics alone; the database file "
-                "is left as it was",
+                "Statistics seeded for areas: %s. Learning now runs on "
+                "statistics alone; the database file is left as it was",
                 format_area_names(self),
             )
         await self.async_close_seed_source()

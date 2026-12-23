@@ -74,7 +74,9 @@ when the seed is needed.
 
 A sensor added to an area that is already seeded is seeded on its own: its
 hours aren't written until then, and it keeps its last (or default)
-likelihoods meanwhile.
+likelihoods meanwhile. If its history goes back further than the area's own
+occupied time (2026.12.1 to 2026.12.3 only began to count that when the area
+was added), the area's missing hours are added from the same seed.
 
 ## Interruptions
 
@@ -89,7 +91,8 @@ wrong (#1051):
   change in the running sum, so an old total can't land in one hour. A
   series that had rows and has none is noticed at the next analysis: the
   area (or, for a sensor's series, just that sensor) is seeded again from
-  the recorder's history. An area that never had any rows isn't.
+  the recorder's history, and one warning in the log names it. An area that
+  never had any rows isn't.
 - **Purging an area.** The area is marked as unfinished, so its next seed
   replaces whatever rows are there, even if the clearing never ran.
 - **A stop during a seed.** A seed is marked as unfinished before it is
@@ -102,12 +105,15 @@ wrong (#1051):
   alone, and replaced if that hour comes.
 - **A failed or slow write.** The hour is written again at the next
   analysis. Every wait for the recorder has a limit, longer for a large
-  seed.
+  seed. After one runs out, nothing waits again until the recorder has
+  caught up, so a blocked one holds an analysis up once, not for every area.
 - **A restart around the hour.** The completed hour is in the Store, so it
   isn't lost.
 
 Up to ten minutes of counting can still be lost in a crash, as the Stores
-are saved that often.
+are saved that often. And a seed made in the minutes a clock is wrong by days
+misses the part of the recorder's history it can't reach from there; live
+counting fills in from then on.
 
 ## Renaming an area
 
