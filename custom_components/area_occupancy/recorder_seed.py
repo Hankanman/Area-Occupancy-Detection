@@ -212,26 +212,28 @@ def state_rows(
     states: Sequence[tuple[datetime, str]],
     end: datetime,
     active_states: frozenset[str] | set[str],
+    longest_seconds: float | None = None,
 ) -> list[Row]:
     """One sensor's recorded states as ``(state, start, end)`` rows.
 
     Each state runs to the next one, the last to ``end``. Time without a
     usable state (unavailable, unknown) is left out, as is a blink of under
     ``MIN_INTERVAL_SECONDS`` in an inactive state; an active stretch counts
-    for at most ``MAX_INTERVAL_SECONDS``.
+    for at most ``longest_seconds``.
     """
-    cap = timedelta(seconds=MAX_INTERVAL_SECONDS)
     shortest = timedelta(seconds=MIN_INTERVAL_SECONDS)
     rows: list[Row] = []
     for index, (at, state) in enumerate(states):
         until = states[index + 1][0] if index + 1 < len(states) else end
         if is_active_state(state, active_states):
-            # Capped before merging too: a state repeated after the cap (a
+            # Capped before merging: a state repeated after the cap (a
             # restart records it again) is fresh evidence.
-            rows.append((state, at, min(until, at + cap)))
+            if longest_seconds is not None:
+                until = min(until, at + timedelta(seconds=longest_seconds))
+            rows.append((state, at, until))
         elif is_valid_state(state) and until - at >= shortest:
             rows.append((state, at, until))
-    return coalesce_state_rows(rows, active_states)
+    return coalesce_state_rows(rows, active_states, cap_seconds=longest_seconds)
 
 
 def numeric_samples(
@@ -366,7 +368,13 @@ class RecorderSeed:
 
     # Everything below runs in the recorder's executor.
 
-    def _rows(self, entity_id: str, end: datetime) -> list[Row]:
+    def _rows(self, entity_id: str, end: datetime) -> tuple[list[Row], list[Row]]:
+        """One sensor's rows: as recorded, and as evidence of occupancy.
+
+        Evidence stops after ``MAX_INTERVAL_SECONDS``: a sensor on for longer
+        is more likely stuck. What a sensor is learned from isn't capped, as
+        it isn't live: a door can stand open for days.
+        """
         states = _read_states(
             self._coordinator.hass,
             entity_id,
@@ -375,7 +383,10 @@ class RecorderSeed:
             state_at_start=True,
         )
         active = entity_active_states(self._coordinator).get(entity_id) or {STATE_ON}
-        return state_rows(states, end, active)
+        return (
+            state_rows(states, end, active),
+            state_rows(states, end, active, MAX_INTERVAL_SECONDS),
+        )
 
     def _area(self, area_name: str, now: datetime) -> AreaHistory:
         """Read the area's occupancy sensors, once per analysis."""
@@ -393,7 +404,12 @@ class RecorderSeed:
             len(kinds),
             sorted(kinds),
         )
-        rows = {entity_id: self._rows(entity_id, now) for entity_id in kinds}
+        rows: dict[str, list[Row]] = {}
+        media: dict[str, list[Row]] = {}
+        for entity_id, kind in kinds.items():
+            recorded, rows[entity_id] = self._rows(entity_id, now)
+            if kind is InputType.MEDIA:
+                media[entity_id] = recorded
         motion: dict[str, list[Span]] = {}
         present: list[Span] = []
         for entity_id, kind in kinds.items():
@@ -443,7 +459,7 @@ class RecorderSeed:
                 ],
                 timedelta(seconds=OBSERVED_GAP_TOLERANCE_SECONDS),
             ),
-            media={e: r for e, r in rows.items() if kinds[e] is InputType.MEDIA},
+            media=media,
         )
         self._areas[area_name] = history
         return history
@@ -480,7 +496,7 @@ class RecorderSeed:
             for entity_id, active_states in binary.items():
                 rows = area.media.get(entity_id)
                 if rows is None:
-                    rows = self._rows(entity_id, end)
+                    rows, _ = self._rows(entity_id, end)
                 active = [
                     (start, end)
                     for state, start, end in rows

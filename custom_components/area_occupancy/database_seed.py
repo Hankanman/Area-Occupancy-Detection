@@ -40,7 +40,6 @@ from .data.occupancy_statistics import hour_start
 from .data.transition_shadow import Counts
 from .db.correlation import convert_hourly_aggregates_to_samples
 from .db.transitions import load_adjacency_snapshot, record_transitions_for_entry
-from .db.utils import get_occupied_intervals_for_analysis
 from .recorder_seed import PriorSeed, SensorSeed, prior_hours, sensor_hours, zone_hours
 from .time_utils import ensure_utc_datetime, from_db_utc, to_db_utc
 from .utils import map_binary_state_to_semantic
@@ -374,7 +373,13 @@ def read_sensor_history(
     """
     entry_id = db.coordinator.entry_id
     start = now - timedelta(days=LIKELIHOOD_WINDOW_DAYS)
-    occupied = get_occupied_intervals_for_analysis(db, area_name, start, now)
+    # From the sensors' own rows: the old analysis kept these spans in a cache,
+    # but that is only as fresh as its last run and gone for a purged area.
+    occupied = [
+        (max(begin, start), min(end, now))
+        for begin, end in db.get_occupied_intervals(area_name, start)
+        if begin < now and end > start
+    ]
     binary_history: dict[str, tuple[list[Span], list[Span]]] = {}
     numeric_history: dict[str, list[tuple[datetime, float]]] = {}
     raw_cutoff = max(start, now - timedelta(days=RETENTION_RAW_NUMERIC_SAMPLES_DAYS))

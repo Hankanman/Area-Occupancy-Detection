@@ -62,24 +62,28 @@ def test_seeded_likelihoods_equal_the_databases(
     active = subtract_intervals(candidate, subtract_intervals(candidate, reported))
     db = coordinator.db
     area_name = coordinator.get_area_names()[0]
+    area = coordinator.areas[area_name]
+    motion = area.config.sensors.motion[0]
+    area.config.sensors.motion_timeout = 0
     db.save_area_data(area_name)
-    db.save_occupied_intervals_cache(area_name, occupied, "motion_sensors")
+    db.save_entity_data()
     entry_id = coordinator.entry_id
 
     def busy(at: datetime) -> bool:
         return any(s <= at < e for s, e in occupied)
 
     with db.get_session() as session:
-        for spans, state in (
-            (active, "on"),
-            (subtract_intervals(reported, active), "off"),
+        for entity_id, spans, state in (
+            (motion, occupied, "on"),
+            (DOOR, active, "on"),
+            (DOOR, subtract_intervals(reported, active), "off"),
         ):
             for s, e in spans:
                 session.add(
                     db.Intervals(
                         entry_id=entry_id,
                         area_name=area_name,
-                        entity_id=DOOR,
+                        entity_id=entity_id,
                         start_time=s,
                         end_time=e,
                         state=state,
@@ -117,6 +121,9 @@ def test_seeded_likelihoods_equal_the_databases(
             hour += timedelta(hours=1)
         session.commit()
 
+    # The old analysis read these spans from its cache; the seed doesn't.
+    spans = db.get_occupied_intervals(area_name, start)
+    db.save_occupied_intervals_cache(area_name, spans, "motion_sensors")
     db_binary = analyze_binary_likelihoods(
         db, area_name, DOOR, 30, active_states=["on"]
     )
