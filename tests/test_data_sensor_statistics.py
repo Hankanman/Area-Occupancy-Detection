@@ -484,6 +484,134 @@ async def test_a_half_seeded_sensor_that_is_renamed_is_seeded_again(
     assert results[new_id]["sample_count"] == expected[CO2]["sample_count"]
 
 
+def _numeric_history(sensors: LearnableSensors) -> Seeded:
+    """The CO2 history, for each numeric sensor asked for."""
+    hours, current = _history()
+    return {
+        hour: SensorHours(
+            row.occupied, row.binary, dict.fromkeys(sensors.numeric, row.numeric[CO2])
+        )
+        for hour, row in hours.items()
+    }, current
+
+
+async def _sample_counts(
+    stats: SensorStatistics, sensors: LearnableSensors
+) -> dict[str, int]:
+    results = await stats.async_likelihoods("Lounge", "lounge", sensors, NOW)
+    assert results is not None
+    return {e: results[e]["sample_count"] for e in sensors.numeric if e in results}
+
+
+FULL = likelihoods_from_hours(*_history(), SENSORS, NOW)[CO2]["sample_count"]
+NEW_ID = "sensor.co2_lounge"
+HUMIDITY = "sensor.humidity"
+
+
+def _with(*numeric: str) -> LearnableSensors:
+    return LearnableSensors(binary={DOOR: ["on"]}, numeric=list(numeric))
+
+
+async def test_a_slow_write_marks_only_what_it_wrote_as_seeded(
+    recorder_mock: Recorder, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One of two new sensors is renamed while their history loads (#721)."""
+    stats = SensorStatistics(hass, "entry")
+
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
+        if CO2 in sensors.numeric:
+            await stats.async_rename_entity("Lounge", "lounge", CO2, NEW_ID)
+        return _numeric_history(sensors)
+
+    await stats.async_prepare("Lounge", "lounge", _with(), NOW, seed)
+    await async_wait_recording_done(hass)
+    # The humidity's write is only seen at the next analysis.
+    with monkeypatch.context() as patched:
+        patched.setattr(store.HourBook, "landed", lambda *_: False)
+        await stats.async_prepare("Lounge", "lounge", _with(CO2, HUMIDITY), NOW, seed)
+    await async_wait_recording_done(hass)
+    area = stats.area("Lounge")
+    assert area is not None
+    assert area.awaited is not None
+
+    renamed = _with(NEW_ID, HUMIDITY)
+    await stats.async_prepare("Lounge", "lounge", renamed, NOW, seed)
+    await async_wait_recording_done(hass)
+
+    assert await _sample_counts(stats, renamed) == {NEW_ID: FULL, HUMIDITY: FULL}
+    assert area.unfinished == set()
+
+
+async def _half_seeded(hass: HomeAssistant, stats: SensorStatistics, id_: str) -> None:
+    """Leave three days of a sensor's history, and the mark for the rest."""
+    series = {
+        key: spec
+        for key, spec in series_for("lounge", "Lounge", [], [id_]).items()
+        if key[0] == id_
+    }
+    hours, _ = _history()
+    _ = store.write_series(
+        hass,
+        series,
+        {
+            hour: {
+                (id_, "occupied_count"): float(row.numeric[CO2].occupied_count),
+                (id_, "empty_count"): float(row.numeric[CO2].empty_count),
+            }
+            for hour, row in hours.items()
+            if hour < min(hours) + timedelta(days=3)
+        },
+        {},
+        skip_zero=True,
+    )
+    await async_wait_recording_done(hass)
+    area = stats.area("Lounge")
+    assert area is not None
+    area.unfinished = {id_}
+
+
+async def test_an_analysis_under_way_keeps_the_mark_of_a_renamed_sensor(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """It still asks for the old id, which must not cost the new one its mark."""
+    stats = SensorStatistics(hass, "entry")
+
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
+        return _numeric_history(sensors)
+
+    await stats.async_prepare("Lounge", "lounge", _with(), NOW, seed)
+    await async_wait_recording_done(hass)
+    await _half_seeded(hass, stats, CO2)
+
+    await stats.async_rename_entity("Lounge", "lounge", CO2, NEW_ID)
+    for sensors in (_with(CO2), _with(NEW_ID)):
+        await stats.async_prepare("Lounge", "lounge", sensors, NOW, seed)
+        await async_wait_recording_done(hass)
+
+    assert await _sample_counts(stats, _with(NEW_ID)) == {NEW_ID: FULL}
+
+
+async def test_a_half_seeded_sensor_away_for_a_while_is_seeded_again(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Another sensor seeded meanwhile doesn't take its mark."""
+    stats = SensorStatistics(hass, "entry")
+
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
+        return _numeric_history(sensors)
+
+    await stats.async_prepare("Lounge", "lounge", _with(), NOW, seed)
+    await async_wait_recording_done(hass)
+    await _half_seeded(hass, stats, CO2)
+
+    both = _with(CO2, HUMIDITY)
+    for sensors in (_with(HUMIDITY), both):
+        await stats.async_prepare("Lounge", "lounge", sensors, NOW, seed)
+        await async_wait_recording_done(hass)
+
+    assert await _sample_counts(stats, both) == {CO2: FULL, HUMIDITY: FULL}
+
+
 async def test_a_new_sensor_keeps_the_hour_that_ends_while_it_is_seeded(
     recorder_mock: Recorder, hass: HomeAssistant
 ) -> None:

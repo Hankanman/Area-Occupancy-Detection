@@ -336,6 +336,9 @@ class AreaSensors(HourBook[Key, SensorHours]):
     # current ids (WHOLE_AREA: all of the area's): whatever rows they have
     # get replaced.
     unfinished: set[str] = field(default_factory=set)
+    # Those the last seed written was for (not saved): what is noted as
+    # seeded once it lands.
+    written: set[str] = field(default_factory=set)
     # While new sensors are seeded (not saved): the hours the live totals
     # completed, whose new sensors' share the seed then writes.
     rolled: dict[datetime, SensorHours] | None = None
@@ -506,7 +509,9 @@ class SensorStatistics:
         if found is None or self._areas.get(area_name) is not state:
             return
         if state.unfinished and state.landed(series, found):
-            await self._async_seeded(state, area_name, stat_key, state.unfinished)
+            await self._async_seeded(
+                state, area_name, stat_key, state.unfinished & state.written
+            )
             if self._areas.get(area_name) is not state:
                 return
         lost = {e for e, _kind in state.lost(series, found)}
@@ -573,7 +578,9 @@ class SensorStatistics:
         # The live totals at the seed's cut-off, and the hours they complete
         # while it loads: the area writes those without the new sensors.
         before = state.accumulator.snapshot()
-        state.unfinished = set(new)
+        # Beside any marked before: one renamed since this analysis began, or
+        # out of the area for now.
+        state.unfinished = state.unfinished | new
         state.rolled = {}
         try:
             hours, current = await seed(now, subset_of(new))
@@ -614,6 +621,7 @@ class SensorStatistics:
             hour: {k: v for k, v in _values(_only(row, new)).items() if k != _AREA_KEY}
             for hour, row in merged.items()
         }
+        state.written = set(new)
         if not await state.async_replace(self.hass, series, values, skip_zero=True):
             _warn_not_landed(area_name)
             return
@@ -671,6 +679,7 @@ class SensorStatistics:
         )
         state.sensors = {*sensors.binary, *sensors.numeric}
         state.pending = {}
+        state.written = {WHOLE_AREA}
         if not await state.async_replace(
             self.hass,
             series_for(stat_key, area_name, list(sensors.binary), sensors.numeric),
@@ -793,6 +802,9 @@ class SensorStatistics:
                 if old in numeric:
                     numeric[new] = numeric.pop(old)
                 state.pending[hour] = SensorHours(row.occupied, binary, numeric)
+            if new in state.unfinished:
+                # The rows are under the new id now, and so must the mark be.
+                await self.async_save()
 
     def remove(self, area_name: str, stat_key: str, entity_ids: Sequence[str]) -> None:
         """Forget an area and delete its sensor statistics."""
