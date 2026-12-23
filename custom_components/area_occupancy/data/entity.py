@@ -895,8 +895,10 @@ class Entity:
             if current_evidence and not press_recorded:
                 # FALSE→TRUE transition.
                 self.decay.stop_decay()
-            elif not was_stuck:  # TRUE→FALSE transition
-                # Evidence lost - start decay (after the PIR timeout, if any)
+            elif not was_stuck and self.type.input_type != InputType.BUTTON:
+                # TRUE→FALSE transition: evidence lost - start decay (after
+                # the PIR timeout, if any). A button's fade was scheduled by
+                # its press; the pulse's end may only be noticed long after.
                 self.decay.start_decay(delay=self.decay_delay)
         elif (
             current_evidence

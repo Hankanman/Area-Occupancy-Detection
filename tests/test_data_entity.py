@@ -6,6 +6,7 @@ import math
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 
 from custom_components.area_occupancy.const import (
@@ -633,6 +634,34 @@ class TestEntityPropertiesAndMethods:
 
         assert entity.evidence is True
         assert entity.decay.decay_start == pressed + timedelta(seconds=600)
+
+    @pytest.mark.parametrize("later", ["unavailable", "ignored press"])
+    def test_a_faded_press_does_not_fade_again(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        freezer: FrozenDateTimeFactory,
+        later: str,
+    ) -> None:
+        """The pulse's end, noticed after the fade, is not evidence just lost."""
+        entity = create_test_entity(
+            entity_type=EntityType(InputType.BUTTON), coordinator=coordinator
+        )
+        state = Mock(state=dt_util.utcnow().isoformat())
+        _set_states_get(coordinator.hass, lambda _: state)
+        assert entity.has_new_evidence() is True
+        freezer.tick(timedelta(hours=6))
+        assert entity.decay.tick() == 0.0
+        assert entity.decay.is_decaying is False
+
+        state.state = (
+            STATE_UNAVAILABLE
+            if later == "unavailable"
+            else dt_util.utcnow().isoformat()
+        )
+        entity.has_new_evidence(count_button_press=False)
+
+        assert entity.evidence is False
+        assert entity.decay.is_decaying is False
 
     def test_has_new_evidence_transitions(
         self, coordinator: AreaOccupancyCoordinator
