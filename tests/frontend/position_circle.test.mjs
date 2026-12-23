@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { layoutCarried } from "../../custom_components/area_occupancy/frontend/panel/floor-plan-carried.js";
 import { DRAWN_LAYERS } from "../../custom_components/area_occupancy/frontend/panel/floor-plan-drawn.js";
 import { placementsLayer } from "../../custom_components/area_occupancy/frontend/panel/floor-plan-placements.js";
-import { drawPositions, positionsLayer, positionsLegend, unwatchPositions } from "../../custom_components/area_occupancy/frontend/panel/floor-plan-position.js";
+import { drawPositions, nameSpot, positionsLayer, positionsLegend, unwatchPositions } from "../../custom_components/area_occupancy/frontend/panel/floor-plan-position.js";
 import { receiverNote, sensorsNote } from "../../custom_components/area_occupancy/frontend/panel/placement-edit.js";
 
 globalThis.CSS ??= { escape: (s) => String(s) };
@@ -213,4 +213,11 @@ test("unticking every carried device ends the subscription", async () => {
   layoutCarried(el);
   await Promise.resolve();
   assert.equal(sent.stopped, 1);
+});
+
+test("a name never crosses the notch of a U-shaped room", () => {
+  const room = [[0, 0], [300, 0], [300, 200], [170, 200], [170, 40], [130, 40], [130, 200], [0, 200]];
+  // Its corners would all be in the two arms.
+  assert.equal(nameSpot("Ten letter", [150, 190], 20, room, [], 1), null);
+  assert.deepEqual(nameSpot("Ten letter", [60, 100], 40, room, [], 1), [60, 74]);
 });

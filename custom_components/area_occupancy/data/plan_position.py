@@ -189,6 +189,48 @@ def _how_far_out(
     return _from_edge(outline, x, z) if cost < inside - _CLEARLY else 0.0
 
 
+def _simplified(
+    corners: Sequence[Sequence[float]], tolerance: float
+) -> list[Sequence[float]]:
+    """The outline without the corners that move it less than ``tolerance``.
+
+    Ramer-Douglas-Peucker, from the first corner and the one furthest off.
+    """
+    ring = [*corners, corners[0]]
+    far = max(range(len(corners)), key=lambda i: math.dist(ring[0], ring[i]))
+    kept = {0, far}
+    spans = [(0, far), (far, len(corners))]
+    while spans:
+        start, end = spans.pop()
+        if end - start < 2:
+            continue
+        (ax, az), (bx, bz) = ring[start][:2], ring[end][:2]
+        length = (bx - ax) ** 2 + (bz - az) ** 2
+        off, corner = 0.0, start
+        for i in range(start + 1, end):
+            x, z = ring[i][0], ring[i][1]
+            along = ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / (length or 1.0)
+            along = min(max(along, 0.0), 1.0)
+            gap = math.hypot(x - ax - along * (bx - ax), z - az - along * (bz - az))
+            if gap > off:
+                off, corner = gap, i
+        if off > tolerance:
+            kept.add(corner)
+            spans += [(start, corner), (corner, end)]
+    return [corners[i] for i in sorted(kept)]
+
+
+def _thinned(outline: Sequence[Sequence[float]]) -> Sequence[Sequence[float]]:
+    """The room's outline with few enough corners, and still its shape."""
+    tolerance = _FINEST / 4
+    while len(outline) > _MAX_CORNERS:
+        fewer = _simplified(outline, tolerance)
+        if len(fewer) < 3:
+            break
+        outline, tolerance = fewer, tolerance * 2
+    return outline
+
+
 def estimate(
     readings: Sequence[Reading],
     outline: Sequence[Sequence[float]],
@@ -204,7 +246,7 @@ def estimate(
     when the distances point outside it. ``shown`` is for a device that has a
     circle now, which is let go less readily.
     """
-    outline = outline[:: math.ceil(len(outline) / _MAX_CORNERS) or 1]
+    outline = _thinned(outline)
     usable = [
         r
         for r in readings

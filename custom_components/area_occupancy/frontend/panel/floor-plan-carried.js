@@ -4,7 +4,7 @@
 // guess at where in it is floor-plan-position.js's circle). The plan says who carries what (`plan.carried`); where each one is
 // comes from its Area sensor's live state.
 
-import { places, within } from "./floor-plan-labels.js";
+import { places, walled, within } from "./floor-plan-labels.js";
 import { drawPositions, unwatchPositions } from "./floor-plan-position.js";
 import { moreInfo } from "./live-actions.js";
 import { placeOpenings } from "./plan-geometry.js";
@@ -42,20 +42,6 @@ export function carriedAway(devices, drawn) {
   const lost = devices.filter((d) => !d.areaId).map((d) => d.name);
   const off = devices.filter((d) => d.areaId && !drawn.has(d.areaId)).map((d) => `${d.name} (${d.area})`);
   return [lost.length && `Not found: ${lost.join(", ")}`, off.length && `Not on the plan: ${off.join(", ")}`].filter(Boolean).join(" · ");
-}
-
-/** Whether a wall runs through a box: its corners alone miss a U's notch. */
-function walled(points, [x0, y0, x1, y1]) {
-  return points.some(([ax, ay], i) => {
-    const [bx, by] = points[(i + 1) % points.length];
-    let [from, to] = [0, 1];
-    for (const [p, q] of [[ax - bx, ax - x0], [bx - ax, x1 - ax], [ay - by, ay - y0], [by - ay, y1 - ay]]) {
-      if (p === 0 && q <= 0) return false;
-      if (p < 0) from = Math.max(from, q / p);
-      else if (p > 0) to = Math.min(to, q / p);
-    }
-    return from < to;
-  });
 }
 
 const over = ([x, y], w, h, b) => x - w / 2 < b.x1 && x + w / 2 > b.x0 && y - h / 2 < b.y1 && y + h / 2 > b.y0;

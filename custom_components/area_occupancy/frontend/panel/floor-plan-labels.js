@@ -39,6 +39,20 @@ export function places(points, [w, h], step, far) {
   return spots.sort((a, b) => far(a) - far(b));
 }
 
+/** Whether a wall runs through a box: its corners alone miss a U's notch. */
+export function walled(points, [x0, y0, x1, y1]) {
+  return points.some(([ax, ay], i) => {
+    const [bx, by] = points[(i + 1) % points.length];
+    let [from, to] = [0, 1];
+    for (const [p, q] of [[ax - bx, ax - x0], [bx - ax, x1 - ax], [ay - by, ay - y0], [by - ay, y1 - ay]]) {
+      if (p === 0 && q <= 0) return false;
+      if (p < 0) from = Math.max(from, q / p);
+      else if (p > 0) to = Math.min(to, q / p);
+    }
+    return from < to;
+  });
+}
+
 export const within = ([x, y], w, h, points) =>
   [-1, 1].every((i) => [-1, 1].every((j) => inside([x + (i * w) / 2, y + (j * h) / 2], points)));
 

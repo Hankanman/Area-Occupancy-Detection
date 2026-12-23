@@ -157,6 +157,13 @@ def test_an_outline_with_very_many_corners_is_thinned(
     assert sizes and max(sizes) <= 64
 
 
+def test_thinning_keeps_the_rooms_shape() -> None:
+    """A long wall drawn in many short pieces: the far corner stays."""
+    wall = [[0.2 * i, 0.0] for i in range(65)]
+    thinned = plan_position._thinned([*wall, [6.4, 8.0]])  # noqa: SLF001
+    assert thinned == [[0.0, 0.0], [12.8, 0.0], [6.4, 8.0]]
+
+
 def test_a_very_large_room_still_answers(monkeypatch: pytest.MonkeyPatch) -> None:
     """Its grid has no point as close outside it as the check looks (#1077)."""
     monkeypatch.setattr(plan_position, "_NO_BETTER", math.inf)

@@ -314,6 +314,8 @@ There is no circle, and the marker is as before, when:
 
 So that it doesn't come and go as the distances wobble, a circle is kept more readily than it is started, and stays for up to 30 seconds after the distances last supported it. That means one can still be shown for half a minute after the fresh distances stop. It goes at once when Bermuda's room changes.
 
+The circle only says where in **Bermuda's room** the device may be, not whether it's in that room. While Bermuda still names a room someone has just left, the circle usually stays there with the marker.
+
 Bermuda's room always wins: the circle is only ever looked for inside it. A device just the other side of a wall can still be given one. You see a circle only if you can see the device's **Area** sensor.
 
 #### How far out it is

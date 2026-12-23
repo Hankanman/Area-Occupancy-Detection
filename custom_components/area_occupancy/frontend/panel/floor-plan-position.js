@@ -5,7 +5,7 @@
 // Never a dot: the answer is often well out. The server works it out and pushes it (panel_position.py). It is drawn only for a marker that is
 // on show, in the room that marker is in, and takes no taps.
 
-import { within } from "./floor-plan-labels.js";
+import { walled, within } from "./floor-plan-labels.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
 import { pathOf } from "./plan-geometry.js";
 
@@ -74,7 +74,7 @@ function taken(plan, unzoom) {
  * Clear floor for a name, near the top or bottom of its circle and wholly in
  * the room; null when there is none. What it takes is added to `blocked`.
  */
-function nameSpot(name, [cx, cy], r, points, blocked, unzoom) {
+export function nameSpot(name, [cx, cy], r, points, blocked, unzoom) {
   // At 11 px: about 6.5 a letter, an em for CJK and emoji.
   const w = [...name].reduce((sum, c) => sum + (c.codePointAt(0) < 0x2000 ? 6.5 : 11), 6) * unzoom;
   const h = 14 * unzoom;
@@ -83,7 +83,7 @@ function nameSpot(name, [cx, cy], r, points, blocked, unzoom) {
   for (const y of heights) {
     for (const x of [cx, cx - r / 2, cx + r / 2]) {
       const spot = box(x, y, w, h);
-      if (!within([x, y], w + 4 * unzoom, h, points) || blocked.some((b) => overlap(spot, b))) continue;
+      if (!within([x, y], w + 4 * unzoom, h, points) || walled(points, [spot.x0, spot.y0, spot.x1, spot.y1]) || blocked.some((b) => overlap(spot, b))) continue;
       blocked.push(spot);
       return [x, y];
     }
