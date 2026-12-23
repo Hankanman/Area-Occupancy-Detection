@@ -80,6 +80,13 @@ test("missing is what has nothing on the plan, or on its way", () => {
   assert.deepEqual(missingReceivers(data).map((r) => r.device_id), ["d7", "d8"]);
   assert.deepEqual(missingReceivers(data, [{ device: { device_id: "d7" } }]).map((r) => r.device_id), ["d8"]);
   assert.deepEqual(missingReceivers(DATA), []);
+  // A part of it isn't it, unless the backend says so.
+  const part = { ...PIR, id: "p7", device_id: "d7", entity_id: "sensor.probe" };
+  const ids = (placement) => missingReceivers({ ...data, placements: [PIR, placement] }).map((r) => r.device_id);
+  assert.deepEqual(ids(part), ["d7", "d8"]);
+  assert.deepEqual(ids({ ...part, receiver: "d7" }), ["d8"]);
+  assert.deepEqual(ids({ ...part, device_id: "other", receiver: "d7" }), ["d8"]);
+  assert.deepEqual(ids({ ...part, entity_id: null }), ["d8"]);
 });
 
 const listing = (more) => {
@@ -117,6 +124,8 @@ test("it's marked while placing only, and keeps its live state", () => {
   const data = { placements: [{ ...PIR, bermuda_problem: WRONG }] };
   const html = (devices) => placementsLayer.html({ _plan: data, devices }, view);
   assert.match(html(true), /class="device warn"/);
+  assert.match(html(true), /aria-label="[^"]*Bermuda goes by the area/);
+  assert.doesNotMatch(html(false), /Bermuda/);
   assert.doesNotMatch(html(false), /warn|gone/);
   assert.doesNotMatch(html(true), /gone/);
 });

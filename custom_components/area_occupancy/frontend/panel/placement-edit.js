@@ -91,7 +91,9 @@ export function describe(placement) {
 
 /** Bermuda's receivers with nothing of theirs on the plan, or on its way. */
 export function missingReceivers(data, placing = []) {
-  const on = new Set([...(data.placements || []).map((p) => p.device_id), ...placing.map((entry) => entry.device.device_id)]);
+  // `receiver` is the backend's word for it; one just placed hasn't got it yet.
+  const held = (data.placements || []).map((p) => p.receiver ?? (p.entity_id ? null : p.device_id));
+  const on = new Set([...held, ...placing.map((entry) => entry.device.device_id)]);
   return (data.receivers || []).filter((r) => !on.has(r.device_id));
 }
 

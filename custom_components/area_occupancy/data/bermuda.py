@@ -196,10 +196,16 @@ def bermuda_receivers(
     (``proxies``, with its stand-in devices in ``shadows``); any other is left
     out rather than guessed.
     """
+    off = {
+        entry.entry_id
+        for entry in hass.config_entries.async_entries(BERMUDA_PLATFORM)
+        if entry.disabled_by
+    }
     addresses = {
         match[1]
         for entry in er.async_get(hass).entities.values()
         if entry.platform == BERMUDA_PLATFORM
+        and entry.config_entry_id not in off
         and entry.domain == "sensor"
         and (match := _SCANNER_RANGE.fullmatch(entry.unique_id))
     }
