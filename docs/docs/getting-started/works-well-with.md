@@ -90,6 +90,8 @@ Each room then gets a [Carried devices](../features/entities.md#primary-entities
 
 The [floor plan](../features/floor-plan.md#carried-devices) also shows each ticked device in the room it's in.
 
+The floor plan also points out [receivers](../features/floor-plan.md#bluetooth-receivers) that aren't on it, or whose area doesn't match where they're drawn.
+
 **A phone isn't a person.** It stays on the desk when its owner leaves. Tick only what people carry: a tag on keys, a pet or a suitcase says nothing about whether somebody is in the room.
 
 On versions without **Carried devices**, add the device's Area sensor to a room's **Custom Binary Sensors**, with the room's name as its active state. If you still do that, AOD leaves that device out of that room's Carried devices sensor, so it isn't counted twice.

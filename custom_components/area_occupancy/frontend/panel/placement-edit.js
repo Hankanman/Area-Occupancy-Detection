@@ -2,6 +2,7 @@
 // the icon to show, the tray's list, and where to put a device in a room.
 // Pure: no DOM, so it is tested under node.
 
+import { escape } from "./floor-plan-shared.js";
 import { bounds, contains, edgeDistance, labelPoint, polygonArea } from "./plan-geometry.js";
 
 /** Kind: its name, icon, the height usual for it, and whether it faces a way. */
@@ -84,8 +85,28 @@ export function mainEntity(hass, placement) {
 export function describe(placement) {
   // One that's gone has no name or kind left: its entity id, if it had one.
   const name = placement.name || (placement.orphaned ? placement.entity_id || "A removed device" : kindInfo(placement.kind).label);
-  const problem = placement.orphaned ? "No longer in Home Assistant" : placement.disabled ? "Disabled" : null;
+  const problem = placement.orphaned ? "No longer in Home Assistant" : placement.disabled ? "Disabled" : (placement.bermuda_problem ?? null);
   return { name, problem };
+}
+
+/** Bermuda's receivers with nothing of theirs on the plan, or on its way. */
+export function missingReceivers(data, placing = []) {
+  const on = new Set([...(data.placements || []).map((p) => p.device_id), ...placing.map((entry) => entry.device.device_id)]);
+  return (data.receivers || []).filter((r) => !on.has(r.device_id));
+}
+
+export const MISSING = "Bluetooth receivers not on the plan:";
+
+/**
+ * What another tool's plan lacks or has wrong for Bermuda, to be put right
+ * there or in Home Assistant: nothing is placed from here.
+ */
+export function receiverNote(data) {
+  const missing = missingReceivers(data).map((r) => r.name);
+  const wrong = (data.placements || [])
+    .filter((p) => p.bermuda_problem)
+    .map((p) => `<p class="secondary" slot="side">${escape(describe(p).name)}: ${escape(p.bermuda_problem)} <a href="/config/devices/device/${encodeURIComponent(p.device_id)}" data-navigate>Open its device page</a></p>`);
+  return (missing.length ? `<p class="secondary" slot="side">${MISSING} ${escape(missing.join(", "))}</p>` : "") + wrong.join("");
 }
 
 /** The plan's rooms with their floor's name, lowest floor first. */

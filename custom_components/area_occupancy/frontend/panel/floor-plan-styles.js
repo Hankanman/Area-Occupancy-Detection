@@ -456,7 +456,7 @@ svg.picture { pointer-events: none; }
   border-inline: calc(5px * var(--unzoom, 1)) solid transparent; border-block-start: calc(7px * var(--unzoom, 1)) solid var(--state-icon-color, #44739e); }
 /* A guessed position (auto-place) until somebody moves it or says it's right. */
 .device.estimated { border-style: dashed; }
-.device.gone { border-style: dashed; border-color: var(--warning-color, #ffa600); }
+.device.gone, .device.warn { border-style: dashed; border-color: var(--warning-color, #ffa600); }
 .device.gone .device-icon { color: var(--warning-color, #ffa600); }
 .devices.placing .device { cursor: grab; touch-action: none; }
 /* A finger's worth round each. */
