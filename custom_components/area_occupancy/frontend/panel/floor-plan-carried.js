@@ -1,0 +1,202 @@
+// The ticked carried devices on the drawn plan (#1076): a layer of it. Bermuda
+// knows which room a phone, watch or tag is in, not where in it, so each
+// room's devices sit together in a row under its name, never as a spot on the
+// floor. The plan says who carries what (`plan.carried`); where each one is
+// comes from its Area sensor's live state.
+
+import { places, within } from "./floor-plan-labels.js";
+import { moreInfo } from "./live-actions.js";
+import { placeOpenings } from "./plan-geometry.js";
+import { PX_PER_M, escape } from "./floor-plan-shared.js";
+
+const ICON = "mdi:cellphone-marker";
+// On screen (px): a marker's height with its air, the space between two, the
+// widest a marker gets, and "+2" or an icon alone.
+const HIGH = 28;
+const GAP = 6;
+const WIDEST = 130;
+const SMALL = 48;
+const STEP = 4;
+
+/** Each ticked device, and the area its sensor puts it in now (or none). */
+export function carriedNow(hass, carried = []) {
+  return carried.map((device) => {
+    const state = hass.states[device.area_sensor];
+    const attributes = state?.attributes ?? {};
+    const known = state && !["unavailable", "unknown"].includes(state.state) && !attributes.restored;
+    const areaId = (known && attributes.area_id) || null;
+    const owner = device.people.length === 1 ? hass.states[device.people[0]]?.attributes?.friendly_name : null;
+    const name = device.name || "Unknown device";
+    return { id: device.device_id, entity: device.area_sensor, name, label: owner || name, areaId, area: areaId && (hass.areas?.[areaId]?.name ?? state.state) };
+  });
+}
+
+/** What no marker can say: who can't be placed, and who is off the plan. */
+export function carriedAway(devices, drawn) {
+  const lost = devices.filter((d) => !d.areaId).map((d) => d.name);
+  const off = devices.filter((d) => d.areaId && !drawn.has(d.areaId)).map((d) => `${d.name} (${d.area})`);
+  return [lost.length && `Not found: ${lost.join(", ")}`, off.length && `Not on the plan: ${off.join(", ")}`].filter(Boolean).join(" · ");
+}
+
+/**
+ * The free place for a w by h row nearest `at`, wholly in the room, clear of
+ * the `blocked` boxes; up and down are tried before across. Null if none.
+ */
+export function carriedSpot(points, at, w, h, blocked, step = STEP) {
+  const free = ([x, y]) =>
+    within([x, y], w, h, points) && !blocked.some((b) => x - w / 2 < b.x1 && x + w / 2 > b.x0 && y - h / 2 < b.y1 && y + h / 2 > b.y0);
+  if (free(at)) return at;
+  return places(points, [w, h], step, ([x, y]) => Math.abs(y - at[1]) + 2 * Math.abs(x - at[0])).find(free) ?? null;
+}
+
+const wide = (device) => Math.min(WIDEST, Math.max(44, 34 + 7 * device.label.length));
+const box = (points) => {
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+};
+
+/** The floor a door needs: what its leaf sweeps, or a step either side of a gap. */
+function doorways({ floor, px, wall }) {
+  return placeOpenings(floor, wall)
+    .filter((o) => o.type !== "window")
+    .map((o) => {
+      const swings = o.type === "door" && o.style !== "passage";
+      const [near, far] = !swings ? [0.2, -o.depth - 0.2] : o.swing === "in" ? [o.width, -o.depth] : [0, -o.depth - o.width];
+      const corner = (along, into) => px([o.c[0] + o.u[0] * along + o.n[0] * into, o.c[1] + o.u[1] * along + o.n[1] * into]);
+      return box([-1, 1].flatMap((side) => [near, far].map((into) => corner((side * o.width) / 2, into))));
+    });
+}
+
+const marker = (d, short) =>
+  `<button type="button" class="carried" data-carried="${escape(d.id)}" data-entity="${escape(d.entity)}"
+    aria-label="${escape(`${d.label === d.name ? d.name : `${d.label}, ${d.name}`}, in ${d.area}`)}" title="${escape(`${d.name}: ${d.area}`)}">
+    <ha-icon icon="${ICON}"></ha-icon>${short ? "" : `<span dir="auto">${escape(d.label)}</span>`}</button>`;
+
+const more = (devices, hidden, key, open, area) =>
+  `<button type="button" class="carried more" data-carried-more="${escape(key)}" aria-expanded="${open}"
+    aria-label="${escape(`Show all carried devices in ${area} (${hidden === devices.length ? hidden : `${hidden} more`})`)}">
+    ${hidden === devices.length ? `<ha-icon icon="${ICON}"></ha-icon>${hidden}` : `+${hidden}`}</button>`;
+
+/**
+ * One room's row: as many named markers as fit, then "+N"; in a room too small
+ * for any, an icon (with a count), under the name whatever is there.
+ */
+function row(el, devices, key, points, at, blocked, unzoom) {
+  const spot = (w) => carriedSpot(points, at, w * unzoom, HIGH * unzoom, blocked, STEP * unzoom);
+  let shown = devices.length;
+  let where = null;
+  for (; shown > 0; shown -= 1) {
+    const rest = shown < devices.length;
+    where = spot(devices.slice(0, shown).reduce((sum, d) => sum + wide(d), rest ? SMALL + GAP : 0) + GAP * (shown - 1));
+    if (where) break;
+  }
+  const [x, y] = where ?? spot(SMALL) ?? at;
+  const open = el._carriedOpen === key;
+  const area = devices[0].area;
+  const parts = devices.slice(0, shown).map((d) => marker(d));
+  if (!shown && devices.length === 1) parts.push(marker(devices[0], true));
+  else if (shown < devices.length) parts.push(more(devices, devices.length - shown, key, open, area));
+  return { x, y, html: parts.join(""), listed: open && shown < devices.length };
+}
+
+/** A box's place, kept inside the plan: `size` is its size on screen (px). */
+const inPlan = ([x, y], [w, h], [width, height], unzoom) =>
+  [x, y].map((v, i) => {
+    const half = ([w, h][i] * unzoom) / 2;
+    return Math.max(half, Math.min([width, height][i] - half, v)).toFixed(1);
+  });
+
+/** Everyone in a room, under its "+N" and inside the plan. */
+function fullList(devices, [x, y], size, unzoom) {
+  // Rows of 44 and 4 between; a list taller than the plan scrolls.
+  const tall = Math.min(devices.length * 48 + 6, size[1] / unzoom);
+  const [left, top] = inPlan([x, y + (HIGH / 2 + 2 + tall / 2) * unzoom], [WIDEST + 20, tall], size, unzoom);
+  return `<div class="carried-list" role="group" aria-label="${escape(`Carried devices in ${devices[0].area}`)}"
+    style="left:${left}px;top:${top}px;max-height:${Math.floor(tall)}px">${devices.map((d) => marker(d)).join("")}</div>`;
+}
+
+function layoutFloor(el, view, plan, layer, devices) {
+  const unzoom = 1 / (Number(plan.dataset.scale) || 1);
+  const groups = [...plan.querySelectorAll(".room")];
+  const names = groups.filter((g) => g._box).map((g) => g._box);
+  const icons = (plan._icons ?? []).map(({ x, y, r }) => ({ x0: x - r, x1: x + r, y0: y - r, y1: y + r }));
+  // Not again for what's laid out already: this runs on every state change.
+  const laid = JSON.stringify([unzoom, el._carriedOpen, devices, names, icons]);
+  if (layer._laid === laid) return;
+  layer._laid = laid;
+  const blocked = [...names.map((b) => ({ x0: b.x - b.w / 2, x1: b.x + b.w / 2, y0: b.y - b.h / 2, y1: b.y + b.h / 2 })), ...icons, ...doorways(view)];
+  const size = [Number(plan.dataset.width), Number(plan.dataset.height)];
+  // One room per area: indoors before out, then the largest.
+  const rooms = new Map();
+  for (const room of [...view.floor.rooms].sort((a, b) => a.outdoor - b.outdoor || b.size - a.size)) {
+    if (room.area_id && !rooms.has(room.area_id)) rooms.set(room.area_id, room);
+  }
+  const html = [...rooms].map(([areaId, room]) => {
+    const here = devices.filter((d) => d.areaId === areaId);
+    if (!here.length) return "";
+    const name = groups.find((g) => g.dataset.room === room.id)?._box;
+    const at = name ? [name.x, name.y + name.h / 2 + (HIGH / 2 + 2) * unzoom] : view.px(room.label);
+    const { x, y, html: markers, listed } = row(el, here, `${view.floor.id}:${areaId}`, room.points.map(view.px), at, blocked, unzoom);
+    const all = listed ? fullList(here, [x, y], size, unzoom) : "";
+    return `<div class="carried-row" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px">${markers}</div>${all}`;
+  });
+  const focused = el.shadowRoot.activeElement?.dataset;
+  layer.innerHTML = html.join("");
+  const again = focused?.carriedMore ? `[data-carried-more="${CSS.escape(focused.carriedMore)}"]` : focused?.carried ? `[data-carried="${CSS.escape(focused.carried)}"]` : null;
+  if (again) layer.querySelector(again)?.focus({ preventScroll: true });
+}
+
+/** Every floor's markers and the line under them, as things are now. */
+export function layoutCarried(el) {
+  if (!el._plan?.carried || !el._hass?.states) return;
+  const devices = carriedNow(el._hass, el._plan.carried);
+  const drawn = new Set();
+  for (const view of el._views ?? []) {
+    for (const room of view.floor.rooms) if (room.area_id) drawn.add(room.area_id);
+    const plan = el.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(view.floor.id)}"]`);
+    const layer = plan?.querySelector?.(".carried-markers");
+    if (layer) layoutFloor(el, view, plan, layer, devices);
+  }
+  const note = el.shadowRoot.querySelector(".carried-away");
+  const says = carriedAway(devices, drawn);
+  if (note && note.textContent !== says) note.textContent = says;
+}
+
+/** Not while rooms are edited or devices placed: they'd be in the way. */
+const shows = (el) => Boolean(el._plan?.carried && !el._outlines && !el.devices);
+
+/** The line's place, beside the plan with what else isn't on it. */
+export const carriedNote = (el) => (shows(el) ? `<div class="offplan carried-away" role="status"></div>` : "");
+
+function toggle(el, key) {
+  el._carriedOpen = key;
+  layoutCarried(el);
+}
+
+export const carriedLayer = {
+  html(el, { floor }) {
+    if (!shows(el)) return "";
+    // The names move with the zoom and the readings: the markers follow them.
+    el._labelsLaid = layoutCarried;
+    return `<div class="carried-markers" data-floor="${escape(floor.id)}"></div>`;
+  },
+  states: layoutCarried,
+  click(el, event) {
+    const button = event.target.closest?.("button.carried");
+    if (!button) {
+      if (el._carriedOpen && !event.target.closest?.(".carried-list")) toggle(el, null);
+      return false;
+    }
+    const key = button.dataset.carriedMore;
+    if (key) toggle(el, el._carriedOpen === key ? null : key);
+    else moreInfo(el, button.dataset.entity);
+    return true;
+  },
+  key(el, event) {
+    if (event.key !== "Escape" || !el._carriedOpen) return false;
+    event.preventDefault();
+    toggle(el, null);
+    return true;
+  },
+};

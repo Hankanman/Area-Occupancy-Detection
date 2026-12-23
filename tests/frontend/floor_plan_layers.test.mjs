@@ -9,6 +9,7 @@ const { openingsLayer } = await import("../../custom_components/area_occupancy/f
 const { openingEditLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-opening-edit.js");
 const { placementsLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-placements.js");
 const { liveLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-live.js");
+const { carriedLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-carried.js");
 const { outlineLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-outline.js");
 const { roomEditLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-rooms.js");
 const { resketchLayer } = await import("../../custom_components/area_occupancy/frontend/panel/floor-plan-resketch.js");
@@ -35,7 +36,7 @@ test("openings are drawn over the rooms, the editors over them, devices on top",
   // are offered theirs first of all. Using them (#937) is over placing them,
   // and a room being drawn (#942) is over both.
   // Moving the house outline (#948) takes every press on the plan while on.
-  assert.deepEqual(DRAWN_LAYERS.slice(-9, -1), [outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, osmMoveLayer]);
+  assert.deepEqual(DRAWN_LAYERS.slice(-10, -1), [outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, carriedLayer, osmMoveLayer]);
   assert.equal(DRAWN_LAYERS.at(-1), traceLayer);
 });
 
