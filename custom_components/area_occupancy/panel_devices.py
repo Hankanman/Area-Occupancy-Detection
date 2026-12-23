@@ -171,7 +171,7 @@ class Registry:
             if isinstance(one, dr.DeviceEntry):
                 found += [str(part) for link in one.connections for part in link[1:]]
                 if one.serial_number:
-                    found.append(one.serial_number)
+                    found.append(str(one.serial_number))
         return tuple(found)
 
     def describe(

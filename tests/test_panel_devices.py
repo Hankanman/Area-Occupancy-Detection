@@ -106,6 +106,17 @@ def test_an_oddly_registered_device_doesnt_break_the_list(
     assert resolve_target(hass, {"device_id": device}, {})[1] is None
 
 
+def test_a_stored_serial_number_that_isnt_text_doesnt_break_the_list(
+    hass: HomeAssistant,
+) -> None:
+    """Refused when registering, but not when Home Assistant loads its file."""
+    device = _device(hass, _entry(hass, "odd"), "a", name="Lamp 12345")
+    entry = dr.async_get(hass).async_get(device)
+    assert isinstance(entry, dr.DeviceEntry)
+    object.__setattr__(entry, "serial_number", 12345)
+    assert [d["name"] for d in unplaced_devices(hass, _plan())] == ["Lamp"]
+
+
 def test_every_part_of_an_odd_identifier_stays_out_of_the_name(
     hass: HomeAssistant,
 ) -> None:
