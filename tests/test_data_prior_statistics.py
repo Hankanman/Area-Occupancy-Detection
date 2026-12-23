@@ -217,7 +217,7 @@ TURNS = [
 async def test_every_second_around_the_seed_counts_once(
     recorder_mock: Recorder, hass: HomeAssistant, analysis: datetime, turn: datetime
 ) -> None:
-    """An area waits its turn while live counting goes on (#1049).
+    """An area waits its turn while live counting goes on.
 
     Occupied from 11:00 on, counted live every ten seconds from 12:05: each
     hour holds 3600 s, however long after the analysis began it is seeded.

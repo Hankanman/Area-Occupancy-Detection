@@ -240,7 +240,7 @@ async def test_every_second_around_the_seed_counts_once(
     turn: datetime,
     added_later: bool,
 ) -> None:
-    """An area waits its turn while live counting goes on (#1049).
+    """An area waits its turn while live counting goes on.
 
     The room occupied and the door active from 11:00 on, counted live every
     ten seconds from 12:05: each hour holds 3600 s. The same for a door
