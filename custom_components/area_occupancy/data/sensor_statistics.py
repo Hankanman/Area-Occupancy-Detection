@@ -17,8 +17,8 @@ Series per area, ``area_occupancy:<area>_...``:
 
 Rows are written only where a value is non-zero, so a quiet sensor costs
 little. As with the prior, the first analysis seeds the history from the
-caller's seed (the database, via :mod:`..database_seed`); running sums are
-read back from the recorder; only the hour in progress is kept in a Store.
+caller's seed (:mod:`..recorder_seed`, or :mod:`..database_seed` on the
+upgrade); running sums are read back from the recorder; only the hour in progress is kept in a Store.
 """
 
 from __future__ import annotations

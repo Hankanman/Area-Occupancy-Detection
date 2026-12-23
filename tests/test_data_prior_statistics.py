@@ -22,7 +22,7 @@ from custom_components.area_occupancy.data.prior_statistics import (
     PriorStatistics,
 )
 from custom_components.area_occupancy.data.statistics_store import async_read_hours
-from custom_components.area_occupancy.database_seed import prior_hours
+from custom_components.area_occupancy.recorder_seed import prior_hours
 from homeassistant.components.recorder import Recorder, get_instance
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util

@@ -42,24 +42,33 @@ the end of every analysis.
 
 ## Seeding
 
-Every series starts from a seed: the history so far, computed exactly as the
-old database computed it, so the values from statistics equal the
-database's at the moment they take over. Seeds are computed in a
-**throwaway database**, `area_occupancy.seed.db`, which is deleted once the
-analysis that used it is done.
+Every series starts from a seed: the history so far, counted with the
+arithmetic the old database used. Where that history comes from depends on
+when the seed is needed.
 
 - **The upgrade.** At startup, `area_occupancy.db` and its write-ahead log
-  are copied file by file; the original is never opened. The saved state
-  (the last prior, weekly slots, each sensor's likelihoods, decay and
+  are copied file by file to `area_occupancy.seed.db`, which is deleted once
+  the analysis that used it is done; the original is never opened. The saved
+  state (the last prior, weekly slots, each sensor's likelihoods, decay and
   evidence) is read from the copy and restored, as the old startup did. At
   the first analysis the copy is caught up from the recorder, as the old
   hourly sync did, and every area, sensor, zone and the transitions are
   seeded from it. Once all are seeded, `migrated` is set and the old file
   is never read again.
 - **Afterwards.** A new install, an area or sensor added later, or an area
-  whose history was purged seeds from an empty throwaway database filled
-  from the recorder's history (ten days by default), as the old database
-  backfilled a sensor it hadn't seen.
+  whose history was purged seeds straight from the recorder's history (ten
+  days by default; the last seven for numeric sensors), with no database.
+  Each area's motion, media and sleep sensors are read first, once per
+  analysis, and turned into the times the room was occupied and watched. The
+  sensors being seeded are then read one at a time and counted against those
+  times. All of it runs in the recorder's own executor. If a read fails,
+  nothing is marked as seeded and the next analysis starts over.
+
+  Two things differ from the old database's own history. It kept at most 13
+  hours of any stretch in an active state; now only the sensors that tell
+  occupancy have a limit, as in live counting, so a door left open for two
+  days counts for two days. And a sensor in two areas counts in both, not
+  just the last one.
 
 A sensor added to an area that is already seeded is seeded on its own: its
 hours aren't written until then, and it keeps its last (or default)
