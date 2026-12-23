@@ -5,20 +5,40 @@ from datetime import timedelta
 import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
-from custom_components.area_occupancy.data.occupancy_statistics import HourTotals, utc
+from custom_components.area_occupancy.data.occupancy_statistics import (
+    HourlyTotals,
+    HourTotals,
+    utc,
+)
 from custom_components.area_occupancy.data.statistics_store import (
     FIRST_OBSERVED,
     FIRST_OCCUPIED,
     OBSERVED,
     OCCUPIED,
-    async_last_written,
     async_read_hours,
     clear,
+    prior_series,
+    prior_values,
     statistic_id,
-    write_hours,
+    write_series,
 )
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
+
+from .statistics_rows import async_last_series
+
+
+def write_hours(
+    hass: HomeAssistant,
+    area_id: str,
+    area_name: str,
+    hours: HourlyTotals,
+    last_sums: dict[str, float],
+) -> dict[str, float]:
+    """Queue an area's prior hours."""
+    values = {hour: prior_values(totals) for hour, totals in hours.items()}
+    return write_series(hass, prior_series(area_id, area_name), values, last_sums)
+
 
 # The recorder must be set up before ``hass``; these conftest fixtures are
 # autouse and request ``hass`` (or a coordinator) first, so they're
@@ -73,7 +93,9 @@ async def test_hours_round_trip_with_running_sums(
 
     hours = await async_read_hours(hass, "lounge", start)
     assert hours == {**first, **second}
-    last_hour, last_sums = await async_last_written(hass, "lounge")
+    last_hour, last_sums = await async_last_series(
+        hass, prior_series("lounge", "Lounge")
+    )
     assert last_hour == start + timedelta(hours=2)
     assert last_sums == {
         OCCUPIED: 4500.0,

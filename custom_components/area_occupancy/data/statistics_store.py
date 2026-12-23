@@ -3,24 +3,25 @@
 Each series is an external long-term statistic with a running sum, one row
 per completed UTC hour (``area_occupancy:<area>_occupied_time``). The
 recorder keeps them indefinitely; a window of any length is one query, and
-``change`` gives each hour's own value back. Beside each hour's totals, the
+each row's ``state`` is its hour's own value. Beside each hour's totals, the
 ``..._first_half`` series keep its first half-hour, for half-hour slots.
 
 This is the only module that talks to the recorder's statistics API, so a
 change there is fixed in one place. The generic part (:class:`Series`,
-``write_series`` and friends) serves every kind of statistic; the prior's
-and the sensors' series are defined on top of it.
+:class:`HourBook` and friends) serves every kind of statistic; the prior's,
+the sensors' and the house's series are defined on top of it.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import logging
+import math
 import re
-from typing import Final
+from typing import Final, cast
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.models import (
@@ -56,22 +57,32 @@ _NAMES: Final = {
 
 
 RECORDER_WAIT_SECONDS: Final = 30.0
+# A slow machine's pace, for the time allowed to a large write.
+RECORDER_ROWS_PER_SECOND: Final = 500.0
 
 
-async def async_recorder_settled(hass: HomeAssistant) -> None:
+async def async_recorder_settled(hass: HomeAssistant, rows: int = 0) -> bool:
     """Wait for the recorder to commit what's queued, for a bounded time.
 
     The wait only ends when the recorder thread handles it, so a stopped or
     dead recorder would hang the caller for good: skip it while stopping or
     when the thread isn't running, and give up after
     ``RECORDER_WAIT_SECONDS`` (#893).
+
+    Args:
+        hass: Home Assistant.
+        rows: Rows just queued. A large seed or move takes a slow machine
+            minutes, so it gets longer.
+
+    Returns:
+        Whether it did.
     """
-    timeout = RECORDER_WAIT_SECONDS
+    timeout = RECORDER_WAIT_SECONDS + rows / RECORDER_ROWS_PER_SECOND
     if hass.is_stopping:
-        return
+        return False
     instance = get_instance(hass)
     if not instance.is_alive():
-        return
+        return False
     try:
         async with asyncio.timeout(timeout):
             await instance.async_block_till_done()
@@ -80,6 +91,8 @@ async def async_recorder_settled(hass: HomeAssistant) -> None:
             "The recorder didn't settle within %.0f s; reading without the latest hour",
             timeout,
         )
+        return False
+    return True
 
 
 def _slug(text: str) -> str:
@@ -117,6 +130,12 @@ class Series:
         )
 
 
+def _queue_rows(hass: HomeAssistant, spec: Series, rows: list[StatisticData]) -> None:
+    """Queue rows for the recorder; a row already there is replaced."""
+    if rows:
+        async_add_external_statistics(hass, spec.metadata, rows)
+
+
 def write_series[K](
     hass: HomeAssistant,
     series: Mapping[K, Series],
@@ -131,7 +150,7 @@ def write_series[K](
         hass: Home Assistant.
         series: The series, by key.
         hours: Completed hours to add, each later than anything already
-            written; a key missing from an hour counts as zero.
+            written; a key missing from an hour gets no row for it.
         last_sums: Each series' running sum before these hours.
         skip_zero: Leave out rows whose value is zero. Reads count a
             missing hour as zero, so sparse series stay small.
@@ -142,23 +161,27 @@ def write_series[K](
     sums = {key: float(last_sums.get(key, 0.0)) for key in series}
     rows: dict[K, list[StatisticData]] = {key: [] for key in series}
     for start in sorted(hours):
-        values = hours[start]
-        for key in series:
-            value = float(values.get(key, 0.0))
-            if skip_zero and value == 0:
+        for key, value in hours[start].items():
+            if key not in series or (skip_zero and value == 0):
                 continue
             sums[key] += value
-            rows[key].append(StatisticData(start=start, state=value, sum=sums[key]))
+            rows[key].append(
+                StatisticData(start=start, state=float(value), sum=sums[key])
+            )
     for key, spec in series.items():
-        if rows[key]:
-            async_add_external_statistics(hass, spec.metadata, rows[key])
+        _queue_rows(hass, spec, rows[key])
     return sums
 
 
 async def async_read_series[K](
     hass: HomeAssistant, series: Mapping[K, Series], start: datetime
 ) -> dict[datetime, dict[K, float]]:
-    """Each hour's value of every series since ``start``, by key."""
+    """Each hour's value of every series since ``start``, by key.
+
+    The value is the row's ``state``, not the ``change`` in its running sum:
+    the two agree until rows are lost (cleared in Developer tools, say), and
+    then ``change`` puts the whole old sum in the first hour after them.
+    """
     if not series:
         return {}
     keys = {spec.statistic_id: key for key, spec in series.items()}
@@ -170,40 +193,347 @@ async def async_read_series[K](
         set(keys),
         "hour",
         None,
-        {"change"},
+        {"state"},
     )
     values: dict[datetime, dict[K, float]] = {}
     for stat_id, rows in result.items():
         key = keys[stat_id]
         for row in rows:
-            change = row.get("change")
+            state = row.get("state")
             started = row.get("start")
-            if change is None or started is None:
+            if state is None or started is None:
                 continue
             bucket = datetime.fromtimestamp(started, tz=UTC)
-            values.setdefault(bucket, {})[key] = float(change)
+            values.setdefault(bucket, {})[key] = float(state)
     return values
 
 
-async def async_last_series[K](
-    hass: HomeAssistant, series: Mapping[K, Series]
-) -> tuple[datetime | None, dict[K, float]]:
-    """The last hour written to any of the series, and each one's running sum."""
+# --- Hours on their way to the recorder ---
 
-    def read() -> tuple[datetime | None, dict[K, float]]:
-        last_hour: datetime | None = None
-        sums: dict[K, float] = {}
-        for key, spec in series.items():
-            result = get_last_statistics(hass, 1, spec.statistic_id, False, {"sum"})
-            rows = result.get(spec.statistic_id) or []
-            if not rows or (started := rows[0].get("start")) is None:
+# Completed hours kept until the recorder holds them. The analysis checks
+# hourly, so this is only reached when the recorder keeps failing.
+MAX_PENDING_HOURS: Final = 48
+
+# A series' newest rows, oldest first: hour -> (its value, the running sum).
+Rows = dict[datetime, tuple[float, float]]
+# Rows read back per series: enough for an hourly check, and enough when
+# rows from a wrong clock, or hours without an analysis, are in the way.
+_FEW_ROWS: Final = 3
+_MANY_ROWS: Final = 1000
+
+
+def _newest_rows(hass: HomeAssistant, statistic_id: str, reach: datetime) -> Rows:
+    """The newest rows, back to one before ``reach`` (recorder's executor)."""
+    rows: Rows = {}
+    for count in (_FEW_ROWS, _MANY_ROWS):
+        found = get_last_statistics(hass, count, statistic_id, False, {"state", "sum"})
+        rows = {
+            datetime.fromtimestamp(started, tz=UTC): (
+                float(row.get("state") or 0.0),
+                float(row.get("sum") or 0.0),
+            )
+            for row in reversed(found.get(statistic_id) or [])
+            if (started := row.get("start")) is not None
+        }
+        if len(rows) < count or min(rows) < reach:
+            break
+    return rows
+
+
+def _rows_due[K](
+    found: Mapping[K, Rows],
+    hours: Mapping[datetime, Mapping[K, float]],
+    *,
+    skip_zero: bool,
+) -> dict[K, Rows]:
+    """The rows the recorder lacks, or holds wrongly, for these hours.
+
+    A row is wrong when it holds less than was counted (it was written part
+    way through the hour, by a clock that was ahead), or when its sum
+    doesn't follow from the row before it (rows were cleared, or a wrong
+    clock wrote it early).
+    """
+    held = {key: dict(rows) for key, rows in found.items()}
+    due: dict[K, Rows] = {}
+    for hour in sorted(hours):
+        for key, value in hours[hour].items():
+            rows = held.setdefault(key, {})
+            before = max((h for h in rows if h < hour), default=None)
+            base = rows[before][1] if before is not None else 0.0
+            if (row := rows.get(hour)) is not None:
+                if abs(row[0]) >= abs(value) and math.isclose(
+                    row[1], base + row[0], rel_tol=1e-9, abs_tol=0.01
+                ):
+                    continue
+                value = max(value, row[0], key=abs)
+            elif skip_zero and value == 0:
                 continue
-            sums[key] = float(rows[0].get("sum") or 0.0)
-            hour = datetime.fromtimestamp(started, tz=UTC)
-            last_hour = hour if last_hour is None else max(last_hour, hour)
-        return last_hour, sums
+            rows[hour] = due.setdefault(key, {})[hour] = (value, base + value)
+    return due
 
-    return await get_instance(hass).async_add_executor_job(read)
+
+@dataclass
+class HourBook[K, T]:
+    """One set of series' completed hours, kept until the recorder has them.
+
+    An hour is sent as soon as it completes (:meth:`send`), and stays in
+    ``pending`` until the hourly analysis has seen its rows in the recorder
+    (:meth:`async_flush`), so a failed write is made again and an hour still
+    waiting at a restart isn't lost. The rows themselves are checked every
+    time: nothing here is trusted over what the recorder holds.
+    """
+
+    # Running sums and last hour written; ``None`` until read back.
+    sums: dict[K, float] | None = None
+    last_written: datetime | None = None
+    pending: dict[datetime, T] = field(default_factory=dict)
+    # Statistic id -> the newest row seen (a timestamp), to tell a series
+    # that lost its rows from one that never had any. ``None`` from a Store
+    # saved before this was kept.
+    known: dict[str, float] | None = None
+    # Whether the history before AOD's own counting has been written.
+    seeded: bool = False
+    # While a seed is on its way (not saved): each series' last row in it.
+    awaited: dict[K, datetime] | None = None
+
+    @property
+    def ready(self) -> bool:
+        """Whether completed hours can go straight to the recorder."""
+        return self.seeded and self.sums is not None
+
+    @property
+    def waiting(self) -> int:
+        """How many completed hours haven't been sent."""
+        last = self.last_written
+        return sum(last is None or hour > last for hour in self.pending)
+
+    def hold(self, done: Mapping[datetime, T], merge: Callable[[T, T], T]) -> None:
+        """Keep completed hours; one counted in two parts is put together."""
+        for hour, totals in done.items():
+            earlier = self.pending.get(hour)
+            self.pending[hour] = totals if earlier is None else merge(earlier, totals)
+        for hour in sorted(self.pending)[:-MAX_PENDING_HOURS]:
+            del self.pending[hour]
+
+    def _completed(
+        self, values: Callable[[T], dict[K, float]], in_progress: datetime | None
+    ) -> dict[datetime, dict[K, float]]:
+        """The pending hours' values, less any the clock went back to."""
+        return {
+            hour: values(totals)
+            for hour, totals in self.pending.items()
+            if in_progress is None or hour < in_progress
+        }
+
+    def send(
+        self,
+        hass: HomeAssistant,
+        series: Mapping[K, Series],
+        values: Callable[[T], dict[K, float]],
+        in_progress: datetime | None,
+        *,
+        skip_zero: bool = False,
+    ) -> None:
+        """Queue the hours later than the last one written."""
+        last = self.last_written
+        new = {
+            hour: row
+            for hour, row in self._completed(values, in_progress).items()
+            if last is None or hour > last
+        }
+        if new:
+            sums = self.sums or {}
+            self.sums = {
+                **sums,
+                **write_series(hass, series, new, sums, skip_zero=skip_zero),
+            }
+            self.last_written = max(new)
+
+    async def async_read_back(
+        self, hass: HomeAssistant, series: Mapping[K, Series], written: int = 0
+    ) -> dict[K, Rows] | None:
+        """The newest rows of each series that has any.
+
+        ``None`` if the recorder can't say (stopping, dead or far behind):
+        what is queued, a clear above all, may not have been done yet.
+        """
+        if not await async_recorder_settled(hass, written):
+            return None
+        oldest = min(self.pending, default=datetime.max.replace(tzinfo=UTC))
+        known = self.known or {}
+
+        def read() -> dict[K, Rows]:
+            found: dict[K, Rows] = {}
+            for key, spec in series.items():
+                reach = oldest
+                if (seen := known.get(spec.statistic_id)) is not None:
+                    reach = min(reach, datetime.fromtimestamp(seen + 1, tz=UTC))
+                if rows := _newest_rows(hass, spec.statistic_id, reach):
+                    found[key] = rows
+            return found
+
+        return await get_instance(hass).async_add_executor_job(read)
+
+    def lost(self, series: Mapping[K, Series], found: Mapping[K, Rows]) -> set[K]:
+        """The series whose rows were there at the last check, and aren't now."""
+        return {
+            key
+            for key, spec in series.items()
+            if (seen := (self.known or {}).get(spec.statistic_id)) is not None
+            and (
+                not (rows := found.get(key))
+                or (len(rows) < _MANY_ROWS and min(rows).timestamp() > seen)
+            )
+        }
+
+    def never_seeded(self, found: Mapping[K, Rows]) -> bool:
+        """Whether there are no rows, and that isn't known to be right.
+
+        An area that was seeded and had no history has none either; that
+        was seen at the time (``known`` is empty), so it isn't seeded again.
+        """
+        return not found and (not self.seeded or self.known != {})
+
+    async def async_flush(
+        self,
+        hass: HomeAssistant,
+        series: Mapping[K, Series],
+        found: Mapping[K, Rows],
+        values: Callable[[T], dict[K, float]],
+        in_progress: datetime | None,
+        *,
+        skip_zero: bool = False,
+    ) -> None:
+        """Write what the recorder lacks, and let go of what it holds.
+
+        Args:
+            hass: Home Assistant.
+            series: The series, by key.
+            found: What :meth:`async_read_back` found in them.
+            values: An hour's totals as each series' value.
+            in_progress: The hour being counted; later ones aren't complete.
+            skip_zero: As for :func:`write_series`.
+        """
+
+        def due() -> dict[K, Rows]:
+            hours = self._completed(values, in_progress)
+            return _rows_due(found, hours, skip_zero=skip_zero)
+
+        if missing := due():
+            for key, rows in missing.items():
+                if key in series:
+                    _queue_rows(
+                        hass,
+                        series[key],
+                        [
+                            StatisticData(start=hour, state=state, sum=total)
+                            for hour, (state, total) in rows.items()
+                        ],
+                    )
+            again = await self.async_read_back(hass, series)
+            if again is None:
+                return
+            found = again
+            missing = due()
+        late = {hour for rows in missing.values() for hour in rows}
+        self.pending = {
+            hour: totals
+            for hour, totals in self.pending.items()
+            if hour in late or not (in_progress is None or hour < in_progress)
+        }
+        self._adopt(series, found, in_progress)
+
+    def _adopt(
+        self,
+        series: Mapping[K, Series],
+        found: Mapping[K, Rows],
+        in_progress: datetime | None = None,
+    ) -> None:
+        """Carry on from the rows found."""
+        self.sums = {
+            **(self.sums or {}),
+            **{key: rows[max(rows)][1] for key, rows in found.items()},
+        }
+        # Later than the hour in progress when a clock was ahead: hours then
+        # wait for the analysis, which writes them among the rows there.
+        self.last_written = max((max(rows) for rows in found.values()), default=None)
+        known = dict(self.known or {})
+        for key, rows in found.items():
+            if past := [h for h in rows if in_progress is None or h < in_progress]:
+                known[series[key].statistic_id] = max(past).timestamp()
+        self.known = known
+
+    async def async_replace(
+        self,
+        hass: HomeAssistant,
+        series: Mapping[K, Series],
+        hours: Mapping[datetime, Mapping[K, float]],
+        *,
+        skip_zero: bool = False,
+    ) -> bool:
+        """Write a seed in place of whatever the series hold.
+
+        Returns:
+            Whether it was then seen to be there. If the recorder is only
+            slow, :meth:`landed` finds it at a later analysis.
+        """
+        ids = {spec.statistic_id for spec in series.values()}
+        clear_series(hass, ids)
+        self.known = {k: v for k, v in (self.known or {}).items() if k not in ids}
+        self.sums = {k: v for k, v in (self.sums or {}).items() if k not in series}
+        _ = write_series(hass, series, hours, {}, skip_zero=skip_zero)
+        self.awaited = {}
+        for hour in sorted(hours):
+            for key, value in hours[hour].items():
+                if key in series and not (skip_zero and value == 0):
+                    self.awaited[key] = hour
+        written = sum(len(values) for values in hours.values())
+        found = await self.async_read_back(hass, series, written)
+        return found is not None and self.landed(series, found)
+
+    def landed(self, series: Mapping[K, Series], found: Mapping[K, Rows]) -> bool:
+        """Whether the seed last written is there, up to its last rows."""
+        if self.awaited is None or any(
+            key in series and (key not in found or max(found[key]) != hour)
+            for key, hour in self.awaited.items()
+        ):
+            return False
+        last = self.last_written
+        self._adopt(series, {k: r for k, r in found.items() if k in self.awaited})
+        self.last_written = max(
+            (h for h in (last, self.last_written) if h), default=None
+        )
+        self.awaited = None
+        return True
+
+    def saved(self, encode: Callable[[T], object]) -> dict[str, object]:
+        """The hours waiting and the rows seen, for a JSON Store."""
+        return {
+            "pending": {h.isoformat(): encode(t) for h, t in self.pending.items()},
+            **({"known": self.known} if self.known is not None else {}),
+        }
+
+    def restore(
+        self,
+        data: Mapping[str, object],
+        decode: Callable[[Mapping[str, object]], T],
+    ) -> None:
+        """Take back what :meth:`saved` gave, leaving out anything malformed."""
+        pending, known = data.get("pending"), data.get("known")
+        if isinstance(pending, dict):
+            for raw, totals in cast(dict[object, object], pending).items():
+                try:
+                    hour = datetime.fromisoformat(str(raw)).astimezone(UTC)
+                except ValueError, OverflowError:
+                    continue
+                if isinstance(totals, dict):
+                    self.pending[hour] = decode(cast(dict[str, object], totals))
+        if isinstance(known, dict):
+            self.known = {
+                str(k): float(v)
+                for k, v in cast(dict[object, object], known).items()
+                if isinstance(v, int | float) and math.isfinite(v)
+            }
 
 
 def clear_series(hass: HomeAssistant, statistic_ids: Iterable[str]) -> None:
@@ -253,6 +583,7 @@ async def async_move_series(
     )
     # Old id -> the last row's start, which the new series must reach.
     imported: dict[str, float] = {}
+    written = 0
     for old_id, rows in result.items():
         data = [
             StatisticData(
@@ -268,8 +599,9 @@ async def async_move_series(
         if data:
             async_add_external_statistics(hass, moves[old_id].metadata, data)
             imported[old_id] = data[-1]["start"].timestamp()
+            written += len(data)
     if imported:
-        await get_instance(hass).async_block_till_done()
+        _ = await async_recorder_settled(hass, written)
 
     def landed() -> set[str]:
         done: set[str] = set()
@@ -310,23 +642,9 @@ def prior_series(area_id: str, area_name: str) -> dict[str, Series]:
     }
 
 
-def write_hours(
-    hass: HomeAssistant,
-    area_id: str,
-    area_name: str,
-    hours: Mapping[datetime, HourTotals],
-    last_sums: Mapping[str, float],
-) -> dict[str, float]:
-    """Queue an area's completed prior hours; returns the new running sums."""
-    return write_series(
-        hass,
-        prior_series(area_id, area_name),
-        {
-            start: dict(zip(KINDS, totals, strict=True))
-            for start, totals in hours.items()
-        },
-        last_sums,
-    )
+def prior_values(totals: HourTotals) -> dict[str, float]:
+    """An hour's prior totals, by kind."""
+    return dict(zip(KINDS, totals, strict=True))
 
 
 async def async_read_hours(
@@ -338,13 +656,6 @@ async def async_read_hours(
         bucket: HourTotals(*(kinds.get(kind, 0.0) for kind in KINDS))
         for bucket, kinds in values.items()
     }
-
-
-async def async_last_written(
-    hass: HomeAssistant, area_id: str
-) -> tuple[datetime | None, dict[str, float]]:
-    """The last prior hour written for an area, and each series' running sum."""
-    return await async_last_series(hass, prior_series(area_id, area_id))
 
 
 def clear(hass: HomeAssistant, area_id: str) -> None:
