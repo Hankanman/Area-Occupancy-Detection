@@ -183,6 +183,14 @@ ha-card.area-tile.occupied {
 .tile-doing + .tile-why.held { max-height: 1.3em; }
 .area-tile.held-tight .tile-doing { display: none; }
 .area-tile.held-tight .tile-why.held { max-height: 2.6em; }
+/* Who is probably here (#503) takes the second line, so no tile grows: of
+   why, or, where a room is held, of the activity */
+.tile-about .people { flex: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.3; }
+.tile-about .people:empty { display: none; }
+.tile-about:has(.people:not(:empty)) .tile-doing ~ .tile-why:not(.held),
+.tile-about:has(.people:not(:empty)) .tile-doing:has(~ .tile-why.held) { display: none; }
+.tile-about:has(.people:not(:empty)) .tile-why { -webkit-line-clamp: 1; line-clamp: 1; }
+.tile-about:has(.people:not(:empty)) .tile-why.held { max-height: 1.3em; }
 .tile-held { flex: none; white-space: nowrap; }
 .tile-held + .tile-held::before, .tile-held + .tile-cause::before { content: "· "; }
 .tile-cause { flex: 1 1 6em; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

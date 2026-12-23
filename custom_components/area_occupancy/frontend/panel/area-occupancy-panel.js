@@ -32,6 +32,7 @@
 import { panelStyles } from "./styles.js";
 import { accuracyHtml, accuracyStyle, toggleRow } from "./accuracy.js";
 import { factHtml, fitTiles, overviewStyle, summaryHtml } from "./overview.js";
+import { peopleHtml, peopleText, updatePeople } from "./people.js";
 import { healthStyle, problemsHtml } from "./health.js";
 import {
   areaLayoutHtml,
@@ -1903,7 +1904,8 @@ class AreaOccupancyPanel extends HTMLElement {
     const whyTitle = [...held.map(([, title]) => title), drivers.map((d) => d.name).join(", ")].filter(Boolean).join(". ");
     return `
       <ha-card class="area-tile${occupied ? " occupied" : ""}" data-area="${escape(area.area_name)}" role="button" tabindex="0"
-        aria-label="${escape(area.area_name)}: ${occupied ? "occupied" : "clear"}, ${probability}%${held.map(([text]) => `, ${text.toLowerCase()}`).join("")}">
+        aria-label="${escape(area.area_name)}: ${occupied ? "occupied" : "clear"}, ${probability}%${held.map(([text]) => `, ${text.toLowerCase()}`).join("")}"
+        aria-description="${escape(peopleText(this._hass?.states, area.carried_entity_id))}">
         <div class="tile-head">
           <span class="tile-name" title="${escape(area.area_name)}">${escape(area.area_name)}</span>
           ${status}
@@ -1911,7 +1913,7 @@ class AreaOccupancyPanel extends HTMLElement {
         <span class="probability-value">${probability}<span class="unit">%</span></span>
         <div class="tile-about">${doing ? `<div class="tile-doing"><ha-icon icon="mdi:run"></ha-icon><span>${escape(doing)}</span></div>` : ""}${
           why ? `<div class="caption tile-why${held.length ? " held" : ""}" title="${escape(whyTitle)}">${why}</div>` : ""
-        }</div>
+        }${peopleHtml(this._hass?.states, area.carried_entity_id)}</div>
         <div class="meter${occupied ? " occupied" : ""}" role="meter" title="Occupied above ${percent(onLevel)}%"
              aria-label="Occupancy probability" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${probability}"
              style="--value: ${Number(area.probability) || 0}; --threshold: ${Number(onLevel) || 0}">
@@ -1985,6 +1987,7 @@ class AreaOccupancyPanel extends HTMLElement {
           ${hiddenTitle}
           <div class="summary">
             <div class="probability-value">${probability}<span class="unit">%</span></div>
+            ${peopleHtml(this._hass?.states, area.carried_entity_id)}
             <span>${held}${holding}${status}</span>
           </div>
           ${activity}
@@ -3548,6 +3551,7 @@ class AreaOccupancyPanel extends HTMLElement {
     if (!this._hass || !this._content) return;
     const plan = this._planElement();
     if (plan) plan.hass = this._hass;
+    updatePeople(this._content, this._hass.states);
     for (const icon of this._content.querySelectorAll("ha-state-icon[data-entity]")) {
       const stateObj = this._hass.states[icon.dataset.entity];
       if (stateObj) {
