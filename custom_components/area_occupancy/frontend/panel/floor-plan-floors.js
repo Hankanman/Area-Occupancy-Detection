@@ -146,6 +146,8 @@ export function goToFloor(el, id) {
 /** Show a floor of the plan as drawn now. */
 export function showFloor(el, id) {
   if (!el._floors?.some((f) => f.id === id)) return;
+  // What's open over one floor closes as another is shown.
+  if (el._floor !== id) el._floorShown?.(el);
   goToFloor(el, id);
   for (const panel of el.shadowRoot.querySelectorAll("[data-floor-panel]")) panel.hidden = panel.dataset.floorPanel !== id;
   for (const tab of el.shadowRoot.querySelectorAll(".floor-tab")) {

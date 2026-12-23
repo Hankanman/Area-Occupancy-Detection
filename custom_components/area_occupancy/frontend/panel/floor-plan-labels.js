@@ -29,7 +29,7 @@ const hits = ([x, y], w, h, icon) =>
   Math.hypot(Math.max(Math.abs(icon.x - x) - w / 2, 0), Math.max(Math.abs(icon.y - y) - h / 2, 0)) < icon.r;
 
 /** The points of a grid over a room's box, nearest first by `far`. */
-function places(points, [w, h], step, far) {
+export function places(points, [w, h], step, far) {
   const xs = points.map((p) => p[0]);
   const ys = points.map((p) => p[1]);
   const spots = [];
@@ -39,7 +39,7 @@ function places(points, [w, h], step, far) {
   return spots.sort((a, b) => far(a) - far(b));
 }
 
-const within = ([x, y], w, h, points) =>
+export const within = ([x, y], w, h, points) =>
   [-1, 1].every((i) => [-1, 1].every((j) => inside([x + (i * w) / 2, y + (j * h) / 2], points)));
 
 /**
@@ -108,7 +108,10 @@ export function layoutLabels(el) {
     }
     const names = plan.querySelector?.("svg.names");
     if (names) names.innerHTML = above;
+    // Where the icons ended up, for what else keeps clear of them (#1076).
+    plan._icons = icons;
   }
+  el._labelsLaid?.(el);
 }
 
 /** The name, cut with an ellipsis until it takes no more than `most`. */
@@ -145,6 +148,7 @@ function label(el, group, room, points, [lx, ly], unzoom, icons) {
   // does: it comes back as the room is zoomed. The room keeps its accessible name.
   const lost = tight(el) && name.textContent !== full && (name.textContent.replace("…", "").length < 3 || plain * size > across || alone.h > tall);
   name.style.display = lost ? "none" : "";
+  group._box = null;
   if (lost) {
     if (detail) detail.style.display = "none";
     return "";
@@ -161,6 +165,7 @@ function label(el, group, room, points, [lx, ly], unzoom, icons) {
     if (!el.devices) clearOff(points, { at, w: box.w, h: box.h }, icons, step);
   }
   const [x, y] = at;
+  group._box = { x, y, w: box.w, h: box.h };
   const baseline = y - box.h / 2 + 13 * size;
   name.setAttribute("x", x);
   name.setAttribute("y", baseline);

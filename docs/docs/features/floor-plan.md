@@ -282,6 +282,10 @@ Each room also shows its probability. Select a room to open its **Area** tab.
 
 A device's icon shows its live state in Home Assistant's colours: a light takes its own colour, motion pulses, an unavailable device is faded and an environment sensor shows its reading. A removed device shows as a question mark and a disabled one as an unplugged plug; both stay on the plan until you remove them.
 
+### Carried devices
+
+Devices ticked under [Carried devices](../getting-started/works-well-with.md#bermuda) show in the room [Bermuda](https://github.com/agittins/bermuda) puts them in, named after their owner when exactly one person uses them and that person has no other ticked device, else by the device's name. Bermuda knows the room, not the spot, so they sit together in a row under the room's name. They move as soon as the device's **Area** sensor does. Tap one for that sensor's details; where they don't all fit, **+2** (or however many) lists them all. A device Bermuda can't place is listed beside the plan as **Not found**, and one in a room the plan doesn't have as **Not on the plan**. They show on the drawn plan, not on the automatic sketch or while you edit rooms or place devices.
+
 ### Tap and hold
 
 ![Holding a media player shows its entities beside it](../images/floor-plan-hold.png)
