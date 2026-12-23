@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 import math
 from typing import TYPE_CHECKING, Any
@@ -610,7 +610,14 @@ class Entity:
         self.press_recorded_at = to_utc(pressed_at)
         self.last_updated = self.press_recorded_at
         self.previous_evidence = False
+        # A press during a running fade restarts the pulse: keeping the
+        # old decay start would fade the new press early. The pulse counts
+        # from the press, which may be an old one read again.
+        self.decay.stop_decay()
         self.decay.start_decay(delay=self.button_pulse_duration)
+        self.decay.decay_start = self.press_recorded_at + timedelta(
+            seconds=self.button_pulse_duration
+        )
 
     @property
     def active(self) -> bool:

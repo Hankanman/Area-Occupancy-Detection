@@ -394,6 +394,9 @@ def _sensor_detail(hass: HomeAssistant, entity: Any) -> dict[str, Any]:
         "prob_given_false": round(entity.prob_given_false, 4),
         "analysis_error": entity.analysis_error,
         "likelihood_source": getattr(entity, "likelihood_source", None),
+        # How long a press counts as evidence; the timeline shades each
+        # press for this long (buttons only).
+        "button_pulse_duration": entity.button_pulse_duration,
         # What counts as active, so the timeline can shade a sensor's
         # history the way AOD reads it (one of the two is set).
         "active_states": list(entity.type.active_states or []) or None,

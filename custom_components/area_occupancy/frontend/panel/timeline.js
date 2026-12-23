@@ -241,6 +241,36 @@ export function stateAt(pts, t) {
   return found ? found.s : null;
 }
 
+/**
+ * A button's presses as pulse-length bands. ``button`` and ``event``
+ * states are the press timestamp itself (the action lives in the
+ * ``event_type`` attribute), so every row is a press, shaded for the
+ * area's button pulse duration and clipped to the window. The state's
+ * own timestamp is used rather than the row time, so a state carried
+ * in from before the window can't paint a band at its edge.
+ */
+// An ISO datetime, not Date.parse's loose reading: "1" would parse as
+// January 2001.
+const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
+/** A state that is a timestamp, as epoch ms; NaN otherwise. */
+function stateTimeMs(state) {
+  return ISO_DATETIME.test(state) ? Date.parse(state) : NaN;
+}
+
+function pressSegments(pts, start, end, pulseMs) {
+  const out = [];
+  for (const p of pts) {
+    if (UNAVAILABLE.has(p.s)) continue;
+    const at = stateTimeMs(p.s);
+    if (!Number.isFinite(at)) continue;
+    const from = Math.max(at, start);
+    const to = Math.min(at + pulseMs, end);
+    if (to > from) out.push({ from, to });
+  }
+  return out;
+}
+
 /** Runs of one classification: [{from, to, kind}], adjacent runs merged. */
 function runs(pts, end, classify) {
   const out = [];
@@ -331,10 +361,16 @@ export function buildModel(history, detail, rangeKey, now = Date.now()) {
       // active range, so it is a line; an unlearned one is still a line,
       // since its value says more than the range test.
       const numeric = Boolean(sensor.active_range);
+      const pulseMs =
+        sensor.input_type === "button"
+          ? (Number(sensor.button_pulse_duration) || 5) * 1000
+          : 0;
       const segments = numeric
         ? []
-        : runs(pts, end, (s) => (UNAVAILABLE.has(s) ? "off" : isActive(sensor, s) ? "on" : "off"))
-            .filter((r) => r.kind === "on");
+        : pulseMs
+          ? pressSegments(pts, start, end, pulseMs)
+          : runs(pts, end, (s) => (UNAVAILABLE.has(s) ? "off" : isActive(sensor, s) ? "on" : "off"))
+              .filter((r) => r.kind === "on");
       const values = numeric ? pts.map((p) => Number(p.s)).filter(Number.isFinite) : [];
       // A caller's explicit slot (a room) takes the categorical palette;
       // a sensor takes its family's hue, shaded by how many came before.
@@ -539,8 +575,12 @@ function timeAxis(model, narrow) {
   return labels.join("");
 }
 
-/** A series' state as text: with its unit, or "active" / its state. */
-export function readout(series, state, hass) {
+/** Whether `t` is within a button press's band. */
+const pressedAt = (series, t) =>
+  series.sensor.input_type === "button" && (series.segments ?? []).some((r) => t >= r.from && t < r.to);
+
+/** A series' state at `t` as text: with its unit, or "active" / its state. */
+export function readout(series, state, hass, t) {
   if (state === null) return "–";
   if (UNAVAILABLE.has(state)) return "unavailable";
   if (series.numeric) {
@@ -550,6 +590,12 @@ export function readout(series, state, hass) {
     const unit = hass?.states?.[series.sensor.entity_id]?.attributes?.unit_of_measurement;
     const text = Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1);
     return unit ? `${text} ${unit}` : text;
+  }
+  if (series.sensor.input_type === "button") {
+    // button and event states are the press timestamp: "pressed" only while
+    // the press counts.
+    if (!Number.isFinite(stateTimeMs(state))) return state.replace(/_/g, " ");
+    return pressedAt(series, t) ? "pressed" : "–";
   }
   if (isActive(series.sensor, state)) return series.sensor.active_label ?? "active";
   return series.sensor.idle_label ?? state.replace(/_/g, " ");
@@ -642,8 +688,8 @@ export function tooltipHtml(model, t, { hidden, hass, areaName, probabilityLabel
     .filter((s) => !hidden.has(s.sensor.entity_id))
     .map((s) => {
       const state = stateAt(s.pts, t);
-      const active = !s.numeric && state !== null && isActive(s.sensor, state);
-      return `<div class="tip-row${active || s.numeric ? "" : " idle"}">${swatch(s)}<span class="tip-name">${escape(shortName(s.sensor.name, areaName))}</span><span class="tip-value">${escape(readout(s, state, hass))}</span></div>`;
+      const active = !s.numeric && state !== null && (pressedAt(s, t) || isActive(s.sensor, state));
+      return `<div class="tip-row${active || s.numeric ? "" : " idle"}">${swatch(s)}<span class="tip-name">${escape(shortName(s.sensor.name, areaName))}</span><span class="tip-value">${escape(readout(s, state, hass, t))}</span></div>`;
     })
     .join("");
   return `

@@ -81,3 +81,67 @@ test("sensors without open/closed active states are not remapped", () => {
     [[sec("11:15") * 1000, sec("11:25") * 1000]],
   );
 });
+
+// Buttons have no on/off: their press shades a pulse instead. button.*
+// and event.* states are the press timestamp itself.
+const button = {
+  entity_id: "button.hall_button",
+  name: "Hall button",
+  input_type: "button",
+  active_states: ["on"],
+  button_pulse_duration: 30,
+};
+
+test("a button press is shaded for its pulse", () => {
+  const s = series(button, [
+    { s: "2026-12-16T11:00:00+00:00", lu: sec("11:00") },
+    { s: "2026-12-16T11:20:00+00:00", lu: sec("11:20") },
+  ]);
+  assert.deepEqual(
+    s.segments.map((r) => [r.from, r.to]),
+    [
+      [sec("11:00") * 1000, sec("11:00") * 1000 + 30000],
+      [sec("11:20") * 1000, sec("11:20") * 1000 + 30000],
+    ],
+  );
+  // Only while the press counts, not until the next one.
+  const at = (time) => readout(s, "2026-12-16T11:20:00+00:00", undefined, sec(time) * 1000);
+  assert.equal(at("11:20"), "pressed");
+  assert.equal(at("11:21"), "–");
+});
+
+test("a button press older than its pulse leaves no mark", () => {
+  const s = series(button, [
+    { s: "2026-12-16T10:00:00+00:00", lu: sec("10:00") },
+    { s: "2026-12-16T11:30:00+00:00", lu: sec("11:30") },
+  ]);
+  assert.deepEqual(
+    s.segments.map((r) => [r.from, r.to]),
+    [[sec("11:30") * 1000, sec("11:30") * 1000 + 30000]],
+  );
+});
+
+test("an event button shades each press for its pulse", () => {
+  const s = series(
+    { ...button, entity_id: "event.hall_button" },
+    [
+      // A state from before the window is not a new press.
+      { s: "2026-12-16T10:30:00+00:00", lu: sec("10:30") },
+      { s: "2026-12-16T11:20:00+00:00", lu: sec("11:20") },
+      { s: "2026-12-16T11:45:00+00:00", lu: sec("11:45") },
+    ],
+  );
+  assert.deepEqual(
+    s.segments.map((r) => [r.from, r.to]),
+    [
+      [sec("11:20") * 1000, sec("11:20") * 1000 + 30000],
+      [sec("11:45") * 1000, sec("11:45") * 1000 + 30000],
+    ],
+  );
+});
+
+test("a button state that is not a timestamp is not a press", () => {
+  const s = series(button, [{ s: "single", lu: sec("11:20") }]);
+  assert.deepEqual(s.segments, []);
+  assert.equal(readout(s, "single"), "single");
+});
