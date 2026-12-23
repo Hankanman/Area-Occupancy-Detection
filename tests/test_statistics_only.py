@@ -15,6 +15,7 @@ from custom_components.area_occupancy.const import MAX_PRIOR, MIN_CORRELATION_SA
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import statistics_store
 from custom_components.area_occupancy.data.analysis import compute_zone_priors
+from custom_components.area_occupancy.data.door_hold import DoorHold, DoorHoldState
 from custom_components.area_occupancy.data.entity import entity_signature
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.data.fusion import (
@@ -441,7 +442,7 @@ async def test_a_renamed_sensor_keeps_what_it_learned(
 async def test_a_renamed_sensor_keeps_its_learned_weight(
     coordinator: AreaOccupancyCoordinator,
 ) -> None:
-    """And the room keeps the scores that let it use learned weights (#1083)."""
+    """And the room its scores (#1083); so do ignored warnings and holds (#1086)."""
     area_name = coordinator.get_area_names()[0]
     area = coordinator.get_area(area_name)
     old = _a_learnable_binary_sensor(area)
@@ -454,6 +455,11 @@ async def test_a_renamed_sensor_keeps_its_learned_weight(
     )
     coordinator._fusion_learners[area_name] = FusionLearner(state)
     tick = FusionTick(dt_util.utcnow(), 0.0, {old: 1.0})
+    hold = DoorHold(DoorHoldState(motion_active=[old]))
+    coordinator._door_holds[area_name] = hold
+    issue = f"sensor_health_{old}_unavailable"
+    coordinator.sensor_health_repairs._ignored_issue_ids.add(issue)
+    area.health_monitor._unavailable_since[old] = tick.timestamp
     coordinator._fusion_ticks[area_name] = deque([tick])
 
     with (
@@ -468,6 +474,9 @@ async def test_a_renamed_sensor_keeps_its_learned_weight(
     assert state.entity_samples == {new: 900}
     assert state.score_days == {"2026-12-01": {}}
     assert tick.features == {new: 1.0}
+    assert hold.state.motion_active == [new]
+    assert area.health_monitor._unavailable_since == {new: tick.timestamp}
+    assert coordinator.sensor_health_repairs.is_ignored(issue.replace(old, new))
 
 
 async def test_learned_state_saved_under_the_old_id_is_found_for_the_new_one(
