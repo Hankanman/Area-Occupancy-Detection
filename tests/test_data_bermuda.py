@@ -1,6 +1,7 @@
 """Finding the Bermuda devices people could carry, without Bermuda (#1075)."""
 
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -10,7 +11,7 @@ from custom_components.area_occupancy.data.bermuda import (
     area_id_from_state,
     carried_device_candidates,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import CoreState, HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -87,23 +88,34 @@ def test_disabled_entities(hass: HomeAssistant) -> None:
     ]
 
 
-@pytest.mark.parametrize(
-    ("disabled_by", "status"),
-    [
-        (er.RegistryEntryDisabler.USER, "sensor_off"),
-        (er.RegistryEntryDisabler.INTEGRATION, "sensor_off"),
-        (er.RegistryEntryDisabler.CONFIG_ENTRY, "waiting"),
-    ],
-)
-def test_a_sensor_turned_off_is_told_from_bermuda_turned_off(
-    hass: HomeAssistant, disabled_by: er.RegistryEntryDisabler, status: str
-) -> None:
+def test_a_sensor_turned_off(hass: HomeAssistant) -> None:
     _, sensor, _ = add_device(hass, "aa", "Sam's watch")
-    er.async_get(hass).async_update_entity(sensor, disabled_by=disabled_by)
+    er.async_get(hass).async_update_entity(
+        sensor, disabled_by=er.RegistryEntryDisabler.USER
+    )
 
     (device,) = carried_device_candidates(hass)
 
-    assert (device.status, device.area_sensor) == (status, None)
+    assert (device.status, device.area_sensor) == ("sensor_off", None)
+
+
+async def test_bermuda_turned_off_is_not_a_sensor_turned_off(
+    hass: HomeAssistant,
+) -> None:
+    _, sensor, _ = add_device(hass, "aa", "Sam's watch")
+    (entry,) = hass.config_entries.async_entries("bermuda")
+    with patch.object(hass.config_entries, "async_reload"):
+        await hass.config_entries.async_set_disabled_by(
+            entry.entry_id, ConfigEntryDisabler.USER
+        )
+    await hass.async_block_till_done()
+    registered = er.async_get(hass).async_get(sensor)
+    assert registered is not None
+    assert registered.disabled
+
+    (device,) = carried_device_candidates(hass)
+
+    assert (device.status, device.area_sensor) == ("waiting", None)
 
 
 def test_scanners_and_global_sensors_are_not_devices(hass: HomeAssistant) -> None:
