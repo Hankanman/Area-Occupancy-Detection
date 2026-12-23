@@ -1652,6 +1652,32 @@ class TestAreaOccupancyOptionsFlow:
         assert result_data[CONF_SENSOR_PRECISION] == 1
         assert isinstance(result_data[CONF_SENSOR_PRECISION], int)
 
+    async def test_options_flow_keeps_carried_devices(
+        self,
+        hass: HomeAssistant,
+        config_flow_options_flow,
+        config_flow_mock_config_entry_with_areas,
+    ):
+        """The flow doesn't know the ticked devices and must not drop them (#1075)."""
+        flow = config_flow_options_flow
+        flow.config_entry = config_flow_mock_config_entry_with_areas
+        hass.config_entries.async_update_entry(
+            flow.config_entry, options={"carried_devices": ["abc123"]}
+        )
+
+        result = await flow.async_step_global_settings(dict(GLOBAL_SETTINGS_INPUT))
+        assert result["data"]["carried_devices"] == ["abc123"]
+
+        person = {
+            "person_entity": "person.sam",
+            "sleep_sensors": ["binary_sensor.sam_asleep"],
+            "sleep_area_id": "bedroom",
+        }
+        with patch.object(hass.config_entries, "async_reload"):
+            result = await flow.async_step_person_config(person)
+            await hass.async_block_till_done()
+        assert result["data"]["carried_devices"] == ["abc123"]
+
     async def test_options_flow_global_settings_save_away_mode_entity(
         self,
         config_flow_options_flow,

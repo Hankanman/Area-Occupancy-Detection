@@ -143,6 +143,8 @@ CONF_AWAY_MODE_ENTITY: Final = "away_mode_entity"
 
 # People configuration constants
 CONF_PEOPLE: Final = "people"
+# Device registry ids of the Bermuda devices people carry (#1075).
+CONF_CARRIED_DEVICES: Final = "carried_devices"
 CONF_PERSON_ENTITY: Final = "person_entity"
 CONF_PERSON_SLEEP_SENSOR: Final = "sleep_confidence_sensor"
 CONF_PERSON_SLEEP_SENSORS: Final = "sleep_sensors"

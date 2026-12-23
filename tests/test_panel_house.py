@@ -1,11 +1,23 @@
 """Editing people and home settings from the page (#712)."""
 
+from typing import Any
 from unittest.mock import patch
+
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.const import DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.panel_house import house_setup, save_house_setup
+from custom_components.area_occupancy.panel_house import (
+    house_setup,
+    save_house_setup,
+    ws_house_save,
+)
+from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
+
+from .test_data_bermuda import add_device
 
 PERSON = {
     "person_entity": "person.sam",
@@ -71,3 +83,80 @@ def test_people_are_validated_and_untouched_ones_kept(
     ):
         error, saved, _ = _save(hass, coordinator, {}, {"people": bad})
         assert error == key and saved is None
+
+
+def test_carried_devices_are_listed_saved_and_kept_while_missing(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> None:
+    phone, _, _ = add_device(hass, "aa", "Phone")
+    # Gone from Bermuda but still in the registry, and gone altogether.
+    old = MockConfigEntry(domain="bermuda")
+    old.add_to_hass(hass)
+    spare = dr.async_get(hass).async_get_or_create(
+        config_entry_id=old.entry_id,
+        identifiers={("bermuda", "bb")},
+        name="Spare tag",
+    )
+    # Removed from Bermuda's list: kept in the registries, without a state.
+    removed, sensor, _ = add_device(hass, "cc", "Old watch")
+    hass.states.async_remove(sensor)
+    hass.data[DOMAIN] = coordinator
+    coordinator.config_entry.options = {"carried_devices": [spare.id, "gone"]}
+    setup = house_setup(hass)
+    assert setup is not None
+    assert setup["carried_devices"] == [spare.id, "gone"]
+    assert [(d["name"], d["area_id"], d["status"]) for d in setup["devices"]] == [
+        ("Phone", "kitchen", "present"),
+        ("Spare tag", "", "missing"),
+        ("", "", "missing"),
+    ]
+    coordinator.config_entry.options = {"carried_devices": [removed.id]}
+    setup = house_setup(hass)
+    assert setup is not None
+    assert [(d["name"], d["status"]) for d in setup["devices"]] == [
+        ("Old watch", "missing"),
+        ("Phone", "present"),
+    ]
+
+    error, saved, reloaded = _save(
+        hass,
+        coordinator,
+        {"carried_devices": ["gone"], "health_enabled": False},
+        {"carried_devices": ["gone", phone.id, phone.id]},
+    )
+    assert error is None and not reloaded
+    assert saved == {"carried_devices": ["gone", phone.id], "health_enabled": False}
+
+    # A save that says nothing about them leaves them alone.
+    _, saved, _ = _save(
+        hass,
+        coordinator,
+        {"carried_devices": ["gone"]},
+        {"sleep_start": "22:00:00"},
+    )
+    assert saved is not None and saved["carried_devices"] == ["gone"]
+
+
+async def test_carried_devices_command_is_strict_and_for_admins(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    hass_ws_client: Any,
+    hass_admin_user: Any,
+) -> None:
+    assert await async_setup_component(hass, "websocket_api", {})
+    websocket_api.async_register_command(hass, ws_house_save)
+    hass.data[DOMAIN] = coordinator
+    client = await hass_ws_client(hass)
+    with patch.object(hass.config_entries, "async_update_entry") as update:
+        refused = ("abc", [1], [""], ["a b"], [["a"]], ["a" * 65], ["a"] * 201)
+        for msg_id, bad in enumerate(refused, start=1):
+            await client.send_json(
+                {"id": msg_id, "type": f"{DOMAIN}/house/save", "carried_devices": bad}
+            )
+            assert (await client.receive_json())["error"]["code"] == "invalid_format"
+        hass_admin_user.groups = []
+        await client.send_json(
+            {"id": 20, "type": f"{DOMAIN}/house/save", "carried_devices": []}
+        )
+        assert (await client.receive_json())["error"]["code"] == "unauthorized"
+    assert not update.called
