@@ -87,6 +87,25 @@ def test_disabled_entities(hass: HomeAssistant) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("disabled_by", "status"),
+    [
+        (er.RegistryEntryDisabler.USER, "sensor_off"),
+        (er.RegistryEntryDisabler.INTEGRATION, "sensor_off"),
+        (er.RegistryEntryDisabler.CONFIG_ENTRY, "waiting"),
+    ],
+)
+def test_a_sensor_turned_off_is_told_from_bermuda_turned_off(
+    hass: HomeAssistant, disabled_by: er.RegistryEntryDisabler, status: str
+) -> None:
+    _, sensor, _ = add_device(hass, "aa", "Sam's watch")
+    er.async_get(hass).async_update_entity(sensor, disabled_by=disabled_by)
+
+    (device,) = carried_device_candidates(hass)
+
+    assert (device.status, device.area_sensor) == (status, None)
+
+
 def test_scanners_and_global_sensors_are_not_devices(hass: HomeAssistant) -> None:
     entry = MockConfigEntry(domain="bermuda")
     entry.add_to_hass(hass)

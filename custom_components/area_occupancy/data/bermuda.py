@@ -86,6 +86,9 @@ def _is_receiver(hass: HomeAssistant, related: list[dr.DeviceEntry]) -> bool:
 
 def _status(hass: HomeAssistant, sensor: er.RegistryEntry) -> DeviceStatus:
     """What can be said about a device from its "Area" sensor."""
+    if sensor.disabled_by is er.RegistryEntryDisabler.CONFIG_ENTRY:
+        # The whole of Bermuda is turned off, not this sensor.
+        return "waiting"
     if sensor.disabled:
         return "sensor_off"
     entry = (
