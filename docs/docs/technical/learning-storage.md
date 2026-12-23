@@ -121,8 +121,9 @@ dropped, that is, after a rename followed by a restart on 2026.12.x.
 
 Going back to 2026.12.x is safe but loses that learning: it reads those
 Stores by name, finds nothing under ids, and starts the accuracy history,
-fusion weights, away priors, room trackers and area transitions afresh (the
-transitions aren't seeded again). Statistics are unaffected.
+fusion weights, away priors, room trackers and area transitions afresh.
+Statistics are unaffected. The area transitions are kept in the file meanwhile,
+and count again, with any learned since, once you update again.
 
 ## Removing areas, sensors and AOD
 
@@ -197,6 +198,10 @@ statistic. What its Stores keep by area name starts afresh (see
 [Renaming an area](#renaming-an-area)). It doesn't import the old database again, not even
 in a home that came straight from 2026.11: for that, restore a backup as above.
 Hours completed but not yet in the recorder are lost.
+
+The **Floor plan** tab doesn't load on 2026.12 once the plan has been saved by
+this version, as its file has a newer format. The rest of the page works, and
+the plan is back when you update again. Don't delete the file.
 
 Going back to 2026.11 or earlier isn't possible by installing it over this
 version: the settings are saved in a newer format, which Home Assistant
