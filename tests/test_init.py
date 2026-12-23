@@ -147,7 +147,7 @@ class TestAsyncSetupEntry:
             translation_key=WASP_IN_BOX_DEPRECATION_ISSUE,
         )
 
-        # Use real coordinator to test actual database initialization
+        # Use real coordinator to test actual initialization
         coordinator = AreaOccupancyCoordinator(hass, mock_config_entry)
         # Mock get_area_names to return a list
         coordinator.get_area_names = Mock(return_value=["Test Area"])
@@ -292,7 +292,7 @@ class TestAsyncSetupEntry:
         old_version = CONF_VERSION - 1
         object.__setattr__(mock_config_entry, "version", old_version)
 
-        # Use real coordinator to test actual database initialization
+        # Use real coordinator to test actual initialization
         coordinator = AreaOccupancyCoordinator(hass, mock_config_entry)
         # Mock get_area_names to return a list
         coordinator.get_area_names = Mock(return_value=["Test Area"])
