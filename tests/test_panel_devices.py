@@ -82,6 +82,39 @@ def _plan(*placements: dict[str, Any]) -> dict[str, Any]:
     return {"floors": [floor]}
 
 
+@pytest.mark.parametrize(
+    "odd",
+    [
+        {"identifiers": {("odd", "hub", "7")}},
+        {"identifiers": {("odd",)}},
+        {"identifiers": {("odd", 12345)}},
+        {"identifiers": {("odd", "a")}, "name": 42},
+    ],
+    ids=["three parts", "one part", "a number", "a number for a name"],
+)
+def test_an_oddly_registered_device_doesnt_break_the_list(
+    hass: HomeAssistant, odd: dict[str, Any]
+) -> None:
+    """Home Assistant checks none of these (#1094)."""
+    entry = _entry(hass, "odd")
+    device = _device(hass, entry, "a", **odd)
+    lamp = _device(hass, _entry(hass, "hue"), "lamp")
+    found = {d["device_id"]: d for d in unplaced_devices(hass, _plan())}
+    assert set(found) == {device, lamp}
+    placed = {"id": "p", "device_id": device, "x": 1, "z": 1}
+    assert placements_view(hass, _plan(placed))[0]["orphaned"] is False
+    assert resolve_target(hass, {"device_id": device}, {})[1] is None
+
+
+def test_every_part_of_an_odd_identifier_stays_out_of_the_name(
+    hass: HomeAssistant,
+) -> None:
+    entry = _entry(hass, "odd")
+    ids = {("odd", "serial99", "unit77")}
+    _device(hass, entry, "a", identifiers=ids, name="Lamp serial99 unit77")
+    assert [d["name"] for d in unplaced_devices(hass, _plan())] == ["Lamp"]
+
+
 def test_radios_come_from_how_each_integration_registers(hass: HomeAssistant) -> None:
     esphome = _entry(hass, "esphome")
     proxy = _device(
