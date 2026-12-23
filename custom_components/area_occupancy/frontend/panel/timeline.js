@@ -508,8 +508,12 @@ function timeAxis(model, narrow) {
   return labels.join("");
 }
 
-/** A series' state as text: with its unit, or "active" / its state. */
-export function readout(series, state, hass) {
+/** Whether `t` is within a button press's band. */
+const pressedAt = (series, t) =>
+  series.sensor.input_type === "button" && (series.segments ?? []).some((r) => t >= r.from && t < r.to);
+
+/** A series' state at `t` as text: with its unit, or "active" / its state. */
+export function readout(series, state, hass, t) {
   if (state === null) return "–";
   if (UNAVAILABLE.has(state)) return "unavailable";
   if (series.numeric) {
@@ -521,8 +525,10 @@ export function readout(series, state, hass) {
     return unit ? `${text} ${unit}` : text;
   }
   if (series.sensor.input_type === "button") {
-    // button and event states are the press timestamp.
-    return Number.isFinite(stateTimeMs(state)) ? "pressed" : state.replace(/_/g, " ");
+    // button and event states are the press timestamp: "pressed" only while
+    // the press counts.
+    if (!Number.isFinite(stateTimeMs(state))) return state.replace(/_/g, " ");
+    return pressedAt(series, t) ? "pressed" : "–";
   }
   if (isActive(series.sensor, state)) return series.sensor.active_label ?? "active";
   return series.sensor.idle_label ?? state.replace(/_/g, " ");
@@ -563,12 +569,8 @@ export function tooltipHtml(model, t, { hidden, hass, areaName, probabilityLabel
     .filter((s) => !hidden.has(s.sensor.entity_id))
     .map((s) => {
       const state = stateAt(s.pts, t);
-      const pressed =
-        s.sensor.input_type === "button" &&
-        (s.segments || []).some((r) => t >= r.from && t < r.to);
-      const active =
-        !s.numeric && state !== null && (pressed || isActive(s.sensor, state));
-      return `<div class="tip-row${active || s.numeric ? "" : " idle"}">${swatch(s)}<span class="tip-name">${escape(shortName(s.sensor.name, areaName))}</span><span class="tip-value">${escape(readout(s, state, hass))}</span></div>`;
+      const active = !s.numeric && state !== null && (pressedAt(s, t) || isActive(s.sensor, state));
+      return `<div class="tip-row${active || s.numeric ? "" : " idle"}">${swatch(s)}<span class="tip-name">${escape(shortName(s.sensor.name, areaName))}</span><span class="tip-value">${escape(readout(s, state, hass, t))}</span></div>`;
     })
     .join("");
   return `

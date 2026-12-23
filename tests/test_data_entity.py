@@ -618,6 +618,22 @@ class TestEntityPropertiesAndMethods:
         assert entity.decay.is_decaying is True
         assert entity.decay.decay_start > dt_util.utcnow()
 
+    def test_an_old_press_read_again_fades_from_when_it_was_made(
+        self, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """A button that was unavailable and is back: same press, same fade."""
+        entity = create_test_entity(
+            entity_type=EntityType(InputType.BUTTON),
+            coordinator=coordinator,
+        )
+        entity.button_pulse_duration = 600
+        pressed = dt_util.utcnow() - timedelta(seconds=300)
+
+        entity.record_press(pressed)
+
+        assert entity.evidence is True
+        assert entity.decay.decay_start == pressed + timedelta(seconds=600)
+
     def test_has_new_evidence_transitions(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:

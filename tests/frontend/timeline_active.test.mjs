@@ -104,7 +104,10 @@ test("a button press is shaded for its pulse", () => {
       [sec("11:20") * 1000, sec("11:20") * 1000 + 30000],
     ],
   );
-  assert.equal(readout(s, "2026-12-16T11:20:00+00:00"), "pressed");
+  // Only while the press counts, not until the next one.
+  const at = (time) => readout(s, "2026-12-16T11:20:00+00:00", undefined, sec(time) * 1000);
+  assert.equal(at("11:20"), "pressed");
+  assert.equal(at("11:21"), "–");
 });
 
 test("a button press older than its pulse leaves no mark", () => {
