@@ -83,6 +83,8 @@ _OWN_PRESENCE = re.compile(
 _HELD_CLASSES = frozenset({"occupancy", "presence"})
 #: Words in a sensor's name that mean it sees movement.
 _OWN_PIR = re.compile(r"(^|_)(pir|motion)(_|$)")
+#: An entity id's own word for it. Not "motion": people call any kind that.
+_SAYS_PIR = re.compile(r"(^|_)pir(_|$)")
 
 
 #: The two answers that mean nothing says which kind a sensor is.
@@ -229,8 +231,11 @@ def classify(facts: SensorFacts) -> tuple[str, str]:
     # 6. A template or helper has no device: its entity id is all there is
     # to go on (a PC "in use", a bed "occupied").
     if not facts.has_device:
-        if _name_kind(_norm(facts.entity_id)) == KIND_PRESENCE:
+        name = _norm(facts.entity_id)
+        if _name_kind(name) == KIND_PRESENCE:
             return KIND_PRESENCE, "no device; named as presence or in use"
+        if _SAYS_PIR.search(name):
+            return KIND_PIR, "no device; named as a PIR"
         return KIND_PIR, _UNNAMED
     return KIND_PIR, _NOTHING_SAYS
 

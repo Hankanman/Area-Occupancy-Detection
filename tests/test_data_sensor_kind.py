@@ -754,6 +754,7 @@ class TestBehaviourDecidesOnlyTheUnknown:
             SensorFacts(has_device=True, device_class="occupancy"),
             SensorFacts(has_device=True),
             SensorFacts(has_device=False, entity_id="binary_sensor.lounge"),
+            SensorFacts(has_device=False, entity_id="binary_sensor.lounge_motion"),
         ],
     )
     def test_each_fallback_follows_behaviour(self, facts: SensorFacts) -> None:
@@ -773,6 +774,7 @@ class TestBehaviourDecidesOnlyTheUnknown:
             SensorFacts(has_device=True, own_name="motion"),
             SensorFacts(has_device=True, device_class="motion"),
             SensorFacts(has_device=False, device_class="motion"),
+            SensorFacts(has_device=False, entity_id="binary_sensor.lounge_pir"),
         ],
     )
     def test_anything_that_says_still_wins(self, facts: SensorFacts) -> None:
