@@ -286,7 +286,7 @@ class SensorHourAccumulator:
                     current = step_end
         self._roll(hour_start(now), completed)
         for entity_id, value in numeric.items():
-            if self.last_values.get(entity_id) != value:
+            if math.isfinite(value) and self.last_values.get(entity_id) != value:
                 sums = self.numeric.setdefault(entity_id, [0.0] * 6)
                 offset = 0 if occupied else 3
                 sums[offset] += 1
@@ -540,7 +540,9 @@ def _merge_rows[R: tuple[float, ...]](
     """Each sensor's seed totals plus what was counted live after the cut-off.
 
     With ``keys``, only those sensors: the rest keep their live totals.
+    Seconds never go down; a sum of samples does, below zero.
     """
+    least = 0.0 if make is BinaryHour else -math.inf
     out: dict[str, R] = {}
     for key in {*seed, *live}:
         if keys is not None and key not in keys:
@@ -551,7 +553,7 @@ def _merge_rows[R: tuple[float, ...]](
         width = len(s or now or then or ())
         values = [
             (s[i] if s else 0.0)
-            + max(0.0, (now[i] if now else 0.0) - (then[i] if then else 0.0))
+            + max(least, (now[i] if now else 0.0) - (then[i] if then else 0.0))
             for i in range(width)
         ]
         out[key] = make(*values)

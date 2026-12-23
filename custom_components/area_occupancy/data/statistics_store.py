@@ -254,32 +254,50 @@ def _newest_rows(hass: HomeAssistant, statistic_id: str, reach: datetime) -> Row
     return rows
 
 
+def fuller[K](
+    held: Mapping[K, float], counted: Mapping[K, float], measure: Callable[[K], K]
+) -> dict[K, float]:
+    """One hour's values, from the recorder or as counted: whichever has more.
+
+    The recorder has less when a clock that was ahead had an hour written
+    part way through it. ``measure`` names the value that tells which has
+    more: samples for a numeric sensor, whose sum can go down as it goes on.
+    All that share a measure come from the same record.
+    """
+    return {
+        key: held.get(key, 0.0)
+        if held.get(measure(key), 0.0) > counted.get(measure(key), 0.0)
+        else value
+        for key, value in counted.items()
+    }
+
+
 def _rows_due[K](
     found: Mapping[K, Rows],
     hours: Mapping[datetime, Mapping[K, float]],
+    measure: Callable[[K], K],
     *,
     skip_zero: bool,
 ) -> dict[K, Rows]:
     """The rows the recorder lacks, or holds wrongly, for these hours.
 
-    A row is wrong when it holds less than was counted (it was written part
-    way through the hour, by a clock that was ahead), or when its sum
-    doesn't follow from the row before it (rows were cleared, or a wrong
-    clock wrote it early).
+    A row is wrong when less was counted into it (:func:`fuller`), or when
+    its sum doesn't follow from the row before it (rows were cleared, or a
+    wrong clock wrote it early).
     """
     held = {key: dict(rows) for key, rows in found.items()}
     due: dict[K, Rows] = {}
     for hour in sorted(hours):
-        for key, value in hours[hour].items():
+        there = {key: rows[hour][0] for key, rows in held.items() if hour in rows}
+        for key, value in fuller(there, hours[hour], measure).items():
             rows = held.setdefault(key, {})
             before = max((h for h in rows if h < hour), default=None)
             base = rows[before][1] if before is not None else 0.0
             if (row := rows.get(hour)) is not None:
-                if abs(row[0]) >= abs(value) and math.isclose(
-                    row[1], base + row[0], rel_tol=1e-9, abs_tol=0.01
+                if math.isclose(row[0], value, rel_tol=1e-9) and math.isclose(
+                    row[1], base + value, rel_tol=1e-9, abs_tol=0.01
                 ):
                     continue
-                value = max(value, row[0], key=abs)
             elif skip_zero and value == 0:
                 continue
             rows[hour] = due.setdefault(key, {})[hour] = (value, base + value)
@@ -321,6 +339,10 @@ class HourBook[K, T]:
         """How many completed hours haven't been sent."""
         last = self.last_written
         return sum(last is None or hour > last for hour in self.pending)
+
+    def measure(self, key: K) -> K:
+        """The series that tells how much was counted into another's hour."""
+        return key
 
     def hold(self, done: Mapping[datetime, T], merge: Callable[[T, T], T]) -> None:
         """Keep completed hours; one counted in two parts is put together."""
@@ -432,7 +454,7 @@ class HourBook[K, T]:
 
         def due() -> dict[K, Rows]:
             hours = self._completed(values, in_progress)
-            return _rows_due(found, hours, skip_zero=skip_zero)
+            return _rows_due(found, hours, self.measure, skip_zero=skip_zero)
 
         if missing := due():
             for key, rows in missing.items():

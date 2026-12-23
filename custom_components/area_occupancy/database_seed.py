@@ -29,6 +29,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
+import math
 from pathlib import Path
 import shutil
 from typing import TYPE_CHECKING, Any
@@ -468,6 +469,8 @@ def sensor_hours(
     numeric: dict[datetime, dict[str, list[float]]] = {}
     for entity_id, samples in history.numeric.items():
         for at, value in samples:
+            if not math.isfinite(value):
+                continue
             row = numeric.setdefault(hour_start(at), {}).setdefault(
                 entity_id, [0.0] * 6
             )
