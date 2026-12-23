@@ -2395,7 +2395,14 @@ class BaseOccupancyFlow(_FlowBase):
             if prob_true <= prob_false:
                 errors["base"] = "prob_true_must_exceed_false"
 
-            if coverage := coverage_error(flattened):
+            if (coverage := coverage_error(flattened)) == "coverage_not_motion":
+                # On the list that is wrong: at the top it reads as if the
+                # motion sensors were refused (#1057).
+                motion = set(flattened.get(CONF_MOTION_SENSORS) or [])
+                for key in (CONF_PARTIAL_COVERAGE_SENSORS, CONF_WHOLE_ROOM_SENSORS):
+                    if set(flattened.get(key) or []) - motion:
+                        errors[key] = coverage
+            elif coverage:
                 errors["base"] = coverage
 
             if not errors:

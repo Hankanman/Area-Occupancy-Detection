@@ -71,6 +71,7 @@ from custom_components.area_occupancy.const import (
     CONF_MOTION_SENSORS,
     CONF_MOTION_TIMEOUT,
     CONF_OPTION_PREFIX_AREA,
+    CONF_PARTIAL_COVERAGE_SENSORS,
     CONF_PURPOSE,
     CONF_SLEEP_END,
     CONF_SLEEP_START,
@@ -81,6 +82,7 @@ from custom_components.area_occupancy.const import (
     CONF_WEIGHT_MEDIA,
     CONF_WEIGHT_MOTION,
     CONF_WEIGHT_WIFI_CLIENTS,
+    CONF_WHOLE_ROOM_SENSORS,
     CONF_WIFI_CLIENTS_SENSORS,
     CONF_WINDOW_ACTIVE_STATE,
     CONF_WINDOW_SENSORS,
@@ -2587,6 +2589,52 @@ class TestSectionEditing:
         # Nothing was saved and the edit is still in progress
         assert flow._area_being_edited == self._area_id(flow)
         assert flow._area_edit_section == "motion"
+
+    async def test_a_coverage_sensor_not_in_the_motion_list_says_so_on_its_list(
+        self, config_flow_options_flow
+    ) -> None:
+        """At the top it read as if the motion sensors were refused (#1057)."""
+        flow = config_flow_options_flow
+        flow._area_being_edited = self._area_id(flow)
+        _ = await flow.async_step_edit_motion()
+        given = {
+            CONF_MOTION_SENSORS: ["binary_sensor.motion1"],
+            CONF_WHOLE_ROOM_SENSORS: ["binary_sensor.motion1"],
+            CONF_PARTIAL_COVERAGE_SENSORS: ["binary_sensor.hall"],
+        }
+
+        result = await flow.async_step_area_motion(given)
+
+        assert result["type"] == FlowResultType.FORM
+        assert result["errors"] == {
+            CONF_PARTIAL_COVERAGE_SENSORS: "coverage_not_motion"
+        }
+
+        # As the message says: added to the motion sensors too, it saves.
+        given[CONF_MOTION_SENSORS] = ["binary_sensor.motion1", "binary_sensor.hall"]
+        result = await flow.async_step_area_motion(given)
+
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        assert _saved_area(flow)[CONF_PARTIAL_COVERAGE_SENSORS] == [
+            "binary_sensor.hall"
+        ]
+
+    async def test_a_sensor_on_both_coverage_lists_is_refused(
+        self, config_flow_options_flow
+    ) -> None:
+        flow = config_flow_options_flow
+        flow._area_being_edited = self._area_id(flow)
+        _ = await flow.async_step_edit_motion()
+
+        result = await flow.async_step_area_motion(
+            {
+                CONF_MOTION_SENSORS: ["binary_sensor.motion1"],
+                CONF_WHOLE_ROOM_SENSORS: ["binary_sensor.motion1"],
+                CONF_PARTIAL_COVERAGE_SENSORS: ["binary_sensor.motion1"],
+            }
+        )
+
+        assert result["errors"] == {"base": "coverage_in_both"}
 
     async def test_edit_sensors_shows_group_menu(
         self, config_flow_options_flow
