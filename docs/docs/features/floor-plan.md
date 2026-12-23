@@ -264,6 +264,12 @@ Only what you say is saved: a height or heading left empty stays unknown. Empty 
 
 Devices are placed on AOD's own plan only. For a NeonPlan or NextFloor plan, place them there.
 
+### Bluetooth receivers
+
+With [Bermuda](../getting-started/works-well-with.md#bermuda) set up, **Place devices** names the Bluetooth receivers it uses that aren't on the plan yet. Choose a name to place that device as any other. A placed receiver is marked when its Home Assistant area differs from the room it's drawn in, or when it has no area: Bermuda goes by the area, and can't tell a room from a receiver without one. AOD never changes an area; **Open its device page** takes you to where you can. On a NeonPlan or NextFloor plan, administrators see the same notes beside the plan.
+
+A receiver is named only when Home Assistant's Bluetooth integration has exactly one device for the address Bermuda's distance sensors carry, so some may be left out, and none are known until Bermuda tracks a device.
+
 ## Using the plan
 
 ### Colours

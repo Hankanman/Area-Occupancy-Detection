@@ -20,6 +20,7 @@ is looked for on every entry sharing an identifier or connection with it.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import TYPE_CHECKING, Literal
 
 from homeassistant.config_entries import ConfigEntryState
@@ -28,9 +29,17 @@ from homeassistant.core import CoreState
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Set as AbstractSet
+
     from homeassistant.core import HomeAssistant, State
 
 BERMUDA_PLATFORM = "bermuda"
+# The unique id of a "Distance to <scanner>" sensor (or its unfiltered twin)
+# ends with the scanner's Wi-Fi address if it has one, else its Bluetooth one.
+# The plain "Distance" sensor's has no scanner before "_range".
+_SCANNER_RANGE = re.compile(
+    r".+_((?:[0-9a-f]{2}:){5}[0-9a-f]{2})_range(?:_raw)?", re.IGNORECASE
+)
 
 DeviceStatus = Literal["present", "sensor_off", "missing", "waiting"]
 """Whether a device's Area sensor can say where it is.
@@ -164,3 +173,62 @@ def carried_device_candidates(hass: HomeAssistant) -> list[CarriedDevice]:
             status=status,
         )
     return sorted(found.values(), key=lambda d: (d.name.lower(), d.device_id))
+
+
+@dataclass(frozen=True, slots=True)
+class Receiver:
+    """A Bluetooth receiver Bermuda measures distances from."""
+
+    device_id: str
+    """The device the plan can hold: the proxy or adapter itself."""
+    area_id: str | None
+    """The area Bermuda takes it to be in."""
+
+
+def bermuda_receivers(
+    hass: HomeAssistant, proxies: AbstractSet[str], shadows: Mapping[str, str]
+) -> list[Receiver]:
+    """The receivers named by Bermuda's per-receiver distance sensors.
+
+    Bermuda makes them (disabled, but registered) for each device it tracks,
+    so with none tracked no receiver is known. An address counts only if it
+    leads to exactly one device the Bluetooth integration receives through
+    (``proxies``, with its stand-in devices in ``shadows``); any other is left
+    out rather than guessed.
+    """
+    off = {
+        entry.entry_id
+        for entry in hass.config_entries.async_entries(BERMUDA_PLATFORM)
+        if entry.disabled_by
+    }
+    addresses = {
+        match[1]
+        for entry in er.async_get(hass).entities.values()
+        if entry.platform == BERMUDA_PLATFORM
+        and entry.config_entry_id not in off
+        and entry.domain == "sensor"
+        and (match := _SCANNER_RANGE.fullmatch(entry.unique_id))
+    }
+    devices = dr.async_get(hass)
+    found: dict[str, Receiver] = {}
+    for address in addresses:
+        matched = {
+            shadows.get(device.id, device.id)
+            for device in devices.async_get_devices(
+                connections={
+                    (dr.CONNECTION_NETWORK_MAC, address.lower()),
+                    (dr.CONNECTION_BLUETOOTH, address.upper()),
+                }
+            )
+        } & proxies
+        if len(matched) != 1:
+            continue
+        device_id = matched.pop()
+        # As Bermuda reads it: the Bluetooth integration's entry first.
+        areas = [
+            device.area_id
+            for one in (*(s for s, of in shadows.items() if of == device_id), device_id)
+            if (device := devices.async_get(one))
+        ]
+        found[device_id] = Receiver(device_id, next(filter(None, areas), None))
+    return [found[device_id] for device_id in sorted(found)]

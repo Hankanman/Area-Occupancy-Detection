@@ -13,7 +13,7 @@ import { drawnFloors, shownPlain } from "./plan-geometry.js";
 import { deviceSelector, planPoint } from "./floor-plan-placements.js";
 import { NARROW_SCREEN, makeSheet, useSheets } from "./phone-sheet.js";
 import { tapParts } from "./tap-choice.js";
-import { KINDS, LIMITS, MAX_AUTO, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, mainEntity, parseNumber, planRooms, roomSpots, untouchedGuess, usualHeight } from "./placement-edit.js";
+import { KINDS, LIMITS, MAX_AUTO, MISSING, areaRooms, autoEligible, autoPlace, describe, filterDevices, groupDevices, kindInfo, mainEntity, missingReceivers, parseNumber, planRooms, roomSpots, untouchedGuess, usualHeight } from "./placement-edit.js";
 import { sheet } from "./styles.js";
 
 const UNPLACED = "area_occupancy/floor_plan/list_unplaced";
@@ -64,6 +64,11 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .auto { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); }
 .ask { flex-basis: 100%; }
 .ask span { display: block; }
+.receivers:empty { display: none; }
+.receivers :is(button, span) { padding-inline: 6px; }
+.receivers { overflow-wrap: anywhere; }
+.receivers button { max-width: 100%; white-space: normal; text-align: start; text-decoration: underline; }
+.warn a { color: var(--primary-color); }
 [aria-disabled="true"] { opacity: 0.5; cursor: progress; }
 /* Holds the hidden headings: without it they escape whatever scrolls the list
    and lengthen the page. */
@@ -151,6 +156,7 @@ class AodDeviceTray extends HTMLElement {
           <div class="ask" role="alertdialog" aria-label="Remove guesses?" aria-describedby="ask-says" hidden>
             <span id="ask-says"></span><button type="button" name="guesses-go">Remove</button>
             <button type="button" name="guesses-keep">Keep</button></div></div>
+        <div class="receivers"></div>
         <div class="list"></div></div>
       <div class="panel box"></div>`;
     this.filter = { search: "", kind: "" };
@@ -422,7 +428,21 @@ class AodDeviceTray extends HTMLElement {
     this.render();
   }
 
+  /** Bermuda's receivers still to place (#1076), each picked as a row is. */
+  _renderReceivers() {
+    const node = this.shadowRoot.querySelector(".receivers");
+    if (!node) return;
+    const names = missingReceivers(this.data, this.placing).map((r) =>
+      this._device(r.device_id)
+        ? `<button type="button" name="receiver" data-device="${escape(r.device_id)}">${escape(r.name)}</button>`
+        : `<span>${escape(r.name)}</span>`
+    );
+    const html = names.length ? `<p class="hint">${MISSING} ${names.join(" ")}</p>` : "";
+    if (this._receivers !== html) node.innerHTML = this._receivers = html;
+  }
+
   _renderList() {
+    this._renderReceivers();
     const root = this.shadowRoot;
     const rooms = areaRooms(this.data.building);
     const available = this.available();
@@ -587,7 +607,9 @@ class AodDeviceTray extends HTMLElement {
     return [
       ["what", `<div class="what">${escape(name)}<p class="hint">${escape(where)}</p></div>`],
       ["floor_id", onFloor],
-      ["problem", problem ? `<p class="warn">${escape(problem)}. It stays here until you remove it.</p>` : ""],
+      ["problem", !problem ? "" : p.orphaned || p.disabled
+        ? `<p class="warn">${escape(problem)}. It stays here until you remove it.</p>`
+        : `<p class="warn">${escape(problem)} <a href="/config/devices/device/${encodeURIComponent(p.device_id)}" data-navigate>Open its device page</a></p>`],
       ["guess", p.estimated ? `<p class="hint">Its position is a guess. Move it to where it is, or say it's right.</p><button type="button" name="confirm">It's right</button>` : ""],
       ["kind", `<label>Kind<select name="kind" data-device="${escape(p.id)}">${kinds}</select></label>`],
       ["y", number("y", p.y, "not said")],
@@ -641,7 +663,7 @@ class AodDeviceTray extends HTMLElement {
 
   _onClick(event) {
     const button = event.target.closest?.("button");
-    if (!button) return;
+    if (!button) return this._follow(event);
     if (button.classList.contains("row")) {
       // A press that dragging() followed has been answered; a key's click
       // (no detail) never has.
@@ -661,7 +683,20 @@ class AodDeviceTray extends HTMLElement {
     else if (name === "close") this._ask({ do: "close" });
     else if (name === "remove") this._ask({ do: "delete", id: this.picked });
     else if (name === "usual") this._ask({ do: "save", placement: { id: this.picked, y: Number(button.dataset.height) } });
-    else if (name === "put") this.putInRoom(this.shadowRoot.querySelector('select[name="room"]')?.value);
+    else if (name === "receiver") {
+      this._choose(this._device(button.dataset.device));
+      // Its "Place in room" is by its row, perhaps far down the list.
+      this.shadowRoot.querySelector(".place")?.scrollIntoView?.({ block: "nearest" });
+    } else if (name === "put") this.putInRoom(this.shadowRoot.querySelector('select[name="room"]')?.value);
+  }
+
+  /** A link in here is out of the page's reach: navigate as it does. */
+  _follow(event) {
+    const link = event.target.closest?.("a[data-navigate]");
+    if (!link) return;
+    event.preventDefault();
+    history.pushState(null, "", link.getAttribute("href"));
+    globalThis.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
   }
 
   /** The safe answer has the focus, and what asked gets it back. */

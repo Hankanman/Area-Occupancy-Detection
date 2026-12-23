@@ -71,6 +71,7 @@ import { connectionLost, errorText } from "./errors.js";
 import { neighbourHtml, neighbourRequest, neighbourRooms, neighbourStyle } from "./neighbours.js";
 import { NeighbourHistory } from "./neighbour-history.js";
 import "./floor-plan.js";
+import { receiverNote } from "./placement-edit.js";
 import { lost, unsaved } from "./floor-plan-trace.js";
 import { coverageOn, sighted, toggleCoverage } from "./floor-plan-coverage.js";
 import { DEVICES_SLOT, holdFocus, onPlanDevice, planState, syncDevices } from "./device-tray.js";
@@ -3151,7 +3152,7 @@ class AreaOccupancyPanel extends HTMLElement {
     const state = this._plan;
     const data = state.data;
     if (!data) return "";
-    return JSON.stringify([data.source, data.drawn, Boolean(data.location_held), !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, data.neighbour_suggestions ?? [], state.asking && this._arrangeLosses()]);
+    return JSON.stringify([data.source, data.drawn, Boolean(data.location_held), !state.outlines && this._sketchHidden(), state.saveError, state.suggestError, data.neighbour_suggestions ?? [], state.asking && this._arrangeLosses(), drawnBy(data) ? receiverNote(data) : ""]);
   }
 
   /**
@@ -3278,6 +3279,7 @@ class AreaOccupancyPanel extends HTMLElement {
                 ${noNeighbours ? `<ha-alert alert-type="info">No neighbours set, so rooms stand apart: add them in each area's Adjacent Areas.</ha-alert>` : ""}
               </div>
               ${tool ? `<p class="secondary" slot="side">To change the plan, edit it in ${tool}.</p>` : ""}
+              ${tool && admin ? receiverNote(state.data) : ""}
               ${state.outlines ? `<p class="secondary" slot="side">Changes save for everyone at once, with no undo.</p>` : ""}
               ${admin && (state.outlines || (tool && state.data.location_held)) ? `<div data-osm-slot slot="side"></div>` : ""}
               ${state.devices ? DEVICES_SLOT : ""}

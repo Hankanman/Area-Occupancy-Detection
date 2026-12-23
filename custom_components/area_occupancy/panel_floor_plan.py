@@ -41,7 +41,7 @@ from .const import (
     FLOOR_PLAN_STORE_VERSION,
     SIGNAL_PLAN_SAVED,
 )
-from .data.bermuda import carried_device_candidates
+from .data.bermuda import bermuda_receivers, carried_device_candidates
 from .data.external_plan import (
     TOOLS,
     ExternalPlan,
@@ -94,6 +94,7 @@ from .data.plan_placements import (
     set_placement,
 )
 from .panel_devices import (
+    Registry,
     placements_view,
     refreshed,
     resolve_tap,
@@ -439,6 +440,56 @@ def _carried(
     return sorted(rows, key=lambda row: (row["name"].casefold(), row["device_id"]))
 
 
+def _add_receivers(hass: HomeAssistant, result: dict[str, Any]) -> None:
+    """Add Bermuda's receivers, and what's wrong with a placed one (#1076).
+
+    Without any, the reply is left as it is.
+    """
+    registry = Registry(hass)
+    receivers = {
+        r.device_id: r
+        for r in bermuda_receivers(hass, registry.proxies, registry.shadows)
+    }
+    if not receivers:
+        return
+    rows: list[dict[str, Any]] = []
+    for device_id, receiver in receivers.items():
+        device = registry.devices.async_get(device_id)
+        name = registry.describe(device)[2] if device else None
+        rows.append(
+            {
+                "device_id": device_id,
+                "name": name or "Bluetooth proxy",
+                "area_id": receiver.area_id,
+            }
+        )
+    result["receivers"] = sorted(
+        rows, key=lambda row: (row["name"].casefold(), row["device_id"])
+    )
+    areas = ar.async_get(hass)
+    for placement in result["placements"]:
+        # AOD's plan can hold a part on its own, a probe on a lead, which isn't
+        # where the receiver is. Other tools' plans place nothing but parts.
+        if placement["entity_id"] and result["source"] == "aod":
+            continue
+        device_id = placement["device_id"] or ""
+        receiver = receivers.get(registry.shadows.get(device_id, device_id))
+        if receiver is None:
+            continue
+        placement["receiver"] = receiver.device_id
+        drawn = areas.async_get_area(placement["area_id"] or "")
+        given = areas.async_get_area(receiver.area_id or "")
+        if given is None:
+            placement["bermuda_problem"] = (
+                "It has no area, so Bermuda can't use it to tell the room."
+            )
+        elif drawn is not None and drawn.id != given.id:
+            placement["bermuda_problem"] = (
+                f"Drawn in the {drawn.name}, but its area is {given.name}. "
+                "Bermuda goes by the area."
+            )
+
+
 def _other_areas(
     hass: HomeAssistant,
     coordinator: AreaOccupancyCoordinator,
@@ -537,6 +588,8 @@ async def ws_floor_plan(
         if connection.user.is_admin and OSM_OUTLINE_KEY in building:
             result["location_held"] = True
         result["revision"] = external.revision
+        if connection.user.is_admin:
+            _add_receivers(hass, result)
         result["neighbour_suggestions"] = neighbour_suggestions(
             external.building, neighbours, skip
         )
@@ -563,6 +616,9 @@ async def ws_floor_plan(
     if connection.user.is_admin:
         result["other_areas"] = _other_areas(hass, coordinator, building)
         with_pictures(result["building"], building)
+        # With no room there's only the sketch, which holds no devices.
+        if any(floor["rooms"] for floor in building["floors"]):
+            _add_receivers(hass, result)
     result |= reasons
     connection.send_result(msg["id"], result)
 

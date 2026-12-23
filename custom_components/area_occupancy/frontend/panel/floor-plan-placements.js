@@ -25,11 +25,17 @@ export function focusedDevice(el) {
 
 function marker(el, placement, px) {
   const [x, y] = px([placement.x, placement.z]);
-  const { name, problem } = describe(placement);
+  const said = describe(placement);
+  const { name } = said;
+  // Gone or disabled matters to everyone; what Bermuda makes of it only while
+  // placing: it still works, and says so live.
+  const gone = placement.orphaned || placement.disabled;
+  const problem = gone || el.devices ? said.problem : null;
   const guess = placement.estimated ? ", position guessed" : "";
   const label = `${name}, ${kindInfo(placement.kind).label}${guess}${problem ? `: ${problem[0].toLowerCase()}${problem.slice(1)}` : ""}`;
   const icon = placement.orphaned ? "mdi:help" : placement.disabled ? "mdi:power-plug-off-outline" : kindInfo(placement.kind).icon;
-  const classes = ["device", placement.estimated ? "estimated" : "", problem ? "gone" : "", el.devices && el.picked === placement.id ? "selected" : ""].filter(Boolean).join(" ");
+  const flag = !problem ? "" : gone ? "gone" : "warn";
+  const classes = ["device", placement.estimated ? "estimated" : "", flag, el.devices && el.picked === placement.id ? "selected" : ""].filter(Boolean).join(" ");
   // A heading is drawn only when somebody said it: 0 faces down the plan.
   const facing = typeof placement.rotation === "number" ? `<i class="facing" style="rotate:${Number(placement.rotation)}deg"></i>` : "";
   // A button to place it, or to use it (floor-plan-live.js); only a reminder
