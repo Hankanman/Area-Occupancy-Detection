@@ -16,6 +16,7 @@ made by hand (tags, the floor plan) is never deleted here.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from datetime import date
 from functools import partial
 import logging
 from typing import TYPE_CHECKING, Any, Final, cast
@@ -43,9 +44,11 @@ _LOGGER = logging.getLogger(__name__)
 STORE_VERSION: Final = 1
 STORE_KEY_PREFIX: Final = f"{DOMAIN}.removed"
 REMOVED_GRACE_DAYS: Final = 7
+# A count starts over after a longer gap between sightings than this.
+REMOVED_MAX_GAP_DAYS: Final = 2
 
 
-def _entity_ids(area_data: Mapping[str, Any]) -> list[str]:
+def _entity_ids(area_data: object) -> list[str]:
     """Every entity id an area's stored config names, at any depth."""
     found: list[str] = []
 
@@ -64,14 +67,14 @@ def _entity_ids(area_data: Mapping[str, Any]) -> list[str]:
     return sorted(set(found))
 
 
-def _areas(entries: Iterable[ConfigEntry]) -> dict[str, dict[str, Any]]:
-    """Every configured area's saved config, by area id."""
-    return {
-        str(data[CONF_AREA_ID]): data
-        for entry in entries
-        for _, data in iter_area_subentries(entry)
-        if data.get(CONF_AREA_ID)
-    }
+def _areas(entries: Iterable[ConfigEntry]) -> dict[str, list[dict[str, Any]]]:
+    """Every configured area's saved config, by area id (from every entry)."""
+    areas: dict[str, list[dict[str, Any]]] = {}
+    for entry in entries:
+        for _, data in iter_area_subentries(entry):
+            if data.get(CONF_AREA_ID):
+                areas.setdefault(str(data[CONF_AREA_ID]), []).append(data)
+    return areas
 
 
 def wanted_statistic_ids(
@@ -145,6 +148,22 @@ async def async_delete_entry_statistics(
     clear_series(hass, sorted(ids))
 
 
+def _marks(stored: object) -> dict[str, list[date]]:
+    """The saved sightings; anything of the wrong shape is left out."""
+    if not isinstance(stored, Mapping):
+        return {}
+    marks: dict[str, list[date]] = {}
+    for key, days in cast("Mapping[object, object]", stored).items():
+        if not isinstance(key, str) or not isinstance(days, list):
+            continue
+        marks[key] = [
+            day
+            for text in cast("list[object]", days)
+            if isinstance(text, str) and (day := dt_util.parse_date(text)) is not None
+        ]
+    return marks
+
+
 async def async_sweep_removed(coordinator: AreaOccupancyCoordinator) -> None:
     """Delete what has been unused for longer than the grace period.
 
@@ -155,6 +174,15 @@ async def async_sweep_removed(coordinator: AreaOccupancyCoordinator) -> None:
     hass = coordinator.hass
     if not recorder_ready(hass):
         return
+    store: Store[Any] = Store(
+        hass, STORE_VERSION, f"{STORE_KEY_PREFIX}.{coordinator.entry_id}"
+    )
+    stored: object = await store.async_load()
+    existing = await async_statistic_ids(hass)
+    # What is wanted is worked out after the waits, so something added back
+    # meanwhile is kept. An unload may have emptied the areas by now.
+    if coordinator.stop_requested or not coordinator.areas:
+        return
     entries = hass.config_entries.async_entries(DOMAIN)
     wanted = wanted_statistic_ids(hass, entries)
     configured = set(_areas(entries))
@@ -162,25 +190,27 @@ async def async_sweep_removed(coordinator: AreaOccupancyCoordinator) -> None:
         return
     wanted |= tracked_statistic_ids(coordinator)
     shadow = coordinator.transition_shadow
-    orphans = await async_statistic_ids(hass) - wanted
+    orphans = existing - wanted
     orphans |= {
         f"transitions:{key}"
         for key in shadow.areas() - configured - set(coordinator.areas)
     }
 
-    store: Store[dict[str, list[str]]] = Store(
-        hass, STORE_VERSION, f"{STORE_KEY_PREFIX}.{coordinator.entry_id}"
-    )
-    marks = await store.async_load() or {}
-    today = dt_util.now().date().isoformat()
+    marks = _marks(stored)
+    today = dt_util.now().date()
     waiting: dict[str, list[str]] = {}
     due: list[str] = []
     for key in orphans:
-        days = sorted({*marks.get(key, []), today})
+        days = set(marks.get(key, []))
+        # Analyses that failed, or a wrong clock: no recent sighting means
+        # it may have been added back and removed again since.
+        if days and abs((today - max(days)).days) > REMOVED_MAX_GAP_DAYS:
+            days = set[date]()
+        days.add(today)
         if len(days) > REMOVED_GRACE_DAYS:
             due.append(key)
         else:
-            waiting[key] = days
+            waiting[key] = [day.isoformat() for day in sorted(days)]
 
     statistics: list[str] = []
     for key in sorted(due):
@@ -195,5 +225,5 @@ async def async_sweep_removed(coordinator: AreaOccupancyCoordinator) -> None:
             "Deleted what was left of removed areas and sensors: %s",
             ", ".join(sorted(due)),
         )
-    if waiting != marks:
+    if waiting != stored and (waiting or stored is not None):
         await store.async_save(waiting)

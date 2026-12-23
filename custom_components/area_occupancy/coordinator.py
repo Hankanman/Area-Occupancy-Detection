@@ -374,6 +374,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._analysis_timer: CALLBACK_TYPE | None = None
         self._save_timer: CALLBACK_TYPE | None = None
         self._setup_complete: bool = False
+        # Set while what's in memory came from the Stores, so a save can't
+        # put a half set up or torn down coordinator over them.
+        self._stores_loaded: bool = False
         self._analysis_running: bool = False
         self._cached_correlations: dict[str, dict[str, float]] = {}
         # Most recent full-analysis duration in milliseconds, written by
@@ -551,12 +554,34 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 found[name] = stored[lookup]
         return found
 
+    @property
+    def _can_save(self) -> bool:
+        """Whether the Stores may be written from what is in memory.
+
+        Not before they have all been read, nor after shutdown: Home
+        Assistant shuts a coordinator down a second time once its areas are
+        gone, and saving then would empty them (#1052).
+        """
+        return self._stores_loaded and bool(self.areas)
+
     def _by_area_id(self, by_name: Mapping[str, Any]) -> dict[str, Any]:
-        """A per-area Store's data as saved: keyed by area id, and marked."""
-        ids = self._area_statistics_keys()
+        """A per-area Store's data as saved: keyed by area id, and marked.
+
+        An entry whose area has no known id is left out, never written under
+        its name: the marker says every key is an id.
+        """
+        ids = self._area_ids()
         return keyed_store_data(
-            {ids.get(name, name): data for name, data in by_name.items()}
+            {ids[name]: data for name, data in by_name.items() if name in ids}
         )
+
+    def _area_ids(self) -> dict[str, str]:
+        """Each loaded area's name to its area id."""
+        return {
+            name: area.config.area_id
+            for name, area in self.areas.items()
+            if area.config.area_id
+        }
 
     async def _async_restore_transitions(self, names_then: Mapping[str, str]) -> None:
         """Restore the live transition counts (#603), back under area names.
@@ -1110,29 +1135,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             # Priors, likelihoods, decay and evidence as they were (#721).
             await self._async_restore_learned_state()
-
             # Reconcile restored entity state with current HA reality: the
             # saved decay and evidence date from before the restart.
             self._reconcile_entity_state()
 
-            # Record every area as it is now, so a crash before the first
-            # periodic save doesn't lose the upgrade's carried-over state.
-            # A failed save isn't fatal: the periodic save tries again.
+            # Record every area as it is now (saved below).
             self._capture_learned_state()
-            try:
-                # These first: saving the learned state replaces the names
-                # that a Store still keyed by name is read with.
-                await self.async_save_transition_shadow()
-                await self.async_save_ground_truth()
-                await self.async_save_room_trackers()
-                await self.async_save_door_holds()
-                await self.async_save_away_priors()
-                await self.async_save_accuracy_history()
-                await self.async_save_fusion_state()
-                await self.learned_state.async_save()
-            except (HomeAssistantError, OSError) as err:
-                _LOGGER.warning("Could not save the learned state: %s", err)
-
             await self.async_load_adjacency_snapshot()
 
             # Track entity state changes for all areas
@@ -1165,6 +1173,25 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.zone_statistics.async_load(
                 {key: self.zone_statistics_key(key) for key in self.zone_members()}
             )
+
+            # Every Store has been read: from here they may be saved. Save now,
+            # so a crash before the first periodic save doesn't lose the
+            # upgrade's carried-over state. A failed save isn't fatal: the
+            # periodic save tries again.
+            self._stores_loaded = True
+            try:
+                # These first: saving the learned state replaces the names
+                # that a Store still keyed by name is read with.
+                await self.async_save_transition_shadow()
+                await self.async_save_ground_truth()
+                await self.async_save_room_trackers()
+                await self.async_save_door_holds()
+                await self.async_save_away_priors()
+                await self.async_save_accuracy_history()
+                await self.async_save_fusion_state()
+                await self.learned_state.async_save()
+            except (HomeAssistantError, OSError) as err:
+                _LOGGER.warning("Could not save the learned state: %s", err)
 
             # Mark setup as complete before initial refresh to prevent debouncer conflicts
             self._setup_complete = True
@@ -1509,11 +1536,19 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_transition_shadow(self) -> None:
         """Persist the live transition counts via the HA storage helper."""
-        ids = self._area_statistics_keys()
+        if not self._can_save:
+            return
+        ids = self._area_ids()
+        registry = ar.async_get(self.hass)
         shadow = TransitionShadow(
             TransitionShadowState.from_dict(self._transition_shadow.state.to_dict())
         )
-        shadow.rekey(lambda name: ids.get(name, name))
+        # A removed area is already its id; a name no area has is dropped.
+        shadow.rekey(
+            lambda name: (
+                ids.get(name) or (name if registry.async_get_area(name) else None)
+            )
+        )
         await self._transition_shadow_store.async_save(
             keyed_store_data(shadow.state.to_dict())
         )
@@ -1529,6 +1564,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_ground_truth(self) -> None:
         """Persist the live labellers via the HA storage helper."""
+        if not self._can_save:
+            return
         await self._ground_truth_store.async_save(
             self._by_area_id(
                 {n: labeler.state.to_dict() for n, labeler in self._labelers.items()}
@@ -2074,6 +2111,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_room_trackers(self) -> None:
         """Persist the room trackers, at most hourly (and at shutdown)."""
+        if not self._can_save:
+            return
         now = dt_util.utcnow()
         if (
             not self._stop_requested
@@ -2097,6 +2136,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_door_holds(self) -> None:
         """Persist the closed-door holds via the HA storage helper."""
+        if not self._can_save:
+            return
         await self._door_hold_store.async_save(
             self._by_area_id(
                 {name: hold.state.to_dict() for name, hold in self._door_holds.items()}
@@ -2226,7 +2267,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def statistics_seeded(self) -> bool:
         """Whether every area, zone and the transitions have been seeded."""
-        if not self._transition_shadow.state.seeded:
+        if not self.areas or not self._transition_shadow.state.seeded:
             return False
         for area_name in self.areas:
             prior = self.prior_statistics.series(area_name)
@@ -2414,6 +2455,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_accuracy_history(self) -> None:
         """Persist the daily accuracy tallies via the HA storage helper."""
+        if not self._can_save:
+            return
         await self._accuracy_store.async_save(
             self._by_area_id(
                 {
@@ -2488,6 +2531,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_house_context(self) -> None:
         """Persist the house-wide context, keyed by each area's id (#690)."""
+        if not self._can_save:
+            return
         await self.house_context.async_save(self._area_statistics_keys())
 
     def _context_shifts(self) -> dict[str, float]:
@@ -2511,6 +2556,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_away_priors(self) -> None:
         """Persist the learned away priors via the HA storage helper."""
+        if not self._can_save:
+            return
         await self._away_store.async_save(
             self._by_area_id(
                 {n: learner.state.to_dict() for n, learner in self._away_priors.items()}
@@ -2605,6 +2652,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_fusion_state(self) -> None:
         """Persist learned-fusion state via the HA storage helper."""
+        if not self._can_save:
+            return
         await self._fusion_store.async_save(
             self._by_area_id(
                 {n: f.state.to_dict() for n, f in self._fusion_learners.items()}
@@ -2698,6 +2747,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         saved nowhere else, were never kept at all). Each Store is saved on
         its own, so one failure doesn't stop the rest.
         """
+        if not self._can_save:
+            return
         saves: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = (
             ("learned state", self.async_save_learned_state),
             ("prior statistics", self.prior_statistics.async_save),
@@ -2725,7 +2776,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_learned_state(self) -> None:
         """Record every area's live learned state and save it (#721)."""
-        if not self.areas:
+        if not self._can_save:
             return
         self._capture_learned_state()
         await self.learned_state.async_save()
@@ -2781,8 +2832,10 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # no state change or timer runs work the save would miss (#881).
         self._cancel_timers_and_listeners()
 
-        # Step 2: Persist the learned state kept in HA Stores.
+        # Step 2: Persist the learned state kept in HA Stores. The areas go
+        # below, so nothing may be saved after this.
         await self.async_save_stores()
+        self._stores_loaded = False
 
         # Step 7: Clean up all areas (clears caches, entities, and internal references)
         # Unloading is not area removal: retain shared repairs and their Ignore

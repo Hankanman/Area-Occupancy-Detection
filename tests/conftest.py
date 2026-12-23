@@ -374,6 +374,8 @@ def coordinator(
             assert len(area_names) > 0
     """
     coordinator = AreaOccupancyCoordinator(hass, mock_realistic_config_entry)
+    # As after a setup: its tests save without one.
+    coordinator._stores_loaded = True
 
     # The runtime no longer has a database (#721): learning runs on
     # statistics and Stores. The ``db`` package still seeds them, so its own

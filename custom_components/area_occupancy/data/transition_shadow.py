@@ -236,21 +236,33 @@ class TransitionShadow:
             found.update(to for tos in by_hour.values() for to in tos)
         return found - {""}
 
-    def rekey(self, key_of: Callable[[str], str]) -> None:
-        """Rename every area, adding counts that land on the same one."""
+    def rekey(self, key_of: Callable[[str], str | None]) -> None:
+        """Rename every area, adding counts that land on the same one.
+
+        An area ``key_of`` gives ``None`` for is dropped.
+        """
         state = self.state
         counts: Counts = {}
         for chain, by_hour in state.counts.items():
             from_area, _, mid_area = chain.partition("|")
-            new = f"{key_of(from_area)}|{key_of(mid_area) if mid_area else ''}"
+            new_from = key_of(from_area)
+            new_mid = key_of(mid_area) if mid_area else ""
+            if new_from is None or new_mid is None:
+                continue
             for hour, tos in by_hour.items():
-                target = counts.setdefault(new, {}).setdefault(hour, {})
                 for to_area, n in tos.items():
-                    to_key = key_of(to_area)
-                    target[to_key] = target.get(to_key, 0.0) + n
+                    if (to_key := key_of(to_area)) is None:
+                        continue
+                    target = counts.setdefault(f"{new_from}|{new_mid}", {})
+                    row = target.setdefault(hour, {})
+                    row[to_key] = row.get(to_key, 0.0) + n
         state.counts = counts
-        state.occupied = {key_of(a): v for a, v in state.occupied.items()}
-        state.recent_ends = [(key_of(a), t) for a, t in state.recent_ends]
+        state.occupied = {
+            key: v for a, v in state.occupied.items() if (key := key_of(a)) is not None
+        }
+        state.recent_ends = [
+            (key, t) for a, t in state.recent_ends if (key := key_of(a)) is not None
+        ]
 
     def seed(self, counts: Counts, now: datetime) -> None:
         """Replace the counts with ones learned elsewhere (the database), once.
