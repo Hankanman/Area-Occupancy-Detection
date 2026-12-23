@@ -189,7 +189,9 @@ class CarriedDevicesMonitor:
         # Found already there (a reload): the time it has been there counts.
         # A move always waits in full.
         if reading.returning and (state := self.hass.states.get(reading.area_sensor)):
-            seconds -= (dt_util.utcnow() - state.last_changed).total_seconds()
+            been = (dt_util.utcnow() - state.last_changed).total_seconds()
+            # A clock set back mustn't make the wait longer.
+            seconds -= max(been, 0.0)
         if seconds <= 0:
             reading.settled = True
             return
@@ -330,12 +332,14 @@ class CarriedDevicesSensor(BinarySensorEntity):
         area = self._handle.resolve()
         if area is None or area.carried_entity_id != old_entity_id:
             return
-        area.entities.deregister_entity(old_entity_id)
         area.carried_entity_id = self.entity_id
-        area.entities.register_entity(self.entity_id, InputType.CARRIED_DEVICES)
-        _ = self.hass.async_create_task(
-            self._handle.coordinator.async_track_area_entities()
-        )
+        _ = self.hass.async_create_task(self._follow_rename(old_entity_id))
+
+    async def _follow_rename(self, old_entity_id: str) -> None:
+        """Keep what the input learned, as for any renamed sensor."""
+        coordinator = self._handle.coordinator
+        await coordinator.async_rename_source_entity(old_entity_id, self.entity_id)
+        await coordinator.async_track_area_entities()
 
     def _update(self) -> bool:
         """Read the monitor; whether anything changed."""

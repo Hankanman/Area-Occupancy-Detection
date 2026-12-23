@@ -18,6 +18,7 @@ from custom_components.area_occupancy.const import (
     SUBENTRY_TYPE_AREA,
 )
 from custom_components.area_occupancy.coordinator import (
+    _STANDING_STATE_INPUT_TYPES,
     AreaOccupancyCoordinator,
     _ground_truth_present,
 )
@@ -329,6 +330,73 @@ async def test_no_flash_after_a_restart(
     await unload(hass, entry)
 
 
+async def test_a_clock_set_back_does_not_lengthen_the_wait(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    phone, _, _ = add_device(hass, "aa", "Phone", area="office")
+    entry = make_entry(hass, [phone.id])
+    freezer.tick(timedelta(hours=-1))
+    await setup(hass, entry)
+    await wait(hass, freezer, 11)
+    assert read(hass, "office") == ("on", 1)
+    await unload(hass, entry)
+
+
+async def test_left_out_where_a_phone_left_behind_would_mislead(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    phone, _, _ = add_device(hass, "aa", "Phone", area="office")
+    entry = make_entry(hass, [phone.id])
+    await setup(hass, entry)
+    office = area_of(entry, "office")
+    without = office.presence_probability(without_sleep=True)
+    empty = office.presence_probability()
+    await wait(hass, freezer, 11)
+
+    # It counts, but not to confirm that its owner is asleep there.
+    assert office.presence_probability() > empty
+    assert office.presence_probability(without_sleep=True) == without
+    # A phone on a desk doesn't explain why the room is still occupied.
+    assert InputType.CARRIED_DEVICES in _STANDING_STATE_INPUT_TYPES
+    await unload(hass, entry)
+
+
+async def test_unavailable_for_days_is_not_a_fault_to_repair(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    phone, _, _ = add_device(hass, "aa", "Phone", area="office")
+    entry = make_entry(hass, [phone.id])
+    await setup(hass, entry)
+    (bermuda,) = hass.config_entries.async_entries("bermuda")
+    bermuda._async_set_state(hass, ConfigEntryState.NOT_LOADED, None)  # noqa: SLF001
+    await hass.async_block_till_done()
+    entity_id = carried(hass, "office")
+    assert read(hass, "office")[0] == "unavailable"
+    office = area_of(entry, "office")
+
+    for _ in range(2):
+        issues = office.health_monitor.check_health(office.entities.entities)
+        assert entity_id not in {issue.entity_id for issue in issues}
+        freezer.tick(timedelta(days=30))
+    await unload(hass, entry)
+
+
+async def test_a_sensor_the_user_turned_off_is_not_an_input(
+    hass: HomeAssistant,
+) -> None:
+    phone, _, _ = add_device(hass, "aa", "Phone", area="office")
+    entry = make_entry(hass, [phone.id])
+    await setup(hass, entry)
+    entity_id = carried(hass, "office")
+    await unload(hass, entry)
+    er.async_get(hass).async_update_entity(
+        entity_id, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await setup(hass, entry)
+    assert entity_id not in area_of(entry, "office").entities.entity_ids
+    await unload(hass, entry)
+
+
 async def test_what_it_learned_survives_a_reload(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
@@ -405,15 +473,19 @@ async def test_a_renamed_sensor_stays_an_input(
     phone, _, _ = add_device(hass, "aa", "Phone", area="office")
     entry = make_entry(hass, [phone.id])
     await setup(hass, entry)
-    er.async_get(hass).async_update_entity(
-        carried(hass, "office"), new_entity_id="binary_sensor.pockets"
-    )
+    office = area_of(entry, "office")
+    old = carried(hass, "office")
+    learned = office.entities.get_entity(old)
+    learned.prob_given_true, learned.prob_given_false = 0.71, 0.13
+    er.async_get(hass).async_update_entity(old, new_entity_id="binary_sensor.pockets")
     await hass.async_block_till_done()
     await wait(hass, freezer, 11)
 
-    office = area_of(entry, "office")
     assert office.carried_entity_id == "binary_sensor.pockets"
-    assert office.entities.get_entity("binary_sensor.pockets").evidence is True
+    assert old not in office.entities.entity_ids
+    entity = office.entities.get_entity("binary_sensor.pockets")
+    assert entity.evidence is True
+    assert (entity.prob_given_true, entity.prob_given_false) == (0.71, 0.13)
     await unload(hass, entry)
 
 
