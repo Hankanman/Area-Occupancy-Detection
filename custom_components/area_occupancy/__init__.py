@@ -76,7 +76,6 @@ from .data.removal import (
     STORE_KEY_PREFIX as REMOVED_STORE_KEY_PREFIX,
     STORE_VERSION as REMOVED_STORE_VERSION,
     async_delete_entry_statistics,
-    async_delete_shared_stores,
 )
 from .data.room_tracker import preload_defaults
 from .data.sensor_statistics import (
@@ -450,7 +449,6 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         # starts clean.
         if not other_entries:
             await SensorHealthRepairs(hass).async_remove()
-            await async_delete_shared_stores(hass)
         if not other_entries and db_path is not None:
             try:
                 await hass.async_add_executor_job(_delete_db_file, db_path)

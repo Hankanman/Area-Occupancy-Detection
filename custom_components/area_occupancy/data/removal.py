@@ -6,15 +6,16 @@ nothing. What exists comes from the recorder itself (every statistic whose
 source is AOD), so series left behind by earlier releases are found too.
 
 Removing an area or a sensor doesn't delete at once. Each thing no longer
-wanted is marked, and deleted only once it has stayed unwanted for
-``REMOVED_GRACE``, so one added back by then carries on with its history.
-Removing the integration deletes everything straight away.
+wanted is marked with the days it was seen unwanted, and deleted only after
+more than ``REMOVED_GRACE_DAYS`` of them, so one added back by then carries
+on with its history, and a clock that jumps can't use the wait up.
+Removing the integration deletes its statistics straight away. What people
+made by hand (tags, the floor plan) is never deleted here.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from datetime import timedelta
 from functools import partial
 import logging
 from typing import TYPE_CHECKING, Any, Final, cast
@@ -28,20 +29,11 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from ..config_helpers import iter_area_subentries
-from ..const import (
-    CONF_AREA_ID,
-    DOMAIN,
-    FLOOR_PLAN_STORE_KEY,
-    FLOOR_PLAN_STORE_VERSION,
-    TAGS_STORE_KEY,
-    TAGS_STORE_VERSION,
-)
-from ..panel_floor_plan import forget_floor_plan_store
+from ..const import CONF_AREA_ID, DOMAIN
 from .house_context import HOUSE_STATISTICS_KEY, house_statistic_ids
 from .prior_statistics import recorder_ready, zone_statistics_keys
 from .sensor_statistics import statistic_ids as sensor_statistic_ids
 from .statistics_store import KINDS, async_recorder_settled, clear_series, statistic_id
-from .tags import forget_tag_store, tag_store
 
 if TYPE_CHECKING:
     from ..coordinator import AreaOccupancyCoordinator
@@ -50,7 +42,7 @@ _LOGGER = logging.getLogger(__name__)
 
 STORE_VERSION: Final = 1
 STORE_KEY_PREFIX: Final = f"{DOMAIN}.removed"
-REMOVED_GRACE: Final = timedelta(days=7)
+REMOVED_GRACE_DAYS: Final = 7
 
 
 def _entity_ids(area_data: Mapping[str, Any]) -> list[str]:
@@ -109,6 +101,23 @@ def wanted_statistic_ids(
     return wanted
 
 
+def tracked_statistic_ids(coordinator: AreaOccupancyCoordinator) -> set[str]:
+    """Every statistic id the running areas and zones write to.
+
+    Counted as wanted beside the saved config, so anything the areas track
+    that the config doesn't name is never taken for removed.
+    """
+    tracked: set[str] = set()
+    for area in coordinator.areas.values():
+        key = area.statistics_key
+        tracked.update(statistic_id(key, kind) for kind in KINDS)
+        tracked.update(sensor_statistic_ids(key, list(area.entities.entities)))
+    for zone in coordinator.zone_members():
+        key = coordinator.zone_statistics_key(zone)
+        tracked.update(statistic_id(key, kind) for kind in KINDS)
+    return tracked
+
+
 async def async_statistic_ids(hass: HomeAssistant) -> set[str]:
     """Every statistic AOD has in the recorder."""
     await async_recorder_settled(hass)
@@ -136,26 +145,11 @@ async def async_delete_entry_statistics(
     clear_series(hass, sorted(ids))
 
 
-async def async_delete_shared_stores(hass: HomeAssistant) -> None:
-    """Delete the tags and the floor plan (the last entry was removed).
-
-    Their cached copies go too, so adding AOD again starts clean. Pictures
-    uploaded under the plan are the user's files in their media folder, and
-    stay.
-    """
-    for version, key in (
-        (TAGS_STORE_VERSION, TAGS_STORE_KEY),
-        (FLOOR_PLAN_STORE_VERSION, FLOOR_PLAN_STORE_KEY),
-    ):
-        await Store(hass, version, key).async_remove()
-    forget_tag_store(hass)
-    forget_floor_plan_store(hass)
-
-
 async def async_sweep_removed(coordinator: AreaOccupancyCoordinator) -> None:
-    """Delete what has been unconfigured for longer than the grace period.
+    """Delete what has been unused for longer than the grace period.
 
-    Statistics, and the tags and area transitions of removed areas (the other
+    Unused means both the saved config and the running areas do without it:
+    statistics, and the area transitions of removed areas (the other learned
     Stores only ever save configured areas).
     """
     hass = coordinator.hass
@@ -166,35 +160,32 @@ async def async_sweep_removed(coordinator: AreaOccupancyCoordinator) -> None:
     configured = set(_areas(entries))
     if wanted is None or not configured:
         return
-    tags = tag_store(hass)
+    wanted |= tracked_statistic_ids(coordinator)
     shadow = coordinator.transition_shadow
     orphans = await async_statistic_ids(hass) - wanted
-    orphans |= {f"tags:{key}" for key in await tags.async_area_ids() - configured}
     orphans |= {
         f"transitions:{key}"
         for key in shadow.areas() - configured - set(coordinator.areas)
     }
 
-    store: Store[dict[str, str]] = Store(
+    store: Store[dict[str, list[str]]] = Store(
         hass, STORE_VERSION, f"{STORE_KEY_PREFIX}.{coordinator.entry_id}"
     )
     marks = await store.async_load() or {}
-    now = dt_util.utcnow()
-    waiting: dict[str, str] = {}
+    today = dt_util.now().date().isoformat()
+    waiting: dict[str, list[str]] = {}
     due: list[str] = []
     for key in orphans:
-        since = dt_util.parse_datetime(marks.get(key, "")) or now
-        if now - since >= REMOVED_GRACE:
+        days = sorted({*marks.get(key, []), today})
+        if len(days) > REMOVED_GRACE_DAYS:
             due.append(key)
         else:
-            waiting[key] = since.isoformat()
+            waiting[key] = days
 
     statistics: list[str] = []
     for key in sorted(due):
         kind, _, name = key.partition(":")
-        if kind == "tags":
-            await tags.async_forget_area(name)
-        elif kind == "transitions":
+        if kind == "transitions":
             shadow.forget_area(name)
         else:
             statistics.append(key)

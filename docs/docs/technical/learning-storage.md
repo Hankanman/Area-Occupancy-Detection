@@ -67,78 +67,27 @@ deletes nothing. Nor does anything go while a configured area is missing
 from Home Assistant's area registry.
 
 - **A sensor or area removed**, or a floor zone left with no configured
-  area: after each analysis, statistics nothing configured uses (those
-  left by earlier releases included) are marked, and deleted once they have
-  stayed unused for **seven days**. A removed area's tags and area
+  area: after each analysis, statistics that neither the configuration nor a
+  running area uses (those left by earlier releases included) are marked
+  with the day. They are deleted once they have been seen unused on more
+  than **seven separate days**, so a clock that jumps can't delete anything
+  early. Days when AOD isn't running don't count. A removed area's area
   transitions go with them.
-- **Added back within the seven days**, a sensor carries on from its
-  history, and so does an area's prior, likelihoods, tags and transitions.
-  A removed area's other learning (fusion weights, accuracy history, away
-  prior, house context, room tracker) is dropped straight away: the room
-  tracker is rebuilt from the recorder's history, the rest starts again.
-- **After seven days**, adding it back seeds it from the recorder's history
-  (ten days by default).
+- **Added back before then**, a sensor carries on from its history, and so
+  does an area's prior, likelihoods and transitions. A removed area's other
+  learning (fusion weights, accuracy history, away prior, house context,
+  room tracker) is dropped straight away: the room tracker is rebuilt from
+  the recorder's history, the rest starts again.
+- **After that**, adding it back seeds it from the recorder's history (ten
+  days by default).
 - **Deleting the Home Assistant area itself** removes the area from AOD and
   its statistics at the next start.
-- **Removing AOD** deletes, at once, every statistic it wrote, its Stores,
-  tags and floor plan. Pictures uploaded under the floor plan are left in
-  your media folder.
+- **Removing AOD** deletes, at once, every statistic it wrote and its
+  learned Stores.
 
-## Seeding
-
-Every series starts from a seed: the history so far, computed exactly as the
-old database computed it, so the values from statistics equal the
-database's at the moment they take over. Seeds are computed in a
-**throwaway database**, `area_occupancy.seed.db`, which is deleted once the
-analysis that used it is done.
-
-- **The upgrade.** At startup, `area_occupancy.db` and its write-ahead log
-  are copied file by file; the original is never opened. The saved state
-  (the last prior, weekly slots, each sensor's likelihoods, decay and
-  evidence) is read from the copy and restored, as the old startup did. At
-  the first analysis the copy is caught up from the recorder, as the old
-  hourly sync did, and every area, sensor, zone and the transitions are
-  seeded from it. Once all are seeded, `migrated` is set and the old file
-  is never read again.
-- **Afterwards.** A new install, an area or sensor added later, or an area
-  whose history was purged seeds from an empty throwaway database filled
-  from the recorder's history (ten days by default), as the old database
-  backfilled a sensor it hadn't seen.
-
-A sensor added to an area that is already seeded is seeded on its own: its
-hours aren't written until then, and it keeps its last (or default)
-likelihoods meanwhile.
-
-## Following entity id changes
-
-Home Assistant can regenerate entity ids when an area or device is renamed,
-and the recorder moves a renamed sensor's state history to its new id. AOD
-follows the change too: the sensor's statistics are copied to the new ids
-(the recorder's own rename only covers statistics recorded from entities),
-its learned and live state move with it, and the config is rewritten with
-the new id. Without this, a renamed sensor read as unavailable until it was
-picked again, and then learned from scratch.
-
-## What changed from the database
-
-By design, and in the 2026.12.1 release notes:
-
-- **History after a config change stays as recorded.** The database
-  recomputed all 60 days when the motion sensors or timeout changed;
-  statistics keep each hour as it was counted.
-- **Downtime isn't counted.** The database counted a sensor's last state
-  through Home Assistant downtime.
-- **No restart samples.** The database added a duplicate numeric sample at
-  every start.
-- **The configured weight is used.** The database restored the weight a
-  sensor had when its row was first saved, so a weight changed since never
-  took effect.
-- **The online-prior and likelihood shadows are gone.** They were
-  cross-checks for the switch to statistics. Statistics are now the only
-  source, so 2026.12.1 removes both and deletes their Stores.
-
-## Rollback
-
-Going back to 2026.11.x is safe: the old file is still there, and the old
-code catches it up from the recorder on its first analysis (within the
-recorder's history, ten days by default).
+**Your tags and floor plan are never deleted**, not when an area is removed
+nor when AOD is, since removing and adding an integration again is a common
+way to fix a problem. To get rid of them, stop Home Assistant and delete
+`.storage/area_occupancy.tags` and `.storage/area_occupancy.floor_plan` from
+your configuration folder. Pictures uploaded under the floor plan are in the
+`area_occupancy/floor_plans` folder of your media folder.
