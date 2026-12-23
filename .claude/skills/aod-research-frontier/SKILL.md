@@ -174,7 +174,7 @@ versions as a control group.
 live on `main`):**
 1. Pull the full test suite for the feature:
    `uv run pytest tests/test_data_adjacency.py tests/test_data_trajectory.py
-   tests/test_coordinator_adjacency.py tests/test_db_relationships.py -v`
+   tests/test_coordinator_adjacency.py tests/test_data_transition_shadow.py -v`
    (all four files exist on `main` and pass as of this writing).
 2. Instrument a calibration comparison: for areas with adjacency configured,
    compare predicted-probability calibration (e.g. reliability diagram —

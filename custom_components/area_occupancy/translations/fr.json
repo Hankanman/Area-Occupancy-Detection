@@ -1024,7 +1024,7 @@
             },
             "reset_learning": {
                 "title": "Réinitialiser l'historique appris ?",
-                "description": "Cette action efface l'historique d'occupation appris de la pièce (probabilités a priori, corrélations, intervalles et caches) sans supprimer la pièce ni la configuration de ses capteurs. Le prochain cycle d'analyse reconstruira l'apprentissage à partir des données actuelles de l'enregistreur de Home Assistant.\n\nUtilisez-la si le comportement de la pièce n'est plus à jour (par exemple si son usage a changé, ou si vous avez reconfiguré des capteurs et que l'ancien apprentissage interfère).",
+                "description": "Cette action efface l'historique d'occupation appris de la pièce (probabilités a priori, vraisemblances des capteurs, transitions entre pièces, suivi de pièce et statistiques à long terme) sans supprimer la pièce ni la configuration de ses capteurs. Le prochain cycle d'analyse reconstruira l'apprentissage à partir des données actuelles de l'enregistreur de Home Assistant.\n\nUtilisez-la si le comportement de la pièce n'est plus à jour (par exemple si son usage a changé, ou si vous avez reconfiguré des capteurs et que l'ancien apprentissage interfère).",
                 "menu_options": {
                     "confirm_reset_learning": "Oui, réinitialiser l'apprentissage",
                     "cancel_reset_learning": "Annuler"
@@ -1224,7 +1224,7 @@
         },
         "purge_area_history": {
             "name": "Purger l'historique de la pièce",
-            "description": "Supprime tout l'historique appris d'une pièce configurée (probabilités a priori, corrélations, intervalles, agrégats, intervalles d'occupation en cache) sans retirer la pièce de l'intégration. À utiliser lorsque le comportement appris d'une pièce n'est plus pertinent et que l'intégration doit tout réapprendre.",
+            "description": "Supprime tout l'historique appris d'une pièce configurée (probabilités a priori, vraisemblances des capteurs, transitions entre pièces, suivi de pièce et statistiques à long terme) sans retirer la pièce de l'intégration. À utiliser lorsque le comportement appris d'une pièce n'est plus pertinent et que l'intégration doit tout réapprendre.",
             "fields": {
                 "area_id": {
                     "name": "Pièce",

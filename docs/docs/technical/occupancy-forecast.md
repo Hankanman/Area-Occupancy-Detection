@@ -267,15 +267,16 @@ measurement, and should be skipped or treated as unknown rather than acted upon.
 
 | Limit | Value | Consequence |
 |---|---|---|
-| Effective history window | ~28 days (`RETENTION_RAW_INTERVALS_DAYS`); ~10 days on a fresh install | At most ~4 weekly repetitions per slot |
-| Recency weighting | None — flat mean | A change of habits takes ~4 weeks to be absorbed |
+| Effective history window | 60 days (`DEFAULT_LOOKBACK_DAYS`); ~10 days on a fresh install | At most ~9 weekly repetitions per slot |
+| Recency weighting | None — flat mean | A change of habits takes up to 60 days to be fully absorbed |
 | Upper clamp | `TIME_PRIOR_MAX_BOUND = 0.9` | A permanently occupied hour saturates; long stuck-`on` sensors are indistinguishable from real occupancy |
-| Period start | `max(lookback_start, first_seen)` — the earliest interval of *any* state | Quiet time before the area produced any data is excluded; quiet time after the first interval counts in the denominator (the #520 Bug B fix) |
+| Denominator | Time the area was watched: some motion sensor had a state, and away mode was off (#574) | Quiet time before the area had any data is excluded; quiet time after that counts |
 | Slot resolution | 60 min (`DEFAULT_SLOT_MINUTES`) | No sub-hour structure |
 
-The nominal lookback is `DEFAULT_LOOKBACK_DAYS = 60`, but raw intervals older
-than 28 days are rolled into daily aggregates and deleted, and the forecast reads
-only raw intervals — so 28 days is the real ceiling.
+The window is read from Home Assistant's long-term statistics, which the
+recorder never purges, so it is always the full 60 days once the area has been
+running that long. A new install starts from what the recorder's history holds
+(ten days by default). See [Where learning is kept](learning-storage.md).
 
 ## Lovelace card
 

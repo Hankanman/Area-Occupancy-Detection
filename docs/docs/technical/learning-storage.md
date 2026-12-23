@@ -187,6 +187,8 @@ a crash left it behind.
   learning starts again from the recorder's history. The log says so once. To
   keep the old learning instead, restore a backup made before the update,
   install 2026.12.3, leave it running for a few hours, then update again.
+- **If the Stores are lost but the statistics aren't**, the next analysis
+  learns the priors and likelihoods from the statistics again.
 
 ## Rollback
 
@@ -196,6 +198,7 @@ statistic. What its Stores keep by area name starts afresh (see
 in a home that came straight from 2026.11: for that, restore a backup as above.
 Hours completed but not yet in the recorder are lost.
 
-Going back to 2026.11 is safe if you still have the old file: the old code
-catches it up from the recorder on its first analysis (within the recorder's
-history, ten days by default).
+Going back to 2026.11 or earlier isn't possible by installing it over this
+version: the settings are saved in a newer format, which Home Assistant
+refuses to load there. Restore a backup made before the update instead. It
+brings back the settings and the old database together.
