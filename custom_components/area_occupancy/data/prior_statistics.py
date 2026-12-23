@@ -46,6 +46,7 @@ from .occupancy_statistics import (
     PriorsFromHours,
     hour_start,
     priors_from_hours,
+    seed_cutoff,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -314,6 +315,7 @@ class PriorStatistics:
         seed: PriorSeed,
     ) -> None:
         """Write the seed's history into statistics, once."""
+        now = seed_cutoff(series.accumulator.last_tick, now)
         current_hour = hour_start(now)
         # The live totals at the seed's cut-off: ticks counted while it
         # loads are kept on top of it, not lost.

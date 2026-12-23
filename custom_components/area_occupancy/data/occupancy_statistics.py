@@ -36,6 +36,7 @@ from typing import NamedTuple
 from ..const import (
     MAX_PRIOR,
     MIN_PRIOR,
+    OBSERVED_GAP_TOLERANCE_SECONDS,
     PRIOR_WARMUP_MIN_SPAN_HOURS,
     TIME_PRIOR_MAX_BOUND,
     TIME_PRIOR_MIN_BOUND,
@@ -284,6 +285,25 @@ def priors_from_hours(
         observed_seconds=observed_total,
         occupied_seconds=occupied_total,
     )
+
+
+def seed_cutoff(last_tick: datetime | None, now: datetime) -> datetime:
+    """Where a seed ends and live counting takes over: the last live tick.
+
+    An analysis takes its time once and then readies the areas one by one,
+    which can take minutes. Seeding up to the area's own last tick, not the
+    analysis's time, leaves nothing between the two uncounted, or counted
+    twice when the hour turned meanwhile.
+
+    Args:
+        last_tick: The last live tick counted, if any.
+        now: The time of the analysis, used when no tick is recent enough
+            for the next one to count the time since it.
+    """
+    if last_tick is None:
+        return now
+    waited = (ensure_utc_datetime(now) - last_tick).total_seconds()
+    return now if waited > OBSERVED_GAP_TOLERANCE_SECONDS else last_tick
 
 
 @dataclass

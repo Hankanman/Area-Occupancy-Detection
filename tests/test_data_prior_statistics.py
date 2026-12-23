@@ -200,6 +200,86 @@ async def test_hours_wait_until_ready_then_flush(
     assert hours[later.replace(minute=0)] == pytest.approx((0.0, 23 * 60, 0.0, 0.0))
 
 
+# The analysis's time, and the area's turn: the same hour, the hour turning
+# before it, the hour turning while the seed loads, and between two ticks.
+TURNS = [
+    (utc(2026, 11, 29, 12, 20), utc(2026, 11, 29, 12, 40)),
+    (utc(2026, 11, 29, 12, 50), utc(2026, 11, 29, 13, 10)),
+    (utc(2026, 11, 29, 12, 50), utc(2026, 11, 29, 12, 59)),
+    (
+        utc(2026, 11, 29, 12, 20) + timedelta(seconds=3),
+        utc(2026, 11, 29, 12, 20) + timedelta(seconds=7),
+    ),
+]
+
+
+@pytest.mark.parametrize(("analysis", "turn"), TURNS)
+async def test_every_second_around_the_seed_counts_once(
+    recorder_mock: Recorder, hass: HomeAssistant, analysis: datetime, turn: datetime
+) -> None:
+    """An area waits its turn while live counting goes on (#1049).
+
+    Occupied from 11:00 on, counted live every ten seconds from 12:05: each
+    hour holds 3600 s, however long after the analysis began it is seeded.
+    """
+    stats = PriorStatistics(hass, "entry")
+    start = utc(2026, 11, 29, 11)
+    clock = utc(2026, 11, 29, 12, 5)
+
+    def tick_until(end: datetime) -> None:
+        nonlocal clock
+        while clock <= end:
+            stats.observe(
+                "Lounge",
+                "lounge",
+                clock,
+                occupied=True,
+                observed=True,
+                max_gap_seconds=600,
+            )
+            clock += timedelta(seconds=10)
+
+    async def seed(now: datetime) -> tuple[HourlyTotals, HourTotals]:
+        tick_until(turn + timedelta(minutes=2))
+        span = [(start, now)]
+        return prior_hours(span, span, [], start, now)
+
+    tick_until(turn)
+    await stats.async_prepare("Lounge", "lounge", analysis, seed)
+    tick_until(utc(2026, 11, 29, 14, 1))
+    await async_wait_recording_done(hass)
+
+    hours = await async_read_hours(hass, "lounge", start)
+    assert hours == {
+        start + timedelta(hours=h): pytest.approx((3600.0, 3600.0, 1800.0, 1800.0))
+        for h in range(3)
+    }
+
+
+@pytest.mark.parametrize("waited", [601, 86400])
+async def test_a_seed_runs_to_now_when_the_last_tick_is_old(
+    recorder_mock: Recorder, hass: HomeAssistant, waited: int
+) -> None:
+    """The next tick won't count the gap, so the seed must."""
+    stats = PriorStatistics(hass, "entry")
+    stats.observe(
+        "Lounge",
+        "lounge",
+        NOW - timedelta(seconds=waited),
+        occupied=True,
+        observed=True,
+        max_gap_seconds=600,
+    )
+    asked: list[datetime] = []
+
+    async def seed(now: datetime) -> tuple[HourlyTotals, HourTotals]:
+        asked.append(now)
+        return {}, HourTotals(0.0, 0.0)
+
+    await stats.async_prepare("Lounge", "lounge", NOW, seed)
+    assert asked == [NOW]
+
+
 async def test_remove_clears_the_area(
     recorder_mock: Recorder, hass: HomeAssistant
 ) -> None:
