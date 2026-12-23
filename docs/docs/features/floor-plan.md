@@ -308,7 +308,7 @@ There is no circle, and the marker is as before, when:
 
 - fewer than three placed receivers on the room's floor have a distance from the last minute;
 - the distances don't narrow it down much more than "somewhere in this room";
-- the distances fit a spot more than half a metre outside the room better than any inside it;
+- the pattern between the distances (whichever is longer than which, and by what share) fits a spot more than a quarter of a metre outside the room better than any inside it. Distances that all read long or short together don't count against the room;
 - the area has more than one room on the plan;
 - its marker is folded into **+2**, or you are editing rooms or placing devices.
 
@@ -318,17 +318,19 @@ Bermuda's room always wins: the circle is only ever looked for inside it. A devi
 
 #### How far out it is
 
-These figures come from simulated homes with made-up noise in the distances, **not from a real home**. Much of the noise is assumed, so yours could do better or worse. Errors are in metres, given as median / 90th percentile (half of the answers are closer than the first; nine in ten are closer than the second). The room's centre and the nearest receiver are what you'd get by guessing either instead. The figures are for a circle worked out afresh: one that is being kept, or has not yet caught up with a move, can be further out. For a simulated phone lying still in a 4 × 4 m room, counting the kept circles raised the typical error from about 0.9 m to about 1.05 m with three or four receivers spread about, and left it about the same with four in the corners.
+These figures come from simulated homes with made-up noise in the distances, **not from a real home**. Much of the noise is assumed, so yours could do better or worse. Errors are in metres, given as median / 90th percentile (half of the answers are closer than the first; nine in ten are closer than the second). The room's centre and the nearest receiver are what you'd get by guessing either instead. The figures are for a circle worked out afresh: one that is being kept, or has not yet caught up with a move, can be further out. For a simulated phone lying still in a 4 × 4 m room, counting the kept circles raised the typical error from 0.90–1.03 m to about 1.05 m with receivers spread about, and left it about the same with four in the corners.
 
 | Receivers, room | Gives an answer | Circle's centre | Room's centre | Nearest receiver |
 |---|---|---|---|---|
-| 3, 4 × 4 m | 26% | 1.09 / 2.00 | 1.50 / 2.02 | 1.58 / 2.95 |
-| 4, 4 × 4 m | 34% | 1.05 / 2.14 | 1.46 / 1.97 | 1.50 / 3.18 |
-| 6, 4 × 4 m | 46% | 1.04 / 1.93 | 1.41 / 1.98 | 1.68 / 3.12 |
-| 4, 6 × 5 m | 35% | 1.45 / 2.90 | 1.92 / 2.73 | 2.31 / 4.39 |
-| 4 in the room's corners, 4 × 4 m | 63% | 0.94 / 1.53 | 1.51 / 2.02 | 1.04 / 2.22 |
+| 3, 4 × 4 m | 25% | 1.11 / 2.01 | 1.49 / 2.02 | 1.58 / 3.00 |
+| 4, 4 × 4 m | 30% | 1.05 / 2.14 | 1.46 / 1.97 | 1.53 / 3.16 |
+| 6, 4 × 4 m | 41% | 1.04 / 1.91 | 1.39 / 1.97 | 1.66 / 3.12 |
+| 4, 6 × 5 m | 32% | 1.51 / 2.93 | 1.94 / 2.73 | 2.33 / 4.50 |
+| 4 in the room's corners, 4 × 4 m | 60% | 0.94 / 1.53 | 1.51 / 2.04 | 1.03 / 2.19 |
 
-With receivers spread through a home as usual, there is mostly no circle. When there is one, its centre is typically about 1 m out: about 0.4 m better than guessing the room's centre, though the bad cases are no better, and about a third of answers are worse than the centre. Only several receivers in the same room clearly help. `scripts/simulate_plan_position.py` reproduces the figures.
+**A circle is shown more often than the "gives an answer" column says**, because it is kept for up to 30 seconds: for a simulated phone lying still in a 4 × 4 m room it was on screen 43–82% of the time, against 21–56% without keeping.
+
+With receivers spread through a home as usual, a fresh answer is mostly not to be had. When there is one, its centre is typically about 1 m out: about 0.4 m better than guessing the room's centre, though the bad cases are no better, and about a third of answers are worse than the centre. Only several receivers in the same room clearly help. `scripts/simulate_plan_position.py` reproduces the figures.
 
 ### Tap and hold
 

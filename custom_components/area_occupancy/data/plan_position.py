@@ -32,10 +32,12 @@ _NEAR = 4.0
 CONFIDENCE = 0.68
 # At this share of the circle "anywhere in the room" needs, say nothing.
 _NO_BETTER = 0.85
-# Say nothing either when the spot the distances fit best is more than this far
-# outside the room, looking up to ``_BEYOND`` round it.
+# Say nothing either when the pattern between the distances fits best a spot
+# more than this far outside the room, looking up to ``_BEYOND`` round it.
 _BEYOND = 1.5
-_OUTSIDE = 0.5
+_OUTSIDE = 0.25
+# By at least this much (log-likelihood), so near ties stay answered.
+_CLEARLY = 0.005
 # Easier to keep a circle than to start one, so it doesn't come and go with
 # every wobble of the distances.
 _NO_BETTER_SHOWN = 0.97
@@ -86,12 +88,15 @@ def _grid(
     ]
 
 
-def _cost(x: float, z: float, readings: Sequence[Reading]) -> float:
+def _cost(
+    x: float, z: float, readings: Sequence[Reading], pattern: bool = False
+) -> float:
     """How badly the distances fit a device at this point (lower is better).
 
     Errors are ratios, so compared as logs. What all the distances share is
     taken out first (within reason): the pattern between them says where,
-    more than their size does.
+    more than their size does. With ``pattern``, their size is no matter at
+    all: whatever they share is taken out, however much and at no cost.
     """
     errors = [
         math.log(r.distance) - math.log(math.hypot(x - r.x, z - r.z, HEIGHT_DIFFERENCE))
@@ -103,22 +108,15 @@ def _cost(x: float, z: float, readings: Sequence[Reading]) -> float:
     for error, weight in ranked:
         seen += weight
         if seen >= half:
-            bias = min(max(error, 0.0), _MAX_BIAS)
+            bias = error if pattern else min(max(error, 0.0), _MAX_BIAS)
             break
     count = len(readings)
     # Weights say which readings to believe, not how many there are.
     scale = count / sum(weights)
-    return (
-        sum(
-            w
-            * scale
-            * (_TAILS + 1)
-            / 2
-            * math.log1p(((e - bias) / _SPREAD) ** 2 / _TAILS)
-            for e, w in zip(errors, weights, strict=True)
-        )
-        + 0.5 * (bias / _SPREAD) ** 2
-    )
+    return sum(
+        w * scale * (_TAILS + 1) / 2 * math.log1p(((e - bias) / _SPREAD) ** 2 / _TAILS)
+        for e, w in zip(errors, weights, strict=True)
+    ) + (0.0 if pattern else 0.5 * (bias / _SPREAD) ** 2)
 
 
 def _within(
@@ -161,20 +159,34 @@ def _from_edge(outline: Sequence[Sequence[float]], x: float, z: float) -> float:
 
 
 def _how_far_out(
-    outline: Sequence[Sequence[float]], readings: Sequence[Reading], best: float
+    outline: Sequence[Sequence[float]],
+    points: Sequence[tuple[float, float]],
+    readings: Sequence[Reading],
 ) -> float:
-    """How far outside the room a spot fitting better than ``best`` lies; else 0."""
+    """How far outside the room a clearly better spot lies; else 0.
+
+    Judged alike inside and out on the pattern between the distances alone, so
+    that all of them reading long doesn't look like being through a wall.
+    """
     xs, zs = [p[0] for p in outline], [p[1] for p in outline]
     x0, x1 = min(xs) - _BEYOND, max(xs) + _BEYOND
     z0, z1 = min(zs) - _BEYOND, max(zs) + _BEYOND
     room = [list(p) for p in outline]
     box = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
-    cost, x, z = min(
-        (_cost(x, z, readings), x, z)
-        for x, z in _grid(box, 2 * _FINEST)
-        if not contains(room, x, z)
+    # A very large room's grid is too coarse to have a point in the band.
+    outside = min(
+        (
+            (_cost(x, z, readings, True), x, z)
+            for x, z in _grid(box, 2 * _FINEST)
+            if not contains(room, x, z)
+        ),
+        default=None,
     )
-    return _from_edge(outline, x, z) if cost < best else 0.0
+    if outside is None:
+        return 0.0
+    cost, x, z = outside
+    inside = min(_cost(*point, readings, True) for point in points)
+    return _from_edge(outline, x, z) if cost < inside - _CLEARLY else 0.0
 
 
 def estimate(
@@ -211,6 +223,6 @@ def estimate(
     widest = _within(points, anywhere, _mean(points, anywhere))
     if radius >= (_NO_BETTER_SHOWN if shown else _NO_BETTER) * widest:
         return None
-    if _how_far_out(outline, usable, best) > (_OUTSIDE_SHOWN if shown else _OUTSIDE):
+    if _how_far_out(outline, points, usable) > (_OUTSIDE_SHOWN if shown else _OUTSIDE):
         return None
     return Estimate(*centre, radius)

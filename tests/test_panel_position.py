@@ -436,3 +436,84 @@ async def test_a_held_circle_is_dropped_when_the_plan_changes(home: Home) -> Non
     )
     assert reply["success"], reply
     assert await async_positions(home.hass, devices, memory) == []
+
+
+async def test_one_devices_trouble_leaves_the_others_circles(
+    hass: HomeAssistant, home: Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await home.build()
+    broken, _, _ = add_device(hass, "keys", "Keys", area=home.area)
+    real = panel_position.distance_sensors
+
+    def sensors(hass: HomeAssistant, device_id: str, *args: Any) -> Any:
+        if device_id == broken.id:
+            raise ValueError("odd")
+        return real(hass, device_id, *args)
+
+    monkeypatch.setattr(panel_position, "distance_sensors", sensors)
+    devices = sorted(
+        carried_device_candidates(hass), key=lambda d: d.device_id != broken.id
+    )
+    assert [p["device_id"] for p in await async_positions(hass, devices)] == [
+        home.device.id
+    ]
+
+
+async def test_permission_withdrawn_during_the_wait_sends_nothing(
+    hass: HomeAssistant,
+    home: Home,
+    freezer: FrozenDateTimeFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await home.build()
+    connection = await _subscribe(hass, may_read=True)
+    real = panel_position._async_shared  # noqa: SLF001
+
+    async def withdrawn(*args: Any) -> Any:
+        rows = await real(*args)
+        connection.user.permissions.check_entity.return_value = False
+        return rows
+
+    monkeypatch.setattr(panel_position, "_async_shared", withdrawn)
+    home.distances(at=(3.0, 3.0))
+    await _later(hass, freezer)
+    assert [len(p) for p in _pushed(connection)] == [1, 0]
+    connection.subscriptions[7]()
+
+
+async def test_a_run_out_circle_does_not_start_the_next_leniently(
+    hass: HomeAssistant,
+    home: Home,
+    maths: list[bool],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await home.build()
+    memory = Memory()
+    devices = carried_device_candidates(hass)
+    assert await async_positions(hass, devices, memory)
+    freezer.tick(timedelta(hours=1))
+    home.distances(at=(3.0, 3.0))
+    assert await async_positions(hass, devices, memory)
+    assert maths == [False, False]
+
+
+async def test_devices_no_longer_carried_are_forgotten(
+    hass: HomeAssistant, home: Home
+) -> None:
+    await home.build()
+    memory = Memory()
+    assert await async_positions(hass, carried_device_candidates(hass), memory)
+    assert await async_positions(hass, [], memory) == []
+    assert not memory.held
+    assert not memory.answered
+
+
+async def test_a_reload_between_ticks_starts_again(
+    hass: HomeAssistant, home: Home, maths: list[bool]
+) -> None:
+    await home.build()
+    shared = panel_position._async_shared  # noqa: SLF001
+    before, after = object(), object()
+    for owner in (before, before, after):
+        assert await shared(hass, owner, [home.device.id])
+    assert maths == [False, False]

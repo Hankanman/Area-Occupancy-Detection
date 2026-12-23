@@ -71,8 +71,10 @@ class Memory:
 
         A change of room or plan (``place``) forgets the last one at once.
         """
+        now = hass.loop.time()
         held = self.held.get(device_id)
-        if held and held[0] != place:
+        # Run out with nobody looking counts as gone: it starts afresh.
+        if held and (held[0] != place or now - held[2] > HOLD):
             held = self.held.pop(device_id) and None
         inputs = (place, readings, held is not None)
         if (last := self.answered.get(device_id)) and last[0] == inputs:
@@ -83,20 +85,27 @@ class Memory:
                 estimate, readings, outline, floor, held is not None
             )
             self.answered[device_id] = (inputs, found)
-        now = hass.loop.time()
         if found:
             self.held[device_id] = (place, found, now)
             return found
-        if held and now - held[2] <= HOLD:
+        if held:
             return held[1]
         _ = self.held.pop(device_id, None)
         return None
+
+    def forget_all_but(self, device_ids: set[str]) -> None:
+        """Drop what was said of devices unticked or removed."""
+        for kept in (self.answered, self.held):
+            for device_id in kept.keys() - device_ids:
+                del kept[device_id]
 
 
 @dataclass
 class _Shared:
     """One run of the maths for every open page."""
 
+    # The integration as it was set up: a reload starts again.
+    owner: object = None
     memory: Memory = field(default_factory=Memory)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     ticked: list[str] = field(default_factory=list)
@@ -109,10 +118,12 @@ _SHARED: HassKey[_Shared] = HassKey(f"{DOMAIN}_positions")
 
 
 async def _async_shared(
-    hass: HomeAssistant, ticked: list[str]
+    hass: HomeAssistant, owner: object, ticked: list[str]
 ) -> list[tuple[str, dict[str, Any]]]:
     """Every ticked device's circle, made at most once between two ticks."""
-    shared = hass.data.setdefault(_SHARED, _Shared())
+    shared = hass.data.get(_SHARED)
+    if shared is None or shared.owner is not owner:
+        shared = hass.data[_SHARED] = _Shared(owner)
     async with shared.lock:
         now = hass.loop.time()
         fresh = now - shared.at < UPDATE_EVERY.total_seconds() - 1
@@ -175,12 +186,12 @@ async def async_positions(
         _ = placed.setdefault(receiver, placement)
     memory = memory or Memory()
     now = dt_util.utcnow()
-    found: list[dict[str, Any]] = []
-    for device in devices:
+
+    async def _circle(device: CarriedDevice) -> dict[str, Any] | None:
         if not device.area_id or not (at := _only_room(building, device.area_id)):
             # Somewhere else, or nowhere: what was said of it is over.
             _ = memory.held.pop(device.device_id, None)
-            continue
+            return None
         floor_id, room = at
         sensors = distance_sensors(
             hass, device.device_id, registry.proxies, registry.shadows
@@ -207,18 +218,26 @@ async def async_positions(
             room["points"],
             floor_id,
         )
-        if circle is not None:
-            found.append(
-                {
-                    "device_id": device.device_id,
-                    "area_id": device.area_id,
-                    "floor_id": floor_id,
-                    "room_id": room.get("id"),
-                    "x": round(circle.x, 2),
-                    "z": round(circle.z, 2),
-                    "radius": round(circle.radius, 2),
-                }
-            )
+        if circle is None:
+            return None
+        return {
+            "device_id": device.device_id,
+            "area_id": device.area_id,
+            "floor_id": floor_id,
+            "room_id": room.get("id"),
+            "x": round(circle.x, 2),
+            "z": round(circle.z, 2),
+            "radius": round(circle.radius, 2),
+        }
+
+    memory.forget_all_but({device.device_id for device in devices})
+    found: list[dict[str, Any]] = []
+    for device in devices:
+        try:
+            if circle := await _circle(device):
+                found.append(circle)
+        except Exception as err:  # noqa: BLE001 - one device's trouble is its own
+            _LOGGER.debug("No position for %s: %s", device.device_id, err)
     return found
 
 
@@ -256,15 +275,17 @@ def ws_positions(
                 found = []
             else:
                 ticked = coordinator.config_entry.options.get(CONF_CARRIED_DEVICES, [])
-                found = (
-                    [
-                        row
-                        for sensor, row in await _async_shared(hass, ticked)
-                        if connection.user.permissions.check_entity(sensor, POLICY_READ)
-                    ]
-                    if ticked
-                    else []
-                )
+                rows = []
+                if ticked:
+                    rows = await _async_shared(hass, coordinator, ticked)
+                else:
+                    _ = hass.data.pop(_SHARED, None)
+                # Asked after the wait: permission may have gone during it.
+                found = [
+                    row
+                    for sensor, row in rows
+                    if connection.user.permissions.check_entity(sensor, POLICY_READ)
+                ]
         except Exception as err:  # noqa: BLE001 - a rough extra must not spam the log
             _LOGGER.debug("Positions failed: %s", err)
             found = []

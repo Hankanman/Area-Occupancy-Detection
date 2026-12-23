@@ -39,11 +39,7 @@ def test_good_distances_find_the_spot(at: tuple[float, float]) -> None:
     assert math.dist((found.x, found.z), at) <= found.radius
 
 
-def test_distances_all_too_long_move_it_little(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # This much too long reads as through the wall too: ask where, not whether.
-    monkeypatch.setattr(plan_position, "_OUTSIDE", math.inf)
+def test_distances_all_too_long_move_it_little() -> None:
     found = estimate(_readings((1.0, 1.0), factor=1.6), ROOM, "g")
     assert found is not None
     assert math.dist((found.x, found.z), (1.0, 1.0)) < 1.5
@@ -88,25 +84,31 @@ def test_distances_that_say_nothing_give_no_answer() -> None:
     assert estimate(far, ROOM, "g") is None
 
 
-@pytest.mark.parametrize(
-    "outline",
-    [
-        # A U: the doubt's middle falls in its notch.
-        [[0, 0], [6, 0], [6, 5], [4, 5], [4, 1], [2, 1], [2, 5], [0, 5]],
-        # A room nowhere near the spot the distances point at.
-        [[10, 10], [13, 10], [13, 13], [10, 13]],
-    ],
-    ids=["concave", "elsewhere"],
-)
-def test_the_answer_stays_in_the_room(
-    outline: list[list[float]], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Answer however unsure, so there is always a centre to check.
+def test_the_answer_stays_in_the_room(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A U with the device just off its notch's floor: the doubt's middle falls
+    # in the notch. Answer however unsure, so there is a centre to check.
+    outline: list[list[float]] = [
+        [0, 0],
+        [6, 0],
+        [6, 5],
+        [4, 5],
+        [4, 1],
+        [2, 1],
+        [2, 5],
+        [0, 5],
+    ]
     monkeypatch.setattr(plan_position, "_NO_BETTER", math.inf)
-    monkeypatch.setattr(plan_position, "_OUTSIDE", math.inf)
-    found = estimate(_readings((3.0, 4.0)), outline, "g")
+    found = estimate(_readings((3.0, 1.15)), outline, "g")
     assert found is not None
     assert contains(outline, found.x, found.z)
+
+
+def test_a_room_nowhere_near_the_distances_gets_no_circle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(plan_position, "_NO_BETTER", math.inf)
+    outline = [[10, 10], [13, 10], [13, 13], [10, 13]]
+    assert estimate(_readings((3.0, 4.0)), outline, "g") is None
 
 
 def test_a_room_with_no_inside_gives_no_answer() -> None:
@@ -124,12 +126,15 @@ SMALL = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]
 def test_distances_pointing_outside_the_room_give_no_circle() -> None:
     """A phone 0.8 m through the wall is not drawn inside it (#1077)."""
     assert estimate(_outside_square((-0.8, 2.0)), SMALL, "g") is None
+    # Nor with every distance reading short as well: only their pattern counts.
+    corners = [(0.2, 0.2), (3.8, 0.2), (3.8, 3.8), (0.2, 3.8)]
+    assert estimate(_readings((-0.6, 2.0), corners, 0.8), SMALL, "g") is None
     # One just inside the wall still is.
     assert estimate(_outside_square((0.3, 2.0)), SMALL, "g") is not None
 
 
 def test_a_circle_is_let_go_less_readily_than_it_is_started() -> None:
-    readings = _outside_square((-0.8, 2.0))
+    readings = _outside_square((-0.8, 1.5))
     assert estimate(readings, SMALL, "g") is None
     assert estimate(readings, SMALL, "g", shown=True) is not None
 
@@ -150,3 +155,10 @@ def test_an_outline_with_very_many_corners_is_thinned(
     ]
     estimate(_readings((2.0, 2.0)), around, "g")
     assert sizes and max(sizes) <= 64
+
+
+def test_a_very_large_room_still_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its grid has no point as close outside it as the check looks (#1077)."""
+    monkeypatch.setattr(plan_position, "_NO_BETTER", math.inf)
+    hall = [[0, 0], [120, 0], [120, 120], [0, 120]]
+    assert estimate(_readings((3.0, 3.0)), hall, "g") is not None
