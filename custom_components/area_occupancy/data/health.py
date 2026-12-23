@@ -140,7 +140,7 @@ SLOW_ANALYSIS_THRESHOLD_MS: float = 180_000.0
 # Fraction of correlatable entities whose ``analysis_error`` indicates a real
 # failure (not a designed exclusion) before we flag the area's correlation
 # pipeline as broken. 0.5 = "half or more failed". The set of failure
-# strings themselves is owned by ``db.correlation.CORRELATION_FAILURE_ERRORS``
+# strings themselves is owned by ``data.likelihood_statistics.CORRELATION_FAILURE_ERRORS``
 # — single source of truth alongside the code that emits them.
 CORRELATION_FAILURE_RATIO: float = 0.5
 

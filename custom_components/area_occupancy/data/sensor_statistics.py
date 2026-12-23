@@ -29,7 +29,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 import logging
-from typing import Any, Final, cast, override
+from typing import TYPE_CHECKING, Any, Final, cast, override
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
@@ -66,6 +66,9 @@ from .statistics_store import (
     fuller,
     object_id,
 )
+
+if TYPE_CHECKING:
+    from ..coordinator import AreaOccupancyCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -109,7 +112,7 @@ class LearnableSensors:
 def learnable_sensors(entities: Mapping[str, Any]) -> LearnableSensors:
     """The sensors the likelihood analysis learns, from an area's entities.
 
-    The same set as ``db.correlation.get_correlatable_entities_by_area``:
+    The same set as ``get_correlatable_entities_by_area``:
     binary inputs with active states (motion and sleep are ground truth,
     not correlates, so they aren't binary inputs) and numeric inputs.
     """
@@ -125,6 +128,62 @@ def learnable_sensors(entities: Mapping[str, Any]) -> LearnableSensors:
         elif input_type in NUMERIC_INPUT_TYPES:
             numeric.append(entity_id)
     return LearnableSensors(binary, numeric)
+
+
+def get_correlatable_entities_by_area(
+    coordinator: AreaOccupancyCoordinator,
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Return mapping of area_name to correlatable entities with metadata.
+
+    Args:
+        coordinator: The coordinator instance containing areas
+
+    Returns:
+        Dict mapping area_name to dict of entity_id -> {
+            'is_binary': bool,
+            'active_states': list[str] | None
+        }
+    """
+    # Binary sensors that should be analyzed. MOTION is deliberately absent
+    # from BINARY_INPUT_TYPES (it is ground truth, not a correlate), so this
+    # is exactly the analysable binary set -- shared rather than duplicated
+    # so a new binary channel is picked up here automatically.
+    binary_inputs = BINARY_INPUT_TYPES
+
+    # Numeric sensors
+    numeric_inputs = NUMERIC_INPUT_TYPES
+
+    correlatable_entities: dict[str, dict[str, dict[str, Any]]] = {}
+
+    for area_name, area in coordinator.areas.items():
+        entities_container = getattr(area.entities, "entities", {})
+        area_entities: dict[str, dict[str, Any]] = {}
+
+        for entity_id, entity in entities_container.items():
+            entity_type = getattr(entity, "type", None)
+            input_type = getattr(entity_type, "input_type", None)
+
+            if input_type in binary_inputs:
+                # Binary sensor - get active_states
+                active_states = getattr(entity_type, "active_states", None)
+                if active_states:
+                    area_entities[entity_id] = {
+                        "is_binary": True,
+                        "active_states": active_states,
+                        "input_type": input_type,
+                    }
+            elif input_type in numeric_inputs:
+                # Numeric sensor
+                area_entities[entity_id] = {
+                    "is_binary": False,
+                    "active_states": None,
+                    "input_type": input_type,
+                }
+
+        if area_entities:
+            correlatable_entities[area_name] = area_entities
+
+    return correlatable_entities
 
 
 def series_for(

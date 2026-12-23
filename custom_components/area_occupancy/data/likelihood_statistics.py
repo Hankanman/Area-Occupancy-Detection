@@ -45,6 +45,31 @@ BINARY_MAX = 0.95
 # The database's learning window for likelihoods.
 LIKELIHOOD_WINDOW_DAYS = 30
 
+# ``analysis_error`` strings that mark a failed analysis (as opposed to
+# designed exclusions like ``not_analyzed`` or ``motion_sensor_excluded``).
+# Single source of truth: the pipeline health check in ``data.analysis``
+# counts them for the correlation_failures ratio. ``no_correlation`` is left out:
+# the analysis ran and found that the sensor doesn't follow occupancy, which
+# is a result, not a failure (#843).
+CORRELATION_FAILURE_ERRORS: frozenset[str] = frozenset(
+    {
+        "no_occupied_intervals",
+        "no_occupied_time",
+        "no_unoccupied_time",
+        "no_occupancy_data",
+        "no_sensor_data",
+        "no_state_changes",
+        "no_active_intervals",
+        "no_active_during_occupied",
+        "no_occupied_samples",
+        "no_unoccupied_samples",
+        "insufficient_data",
+        "too_few_samples",
+        "too_few_samples_after_filtering",
+        "zero_samples_after_filtering",
+    }
+)
+
 
 class BinaryHour(NamedTuple):
     """One hour of a binary sensor, in seconds."""

@@ -23,6 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
+from ..data.adjacency import ADJACENT_INFLUENCE
 from ..time_utils import to_db_utc
 
 if TYPE_CHECKING:
@@ -32,7 +33,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Default influence weights by relationship type
 DEFAULT_INFLUENCE_WEIGHTS = {
-    "adjacent": 0.3,  # Adjacent areas have moderate influence
+    "adjacent": ADJACENT_INFLUENCE,  # Adjacent areas have moderate influence
     "shared_wall": 0.4,  # Shared walls have higher influence
     "shared_entrance": 0.5,  # Shared entrances have strong influence
     "open_connection": 0.6,  # Open connections (no door) have very strong influence
