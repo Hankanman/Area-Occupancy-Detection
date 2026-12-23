@@ -88,7 +88,7 @@ Each room then gets a [Carried devices](../features/entities.md#primary-entities
 - It counts for as much as a custom sensor (weight 0.40), far less than motion, and doesn't teach AOD when the room is in use.
 - It is never evidence that a room is empty. When it is off, or unavailable because Bermuda is, it adds nothing.
 
-The [floor plan](../features/floor-plan.md#carried-devices) also shows each ticked device in the room it's in.
+The [floor plan](../features/floor-plan.md#carried-devices) also shows each ticked device in the room it's in. With receivers placed on the plan, it can show [roughly where in the room](../features/floor-plan.md#roughly-where-in-the-room) too.
 
 The floor plan also points out [receivers](../features/floor-plan.md#bluetooth-receivers) that aren't on it, or whose area doesn't match where they're drawn.
 

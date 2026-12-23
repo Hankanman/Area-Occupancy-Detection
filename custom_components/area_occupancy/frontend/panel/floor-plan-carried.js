@@ -1,10 +1,11 @@
 // The ticked carried devices on the drawn plan (#1076): a layer of it. Bermuda
-// knows which room a phone, watch or tag is in, not where in it, so each
-// room's devices sit together in a row under its name, never as a spot on the
-// floor. The plan says who carries what (`plan.carried`); where each one is
+// knows which room a phone, watch or tag is in, so each room's devices sit
+// together in a row under its name, never as a spot on the floor (a rough
+// guess at where in it is floor-plan-position.js's circle). The plan says who carries what (`plan.carried`); where each one is
 // comes from its Area sensor's live state.
 
 import { places, within } from "./floor-plan-labels.js";
+import { drawPositions } from "./floor-plan-position.js";
 import { moreInfo } from "./live-actions.js";
 import { placeOpenings } from "./plan-geometry.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
@@ -232,6 +233,8 @@ export function layoutCarried(el) {
     const layer = plan?.querySelector?.(".carried-markers");
     if (layer) layoutFloor(el, view, plan, layer, devices);
   }
+  // Round the markers as they now lie, and again when the server says more.
+  drawPositions(el, devices, layoutCarried);
   const note = el.shadowRoot.querySelector(".carried-away");
   const says = carriedAway(devices, drawn);
   if (note && note.textContent !== says) note.textContent = says;

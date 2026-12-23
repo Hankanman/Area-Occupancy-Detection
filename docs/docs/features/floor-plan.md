@@ -268,6 +268,8 @@ Devices are placed on AOD's own plan only. For a NeonPlan or NextFloor plan, pla
 
 With [Bermuda](../getting-started/works-well-with.md#bermuda) set up, **Place devices** names the Bluetooth receivers it uses that aren't on the plan yet. Choose a name to place that device as any other. A placed receiver is marked when its Home Assistant area differs from the room it's drawn in, or when it has no area: Bermuda goes by the area, and can't tell a room from a receiver without one. AOD never changes an area; **Open its device page** takes you to where you can. On a NeonPlan or NextFloor plan, administrators see the same notes beside the plan.
 
+Three or more on a floor also give [a rough position](#roughly-where-in-the-room) for carried devices.
+
 A receiver is named only when Home Assistant's Bluetooth integration has exactly one device for the address Bermuda's distance sensors carry, so some may be left out, and none are known until Bermuda tracks a device.
 
 ## Using the plan
@@ -290,7 +292,40 @@ A device's icon shows its live state in Home Assistant's colours: a light takes 
 
 ### Carried devices
 
-Devices ticked under [Carried devices](../getting-started/works-well-with.md#bermuda) show in the room [Bermuda](https://github.com/agittins/bermuda) puts them in, named after their owner when exactly one person uses them and that person has no other ticked device, else by the device's name. Bermuda knows the room, not the spot, so they sit together in a row under the room's name. They move as soon as the device's **Area** sensor does. Tap one for that sensor's details; where they don't all fit, **+2** (or however many) lists them all. A device Bermuda can't place is listed beside the plan as **Not found**, and one in a room the plan doesn't have as **Not on the plan**. They show on the drawn plan, not on the automatic sketch or while you edit rooms or place devices.
+Devices ticked under [Carried devices](../getting-started/works-well-with.md#bermuda) show in the room [Bermuda](https://github.com/agittins/bermuda) puts them in, named after their owner when exactly one person uses them and that person has no other ticked device, else by the device's name. Bermuda names the room, so they sit together in a row under the room's name; with receivers placed on the plan, you can also see [roughly where in it](#roughly-where-in-the-room). They move as soon as the device's **Area** sensor does. Tap one for that sensor's details; where they don't all fit, **+2** (or however many) lists them all. A device Bermuda can't place is listed beside the plan as **Not found**, and one in a room the plan doesn't have as **Not on the plan**. They show on the drawn plan, not on the automatic sketch or while you edit rooms or place devices.
+
+### Roughly where in the room
+
+A soft shaded circle shows roughly where in its room a carried phone or tag is. It surrounds the device's marker, or a dashed line joins the two; where a room has two circles, each carries its device's name. The circle is as big as the doubt: in simulation, the device is inside it about two times in three. It is never an exact spot, and it is often well out. Nothing else reads it: it doesn't affect occupancy, isn't recorded and isn't learnt from.
+
+To set it up:
+
+1. Set up [carried devices](../getting-started/works-well-with.md#bermuda).
+2. Place at least three of Bermuda's [receivers](#bluetooth-receivers) on the same floor of the plan, where they really are. On a NeonPlan or NextFloor plan, place them in that tool.
+3. Turn on each carried device's **Distance to** sensors for those receivers, which Bermuda leaves off. Administrators are told which in **Place devices** (on a NeonPlan or NextFloor plan, beside the plan), with a link to the device's page. AOD never turns them on itself.
+
+There is no circle, and the marker is as before, when:
+
+- fewer than three placed receivers on the room's floor have a distance from the last minute;
+- the distances don't narrow it down much more than "somewhere in this room";
+- the area has more than one room on the plan;
+- its marker is folded into **+2**, or you are editing rooms or placing devices.
+
+Bermuda's room always wins: the circle is only ever looked for inside it. You see a circle only if you can see the device's **Area** sensor.
+
+#### How far out it is
+
+These figures come from simulated homes with made-up noise in the distances, **not from a real home**. Much of the noise is assumed, so yours could do better or worse. Errors are in metres, given as median / 90th percentile (half of the answers are closer than the first; nine in ten are closer than the second). The room's centre and the nearest receiver are what you'd get by guessing either instead.
+
+| Receivers, room | Gives an answer | Circle's centre | Room's centre | Nearest receiver |
+|---|---|---|---|---|
+| 3, 4 × 4 m | 27% | 1.09 / 2.02 | 1.49 / 2.01 | 1.59 / 3.01 |
+| 4, 4 × 4 m | 37% | 1.04 / 2.12 | 1.45 / 1.97 | 1.54 / 3.13 |
+| 6, 4 × 4 m | 52% | 1.05 / 1.94 | 1.42 / 2.00 | 1.68 / 3.15 |
+| 4, 6 × 5 m | 41% | 1.47 / 2.89 | 1.94 / 2.75 | 2.39 / 4.47 |
+| 4 in the room's corners, 4 × 4 m | 64% | 0.94 / 1.53 | 1.51 / 2.03 | 1.05 / 2.20 |
+
+With receivers spread through a home as usual, there is mostly no circle. When there is one, its centre is typically about 1 m out: about 0.4 m better than guessing the room's centre, though the bad cases are no better, and about a third of answers are worse than the centre. Only several receivers in the same room clearly help. `scripts/simulate_plan_position.py` reproduces the figures.
 
 ### Tap and hold
 

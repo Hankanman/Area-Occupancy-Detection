@@ -1,0 +1,291 @@
+"""Roughly where a carried device is in its room, as the page is told (#1077)."""
+
+from datetime import timedelta
+from inspect import unwrap
+import math
+from pathlib import Path
+from typing import Any
+from unittest.mock import Mock
+
+from freezegun.api import FrozenDateTimeFactory
+import pytest
+from pytest_homeassistant.common import async_fire_time_changed
+
+from custom_components.area_occupancy.const import CONF_CARRIED_DEVICES
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.bermuda import carried_device_candidates
+from custom_components.area_occupancy.data.external_plan import NEXTFLOOR
+from custom_components.area_occupancy.panel_floor_plan import ws_floor_plan
+from custom_components.area_occupancy.panel_position import (
+    UPDATE_EVERY,
+    _only_room,
+    async_positions,
+    ws_positions,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+from .test_data_bermuda import add_device
+from .test_panel_external_plan import _write, nextfloor_store, send, set_up, storage  # noqa: F401 (pytest fixtures)
+from .test_panel_receivers import _proxy
+
+SQUARE = [[0, 0], [4, 0], [4, 4], [0, 4]]
+CORNERS = [(0.2, 0.2), (3.8, 0.2), (3.8, 3.8), (0.2, 3.8)]
+PHONE_AT = (1.0, 1.0)
+
+
+class Home:
+    """A 4 x 4 m room with receivers in its corners, and a phone near one."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        coordinator: AreaOccupancyCoordinator,
+        send: Any,  # noqa: F811
+    ) -> None:
+        self.hass = hass
+        self.coordinator = coordinator
+        self.send = send
+        self.area = coordinator.areas[coordinator.get_area_names()[0]].config.area_id
+        self.sensors: list[str] = []
+
+    async def build(self, receivers: int = 4) -> Home:
+        hass = self.hass
+        self.device, self.area_sensor, _ = add_device(
+            hass, "phone", "Robin's phone", area=self.area
+        )
+        # The fixture's entry is a mock: its options are just set.
+        entry: Any = self.coordinator.config_entry
+        entry.options = {CONF_CARRIED_DEVICES: [self.device.id]}
+        reply = await self.send("/save_outline", area_id=self.area, points=SQUARE)
+        assert reply["success"]
+        floor_id = (await self.send())["result"]["building"]["floors"][0]["id"]
+        entities = er.async_get(hass)
+        for index, (x, z) in enumerate(CORNERS[:receivers]):
+            wifi = f"aa:bb:cc:11:22:{index + 3}0"
+            proxy, _ = _proxy(hass, f"Proxy {index}", wifi)
+            dr.async_get(hass).async_update_device(proxy.id, area_id=self.area)
+            reply = await self.send(
+                "/save_placement",
+                placement={
+                    "device_id": proxy.id,
+                    "floor_id": floor_id,
+                    "x": x,
+                    "z": z,
+                },
+            )
+            assert reply["success"], reply
+            sensor = entities.async_get_or_create(
+                "sensor",
+                "bermuda",
+                f"phone_{wifi}_range",
+                device_id=self.device.id,
+                original_name=f"Distance to Proxy {index}",
+            )
+            self.sensors.append(sensor.entity_id)
+        self.distances()
+        return self
+
+    def distances(self, at: tuple[float, float] = PHONE_AT, unit: str = "m") -> None:
+        for sensor, (x, z) in zip(self.sensors, CORNERS, strict=False):
+            metres = math.hypot(at[0] - x, at[1] - z, 1.0)
+            value = metres if unit == "m" else metres / 0.3048
+            self.hass.states.async_set(
+                sensor, str(value), {"unit_of_measurement": unit}
+            )
+
+    async def positions(self) -> list[dict[str, Any]]:
+        devices = carried_device_candidates(self.hass)
+        return await async_positions(self.hass, devices)
+
+    async def reply(self, *, admin: bool) -> dict[str, Any]:
+        connection = Mock()
+        connection.user.is_admin = admin
+        await unwrap(ws_floor_plan)(self.hass, connection, {"id": 1})
+        return connection.send_result.call_args.args[1]
+
+
+@pytest.fixture
+def home(
+    hass: HomeAssistant,
+    coordinator: AreaOccupancyCoordinator,
+    send: Any,  # noqa: F811
+) -> Home:
+    return Home(hass, coordinator, send)
+
+
+async def test_a_circle_in_the_room_round_about_where_it_is(home: Home) -> None:
+    await home.build()
+    [found] = await home.positions()
+    assert found["device_id"] == home.device.id
+    assert found["area_id"] == home.area
+    assert found["room_id"]
+    assert found["floor_id"]
+    assert math.dist((found["x"], found["z"]), PHONE_AT) <= found["radius"] < 2.5
+    # The unfiltered twin of a distance sensor is not read.
+    twin = er.async_get(home.hass).async_get_or_create(
+        "sensor",
+        "bermuda",
+        "phone_aa:bb:cc:11:22:30_range_raw",
+        device_id=home.device.id,
+    )
+    home.hass.states.async_set(twin.entity_id, "30", {"unit_of_measurement": "m"})
+    assert await home.positions() == [found]
+    # Sensors shown in feet say the same thing.
+    home.distances(unit="ft")
+    assert await home.positions() == [found]
+
+
+async def test_no_circle_from_two_receivers(home: Home) -> None:
+    await home.build(receivers=2)
+    assert await home.positions() == []
+
+
+@pytest.mark.parametrize("why", ["stale", "off", "unknown", "no room"])
+async def test_no_circle_without_fresh_distances_and_one_room(
+    hass: HomeAssistant,
+    home: Home,
+    freezer: FrozenDateTimeFactory,
+    why: str,
+) -> None:
+    await home.build(receivers=3)
+    assert await home.positions()
+    if why == "stale":
+        freezer.tick(timedelta(minutes=2))
+    elif why == "off":
+        er.async_get(hass).async_update_entity(
+            home.sensors[0], disabled_by=er.RegistryEntryDisabler.USER
+        )
+    elif why == "unknown":
+        hass.states.async_set(home.sensors[0], "unknown")
+    else:
+        hass.states.async_set(home.area_sensor, "unknown", {"area_id": None})
+    assert await home.positions() == []
+
+
+def test_an_area_drawn_twice_has_no_room_to_put_it_in() -> None:
+    """With two, there is no telling which one the device is in."""
+    room = {"id": "a", "area_id": "hall", "points": SQUARE}
+    building = {"floors": [{"id": "g", "rooms": [room]}]}
+    assert _only_room(building, "hall") == ("g", room)
+    building["floors"].append({"id": "f", "rooms": [{**room, "id": "b"}]})
+    assert _only_room(building, "hall") is None
+
+
+async def test_the_plan_says_circles_can_be_had_and_what_to_turn_on(
+    hass: HomeAssistant, home: Home
+) -> None:
+    await home.build(receivers=3)
+    for admin in (True, False):
+        result = await home.reply(admin=admin)
+        assert result["positions"] is True
+        assert "distance_sensors" not in result
+    entities = er.async_get(hass)
+    for sensor in home.sensors[:2]:
+        entities.async_update_entity(
+            sensor, disabled_by=er.RegistryEntryDisabler.INTEGRATION
+        )
+    assert (await home.reply(admin=True))["distance_sensors"] == [
+        {
+            "device_id": home.device.id,
+            "name": "Robin's phone",
+            "sensors": ["Distance to Proxy 0", "Distance to Proxy 1"],
+        }
+    ]
+    assert "distance_sensors" not in await home.reply(admin=False)
+    # Telling is all: they are still off.
+    off = [entities.async_get(s) for s in home.sensors[:2]]
+    assert all(entry and entry.disabled for entry in off)
+
+
+async def test_another_tools_plan_gets_circles_too(
+    hass: HomeAssistant,
+    home: Home,
+    storage: Path,  # noqa: F811
+) -> None:
+    """Placed as entities of the proxies on NextFloor's plan, read only."""
+    await home.build()
+    [own] = await home.positions()
+    entities = er.async_get(hass)
+    drawn = []
+    for index, (x, z) in enumerate(CORNERS):
+        proxy = dr.async_get(hass).async_get_device(
+            connections={(dr.CONNECTION_NETWORK_MAC, f"aa:bb:cc:11:22:{index + 3}0")}
+        )
+        assert proxy
+        part = entities.async_get_or_create(
+            "sensor", "esphome", f"signal{index}", device_id=proxy.id
+        )
+        drawn.append({"entity_id": part.entity_id, "x": x, "z": z})
+    theirs = nextfloor_store()
+    floor = theirs["data"]["building"]["floors"][0]
+    floor["rooms"] = [{"id": "n1", "area_id": home.area, "points": SQUARE}]
+    floor["placements"] = drawn
+    set_up(hass, NEXTFLOOR)
+    _write(storage, NEXTFLOOR, theirs)
+    assert (await home.reply(admin=False))["positions"] is True
+    [found] = await home.positions()
+    assert (found["x"], found["z"]) == (own["x"], own["z"])
+    assert found["floor_id"] == floor["id"]
+
+
+async def test_the_plan_says_nothing_with_two_receivers(home: Home) -> None:
+    await home.build(receivers=2)
+    result = await home.reply(admin=True)
+    assert "positions" not in result
+    assert "distance_sensors" not in result
+
+
+async def _subscribe(hass: HomeAssistant, *, may_read: bool) -> Mock:
+    connection = Mock()
+    connection.subscriptions = {}
+    connection.user.permissions.check_entity.return_value = may_read
+    ws_positions(hass, connection, {"id": 7, "type": "positions"})
+    await hass.async_block_till_done()
+    return connection
+
+
+def _pushed(connection: Mock) -> list[list[dict[str, Any]]]:
+    return [
+        call.args[0]["event"]["positions"]
+        for call in connection.send_message.call_args_list
+    ]
+
+
+async def test_it_is_pushed_when_it_changes_until_unsubscribed(
+    hass: HomeAssistant, home: Home, freezer: FrozenDateTimeFactory
+) -> None:
+    await home.build()
+    connection = await _subscribe(hass, may_read=True)
+    assert [len(p) for p in _pushed(connection)] == [1]
+
+    async def later() -> None:
+        # A little over: exactly on time can round to just before it.
+        freezer.tick(UPDATE_EVERY + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        # An interval's job is a background one.
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    home.distances()
+    await later()
+    assert len(_pushed(connection)) == 1
+    home.distances(at=(3.0, 3.0))
+    await later()
+    first, second = _pushed(connection)
+    assert first[0]["x"] < second[0]["x"]
+    connection.subscriptions[7]()
+    home.distances()
+    await later()
+    assert len(_pushed(connection)) == 2
+
+
+async def test_nothing_for_a_user_who_cannot_read_the_area_sensor(
+    hass: HomeAssistant, home: Home
+) -> None:
+    await home.build()
+    connection = await _subscribe(hass, may_read=False)
+    assert _pushed(connection) == [[]]
+    connection.user.permissions.check_entity.assert_called_with(
+        home.area_sensor, "read"
+    )
+    connection.subscriptions[7]()

@@ -20,16 +20,33 @@ is looked for on every entry sharing an identifier or connection with it.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 import re
 from typing import TYPE_CHECKING, Literal
 
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_RESTORED, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    ATTR_RESTORED,
+    ATTR_UNIT_OF_MEASUREMENT,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    UnitOfLength,
+)
 from homeassistant.core import CoreState
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.util.unit_conversion import DistanceConverter
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Set as AbstractSet
+    from collections.abc import (
+        Container,
+        Iterable,
+        Iterator,
+        Mapping,
+        Set as AbstractSet,
+    )
+    from datetime import datetime
+    from typing import Any
 
     from homeassistant.core import HomeAssistant, State
 
@@ -40,6 +57,10 @@ BERMUDA_PLATFORM = "bermuda"
 _SCANNER_RANGE = re.compile(
     r".+_((?:[0-9a-f]{2}:){5}[0-9a-f]{2})_range(?:_raw)?", re.IGNORECASE
 )
+
+# Bermuda writes its sensors about once a second, and gives up on a receiver
+# after 30 s: one older than this is no longer being written.
+_FRESH = timedelta(seconds=60)
 
 DeviceStatus = Literal["present", "sensor_off", "missing", "waiting"]
 """Whether a device's Area sensor can say where it is.
@@ -185,6 +206,25 @@ class Receiver:
     """The area Bermuda takes it to be in."""
 
 
+def _receiver_at(
+    devices: dr.DeviceRegistry,
+    address: str,
+    proxies: AbstractSet[str],
+    shadows: Mapping[str, str],
+) -> str | None:
+    """The one receiver an address in a distance sensor's unique id leads to."""
+    matched = {
+        shadows.get(device.id, device.id)
+        for device in devices.async_get_devices(
+            connections={
+                (dr.CONNECTION_NETWORK_MAC, address.lower()),
+                (dr.CONNECTION_BLUETOOTH, address.upper()),
+            }
+        )
+    } & proxies
+    return matched.pop() if len(matched) == 1 else None
+
+
 def bermuda_receivers(
     hass: HomeAssistant, proxies: AbstractSet[str], shadows: Mapping[str, str]
 ) -> list[Receiver]:
@@ -212,18 +252,9 @@ def bermuda_receivers(
     devices = dr.async_get(hass)
     found: dict[str, Receiver] = {}
     for address in addresses:
-        matched = {
-            shadows.get(device.id, device.id)
-            for device in devices.async_get_devices(
-                connections={
-                    (dr.CONNECTION_NETWORK_MAC, address.lower()),
-                    (dr.CONNECTION_BLUETOOTH, address.upper()),
-                }
-            )
-        } & proxies
-        if len(matched) != 1:
+        device_id = _receiver_at(devices, address, proxies, shadows)
+        if device_id is None:
             continue
-        device_id = matched.pop()
         # As Bermuda reads it: the Bluetooth integration's entry first.
         areas = [
             device.area_id
@@ -232,3 +263,63 @@ def bermuda_receivers(
         ]
         found[device_id] = Receiver(device_id, next(filter(None, areas), None))
     return [found[device_id] for device_id in sorted(found)]
+
+
+def distance_sensors(
+    hass: HomeAssistant,
+    device_id: str,
+    proxies: AbstractSet[str],
+    shadows: Mapping[str, str],
+) -> dict[str, er.RegistryEntry]:
+    """A carried device's "Distance to" sensor for each receiver, by its device id.
+
+    Disabled ones too, as Bermuda makes them. Not the unfiltered twins.
+    """
+    devices = dr.async_get(hass)
+    found: dict[str, er.RegistryEntry] = {}
+    for entry in er.async_entries_for_device(er.async_get(hass), device_id, True):
+        if (
+            entry.platform == BERMUDA_PLATFORM
+            and entry.domain == "sensor"
+            and not entry.unique_id.lower().endswith("_raw")
+            and (match := _SCANNER_RANGE.fullmatch(entry.unique_id))
+            and (receiver := _receiver_at(devices, match[1], proxies, shadows))
+        ):
+            found[receiver] = entry
+    return found
+
+
+def distance_in_metres(state: State | None, now: datetime) -> float | None:
+    """What a distance sensor reads now, whatever unit it is shown in."""
+    if (
+        state is None
+        or state.attributes.get(ATTR_RESTORED)
+        or now - state.last_reported > _FRESH
+    ):
+        return None
+    try:
+        return DistanceConverter.convert(
+            float(state.state),
+            state.attributes.get(ATTR_UNIT_OF_MEASUREMENT),
+            UnitOfLength.METERS,
+        )
+    except ValueError, HomeAssistantError:
+        return None
+
+
+def placed_receivers(
+    placements: Iterable[dict[str, Any]],
+    receivers: Container[str],
+    shadows: Mapping[str, str],
+    source: str,
+) -> Iterator[tuple[dict[str, Any], str]]:
+    """Each placement (as the page reads it) that is where a receiver is."""
+    for placement in placements:
+        # AOD's plan can hold a part on its own, a probe on a lead, which isn't
+        # where the receiver is. Other tools' plans place nothing but parts.
+        if placement["entity_id"] and source == "aod":
+            continue
+        device_id = placement["device_id"] or ""
+        receiver = shadows.get(device_id, device_id)
+        if receiver in receivers:
+            yield placement, receiver

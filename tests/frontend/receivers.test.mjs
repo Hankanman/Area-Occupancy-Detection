@@ -97,6 +97,12 @@ const listing = (more) => {
   return { el, node };
 };
 
+test("the tray says which distance sensors to turn on", () => {
+  const off = [{ device_id: "phone", name: "Robin's phone", sensors: ["Distance to Hall proxy"] }];
+  const { node } = listing({ data: { ...DATA, distance_sensors: off } });
+  assert.match(node.innerHTML, /turn on: Distance to Hall proxy\./);
+});
+
 test("each missing receiver that can be placed is a button, picked as a row is", () => {
   const { el, node } = listing();
   const odd = listing({ unplaced: [{ device_id: "d7" }], data: { ...DATA, receivers: [{ device_id: "d7", name: "<b>" }] } });

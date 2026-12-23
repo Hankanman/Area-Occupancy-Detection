@@ -36,6 +36,15 @@ button.device { font: inherit; cursor: pointer; touch-action: manipulation; -web
   border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px); box-shadow: var(--ha-card-box-shadow, 0 4px 12px rgba(0,0,0,0.25)); }
 .carried-list .carried { flex: none; height: 44px; justify-content: flex-start; }
 .offplan.carried-away:empty { display: none; }
+/* Roughly where a phone or tag is (#1077): soft, dashed like its marker, and
+   never in the way of a tap. */
+.positions { pointer-events: none; }
+.positions .rough { fill: var(--primary-color); fill-opacity: 0.16; stroke: var(--primary-color); stroke-opacity: 0.55; }
+.positions .rough-tie { stroke: var(--primary-color); }
+.positions .rough-name { fill: var(--secondary-text-color); text-anchor: middle; }
+.carried.rough { border-style: dashed; }
+.legend .k-rough { width: 14px; height: 14px; border-radius: 50%; border: 1px dashed var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 16%, transparent); }
 @media (pointer: coarse) { .carried-row .carried::after { content: ""; position: absolute; inset: -11px 0; } }
 @media (prefers-reduced-motion: reduce) {
   .device.moving::after { animation: none; scale: 1.3; opacity: 0.6; }

@@ -41,7 +41,12 @@ from .const import (
     FLOOR_PLAN_STORE_VERSION,
     SIGNAL_PLAN_SAVED,
 )
-from .data.bermuda import bermuda_receivers, carried_device_candidates
+from .data.bermuda import (
+    bermuda_receivers,
+    carried_device_candidates,
+    distance_sensors,
+    placed_receivers,
+)
 from .data.external_plan import (
     TOOLS,
     ExternalPlan,
@@ -93,6 +98,7 @@ from .data.plan_placements import (
     remove_placement,
     set_placement,
 )
+from .data.plan_position import MIN_RECEIVERS
 from .panel_devices import (
     Registry,
     placements_view,
@@ -467,16 +473,11 @@ def _add_receivers(hass: HomeAssistant, result: dict[str, Any]) -> None:
         rows, key=lambda row: (row["name"].casefold(), row["device_id"])
     )
     areas = ar.async_get(hass)
-    for placement in result["placements"]:
-        # AOD's plan can hold a part on its own, a probe on a lead, which isn't
-        # where the receiver is. Other tools' plans place nothing but parts.
-        if placement["entity_id"] and result["source"] == "aod":
-            continue
-        device_id = placement["device_id"] or ""
-        receiver = receivers.get(registry.shadows.get(device_id, device_id))
-        if receiver is None:
-            continue
-        placement["receiver"] = receiver.device_id
+    for placement, receiver_id in placed_receivers(
+        result["placements"], receivers, registry.shadows, result["source"]
+    ):
+        receiver = receivers[receiver_id]
+        placement["receiver"] = receiver_id
         drawn = areas.async_get_area(placement["area_id"] or "")
         given = areas.async_get_area(receiver.area_id or "")
         if given is None:
@@ -488,6 +489,49 @@ def _add_receivers(hass: HomeAssistant, result: dict[str, Any]) -> None:
                 f"Drawn in the {drawn.name}, but its area is {given.name}. "
                 "Bermuda goes by the area."
             )
+
+
+def _add_positions(hass: HomeAssistant, result: dict[str, Any], admin: bool) -> None:
+    """Say that rough positions can be drawn, and what an admin must turn on (#1077).
+
+    Only with a carried device and enough receivers placed on one floor;
+    otherwise the reply is left as it is. Turning a sensor on is the user's to
+    do: nothing here changes an entity.
+    """
+    if not (carried := result.get("carried")):
+        return
+    registry = Registry(hass)
+    receivers = {
+        r.device_id for r in bermuda_receivers(hass, registry.proxies, registry.shadows)
+    }
+    floors: dict[str, set[str]] = {}
+    for placement, receiver in placed_receivers(
+        result["placements"], receivers, registry.shadows, result["source"]
+    ):
+        floors.setdefault(placement["floor_id"], set()).add(receiver)
+    useful = [found for found in floors.values() if len(found) >= MIN_RECEIVERS]
+    if not useful:
+        return
+    result["positions"] = True
+    if not admin:
+        return
+    wanted = set[str]().union(*useful)
+    rows: list[dict[str, Any]] = []
+    for device in carried:
+        sensors = distance_sensors(
+            hass, device["device_id"], registry.proxies, registry.shadows
+        )
+        # Named as its device page names it.
+        off = sorted(
+            entry.name or entry.original_name or entry.entity_id
+            for receiver, entry in sensors.items()
+            if receiver in wanted and entry.disabled
+        )
+        if off:
+            row = {key: device[key] for key in ("device_id", "name")}
+            rows.append(row | {"sensors": off})
+    if rows:
+        result["distance_sensors"] = rows
 
 
 def _other_areas(
@@ -590,6 +634,7 @@ async def ws_floor_plan(
         result["revision"] = external.revision
         if connection.user.is_admin:
             _add_receivers(hass, result)
+        _add_positions(hass, result, connection.user.is_admin)
         result["neighbour_suggestions"] = neighbour_suggestions(
             external.building, neighbours, skip
         )
@@ -619,6 +664,7 @@ async def ws_floor_plan(
         # With no room there's only the sketch, which holds no devices.
         if any(floor["rooms"] for floor in building["floors"]):
             _add_receivers(hass, result)
+    _add_positions(hass, result, connection.user.is_admin)
     result |= reasons
     connection.send_result(msg["id"], result)
 
