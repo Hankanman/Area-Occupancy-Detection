@@ -29,7 +29,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 import logging
-from typing import Any, Final, cast
+from typing import Any, Final, cast, override
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
@@ -282,6 +282,7 @@ class AreaSensors(HourBook[Key, SensorHours]):
     # completed, whose new sensors' share the seed then writes.
     rolled: dict[datetime, SensorHours] | None = None
 
+    @override
     def measure(self, key: Key) -> Key:
         """A numeric sensor's sums go by its samples; seconds by themselves."""
         entity, kind = key
