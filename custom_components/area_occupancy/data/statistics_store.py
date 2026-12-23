@@ -15,7 +15,8 @@ the sensors' and the house's series are defined on top of it.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+import contextlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import logging
@@ -61,8 +62,18 @@ _NAMES: Final = {
 RECORDER_WAIT_SECONDS: Final = 30.0
 # A slow machine's pace, for the time allowed to a large write.
 RECORDER_ROWS_PER_SECOND: Final = 500.0
-# A wait that was given up on, until the recorder gets round to it.
-_UNANSWERED: HassKey[asyncio.Future[None]] = HassKey(f"{DOMAIN}_recorder_wait")
+# Only there during an analysis: whether one of its waits ran out.
+_GAVE_UP: HassKey[bool] = HassKey(f"{DOMAIN}_recorder_gave_up")
+
+
+@contextlib.contextmanager
+def one_wait(hass: HomeAssistant) -> Iterator[None]:
+    """Once a wait for the recorder runs out in here, the rest don't wait."""
+    hass.data[_GAVE_UP] = False
+    try:
+        yield
+    finally:
+        _ = hass.data.pop(_GAVE_UP, None)
 
 
 async def async_recorder_settled(hass: HomeAssistant, rows: int = 0) -> bool:
@@ -71,8 +82,8 @@ async def async_recorder_settled(hass: HomeAssistant, rows: int = 0) -> bool:
     The wait only ends when the recorder thread handles it, so a stopped or
     dead recorder would hang the caller for good: skip it while stopping or
     when the thread isn't running, and give up after
-    ``RECORDER_WAIT_SECONDS`` (#893). Until the recorder answers a wait that
-    was given up on, later ones don't wait at all, so an analysis pays once.
+    ``RECORDER_WAIT_SECONDS`` (#893). An analysis gives up once
+    (:func:`one_wait`), not for every area.
 
     The recorder's own ``async_block_till_done`` won't do: it returns at once
     while the last task in the queue is still running.
@@ -91,16 +102,16 @@ async def async_recorder_settled(hass: HomeAssistant, rows: int = 0) -> bool:
     instance = get_instance(hass)
     if not instance.is_alive():
         return False
-    earlier = hass.data.get(_UNANSWERED)
-    if earlier is not None and not earlier.done():
+    if hass.data.get(_GAVE_UP):
         return False
     done: asyncio.Future[None] = hass.loop.create_future()
     instance.queue_task(SynchronizeTask(done))
     try:
         async with asyncio.timeout(timeout):
-            await asyncio.shield(done)
+            await done
     except TimeoutError:
-        hass.data[_UNANSWERED] = done
+        if _GAVE_UP in hass.data:
+            hass.data[_GAVE_UP] = True
         _LOGGER.warning(
             "The recorder didn't settle within %.0f s; reading without the latest hour",
             timeout,
@@ -525,36 +536,6 @@ class HourBook[K, T]:
         written = sum(len(values) for values in hours.values())
         found = await self.async_read_back(hass, series, written)
         return found is not None and self.landed(series, found)
-
-    async def async_fill_in(
-        self,
-        hass: HomeAssistant,
-        key: K,
-        spec: Series,
-        hours: Mapping[datetime, float],
-    ) -> None:
-        """Add hours from before a series' first row, keeping its own rows.
-
-        The rows are written again whole, in one go, so their sums still add
-        up; nothing is cleared, so nothing can be lost.
-        """
-        rows = await get_instance(hass).async_add_executor_job(
-            _newest_rows, hass, spec.statistic_id, datetime.fromtimestamp(0, tz=UTC)
-        )
-        first = min(rows, default=None)
-        held = {hour: value for hour, (value, _sum) in rows.items()}
-        earlier = {
-            hour: value
-            for hour, value in hours.items()
-            if (first is None or hour <= first) and value > held.get(hour, 0.0)
-        }
-        # That many rows go back further than any seed.
-        if earlier and len(rows) < _MANY_ROWS:
-            every = {hour: {key: value} for hour, value in (held | earlier).items()}
-            self.sums = {
-                **(self.sums or {}),
-                **write_series(hass, {key: spec}, every, {}),
-            }
 
     def landed(self, series: Mapping[K, Series], found: Mapping[K, Rows]) -> bool:
         """Whether the seed last written is there, up to its last rows."""
