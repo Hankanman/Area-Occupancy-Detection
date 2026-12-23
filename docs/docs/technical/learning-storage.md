@@ -74,9 +74,10 @@ when the seed is needed.
 
 A sensor added to an area that is already seeded is seeded on its own: its
 hours aren't written until then, and it keeps its last (or default)
-likelihoods meanwhile. If its history goes back further than the area's own
-occupied time (2026.12.1 to 2026.12.3 only began to count that when the area
-was added), the area's missing hours are added from the same seed.
+likelihoods meanwhile. If that shows the area occupied before the area's own
+occupied time begins, all of its sensors are seeded again, once: 2026.12.1 to
+2026.12.3 only began to count occupied time when an area was added, and took
+its sensors' earlier activity for an empty room's.
 
 ## Interruptions
 
@@ -105,8 +106,8 @@ wrong (#1051):
   alone, and replaced if that hour comes.
 - **A failed or slow write.** The hour is written again at the next
   analysis. Every wait for the recorder has a limit, longer for a large
-  seed. After one runs out, nothing waits again until the recorder has
-  caught up, so a blocked one holds an analysis up once, not for every area.
+  seed. After one runs out, the rest of that analysis doesn't wait, so a
+  blocked recorder holds it up once, not for every area.
 - **A restart around the hour.** The completed hour is in the Store, so it
   isn't lost.
 

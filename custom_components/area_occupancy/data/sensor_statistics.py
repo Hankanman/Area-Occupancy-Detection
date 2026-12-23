@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 import logging
 from typing import Any, Final, cast
 
@@ -449,6 +449,8 @@ class SensorStatistics:
             return
         if state.unfinished and state.landed(series, found):
             await self._async_seeded(state, area_name, stat_key, state.unfinished)
+            if self._areas.get(area_name) is not state:
+                return
         lost = {e for e, _kind in state.lost(series, found)}
         replace = state.unfinished | lost
         whole = WHOLE_AREA in lost or state.never_seeded(found)
@@ -521,7 +523,24 @@ class SensorStatistics:
             await self.async_save()
         finally:
             rolled, state.rolled = state.rolled or {}, None
+        area = {_AREA_KEY: series_for(stat_key, area_name, [], [])[_AREA_KEY]}
+        counted = await async_read_series(
+            self.hass, area, datetime.fromtimestamp(0, tz=UTC)
+        )
         if self._areas.get(area_name) is not state:
+            return
+        first = min(counted, default=current_hour)
+        if any(row.occupied > 0 and hour < first for hour, row in hours.items()):
+            # 2026.12.1 to 2026.12.3 only began to count the area's occupied
+            # time when it was added (#1049), and took every sensor's earlier
+            # activity for an empty room's. The area then has these hours,
+            # so this can't happen twice.
+            _LOGGER.info(
+                "Area %s was occupied before its statistics say; seeding all "
+                "of its sensors again",
+                area_name,
+            )
+            await self._async_seed(state, area_name, stat_key, now, sensors, seed)
             return
         # A sensor renamed while its history loaded is left out: its new id
         # is seeded on its own at the next analysis.
@@ -537,15 +556,6 @@ class SensorStatistics:
             hour: {k: v for k, v in _values(_only(row, new)).items() if k != _AREA_KEY}
             for hour, row in merged.items()
         }
-        # A binary sensor's likelihood divides by the area's occupied time
-        # since the sensor's first hour, which 2026.12.1 to 2026.12.3 only
-        # began to count when the area was added (#1049).
-        await state.async_fill_in(
-            self.hass,
-            _AREA_KEY,
-            series_for(stat_key, area_name, [], [])[_AREA_KEY],
-            {hour: row.occupied for hour, row in merged.items()},
-        )
         if not await state.async_replace(self.hass, series, values, skip_zero=True):
             _warn_not_landed(area_name)
             return
@@ -694,7 +704,10 @@ class SensorStatistics:
             )
             return
         state = self._areas.get(area_name)
-        if state is not None:
+        if state is not pending:
+            # Removed or purged while they moved.
+            clear_series(self.hass, [spec.statistic_id for spec in moves.values()])
+        elif state is not None:
             state.accumulator.rename(old, new)
             if state.sums is not None:
                 state.sums = {

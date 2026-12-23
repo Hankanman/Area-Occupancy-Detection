@@ -299,6 +299,8 @@ class PriorStatistics:
             return
         if series.unfinished and series.landed(spec, found):
             await self._async_seeded(series, area_name, stat_key)
+            if self._series.get(area_name) is not series:
+                return
         # Every hour has a row in all of an area's series, so one without
         # any beside the others was lost, or never written.
         partial = bool(found) and len(found) < len(spec)

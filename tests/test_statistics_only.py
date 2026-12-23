@@ -25,6 +25,7 @@ from custom_components.area_occupancy.const import (
     SEED_DB_NAME,
 )
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data import statistics_store
 from custom_components.area_occupancy.data.analysis import compute_zone_priors
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.data.learned_state import (
@@ -312,6 +313,52 @@ async def test_a_seed_found_by_a_later_analysis_finishes_the_upgrade(
     again = LearnedState(coordinator.hass, coordinator.entry_id)
     await again.async_load()
     assert again.migrated is True
+
+
+async def test_an_old_database_that_could_not_be_read_is_tried_again(
+    coordinator: AreaOccupancyCoordinator, config_dir: Path
+) -> None:
+    """Learning starts from the recorder meanwhile, but the upgrade isn't done."""
+    area_name = coordinator.get_area_names()[0]
+    sensor = _a_learnable_binary_sensor(coordinator.get_area(area_name))
+    await coordinator.hass.async_add_executor_job(
+        _write_old_database, coordinator, area_name, sensor
+    )
+    coordinator.learned_state = LearnedState(coordinator.hass, coordinator.entry_id)
+    with patch(
+        "custom_components.area_occupancy.database_seed.copy_database",
+        side_effect=OSError(28, "No space left on device"),
+    ):
+        await coordinator._async_restore_learned_state()
+    with patch.object(coordinator, "statistics_seeded", return_value=True):
+        for _ in range(2):
+            await coordinator.async_finish_seeding()
+            assert coordinator.learned_state.migrated is False
+        # The next start reads it.
+        await coordinator._async_restore_learned_state()
+        await coordinator.async_finish_seeding()
+    assert coordinator.learned_state.migrated is True
+
+
+@pytest.mark.parametrize("error", [None, RuntimeError("broken")])
+async def test_an_analysis_gives_up_on_the_recorder_once(
+    coordinator: AreaOccupancyCoordinator, error: Exception | None
+) -> None:
+    """And nothing of that is left afterwards."""
+    data = coordinator.hass.data
+    seen: list[bool | None] = []
+
+    async def analysis(*_args: object) -> None:
+        seen.append(data.get(statistics_store._GAVE_UP))
+        if error is not None:
+            raise error
+
+    with patch(
+        "custom_components.area_occupancy.coordinator.run_full_analysis", analysis
+    ):
+        await coordinator.run_analysis()
+    assert seen == [False]
+    assert statistics_store._GAVE_UP not in data
 
 
 def test_the_runtime_never_reads_a_coordinator_database() -> None:

@@ -142,6 +142,7 @@ from .data.sensor_statistics import (
     SensorStatistics,
     learnable_sensors,
 )
+from .data.statistics_store import one_wait
 from .data.trajectory import TrajectoryTracker
 from .data.transition_shadow import (
     UNCONFIGURED,
@@ -354,6 +355,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._seed_source: (
             database_seed.SeedSource | recorder_seed.RecorderSeed | None
         ) = None
+        # Whether an analysis since startup had the old database to seed from.
+        self._old_database_read: bool = False
         # Areas purged before the upgrade finished seeding: their rows are
         # dropped from the old database's copy before it is used.
         self._purged_areas: set[str] = set()
@@ -2306,9 +2309,17 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         recorder wasn't ready for an area, say), the next analysis copies
         it afresh, so it is caught up to that analysis's time. A seed the
         recorder was slow to write is only found there by a later analysis,
-        which may not have needed a source itself.
+        which may not have needed a source itself. If the old database
+        couldn't be read, it isn't complete: the next start tries again.
         """
-        if not self.learned_state.migrated and self.statistics_seeded():
+        source = self._seed_source
+        if isinstance(source, database_seed.SeedSource) and source.copied:
+            self._old_database_read = True
+        if (
+            not self.learned_state.migrated
+            and self._old_database_read
+            and self.statistics_seeded()
+        ):
             self.learned_state.migrated = True
             try:
                 await self.learned_state.async_save()
@@ -2317,8 +2328,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # copy is deleted all the same.
                 _LOGGER.warning("Could not save the learned state: %s", err)
             _LOGGER.info(
-                "Statistics seeded for areas: %s. Learning now runs on "
-                "statistics alone; the database file is left as it was",
+                "Statistics seeded from the old database for areas: %s. "
+                "Learning now runs on statistics alone; the database file "
+                "is left as it was",
                 format_area_names(self),
             )
         await self.async_close_seed_source()
@@ -3391,7 +3403,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _failed = False
         try:
             # Run the full analysis chain
-            await run_full_analysis(self, _now)
+            with one_wait(self.hass):
+                await run_full_analysis(self, _now)
             if not self._stop_requested:
                 await async_sweep_removed(self)
         except (HomeAssistantError, OSError, RuntimeError) as err:
