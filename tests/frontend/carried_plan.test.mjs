@@ -276,9 +276,9 @@ test("the plan's redraw asks for the focused marker back", () => {
   assert.match(source, /focusedDevice\(el\) \?\? focusedCarried\(el\)/);
 });
 
-test("placed devices lie over the markers, and the list over both", () => {
+test("placed devices lie over the markers, names over those, and the list over all", () => {
   const css = readFileSync(new URL(`${panel}/floor-plan-live-styles.js`, import.meta.url), "utf8");
-  assert.match(css, /\.plan:has\(\.carried-markers\) \.devices \{ z-index: 1; \}/);
+  assert.match(css, /\.plan:has\(\.carried-markers\) :is\(\.devices, svg\.names\) \{ z-index: 1; \}/);
   assert.doesNotMatch(css.match(/\.carried-row \{[^}]*\}/)[0], /z-index/);
   assert.match(css.match(/\.carried-list \{[^}]*\}/)[0], /z-index: 2/);
 });
@@ -332,6 +332,33 @@ test("two rooms' rows don't overlap", () => {
     const [a, b] = [...layer.innerHTML.matchAll(/carried-row" style="left:([\d.]+)px;top:([\d.]+)px/g)].map((m) => m.slice(1).map(Number));
     assert.ok(Math.abs(a[1] - b[1]) >= 28 || Math.abs(a[0] - b[0]) >= 74, `${a} and ${b}`);
   }
+});
+
+test("in rooms too small for a marker, each is still on its own room", () => {
+  const rows = ["a", "b", "c"].map((id) => ({ device_id: id, name: id, area_sensor: `sensor.${id}`, people: [] }));
+  const { el, layer, plan } = page(Object.fromEntries(rows.map((r) => [r.area_sensor, at(r.device_id)])), rows);
+  // Three cupboards of 0.5 by 0.5 m in a line, their names under them.
+  el._views[0].floor.rooms = ["a", "b", "c"].map((id, i) => ({
+    id, area_id: id, label: [i / 2 + 0.25, 0.25], size: 24,
+    points: [[i / 2, 0], [i / 2 + 0.5, 0], [i / 2 + 0.5, 0.5], [i / 2, 0.5]],
+  }));
+  plan.querySelectorAll = () => ["a", "b", "c"].map((id, i) => ({ dataset: { room: id }, _box: { x: i * 50 + 25, y: 25, w: 60, h: 34 } }));
+  layoutCarried(el);
+  const spots = [...layer.innerHTML.matchAll(/carried-row" style="left:([\d.]+)px;top:([\d.]+)px/g)].map((m) => m.slice(1).map(Number));
+  assert.equal(spots.length, 3);
+  for (const [i, [x, y]] of spots.entries()) assert.ok(x >= i * 50 && x <= i * 50 + 50 && y >= 0 && y <= 50, `${"abc"[i]} at ${x}, ${y}`);
+});
+
+test("focus goes from the list to the row when the list closes itself", () => {
+  const { el, layer, states } = crowd();
+  const focused = [];
+  // Only the row has it now.
+  layer.contains = () => true;
+  layer.querySelector = (s) => (s.startsWith(".carried-row") ? { focus: () => focused.push(s) } : null);
+  el.shadowRoot.activeElement = control({ carried: "d0" }, true);
+  el._hass = hass({ ...states, "sensor.8": at("garage") });
+  layoutCarried(el);
+  assert.deepEqual(focused, ['.carried-row [data-carried="d0"]']);
 });
 
 test("switching floor closes the list", () => {

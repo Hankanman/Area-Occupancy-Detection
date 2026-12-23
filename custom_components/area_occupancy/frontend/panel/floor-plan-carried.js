@@ -71,6 +71,15 @@ export function carriedSpot(points, at, w, h, blocked, step = STEP) {
   return places(points, [w, h], step, ([x, y]) => Math.abs(y - at[1]) + 2 * Math.abs(x - at[0])).find(free) ?? null;
 }
 
+/**
+ * For a row with no free place: its middle in the room, so it's never taken
+ * for the next room's, and off the other `rows` if it can be.
+ */
+function centred(points, at, w, h, rows, step) {
+  const spots = places(points, [0, 0], step, (p) => Math.hypot(p[0] - at[0], p[1] - at[1])).filter((p) => within(p, 1, 1, points));
+  return spots.find((p) => !rows.some((b) => over(p, w, h, b))) ?? spots[0] ?? at;
+}
+
 // CJK, full-width forms and emoji take about an em; the rest a little over half.
 const FULL_WIDTH = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]|\p{Extended_Pictographic}/u;
 const textWidth = (text) => [...text].reduce((sum, char) => sum + (FULL_WIDTH.test(char) ? 12 : 7), 0);
@@ -106,8 +115,8 @@ const more = (devices, hidden, key, open, area) =>
 /**
  * One room's row: the widest cut of names at which every device fits, else the
  * widest that shows the most of them, then "+N". In a room too small for any,
- * an icon (with a count), under the name whatever is there. `rows` are the
- * other rooms' rows, which it never lies on.
+ * an icon (with a count), whatever is there. `rows` are the other rooms' rows,
+ * which it keeps off.
  */
 function row(el, devices, key, points, at, blocked, rows, unzoom) {
   const high = HIGH * unzoom;
@@ -123,9 +132,7 @@ function row(el, devices, key, points, at, blocked, rows, unzoom) {
     if (best.shown === devices.length) break;
   }
   const { shown, cut, width } = best;
-  // With no room anywhere, still not on another row: up or down from the name.
-  const clear = (p) => !rows.some((b) => over(p, width * unzoom, high, b));
-  const [x, y] = best.where ?? spot(SMALL) ?? [0, 1, -1, 2, -2, 3, -3].map((k) => [at[0], at[1] + k * high]).find(clear) ?? at;
+  const [x, y] = best.where ?? spot(SMALL) ?? centred(points, at, width * unzoom, high, rows, STEP * unzoom);
   rows.push({ x0: x - (width * unzoom) / 2, x1: x + (width * unzoom) / 2, y0: y - high / 2, y1: y + high / 2 });
   const alone = !shown && devices.length === 1;
   const rest = !alone && shown < devices.length;

@@ -21,7 +21,7 @@ button.device { font: inherit; cursor: pointer; touch-action: manipulation; -web
   border: calc(1px * var(--unzoom, 1)) solid var(--divider-color); border-radius: calc(8px * var(--unzoom, 1)); }
 /* Carried devices (#1076): a row under the room's name, never a spot. */
 /* Placed devices lie over the markers, so a tap on one never goes to a marker's wider reach. */
-.plan:has(.carried-markers) .devices { z-index: 1; }
+.plan:has(.carried-markers) :is(.devices, svg.names) { z-index: 1; }
 .carried-row { position: absolute; display: flex; gap: 6px; width: max-content; translate: -50% -50%; scale: var(--unzoom, 1); }
 .carried { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; box-sizing: border-box;
   min-width: 44px; max-width: 130px; height: 24px; padding: 0 8px; cursor: pointer; touch-action: manipulation;
