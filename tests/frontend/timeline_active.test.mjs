@@ -83,7 +83,7 @@ test("sensors without open/closed active states are not remapped", () => {
 });
 
 // Buttons have no on/off: their press shades a pulse instead. button.*
-// states are the press timestamp itself, event.* states the action.
+// and event.* states are the press timestamp itself.
 const button = {
   entity_id: "button.hall_button",
   name: "Hall button",
@@ -118,47 +118,27 @@ test("a button press older than its pulse leaves no mark", () => {
   );
 });
 
-test("an event button shades each new action for its pulse", () => {
+test("an event button shades each press for its pulse", () => {
   const s = series(
-    { ...button, entity_id: "event.hall_button", active_states: ["single"] },
+    { ...button, entity_id: "event.hall_button" },
     [
-      // Written before the window: the state in force at its start, not a press.
-      { s: "single", lu: sec("10:30") },
-      { s: "double", lu: sec("11:20") },
-      { s: "double", lu: sec("11:45") },
+      // A state from before the window is not a new press.
+      { s: "2026-12-16T10:30:00+00:00", lu: sec("10:30") },
+      { s: "2026-12-16T11:20:00+00:00", lu: sec("11:20") },
+      { s: "2026-12-16T11:45:00+00:00", lu: sec("11:45") },
     ],
   );
-  // A repeated action leaves no row in the recorder.
   assert.deepEqual(
     s.segments.map((r) => [r.from, r.to]),
-    [[sec("11:20") * 1000, sec("11:20") * 1000 + 30000]],
-  );
-  assert.equal(readout(s, "double"), "double");
-});
-
-test("an event button's first in-window row is a press", () => {
-  const s = series(
-    { ...button, entity_id: "event.hall_button", active_states: ["single"] },
-    [{ s: "single", lu: sec("11:05") }],
-  );
-  assert.deepEqual(
-    s.segments.map((r) => [r.from, r.to]),
-    [[sec("11:05") * 1000, sec("11:05") * 1000 + 30000]],
+    [
+      [sec("11:20") * 1000, sec("11:20") * 1000 + 30000],
+      [sec("11:45") * 1000, sec("11:45") * 1000 + 30000],
+    ],
   );
 });
 
-test("a numeric event action is not mistaken for a timestamp", () => {
-  const s = series(
-    { ...button, entity_id: "event.hall_button", active_states: ["1"] },
-    [
-      { s: "1", lu: sec("10:30") },
-      { s: "2", lu: sec("11:20") },
-    ],
-  );
-  // Date.parse would read "2" as February 2001; it is an action here.
-  assert.deepEqual(
-    s.segments.map((r) => [r.from, r.to]),
-    [[sec("11:20") * 1000, sec("11:20") * 1000 + 30000]],
-  );
-  assert.equal(readout(s, "2"), "2");
+test("a button state that is not a timestamp is not a press", () => {
+  const s = series(button, [{ s: "single", lu: sec("11:20") }]);
+  assert.deepEqual(s.segments, []);
+  assert.equal(readout(s, "single"), "single");
 });

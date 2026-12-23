@@ -619,63 +619,6 @@ class Entity:
         self.decay.stop_decay()
         self.decay.start_decay(delay=self.button_pulse_duration)
 
-    def _button_press_time(self, state: Any) -> datetime:
-        """When the current state says its button was pressed.
-
-        ``button`` entities carry the press time as their state. ``event``
-        entities — what Zigbee2MQTT buttons like the IKEA Bilresa expose —
-        carry the action instead, so the state change itself is the press,
-        timed by when the state last changed so a stale restored state
-        doesn't count after a restart.
-        """
-        pressed_at = dt_util.parse_datetime(str(state))
-        if pressed_at is not None:
-            return to_utc(pressed_at)
-        if self.state_provider is not None:
-            state_obj = self.state_provider(self.entity_id)
-        elif self.hass is not None:
-            state_obj = self.hass.states.get(self.entity_id)
-        else:
-            state_obj = None
-        changed = getattr(state_obj, "last_changed", None)
-        return to_utc(changed) if isinstance(changed, datetime) else dt_util.utcnow()
-
-    def note_button_press(self, pressed_at: datetime) -> None:
-        """Record a press reported without a state change.
-
-        ``event`` entities re-report the same action state on every press
-        (EVENT_STATE_REPORTED), which ``has_new_evidence`` never sees as a
-        change; the coordinator calls this for those reports. ``previous_
-        evidence`` is set as a state-reported press leaves it, so the next
-        ``has_new_evidence`` doesn't read the running pulse as a new
-        FALSE→TRUE transition.
-        """
-        self.record_press(pressed_at)
-        self.previous_evidence = True
-
-    def press_time_for_report(
-        self, state: Any, reported_at: datetime
-    ) -> datetime | None:
-        """When a state-reported write was a press, or ``None``.
-
-        ``EVENT_STATE_REPORTED`` repeats a state and its attributes
-        unchanged. A timestamp-valued state — native ``event`` entities —
-        only counts while that timestamp is fresh: re-reporting an old
-        event (a config write, a restore) is not a new press. An
-        action-valued state — Zigbee2MQTT buttons — counts on every
-        report, timed by ``reported_at``.
-        """
-        if state is None or str(state) in (STATE_UNKNOWN, STATE_UNAVAILABLE, ""):
-            return None
-        pressed_at = dt_util.parse_datetime(str(state))
-        if pressed_at is not None:
-            pressed_at = to_utc(pressed_at)
-            age = (dt_util.utcnow() - pressed_at).total_seconds()
-            if not 0 <= age <= self.button_pulse_duration:
-                return None
-            return pressed_at
-        return to_utc(reported_at)
-
     @property
     def active(self) -> bool:
         """Get the entity active status."""
@@ -876,16 +819,12 @@ class Entity:
         if self.type.input_type == InputType.BUTTON:
             state_changed = current_state != self.previous_state
             self.previous_state = current_state
-            if (
-                state_changed
-                and count_button_press
-                and current_state is not None
-                and str(current_state) not in (STATE_UNKNOWN, STATE_UNAVAILABLE, "")
-            ):
-                pressed_at = self._button_press_time(current_state)
+            if state_changed and count_button_press and current_state is not None:
+                pressed_at = dt_util.parse_datetime(str(current_state))
                 if (
-                    0
-                    <= (dt_util.utcnow() - pressed_at).total_seconds()
+                    pressed_at is not None
+                    and 0
+                    <= (dt_util.utcnow() - to_utc(pressed_at)).total_seconds()
                     <= self.button_pulse_duration
                 ):
                     self.record_press(pressed_at)

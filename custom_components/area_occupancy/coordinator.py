@@ -40,7 +40,6 @@ from homeassistant.helpers.event import (
     async_track_entity_registry_updated_event,
     async_track_point_in_time,
     async_track_state_change_event,
-    async_track_state_report_event,
 )
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
@@ -3012,61 +3011,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             # Store listener (using a single key since we have one listener for all)
             self._area_state_listeners["_all"] = listener
-
-        # ``event``-domain button sensors (Zigbee2MQTT buttons like the IKEA
-        # Bilresa) re-report the same action state on every press, which
-        # fires EVENT_STATE_REPORTED rather than EVENT_STATE_CHANGED — the
-        # listener above never sees a repeated press. Count each report as
-        # a press. ``button`` entities are left out: their unchanged writes
-        # (e.g. the state restore on startup) are not presses.
-        event_buttons = sorted(
-            entity_id
-            for area in self.areas.values()
-            for entity_id, entity in area.entities.entities.items()
-            if entity.type.input_type is InputType.BUTTON
-            and entity_id.startswith("event.")
-        )
-        if event_buttons:
-
-            async def _refresh_on_button_report(event: Any) -> None:
-                # Same occupied-room rule as the state-change path: a press
-                # while the area already reads occupied counts for nothing.
-                if self._stop_requested:
-                    return
-                entity_id = cast("str | None", event.data.get("entity_id"))
-                if not entity_id:
-                    return
-                reported = event.data.get("last_reported")
-                reported_at = (
-                    reported if isinstance(reported, datetime) else dt_util.utcnow()
-                )
-                new_state = event.data.get("new_state")
-                state_value = getattr(new_state, "state", None)
-                recorded = False
-                for area in self.areas.values():
-                    try:
-                        entity = area.entities.get_entity(entity_id)
-                    except ValueError:
-                        continue
-                    if entity.type.input_type is not InputType.BUTTON:
-                        continue
-                    if area.probability() >= area.threshold():
-                        continue
-                    # A re-report of an unchanged timestamp is not a press;
-                    # the entity decides from the reported state.
-                    pressed_at = entity.press_time_for_report(state_value, reported_at)
-                    if pressed_at is None:
-                        continue
-                    entity.note_button_press(pressed_at)
-                    recorded = True
-                if recorded and self.setup_complete:
-                    await self.async_refresh()
-
-            self._area_state_listeners["_button_reports"] = (
-                async_track_state_report_event(
-                    self.hass, event_buttons, _refresh_on_button_report
-                )
-            )
 
         # Follow the source sensors' entity ids: Home Assistant regenerates
         # them when an area or device is renamed, and a user can change one.

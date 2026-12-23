@@ -583,49 +583,6 @@ class TestEntityPropertiesAndMethods:
         assert entity.evidence is False
         assert entity.decay.is_decaying is False
 
-    def test_event_button_state_change_is_a_press(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """An event entity's action state is a press, timed by last_changed.
-
-        Zigbee2MQTT buttons (e.g. the IKEA Bilresa) expose ``event``
-        entities whose state is the action, not a timestamp.
-        """
-        entity = create_test_entity(
-            entity_type=EntityType(InputType.BUTTON),
-            coordinator=coordinator,
-        )
-
-        assert entity.evidence is False
-        _set_states_get(
-            coordinator.hass,
-            lambda _: Mock(state="single", last_changed=dt_util.utcnow()),
-        )
-        assert entity.has_new_evidence() is True
-        assert entity.evidence is True
-        assert entity.decay.is_decaying is True
-
-    def test_stale_event_button_state_change_does_not_start_decay(
-        self, coordinator: AreaOccupancyCoordinator
-    ) -> None:
-        """An old action state restored after a restart is not a new press."""
-        entity = create_test_entity(
-            entity_type=EntityType(InputType.BUTTON),
-            coordinator=coordinator,
-        )
-        changed_at = dt_util.utcnow() - timedelta(
-            seconds=DEFAULT_BUTTON_PULSE_DURATION + 1
-        )
-        _set_states_get(
-            coordinator.hass,
-            lambda _: Mock(state="single", last_changed=changed_at),
-        )
-
-        assert entity.has_new_evidence() is False
-        assert entity.press_recorded_at is None
-        assert entity.evidence is False
-        assert entity.decay.is_decaying is False
-
     def test_button_going_unavailable_is_not_a_press(
         self, coordinator: AreaOccupancyCoordinator
     ) -> None:
@@ -660,31 +617,6 @@ class TestEntityPropertiesAndMethods:
 
         assert entity.decay.is_decaying is True
         assert entity.decay.decay_start > dt_util.utcnow()
-
-    def test_press_time_for_report(self, coordinator: AreaOccupancyCoordinator) -> None:
-        """Reports are presses by state kind.
-
-        Fresh timestamp, stale timestamp, action name, or unavailable.
-        """
-        entity = create_test_entity(
-            entity_type=EntityType(InputType.BUTTON),
-            coordinator=coordinator,
-        )
-        now = dt_util.utcnow()
-        reported = now + timedelta(seconds=1)
-
-        fresh = entity.press_time_for_report(now.isoformat(), reported)
-        assert fresh is not None
-        assert abs((fresh - now).total_seconds()) < 1
-
-        stale = (now - timedelta(seconds=DEFAULT_BUTTON_PULSE_DURATION + 1)).isoformat()
-        assert entity.press_time_for_report(stale, reported) is None
-
-        action = entity.press_time_for_report("single", reported)
-        assert action == reported
-
-        assert entity.press_time_for_report(STATE_UNAVAILABLE, reported) is None
-        assert entity.press_time_for_report(None, reported) is None
 
     def test_has_new_evidence_transitions(
         self, coordinator: AreaOccupancyCoordinator

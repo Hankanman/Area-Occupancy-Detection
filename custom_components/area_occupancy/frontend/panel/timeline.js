@@ -215,13 +215,11 @@ export function historyRequest(detail, rangeKey, end = Date.now()) {
 function points(rows, start) {
   const out = [];
   for (const row of rows || []) {
-    const raw = Number(row.lu ?? row.lc) * 1000;
-    const t = Math.max(start, raw);
+    const t = Math.max(start, Number(row.lu ?? row.lc) * 1000);
     if (!Number.isFinite(t)) continue;
     // Same instant as the previous row (the clamped start state): keep the later.
     if (out.length && out[out.length - 1].t === t) out.pop();
-    // `carried`: the state in force at the window's start, written before it.
-    out.push({ t, s: String(row.s ?? ""), carried: raw < start });
+    out.push({ t, s: String(row.s ?? "") });
   }
   return out;
 }
@@ -244,41 +242,32 @@ export function stateAt(pts, t) {
 }
 
 /**
- * A button's presses as pulse-length bands. ``button`` states are the
- * press time itself, so every row is a press; ``event`` states are the
- * action, where only a change from the carried-in state is a new press
- * (a repeated action leaves no row in the recorder). Each press shades
- * for the area's button pulse duration, clipped to the window.
+ * A button's presses as pulse-length bands. ``button`` and ``event``
+ * states are the press timestamp itself (the action lives in the
+ * ``event_type`` attribute), so every row is a press, shaded for the
+ * area's button pulse duration and clipped to the window. The state's
+ * own timestamp is used rather than the row time, so a state carried
+ * in from before the window can't paint a band at its edge.
  */
 // An ISO datetime, not Date.parse's loose reading: "1" would parse as
-// January 2001, but an event action can be a bare number.
+// January 2001.
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
-/** A state that is a timestamp, as epoch ms; NaN for action names. */
+/** A state that is a timestamp, as epoch ms; NaN otherwise. */
 function stateTimeMs(state) {
   return ISO_DATETIME.test(state) ? Date.parse(state) : NaN;
 }
 
 function pressSegments(pts, start, end, pulseMs) {
   const out = [];
-  pts.forEach((p, i) => {
-    if (UNAVAILABLE.has(p.s)) return;
-    const parsed = stateTimeMs(p.s);
-    let at = null;
-    if (Number.isFinite(parsed)) {
-      at = parsed;
-    } else {
-      // event.*: the first row is a press only when it was written inside
-      // the window — a carried-in state is not one; later rows count when
-      // the action changed (a repeated action leaves no recorder row).
-      const press = i === 0 ? !p.carried : p.s !== pts[i - 1].s;
-      if (press) at = p.t;
-    }
-    if (at === null) return;
+  for (const p of pts) {
+    if (UNAVAILABLE.has(p.s)) continue;
+    const at = stateTimeMs(p.s);
+    if (!Number.isFinite(at)) continue;
     const from = Math.max(at, start);
     const to = Math.min(at + pulseMs, end);
     if (to > from) out.push({ from, to });
-  });
+  }
   return out;
 }
 
@@ -532,7 +521,7 @@ export function readout(series, state, hass) {
     return unit ? `${text} ${unit}` : text;
   }
   if (series.sensor.input_type === "button") {
-    // button.* states are the press timestamp; event.* states the action.
+    // button and event states are the press timestamp.
     return Number.isFinite(stateTimeMs(state)) ? "pressed" : state.replace(/_/g, " ");
   }
   if (isActive(series.sensor, state)) return series.sensor.active_label ?? "active";
