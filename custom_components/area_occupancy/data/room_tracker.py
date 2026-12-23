@@ -35,7 +35,8 @@ Each room is a small hidden-state model, stepped every ``STEP_SECONDS``:
 
 The belief over the four states is updated causally (forward filtering) at
 every step; P(occupied) is ``P(ACTIVE) + P(STILL)``.
-An unavailable channel is unknown, not off.
+An unavailable channel is unknown, not off, unless it was on just before
+(``DROPPED_SECONDS``).
 
 Where the numbers come from
 ---------------------------
@@ -163,6 +164,9 @@ MAX_GAP_SECONDS = 60.0
 #: and without a cue an arrival is explained as a phantom.
 ONSET_QUIET_SECONDS = 60.0
 _ONSET_QUIET_STEPS = round(ONSET_QUIET_SECONDS / STEP_SECONDS)
+#: A sensor that can't be read, but was on this recently, counts as off rather
+#: than unknown: one dropping in and out must not hold an empty room on.
+DROPPED_SECONDS = 600.0
 _HISTORY_STEPS = round(HISTORY_DAYS * 86400 / STEP_SECONDS)
 #: Across a gap the belief is carried through at most a day of steps; the
 #: quiet transitions barely move it after that.
@@ -1763,6 +1767,8 @@ class RoomTracker:
         self._quiet_run: int = 0
         self._quiet_before: int = 0
         self._neighbours: dict[str, bool | None] = {}
+        #: When each channel last read on, unless it has read off since.
+        self._read_on: dict[str, datetime] = {}
         self._defaults: TrackerParams | None = None
         #: Bumped when the channels change, so a fit of the old room is refused.
         self._generation: int = 0
@@ -1928,8 +1934,14 @@ class RoomTracker:
             doors_open = self._doors_open
         history = self.state.history
         known = [
-            channel_on.get(entity_id) is not None for entity_id in self.state.channels
+            channel_on.get(entity_id) is not None or self._dropped(entity_id, now)
+            for entity_id in self.state.channels
         ]
+        for entity_id in self.state.channels:
+            if channel_on.get(entity_id) is True:
+                self._read_on[entity_id] = now
+            elif channel_on.get(entity_id) is False:
+                _ = self._read_on.pop(entity_id, None)
         on = [channel_on.get(entity_id) is True for entity_id in self.state.channels]
         resumed = False
         if not history.runs:
@@ -2034,6 +2046,11 @@ class RoomTracker:
         # A later look in this step mustn't redo it from an older belief.
         self._before = None
         self._last_look = []
+
+    def _dropped(self, entity_id: str, now: datetime) -> bool:
+        """Whether an unreadable channel was on until just now."""
+        since = self._read_on.get(entity_id)
+        return since is not None and (now - since).total_seconds() <= DROPPED_SECONDS
 
     def _motion_read(self, known: list[bool]) -> bool:
         """Whether a motion sensor could be read, or the room has none to read."""

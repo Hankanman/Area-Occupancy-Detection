@@ -1813,6 +1813,34 @@ class TestOneDeadSensor:
 
         assert seen(None) == pytest.approx(seen(False), abs=0.1)
 
+    def test_a_sensor_that_drops_out_while_on_lets_go(self) -> None:
+        minute = round(60 / STEP)
+
+        def after(second: bool | None) -> rt.RoomTracker:
+            looks = [(False, True)] * 5 * minute + [(False, second)] * 20 * minute
+            tracker = rt.RoomTracker()
+            tracker.configure(
+                [PIR, OTHER], [rt.KIND_PIR, rt.KIND_PRESENCE], rt.GROUP_OTHER
+            )
+            for i, (first, held) in enumerate(looks):
+                tracker.observe(
+                    T0 + timedelta(seconds=i * STEP),
+                    channel_on={PIR: first, OTHER: held},
+                    doors_open=False,
+                    neighbour_present={},
+                    night=False,
+                )
+            return tracker
+
+        steps = after(None).state.history.steps(2, None, None)
+        assert steps.known is not None
+        # Off for ten minutes, then unknown.
+        assert steps.known[1].tolist() == [True] * 15 * minute + [False] * 10 * minute
+        assert after(None).probability < 0.5
+        assert after(None).probability == pytest.approx(
+            after(False).probability, abs=0.1
+        )
+
     def test_an_unreadable_sensor_did_not_go_quiet(self) -> None:
         # Too long ago to count by itself, but near enough to a leaving.
         recent = rt._SIGNAL_STEPS  # noqa: SLF001
