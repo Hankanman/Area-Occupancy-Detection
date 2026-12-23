@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import random
+from statistics import median
 from typing import Any, Protocol
 from unittest.mock import patch
 
@@ -330,7 +331,7 @@ CASES = [
 async def random_house(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, seed: int, now: datetime
 ) -> tuple[AreaOccupancyCoordinator, dict[str, bool]]:
-    """A house with its history recorded, and the PIRs it knows already."""
+    """A house with its history recorded, and the sensors it knows as PIRs."""
     freezer.move_to(now)
     rng = random.Random(seed)
     house = _house(hass, now, rng)
@@ -350,7 +351,17 @@ async def test_the_seed_equals_the_old_databases(
 ) -> None:
     await hass.config.async_set_time_zone(zone)
     house, known = await random_house(hass, freezer, seed, now)
-    with patch.object(house, "pulse_classification", return_value=known):
+
+    # The old database told PIRs by their median stretch; the golden figures
+    # test the counting, so the same sensors are named as PIRs here.
+    def pirs(_area: str, recorded: Mapping[str, Sequence[float]]) -> set[str]:
+        return {
+            entity_id
+            for entity_id, lengths in recorded.items()
+            if known.get(entity_id, len(lengths) < 10 or median(lengths) < 120)
+        }
+
+    with patch.object(house, "learn_activations", side_effect=pirs):
         found = await measure(house, RecorderSeed(house), now)
 
     expected = json.loads(EXPECTED.read_text())[str(seed)]

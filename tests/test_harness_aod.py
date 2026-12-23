@@ -36,7 +36,7 @@ from custom_components.area_occupancy.const import (
     RETIRED_STORES,
     SUBENTRY_TYPE_AREA,
 )
-from custom_components.area_occupancy.data.ground_truth import is_pulse_like
+from custom_components.area_occupancy.data.ground_truth import holds_like_presence
 import harness_aod
 from harness_aod import upgrade
 
@@ -156,10 +156,8 @@ class TestPluginKeys:
 
 class TestSensorsAsTheIntegrationSeesThem:
     def test_the_integration_tells_pirs_from_mmwave(self) -> None:
-        # Held to the integration's own rule, which decides who gets the
-        # motion timeout. The minute-stepped chain once put every "PIR" on
-        # exactly 120 s, the line, and the integration took them all for
-        # presence sensors.
+        # Held to the integration's own rule for a sensor nothing identifies
+        # (#1055). The bathroom's visits are too short for it to tell a radar.
         generated = history.generate(
             get_profile("family"),
             days=7,
@@ -172,8 +170,10 @@ class TestSensorsAsTheIntegrationSeesThem:
                 if sensor.channel not in ("motion", "mmwave", "mmwave_slow"):
                     continue
                 stretches = [r.seconds for r in sensor.runs if r.active]
-                expected = sensor.channel == "motion"
-                assert is_pulse_like(stretches) is expected, sensor.entity_id
+                radar = (
+                    sensor.channel != "motion" and "bathroom" not in sensor.entity_id
+                )
+                assert holds_like_presence(stretches) is radar, sensor.entity_id
 
 
 class TestSeeding:

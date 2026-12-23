@@ -4,7 +4,7 @@ from __future__ import annotations
 
 # Standard library imports
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 import contextlib
 from datetime import UTC, date, datetime, timedelta
 import logging
@@ -98,7 +98,7 @@ from .data.entity_type import (
     InputType,
 )
 from .data.fusion import FusionLearner, FusionState, FusionTick
-from .data.ground_truth import LabelerState, LiveLabeler
+from .data.ground_truth import LabelerState, LiveLabeler, holds_like_presence
 from .data.health import SensorHealthRepairs
 from .data.house_context import HOUSE_STATISTICS_KEY, HouseContext
 from .data.learned_state import LearnedState, correlation_strength
@@ -130,7 +130,7 @@ from .data.room_tracker import (
     run_adapt,
 )
 from .data.room_tracker_backfill import RoomInputs, Series, replay
-from .data.sensor_kind import sensor_kind
+from .data.sensor_kind import sensor_kind, with_behaviour
 from .data.sensor_statistics import (
     LearnableSensors,
     SensorStatistics,
@@ -1493,14 +1493,21 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             keyed_store_data(shadow.state.to_dict())
         )
 
-    def pulse_classification(self, area_name: str) -> dict[str, bool]:
-        """The live labeller's PIR-like classification for an area's sensors.
+    def learn_activations(
+        self, area_name: str, recorded: Mapping[str, Sequence[float]]
+    ) -> set[str]:
+        """Take the recorder seed's activations, and say which sensors are PIRs.
 
-        The recorder seed uses it too, so both apply the motion timeout to
-        the same sensors (#603).
+        The seed and the live labeller so judge a sensor by one history and
+        one rule, and apply the motion timeout to the same sensors (#1055).
+
+        Args:
+            area_name: The area being seeded.
+            recorded: entity_id -> lengths in seconds of its finished "on"
+                stretches, oldest first.
         """
-        labeler = self._labelers.get(area_name)
-        return dict(labeler.state.pulse) if labeler is not None else {}
+        self._labelers.setdefault(area_name, LiveLabeler()).adopt(recorded)
+        return {e for e in recorded if self.sensor_kind(e)[0] == KIND_PIR}
 
     async def async_save_ground_truth(self) -> None:
         """Persist the live labellers via the HA storage helper."""
@@ -1887,7 +1894,26 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if found is None:
             found = sensor_kind(self.hass, entity_id)
             self._sensor_kinds[entity_id] = found
-        return found
+        # Not cached: behaviour changes as the sensor is used (#1055).
+        return with_behaviour(found, self._holds_like_presence(entity_id))
+
+    def _holds_like_presence(self, entity_id: str) -> bool:
+        """Whether the sensor's recent activations are a presence sensor's.
+
+        Read from the area that has seen the most of them, so a sensor shared
+        between areas has one kind.
+        """
+        seen = [
+            labeler.state
+            for labeler in self._labelers.values()
+            if entity_id in labeler.state.durations
+        ]
+        if not seen:
+            return False
+        state = max(seen, key=lambda s: len(s.durations[entity_id]))
+        return holds_like_presence(
+            state.durations[entity_id], state.pulse.get(entity_id) is False
+        )
 
     @callback
     def _clear_sensor_kinds(self, _event: Event[Any]) -> None:

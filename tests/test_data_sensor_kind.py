@@ -10,12 +10,14 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data import room_tracker as rt
+from custom_components.area_occupancy.data.ground_truth import LabelerState, LiveLabeler
 from custom_components.area_occupancy.data.room_tracker import KIND_PIR, KIND_PRESENCE
 from custom_components.area_occupancy.data.sensor_kind import (
     SensorFacts,
     classify,
     facts_for,
     sensor_kind,
+    with_behaviour,
 )
 from custom_components.area_occupancy.data.sensor_models import SENSOR_MODELS
 from homeassistant.core import HomeAssistant
@@ -741,6 +743,58 @@ class TestCoordinatorCache:
         await hass.async_block_till_done()
         assert "binary_sensor.x" not in coordinator._sensor_kinds  # noqa: SLF001
         await coordinator.track_entity_state_changes([])
+
+
+class TestBehaviourDecidesOnlyTheUnknown:
+    """Where nothing says which kind it is, how it behaves does (#1055)."""
+
+    @pytest.mark.parametrize(
+        "facts",
+        [
+            SensorFacts(has_device=True, device_class="occupancy"),
+            SensorFacts(has_device=True),
+            SensorFacts(has_device=False, entity_id="binary_sensor.lounge"),
+        ],
+    )
+    def test_each_fallback_follows_behaviour(self, facts: SensorFacts) -> None:
+        found = classify(facts)
+        assert with_behaviour(found, False) == (KIND_PIR, found[1])
+        assert with_behaviour(found, True)[0] == KIND_PRESENCE
+
+    @pytest.mark.parametrize(
+        "facts",
+        [
+            HUE_SML001,
+            EWELINK_MS01,
+            SONOFF_SNZB_03PR2,
+            ESPHOME_UNITY_MMWAVE,
+            ESPHOME_BED_PAD,
+            SensorFacts(has_device=True, platform="tuya", unique_id="x_pir"),
+            SensorFacts(has_device=True, own_name="motion"),
+            SensorFacts(has_device=True, device_class="motion"),
+            SensorFacts(has_device=False, device_class="motion"),
+        ],
+    )
+    def test_anything_that_says_still_wins(self, facts: SensorFacts) -> None:
+        found = classify(facts)
+        assert with_behaviour(found, True) == found
+
+    async def test_the_coordinator_reads_the_fullest_history(
+        self, hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+    ) -> None:
+        """Shared between areas, one kind; and it stays presence near the line."""
+        sensor = "binary_sensor.unknown"
+        few = LabelerState(durations={sensor: [3600.0] * 19})
+        coordinator._labelers = {"a": LiveLabeler(few)}  # noqa: SLF001
+        assert coordinator.sensor_kind(sensor)[0] == KIND_PIR
+
+        near = LabelerState(durations={sensor: [3600.0] * 3 + [60.0] * 47})
+        coordinator._labelers["b"] = LiveLabeler(near)  # noqa: SLF001
+        assert coordinator.sensor_kind(sensor)[0] == KIND_PIR
+        near.pulse[sensor] = False
+        kind, why = coordinator.sensor_kind(sensor)
+        assert kind == KIND_PRESENCE
+        assert "30 minutes" in why
 
 
 class TestKindChangeRefits:

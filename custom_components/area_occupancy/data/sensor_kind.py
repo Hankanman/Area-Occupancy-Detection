@@ -31,6 +31,9 @@ instead, in order:
    whose entity id says it holds while used: presence, occupied, in use,
    bed, chair, desk...
 
+Where all of this says nothing (the last rule), how the sensor behaves
+decides (:func:`with_behaviour`, #1055). Anything above it wins.
+
 ``device_class`` alone can't separate them: Zigbee2MQTT, ZHA and Tuya all
 report mmWave and PIR sensors as ``occupancy``.
 """
@@ -80,6 +83,24 @@ _OWN_PRESENCE = re.compile(
 _HELD_CLASSES = frozenset({"occupancy", "presence"})
 #: Words in a sensor's name that mean it sees movement.
 _OWN_PIR = re.compile(r"(^|_)(pir|motion)(_|$)")
+
+
+#: The two answers that mean nothing says which kind a sensor is.
+_NOTHING_SAYS = "nothing on the device says otherwise"
+_UNNAMED = "no device, and its name doesn't say presence"
+
+
+def with_behaviour(found: tuple[str, str], holds: bool) -> tuple[str, str]:
+    """``found`` from :func:`classify`, with behaviour deciding what it couldn't.
+
+    Args:
+        found: The kind and why.
+        holds: Whether the sensor behaves like a presence sensor
+            (``ground_truth.holds_like_presence``).
+    """
+    if holds and found[1] in (_NOTHING_SAYS, _UNNAMED):
+        return KIND_PRESENCE, f"{found[1]}, but it often stays on over 30 minutes"
+    return found
 
 
 def _name_kind(name: str) -> str | None:
@@ -210,8 +231,8 @@ def classify(facts: SensorFacts) -> tuple[str, str]:
     if not facts.has_device:
         if _name_kind(_norm(facts.entity_id)) == KIND_PRESENCE:
             return KIND_PRESENCE, "no device; named as presence or in use"
-        return KIND_PIR, "no device, and its name doesn't say presence"
-    return KIND_PIR, "nothing on the device says otherwise"
+        return KIND_PIR, _UNNAMED
+    return KIND_PIR, _NOTHING_SAYS
 
 
 def _same_device(devices: dr.DeviceRegistry, device: dr.DeviceEntry) -> str | None:

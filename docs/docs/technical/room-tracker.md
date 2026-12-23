@@ -49,9 +49,9 @@ how readily a quiet channel turns on is what separates the states. Kinds:
 PIR, presence (a motion sensor that holds "on" while someone is there, such
 as mmWave, a pressure pad or a PC "in use") and media.
 
-**Telling PIR from presence (#896):** read from what the device is, not
-from how long the sensor stays on (an mmWave with short zones looks like a
-PIR, a PIR with a long timeout like an mmWave). `data/sensor_kind.py`
+**Telling PIR from presence (#896):** read from what the device is first,
+not from how long the sensor stays on (an mmWave with short zones looks like
+a PIR, a PIR with a long timeout like an mmWave). `data/sensor_kind.py`
 checks, in order: the sensor's own identity where the integration encodes
 it (Tuya's `presence_state` category, Zigbee2MQTT's `presence` property);
 the device's other entities (radar settings and readings such as target
@@ -69,10 +69,35 @@ generated from Zigbee2MQTT's device database
 integration; a `motion` device class (PIR) or `presence` one (presence); and,
 for a template or helper with no
 device, words in its entity id (presence, occupied, in use, bed, desk...).
-Anything else is a PIR. `device_class` alone can't decide: Zigbee2MQTT, ZHA
-and Tuya report both kinds as `occupancy`. Diagnostics list each motion
-sensor's kind and the rule that decided it under `sensor_kinds`. The same
-kind sets the motion timeout and the release speed in the probability.
+Where none of these says anything, the sensor counts as a PIR unless it
+behaves like a presence sensor (below). `device_class` alone can't decide:
+Zigbee2MQTT, ZHA and Tuya report both kinds as `occupancy`. Diagnostics list
+each motion sensor's kind and the rule that decided it under `sensor_kinds`.
+The same kind sets the motion timeout and the release speed in the
+probability.
+
+**Sensors nothing identifies (#1055):** such a sensor is taken for a presence
+sensor once at least a tenth of its last 50 activations lasted over 30
+minutes. No PIR's hold time explains that.
+
+- It needs 20 finished activations first. Until then it is a PIR, and one
+  long stretch alone (a lost "off") is never enough.
+- It goes back to being a PIR only when fewer than a twentieth are that long,
+  so a sensor near the line doesn't switch back and forth.
+- An activation counts when it ends, including when the sensor becomes
+  unavailable or unknown, with the length seen up to then. One that was
+  running while Home Assistant restarted isn't counted live, as its real
+  length isn't known.
+- The activations are kept across restarts. A new install reads them from the
+  recorder, so the starting history and live tracking agree.
+
+A radar in a room where visits are mostly short, such as a bathroom or a
+hall, may never reach a tenth and stays a PIR. Naming it as a presence sensor
+in its integration, where you can, settles it.
+
+When a sensor's kind changes, nothing is learned again from scratch: hours
+already counted age out of the 60-day window, and the room tracker keeps its
+history and refits.
 
 **Partial coverage (#767):** a presence channel may see only part of the
 room: a bed or chair sensor. Its "off" then says nothing about the room,
