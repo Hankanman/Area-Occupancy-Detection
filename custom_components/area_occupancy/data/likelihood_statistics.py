@@ -6,8 +6,8 @@ per hour, as long-term statistics, and the figures computed from any window:
 
 * a binary sensor: seconds it was active while the area was occupied and
   while it was empty, and seconds it reported any state at all. With the
-  area's occupied seconds and the window's length these give
-  ``p(active | occupied)`` and ``p(active | empty)``.
+  area's occupied seconds these give ``p(active | occupied)`` and
+  ``p(active | empty)``, over the time the sensor was watched.
 * a numeric sensor: the count, sum and sum of squares of its samples (one
   per value change) while occupied and while empty. These give each
   class's mean and standard deviation and the Pearson correlation of the
@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 import math
 from typing import Any, NamedTuple, cast
 
@@ -133,28 +133,42 @@ class BinaryLikelihood:
     analysis_error: str | None
 
 
+def watched_seconds(row: BinaryHour, occupied: float) -> tuple[float, float]:
+    """An hour's occupied and empty seconds in which the sensor reported.
+
+    Nothing is known of a sensor while AOD is off or the sensor is
+    unavailable, so that time is neither (#1053). Only the hour's totals are
+    kept, not which part of it the sensor missed: the reported time is taken
+    as occupied first, but never less than either class saw it active. So a
+    sensor missing for part of a partly occupied hour leans towards
+    occupied; whole hours missed are exact.
+    """
+    seen = min(occupied, row.reported - row.active_empty)
+    seen = max(seen, row.active_occupied, 0.0)
+    return seen, max(row.reported - seen, row.active_empty, 0.0)
+
+
 def binary_likelihood(
-    sensor: BinaryHour | None, occupied_seconds: float, window_seconds: float
+    sensor: BinaryHour | None, occupied_seconds: float, watched_seconds: float
 ) -> BinaryLikelihood:
     """``p(active | occupied)`` and ``p(active | empty)`` for one sensor.
 
-    Empty time is
-    the window's clock time less the occupied time, and the result is
+    Empty time is the watched time less the occupied time, and the result is
     clamped to ``[BINARY_MIN, BINARY_MAX]``.
 
     Args:
         sensor: The sensor's sums over the window, or ``None`` if it has
             none.
-        occupied_seconds: The area's occupied seconds over the window.
-        window_seconds: The window's length in seconds.
+        occupied_seconds: The occupied seconds in which the sensor reported.
+        watched_seconds: All the seconds in which it reported.
     """
-    if occupied_seconds <= 0:
-        return BinaryLikelihood(None, None, "no_occupied_intervals")
-    empty_seconds = window_seconds - occupied_seconds
-    if empty_seconds <= 0:
-        return BinaryLikelihood(None, None, "no_unoccupied_time")
     if sensor is None or sensor.reported <= 0:
         return BinaryLikelihood(None, None, "no_sensor_data")
+    if occupied_seconds <= 0:
+        return BinaryLikelihood(None, None, "no_occupied_intervals")
+    empty_seconds = watched_seconds - occupied_seconds
+    if empty_seconds <= 0:
+        return BinaryLikelihood(None, None, "no_unoccupied_time")
     if sensor.active_occupied + sensor.active_empty <= 0:
         return BinaryLikelihood(None, None, "no_active_intervals")
     if sensor.active_occupied <= 0:
@@ -601,11 +615,4 @@ def _subset(hours: SensorHours, keys: Collection[str]) -> SensorHours:
         hours.occupied,
         {k: v for k, v in hours.binary.items() if k in keys},
         {k: v for k, v in hours.numeric.items() if k in keys},
-    )
-
-
-def window_seconds(window_start: datetime, now: datetime) -> float:
-    """The window's length in seconds."""
-    return (ensure_utc_datetime(now) - ensure_utc_datetime(window_start)) / timedelta(
-        seconds=1
     )
