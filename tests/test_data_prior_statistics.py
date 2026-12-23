@@ -25,6 +25,7 @@ from custom_components.area_occupancy.data.statistics_store import async_read_ho
 from custom_components.area_occupancy.database_seed import prior_hours
 from homeassistant.components.recorder import Recorder, get_instance
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 # The recorder must be set up before ``hass``; see test_data_statistics_store.
 
@@ -278,6 +279,30 @@ async def test_a_seed_runs_to_now_when_the_last_tick_is_old(
 
     await stats.async_prepare("Lounge", "lounge", NOW, seed)
     assert asked == [NOW]
+
+
+async def test_a_seed_never_runs_to_a_tick_still_to_come(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """The clock was a day ahead, then put right: that day hasn't happened."""
+    now = dt_util.utcnow()
+    stats = PriorStatistics(hass, "entry")
+    stats.observe(
+        "Lounge",
+        "lounge",
+        now + timedelta(days=1),
+        occupied=True,
+        observed=True,
+        max_gap_seconds=600,
+    )
+    asked: list[datetime] = []
+
+    async def seed(end: datetime) -> tuple[HourlyTotals, HourTotals]:
+        asked.append(end)
+        return {}, HourTotals(0.0, 0.0)
+
+    await stats.async_prepare("Lounge", "lounge", now, seed)
+    assert asked == [now]
 
 
 async def test_remove_clears_the_area(

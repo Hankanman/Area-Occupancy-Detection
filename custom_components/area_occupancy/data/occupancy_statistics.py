@@ -33,6 +33,8 @@ from datetime import UTC, datetime, timedelta
 import math
 from typing import NamedTuple
 
+from homeassistant.util import dt as dt_util
+
 from ..const import (
     MAX_PRIOR,
     MIN_PRIOR,
@@ -298,9 +300,10 @@ def seed_cutoff(last_tick: datetime | None, now: datetime) -> datetime:
     Args:
         last_tick: The last live tick counted, if any.
         now: The time of the analysis, used when no tick is recent enough
-            for the next one to count the time since it.
+            for the next one to count the time since it, or when the last
+            one is still to come (the clock was put back).
     """
-    if last_tick is None:
+    if last_tick is None or last_tick > dt_util.utcnow():
         return now
     waited = (ensure_utc_datetime(now) - last_tick).total_seconds()
     return now if waited > OBSERVED_GAP_TOLERANCE_SECONDS else last_tick
