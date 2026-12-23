@@ -17,6 +17,7 @@ keeps reading the database snapshot until #603's switch-over.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import math
@@ -225,6 +226,31 @@ class TransitionShadow:
                 if not by_hour:
                     del state.counts[chain]
         state.last_decay = now
+
+    def areas(self) -> set[str]:
+        """Every area the counts and the detector's memory mention."""
+        state = self.state
+        found = {*state.occupied, *(area for area, _ in state.recent_ends)}
+        for chain, by_hour in state.counts.items():
+            found.update(chain.split("|"))
+            found.update(to for tos in by_hour.values() for to in tos)
+        return found - {""}
+
+    def rekey(self, key_of: Callable[[str], str]) -> None:
+        """Rename every area, adding counts that land on the same one."""
+        state = self.state
+        counts: Counts = {}
+        for chain, by_hour in state.counts.items():
+            from_area, _, mid_area = chain.partition("|")
+            new = f"{key_of(from_area)}|{key_of(mid_area) if mid_area else ''}"
+            for hour, tos in by_hour.items():
+                target = counts.setdefault(new, {}).setdefault(hour, {})
+                for to_area, n in tos.items():
+                    to_key = key_of(to_area)
+                    target[to_key] = target.get(to_key, 0.0) + n
+        state.counts = counts
+        state.occupied = {key_of(a): v for a, v in state.occupied.items()}
+        state.recent_ends = [(key_of(a), t) for a, t in state.recent_ends]
 
     def seed(self, counts: Counts, now: datetime) -> None:
         """Replace the counts with ones learned elsewhere (the database), once.

@@ -388,6 +388,11 @@ def tag_store(hass: HomeAssistant) -> TagStore:
     return store
 
 
+def forget_tag_store(hass: HomeAssistant) -> None:
+    """Drop the cached tags (their file was deleted)."""
+    _ = hass.data.pop(_DATA_KEY, None)
+
+
 class TagStore:
     """Every area's tags, loaded once and saved on each change."""
 
@@ -427,6 +432,18 @@ class TagStore:
                 }
             }
         )
+
+    async def async_area_ids(self) -> set[str]:
+        """The areas that have tags."""
+        async with self._lock:
+            return set(await self._load())
+
+    async def async_forget_area(self, area_id: str) -> None:
+        """Delete a removed area's tags."""
+        async with self._lock:
+            areas = await self._load()
+            if areas.pop(area_id, None) is not None:
+                await self._save(areas)
 
     async def async_list(
         self,

@@ -1593,49 +1593,6 @@ class TestAreaOccupancyCoordinator:
             # Should not raise exception
             test_coordinator._validate_areas_configured()
 
-    async def test_cleanup_removed_area(
-        self,
-        hass: HomeAssistant,
-        coordinator: AreaOccupancyCoordinator,
-    ) -> None:
-        """A removed area's statistics and saved state go with it (#721)."""
-        area_name = coordinator.get_area_names()[0]
-        area = coordinator.get_area(area_name)
-        coordinator.learned_state.capture(area, {})
-        assert area.statistics_key in coordinator.learned_state.areas
-
-        with (
-            patch.object(area, "async_cleanup", new=AsyncMock()) as mock_cleanup,
-            patch.object(coordinator.prior_statistics, "remove") as prior_remove,
-            patch.object(coordinator.sensor_statistics, "remove") as sensor_remove,
-            patch(
-                "custom_components.area_occupancy.coordinator.dr.async_get"
-            ) as mock_dr_get,
-            patch(
-                "custom_components.area_occupancy.coordinator.er.async_get"
-            ) as mock_er_get,
-        ):
-            mock_device_registry = Mock()
-            mock_device = Mock()
-            mock_device.id = "device_id"
-            mock_device_registry.async_get_device_by_identifier.return_value = (
-                mock_device
-            )
-            mock_dr_get.return_value = mock_device_registry
-            mock_entity_registry = Mock()
-            mock_entity_registry.entities = {}
-            mock_er_get.return_value = mock_entity_registry
-
-            await coordinator._cleanup_removed_area(area_name, area)
-
-            mock_cleanup.assert_called_once()
-            prior_remove.assert_called_once_with(area_name, area.statistics_key)
-            sensor_remove.assert_called_once()
-            mock_device_registry.async_remove_device.assert_called_once_with(
-                "device_id"
-            )
-        assert area.statistics_key not in coordinator.learned_state.areas
-
 
 class TestRunAnalysisStepFailures:
     """A failing step doesn't stop the rest of the analysis."""

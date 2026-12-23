@@ -153,6 +153,11 @@ def _floor_plan_store(hass: HomeAssistant) -> Store[dict[str, Any]]:
     return store
 
 
+def forget_floor_plan_store(hass: HomeAssistant) -> None:
+    """Drop the cached plan (its file was deleted)."""
+    _ = hass.data.pop(_FLOOR_PLAN_DATA, None)
+
+
 async def _load_building(hass: HomeAssistant) -> dict[str, Any]:
     return clean_building(await _floor_plan_store(hass).async_load())
 

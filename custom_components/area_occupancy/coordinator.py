@@ -112,11 +112,15 @@ from .data.likelihood_statistics import SensorHours, rekey
 from .data.metrics import AccuracyMetrics, AccuracyTally, TickSample
 from .data.occupancy_statistics import HourlyTotals, HourTotals
 from .data.prior_statistics import (
+    KEYED_BY_STATISTICS_KEY,
+    KEYED_MARKER,
     ZONE_STORE_KEY_PREFIX,
     PriorStatistics,
+    keyed_store_data,
     zone_statistics_key,
 )
 from .data.purpose import AreaPurpose
+from .data.removal import async_sweep_removed
 from .data.room_tracker import (
     GROUP_BATHROOM,
     GROUP_OTHER,
@@ -518,6 +522,69 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             FUSION_STORE_VERSION,
             f"{FUSION_STORE_KEY_PREFIX}.{self.entry_id}",
         )
+
+    def _by_area_name(
+        self, stored: Mapping[str, Any] | None, names_then: Mapping[str, str]
+    ) -> dict[str, Any]:
+        """A per-area Store's entries for the configured areas, by name.
+
+        Stores are keyed by area id (#1052). One without the marker was saved
+        by 2026.12.x or earlier, keyed by the name each area had at the time:
+        ``names_then`` (from the learned state) says which area that was, so
+        a rename or a swap of names keeps each area its own entry.
+        """
+        stored = stored or {}
+        keyed = stored.get(KEYED_MARKER) == KEYED_BY_STATISTICS_KEY
+        taken = set(names_then.values())
+        found: dict[str, Any] = {}
+        for name, key in self._area_statistics_keys().items():
+            if keyed:
+                lookup = key
+            else:
+                # An area with no recorded name goes by its current one,
+                # unless that name was another area's when the file was saved.
+                lookup = names_then.get(key) or (None if name in taken else name)
+            if lookup is not None and lookup in stored:
+                found[name] = stored[lookup]
+        return found
+
+    def _by_area_id(self, by_name: Mapping[str, Any]) -> dict[str, Any]:
+        """A per-area Store's data as saved: keyed by area id, and marked."""
+        ids = self._area_statistics_keys()
+        return keyed_store_data(
+            {ids.get(name, name): data for name, data in by_name.items()}
+        )
+
+    async def _async_restore_transitions(self, names_then: Mapping[str, str]) -> None:
+        """Restore the live transition counts (#603), back under area names.
+
+        An area that isn't configured keeps its id until the sweep for
+        removed areas forgets it.
+        """
+        stored = await self._transition_shadow_store.async_load()
+        if not stored:
+            return
+        shadow = TransitionShadow(TransitionShadowState.from_dict(stored))
+        ids = self._area_statistics_keys()
+        names = {key: name for name, key in ids.items()}
+        if stored.get(KEYED_MARKER) == KEYED_BY_STATISTICS_KEY:
+            shadow.rekey(lambda key: names.get(key, key))
+        else:
+            # Name to id then; where two areas had one name, a configured
+            # area wins over a leftover.
+            ids_then = {
+                name: key
+                for key, name in sorted(
+                    names_then.items(), key=lambda item: item[0] in names
+                )
+            }
+
+            def name_now(old: str) -> str:
+                area_id = ids_then.get(old) or ids.get(old, old)
+                return names.get(area_id, area_id)
+
+            shadow.rekey(name_now)
+        self._transition_shadow = shadow
 
     async def _async_restore_learned_state(self) -> None:
         """Put back what was learned before this start (#721).
@@ -957,6 +1024,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # What was learned, keyed by area id: read before the orphan
             # cleanup, which looks removed areas' names and sensors up in it.
             await self.learned_state.async_load()
+            # The name each area had when it was last saved, read before the
+            # pruning and capture below, for Stores still keyed by name.
+            names_then = {
+                key: str(saved["name"])
+                for key, saved in self.learned_state.areas.items()
+                if saved.get("name")
+            }
 
             # Clean up areas whose HA area was deleted (removes config, device,
             # entities and statistics so the user isn't left with orphans)
@@ -981,11 +1055,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.house_context.async_load(self._area_statistics_keys())
 
             # Restore the daily accuracy tallies (#499) for known areas
-            stored_accuracy = await self._accuracy_store.async_load() or {}
+            stored_accuracy = self._by_area_name(
+                await self._accuracy_store.async_load(), names_then
+            )
             for area_name in self.areas:
-                stored = stored_accuracy.get(area_name)
+                stored = cast("object", stored_accuracy.get(area_name))
                 if not isinstance(stored, dict):
                     continue
+                stored = cast("dict[str, Any]", stored)
                 days = stored.get("days")
                 if isinstance(days, dict):
                     self._accuracy_days[area_name] = {
@@ -1000,24 +1077,22 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._accuracy_scored_until[area_name] = scored_until
 
             # Restore the live ground-truth labellers (#603) for known areas
-            stored_labels = await self._ground_truth_store.async_load() or {}
+            stored_labels = self._by_area_name(
+                await self._ground_truth_store.async_load(), names_then
+            )
             for area_name in self.areas:
                 if area_name in stored_labels:
                     self._labelers[area_name] = LiveLabeler(
                         LabelerState.from_dict(stored_labels[area_name])
                     )
 
-            await self._restore_door_state()
-
-            # Restore the live transition counts (#603)
-            stored_transitions = await self._transition_shadow_store.async_load()
-            if stored_transitions:
-                self._transition_shadow = TransitionShadow(
-                    TransitionShadowState.from_dict(stored_transitions)
-                )
+            await self._restore_door_state(names_then)
+            await self._async_restore_transitions(names_then)
 
             # Restore the learned away priors (#584) for known areas
-            stored_away = await self._away_store.async_load() or {}
+            stored_away = self._by_area_name(
+                await self._away_store.async_load(), names_then
+            )
             for area_name in self.areas:
                 if area_name in stored_away:
                     restored = AwayPriorState.from_dict(stored_away[area_name])
@@ -1027,7 +1102,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             # Restore learned fusion (#501) for known areas, and hand the
             # sensors of any area whose gate is open their learned weights.
-            stored_fusion = await self._fusion_store.async_load() or {}
+            stored_fusion = self._by_area_name(
+                await self._fusion_store.async_load(), names_then
+            )
             for area_name in self.areas:
                 if area_name in stored_fusion:
                     self._fusion_learners[area_name] = FusionLearner(
@@ -1053,6 +1130,15 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # A failed save isn't fatal: the periodic save tries again.
             self._capture_learned_state()
             try:
+                # These first: saving the learned state replaces the names
+                # that a Store still keyed by name is read with.
+                await self.async_save_transition_shadow()
+                await self.async_save_ground_truth()
+                await self.async_save_room_trackers()
+                await self.async_save_door_holds()
+                await self.async_save_away_priors()
+                await self.async_save_accuracy_history()
+                await self.async_save_fusion_state()
                 await self.learned_state.async_save()
             except (HomeAssistantError, OSError) as err:
                 _LOGGER.warning("Could not save the learned state: %s", err)
@@ -1433,8 +1519,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_transition_shadow(self) -> None:
         """Persist the live transition counts via the HA storage helper."""
+        ids = self._area_statistics_keys()
+        shadow = TransitionShadow(
+            TransitionShadowState.from_dict(self._transition_shadow.state.to_dict())
+        )
+        shadow.rekey(lambda name: ids.get(name, name))
         await self._transition_shadow_store.async_save(
-            self._transition_shadow.state.to_dict()
+            keyed_store_data(shadow.state.to_dict())
         )
 
     def pulse_classification(self, area_name: str) -> dict[str, bool]:
@@ -1449,7 +1540,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_save_ground_truth(self) -> None:
         """Persist the live labellers via the HA storage helper."""
         await self._ground_truth_store.async_save(
-            {name: labeler.state.to_dict() for name, labeler in self._labelers.items()}
+            self._by_area_id(
+                {n: labeler.state.to_dict() for n, labeler in self._labelers.items()}
+            )
         )
 
     def door_hold_for(self, area_name: str) -> DoorHold | None:
@@ -1520,13 +1613,17 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             fade_half_life=decay.half_life,
         )
 
-    async def _restore_door_state(self) -> None:
+    async def _restore_door_state(
+        self, names_then: Mapping[str, str] | None = None
+    ) -> None:
         """Restore closed-door holds (#558) and the room trackers (#743)."""
-        stored_holds = await self._door_hold_store.async_load() or {}
-        stored_trackers = await self._room_tracker_store.async_load() or {}
+        stored_holds = self._by_area_name(
+            await self._door_hold_store.async_load(), names_then or {}
+        )
+        stored_trackers = self._by_area_name(
+            await self._room_tracker_store.async_load(), names_then or {}
+        )
         for area_name, data in stored_trackers.items():
-            if area_name not in self.areas:
-                continue
             try:
                 restored = RoomTracker(TrackerState.from_dict(data))
                 self._room_trackers[area_name] = restored
@@ -1996,20 +2093,24 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             return
         await self._room_tracker_store.async_save(
-            {
-                name: {
-                    **t.state.to_dict(),
-                    "occupied": bool(self._occupied_latch.get(name, False)),
+            self._by_area_id(
+                {
+                    name: {
+                        **t.state.to_dict(),
+                        "occupied": bool(self._occupied_latch.get(name, False)),
+                    }
+                    for name, t in self._room_trackers.items()
                 }
-                for name, t in self._room_trackers.items()
-            }
+            )
         )
         self._room_tracker_saved = now
 
     async def async_save_door_holds(self) -> None:
         """Persist the closed-door holds via the HA storage helper."""
         await self._door_hold_store.async_save(
-            {name: hold.state.to_dict() for name, hold in self._door_holds.items()}
+            self._by_area_id(
+                {name: hold.state.to_dict() for name, hold in self._door_holds.items()}
+            )
         )
 
     def _motion_reporting(self, area_name: str, area: Area, now: datetime) -> bool:
@@ -2340,17 +2441,19 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_save_accuracy_history(self) -> None:
         """Persist the daily accuracy tallies via the HA storage helper."""
         await self._accuracy_store.async_save(
-            {
-                area_name: {
-                    "scored_until": (
-                        scored.isoformat()
-                        if (scored := self._accuracy_scored_until.get(area_name))
-                        else None
-                    ),
-                    "days": {day: tally.to_dict() for day, tally in days.items()},
+            self._by_area_id(
+                {
+                    area_name: {
+                        "scored_until": (
+                            scored.isoformat()
+                            if (scored := self._accuracy_scored_until.get(area_name))
+                            else None
+                        ),
+                        "days": {day: tally.to_dict() for day, tally in days.items()},
+                    }
+                    for area_name, days in self._accuracy_days.items()
                 }
-                for area_name, days in self._accuracy_days.items()
-            }
+            )
         )
 
     async def _async_remove_retired_stores(self) -> None:
@@ -2435,10 +2538,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_save_away_priors(self) -> None:
         """Persist the learned away priors via the HA storage helper."""
         await self._away_store.async_save(
-            {
-                name: learner.state.to_dict()
-                for name, learner in self._away_priors.items()
-            }
+            self._by_area_id(
+                {n: learner.state.to_dict() for n, learner in self._away_priors.items()}
+            )
         )
 
     def fusion_learner_for(self, area_name: str) -> FusionLearner | None:
@@ -2530,10 +2632,9 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_save_fusion_state(self) -> None:
         """Persist learned-fusion state via the HA storage helper."""
         await self._fusion_store.async_save(
-            {
-                name: learner.state.to_dict()
-                for name, learner in self._fusion_learners.items()
-            }
+            self._by_area_id(
+                {n: f.state.to_dict() for n, f in self._fusion_learners.items()}
+            )
         )
 
     def adjacency_index(self) -> dict[str, set[str]]:
@@ -2738,99 +2839,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         _LOGGER.info("Coordinator shutdown completed for areas: %s", area_names_str)
         await super().async_shutdown()
-
-    async def _cleanup_removed_area(self, area_name: str, area: Area) -> None:
-        """Clean up a removed area from registries and database.
-
-        Handles cleanup of:
-        - Area async cleanup
-        - Entity registry entries
-        - Device registry entries
-        - Database records
-
-        Args:
-            area_name: Name of the area to clean up
-            area: Area instance to clean up
-        """
-        # Clean up removed area
-        await area.async_cleanup()
-        self.get_area_handle(area_name).attach(None)
-
-        # Look up device for this area (used for both entity and device removal)
-        device_registry = dr.async_get(self.hass)
-        area_id = area.config.area_id
-        device = (
-            device_registry.async_get_device_by_identifier(
-                (DOMAIN, area_id), self.entry_id
-            )
-            if area_id is not None
-            else None
-        )
-
-        # Remove entities from entity registry that belong to this device
-        entity_registry = er.async_get(self.hass)
-        entities_removed = 0
-        target_device_id = device.id if device else None
-        for entity_id, entity_entry in list(entity_registry.entities.items()):
-            if (
-                entity_entry.config_entry_id == self.entry_id
-                and target_device_id is not None
-                and entity_entry.device_id == target_device_id
-            ):
-                try:
-                    entity_registry.async_remove(entity_id)
-                    entities_removed += 1
-                    _LOGGER.debug(
-                        "Removed entity %s from registry for removed area %s",
-                        entity_id,
-                        area_name,
-                    )
-                except (ValueError, KeyError, AttributeError) as remove_err:
-                    _LOGGER.warning(
-                        "Failed to remove entity %s from registry: %s",
-                        entity_id,
-                        remove_err,
-                    )
-
-        if entities_removed > 0:
-            _LOGGER.info(
-                "Removed %d entities from registry for removed area %s",
-                entities_removed,
-                area_name,
-            )
-
-        # Remove device from device registry (reusing device object from above)
-        if device:
-            try:
-                device_registry.async_remove_device(device.id)
-                _LOGGER.info(
-                    "Removed device %s from registry for removed area %s",
-                    device.id,
-                    area_name,
-                )
-            except (ValueError, KeyError, AttributeError) as remove_err:
-                _LOGGER.warning(
-                    "Failed to remove device %s from registry: %s",
-                    device.id,
-                    remove_err,
-                )
-        else:
-            _LOGGER.debug(
-                "No device found for removed area %s (area_id: %s)",
-                area_name,
-                area.config.area_id,
-            )
-
-        self.prior_statistics.remove(area_name, area.statistics_key)
-        self.sensor_statistics.remove(
-            area_name, area.statistics_key, list(area.entities.entities)
-        )
-        self._transition_shadow.forget_area(area_name)
-        self.house_context.forget_area(area_name)
-        self.learned_state.forget(area.statistics_key)
-        _ = self._cached_correlations.pop(area_name, None)
-
-        _LOGGER.info("Cleaned up removed area: %s", area_name)
 
     async def _cleanup_orphaned_areas(self, orphaned_area_ids: list[str]) -> None:
         """Clean up areas whose Home Assistant area was deleted.
@@ -3350,6 +3358,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             # Run the full analysis chain
             await run_full_analysis(self, _now)
+            if not self._stop_requested:
+                await async_sweep_removed(self)
         except (HomeAssistantError, OSError, RuntimeError) as err:
             _LOGGER.error("Failed to run historical analysis: %s", err)
             _failed = True

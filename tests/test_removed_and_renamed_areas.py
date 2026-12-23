@@ -1,0 +1,411 @@
+"""Removing and renaming areas and sensors, and what was learned (#1052)."""
+
+from datetime import timedelta
+from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
+
+from freezegun.api import FrozenDateTimeFactory
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.recorder.common import async_wait_recording_done
+
+from custom_components.area_occupancy import async_remove_entry
+from custom_components.area_occupancy.const import (
+    CONF_AREA_ID,
+    CONF_VERSION,
+    DOMAIN,
+    FLOOR_PLAN_STORE_KEY,
+    SUBENTRY_TYPE_AREA,
+    TAGS_STORE_KEY,
+)
+from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
+from custom_components.area_occupancy.data.away import AwayPriorState
+from custom_components.area_occupancy.data.door_hold import DoorHoldState
+from custom_components.area_occupancy.data.fusion import FusionState
+from custom_components.area_occupancy.data.ground_truth import LabelerState
+from custom_components.area_occupancy.data.metrics import AccuracyTally
+from custom_components.area_occupancy.data.occupancy_statistics import utc
+from custom_components.area_occupancy.data.room_tracker import TrackerState
+from custom_components.area_occupancy.data.statistics_store import (
+    Series,
+    object_id,
+    write_series,
+)
+from custom_components.area_occupancy.data.transition_shadow import (
+    TransitionShadowState,
+)
+from homeassistant.components.recorder import Recorder, get_instance
+from homeassistant.components.recorder.statistics import (
+    async_add_external_statistics,
+    get_metadata,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar, floor_registry as fr
+
+# ruff: noqa: SLF001
+
+# The recorder must be set up before ``hass``; these conftest fixtures are
+# autouse and request ``hass`` first, so they're replaced here.
+
+
+@pytest.fixture
+def coordinator() -> None:
+    """Each test builds its own."""
+
+
+@pytest.fixture
+def mock_realistic_config_entry() -> None:
+    """Each test builds its own entry."""
+
+
+@pytest.fixture
+def ensure_config_entries_have_state() -> None:
+    """Real entries only."""
+
+
+@pytest.fixture
+def mock_frame_helper() -> None:
+    """Real ``hass`` sets it up; this one would ask for it too early."""
+
+
+def _entry(hass: HomeAssistant, areas: list[dict[str, Any]]) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=CONF_VERSION,
+        data={},
+        subentries_data=[
+            {
+                "data": data,
+                "subentry_type": SUBENTRY_TYPE_AREA,
+                "title": data[CONF_AREA_ID],
+                "unique_id": data[CONF_AREA_ID],
+            }
+            for data in areas
+        ],
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+# --- Removing ---
+
+
+def _write(hass: HomeAssistant, *ids: str) -> None:
+    write_series(
+        hass,
+        {i: Series(i, i) for i in ids},
+        {utc(2026, 11, 1, 10): dict.fromkeys(ids, 60.0)},
+        {},
+    )
+
+
+async def _ids(hass: HomeAssistant) -> set[str]:
+    await async_wait_recording_done(hass)
+    found = await get_instance(hass).async_add_executor_job(get_metadata, hass)
+    return set(found)
+
+
+def _sensor(area: str, entity: str) -> str:
+    return object_id(area, entity, "active_occupied")
+
+
+@pytest.fixture
+def house(hass: HomeAssistant) -> dict[str, str]:
+    """Two areas and two floors; only the hall's floor has a configured area."""
+    areas = ar.async_get(hass)
+    floors = fr.async_get(hass)
+    up = floors.async_create("Up").floor_id
+    attic = floors.async_create("Attic").floor_id
+    hall = areas.async_create("Hall", floor_id=up).id
+    loft = areas.async_create("Loft", floor_id=attic).id
+    return {"hall": hall, "loft": loft, "up": up, "attic": attic}
+
+
+def _series_ids(house: dict[str, str]) -> tuple[set[str], set[str]]:
+    """(still wanted, left behind) when only the hall and its door remain."""
+    hall, loft = house["hall"], house["loft"]
+    wanted = {
+        object_id(hall, "occupied_time"),
+        object_id(hall, "occupied_time_with_away"),
+        _sensor(hall, "binary_sensor.door"),
+        object_id("zone_all_areas", "observed_time"),
+        object_id(f"zone_floor_{house['up']}", "observed_time"),
+        "area_occupancy:zone_house_rooms_occupied_time",
+    }
+    orphans = {
+        object_id(loft, "occupied_time"),
+        _sensor(loft, "binary_sensor.hatch"),
+        _sensor(hall, "binary_sensor.gone"),
+        object_id(f"zone_floor_{house['attic']}", "observed_time"),
+    }
+    return wanted, orphans
+
+
+def _hall_config(house: dict[str, str], *doors: str) -> dict[str, Any]:
+    return {CONF_AREA_ID: house["hall"], "door_sensors": list(doors)}
+
+
+async def test_removed_things_are_deleted_after_a_week(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    house: dict[str, str],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to("2026-12-01 12:00:00+00:00")
+    entry = _entry(hass, [_hall_config(house, "binary_sensor.door")])
+    coordinator = AreaOccupancyCoordinator(hass, entry)
+    coordinator._load_areas_from_config()
+    wanted, orphans = _series_ids(house)
+    _write(hass, *wanted, *orphans)
+    # Someone else's, with a look-alike id.
+    async_add_external_statistics(
+        hass,
+        {**Series("area_occupancy_x:a", "x").metadata, "source": "area_occupancy_x"},
+        [{"start": utc(2026, 11, 1, 10), "state": 1.0, "sum": 1.0}],
+    )
+    coordinator.transition_shadow.state.counts = {
+        "Hall|": {1: {house["loft"]: 2.0, "Hall": 1.0}},
+        f"{house['loft']}|": {1: {"Hall": 2.0}},
+    }
+    hass_storage[TAGS_STORE_KEY] = {
+        "version": 1,
+        "key": TAGS_STORE_KEY,
+        "data": {
+            "areas": {
+                area: [
+                    {
+                        "id": area,
+                        "start": "2026-11-01T10:00:00+00:00",
+                        "end": "2026-11-01T11:00:00+00:00",
+                        "occupied": True,
+                        "created": "2026-11-01T11:00:00+00:00",
+                    }
+                ]
+                for area in (house["hall"], house["loft"])
+            }
+        },
+    }
+    everything = wanted | orphans | {"area_occupancy_x:a"}
+
+    async def analyse() -> None:
+        with patch(
+            "custom_components.area_occupancy.coordinator.run_full_analysis",
+            new=AsyncMock(),
+        ):
+            await coordinator.run_analysis()
+        coordinator._cancel_timers_and_listeners()
+        coordinator._stop_requested = False
+
+    await analyse()
+    freezer.tick(timedelta(days=6))
+    await analyse()
+    assert await _ids(hass) == everything
+
+    freezer.tick(timedelta(days=2))
+    await analyse()
+    assert await _ids(hass) == everything - orphans
+    assert coordinator.transition_shadow.state.counts == {"Hall|": {1: {"Hall": 1.0}}}
+    assert list(hass_storage[TAGS_STORE_KEY]["data"]["areas"]) == [house["hall"]]
+
+
+async def test_a_sensor_added_back_in_time_keeps_its_history(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    house: dict[str, str],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to("2026-12-01 12:00:00+00:00")
+    entry = _entry(hass, [_hall_config(house)])
+    coordinator = AreaOccupancyCoordinator(hass, entry)
+    door = _sensor(house["hall"], "binary_sensor.door")
+    _write(hass, door)
+    subentry = next(iter(entry.subentries.values()))
+
+    async def analyse() -> None:
+        with patch(
+            "custom_components.area_occupancy.coordinator.run_full_analysis",
+            new=AsyncMock(),
+        ):
+            await coordinator.run_analysis()
+        coordinator._cancel_timers_and_listeners()
+        coordinator._stop_requested = False
+
+    await analyse()
+    hass.config_entries.async_update_subentry(
+        entry, subentry, data=_hall_config(house, "binary_sensor.door")
+    )
+    freezer.tick(timedelta(days=1))
+    await analyse()
+    # Removed again much later: its week starts over.
+    subentry = next(iter(entry.subentries.values()))
+    hass.config_entries.async_update_subentry(entry, subentry, data=_hall_config(house))
+    freezer.tick(timedelta(days=30))
+    await analyse()
+
+    assert door in await _ids(hass)
+
+
+async def test_nothing_is_deleted_while_an_area_is_missing_from_the_registry(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    house: dict[str, str],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to("2026-12-01 12:00:00+00:00")
+    entry = _entry(hass, [{CONF_AREA_ID: "not_loaded_yet"}])
+    coordinator = AreaOccupancyCoordinator(hass, entry)
+    zone = object_id(f"zone_floor_{house['up']}", "observed_time")
+    _write(hass, zone)
+    for _ in range(2):
+        with patch(
+            "custom_components.area_occupancy.coordinator.run_full_analysis",
+            new=AsyncMock(),
+        ):
+            await coordinator.run_analysis()
+        coordinator._cancel_timers_and_listeners()
+        coordinator._stop_requested = False
+        freezer.tick(timedelta(days=30))
+
+    assert zone in await _ids(hass)
+
+
+async def test_removing_aod_deletes_everything_it_wrote(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    house: dict[str, str],
+) -> None:
+    entry = _entry(hass, [_hall_config(house, "binary_sensor.door")])
+    wanted, orphans = _series_ids(house)
+    _write(hass, *wanted, *orphans)
+    async_add_external_statistics(
+        hass,
+        {**Series("other:a", "x").metadata, "source": "other"},
+        [{"start": utc(2026, 11, 1, 10), "state": 1.0, "sum": 1.0}],
+    )
+    await async_wait_recording_done(hass)
+    for key in (TAGS_STORE_KEY, FLOOR_PLAN_STORE_KEY):
+        hass_storage[key] = {"version": 1, "key": key, "data": {}}
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await async_remove_entry(hass, entry)
+
+    assert await _ids(hass) == {"other:a"}
+    assert TAGS_STORE_KEY not in hass_storage
+    assert FLOOR_PLAN_STORE_KEY not in hass_storage
+
+
+# --- Renaming ---
+
+
+def _learned(marker: float) -> dict[str, Any]:
+    """One area's entry in each per-area Store, recognisable by ``marker``."""
+    return {
+        "accuracy": {
+            "scored_until": None,
+            "days": {"2026-12-01": AccuracyTally(samples=int(marker)).to_dict()},
+        },
+        "learned_fusion": FusionState(samples=int(marker)).to_dict(),
+        "away_shadow": AwayPriorState(away_seconds=marker).to_dict(),
+        "ground_truth": LabelerState(durations={"binary_sensor.a": [marker]}).to_dict(),
+        "door_hold": DoorHoldState(doors_open=marker > 1).to_dict(),
+        "room_tracker": TrackerState(reason=f"area {marker}").to_dict(),
+    }
+
+
+def _read(coordinator: AreaOccupancyCoordinator, name: str) -> tuple[Any, ...]:
+    return (
+        coordinator.accuracy_days_for(name)["2026-12-01"].samples,
+        coordinator.fusion_learner_for(name).state.samples,
+        coordinator.away_prior_for(name).state.away_seconds,
+        coordinator._labelers[name].state.durations["binary_sensor.a"][0],
+        coordinator.door_hold_for(name).state.doors_open,
+        coordinator.room_tracker_for(name).state.reason,
+    )
+
+
+def _expected(marker: float) -> tuple[Any, ...]:
+    return (marker, marker, marker, marker, marker > 1, f"area {marker}")
+
+
+async def _start(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> AreaOccupancyCoordinator:
+    coordinator = AreaOccupancyCoordinator(hass, entry)
+    with (
+        patch.object(coordinator, "track_entity_state_changes", new=AsyncMock()),
+        patch.object(coordinator, "_start_decay_timer"),
+        patch.object(coordinator, "_start_save_timer"),
+        patch.object(coordinator, "_start_analysis_timer", new=AsyncMock()),
+        patch.object(coordinator, "async_refresh", new=AsyncMock()),
+    ):
+        await coordinator.setup()
+    coordinator._stop_listener_remove = coordinator._stop_listener_remove or Mock()
+    return coordinator
+
+
+@pytest.mark.parametrize(
+    "now_called",
+    [
+        pytest.param(("Study", "Office"), id="old name reused"),
+        pytest.param(("Den", "Office"), id="swapped"),
+    ],
+)
+async def test_learning_follows_renames_from_name_keyed_files(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    now_called: tuple[str, str],
+) -> None:
+    """2026.12.x files, and both areas renamed while Home Assistant was off."""
+    registry = ar.async_get(hass)
+    first, second = (registry.async_create(n).id for n in ("Office", "Den"))
+    entry = _entry(hass, [{CONF_AREA_ID: first}, {CONF_AREA_ID: second}])
+    registry.async_update(first, name="Temporary")
+    registry.async_update(second, name=now_called[1])
+    registry.async_update(first, name=now_called[0])
+
+    def put(key: str, data: dict[str, Any], version: int = 1) -> None:
+        hass_storage[key] = {"version": version, "key": key, "data": data}
+
+    old = {"Office": _learned(1), "Den": _learned(2)}
+    for kind in old["Office"]:
+        put(
+            f"{DOMAIN}.{kind}.{entry.entry_id}",
+            {name: learned[kind] for name, learned in old.items()},
+            2 if kind == "accuracy" else 1,
+        )
+    put(
+        f"{DOMAIN}.learned_state.{entry.entry_id}",
+        {
+            "migrated": True,
+            "areas": {first: {"name": "Office"}, second: {"name": "Den"}},
+        },
+    )
+    put(
+        f"{DOMAIN}.transition_shadow.{entry.entry_id}",
+        TransitionShadowState(
+            counts={"Office|": {5: {"Den": 3.0}}, "Den|Office": {5: {"Den": 1.0}}},
+            seeded=True,
+        ).to_dict(),
+    )
+
+    coordinator = await _start(hass, entry)
+    a, b = now_called
+    assert _read(coordinator, a) == _expected(1)
+    assert _read(coordinator, b) == _expected(2)
+    assert coordinator.transition_shadow.state.counts == {
+        f"{a}|": {5: {b: 3.0}},
+        f"{b}|{a}": {5: {b: 1.0}},
+    }
+    saved = hass_storage[f"{DOMAIN}.transition_shadow.{entry.entry_id}"]["data"]
+    assert saved["counts"][f"{first}|"] == {"5": {second: 3.0}}
+
+    # Renamed again, now that the files are keyed by id.
+    await coordinator.async_shutdown()
+    registry.async_update(first, name="Library")
+    coordinator = await _start(hass, entry)
+    assert _read(coordinator, "Library") == _expected(1)
+    assert _read(coordinator, b) == _expected(2)
+    assert coordinator.transition_shadow.state.counts["Library|"] == {5: {b: 3.0}}
+    await coordinator.async_shutdown()
