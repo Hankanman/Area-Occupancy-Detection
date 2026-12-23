@@ -18,11 +18,13 @@ from sqlalchemy.exc import OperationalError
 from custom_components.area_occupancy.const import CONF_VERSION, DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.data.ground_truth import LabelerState, LiveLabeler
 from custom_components.area_occupancy.data.likelihood_statistics import (
     BinaryHour,
     NumericHour,
 )
 from custom_components.area_occupancy.data.occupancy_statistics import HourTotals, utc
+from custom_components.area_occupancy.data.room_tracker import KIND_PIR, KIND_PRESENCE
 from custom_components.area_occupancy.data.transition_shadow import Counts
 from custom_components.area_occupancy.recorder_seed import (
     RecorderSeed,
@@ -197,9 +199,65 @@ async def test_a_pir_is_extended_by_the_timeout_and_a_known_presence_sensor_isnt
     hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
     assert sum(h.occupied for h in hours.values()) == pytest.approx(700.0)
 
-    with patch.object(house, "pulse_classification", return_value={MOTION: False}):
+    with patch.object(house, "sensor_kind", return_value=(KIND_PRESENCE, "test")):
         hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
     assert sum(h.occupied for h in hours.values()) == pytest.approx(100.0)
+
+
+def _holding(long: int, short: int) -> list[tuple[datetime, str]]:
+    """``long`` 40-minute stretches, then ``short`` 1-minute ones, hourly."""
+    states = [(ago(hours=72), "off")]
+    for n, minutes in enumerate([40] * long + [1] * short):
+        start = ago(hours=70) + timedelta(hours=n)
+        states += [(start, "on"), (start + timedelta(minutes=minutes), "off")]
+    return states
+
+
+async def test_the_seed_and_live_labelling_judge_an_unknown_sensor_alike(
+    hass: HomeAssistant,
+) -> None:
+    """Nothing says what it is and it often holds: presence in both (#1055)."""
+    config = {"Lounge": {"motion_sensors": [MOTION], "motion_timeout": 60}}
+    house = make_house(hass, config)
+    await record(hass, {MOTION: _holding(10, 15)})
+
+    hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
+
+    # Not one second of motion timeout.
+    assert sum(h.occupied for h in hours.values()) == pytest.approx(10 * 2400 + 15 * 60)
+    assert house.sensor_kind(MOTION)[0] == KIND_PRESENCE
+    area = house.areas["Lounge"]
+    house._label_ground_truth("Lounge", area, NOW)  # noqa: SLF001
+    assert area.entities.entities[MOTION].decay_delay == 0
+
+    # After a restart, from what the Store kept, before anything new happens.
+    restarted = make_house(hass, config)
+    saved = house._labelers["Lounge"].state.to_dict()  # noqa: SLF001
+    restarted._labelers["Lounge"] = LiveLabeler(LabelerState.from_dict(saved))  # noqa: SLF001
+    assert restarted.sensor_kind(MOTION)[0] == KIND_PRESENCE
+
+
+async def test_too_few_activations_seed_as_a_pir(hass: HomeAssistant) -> None:
+    house = make_house(
+        hass, {"Lounge": {"motion_sensors": [MOTION], "motion_timeout": 60}}
+    )
+    await record(hass, {MOTION: _holding(19, 0)})
+
+    hours, _ = await RecorderSeed(house).async_prior("Lounge", NOW)
+
+    assert sum(h.occupied for h in hours.values()) == pytest.approx(19 * 2460)
+    assert house.sensor_kind(MOTION)[0] == KIND_PIR
+
+
+async def test_a_stretch_still_running_is_not_an_activation(
+    hass: HomeAssistant,
+) -> None:
+    house = make_house(hass, {"Lounge": {"motion_sensors": [MOTION]}})
+    await record(hass, {MOTION: [*_holding(19, 0), (ago(hours=1), "on")]})
+
+    await RecorderSeed(house).async_prior("Lounge", NOW)
+
+    assert len(house._labelers["Lounge"].state.durations[MOTION]) == 19  # noqa: SLF001
 
 
 async def test_the_state_at_the_window_start_counts_from_there(
@@ -540,8 +598,8 @@ async def test_transitions_between_neighbours(hass: HomeAssistant) -> None:
     )
     with patch.object(
         house,
-        "pulse_classification",
-        side_effect=lambda name: {f"binary_sensor.{name.lower()}": False},
+        "sensor_kind",
+        return_value=(KIND_PRESENCE, "test"),
     ):
         counts: Counts | None = await RecorderSeed(house).async_transitions()
 

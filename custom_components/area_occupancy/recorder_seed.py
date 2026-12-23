@@ -25,6 +25,7 @@ from homeassistant.const import (
     STATE_ON,
 )
 from homeassistant.util import dt as dt_util
+from homeassistant.util.async_ import run_callback_threadsafe
 
 from .const import (
     DEFAULT_LOOKBACK_DAYS,
@@ -35,7 +36,7 @@ from .const import (
     RETENTION_RAW_NUMERIC_SAMPLES_DAYS,
 )
 from .data.entity_type import InputType
-from .data.ground_truth import extend_pulses, pulse_like_sensors
+from .data.ground_truth import extend_pulses
 from .data.health import stuck_active_threshold
 from .data.intervals import (
     Row,
@@ -429,17 +430,19 @@ class RecorderSeed:
                 motion[entity_id] = spans
             else:
                 present += spans
-        # The live labeller's call on which sensors are PIR-like, so both
-        # apply the motion timeout alike; the rule itself for the others.
-        pulse = self._coordinator.pulse_classification(area_name)
-        pulse_ids = {entity_id for entity_id, is_pulse in pulse.items() if is_pulse}
-        pulse_ids |= pulse_like_sensors(
-            {
-                entity_id: [(end - start).total_seconds() for start, end in spans]
-                for entity_id, spans in motion.items()
-                if entity_id not in pulse
-            }
-        )
+        # The coordinator's call on which sensors are PIRs, so the seed and
+        # live labelling apply the motion timeout alike. A stretch still
+        # running has no length yet.
+        lengths = {
+            entity_id: [(end - at).total_seconds() for at, end in spans if end < now]
+            for entity_id, spans in motion.items()
+        }
+        pulse_ids = run_callback_threadsafe(
+            self._coordinator.hass.loop,
+            self._coordinator.learn_activations,
+            area_name,
+            lengths,
+        ).result()
         timeout = timedelta(seconds=area.config.sensors.motion_timeout)
         history = AreaHistory(
             end=now,

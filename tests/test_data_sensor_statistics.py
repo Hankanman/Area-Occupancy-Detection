@@ -149,6 +149,72 @@ def test_empty_time_starts_with_the_sensors_history() -> None:
     assert result["prob_given_false"] == pytest.approx(0.95)  # 1.0, clamped
 
 
+@pytest.mark.parametrize("missing", ["off", "unavailable"])
+def test_unwatched_time_is_not_an_empty_room(missing: str) -> None:
+    """Off every night, or the sensor unavailable: the same as always on.
+
+    Counted as empty with the door shut, those eight hours made
+    p(open | empty) a third too small.
+    """
+    now = utc(2026, 11, 29)
+    always: dict[datetime, SensorHours] = {}
+    gaps: dict[datetime, SensorHours] = {}
+    for ago in range(1, 20 * 24 + 1):
+        hour = now - timedelta(hours=ago)
+        occupied = 3600.0 if hour.hour % 4 == 0 else 0.0
+        door = BinaryHour(1800.0, 0.0, 3600.0) if occupied else (0.0, 720.0, 3600.0)
+        always[hour] = SensorHours(occupied, {DOOR: BinaryHour(*door)}, {})
+        if hour.hour >= 8:
+            gaps[hour] = always[hour]
+        elif missing == "unavailable":
+            gaps[hour] = SensorHours(occupied, {DOOR: BinaryHour()}, {})
+    only_door = LearnableSensors({DOOR: ["on"]}, [])
+    for hours in (always, gaps):
+        result = likelihoods_from_hours(
+            hours, SensorHours(0.0, {}, {}), only_door, now
+        )[DOOR]
+        assert result["analysis_error"] is None
+        assert result["prob_given_true"] == pytest.approx(0.5)
+        assert result["prob_given_false"] == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize(
+    "input_type",
+    [
+        InputType.MEDIA,
+        InputType.APPLIANCE,
+        InputType.CARRIED_DEVICES,
+        InputType.CUSTOM_BINARY,
+    ],
+)
+def test_a_sensor_unavailable_when_off_still_says_something(
+    input_type: InputType,
+) -> None:
+    """Seen only while it's on, a TV isn't taken to be on all the time."""
+    now = utc(2026, 11, 29)
+    tv = "media_player.tv"
+    hours: dict[datetime, SensorHours] = {}
+    for ago in range(1, 20 * 24 + 1):
+        hour = now - timedelta(hours=ago)
+        occupied = 3600.0 if hour.hour >= 12 else 0.0
+        # On for half of the occupied time, and for an hour a night in ten.
+        on = hour.hour >= 18 or (hour.hour == 3 and hour.day % 10 == 0)
+        row = BinaryHour(
+            3600.0 if occupied else 0.0, 0.0 if occupied else 3600.0, 3600.0
+        )
+        hours[hour] = SensorHours(occupied, {tv: row} if on else {}, {})
+    # The first hour of the window: its history starts there.
+    hours[now - timedelta(days=20)] = SensorHours(0.0, {tv: BinaryHour(0, 0, 60)}, {})
+    entity = SimpleNamespace(
+        type=SimpleNamespace(input_type=input_type, active_states=["playing"])
+    )
+    sensors = learnable_sensors({tv: entity})
+    result = likelihoods_from_hours(hours, SensorHours(0.0, {}, {}), sensors, now)[tv]
+    assert result["analysis_error"] is None
+    assert result["prob_given_true"] == pytest.approx(0.5)
+    assert result["prob_given_false"] == pytest.approx(0.05)
+
+
 async def test_live_ticks_are_written_and_counted(
     recorder_mock: Recorder, hass: HomeAssistant
 ) -> None:

@@ -64,7 +64,7 @@ Don't drive the away mode entity from Area Occupancy's own sensors (for example 
 Configure motion and presence sensors for the area. At least one motion sensor is required. You can also adjust:
 
 - **Motion Weight**: How much influence motion sensors have on the calculation
-- **Motion Timeout**: How long a PIR-style motion sensor keeps counting in full after it turns off, before the area starts to clear (default 90 seconds). The same time is learned as occupied. Sensors that hold "on" while someone is there, such as most mmWave sensors, are not extended; each sensor's own history decides which kind it is.
+- **Motion Timeout**: How long a PIR-style motion sensor keeps counting in full after it turns off, before the area starts to clear (default 90 seconds). The same time is learned as occupied. Sensors that hold "on" while someone is there, such as most mmWave sensors, are not extended. Which kind a sensor is comes from its device; only where nothing says does its own history decide ([details](../technical/room-tracker.md)).
 - **Sensors covering part of the room / the whole room** (optional): the room tracker learns on its own whether a sensor that holds "on" sees only part of the room, such as a bed or chair pressure sensor. When such a sensor is off, the tracker doesn't take that as the room being empty, only as nobody being in the bed. Leave both lists empty to let it learn; use them to tell it outright, or to correct it if it learns wrong. Both lists can only name sensors from the motion list, and a sensor can't be in both.
 
 ### Step 3: Additional Sensors

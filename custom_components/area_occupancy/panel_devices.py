@@ -12,6 +12,7 @@ as a name is free text.
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
+from functools import partial
 import re
 from typing import Any, Final, final
 
@@ -67,8 +68,11 @@ def _sensing(
     hass: HomeAssistant, entities: Iterable[tuple[str, str, str | None]]
 ) -> str | None:
     """What (entity id, domain, class) sensors say: presence, motion or None."""
+    # The coordinator's answer also weighs behaviour (#1055).
+    coordinator = hass.data.get(DOMAIN)
+    read = coordinator.sensor_kind if coordinator else partial(sensor_kind, hass)
     kinds = {
-        sensor_kind(hass, entity_id)[0]
+        read(entity_id)[0]
         for entity_id, domain, cls in entities
         if domain == "binary_sensor" and cls in _SENSING
     }

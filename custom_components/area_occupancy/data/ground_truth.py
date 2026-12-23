@@ -10,9 +10,8 @@ detection and go quiet while someone sits still, so without it a person
 reading in a chair looks like a string of separate visits with empty gaps.
 mmWave and other presence sensors hold "on" while someone is there, so
 extending them would count time after the person left. Which kind a sensor
-is comes from its own history: PIR "on" stretches are short (typically
-10-90 s), presence sensors hold for minutes. A sensor without enough
-history to judge is treated as PIR, the case the timeout was built for.
+is comes from what the device is (:mod:`.sensor_kind`). Only where nothing
+says, its own history decides (:func:`holds_like_presence`).
 
 The rule is shared by the recorder seed (:mod:`..recorder_seed`, applied
 after the fact) and :class:`LiveLabeler` (applied as each moment happens), so
@@ -21,70 +20,45 @@ both always give the same answer.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-import statistics
 from typing import Any
 
 from ..time_utils import ensure_utc_datetime
+from .likelihood_statistics import rekey
 
-# A motion sensor whose median "on" stretch is shorter than this is
-# PIR-like and gets the area's motion timeout when learning.
-PULSE_MAX_MEDIAN_SECONDS = 120.0
-# Hysteresis around it: a sensor already classified keeps its class until
-# its median leaves this band, so one near the line (a PIR with a ~110 s
-# cooldown) can't flip week to week and swing its room's prior with it.
-PULSE_BAND_LOW_SECONDS = 90.0
-PULSE_BAND_HIGH_SECONDS = 150.0
-# Activations needed before a sensor's history decides; fewer than this and
-# it is treated as PIR-like.
-PULSE_MIN_ACTIVATIONS = 10
+# Recent activations kept per motion sensor for the PIR-or-presence call.
+ACTIVATION_HISTORY = 50
+# A presence sensor's "on" stretch that no PIR's hold time explains.
+LONG_HOLD_SECONDS = 1800.0
+# Presence from this share of long stretches, PIR again only below the
+# second, so a sensor near the line doesn't flip back and forth.
+LONG_HOLD_SHARE = 0.10
+LONG_HOLD_KEEP_SHARE = 0.05
+# With fewer activations a sensor stays a PIR. From 20 up, one long stretch
+# (a lost "off") is never enough.
+LONG_HOLD_MIN_ACTIVATIONS = 20
+# A sensor on when Home Assistant stopped often reads unavailable at first
+# and then on again: within this time that is still the same stretch.
+RESUMED_SECONDS = 600.0
 
 
-def is_pulse_like(values: Iterable[float], previous: bool | None = None) -> bool:
-    """Whether a motion sensor's activations look like PIR pulses.
+def holds_like_presence(durations: Sequence[float], before: bool = False) -> bool:
+    """Whether a sensor nothing identifies behaves like a presence sensor.
 
     Args:
-        values: Lengths in seconds of its "on" stretches.
-        previous: Its current classification, if it has one; inside the
-            hysteresis band it is kept.
+        durations: Lengths in seconds of its latest finished "on" stretches.
+        before: Whether it is taken for a presence sensor already.
 
     Returns:
-        True to extend the sensor by the motion timeout.
+        True to treat it as a presence sensor.
     """
-    values = [v for v in values if v > 0]
-    if len(values) < PULSE_MIN_ACTIVATIONS:
-        return True if previous is None else previous
-    median = statistics.median(values)
-    if previous is None:
-        return median < PULSE_MAX_MEDIAN_SECONDS
-    if median < PULSE_BAND_LOW_SECONDS:
-        return True
-    if median > PULSE_BAND_HIGH_SECONDS:
+    recent = durations[-ACTIVATION_HISTORY:]
+    if len(recent) < LONG_HOLD_MIN_ACTIVATIONS:
         return False
-    return previous
-
-
-def pulse_like_sensors(
-    durations: Mapping[str, Iterable[float]],
-    previous: Mapping[str, bool] | None = None,
-) -> set[str]:
-    """The motion sensors whose activations look like PIR pulses.
-
-    Args:
-        durations: entity_id -> lengths in seconds of its "on" stretches.
-        previous: entity_id -> current classification, for hysteresis.
-
-    Returns:
-        The entity ids to extend by the motion timeout.
-    """
-    previous = previous or {}
-    return {
-        entity_id
-        for entity_id, values in durations.items()
-        if is_pulse_like(values, previous.get(entity_id))
-    }
+    share = sum(v > LONG_HOLD_SECONDS for v in recent) / len(recent)
+    return share >= (LONG_HOLD_KEEP_SHARE if before else LONG_HOLD_SHARE)
 
 
 def extend_pulses(
@@ -96,7 +70,7 @@ def extend_pulses(
 
     Args:
         motion: entity_id -> its "on" stretches.
-        pulse_ids: Sensors to extend (see :func:`pulse_like_sensors`).
+        pulse_ids: The PIR sensors, which are extended.
         timeout: The area's motion timeout.
 
     Returns:
@@ -109,10 +83,6 @@ def extend_pulses(
     ]
 
 
-# Recent activations kept per motion sensor for the PIR-or-presence call.
-ACTIVATION_HISTORY = 50
-
-
 @dataclass
 class LabelerState:
     """Per-area live labeller state (persisted)."""
@@ -120,7 +90,7 @@ class LabelerState:
     on_since: dict[str, datetime] = field(default_factory=dict)
     last_off: dict[str, datetime] = field(default_factory=dict)
     durations: dict[str, list[float]] = field(default_factory=dict)
-    # Current PIR-like classification per sensor (sticky, see the band).
+    # Whether each sensor is a PIR, as last decided (data.sensor_kind).
     pulse: dict[str, bool] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -168,6 +138,31 @@ class LiveLabeler:
     def __init__(self, state: LabelerState | None = None) -> None:
         """Initialize from persisted state (or empty)."""
         self.state = state or LabelerState()
+        # Stretches that were running when the state was saved. How long they
+        # really lasted isn't known (Home Assistant was down), so their
+        # lengths aren't kept. A sensor stays here until it comes on afresh.
+        self._carried: set[str] = set(self.state.on_since)
+
+    def adopt(self, recorded: Mapping[str, Sequence[float]]) -> None:
+        """Take the recorder's activations where they are more than those seen.
+
+        So a new install, or a lost Store, judges a sensor by the same history
+        as the seed does.
+        """
+        for entity_id, lengths in recorded.items():
+            recent = lengths[-ACTIVATION_HISTORY:]
+            if len(recent) > len(self.state.durations.get(entity_id, ())):
+                self.state.durations[entity_id] = list(recent)
+
+    def rename(self, old: str, new: str) -> None:
+        """Carry a sensor's history over to its new entity id."""
+        state = self.state
+        rekey(state.on_since, old, new)
+        rekey(state.last_off, old, new)
+        rekey(state.durations, old, new)
+        rekey(state.pulse, old, new)
+        if old in self._carried:
+            self._carried = (self._carried - {old}) | {new}
 
     def observe(
         self,
@@ -185,9 +180,8 @@ class LiveLabeler:
             motion: entity_id -> whether that motion sensor is active.
             other_present: Whether a media or sleep sensor is active.
             timeout_seconds: The area's motion timeout.
-            pulse: entity_id -> whether it is a PIR, when that is known from
-                the device (data.sensor_kind); it replaces the guess from
-                how long the sensor stays on.
+            pulse: entity_id -> whether it is a PIR (the coordinator's
+                ``sensor_kind``); a sensor never named here counts as one.
 
         Returns:
             The ground-truth label for this moment.
@@ -197,15 +191,16 @@ class LiveLabeler:
         for entity_id, active in motion.items():
             if active and entity_id not in state.on_since:
                 state.on_since[entity_id] = now
+                off = state.last_off.get(entity_id)
+                if off is None or now - off > timedelta(seconds=RESUMED_SECONDS):
+                    self._carried.discard(entity_id)
             elif not active and entity_id in state.on_since:
                 started = state.on_since.pop(entity_id)
-                history = state.durations.setdefault(entity_id, [])
-                history.append((now - started).total_seconds())
-                del history[:-ACTIVATION_HISTORY]
+                if entity_id not in self._carried:
+                    history = state.durations.setdefault(entity_id, [])
+                    history.append((now - started).total_seconds())
+                    del history[:-ACTIVATION_HISTORY]
                 state.last_off[entity_id] = now
-                state.pulse[entity_id] = is_pulse_like(
-                    history, state.pulse.get(entity_id)
-                )
         if pulse is not None:
             state.pulse.update(pulse)
         if other_present or any(motion.values()):
