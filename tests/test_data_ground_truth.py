@@ -5,12 +5,11 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from custom_components.area_occupancy.data.ground_truth import (
-    PULSE_MIN_ACTIVATIONS,
+    LONG_HOLD_MIN_ACTIVATIONS,
     LabelerState,
     LiveLabeler,
     extend_pulses,
-    is_pulse_like,
-    pulse_like_sensors,
+    holds_like_presence,
 )
 from custom_components.area_occupancy.data.intervals import merge_overlapping_intervals
 
@@ -21,21 +20,39 @@ def _at(minutes: float, seconds: float = 0) -> datetime:
     return T + timedelta(minutes=minutes, seconds=seconds)
 
 
-class TestPulseLikeSensors:
-    def test_pir_short_pulses(self) -> None:
-        assert pulse_like_sensors({"pir": [20.0] * 12}) == {"pir"}
+class TestHoldsLikePresence:
+    """What a sensor nothing identifies is taken for, from its stretches (#1055)."""
 
-    def test_mmwave_holds(self) -> None:
-        """Median 300 s >= 120 s: a presence sensor, not extended."""
-        assert pulse_like_sensors({"mmwave": [300.0] * 12}) == set()
+    def test_a_radar_holds_on(self) -> None:
+        assert holds_like_presence([60.0] * 40 + [2400.0] * 10)
 
-    def test_too_little_history_counts_as_pir(self) -> None:
-        assert pulse_like_sensors({"new": [600.0] * (PULSE_MIN_ACTIVATIONS - 1)}) == {
-            "new"
-        }
+    def test_a_pir_with_a_three_minute_hold_does_not(self) -> None:
+        # Retriggered holds run to many minutes, never half an hour.
+        assert not holds_like_presence([180.0] * 30 + [1200.0] * 20)
+
+    def test_too_few_activations_stay_a_pir(self) -> None:
+        assert not holds_like_presence([3600.0] * (LONG_HOLD_MIN_ACTIVATIONS - 1))
+        assert holds_like_presence([3600.0] * LONG_HOLD_MIN_ACTIVATIONS)
+
+    def test_one_stuck_stretch_is_not_enough(self) -> None:
+        assert not holds_like_presence([3600.0] + [60.0] * 19)
+
+    def test_a_tenth_to_become_presence_a_twentieth_to_stay(self) -> None:
+        def stretches(long: int) -> list[float]:
+            return [1801.0] * long + [1800.0] * (50 - long)
+
+        assert not holds_like_presence(stretches(4))
+        assert holds_like_presence(stretches(5))
+        assert holds_like_presence(stretches(3), before=True)
+        assert not holds_like_presence(stretches(2), before=True)
+
+    def test_only_the_last_fifty_count(self) -> None:
+        assert not holds_like_presence([3600.0] * 20 + [60.0] * 50)
 
 
 class TestExtendPulses:
+    """PIR stretches get the motion timeout; presence ones don't."""
+
     def test_pir_pulses_chain_into_one_stretch(self) -> None:
         """20 s pulses at 12:00, 12:02, 12:06 with a 300 s timeout.
 
@@ -59,22 +76,6 @@ class TestExtendPulses:
         )
 
         assert merged == holds
-
-
-class TestHysteresis:
-    """Sensors near the cutoff keep their class (live: Kitchen 110 s, Dining 112 s)."""
-
-    def test_band_keeps_previous_class(self) -> None:
-        assert is_pulse_like([110.0] * 12, previous=True) is True
-        assert is_pulse_like([110.0] * 12, previous=False) is False
-
-    def test_leaving_the_band_flips(self) -> None:
-        assert is_pulse_like([160.0] * 12, previous=True) is False
-        assert is_pulse_like([80.0] * 12, previous=False) is True
-
-    def test_first_classification_uses_the_cutoff(self) -> None:
-        assert is_pulse_like([110.0] * 12) is True
-        assert is_pulse_like([125.0] * 12) is False
 
 
 def _s(seconds: float) -> datetime:
@@ -103,29 +104,54 @@ class TestLiveLabeler:
         assert labeler.state.durations["pir"] == [20.0]
 
     def test_presence_sensor_is_not_extended(self) -> None:
-        """Ten 5-minute holds classify it as presence: off means off."""
+        """Told it isn't a PIR: off means off."""
         labeler = LiveLabeler()
-        for i in range(10):
-            start = i * 1000
-            labeler.observe(
-                now=_s(start),
-                motion={"mm": True},
+        for seconds, on in ((0, True), (300, False)):
+            label = labeler.observe(
+                now=_s(seconds),
+                motion={"mm": on},
                 other_present=False,
                 timeout_seconds=300,
+                pulse={"mm": False},
             )
-            labeler.observe(
-                now=_s(start + 300),
-                motion={"mm": False},
-                other_present=False,
-                timeout_seconds=300,
-            )
-        assert labeler.state.pulse["mm"] is False
-        assert not labeler.observe(
-            now=_s(9 * 1000 + 310),
-            motion={"mm": False},
-            other_present=False,
-            timeout_seconds=300,
+        assert not label
+
+    def test_a_stretch_across_a_restart_has_no_known_length(self) -> None:
+        """Running when saved: off an hour later says nothing about its length."""
+        saved = LiveLabeler()
+        assert self._tick(saved, 0, True)
+        restored = LiveLabeler(LabelerState.from_dict(saved.state.to_dict()))
+        self._tick(restored, 3600, False)
+        # Back on soon after: unavailable at startup, so the same stretch.
+        self._tick(restored, 3700, True)
+        self._tick(restored, 3720, False)
+        assert "pir" not in restored.state.durations
+        # The next one counts as usual.
+        self._tick(restored, 5000, True)
+        self._tick(restored, 5030, False)
+        assert restored.state.durations["pir"] == [30.0]
+
+    def test_a_rename_keeps_what_was_running_across_a_restart(self) -> None:
+        labeler = LiveLabeler(LabelerState(on_since={"old": _s(0)}))
+        labeler.rename("old", "pir")
+        self._tick(labeler, 7200, False)
+        assert "pir" not in labeler.state.durations
+        assert "old" not in labeler.state.last_off
+
+    def test_the_recorder_fills_in_only_what_is_longer(self) -> None:
+        live = [2400.0] * 10 + [60.0] * 40
+        labeler = LiveLabeler(
+            LabelerState(durations={"a": [1.0, 2.0], "b": [3.0], "full": live})
         )
+        labeler.adopt(
+            {"a": [9.0], "b": [4.0, 5.0], "c": [6.0] * 60, "full": [6.0] * 51}
+        )
+        assert labeler.state.durations == {
+            "full": live,
+            "a": [1.0, 2.0],
+            "b": [4.0, 5.0],
+            "c": [6.0] * 50,
+        }
 
     def test_media_or_sleep_counts_as_present(self) -> None:
         assert LiveLabeler().observe(
