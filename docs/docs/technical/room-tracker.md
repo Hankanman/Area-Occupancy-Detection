@@ -86,8 +86,8 @@ minutes. No PIR's hold time explains that.
   so a sensor near the line doesn't switch back and forth.
 - An activation counts when it ends, including when the sensor becomes
   unavailable or unknown, with the length seen up to then. One that was
-  running while Home Assistant restarted isn't counted live, as its real
-  length isn't known.
+  running while Home Assistant or AOD restarted isn't counted live, as its
+  real length isn't known, and nor is one that resumes within ten minutes of it.
 - The activations are kept across restarts. A new install reads them from the
   recorder, so the starting history and live tracking agree.
 

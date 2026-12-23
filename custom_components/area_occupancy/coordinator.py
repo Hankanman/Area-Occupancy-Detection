@@ -3051,11 +3051,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._room_tracker_saved = None
             labeler = self._labelers.get(area_name)
             if labeler is not None:
-                state = labeler.state
-                rekey(state.on_since, old, new)
-                rekey(state.last_off, old, new)
-                rekey(state.durations, old, new)
-                rekey(state.pulse, old, new)
+                labeler.rename(old, new)
             # Its learned weight, and the ticks still to be learned from: an
             # old id left in either reads as a sensor that left the room,
             # which also clears the room's scores (#1083).

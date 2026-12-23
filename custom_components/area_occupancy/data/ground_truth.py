@@ -26,6 +26,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from ..time_utils import ensure_utc_datetime
+from .likelihood_statistics import rekey
 
 # Recent activations kept per motion sensor for the PIR-or-presence call.
 ACTIVATION_HISTORY = 50
@@ -38,6 +39,9 @@ LONG_HOLD_KEEP_SHARE = 0.05
 # With fewer activations a sensor stays a PIR. From 20 up, one long stretch
 # (a lost "off") is never enough.
 LONG_HOLD_MIN_ACTIVATIONS = 20
+# A sensor on when Home Assistant stopped often reads unavailable at first
+# and then on again: within this time that is still the same stretch.
+RESUMED_SECONDS = 600.0
 
 
 def holds_like_presence(durations: Sequence[float], before: bool = False) -> bool:
@@ -136,7 +140,7 @@ class LiveLabeler:
         self.state = state or LabelerState()
         # Stretches that were running when the state was saved. How long they
         # really lasted isn't known (Home Assistant was down), so their
-        # lengths aren't kept.
+        # lengths aren't kept. A sensor stays here until it comes on afresh.
         self._carried: set[str] = set(self.state.on_since)
 
     def adopt(self, recorded: Mapping[str, Sequence[float]]) -> None:
@@ -146,8 +150,19 @@ class LiveLabeler:
         as the seed does.
         """
         for entity_id, lengths in recorded.items():
-            if len(lengths) > len(self.state.durations.get(entity_id, ())):
-                self.state.durations[entity_id] = list(lengths[-ACTIVATION_HISTORY:])
+            recent = lengths[-ACTIVATION_HISTORY:]
+            if len(recent) > len(self.state.durations.get(entity_id, ())):
+                self.state.durations[entity_id] = list(recent)
+
+    def rename(self, old: str, new: str) -> None:
+        """Carry a sensor's history over to its new entity id."""
+        state = self.state
+        rekey(state.on_since, old, new)
+        rekey(state.last_off, old, new)
+        rekey(state.durations, old, new)
+        rekey(state.pulse, old, new)
+        if old in self._carried:
+            self._carried = (self._carried - {old}) | {new}
 
     def observe(
         self,
@@ -176,11 +191,12 @@ class LiveLabeler:
         for entity_id, active in motion.items():
             if active and entity_id not in state.on_since:
                 state.on_since[entity_id] = now
+                off = state.last_off.get(entity_id)
+                if off is None or now - off > timedelta(seconds=RESUMED_SECONDS):
+                    self._carried.discard(entity_id)
             elif not active and entity_id in state.on_since:
                 started = state.on_since.pop(entity_id)
-                if entity_id in self._carried:
-                    self._carried.discard(entity_id)
-                else:
+                if entity_id not in self._carried:
                     history = state.durations.setdefault(entity_id, [])
                     history.append((now - started).total_seconds())
                     del history[:-ACTIVATION_HISTORY]

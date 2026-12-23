@@ -122,16 +122,32 @@ class TestLiveLabeler:
         assert self._tick(saved, 0, True)
         restored = LiveLabeler(LabelerState.from_dict(saved.state.to_dict()))
         self._tick(restored, 3600, False)
-        assert "pir" not in restored.state.durations
-        # The next stretch counts as usual.
+        # Back on soon after: unavailable at startup, so the same stretch.
         self._tick(restored, 3700, True)
         self._tick(restored, 3720, False)
-        assert restored.state.durations["pir"] == [20.0]
+        assert "pir" not in restored.state.durations
+        # The next one counts as usual.
+        self._tick(restored, 5000, True)
+        self._tick(restored, 5030, False)
+        assert restored.state.durations["pir"] == [30.0]
+
+    def test_a_rename_keeps_what_was_running_across_a_restart(self) -> None:
+        labeler = LiveLabeler(LabelerState(on_since={"old": _s(0)}))
+        labeler.rename("old", "pir")
+        self._tick(labeler, 7200, False)
+        assert "pir" not in labeler.state.durations
+        assert "old" not in labeler.state.last_off
 
     def test_the_recorder_fills_in_only_what_is_longer(self) -> None:
-        labeler = LiveLabeler(LabelerState(durations={"a": [1.0, 2.0], "b": [3.0]}))
-        labeler.adopt({"a": [9.0], "b": [4.0, 5.0], "c": [6.0] * 60})
+        live = [2400.0] * 10 + [60.0] * 40
+        labeler = LiveLabeler(
+            LabelerState(durations={"a": [1.0, 2.0], "b": [3.0], "full": live})
+        )
+        labeler.adopt(
+            {"a": [9.0], "b": [4.0, 5.0], "c": [6.0] * 60, "full": [6.0] * 51}
+        )
         assert labeler.state.durations == {
+            "full": live,
             "a": [1.0, 2.0],
             "b": [4.0, 5.0],
             "c": [6.0] * 50,
