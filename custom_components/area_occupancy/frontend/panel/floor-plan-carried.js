@@ -15,6 +15,8 @@ const ICON = "mdi:cellphone-marker";
 const HIGH = 28;
 const GAP = 6;
 const WIDEST = 130;
+// A name is cut shorter before it's left out: these widths still show some of it.
+const CUTS = [WIDEST, 100, 74];
 const SMALL = 48;
 const STEP = 4;
 
@@ -49,7 +51,7 @@ export function carriedSpot(points, at, w, h, blocked, step = STEP) {
   return places(points, [w, h], step, ([x, y]) => Math.abs(y - at[1]) + 2 * Math.abs(x - at[0])).find(free) ?? null;
 }
 
-const wide = (device) => Math.min(WIDEST, Math.max(44, 34 + 7 * device.label.length));
+const wide = (device, cut) => Math.min(cut, Math.max(44, 34 + 7 * device.label.length));
 const box = (points) => {
   const xs = points.map((p) => p[0]);
   const ys = points.map((p) => p[1]);
@@ -68,9 +70,9 @@ function doorways({ floor, px, wall }) {
     });
 }
 
-const marker = (d, short) =>
+const marker = (d, short, cut = WIDEST) =>
   `<button type="button" class="carried" data-carried="${escape(d.id)}" data-entity="${escape(d.entity)}"
-    aria-label="${escape(`${d.label === d.name ? d.name : `${d.label}, ${d.name}`}, in ${d.area}`)}" title="${escape(`${d.name}: ${d.area}`)}">
+    aria-label="${escape(`${d.label === d.name ? d.name : `${d.label}, ${d.name}`}, in ${d.area}`)}" title="${escape(`${d.name}: ${d.area}`)}"${cut < WIDEST ? ` style="max-width:${cut}px"` : ""}>
     <ha-icon icon="${ICON}"></ha-icon>${short ? "" : `<span dir="auto">${escape(d.label)}</span>`}</button>`;
 
 const more = (devices, hidden, key, open, area) =>
@@ -79,22 +81,25 @@ const more = (devices, hidden, key, open, area) =>
     ${hidden === devices.length ? `<ha-icon icon="${ICON}"></ha-icon>${hidden}` : `+${hidden}`}</button>`;
 
 /**
- * One room's row: as many named markers as fit, then "+N"; in a room too small
- * for any, an icon (with a count), under the name whatever is there.
+ * One room's row: as many named markers as fit, then "+N"; names are cut before
+ * none are shown. In a room too small for any, an icon (with a count), under the name whatever is there.
  */
 function row(el, devices, key, points, at, blocked, unzoom) {
   const spot = (w) => carriedSpot(points, at, w * unzoom, HIGH * unzoom, blocked, STEP * unzoom);
-  let shown = devices.length;
+  let shown = 0;
   let where = null;
-  for (; shown > 0; shown -= 1) {
-    const rest = shown < devices.length;
-    where = spot(devices.slice(0, shown).reduce((sum, d) => sum + wide(d), rest ? SMALL + GAP : 0) + GAP * (shown - 1));
+  let cut = WIDEST;
+  for (cut of CUTS) {
+    for (shown = devices.length; shown > 0 && !where; shown -= where ? 0 : 1) {
+      const rest = shown < devices.length;
+      where = spot(devices.slice(0, shown).reduce((sum, d) => sum + wide(d, cut), rest ? SMALL + GAP : 0) + GAP * (shown - 1));
+    }
     if (where) break;
   }
   const [x, y] = where ?? spot(SMALL) ?? at;
   const open = el._carriedOpen === key;
   const area = devices[0].area;
-  const parts = devices.slice(0, shown).map((d) => marker(d));
+  const parts = devices.slice(0, shown).map((d) => marker(d, false, cut));
   if (!shown && devices.length === 1) parts.push(marker(devices[0], true));
   else if (shown < devices.length) parts.push(more(devices, devices.length - shown, key, open, area));
   return { x, y, html: parts.join(""), listed: open && shown < devices.length };

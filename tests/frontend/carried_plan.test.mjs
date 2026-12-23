@@ -137,6 +137,21 @@ test("too many to fit: the first ones and +N, with all of them on tap", () => {
   assert.equal(shown(layer).length, first.length);
 });
 
+test("in a narrow room a name is cut before it's left out", () => {
+  const rows = [{ ...ROWS[0], people: [], name: "Blue rucksack" }];
+  const room = (width) => {
+    const { el, layer } = page({ "sensor.a": at("kitchen") }, rows);
+    const x = width / 100;
+    el._views[0].floor.rooms[0].points = [[0, 0], [x, 0], [x, 4], [0, 4]];
+    layoutCarried(el);
+    return layer.innerHTML;
+  };
+  assert.ok(room(200).includes("Blue rucksack</span>") && !room(200).includes("max-width"));
+  assert.ok(room(90).includes("Blue rucksack</span>") && room(90).includes("max-width:74px"));
+  // No room for any of it: the icon, still labelled.
+  assert.ok(!room(60).includes("</span>") && room(60).includes('aria-label="Blue rucksack, in Kitchen"'));
+});
+
 test("a tap on a marker opens its Area sensor", () => {
   const { el } = page({});
   const button = { dataset: { carried: "a", entity: "sensor.a" } };
