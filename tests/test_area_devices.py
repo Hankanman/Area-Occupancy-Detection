@@ -17,6 +17,7 @@ from custom_components.area_occupancy.config_flow import get_include_entities
 from custom_components.area_occupancy.const import (
     ALL_AREAS_IDENTIFIER,
     CONF_AREA_ID,
+    CONF_CARRIED_DEVICES,
     CONF_CLOSED_DOOR_HOLD,
     CONF_DOOR_SENSORS,
     CONF_MOTION_SENSORS,
@@ -72,13 +73,14 @@ def entry(
         minor_version=CONF_VERSION_MINOR,
         data={},
         options={
+            CONF_CARRIED_DEVICES: ["phone"],
             CONF_PEOPLE: [
                 {
                     CONF_PERSON_ENTITY: "person.alex",
                     CONF_PERSON_SLEEP_SENSORS: ["sensor.alex_sleep_confidence"],
                     CONF_PERSON_SLEEP_AREA: living,
                 }
-            ]
+            ],
         },
         subentries_data=[
             ConfigSubentryData(
@@ -382,7 +384,7 @@ async def test_unique_ids_are_a_promise(
         },
     }
     room = {
-        "binary_sensor": {"occupancy_status", "wasp_in_box"},
+        "binary_sensor": {"carried_devices", "occupancy_status", "wasp_in_box"},
         "number": {"occupancy_threshold"},
         "sensor": zone["sensor"]
         | {
@@ -419,7 +421,8 @@ async def test_own_entities_are_never_offered_as_inputs(
     await async_place_area_devices(hass, entry, running)
     own = {e.entity_id for e in _own_entities(hass)}
     keys = {e.translation_key for e in _own_entities(hass)}
-    assert {"occupancy_status", "sleeping", "wasp_in_box", "threshold"} <= keys
+    made = {"carried_devices", "occupancy_status", "sleeping", "wasp_in_box"}
+    assert made | {"threshold"} <= keys
 
     offered = {i for found in get_include_entities(hass).values() for i in found}
     offered |= {i for found in field_candidates(hass).values() for i in found}

@@ -36,8 +36,8 @@ DeviceStatus = Literal["present", "sensor_off", "missing", "waiting"]
 """Whether a device's Area sensor can say where it is.
 
 ``sensor_off``: the sensor is disabled. ``missing``: Bermuda is loaded but no
-longer provides it. ``waiting``: Bermuda is starting or not loaded, so nothing
-can be said yet.
+longer provides it. ``waiting``: Bermuda is starting, not loaded or its sensor is
+unavailable, so nothing can be said for now.
 """
 
 
@@ -107,6 +107,8 @@ def _status(hass: HomeAssistant, sensor: er.RegistryEntry) -> DeviceStatus:
     state = hass.states.get(sensor.entity_id)
     if state is None or state.attributes.get(ATTR_RESTORED):
         return "missing"
+    if state.state == STATE_UNAVAILABLE:
+        return "waiting"
     return "present"
 
 

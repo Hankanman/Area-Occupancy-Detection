@@ -55,6 +55,7 @@ from .entity_type import InputType
 # they lag, so they can't tell someone leaving a steamy room from someone
 # staying in it. An mmWave presence sensor is a motion-type entity with the
 # ``presence`` device class and is added alongside these by the coordinator.
+# Carried devices are left out: a phone left behind a shut door isn't someone.
 DOOR_HOLD_CONFIRMING_TYPES: frozenset[InputType] = frozenset(
     {
         InputType.MEDIA,

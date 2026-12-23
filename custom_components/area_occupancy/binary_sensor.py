@@ -32,6 +32,7 @@ from homeassistant.util import dt as dt_util
 
 from .area import AllAreas, AreaDeviceHandle, FloorAreas
 from .area_devices import suggest_matching_ids
+from .carried_sensor import carried_sensors
 from .config_helpers import areas_to_set_up
 from .const import (
     ALL_AREAS_IDENTIFIER,
@@ -656,6 +657,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up the Area Occupancy Detection binary sensors."""
     coordinator: AreaOccupancyCoordinator = config_entry.runtime_data
+    carried = carried_sensors(hass, config_entry, coordinator)
 
     # Create per-area entities, each under its area's subentry. Aggregate
     # entities ("All Areas", floors) span areas and stay on the entry.
@@ -695,6 +697,9 @@ async def async_setup_entry(
                         people=people_for_area,
                     )
                 )
+
+        if sensor := carried.get(area_name):
+            area_entities.append(sensor)
 
         if area and area.config.area_id:
             suggest_matching_ids(hass, config_entry, area.config.area_id, area_entities)

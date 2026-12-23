@@ -1131,6 +1131,9 @@
             },
             "sleeping": {
                 "name": "Sleeping"
+            },
+            "carried_devices": {
+              "name": "Carried devices"
             }
         },
         "sensor": {

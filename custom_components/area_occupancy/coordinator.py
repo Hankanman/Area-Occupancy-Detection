@@ -48,6 +48,7 @@ from homeassistant.util import dt as dt_util
 
 # Local imports
 from .area import AllAreas, Area, AreaDeviceHandle, FloorAreas
+from .carried_sensor import register_known_sensors
 from .config_helpers import iter_area_subentries
 from .const import (
     ACCURACY_HISTORY_DAYS,
@@ -237,11 +238,17 @@ def _raw_activity(area: Area) -> bool:
 
 
 # Presence types whose "active" state is a standing condition (a door left open,
-# a lock or window in its usual state, a cover raised) rather than a sign of
-# someone being there right now. They can sit active all day, so they don't
-# count as explaining why an area is on.
+# a lock or window in its usual state, a cover raised, a phone left on a desk)
+# rather than a sign of someone being there right now. They can sit active all
+# day, so they don't count as explaining why an area is on.
 _STANDING_STATE_INPUT_TYPES = frozenset(
-    {InputType.DOOR, InputType.LOCK, InputType.WINDOW, InputType.COVER}
+    {
+        InputType.DOOR,
+        InputType.LOCK,
+        InputType.WINDOW,
+        InputType.COVER,
+        InputType.CARRIED_DEVICES,
+    }
 )
 
 
@@ -984,6 +991,7 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._prune_learned_state()
 
             self._validate_areas_configured()
+            register_known_sensors(self.hass, self.config_entry, self.areas.values())
 
             await self.sensor_health_repairs.async_load()
 

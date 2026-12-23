@@ -1131,6 +1131,9 @@
             },
             "sleeping": {
                 "name": "Schläft"
+            },
+            "carried_devices": {
+              "name": "Mitgeführte Geräte"
             }
         },
         "sensor": {
