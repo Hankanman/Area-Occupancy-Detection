@@ -20,7 +20,7 @@ from custom_components.area_occupancy.data.likelihood_statistics import (
     SensorHourAccumulator,
     binary_likelihood,
     numeric_likelihood,
-    window_seconds,
+    watched_seconds,
     window_totals,
 )
 from custom_components.area_occupancy.data.occupancy_statistics import (
@@ -125,7 +125,9 @@ class TestBinaryParity:
         assert sensor is not None
         assert occupied_total is not None
         mine = binary_likelihood(
-            BinaryHour(*sensor), occupied_total[0], window_seconds(window_start, NOW)
+            BinaryHour(*sensor),
+            occupied_total[0],
+            (NOW - window_start).total_seconds(),
         )
         assert mine.analysis_error is None
         assert mine.prob_given_true == pytest.approx(p_true, abs=1e-12)
@@ -183,6 +185,27 @@ class TestResults:
         assert binary_likelihood(BinaryHour(0, 5, 50), 100, day).analysis_error == (
             "no_active_during_occupied"
         )
+
+    @pytest.mark.parametrize(
+        ("row", "occupied", "expected"),
+        [
+            # Always reporting: the area's own split.
+            (BinaryHour(600, 60, 3600), 1200, (1200, 2400)),
+            # Off for half the hour, occupied for all of what was watched.
+            (BinaryHour(600, 0, 1800), 1800, (1800, 0)),
+            # The sensor dropped out while the area was occupied all hour.
+            (BinaryHour(600, 0, 900), 3600, (900, 0)),
+            # Active in the empty part: that part was watched.
+            (BinaryHour(0, 1200, 1800), 1800, (600, 1200)),
+            # Rounding never leaves less time than the sensor was active.
+            (BinaryHour(601, 0, 3600), 600, (601, 2999)),
+            (BinaryHour(0, 0, 0), 3600, (0, 0)),
+        ],
+    )
+    def test_only_watched_time_counts(
+        self, row: BinaryHour, occupied: float, expected: tuple[float, float]
+    ) -> None:
+        assert watched_seconds(row, occupied) == expected
 
     def test_binary_clamps(self) -> None:
         result = binary_likelihood(BinaryHour(100, 0, 86400), 100, 86400 * 2)

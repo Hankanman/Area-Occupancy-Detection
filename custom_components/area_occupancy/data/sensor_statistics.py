@@ -25,7 +25,7 @@ sensor whose rows are gone is seeded again on its own.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any, Final, cast, override
@@ -35,7 +35,7 @@ from homeassistant.helpers.storage import Store
 
 from ..const import DOMAIN
 from ..time_utils import ensure_utc_datetime
-from .entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES
+from .entity_type import BINARY_INPUT_TYPES, NUMERIC_INPUT_TYPES, InputType
 from .likelihood_statistics import (
     LIKELIHOOD_WINDOW_DAYS,
     BinaryHour,
@@ -45,7 +45,7 @@ from .likelihood_statistics import (
     binary_likelihood,
     merge_sensor_hours,
     numeric_likelihood,
-    window_seconds,
+    watched_seconds,
     window_totals,
 )
 from .occupancy_statistics import hour_start, seed_cutoff
@@ -106,6 +106,20 @@ class LearnableSensors:
     # entity id -> active states
     binary: Mapping[str, Sequence[str]]
     numeric: Sequence[str]
+    # Those of ``binary`` that may be unavailable because they're off.
+    unavailable_when_off: frozenset[str] = frozenset()
+
+
+# Often unavailable just because they're off or nobody is there: a TV or an
+# appliance off the network, a PC "in use", phones that are all out.
+_UNAVAILABLE_WHEN_OFF: Final = frozenset(
+    {
+        InputType.MEDIA,
+        InputType.APPLIANCE,
+        InputType.CARRIED_DEVICES,
+        InputType.CUSTOM_BINARY,
+    }
+)
 
 
 def learnable_sensors(entities: Mapping[str, Any]) -> LearnableSensors:
@@ -117,6 +131,7 @@ def learnable_sensors(entities: Mapping[str, Any]) -> LearnableSensors:
     """
     binary: dict[str, Sequence[str]] = {}
     numeric: list[str] = []
+    unavailable_when_off: set[str] = set()
     for entity_id, entity in entities.items():
         entity_type = getattr(entity, "type", None)
         input_type = getattr(entity_type, "input_type", None)
@@ -124,9 +139,11 @@ def learnable_sensors(entities: Mapping[str, Any]) -> LearnableSensors:
             states = getattr(entity_type, "active_states", None)
             if states:
                 binary[entity_id] = list(states)
+                if input_type in _UNAVAILABLE_WHEN_OFF:
+                    unavailable_when_off.add(entity_id)
         elif input_type in NUMERIC_INPUT_TYPES:
             numeric.append(entity_id)
-    return LearnableSensors(binary, numeric)
+    return LearnableSensors(binary, numeric, frozenset(unavailable_when_off))
 
 
 def get_correlatable_entities_by_area(
@@ -243,27 +260,35 @@ def likelihoods_from_hours(
         now: End of the window.
     """
     window_start = now - timedelta(days=LIKELIHOOD_WINDOW_DAYS)
-    area_occupied = {h: (v.occupied,) for h, v in hours.items()}
     results: dict[str, dict[str, Any]] = {}
+
+    def watched(row: SensorHours, entity_id: str) -> tuple[float, ...] | None:
+        sensor = row.binary.get(entity_id)
+        if sensor is None:
+            return None
+        return (*sensor, *watched_seconds(sensor, row.occupied))
+
+    area_occupied = {h: (v.occupied,) for h, v in hours.items()}
     for entity_id in sensors.binary:
-        sensor_hours = {
-            h: v.binary[entity_id] for h, v in hours.items() if entity_id in v.binary
-        }
-        # The window starts where the sensor's history does: a home (or a
-        # sensor) younger than the window has had less empty time than the
-        # window's clock time, and dividing by the window made
-        # p(active | empty) several times too small.
-        first = min(
-            (ensure_utc_datetime(h) for h in sensor_hours), default=hour_start(now)
-        )
-        start = max(ensure_utc_datetime(window_start), first)
-        sums = window_totals(sensor_hours, start, now, current.binary.get(entity_id))
-        occupied = window_totals(area_occupied, start, now, (current.occupied,))
-        result = binary_likelihood(
-            BinaryHour(*sums) if sums else None,
-            occupied[0] if occupied else 0.0,
-            window_seconds(start, now),
-        )
+        # Only the time the sensor was watched counts: an hour it has no row
+        # for (before its history starts, or while Home Assistant was off)
+        # says nothing about it, and counting it as empty and off made
+        # p(active | empty) too small (#1053).
+        rows = {h: w for h, v in hours.items() if (w := watched(v, entity_id))}
+        sums = window_totals(rows, window_start, now, watched(current, entity_id))
+        *row, occupied, empty = sums or (0.0,) * 5
+        total = occupied + empty
+        if entity_id in sensors.unavailable_when_off:
+            # Unavailable is off here, and rows can't tell it from Home
+            # Assistant being off. So all of the clock time since the
+            # sensor's first row counts: without that, a TV only seen while
+            # it's on would look on all the time, in an empty room too.
+            first = min(map(ensure_utc_datetime, rows), default=hour_start(now))
+            start = max(ensure_utc_datetime(window_start), first)
+            whole = window_totals(area_occupied, start, now, (current.occupied,))
+            occupied = whole[0] if whole else 0.0
+            total = (ensure_utc_datetime(now) - start).total_seconds()
+        result = binary_likelihood(BinaryHour(*row) if sums else None, occupied, total)
         results[entity_id] = {
             "prob_given_true": result.prob_given_true,
             "prob_given_false": result.prob_given_false,
@@ -586,7 +611,8 @@ class SensorStatistics:
         """Seed sensors new to a seeded area, each into its own series."""
 
         def subset_of(ids: set[str]) -> LearnableSensors:
-            return LearnableSensors(
+            return replace(
+                sensors,
                 binary={e: s for e, s in sensors.binary.items() if e in ids},
                 numeric=[e for e in sensors.numeric if e in ids],
             )
@@ -740,7 +766,8 @@ class SensorStatistics:
             return None
         if state.sensors is not None:
             # A sensor not seeded yet keeps what it has until it is.
-            sensors = LearnableSensors(
+            sensors = replace(
+                sensors,
                 binary={e: s for e, s in sensors.binary.items() if e in state.sensors},
                 numeric=[e for e in sensors.numeric if e in state.sensors],
             )
