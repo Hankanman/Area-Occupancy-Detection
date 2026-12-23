@@ -50,7 +50,12 @@ from .likelihood_statistics import (
     window_totals,
 )
 from .occupancy_statistics import hour_start
-from .prior_statistics import keyed_store_data, recorder_ready, stored_by_area
+from .prior_statistics import (
+    keyed_store_data,
+    recorder_ready,
+    stored_by_area,
+    warn_lost,
+)
 from .statistics_store import (
     HourBook,
     Series,
@@ -436,8 +441,15 @@ class SensorStatistics:
             return
         if state.unfinished and state.landed(series, found):
             await self._async_seeded(state, area_name, stat_key, state.unfinished)
-        replace = state.unfinished | {e for e, _kind in state.lost(series, found)}
-        if WHOLE_AREA in replace or state.never_seeded(found):
+        lost = {e for e, _kind in state.lost(series, found)}
+        replace = state.unfinished | lost
+        whole = WHOLE_AREA in lost or state.never_seeded(found)
+        if whole:
+            if state.seeded:
+                warn_lost(area_name, "every sensor")
+        elif gone := lost & (state.sensors or set()):
+            warn_lost(area_name, ", ".join(sorted(gone)))
+        if whole or WHOLE_AREA in replace:
             await self._async_seed(state, area_name, stat_key, now, sensors, seed)
             return
         state.seeded = True
@@ -516,6 +528,15 @@ class SensorStatistics:
             hour: {k: v for k, v in _values(_only(row, new)).items() if k != _AREA_KEY}
             for hour, row in merged.items()
         }
+        # A binary sensor's likelihood divides by the area's occupied time
+        # since the sensor's first hour, which 2026.12.1 to 2026.12.3 only
+        # began to count when the area was added (#1049).
+        await state.async_fill_in(
+            self.hass,
+            _AREA_KEY,
+            series_for(stat_key, area_name, [], [])[_AREA_KEY],
+            {hour: row.occupied for hour, row in merged.items()},
+        )
         if not await state.async_replace(self.hass, series, values, skip_zero=True):
             _warn_not_landed(area_name)
             return
