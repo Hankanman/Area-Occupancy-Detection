@@ -20,7 +20,9 @@ button.device { font: inherit; cursor: pointer; touch-action: manipulation; -web
   color: var(--primary-text-color); background: var(--card-background-color, #fff);
   border: calc(1px * var(--unzoom, 1)) solid var(--divider-color); border-radius: calc(8px * var(--unzoom, 1)); }
 /* Carried devices (#1076): a row under the room's name, never a spot. */
-.carried-row { position: absolute; z-index: 4; display: flex; gap: 6px; width: max-content; translate: -50% -50%; scale: var(--unzoom, 1); }
+/* Placed devices lie over the markers, so a tap on one never goes to a marker's wider reach. */
+.plan:has(.carried-markers) .devices { z-index: 1; }
+.carried-row { position: absolute; display: flex; gap: 6px; width: max-content; translate: -50% -50%; scale: var(--unzoom, 1); }
 .carried { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; box-sizing: border-box;
   min-width: 44px; max-width: 130px; height: 24px; padding: 0 8px; cursor: pointer; touch-action: manipulation;
   font: inherit; font-size: var(--ha-font-size-s, 12px); line-height: 1; white-space: nowrap; color: var(--primary-text-color);
@@ -28,7 +30,7 @@ button.device { font: inherit; cursor: pointer; touch-action: manipulation; -web
 .carried ha-icon { --mdc-icon-size: 16px; display: flex; flex: none; color: var(--primary-color); }
 .carried span { overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
 .carried:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-.carried-list { position: absolute; z-index: 5; display: flex; flex-direction: column; gap: 4px; width: max-content; padding: 4px;
+.carried-list { position: absolute; z-index: 2; display: flex; flex-direction: column; gap: 4px; width: max-content; padding: 4px;
   box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain;
   translate: -50% -50%; scale: var(--unzoom, 1); background: var(--card-background-color, #fff);
   border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px); box-shadow: var(--ha-card-box-shadow, 0 4px 12px rgba(0,0,0,0.25)); }

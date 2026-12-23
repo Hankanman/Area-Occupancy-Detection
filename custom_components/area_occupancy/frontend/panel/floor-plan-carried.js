@@ -22,12 +22,15 @@ const STEP = 4;
 
 /** Each ticked device, and the area its sensor puts it in now (or none). */
 export function carriedNow(hass, carried = []) {
+  // Someone with two ticked devices: their name wouldn't tell them apart.
+  const has = new Map();
+  for (const person of carried.flatMap((d) => d.people)) has.set(person, (has.get(person) ?? 0) + 1);
   return carried.map((device) => {
     const state = hass.states[device.area_sensor];
     const attributes = state?.attributes ?? {};
     const known = state && !["unavailable", "unknown"].includes(state.state) && !attributes.restored;
     const areaId = (known && attributes.area_id) || null;
-    const owner = device.people.length === 1 ? hass.states[device.people[0]]?.attributes?.friendly_name : null;
+    const owner = device.people.length === 1 && has.get(device.people[0]) === 1 ? hass.states[device.people[0]]?.attributes?.friendly_name : null;
     const name = device.name || "Unknown device";
     return { id: device.device_id, entity: device.area_sensor, name, label: owner || name, areaId, area: areaId && (hass.areas?.[areaId]?.name ?? state.state) };
   });
@@ -40,18 +43,38 @@ export function carriedAway(devices, drawn) {
   return [lost.length && `Not found: ${lost.join(", ")}`, off.length && `Not on the plan: ${off.join(", ")}`].filter(Boolean).join(" · ");
 }
 
+/** Whether a wall runs through a box: its corners alone miss a U's notch. */
+function walled(points, [x0, y0, x1, y1]) {
+  return points.some(([ax, ay], i) => {
+    const [bx, by] = points[(i + 1) % points.length];
+    let [from, to] = [0, 1];
+    for (const [p, q] of [[ax - bx, ax - x0], [bx - ax, x1 - ax], [ay - by, ay - y0], [by - ay, y1 - ay]]) {
+      if (p === 0 && q <= 0) return false;
+      if (p < 0) from = Math.max(from, q / p);
+      else if (p > 0) to = Math.min(to, q / p);
+    }
+    return from < to;
+  });
+}
+
+const over = ([x, y], w, h, b) => x - w / 2 < b.x1 && x + w / 2 > b.x0 && y - h / 2 < b.y1 && y + h / 2 > b.y0;
+
 /**
  * The free place for a w by h row nearest `at`, wholly in the room, clear of
  * the `blocked` boxes; up and down are tried before across. Null if none.
  */
 export function carriedSpot(points, at, w, h, blocked, step = STEP) {
-  const free = ([x, y]) =>
-    within([x, y], w, h, points) && !blocked.some((b) => x - w / 2 < b.x1 && x + w / 2 > b.x0 && y - h / 2 < b.y1 && y + h / 2 > b.y0);
+  // Half a pixel in, so a row flush with a wall still fits.
+  const inside = ([x, y]) => [x - w / 2 + 0.5, y - h / 2 + 0.5, x + w / 2 - 0.5, y + h / 2 - 0.5];
+  const free = (spot) => within(spot, w, h, points) && !walled(points, inside(spot)) && !blocked.some((b) => over(spot, w, h, b));
   if (free(at)) return at;
   return places(points, [w, h], step, ([x, y]) => Math.abs(y - at[1]) + 2 * Math.abs(x - at[0])).find(free) ?? null;
 }
 
-const wide = (device, cut) => Math.min(cut, Math.max(44, 34 + 7 * device.label.length));
+// CJK, full-width forms and emoji take about an em; the rest a little over half.
+const FULL_WIDTH = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]|\p{Extended_Pictographic}/u;
+const textWidth = (text) => [...text].reduce((sum, char) => sum + (FULL_WIDTH.test(char) ? 12 : 7), 0);
+const wide = (device, cut) => Math.min(cut, Math.max(44, 34 + textWidth(device.label)));
 const box = (points) => {
   const xs = points.map((p) => p[0]);
   const ys = points.map((p) => p[1]);
@@ -81,28 +104,36 @@ const more = (devices, hidden, key, open, area) =>
     ${hidden === devices.length ? `<ha-icon icon="${ICON}"></ha-icon>${hidden}` : `+${hidden}`}</button>`;
 
 /**
- * One room's row: as many named markers as fit, then "+N"; names are cut before
- * none are shown. In a room too small for any, an icon (with a count), under the name whatever is there.
+ * One room's row: the widest cut of names at which every device fits, else the
+ * widest that shows the most of them, then "+N". In a room too small for any,
+ * an icon (with a count), under the name whatever is there. `rows` are the
+ * other rooms' rows, which it never lies on.
  */
-function row(el, devices, key, points, at, blocked, unzoom) {
-  const spot = (w) => carriedSpot(points, at, w * unzoom, HIGH * unzoom, blocked, STEP * unzoom);
-  let shown = 0;
-  let where = null;
-  let cut = WIDEST;
-  for (cut of CUTS) {
-    for (shown = devices.length; shown > 0 && !where; shown -= where ? 0 : 1) {
-      const rest = shown < devices.length;
-      where = spot(devices.slice(0, shown).reduce((sum, d) => sum + wide(d, cut), rest ? SMALL + GAP : 0) + GAP * (shown - 1));
+function row(el, devices, key, points, at, blocked, rows, unzoom) {
+  const high = HIGH * unzoom;
+  const spot = (w) => carriedSpot(points, at, w * unzoom, high, [...blocked, ...rows], STEP * unzoom);
+  let best = { shown: 0, where: null, cut: WIDEST, width: SMALL };
+  for (const cut of CUTS) {
+    for (let shown = devices.length; shown > best.shown; shown -= 1) {
+      const rest = shown < devices.length ? SMALL + GAP : 0;
+      const width = devices.slice(0, shown).reduce((sum, d) => sum + wide(d, cut), rest) + GAP * (shown - 1);
+      const where = spot(width);
+      if (where) best = { shown, where, cut, width };
     }
-    if (where) break;
+    if (best.shown === devices.length) break;
   }
-  const [x, y] = where ?? spot(SMALL) ?? at;
-  const open = el._carriedOpen === key;
-  const area = devices[0].area;
+  const { shown, cut, width } = best;
+  // With no room anywhere, still not on another row: up or down from the name.
+  const clear = (p) => !rows.some((b) => over(p, width * unzoom, high, b));
+  const [x, y] = best.where ?? spot(SMALL) ?? [0, 1, -1, 2, -2, 3, -3].map((k) => [at[0], at[1] + k * high]).find(clear) ?? at;
+  rows.push({ x0: x - (width * unzoom) / 2, x1: x + (width * unzoom) / 2, y0: y - high / 2, y1: y + high / 2 });
+  const alone = !shown && devices.length === 1;
+  const rest = !alone && shown < devices.length;
+  const open = rest && el._carriedOpen === key;
   const parts = devices.slice(0, shown).map((d) => marker(d, false, cut));
-  if (!shown && devices.length === 1) parts.push(marker(devices[0], true));
-  else if (shown < devices.length) parts.push(more(devices, devices.length - shown, key, open, area));
-  return { x, y, html: parts.join(""), listed: open && shown < devices.length };
+  if (alone) parts.push(marker(devices[0], true));
+  if (rest) parts.push(more(devices, devices.length - shown, key, open, devices[0].area));
+  return { x, y, html: parts.join(""), listed: open };
 }
 
 /** A box's place, kept inside the plan: `size` is its size on screen (px). */
@@ -137,20 +168,51 @@ function layoutFloor(el, view, plan, layer, devices) {
   for (const room of [...view.floor.rooms].sort((a, b) => a.outdoor - b.outdoor || b.size - a.size)) {
     if (room.area_id && !rooms.has(room.area_id)) rooms.set(room.area_id, room);
   }
+  const rows = [];
+  let listing = null;
   const html = [...rooms].map(([areaId, room]) => {
     const here = devices.filter((d) => d.areaId === areaId);
     if (!here.length) return "";
     const name = groups.find((g) => g.dataset.room === room.id)?._box;
     const at = name ? [name.x, name.y + name.h / 2 + (HIGH / 2 + 2) * unzoom] : view.px(room.label);
-    const { x, y, html: markers, listed } = row(el, here, `${view.floor.id}:${areaId}`, room.points.map(view.px), at, blocked, unzoom);
+    const key = `${view.floor.id}:${areaId}`;
+    const { x, y, html: markers, listed } = row(el, here, key, room.points.map(view.px), at, blocked, rows, unzoom);
+    if (listed) listing = key;
     const all = listed ? fullList(here, [x, y], size, unzoom) : "";
     return `<div class="carried-row" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px">${markers}</div>${all}`;
   });
-  const focused = el.shadowRoot.activeElement?.dataset;
-  layer.innerHTML = html.join("");
-  const again = focused?.carriedMore ? `[data-carried-more="${CSS.escape(focused.carriedMore)}"]` : focused?.carried ? `[data-carried="${CSS.escape(focused.carried)}"]` : null;
-  if (again) layer.querySelector(again)?.focus({ preventScroll: true });
+  // Everyone fits now, or has left: the list is closed, not waiting to return.
+  if (el._carriedOpen?.startsWith(`${view.floor.id}:`) && el._carriedOpen !== listing) el._carriedOpen = null;
+  redraw(el, layer, html.join(""));
 }
+
+/** New markers in place of the old, keeping focus and the list's scroll. */
+function redraw(el, layer, html) {
+  const active = el.shadowRoot.activeElement;
+  const focused = active && layer.contains?.(active) ? focusSelector(active) : null;
+  const scroll = layer.querySelector(".carried-list")?.scrollTop ?? el._carriedScroll;
+  layer.innerHTML = html;
+  const list = layer.querySelector(".carried-list");
+  if (list && scroll) {
+    list.scrollTop = scroll;
+    el._carriedScroll = 0;
+  }
+  if (!focused) return;
+  // Gone from the list, the same device in the row.
+  const target = layer.querySelector(focused) ?? layer.querySelector(focused.replace(".carried-list", ".carried-row"));
+  target?.focus({ preventScroll: true });
+}
+
+/** A marker or "+N" by what it is and where: the same control once redrawn. */
+function focusSelector(node) {
+  const { carried, carriedMore } = node?.dataset ?? {};
+  if (carriedMore !== undefined) return `[data-carried-more="${CSS.escape(carriedMore)}"]`;
+  if (carried === undefined) return null;
+  return `${node.closest?.(".carried-list") ? ".carried-list" : ".carried-row"} [data-carried="${CSS.escape(carried)}"]`;
+}
+
+/** The focused marker's selector, for when the plan itself is redrawn. */
+export const focusedCarried = (el) => focusSelector(el.shadowRoot.activeElement);
 
 /** Every floor's markers and the line under them, as things are now. */
 export function layoutCarried(el) {
@@ -176,21 +238,29 @@ export const carriedNote = (el) => (shows(el) ? `<div class="offplan carried-awa
 
 function toggle(el, key) {
   el._carriedOpen = key;
+  el._carriedScroll = 0;
   layoutCarried(el);
 }
+
+const closeList = (el) => {
+  if (el._carriedOpen) toggle(el, null);
+};
 
 export const carriedLayer = {
   html(el, { floor }) {
     if (!shows(el)) return "";
     // The names move with the zoom and the readings: the markers follow them.
     el._labelsLaid = layoutCarried;
+    el._floorShown = closeList;
+    // The plan is being redrawn: where the list was scrolled to goes with it.
+    el._carriedScroll = el.shadowRoot?.querySelector(".carried-list")?.scrollTop ?? el._carriedScroll;
     return `<div class="carried-markers" data-floor="${escape(floor.id)}"></div>`;
   },
   states: layoutCarried,
   click(el, event) {
     const button = event.target.closest?.("button.carried");
     if (!button) {
-      if (el._carriedOpen && !event.target.closest?.(".carried-list")) toggle(el, null);
+      if (!event.target.closest?.(".carried-list")) closeList(el);
       return false;
     }
     const key = button.dataset.carriedMore;
@@ -201,7 +271,9 @@ export const carriedLayer = {
   key(el, event) {
     if (event.key !== "Escape" || !el._carriedOpen) return false;
     event.preventDefault();
+    const more = focusSelector({ dataset: { carriedMore: el._carriedOpen } });
     toggle(el, null);
+    el.shadowRoot.querySelector(more)?.focus({ preventScroll: true });
     return true;
   },
 };

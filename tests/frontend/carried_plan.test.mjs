@@ -2,11 +2,15 @@
 // #1076), in a made-up home: who is where, the row in a room, "+N" and the
 // line about those with no marker.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const panel = "../../custom_components/area_occupancy/frontend/panel";
 globalThis.CSS ??= { escape: (s) => String(s) };
-const { carriedAway, carriedLayer, carriedNote, carriedNow, carriedSpot, layoutCarried } = await import(`${panel}/floor-plan-carried.js`);
+globalThis.localStorage ??= { getItem: () => null, setItem() {} };
+const { carriedAway, carriedLayer, carriedNote, carriedNow, carriedSpot, focusedCarried, layoutCarried } = await import(`${panel}/floor-plan-carried.js`);
+const { showFloor } = await import(`${panel}/floor-plan-floors.js`);
+const { layoutLabels } = await import(`${panel}/floor-plan-labels.js`);
 
 const ROWS = [
   { device_id: "a", name: "Sam's phone", area_sensor: "sensor.a", people: ["person.sam"] },
@@ -41,7 +45,7 @@ const page = (states, rows = ROWS, more = {}) => {
         wall: 0.1,
       },
     ],
-    shadowRoot: { querySelector: (s) => (s === ".carried-away" ? note : plan), activeElement: null },
+    shadowRoot: { querySelector: (s) => (s === ".carried-away" ? note : s.startsWith(".plan") ? plan : null), activeElement: null },
     sent: [],
     dispatchEvent: (e) => el.sent.push([e.type, e.detail]),
     ...more,
@@ -53,7 +57,7 @@ const shown = (layer) => [...layer.innerHTML.matchAll(/data-carried="([^"]*)"/g)
 const rowAt = (layer) => layer.innerHTML.match(/class="carried-row" style="left:([\d.]+)px;top:([\d.]+)px/).slice(1).map(Number);
 
 test("one owner names the marker, else the device does; no room, no area", () => {
-  const rows = [...ROWS, { device_id: "c", name: "Tablet", area_sensor: "sensor.c", people: ["person.sam", "person.alex"] }];
+  const rows = [...ROWS, { device_id: "c", name: "Tablet", area_sensor: "sensor.c", people: ["person.kim", "person.alex"] }];
   const found = carriedNow(hass({ "sensor.a": at("kitchen"), "sensor.b": at("garage"), "sensor.c": at("kitchen") }), rows);
   assert.deepEqual(
     found.map((d) => [d.label, d.areaId, d.area]),
@@ -184,4 +188,239 @@ test("a spot is wholly in the room, and there is none in a tiny one", () => {
   const [x, y] = carriedSpot(room, [10, 95], 80, 28, []);
   assert.ok(x >= 40 && y <= 86);
   assert.equal(carriedSpot([[0, 0], [30, 0], [30, 20], [0, 20]], [15, 10], 80, 28, []), null);
+});
+
+/** Nine phones in the kitchen, its list open. */
+const crowd = (more = {}) => {
+  const rows = Array.from({ length: 9 }, (_, i) => ({ device_id: `d${i}`, name: `Phone number ${i}`, area_sensor: `sensor.${i}`, people: [] }));
+  const states = Object.fromEntries(rows.map((r) => [r.area_sensor, at("kitchen")]));
+  const made = page(states, rows, more);
+  made.states = states;
+  layoutCarried(made.el);
+  press(made.el, { carriedMore: "g:kitchen" });
+  return made;
+};
+
+/** A click on a marker or "+N" with `dataset`, or with none, on the bare plan. */
+const press = (el, dataset) => {
+  const button = dataset && { dataset };
+  return carriedLayer.click(el, { target: { closest: (s) => (s === "button.carried" ? button : null) } });
+};
+
+const escape = (el) => carriedLayer.key(el, { key: "Escape", preventDefault() {} });
+
+/** A focusable stand-in for a marker, in the list or the row. */
+const control = (dataset, inList) => ({ dataset, closest: (s) => (inList && s === ".carried-list" ? {} : null) });
+
+/** The layer's controls by selector, noting which was focused. */
+const focusable = (layer, el) => {
+  const focused = [];
+  layer.contains = () => true;
+  layer.querySelector = (s) => (s === ".carried-list" ? null : { focus: () => focused.push(s) });
+  const find = el.shadowRoot.querySelector;
+  el.shadowRoot.querySelector = (s) => (s.startsWith("[data-carried") ? layer.querySelector(s) : find(s));
+  return focused;
+};
+
+test("Escape puts focus on the room's +N", () => {
+  const { el, layer } = crowd();
+  const focused = focusable(layer, el);
+  el.shadowRoot.activeElement = control({ carried: "d8" }, true);
+  assert.equal(escape(el), true);
+  assert.equal(focused.at(-1), '[data-carried-more="g:kitchen"]');
+});
+
+test("a redraw keeps focus on the same control, in the list or the row", () => {
+  for (const [inList, where] of [[true, ".carried-list"], [false, ".carried-row"]]) {
+    const { el, layer, states } = crowd();
+    const focused = focusable(layer, el);
+    el.shadowRoot.activeElement = control({ carried: "d0" }, inList);
+    assert.equal(focusedCarried(el), `${where} [data-carried="d0"]`);
+    el._hass = hass({ ...states, "sensor.8": at("garage") });
+    layoutCarried(el);
+    assert.deepEqual(focused, [`${where} [data-carried="d0"]`]);
+  }
+  // Focus elsewhere, on another floor's marker say, is left alone.
+  const { el, layer, states } = crowd();
+  const focused = focusable(layer, el);
+  layer.contains = () => false;
+  el.shadowRoot.activeElement = control({ carried: "d0" }, false);
+  el._hass = hass({ ...states, "sensor.8": at("garage") });
+  layoutCarried(el);
+  assert.deepEqual(focused, []);
+});
+
+test("a redraw, or a whole new plan, keeps the list's scroll", () => {
+  const { el, layer, states } = crowd();
+  let list = { scrollTop: 90 };
+  layer.querySelector = (s) => (s === ".carried-list" ? list : null);
+  let html = "";
+  // New markup is a new list, at its top.
+  Object.defineProperty(layer, "innerHTML", { get: () => html, set: (v) => ([html, list] = [v, { scrollTop: 0 }]) });
+  el._hass = hass({ ...states, "sensor.8": at("garage") });
+  layoutCarried(el);
+  assert.equal(list.scrollTop, 90);
+  // The plan refetched: the old list is read before it goes, the new layer is bare.
+  const find = el.shadowRoot.querySelector;
+  el.shadowRoot.querySelector = (s) => (s === ".carried-list" ? list : find(s));
+  carriedLayer.html(el, { floor: { id: "g" } });
+  list = null;
+  layer._laid = null;
+  Object.defineProperty(layer, "innerHTML", { get: () => html, set: (v) => ([html, list] = [v, { scrollTop: 0 }]) });
+  layoutCarried(el);
+  assert.equal(list.scrollTop, 90);
+});
+
+test("the plan's redraw asks for the focused marker back", () => {
+  const source = readFileSync(new URL(`${panel}/floor-plan-drawn.js`, import.meta.url), "utf8");
+  assert.match(source, /focusedDevice\(el\) \?\? focusedCarried\(el\)/);
+});
+
+test("placed devices lie over the markers, and the list over both", () => {
+  const css = readFileSync(new URL(`${panel}/floor-plan-live-styles.js`, import.meta.url), "utf8");
+  assert.match(css, /\.plan:has\(\.carried-markers\) \.devices \{ z-index: 1; \}/);
+  assert.doesNotMatch(css.match(/\.carried-row \{[^}]*\}/)[0], /z-index/);
+  assert.match(css.match(/\.carried-list \{[^}]*\}/)[0], /z-index: 2/);
+});
+
+test("someone with two ticked devices has both called by their own names", () => {
+  const rows = [ROWS[0], { ...ROWS[1], people: ["person.sam"] }];
+  assert.deepEqual(carriedNow(hass({}), rows).map((d) => d.label), ["Sam's phone", "Sam's watch"]);
+});
+
+/** The kitchen `width` px wide, with these names in it. */
+const narrow = (width, names) => {
+  const rows = names.map((name, i) => ({ device_id: `d${i}`, name, area_sensor: `sensor.${i}`, people: [] }));
+  const { el, layer } = page(Object.fromEntries(rows.map((r) => [r.area_sensor, at("kitchen")])), rows);
+  el._views[0].floor.rooms[0].points = [[0, 0], [width / 100, 0], [width / 100, 4], [0, 4]];
+  layoutCarried(el);
+  return layer.innerHTML;
+};
+
+test("everyone at a narrower cut beats fewer at a wider one; else the most", () => {
+  const names = ["Blue rucksack one", "Blue rucksack two"];
+  // Two at 130 need 266px; at 100, 206.
+  const all = narrow(220, names);
+  assert.ok(all.includes('data-carried="d1"') && all.includes("max-width:100px") && !all.includes("carried-more"));
+  // Three: none holds all. At 130, one and +2; at 74, two and +1.
+  const most = narrow(225, [...names, "Blue rucksack three"]);
+  assert.ok(most.includes('data-carried="d1"') && most.includes("max-width:74px") && />\s*\+1<\/button>/.test(most));
+});
+
+test("wide characters are counted as such", () => {
+  // Eight of them need 130px; at 7px each they'd seem to need 90.
+  assert.ok(!narrow(110, ["携帯電話携帯電話"]).includes("max-width:130"));
+  assert.ok(narrow(110, ["携帯電話携帯電話"]).includes("max-width:100px"));
+  assert.ok(!narrow(110, ["Telefons"]).includes("max-width"));
+});
+
+test("the whole row is in the room, not just its corners", () => {
+  // A U: two arms and a floor, the notch between them from x 80 to 120.
+  const u = [[0, 0], [80, 0], [80, 70], [120, 70], [120, 0], [200, 0], [200, 140], [0, 140]];
+  const [x, y] = carriedSpot(u, [100, 40], 160, 28, []);
+  assert.ok(y - 14 >= 70, `across the notch at ${x}, ${y}`);
+});
+
+test("two rooms' rows don't overlap", () => {
+  for (const width of [600, 40]) {
+    const { el, layer, plan } = page({ "sensor.a": at("kitchen"), "sensor.b": at("garage") });
+    // The same floor space under both, as a garden under a house can be.
+    const points = [[0, 0], [width / 100, 0], [width / 100, 4], [0, 4]];
+    el._views[0].floor.rooms = ["kitchen", "garage"].map((area, i) => ({ id: "kg"[i], area_id: area, label: [width / 200, 1], size: 24, points }));
+    plan.querySelectorAll = () => [];
+    layoutCarried(el);
+    const [a, b] = [...layer.innerHTML.matchAll(/carried-row" style="left:([\d.]+)px;top:([\d.]+)px/g)].map((m) => m.slice(1).map(Number));
+    assert.ok(Math.abs(a[1] - b[1]) >= 28 || Math.abs(a[0] - b[0]) >= 74, `${a} and ${b}`);
+  }
+});
+
+test("switching floor closes the list", () => {
+  const { el, layer } = crowd();
+  Object.assign(el, { _floors: [{ id: "g" }, { id: "up" }], _floor: "g" });
+  el.shadowRoot.querySelectorAll = () => [];
+  carriedLayer.html(el, { floor: { id: "g" } });
+  showFloor(el, "g");
+  assert.ok(layer.innerHTML.includes("carried-list"));
+  showFloor(el, "up");
+  assert.ok(!layer.innerHTML.includes("carried-list"));
+});
+
+test("a list whose room now fits everyone, or has emptied, stays closed", () => {
+  for (const now of ["fits", "empty"]) {
+    const { el, layer, states } = crowd();
+    el._hass = hass(Object.fromEntries(Object.keys(states).map((id, i) => [id, at(now === "fits" && i < 2 ? "kitchen" : "garage")])));
+    layoutCarried(el);
+    assert.equal(el._carriedOpen, null);
+    el._hass = hass(states);
+    layoutCarried(el);
+    assert.ok(!layer.innerHTML.includes("carried-list"));
+  }
+});
+
+test("a tap on the bare plan closes the list, one in the list doesn't", () => {
+  const { el, layer } = crowd();
+  carriedLayer.click(el, { target: { closest: (s) => (s === ".carried-list" ? {} : null) } });
+  assert.ok(layer.innerHTML.includes("carried-list"));
+  assert.equal(press(el, null), false);
+  assert.ok(!layer.innerHTML.includes("carried-list"));
+});
+
+test("markers follow the names as they are laid out again, as on a zoom", () => {
+  const { el, layer, plan } = page({ "sensor.a": at("kitchen") }, [ROWS[0]]);
+  const kitchen = { ...plan.querySelectorAll()[0], querySelector: () => null };
+  plan.querySelectorAll = (s) => (s === ".room" ? [kitchen] : []);
+  plan.querySelector = (s) => (s === ".carried-markers" ? layer : null);
+  el.hasAttribute = () => false;
+  carriedLayer.html(el, { floor: { id: "g" } });
+  layoutLabels(el);
+  const [, first] = rowAt(layer);
+  plan.dataset.scale = "2";
+  layoutLabels(el);
+  const [, zoomed] = rowAt(layer);
+  assert.ok(zoomed < first, `${first} then ${zoomed}`);
+});
+
+test("nothing is redrawn while nothing has changed", () => {
+  const { el, layer } = page({ "sensor.a": at("kitchen") }, [ROWS[0]]);
+  layoutCarried(el);
+  layer.innerHTML = "as it was";
+  layoutCarried(el);
+  assert.equal(layer.innerHTML, "as it was");
+  el._hass = hass({ "sensor.a": at("garage") });
+  layoutCarried(el);
+  assert.equal(layer.innerHTML, "");
+});
+
+test("an area indoors and out has its markers indoors", () => {
+  const { el, layer, plan } = page({ "sensor.a": at("kitchen") }, [ROWS[0]]);
+  el._views[0].floor.rooms = [
+    { id: "out", area_id: "kitchen", outdoor: true, label: [5, 1], size: 90, points: [[4, 0], [6, 0], [6, 4], [4, 4]] },
+    { id: "in", area_id: "kitchen", outdoor: false, label: [1, 1], size: 8, points: [[0, 0], [2, 0], [2, 4], [0, 4]] },
+  ];
+  plan.querySelectorAll = () => [];
+  layoutCarried(el);
+  assert.ok(rowAt(layer)[0] < 200);
+});
+
+test("the list stays inside the plan, scrolling if it's taller", () => {
+  const { el, layer, plan } = crowd();
+  // A plan no taller than half the list, the room in its bottom right corner.
+  Object.assign(plan.dataset, { width: "600", height: "220" });
+  el._views[0].floor.rooms[0].points = [[3, 1], [6, 1], [6, 2.2], [3, 2.2]];
+  plan.querySelectorAll = () => [];
+  layer._laid = null;
+  layoutCarried(el);
+  const [, left, top, tall] = layer.innerHTML.match(/carried-list[^>]*style="left:([\d.]+)px;top:([\d.]+)px;max-height:(\d+)px/).map(Number);
+  assert.equal(tall, 220);
+  assert.equal(top, 110);
+  assert.ok(left <= 600 - 75, `${left}`);
+});
+
+test("an area's name is escaped in the list's label", () => {
+  const { el, layer } = crowd();
+  el._hass.areas.kitchen.name = `"><img>`;
+  layer._laid = null;
+  press(el, { carriedMore: "g:kitchen" });
+  press(el, { carriedMore: "g:kitchen" });
+  assert.match(layer.innerHTML, /class="carried-list" role="group" aria-label="Carried devices in &quot;&gt;&lt;img&gt;"/);
 });
