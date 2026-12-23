@@ -662,6 +662,91 @@ async def test_who_is_never_named(
     await unload(hass, entry)
 
 
+@pytest.mark.parametrize(
+    ("state", "listed"),
+    [
+        ("home", True),
+        ("unknown", True),
+        ("unavailable", True),
+        ("not_home", False),
+        ("Work", False),
+    ],
+)
+async def test_only_someone_who_could_be_home_is_named(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, state: str, listed: bool
+) -> None:
+    phone, _, tracker = add_device(hass, "aa", "Phone", area="office")
+    alex = person(hass, "alex", tracker, state=state)
+    entry = make_entry(hass, [phone.id])
+    await setup(hass, entry)
+    await motion(hass, "office", "on")
+    await wait(hass, freezer, 11)
+    assert people(hass, "office") == ([alex] if listed else [])
+    await unload(hass, entry)
+
+
+@pytest.mark.parametrize("away", ["den", None, "unavailable"])
+@pytest.mark.parametrize("flickering", ["phone", "watch"])
+async def test_a_flicker_is_not_a_new_arrival(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    flickering: str,
+    away: str | None,
+) -> None:
+    phone, phone_sensor, tracker = add_device(hass, "aa", "Phone", area=None)
+    watch, watch_sensor, wrist = add_device(hass, "bb", "Watch", area=None)
+    alex = person(hass, "alex", tracker, wrist)
+    entry = make_entry(hass, [phone.id, watch.id])
+    await setup(hass, entry)
+    await motion(hass, "office", "on")
+    await motion(hass, "den", "on")
+    # The phone is left in the office; the watch is worn to the den later.
+    await move(hass, phone_sensor, "office")
+    await wait(hass, freezer, 11)
+    await move(hass, watch_sensor, "den")
+    await wait(hass, freezer, 11)
+
+    sensor, room, other = (
+        (phone_sensor, "office", "den")
+        if flickering == "phone"
+        else (watch_sensor, "den", "office")
+    )
+    if away == "unavailable":
+        hass.states.async_set(sensor, "unavailable")
+        await hass.async_block_till_done()
+    else:
+        # Briefly elsewhere, or nowhere: not long enough to count there.
+        await move(hass, sensor, other if away else None)
+    await wait(hass, freezer, 4)
+    await move(hass, sensor, room)
+    await wait(hass, freezer, 11)
+    assert (people(hass, "office"), people(hass, "den")) == ([], [alex])
+    await unload(hass, entry)
+
+
+async def test_settling_in_another_room_makes_the_return_an_arrival(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    phone, phone_sensor, tracker = add_device(hass, "aa", "Phone", area=None)
+    watch, watch_sensor, wrist = add_device(hass, "bb", "Watch", area=None)
+    alex = person(hass, "alex", tracker, wrist)
+    entry = make_entry(hass, [phone.id, watch.id])
+    await setup(hass, entry)
+    await motion(hass, "office", "on")
+    await motion(hass, "den", "on")
+    await move(hass, phone_sensor, "office")
+    await wait(hass, freezer, 11)
+    await move(hass, watch_sensor, "den")
+    await wait(hass, freezer, 11)
+
+    # Carried to the den and back again.
+    for room in ("den", "office"):
+        await move(hass, phone_sensor, room)
+        await wait(hass, freezer, 11)
+    assert (people(hass, "office"), people(hass, "den")) == ([alex], [])
+    await unload(hass, entry)
+
+
 async def test_names_are_sorted_and_a_hand_added_sensor_counts(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:

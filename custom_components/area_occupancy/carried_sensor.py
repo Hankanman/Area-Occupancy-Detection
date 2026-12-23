@@ -29,8 +29,9 @@ from homeassistant.config_entries import (
 from homeassistant.const import (
     ATTR_RESTORED,
     EVENT_STATE_CHANGED,
-    STATE_NOT_HOME,
+    STATE_HOME,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     Platform,
 )
 from homeassistant.core import (
@@ -80,7 +81,8 @@ class _Reading:
     """Its sensor has only just become usable (a restart, Bermuda loading), so
     "not in this room" can't be said of the room it is in until it settles."""
     since: datetime
-    """When it arrived there."""
+    """When it arrived there. Once settled, back in the room it last settled
+    in, when it arrived there before."""
     people: tuple[str, ...]
     """The people who use one of its trackers."""
     settled: bool = False
@@ -98,11 +100,14 @@ def _location(state: State | None) -> tuple[str | None, bool]:
 
 
 def _person(state: State | None) -> tuple[list[str], bool]:
-    """What of a person matters here: their trackers, and whether they're out."""
+    """What of a person matters here: their trackers, and whether they're out.
+
+    Out is anywhere but home, a named zone included.
+    """
     if state is None:
         return [], False
     trackers: list[str] = state.attributes.get("device_trackers") or []
-    return trackers, state.state == STATE_NOT_HOME
+    return trackers, state.state not in (STATE_HOME, STATE_UNKNOWN, STATE_UNAVAILABLE)
 
 
 @callback
@@ -120,6 +125,8 @@ class CarriedDevicesMonitor:
         self.ticked = ticked
         self.readings: dict[str, _Reading] = {}
         """Only the devices whose "Area" sensor is usable."""
+        self._last_settled: dict[str, tuple[str, datetime]] = {}
+        """The room each device last settled in, and when it arrived there."""
         self._listeners: list[Callable[[], None]] = []
         self._unsubscribe: list[CALLBACK_TYPE] = []
         self._unsubscribe_states: CALLBACK_TYPE | None = None
@@ -226,7 +233,8 @@ class CarriedDevicesMonitor:
 
         A device several people share names nobody, and nor does the device of
         someone who is out. With devices in different areas, the one that
-        arrived last wins; arriving together, the highest device id.
+        arrived last wins (see ``_settle``); arriving together, the highest
+        device id.
         """
         latest: dict[str, tuple[datetime, str, str]] = {}
         for device_id, reading in self.readings.items():
@@ -251,17 +259,32 @@ class CarriedDevicesMonitor:
         if reading.returning:
             seconds -= (dt_util.utcnow() - reading.since).total_seconds()
         if seconds <= 0:
-            reading.settled = True
+            self._settle(device_id, reading)
             return
 
         @callback
         def settle(_now: datetime) -> None:
             reading.cancel = None
             if self.readings.get(device_id) is reading:
-                reading.settled = True
+                self._settle(device_id, reading)
                 self._notify()
 
         reading.cancel = async_call_later(self.hass, seconds, settle)
+
+    def _settle(self, device_id: str, reading: _Reading) -> None:
+        """Count the device where it is.
+
+        Back in the room it last settled in, it hasn't newly arrived: a phone
+        left behind whose signal flickers mustn't outrank a watch worn since.
+        """
+        reading.settled = True
+        if reading.area_id is None:
+            return
+        last = self._last_settled.get(device_id)
+        if last is not None and last[0] == reading.area_id:
+            reading.since = last[1]
+        else:
+            self._last_settled[device_id] = (reading.area_id, reading.since)
 
     def _follow(self, sensors: frozenset[str]) -> None:
         """Listen to the "Area" sensors in use."""
