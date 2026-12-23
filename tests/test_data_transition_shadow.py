@@ -258,14 +258,8 @@ class TestSeedAndSwitch:
     ) -> None:
         database = {"A|": {5: {"B": 3.0}}}
         seed = AsyncMock(return_value=database)
-        with (
-            patch(
-                "custom_components.area_occupancy.database_seed.async_transition_seed",
-                seed,
-            ),
-            patch.object(
-                coordinator, "async_seed_database", AsyncMock(return_value=Mock())
-            ),
+        with patch.object(
+            coordinator, "seed_source", return_value=Mock(async_transitions=seed)
         ):
             await coordinator.async_seed_transitions()
             await coordinator.async_seed_transitions()

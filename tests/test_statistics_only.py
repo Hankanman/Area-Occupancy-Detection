@@ -48,7 +48,6 @@ from custom_components.area_occupancy.database_seed import (
     SeedSource,
     copy_database,
     remove_seed_files,
-    zone_hours,
 )
 from custom_components.area_occupancy.db.core import AreaOccupancyDB
 from custom_components.area_occupancy.db.operations import (
@@ -58,6 +57,7 @@ from custom_components.area_occupancy.db.operations import (
     save_global_prior,
     save_time_priors,
 )
+from custom_components.area_occupancy.recorder_seed import RecorderSeed, zone_hours
 from custom_components.area_occupancy.service import async_purge_area_data
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -103,16 +103,11 @@ def test_no_old_database_no_copy(tmp_path: Path) -> None:
     assert not _exists(target)
 
 
-async def test_an_empty_seed_reads_only_what_each_seed_needs(
+async def test_the_copy_is_caught_up_once_with_its_transitions(
     coordinator: AreaOccupancyCoordinator,
 ) -> None:
-    """A sensor added to one area doesn't read the whole house's history.
-
-    The old database backfilled only a sensor it hadn't seen; the empty
-    seed database reads each requested sensor once, and everything (with
-    the transitions) only when asked for all.
-    """
-    source = SeedSource(coordinator, from_file=False)
+    """Every seed of the upgrade reads the same copy, brought up to now."""
+    source = SeedSource(coordinator)
     db = AsyncMock()
     db.save_data = lambda: None
     source._db = db
@@ -120,17 +115,37 @@ async def test_an_empty_seed_reads_only_what_each_seed_needs(
     with patch(
         "custom_components.area_occupancy.database_seed.record_transitions_for_entry"
     ) as transitions:
-        await source.async_database(["binary_sensor.a"])
-        await source.async_database(["binary_sensor.a", "binary_sensor.b"])
-        assert [c.kwargs for c in db.sync_states.await_args_list] == [
-            {"only": {"binary_sensor.a"}},
-            {"only": {"binary_sensor.b"}},
-        ]
-        transitions.assert_not_called()
+        assert await source.async_database() is db
+        assert await source.async_database() is db
+    db.sync_states.assert_awaited_once_with()
+    transitions.assert_called_once()
 
-        await source.async_database(None)
-        assert db.sync_states.await_args_list[-1].kwargs == {}
-        transitions.assert_called_once()
+
+async def test_a_copy_left_by_a_crash_is_removed(
+    coordinator: AreaOccupancyCoordinator, config_dir: Path
+) -> None:
+    """After the upgrade nothing opens the copy, so the start tidies it."""
+    storage = config_dir / ".storage"
+    storage.mkdir(exist_ok=True)
+    seed = storage / SEED_DB_NAME
+    seed.write_bytes(b"leftover")
+    coordinator.learned_state.migrated = True
+
+    await coordinator._async_restore_learned_state()
+
+    assert not _exists(seed)
+
+
+async def test_a_copy_that_cant_be_removed_doesnt_stop_setup(
+    coordinator: AreaOccupancyCoordinator, caplog: pytest.LogCaptureFixture
+) -> None:
+    coordinator.learned_state.migrated = True
+    with patch(
+        "custom_components.area_occupancy.database_seed.remove_seed_files",
+        side_effect=PermissionError("read-only"),
+    ):
+        await coordinator._async_restore_learned_state()
+    assert "Could not delete the leftover seed database" in caplog.text
 
 
 # --- The upgrade ---
@@ -242,7 +257,7 @@ async def test_a_new_install_has_nothing_to_migrate(
     assert coordinator.learned_state.migrated is True
     assert not _exists(config_dir / ".storage" / DB_NAME)
     assert not _exists(config_dir / ".storage" / SEED_DB_NAME)
-    assert coordinator.seed_source().from_file is False
+    assert isinstance(coordinator.seed_source(), RecorderSeed)
 
 
 async def test_finishing_the_seed_marks_the_upgrade_done(
@@ -269,7 +284,7 @@ async def test_finishing_the_seed_marks_the_upgrade_done(
     with patch.object(coordinator, "statistics_seeded", return_value=True):
         await coordinator.async_finish_seeding()
     assert coordinator.learned_state.migrated is True
-    assert coordinator.seed_source().from_file is False
+    assert isinstance(coordinator.seed_source(), RecorderSeed)
     assert _exists(path)
 
 
@@ -695,13 +710,13 @@ async def test_a_failed_catch_up_starts_the_next_seed_from_a_fresh_copy(
     coordinator: AreaOccupancyCoordinator,
 ) -> None:
     """A part-done catch-up could leave a gap a retry wouldn't fill."""
-    source = SeedSource(coordinator, from_file=False)
+    source = SeedSource(coordinator)
     db = await source.async_open()
     with (
         patch.object(db, "sync_states", AsyncMock(side_effect=RuntimeError("boom"))),
         pytest.raises(RuntimeError),
     ):
-        await source.async_database(["binary_sensor.anything"])
+        await source.async_database()
     assert not source.opened
     assert not _exists(source.path)
 

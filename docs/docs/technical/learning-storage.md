@@ -42,6 +42,40 @@ the end of every analysis. The accuracy history, ground-truth labellers,
 room trackers, closed-door holds, away priors, learned fusion weights and
 transition counts have Stores of their own too.
 
+## Seeding
+
+Every series starts from a seed: the history so far, counted with the
+arithmetic the old database used. Where that history comes from depends on
+when the seed is needed.
+
+- **The upgrade.** At startup, `area_occupancy.db` and its write-ahead log
+  are copied file by file to `area_occupancy.seed.db`, which is deleted once
+  the analysis that used it is done; the original is never opened. The saved
+  state (the last prior, weekly slots, each sensor's likelihoods, decay and
+  evidence) is read from the copy and restored, as the old startup did. At
+  the first analysis the copy is caught up from the recorder, as the old
+  hourly sync did, and every area, sensor, zone and the transitions are
+  seeded from it. Once all are seeded, `migrated` is set and the old file
+  is never read again.
+- **Afterwards.** A new install, an area or sensor added later, or an area
+  whose history was purged seeds straight from the recorder's history (ten
+  days by default; the last seven for numeric sensors), with no database.
+  Each area's motion, media and sleep sensors are read first, once per
+  analysis, and turned into the times the room was occupied and watched. The
+  sensors being seeded are then read one at a time and counted against those
+  times. All of it runs in the recorder's own executor. If a read fails,
+  nothing is marked as seeded and the next analysis starts over.
+
+  Two things differ from the old database's own history. It kept at most 13
+  hours of any stretch in an active state; now only the sensors that tell
+  occupancy have a limit, as in live counting, so a door left open for two
+  days counts for two days. And a sensor in two areas counts in both, not
+  just the last one.
+
+A sensor added to an area that is already seeded is seeded on its own: its
+hours aren't written until then, and it keeps its last (or default)
+likelihoods meanwhile.
+
 ## Renaming an area
 
 Everything learned is kept by **area id**, so renaming an area in Home
@@ -71,7 +105,8 @@ from Home Assistant's area registry.
   running area uses (those left by earlier releases included) are marked
   with the day. They are deleted once they have been seen unused on more
   than **seven separate days**, so a clock that jumps can't delete anything
-  early. Days when AOD isn't running don't count. A removed area's area
+  early. After more than two days without a sighting (AOD not running, or
+  its analyses failing) the count starts again. A removed area's area
   transitions go with them.
 - **Added back before then**, a sensor carries on from its history, and so
   does an area's prior, likelihoods and transitions. A removed area's other
@@ -91,3 +126,37 @@ way to fix a problem. To get rid of them, stop Home Assistant and delete
 `.storage/area_occupancy.tags` and `.storage/area_occupancy.floor_plan` from
 your configuration folder. Pictures uploaded under the floor plan are in the
 `area_occupancy/floor_plans` folder of your media folder.
+
+## Following entity id changes
+
+Home Assistant can regenerate entity ids when an area or device is renamed,
+and the recorder moves a renamed sensor's state history to its new id. AOD
+follows the change too: the sensor's statistics are copied to the new ids
+(the recorder's own rename only covers statistics recorded from entities),
+its learned and live state move with it, and the config is rewritten with
+the new id. Without this, a renamed sensor read as unavailable until it was
+picked again, and then learned from scratch.
+
+## What changed from the database
+
+By design, and in the 2026.12.1 release notes:
+
+- **History after a config change stays as recorded.** The database
+  recomputed all 60 days when the motion sensors or timeout changed;
+  statistics keep each hour as it was counted.
+- **Downtime isn't counted.** The database counted a sensor's last state
+  through Home Assistant downtime.
+- **No restart samples.** The database added a duplicate numeric sample at
+  every start.
+- **The configured weight is used.** The database restored the weight a
+  sensor had when its row was first saved, so a weight changed since never
+  took effect.
+- **The online-prior and likelihood shadows are gone.** They were
+  cross-checks for the switch to statistics. Statistics are now the only
+  source, so 2026.12.1 removes both and deletes their Stores.
+
+## Rollback
+
+Going back to 2026.11.x is safe: the old file is still there, and the old
+code catches it up from the recorder on its first analysis (within the
+recorder's history, ten days by default).
