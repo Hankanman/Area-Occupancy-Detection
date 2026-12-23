@@ -1224,8 +1224,7 @@ class AreaOccupancyPanel extends HTMLElement {
   _renderFrame() {
     this.shadowRoot.innerHTML = `
       <ha-top-app-bar-fixed>
-        <div slot="title">Occupancy</div>
-        <ha-tab-group slot="subRow" class="page-tabs">
+        <ha-tab-group slot="title" class="page-tabs">
           <ha-tab-group-tab slot="nav" panel="overview" active>Overview</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="plan">Floor plan</ha-tab-group-tab>
           <ha-tab-group-tab slot="nav" panel="area">Area</ha-tab-group-tab>

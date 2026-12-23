@@ -9,7 +9,7 @@ export const planStyle = sheet(`
    one place at the right. It's as high as the window leaves, so the page doesn't
    scroll, and the plan fits what it's given: nothing in the frame moves it. */
 :host { display: flex; flex-direction: column; gap: var(--ha-space-3, 12px);
-  height: calc(100dvh - var(--aod-plan-chrome, 179px)); min-height: 420px; }
+  height: calc(100dvh - var(--aod-plan-chrome, 126px)); min-height: 420px; }
 .part { display: contents; }
 .bar { flex: none; display: flex; align-items: center; gap: var(--ha-space-4, 16px); height: 40px; overflow: auto hidden; white-space: nowrap; }
 ::slotted([slot="actions"]) { display: flex; align-items: center; gap: var(--ha-space-1, 4px); flex: none; }

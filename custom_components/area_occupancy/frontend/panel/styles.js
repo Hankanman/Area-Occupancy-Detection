@@ -53,9 +53,10 @@ export const hostCss = `
 a { color: var(--primary-color, #009ac7); }
 `;
 
-// Tabs live in ha-top-app-bar-fixed's "subRow" slot. These are the exact
-// overrides HA's Developer tools page (ha-panel-tools) applies there: the
-// indicator and active text take the app-bar text colour, no track line.
+// The page's tabs stand in ha-top-app-bar-fixed's "title" slot, beside the
+// menu button: a title would only repeat the sidebar, and cost a row. The
+// colours are those HA's Developer tools page (ha-panel-tools) gives its tabs:
+// the indicator and active text take the app-bar text colour, no track line.
 // A tab holding an <a href> (for deep links) gets its padding from the link
 // so the whole tab is clickable.
 export const appBarCss = `
@@ -63,6 +64,13 @@ ha-tab-group {
   --ha-tab-active-text-color: var(--app-header-text-color, white);
   --ha-tab-indicator-color: var(--app-header-text-color, white);
   --ha-tab-track-color: transparent;
+}
+/* As tall as the bar, whatever line height the title slot hands down, so the
+   indicator lies on the bar's lower edge */
+.page-tabs { min-width: 0; font-size: var(--ha-font-size-m, 14px); line-height: normal; }
+.page-tabs ha-tab-group-tab::part(base) {
+  height: calc(var(--header-height, 56px) - 2px); /* 2px of indicator */
+  padding-block: 0;
 }
 ha-tab-group-tab:has(> a)::part(base) { padding: 0; }
 ha-tab-group-tab > a {
