@@ -39,7 +39,11 @@ def test_good_distances_find_the_spot(at: tuple[float, float]) -> None:
     assert math.dist((found.x, found.z), at) <= found.radius
 
 
-def test_distances_all_too_long_move_it_little() -> None:
+def test_distances_all_too_long_move_it_little(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # This much too long reads as through the wall too: ask where, not whether.
+    monkeypatch.setattr(plan_position, "_OUTSIDE", math.inf)
     found = estimate(_readings((1.0, 1.0), factor=1.6), ROOM, "g")
     assert found is not None
     assert math.dist((found.x, found.z), (1.0, 1.0)) < 1.5
@@ -99,6 +103,7 @@ def test_the_answer_stays_in_the_room(
 ) -> None:
     # Answer however unsure, so there is always a centre to check.
     monkeypatch.setattr(plan_position, "_NO_BETTER", math.inf)
+    monkeypatch.setattr(plan_position, "_OUTSIDE", math.inf)
     found = estimate(_readings((3.0, 4.0)), outline, "g")
     assert found is not None
     assert contains(outline, found.x, found.z)
@@ -106,3 +111,42 @@ def test_the_answer_stays_in_the_room(
 
 def test_a_room_with_no_inside_gives_no_answer() -> None:
     assert estimate(_readings((1.0, 1.0)), [[0, 0], [4, 0], [2, 0]], "g") is None
+
+
+def _outside_square(at: tuple[float, float]) -> list[Reading]:
+    """Exact distances to ``at``, from receivers in a 4 x 4 m room's corners."""
+    return _readings(at, [(0.2, 0.2), (3.8, 0.2), (3.8, 3.8), (0.2, 3.8)])
+
+
+SMALL = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]
+
+
+def test_distances_pointing_outside_the_room_give_no_circle() -> None:
+    """A phone 0.8 m through the wall is not drawn inside it (#1077)."""
+    assert estimate(_outside_square((-0.8, 2.0)), SMALL, "g") is None
+    # One just inside the wall still is.
+    assert estimate(_outside_square((0.3, 2.0)), SMALL, "g") is not None
+
+
+def test_a_circle_is_let_go_less_readily_than_it_is_started() -> None:
+    readings = _outside_square((-0.8, 2.0))
+    assert estimate(readings, SMALL, "g") is None
+    assert estimate(readings, SMALL, "g", shown=True) is not None
+
+
+def test_an_outline_with_very_many_corners_is_thinned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sizes: list[int] = []
+
+    def spy(room: list[list[float]], x: float, z: float) -> bool:
+        sizes.append(len(room))
+        return contains(room, x, z)
+
+    monkeypatch.setattr(plan_position, "contains", spy)
+    around = [
+        [3 + 3 * math.cos(i * math.tau / 2000), 3 + 3 * math.sin(i * math.tau / 2000)]
+        for i in range(2000)
+    ]
+    estimate(_readings((2.0, 2.0)), around, "g")
+    assert sizes and max(sizes) <= 64

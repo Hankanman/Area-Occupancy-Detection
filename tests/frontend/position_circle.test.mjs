@@ -90,12 +90,43 @@ test("a circle round its own marker needs no line, and one alone no name", () =>
   assert.doesNotMatch(layer.innerHTML, /<line|<text/);
 });
 
+/** Two circles in the room, and what is drawn with these in the way. */
+function two({ labels = ["<Robin>", "Keys"], rooms = [], icons = [] } = {}) {
+  const made = page();
+  const plan = made.el.shadowRoot.querySelector();
+  plan.querySelectorAll = (s) => (s === ".room" ? rooms : s === ".carried-row" ? [] : [made.marker]);
+  plan._icons = icons;
+  const devices = [{ id: "a", areaId: "kitchen", label: labels[0] }, { id: "b", areaId: "kitchen", label: labels[1] }];
+  made.draw(devices);
+  made.sent.say([SAID, { ...SAID, device_id: "b", x: 3 }]);
+  const texts = [...made.layer.innerHTML.matchAll(/<text class="rough-name" x="([\d.]+)" y="([\d.]+)"[^>]*>([^<]*)</g)];
+  return { ...made, names: texts.map((m) => m[3]), at: texts.map((m) => [Number(m[1]), Number(m[2])]) };
+}
+
 test("two circles in a room each carry their device's name", () => {
-  const { layer, sent, draw } = page();
-  const devices = [{ id: "a", areaId: "kitchen", label: "<Robin>" }, { id: "b", areaId: "kitchen", label: "Keys" }];
-  draw(devices);
-  sent.say([SAID, { ...SAID, device_id: "b", x: 3 }]);
-  assert.deepEqual([...layer.innerHTML.matchAll(/<text class="rough-name"[^>]*>([^<]*)</g)].map((m) => m[1]), ["&lt;Robin&gt;", "Keys"]);
+  assert.deepEqual(two().names, ["&lt;Robin&gt;", "Keys"]);
+});
+
+test("a name keeps clear of room names and icons, and never crosses a wall", () => {
+  const clear = two().at;
+  // An icon where the first name would go sends it elsewhere.
+  const moved = two({ icons: [{ x: clear[0][0], y: clear[0][1] - 4, r: 12 }] }).at;
+  assert.notDeepEqual(moved[0], clear[0]);
+  const named = two({ rooms: [{ _box: { x: clear[1][0], y: clear[1][1] - 4, w: 60, h: 20 } }] }).at;
+  assert.notDeepEqual(named[1], clear[1]);
+  // The room is 288 px across: every name is wholly inside it.
+  for (const [x] of two({ labels: ["A rather long name here", "Keys"] }).at) assert.ok(x - 80 > 0 || x === 216);
+});
+
+test("a name with no clear floor is left out, and a line says whose the circle is", () => {
+  const { names, layer } = two({ labels: ["x".repeat(60), "Keys"] });
+  assert.deepEqual(names, ["Keys"]);
+  assert.equal(layer.innerHTML.match(/<line class="rough-tie"/g).length, 2);
+  const covered = two({ icons: [{ x: 144, y: 144, r: 200 }] });
+  assert.deepEqual(covered.names, []);
+  // Even round its own marker: (200, 300) is inside the first circle here.
+  covered.sent.say([{ ...SAID, x: 2.8, z: 4 }, { ...SAID, device_id: "b", x: 1 }]);
+  assert.equal(covered.layer.innerHTML.match(/<line class="rough-tie"/g).length, 2);
 });
 
 test("with no answer the marker and plan are as they were", () => {
@@ -145,6 +176,8 @@ test("the layer and legend are only there where circles can be", () => {
   const view = { floor: { id: "g" } };
   assert.match(positionsLayer.svg({ _plan: { positions: true } }, view), /class="positions"/);
   assert.match(positionsLegend({ _plan: { positions: true, carried: [{}] } }), /often well out/);
+  // Never in the way of a tap.
+  assert.match(positionsLayer.svg({ _plan: { positions: true } }, view), /pointer-events="none"/);
   for (const el of [{ _plan: {} }, { _plan: { positions: true, carried: [{}] }, devices: true }]) {
     assert.equal(positionsLayer.svg(el, view), "");
     assert.equal(positionsLegend(el), "");
@@ -170,4 +203,14 @@ test("the plan's own layers draw it, and the markers' layout asks for it", () =>
   el.shadowRoot = { querySelector: () => null };
   layoutCarried(el);
   assert.deepEqual(sent.subscribed, [{ type: "area_occupancy/floor_plan/positions" }]);
+});
+
+test("unticking every carried device ends the subscription", async () => {
+  const { el, sent, draw } = page();
+  draw();
+  el._plan = { positions: true };
+  el._hass.states = {};
+  layoutCarried(el);
+  await Promise.resolve();
+  assert.equal(sent.stopped, 1);
 });

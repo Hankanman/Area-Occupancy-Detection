@@ -2,14 +2,18 @@
 
 For display only: nothing here is stored, recorded or read by occupancy. The
 page subscribes while its plan shows carried devices, and gets the circles again
-when they change. The maths is ``data/plan_position.py``.
+when they change. The maths is ``data/plan_position.py``; open pages share one
+run of it, and what it said last is remembered in memory alone.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
@@ -21,6 +25,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import VolDictType
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 
 from .const import CONF_CARRIED_DEVICES, DOMAIN
 from .data.bermuda import (
@@ -31,7 +36,7 @@ from .data.bermuda import (
     distance_sensors,
     placed_receivers,
 )
-from .data.plan_position import Reading, estimate
+from .data.plan_position import HOLD, Estimate, Reading, estimate
 from .panel_devices import Registry, placements_view
 from .panel_floor_plan import async_load_plans
 
@@ -42,6 +47,87 @@ _LOGGER = logging.getLogger(__name__)
 
 # Bermuda holds a rising distance back for 10 s, so more often says little more.
 UPDATE_EVERY = timedelta(seconds=5)
+
+
+@dataclass
+class Memory:
+    """What was said of each device, to answer alike while nothing has changed."""
+
+    # Device id to what the maths was last given, and its answer.
+    answered: dict[str, tuple[object, Estimate | None]] = field(default_factory=dict)
+    # Device id to the room as it was, the circle shown and when it was made.
+    held: dict[str, tuple[object, Estimate, float]] = field(default_factory=dict)
+
+    async def circle(
+        self,
+        hass: HomeAssistant,
+        device_id: str,
+        place: tuple[object, ...],
+        readings: tuple[Reading, ...],
+        outline: Sequence[Sequence[float]],
+        floor: str,
+    ) -> Estimate | None:
+        """The device's circle: a new one, else the last for up to ``HOLD``.
+
+        A change of room or plan (``place``) forgets the last one at once.
+        """
+        held = self.held.get(device_id)
+        if held and held[0] != place:
+            held = self.held.pop(device_id) and None
+        inputs = (place, readings, held is not None)
+        if (last := self.answered.get(device_id)) and last[0] == inputs:
+            found = last[1]
+        else:
+            # A grid of points per device: off the event loop.
+            found = await hass.async_add_executor_job(
+                estimate, readings, outline, floor, held is not None
+            )
+            self.answered[device_id] = (inputs, found)
+        now = hass.loop.time()
+        if found:
+            self.held[device_id] = (place, found, now)
+            return found
+        if held and now - held[2] <= HOLD:
+            return held[1]
+        _ = self.held.pop(device_id, None)
+        return None
+
+
+@dataclass
+class _Shared:
+    """One run of the maths for every open page."""
+
+    memory: Memory = field(default_factory=Memory)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    ticked: list[str] = field(default_factory=list)
+    at: float = -math.inf
+    # Each circle with the sensor a user must be able to read to be told it.
+    found: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+
+
+_SHARED: HassKey[_Shared] = HassKey(f"{DOMAIN}_positions")
+
+
+async def _async_shared(
+    hass: HomeAssistant, ticked: list[str]
+) -> list[tuple[str, dict[str, Any]]]:
+    """Every ticked device's circle, made at most once between two ticks."""
+    shared = hass.data.setdefault(_SHARED, _Shared())
+    async with shared.lock:
+        now = hass.loop.time()
+        fresh = now - shared.at < UPDATE_EVERY.total_seconds() - 1
+        if not fresh or shared.ticked != ticked:
+            devices = {
+                device.device_id: device
+                for device in carried_device_candidates(hass)
+                if device.device_id in ticked and device.area_sensor
+            }
+            rows = await async_positions(hass, list(devices.values()), shared.memory)
+            shared.found = [
+                (devices[row["device_id"]].area_sensor or "", row) for row in rows
+            ]
+            shared.ticked, shared.at = list(ticked), now
+        return shared.found
 
 
 def _only_room(
@@ -61,7 +147,9 @@ def _only_room(
 
 
 async def async_positions(
-    hass: HomeAssistant, devices: Sequence[CarriedDevice]
+    hass: HomeAssistant,
+    devices: Sequence[CarriedDevice],
+    memory: Memory | None = None,
 ) -> list[dict[str, Any]]:
     """A circle for each of these devices whose place in its room is known.
 
@@ -85,10 +173,13 @@ async def async_positions(
         source,
     ):
         _ = placed.setdefault(receiver, placement)
+    memory = memory or Memory()
     now = dt_util.utcnow()
     found: list[dict[str, Any]] = []
     for device in devices:
         if not device.area_id or not (at := _only_room(building, device.area_id)):
+            # Somewhere else, or nowhere: what was said of it is over.
+            _ = memory.held.pop(device.device_id, None)
             continue
         floor_id, room = at
         sensors = distance_sensors(
@@ -102,9 +193,19 @@ async def async_positions(
             if (distance := distance_in_metres(state, now)) is not None:
                 x, z, floor = placement["x"], placement["z"], placement["floor_id"]
                 readings.append(Reading(x, z, floor, distance))
-        # A grid of points per device: off the event loop.
-        circle = await hass.async_add_executor_job(
-            estimate, readings, room["points"], floor_id
+        place = (
+            floor_id,
+            room.get("id"),
+            tuple(tuple(p) for p in room["points"]),
+            tuple((p["x"], p["z"], p["floor_id"]) for p in placed.values()),
+        )
+        circle = await memory.circle(
+            hass,
+            device.device_id,
+            place,
+            tuple(readings),
+            room["points"],
+            floor_id,
         )
         if circle is not None:
             found.append(
@@ -145,21 +246,25 @@ def ws_positions(
     async def _send(_now: object = None) -> None:
         nonlocal sent, busy
         coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
-        if busy or coordinator is None:
+        if busy:
             return
         busy = True
         try:
-            ticked = coordinator.config_entry.options.get(CONF_CARRIED_DEVICES, [])
-            devices = [
-                device
-                for device in carried_device_candidates(hass)
-                if device.device_id in ticked
-                and device.area_sensor
-                and connection.user.permissions.check_entity(
-                    device.area_sensor, POLICY_READ
+            if coordinator is None:
+                # Unloaded: no circle stays, and nothing is remembered.
+                _ = hass.data.pop(_SHARED, None)
+                found = []
+            else:
+                ticked = coordinator.config_entry.options.get(CONF_CARRIED_DEVICES, [])
+                found = (
+                    [
+                        row
+                        for sensor, row in await _async_shared(hass, ticked)
+                        if connection.user.permissions.check_entity(sensor, POLICY_READ)
+                    ]
+                    if ticked
+                    else []
                 )
-            ]
-            found = await async_positions(hass, devices) if devices else []
         except Exception as err:  # noqa: BLE001 - a rough extra must not spam the log
             _LOGGER.debug("Positions failed: %s", err)
             found = []

@@ -296,7 +296,7 @@ Devices ticked under [Carried devices](../getting-started/works-well-with.md#ber
 
 ### Roughly where in the room
 
-A soft shaded circle shows roughly where in its room a carried phone or tag is. It surrounds the device's marker, or a dashed line joins the two; where a room has two circles, each carries its device's name. The circle is as big as the doubt: in simulation, the device is inside it about two times in three. It is never an exact spot, and it is often well out. Nothing else reads it: it doesn't affect occupancy, isn't recorded and isn't learnt from.
+A soft shaded circle shows roughly where in its room a carried phone or tag is. It surrounds the device's marker, or a dashed line joins the two. Where a room has two circles, each carries its device's name if there is clear floor for it, and otherwise a line says which marker it belongs to. The circle is as big as the doubt: in simulation, the device is inside it about two times in three. It is never an exact spot, and it is often well out. Nothing else reads it: it doesn't affect occupancy, isn't recorded and isn't learnt from.
 
 To set it up:
 
@@ -308,22 +308,25 @@ There is no circle, and the marker is as before, when:
 
 - fewer than three placed receivers on the room's floor have a distance from the last minute;
 - the distances don't narrow it down much more than "somewhere in this room";
+- the distances fit a spot more than half a metre outside the room better than any inside it;
 - the area has more than one room on the plan;
 - its marker is folded into **+2**, or you are editing rooms or placing devices.
 
-Bermuda's room always wins: the circle is only ever looked for inside it. You see a circle only if you can see the device's **Area** sensor.
+So that it doesn't come and go as the distances wobble, a circle is kept more readily than it is started, and stays for up to 30 seconds after the distances last supported it. That means one can still be shown for half a minute after the fresh distances stop. It goes at once when Bermuda's room changes.
+
+Bermuda's room always wins: the circle is only ever looked for inside it. A device just the other side of a wall can still be given one. You see a circle only if you can see the device's **Area** sensor.
 
 #### How far out it is
 
-These figures come from simulated homes with made-up noise in the distances, **not from a real home**. Much of the noise is assumed, so yours could do better or worse. Errors are in metres, given as median / 90th percentile (half of the answers are closer than the first; nine in ten are closer than the second). The room's centre and the nearest receiver are what you'd get by guessing either instead.
+These figures come from simulated homes with made-up noise in the distances, **not from a real home**. Much of the noise is assumed, so yours could do better or worse. Errors are in metres, given as median / 90th percentile (half of the answers are closer than the first; nine in ten are closer than the second). The room's centre and the nearest receiver are what you'd get by guessing either instead. The figures are for a circle worked out afresh: one that is being kept, or has not yet caught up with a move, can be further out. For a simulated phone lying still in a 4 × 4 m room, counting the kept circles raised the typical error from about 0.9 m to about 1.05 m with three or four receivers spread about, and left it about the same with four in the corners.
 
 | Receivers, room | Gives an answer | Circle's centre | Room's centre | Nearest receiver |
 |---|---|---|---|---|
-| 3, 4 × 4 m | 27% | 1.09 / 2.02 | 1.49 / 2.01 | 1.59 / 3.01 |
-| 4, 4 × 4 m | 37% | 1.04 / 2.12 | 1.45 / 1.97 | 1.54 / 3.13 |
-| 6, 4 × 4 m | 52% | 1.05 / 1.94 | 1.42 / 2.00 | 1.68 / 3.15 |
-| 4, 6 × 5 m | 41% | 1.47 / 2.89 | 1.94 / 2.75 | 2.39 / 4.47 |
-| 4 in the room's corners, 4 × 4 m | 64% | 0.94 / 1.53 | 1.51 / 2.03 | 1.05 / 2.20 |
+| 3, 4 × 4 m | 26% | 1.09 / 2.00 | 1.50 / 2.02 | 1.58 / 2.95 |
+| 4, 4 × 4 m | 34% | 1.05 / 2.14 | 1.46 / 1.97 | 1.50 / 3.18 |
+| 6, 4 × 4 m | 46% | 1.04 / 1.93 | 1.41 / 1.98 | 1.68 / 3.12 |
+| 4, 6 × 5 m | 35% | 1.45 / 2.90 | 1.92 / 2.73 | 2.31 / 4.39 |
+| 4 in the room's corners, 4 × 4 m | 63% | 0.94 / 1.53 | 1.51 / 2.02 | 1.04 / 2.22 |
 
 With receivers spread through a home as usual, there is mostly no circle. When there is one, its centre is typically about 1 m out: about 0.4 m better than guessing the room's centre, though the bad cases are no better, and about a third of answers are worse than the centre. Only several receivers in the same room clearly help. `scripts/simulate_plan_position.py` reproduces the figures.
 

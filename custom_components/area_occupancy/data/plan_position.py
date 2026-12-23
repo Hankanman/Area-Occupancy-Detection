@@ -32,6 +32,18 @@ _NEAR = 4.0
 CONFIDENCE = 0.68
 # At this share of the circle "anywhere in the room" needs, say nothing.
 _NO_BETTER = 0.85
+# Say nothing either when the spot the distances fit best is more than this far
+# outside the room, looking up to ``_BEYOND`` round it.
+_BEYOND = 1.5
+_OUTSIDE = 0.5
+# Easier to keep a circle than to start one, so it doesn't come and go with
+# every wobble of the distances.
+_NO_BETTER_SHOWN = 0.97
+_OUTSIDE_SHOWN = 1.0
+# The longest a circle stays on after the last answer (seconds).
+HOLD = 30.0
+# Testing a point against a wall costs time per corner: more are thinned out.
+_MAX_CORNERS = 64
 # Grid cells along the room's longer side, and the finest worth trying.
 _CELLS = 30
 _FINEST = 0.2
@@ -57,11 +69,13 @@ class Estimate:
     """``CONFIDENCE`` of the probability is this close to the centre."""
 
 
-def _grid(outline: Sequence[Sequence[float]]) -> list[tuple[float, float]]:
+def _grid(
+    outline: Sequence[Sequence[float]], finest: float = _FINEST
+) -> list[tuple[float, float]]:
     """Evenly spaced points inside the room."""
     points = [list(p) for p in outline]
     xs, zs = [p[0] for p in points], [p[1] for p in points]
-    step = max(_FINEST, max(max(xs) - min(xs), max(zs) - min(zs)) / _CELLS)
+    step = max(finest, max(max(xs) - min(xs), max(zs) - min(zs)) / _CELLS)
     return [
         (x, z)
         for i in range(math.ceil((max(xs) - min(xs)) / step))
@@ -135,18 +149,50 @@ def _mean(
     return min(points, key=lambda p: math.dist(p, mean))
 
 
+def _from_edge(outline: Sequence[Sequence[float]], x: float, z: float) -> float:
+    """How far a point is from the nearest wall."""
+    nearest = math.inf
+    for (ax, az), (bx, bz) in zip(outline, [*outline[1:], outline[0]], strict=True):
+        dx, dz = bx - ax, bz - az
+        along = ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz or 1.0)
+        along = min(1.0, max(0.0, along))
+        nearest = min(nearest, math.dist((x, z), (ax + along * dx, az + along * dz)))
+    return nearest
+
+
+def _how_far_out(
+    outline: Sequence[Sequence[float]], readings: Sequence[Reading], best: float
+) -> float:
+    """How far outside the room a spot fitting better than ``best`` lies; else 0."""
+    xs, zs = [p[0] for p in outline], [p[1] for p in outline]
+    x0, x1 = min(xs) - _BEYOND, max(xs) + _BEYOND
+    z0, z1 = min(zs) - _BEYOND, max(zs) + _BEYOND
+    room = [list(p) for p in outline]
+    box = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
+    cost, x, z = min(
+        (_cost(x, z, readings), x, z)
+        for x, z in _grid(box, 2 * _FINEST)
+        if not contains(room, x, z)
+    )
+    return _from_edge(outline, x, z) if cost < best else 0.0
+
+
 def estimate(
     readings: Sequence[Reading],
     outline: Sequence[Sequence[float]],
     floor: str,
+    shown: bool = False,
 ) -> Estimate | None:
     """Where in the room the device probably is, or None if that isn't known.
 
     Only receivers on the room's floor count: a floor or ceiling weakens the
     signal by an amount nothing here knows, so another floor's distance says
     little about where across the room something is. None with fewer than
-    ``MIN_RECEIVERS``, or when the circle would be about as big as the room.
+    ``MIN_RECEIVERS``, when the circle would be about as big as the room, or
+    when the distances point outside it. ``shown`` is for a device that has a
+    circle now, which is let go less readily.
     """
+    outline = outline[:: math.ceil(len(outline) / _MAX_CORNERS) or 1]
     usable = [
         r
         for r in readings
@@ -162,6 +208,9 @@ def estimate(
     centre = _mean(points, chances)
     radius = _within(points, chances, centre)
     anywhere = [1.0] * len(points)
-    if radius >= _NO_BETTER * _within(points, anywhere, _mean(points, anywhere)):
+    widest = _within(points, anywhere, _mean(points, anywhere))
+    if radius >= (_NO_BETTER_SHOWN if shown else _NO_BETTER) * widest:
+        return None
+    if _how_far_out(outline, usable, best) > (_OUTSIDE_SHOWN if shown else _OUTSIDE):
         return None
     return Estimate(*centre, radius)

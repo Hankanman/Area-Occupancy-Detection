@@ -5,7 +5,7 @@
 // comes from its Area sensor's live state.
 
 import { places, within } from "./floor-plan-labels.js";
-import { drawPositions } from "./floor-plan-position.js";
+import { drawPositions, unwatchPositions } from "./floor-plan-position.js";
 import { moreInfo } from "./live-actions.js";
 import { placeOpenings } from "./plan-geometry.js";
 import { PX_PER_M, escape } from "./floor-plan-shared.js";
@@ -224,6 +224,8 @@ export const focusedCarried = (el) => focusSelector(el.shadowRoot.activeElement)
 
 /** Every floor's markers and the line under them, as things are now. */
 export function layoutCarried(el) {
+  // Nobody ticked any more: no circles to listen for.
+  if (el._plan && !el._plan.carried) unwatchPositions(el);
   if (!el._plan?.carried || !el._hass?.states) return;
   const devices = carriedNow(el._hass, el._plan.carried);
   const drawn = new Set();

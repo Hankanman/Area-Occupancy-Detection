@@ -1,5 +1,6 @@
 """Roughly where a carried device is in its room, as the page is told (#1077)."""
 
+import asyncio
 from datetime import timedelta
 from inspect import unwrap
 import math
@@ -11,13 +12,16 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 
-from custom_components.area_occupancy.const import CONF_CARRIED_DEVICES
+from custom_components.area_occupancy import panel_position
+from custom_components.area_occupancy.const import CONF_CARRIED_DEVICES, DOMAIN
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.bermuda import carried_device_candidates
 from custom_components.area_occupancy.data.external_plan import NEXTFLOOR
+from custom_components.area_occupancy.data.plan_position import HOLD, estimate
 from custom_components.area_occupancy.panel_floor_plan import ws_floor_plan
 from custom_components.area_occupancy.panel_position import (
     UPDATE_EVERY,
+    Memory,
     _only_room,
     async_positions,
     ws_positions,
@@ -259,23 +263,16 @@ async def test_it_is_pushed_when_it_changes_until_unsubscribed(
     connection = await _subscribe(hass, may_read=True)
     assert [len(p) for p in _pushed(connection)] == [1]
 
-    async def later() -> None:
-        # A little over: exactly on time can round to just before it.
-        freezer.tick(UPDATE_EVERY + timedelta(seconds=1))
-        async_fire_time_changed(hass)
-        # An interval's job is a background one.
-        await hass.async_block_till_done(wait_background_tasks=True)
-
     home.distances()
-    await later()
+    await _later(hass, freezer)
     assert len(_pushed(connection)) == 1
     home.distances(at=(3.0, 3.0))
-    await later()
+    await _later(hass, freezer)
     first, second = _pushed(connection)
     assert first[0]["x"] < second[0]["x"]
     connection.subscriptions[7]()
     home.distances()
-    await later()
+    await _later(hass, freezer)
     assert len(_pushed(connection)) == 2
 
 
@@ -289,3 +286,153 @@ async def test_nothing_for_a_user_who_cannot_read_the_area_sensor(
         home.area_sensor, "read"
     )
     connection.subscriptions[7]()
+
+
+async def _later(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    # A little over: exactly on time can round to just before it.
+    freezer.tick(UPDATE_EVERY + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    # An interval's job is a background one.
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.fixture
+def maths(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Each run of the estimate, by whether a circle was already shown."""
+    runs: list[bool] = []
+
+    def spy(*args: Any) -> Any:
+        runs.append(args[3])
+        return estimate(*args)
+
+    monkeypatch.setattr(panel_position, "estimate", spy)
+    return runs
+
+
+async def test_a_circle_is_held_a_short_while_through_a_gap(
+    hass: HomeAssistant, home: Home, freezer: FrozenDateTimeFactory
+) -> None:
+    await home.build()
+    memory = Memory()
+    devices = carried_device_candidates(hass)
+    [first] = await async_positions(hass, devices, memory)
+    hass.states.async_set(home.sensors[0], "unknown")
+    hass.states.async_set(home.sensors[1], "unknown")
+    freezer.tick(timedelta(seconds=HOLD - 1))
+    assert await async_positions(hass, devices, memory) == [first]
+    # Not for longer, however long the page is open.
+    freezer.tick(timedelta(seconds=2))
+    assert await async_positions(hass, devices, memory) == []
+
+
+async def test_a_held_circle_is_dropped_when_bermudas_room_changes(
+    hass: HomeAssistant, home: Home
+) -> None:
+    await home.build()
+    memory = Memory()
+    devices = carried_device_candidates(hass)
+    assert await async_positions(hass, devices, memory)
+    hass.states.async_set(home.area_sensor, "Elsewhere", {"area_id": "elsewhere"})
+    moved = carried_device_candidates(hass)
+    assert await async_positions(hass, moved, memory) == []
+    # Back again with nothing fresh to go on: the old one does not return.
+    hass.states.async_set(home.area_sensor, "Back", {"area_id": home.area})
+    for sensor in home.sensors:
+        hass.states.async_set(sensor, "unknown")
+    assert await async_positions(hass, devices, memory) == []
+
+
+async def test_the_maths_is_skipped_while_nothing_changes(
+    hass: HomeAssistant, home: Home, maths: list[bool]
+) -> None:
+    await home.build()
+    memory = Memory()
+    devices = carried_device_candidates(hass)
+    for _ in range(4):
+        assert await async_positions(hass, devices, memory)
+    # Once to start the circle, once as the keeper of one shown.
+    assert maths == [False, True]
+
+
+async def test_open_pages_share_one_run_and_keep_their_own_permissions(
+    hass: HomeAssistant,
+    home: Home,
+    maths: list[bool],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await home.build()
+    pages = [await _subscribe(hass, may_read=read) for read in (True, False, True)]
+    assert [[len(p) for p in _pushed(page)] for page in pages] == [[1], [0], [1]]
+    assert len(maths) == 1
+    home.distances(at=(3.0, 3.0))
+    await _later(hass, freezer)
+    assert len(maths) == 2
+    for page in pages:
+        page.subscriptions[7]()
+
+
+async def test_no_circle_is_left_once_unloaded(
+    hass: HomeAssistant, home: Home, freezer: FrozenDateTimeFactory
+) -> None:
+    await home.build()
+    connection = await _subscribe(hass, may_read=True)
+    coordinator = hass.data.pop(DOMAIN)
+    await _later(hass, freezer)
+    assert _pushed(connection)[-1] == []
+    hass.data[DOMAIN] = coordinator
+    connection.subscriptions[7]()
+
+
+@pytest.mark.parametrize("guard", ["busy", "closed"])
+async def test_a_slow_run_is_not_overlapped_or_sent_after_leaving(
+    hass: HomeAssistant,
+    home: Home,
+    freezer: FrozenDateTimeFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    guard: str,
+) -> None:
+    await home.build()
+    calls = 0
+    gate = asyncio.Event()
+
+    async def slow(*_: Any) -> list[tuple[str, dict[str, Any]]]:
+        nonlocal calls
+        calls += 1
+        await gate.wait()
+        return [(home.area_sensor, {"device_id": home.device.id})]
+
+    monkeypatch.setattr(panel_position, "_async_shared", slow)
+    connection = Mock()
+    connection.subscriptions = {}
+    ws_positions(hass, connection, {"id": 7, "type": "positions"})
+    await asyncio.sleep(0)
+    if guard == "busy":
+        freezer.tick(UPDATE_EVERY + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert calls == 1
+    else:
+        connection.subscriptions[7]()
+    gate.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    if guard == "busy":
+        connection.subscriptions[7]()
+    else:
+        connection.send_message.assert_not_called()
+
+
+async def test_a_held_circle_is_dropped_when_the_plan_changes(home: Home) -> None:
+    await home.build()
+    memory = Memory()
+    devices = carried_device_candidates(home.hass)
+    assert await async_positions(home.hass, devices, memory)
+    for sensor in home.sensors[:2]:
+        home.hass.states.async_set(sensor, "unknown")
+    room = (await home.send())["result"]["building"]["floors"][0]["rooms"][0]
+    bigger = [[0, 0], [5, 0], [5, 4], [0, 4]]
+    reply = await home.send(
+        "/save_outline", area_id=home.area, points=bigger, room_id=room["id"]
+    )
+    assert reply["success"], reply
+    assert await async_positions(home.hass, devices, memory) == []
