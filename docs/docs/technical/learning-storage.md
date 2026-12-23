@@ -32,7 +32,7 @@ hours and is shared between them equally.
 | Store | What it holds |
 |---|---|
 | `area_occupancy.learned_state.<entry>` | Per area (by area id): the prior and its weekly slots, each sensor's learned likelihoods, decay and evidence, and the correlation multipliers. Restored at startup until the first analysis runs. `migrated` records that the old database is no longer needed. |
-| `area_occupancy.prior_statistics.<entry>`, `…sensor_statistics…`, `…zone_statistics…` | The hour in progress for each series, and which areas and sensors have been seeded |
+| `area_occupancy.prior_statistics.<entry>`, `…sensor_statistics…`, `…zone_statistics…` | The hour in progress for each series, completed hours the recorder hasn't been seen to hold yet, the newest row seen in each series, and which areas and sensors have been seeded (or were part way through it) |
 | `area_occupancy.transition_shadow.<entry>` | The learned area-to-area transition counts (for sojourn and prediction) |
 | `area_occupancy.house_context.<entry>` | Each area's observed and occupied time per house-wide context cell (#690), keyed by area id; recent neighbour occupancy; the house's hour in progress and any completed hours the recorder hasn't taken yet |
 | `area_occupancy.learned_fusion.<entry>` | Per area: each sensor's learned weight and sample count (#501), and the daily scores of configured against learned weights that decide whether the area uses them. Replaces the shadow learner's `area_occupancy.fusion`, which is deleted at startup. |
@@ -64,6 +64,39 @@ analysis that used it is done.
 A sensor added to an area that is already seeded is seeded on its own: its
 hours aren't written until then, and it keeps its last (or default)
 likelihoods meanwhile.
+
+## Interruptions
+
+A completed hour is sent to the recorder at once, and also kept until the
+next hourly analysis has seen it there. The analysis reads the newest rows
+of every series back, writes any hour that is missing or doesn't add up,
+and then checks what it wrote. This one check covers most of what can go
+wrong (#1051):
+
+- **Statistics cleared or lost**, in Developer tools or with the recorder's
+  database. An hour's value is read from its row's `state`, never from the
+  change in the running sum, so an old total can't land in one hour. A
+  series that had rows and has none is noticed at the next analysis: the
+  area (or, for a sensor's series, just that sensor) is seeded again from
+  the recorder's history. An area that never had any rows isn't.
+- **Purging an area.** The area is marked as unfinished, so its next seed
+  replaces whatever rows are there, even if the clearing never ran.
+- **A stop during a seed.** A seed is marked as unfinished before it is
+  written, and as done only once its last rows are seen in the recorder. One
+  cut short is cleared and written again, whole. Areas seeded by an earlier
+  release have no mark, and count as done if they have rows.
+- **A wrong clock.** After a step back larger than the gap allowed between
+  two updates, counting starts afresh from the new time instead of waiting
+  for the old one to come round. Rows written under the wrong time are left
+  alone, and replaced if that hour comes.
+- **A failed or slow write.** The hour is written again at the next
+  analysis. Every wait for the recorder has a limit, longer for a large
+  seed.
+- **A restart around the hour.** The completed hour is in the Store, so it
+  isn't lost.
+
+Up to ten minutes of counting can still be lost in a crash, as the Stores
+are saved that often.
 
 ## Following entity id changes
 
@@ -98,3 +131,7 @@ By design, and in the 2026.12.1 release notes:
 Going back to 2026.11.x is safe: the old file is still there, and the old
 code catches it up from the recorder on its first analysis (within the
 recorder's history, ten days by default).
+
+Going back to an earlier 2026.12 release is safe too: the statistics are the
+same, and it ignores what the Stores have gained since. Hours completed but
+not yet in the recorder are lost.

@@ -205,7 +205,7 @@ def _prior_statistics(
         "last_hour_written": series.last_written.isoformat()
         if series and series.last_written
         else None,
-        "pending_hours": len(series.pending) if series else 0,
+        "pending_hours": series.waiting if series else 0,
         "current_hour_occupied_seconds": round(occupied, 1),
         "current_hour_observed_seconds": round(observed, 1),
     }
@@ -300,7 +300,7 @@ def area_snapshot(
             "last_hour_written": sensors.last_written.isoformat()
             if sensors and sensors.last_written
             else None,
-            "pending_hours": len(sensors.pending) if sensors else 0,
+            "pending_hours": sensors.waiting if sensors else 0,
             "from_statistics": sorted(
                 entity_id
                 for entity_id, entity in area.entities.entities.items()

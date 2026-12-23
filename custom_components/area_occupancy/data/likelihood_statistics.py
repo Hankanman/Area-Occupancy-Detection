@@ -37,7 +37,7 @@ from ..const import (
 )
 from ..time_utils import ensure_utc_datetime
 from .entity_type import CorrelationType
-from .occupancy_statistics import HOUR, hour_start
+from .occupancy_statistics import HOUR, clock_went_back, hour_start
 
 # The database's clamp on binary likelihoods.
 BINARY_MIN = 0.05
@@ -269,6 +269,11 @@ class SensorHourAccumulator:
         """
         now = ensure_utc_datetime(now)
         completed: dict[datetime, SensorHours] = {}
+        if clock_went_back(now, self.last_tick, self.hour, max_gap_seconds):
+            if self.hour is not None:
+                completed[self.hour] = self.current
+            self.start_hour(hour_start(now), SensorHours(0.0, {}, {}))
+            self.last_tick = None
         last = self.last_tick
         if last is not None and now > last:
             if (now - last).total_seconds() <= max_gap_seconds:
@@ -516,6 +521,14 @@ class SensorHours:
     binary: dict[str, BinaryHour]
     numeric: dict[str, NumericHour]
 
+    def to_dict(self) -> dict[str, object]:
+        """Serialize for a Store; ``SensorHourAccumulator.from_dict`` reads it."""
+        return {
+            "occupied": self.occupied,
+            "binary": {k: list(v) for k, v in self.binary.items()},
+            "numeric": {k: list(v) for k, v in self.numeric.items()},
+        }
+
 
 def _merge_rows[R: tuple[float, ...]](
     seed: Mapping[str, R],
@@ -543,6 +556,20 @@ def _merge_rows[R: tuple[float, ...]](
         ]
         out[key] = make(*values)
     return out
+
+
+def merge_sensor_hours(a: SensorHours, b: SensorHours) -> SensorHours:
+    """One hour counted in two parts, as ``merge_hours`` does the prior's."""
+    both = SensorHours(
+        a.occupied + b.occupied,
+        _merge_rows(a.binary, b.binary, {}, None, BinaryHour),
+        _merge_rows(a.numeric, b.numeric, {}, None, NumericHour),
+    )
+
+    def fullest(hours: SensorHours) -> float:
+        return max(hours.occupied, *(r.reported for r in hours.binary.values()), 0.0)
+
+    return both if fullest(both) <= 3600 else max(a, b, key=fullest)
 
 
 def _subset(hours: SensorHours, keys: Collection[str]) -> SensorHours:

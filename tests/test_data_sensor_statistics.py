@@ -23,12 +23,11 @@ from custom_components.area_occupancy.data.sensor_statistics import (
     series_for,
     statistic_ids,
 )
-from custom_components.area_occupancy.data.statistics_store import (
-    async_last_series,
-    async_move_series,
-)
+from custom_components.area_occupancy.data.statistics_store import async_move_series
 from homeassistant.components.recorder import Recorder
 from homeassistant.core import HomeAssistant
+
+from .statistics_rows import async_last_series
 
 # The recorder must be set up before ``hass``; see test_data_statistics_store.
 
