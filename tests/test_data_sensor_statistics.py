@@ -7,7 +7,10 @@ from typing import Any
 import pytest
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 
-from custom_components.area_occupancy.data import statistics_store as store
+from custom_components.area_occupancy.data import (
+    sensor_statistics,
+    statistics_store as store,
+)
 from custom_components.area_occupancy.data.entity_type import InputType
 from custom_components.area_occupancy.data.likelihood_statistics import (
     BinaryHour,
@@ -664,8 +667,92 @@ async def test_a_half_seeded_sensor_away_for_a_while_is_seeded_again(
     assert await _sample_counts(stats, both) == {CO2: FULL, HUMIDITY: FULL}
 
 
-async def test_a_new_sensor_keeps_the_hour_that_ends_while_it_is_seeded(
+async def test_a_sensor_away_while_its_room_is_seeded_again_is_seeded_later(
     recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """The room's seed leaves its rows alone, and they're only a part (#1078)."""
+    stats = SensorStatistics(hass, "entry")
+
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
+        return _numeric_history(sensors)
+
+    await stats.async_prepare("Lounge", "lounge", _with(), NOW, seed)
+    await async_wait_recording_done(hass)
+    await _half_seeded(hass, stats, CO2)
+    area = stats.area("Lounge")
+    assert area is not None
+    # The room's seed was interrupted, with the CO2 sensor in it.
+    area.unfinished = {""}
+    area.sensors = {DOOR, CO2}
+
+    for sensors in (_with(), _with(CO2)):
+        await stats.async_prepare("Lounge", "lounge", sensors, NOW, seed)
+        await async_wait_recording_done(hass)
+
+    assert await _sample_counts(stats, _with(CO2)) == {CO2: FULL}
+    assert area.unfinished == set()
+
+
+async def test_a_sensor_that_left_before_its_write_was_seen_is_not_seeded(
+    recorder_mock: Recorder, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its rows weren't looked for, so nobody knows that they landed (#1078)."""
+    stats = SensorStatistics(hass, "entry")
+
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
+        return _numeric_history(sensors)
+
+    await stats.async_prepare("Lounge", "lounge", _with(), NOW, seed)
+    await async_wait_recording_done(hass)
+    with monkeypatch.context() as patched:
+        patched.setattr(store.HourBook, "landed", lambda *_: False)
+        await stats.async_prepare("Lounge", "lounge", _with(CO2, HUMIDITY), NOW, seed)
+    await async_wait_recording_done(hass)
+
+    await stats.async_prepare("Lounge", "lounge", _with(HUMIDITY), NOW, _no_seed)
+
+    area = stats.area("Lounge")
+    assert area is not None
+    assert area.unfinished == {CO2}
+
+
+async def test_a_rename_during_an_analysis_keeps_the_hours_waiting(
+    recorder_mock: Recorder, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The analysis has the old id, and must not drop the new one's (#1078)."""
+    stats = SensorStatistics(hass, "entry")
+
+    async def seed(now: datetime, sensors: LearnableSensors) -> Seeded:
+        return _numeric_history(sensors)
+
+    await stats.async_prepare("Lounge", "lounge", _with(CO2), NOW, seed)
+    await async_wait_recording_done(hass)
+    area = stats.area("Lounge")
+    assert area is not None
+    hour = hour_start(NOW)
+    waiting = NumericHour(4, 2800, 1960000, 0, 0, 0)
+    area.pending[hour] = SensorHours(3600.0, {}, {CO2: waiting})
+    real = store.HourBook.async_read_back
+
+    async def read_back(self: Any, *args: Any) -> Any:
+        found = await real(self, *args)
+        await stats.async_rename_entity("Lounge", "lounge", CO2, NEW_ID)
+        return found
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store.HourBook, "async_read_back", read_back)
+        await stats.async_prepare("Lounge", "lounge", _with(CO2), NOW, _no_seed)
+
+    assert area.sensors == {DOOR, NEW_ID}
+    assert area.pending[hour].numeric == {NEW_ID: waiting}
+
+
+@pytest.mark.parametrize("moment", ["loading", "reading"])
+async def test_a_new_sensor_keeps_the_hour_that_ends_while_it_is_seeded(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    moment: str,
 ) -> None:
     """The cut-over hour reaches the recorder for the new sensor too.
 
@@ -695,19 +782,32 @@ async def test_a_new_sensor_keeps_the_hour_that_ends_while_it_is_seeded(
     )
     seeded_current = SensorHours(0.0, {}, {CO2: NumericHour(4, 2400, 1440000, 0, 0, 0)})
 
+    def end_the_hour() -> None:
+        for minutes in (50, 61):
+            stats.observe(
+                "Lounge",
+                "lounge",
+                cutover + timedelta(minutes=minutes),
+                occupied=True,
+                binary={DOOR: (False, True)},
+                numeric={CO2: 650.0},
+                max_gap_seconds=3600,
+            )
+
     async def seed_across_the_hour(now: datetime, sensors: LearnableSensors) -> Seeded:
-        # The hour ends while the history loads.
-        stats.observe(
-            "Lounge",
-            "lounge",
-            cutover + timedelta(hours=1, minutes=1),
-            occupied=True,
-            binary={DOOR: (False, True)},
-            numeric={CO2: 650.0},
-            max_gap_seconds=3600,
-        )
+        if moment == "loading":
+            end_the_hour()
         return hours, seeded_current
 
+    real = sensor_statistics.async_read_series
+
+    async def read_series(*args: Any) -> Any:
+        # The area's own hours, read once the history has loaded (#1078).
+        if moment == "reading":
+            end_the_hour()
+        return await real(*args)
+
+    monkeypatch.setattr(sensor_statistics, "async_read_series", read_series)
     await stats.async_prepare("Lounge", "lounge", SENSORS, NOW, seed_across_the_hour)
     await async_wait_recording_done(hass)
 
@@ -718,6 +818,9 @@ async def test_a_new_sensor_keeps_the_hour_that_ends_while_it_is_seeded(
     }
     last, _ = await async_last_series(hass, co2)
     assert last == cutover
+    rows = await real(hass, co2, cutover)
+    # The seed's four samples, and the one counted live after it.
+    assert rows[cutover][CO2, "occupied_count"] == 5
 
 
 async def test_a_rename_without_the_recorder_leaves_the_sensor_to_be_reseeded(
