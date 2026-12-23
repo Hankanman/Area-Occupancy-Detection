@@ -19,6 +19,7 @@ from custom_components.area_occupancy.const import (
 from custom_components.area_occupancy.coordinator import (
     AreaOccupancyCoordinator,
     _area_is_fading,
+    _channel_reading,
     _raw_activity,
 )
 from custom_components.area_occupancy.data.config import Sensors
@@ -2152,6 +2153,27 @@ class TestRoomTrackerNeighbourReadings:
             for index, reading in enumerate(readings)
         }
         assert _raw_activity(area) is expected
+
+    def test_unavailable_media_is_off_for_neighbours(self) -> None:
+        """Treat unavailable adjacent media as inactive."""
+        area = Mock()
+        area.entities.entities = {
+            "media": Mock(
+                type=Mock(input_type=InputType.MEDIA),
+                evidence=None,
+                is_stuck=False,
+                state="unavailable",
+            )
+        }
+        assert _raw_activity(area) is False
+
+    def test_unavailable_media_is_off_when_read_from_history(self) -> None:
+        """Treat unavailable media as inactive in recorder readings."""
+        entity = Mock(
+            type=Mock(input_type=InputType.MEDIA),
+            evidence_for=Mock(return_value=None),
+        )
+        assert _channel_reading(entity, "unavailable") is False
 
 
 class TestTimersSurviveErrors:

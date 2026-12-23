@@ -421,8 +421,9 @@ class TestHistory:
     def test_readability_round_trips_and_legacy_records_are_readable(self) -> None:
         history = rt.History()
         history.append(
-            rt._record([False], False, False, [False], False),  # noqa: SLF001
+            rt._record([False], False, False),  # noqa: SLF001
             T0,
+            readability=rt._readability_record([False], False),  # noqa: SLF001
         )
         restored = rt.History.from_dict(history.to_dict())
         steps = restored.steps(1, None, None)
@@ -438,14 +439,82 @@ class TestHistory:
         assert legacy_steps.neighbour_known is not None
         assert legacy_steps.neighbour_known[0]
 
+    def test_readability_storage_keeps_legacy_records_int64_compatible(self) -> None:
+        """Store readability separately so older readers can unpack the step."""
+        channels = 30
+        history = rt.History()
+        history.append(
+            rt._record([False] * channels, False, True),  # noqa: SLF001
+            T0,
+            readability=rt._readability_record(  # noqa: SLF001
+                [index == channels - 1 for index in range(channels)], True
+            ),
+        )
+        stored = history.to_dict()
+        assert stored["runs"] == [[1 << (channels + 1), 1]]
+        assert stored["readability_runs"]
+        assert np.asarray(
+            [record for record, _ in stored["runs"]], dtype=np.int64
+        ).tolist() == [1 << (channels + 1)]
+        steps = rt.History.from_dict(stored).steps(channels, None, None)
+        assert steps.known is not None
+        assert not steps.known[:-1, 0].any()
+        assert steps.known[-1, 0]
+        assert steps.neighbour_known is not None and steps.neighbour_known[0]
+
+    def test_inline_readability_records_migrate_to_legacy_compatible_runs(self) -> None:
+        """Move pre-release inline masks into the readable sidecar."""
+        channels = 30
+        base = rt._record([False] * channels, False, False)  # noqa: SLF001
+        known_mask = 1 << (channels - 1)
+        inline = (
+            base
+            | (1 << (channels + 2))
+            | (known_mask << (channels + 3))
+            | (1 << (2 * channels + 3))
+        )
+        history = rt.History.from_dict(
+            {"start": T0.isoformat(), "runs": [[inline, 1]]}, channels
+        )
+        assert history.runs == [[base, 1]]
+        state = rt.TrackerState.from_dict(
+            {
+                "channels": [f"pir.{index}" for index in range(channels)],
+                "kinds": [rt.KIND_PIR] * channels,
+                "history": {"start": T0.isoformat(), "runs": [[inline, 1]]},
+            }
+        )
+        assert state.history.runs == [[base, 1]]
+        steps = history.steps(channels, None, None)
+        assert steps.known is not None
+        assert not steps.known[:-1, 0].any()
+        assert steps.known[-1, 0]
+        assert steps.neighbour_known is not None and steps.neighbour_known[0]
+
+    def test_appending_readability_after_legacy_steps_preserves_alignment(self) -> None:
+        """Seed the sidecar with legacy-readable steps before new masks."""
+        legacy = rt._record([False], False, False)  # noqa: SLF001
+        history = rt.History(start=T0, runs=[[legacy, 2]])
+        history.append(
+            legacy,
+            T0 + timedelta(seconds=2 * STEP),
+            readability=rt._readability_record([False], False),  # noqa: SLF001
+        )
+        steps = history.steps(1, None, None)
+        assert steps.known is not None
+        assert steps.known[:, :2].all()
+        assert not steps.known[0, 2]
+
     def test_only_the_last_fortnight_is_kept(self) -> None:
         history = rt.History()
         limit = round(rt.HISTORY_DAYS * 86400 / STEP)
         history.runs = [[0, limit]]
+        history.readability_runs = [(None, limit)]
         history.start = T0
-        history.append(1, T0 + timedelta(seconds=limit * STEP))
+        history.append(1, T0 + timedelta(seconds=limit * STEP), readability=0)
         assert history.length == limit
         assert history.start == T0 + timedelta(seconds=STEP)
+        assert history.readability_runs == [(None, limit - 1), (0, 1)]
 
     def test_round_trip(self) -> None:
         history = rt.History(start=T0, runs=[[3, 10], [rt._BREAK, 2]])  # noqa: SLF001
@@ -468,7 +537,40 @@ class TestTracker:
         assert steps.observed[-1]
         assert steps.known is not None and not steps.known[0, -1]
 
+    @pytest.mark.parametrize("second_look_seconds", [3, 12])
+    def test_held_pir_remains_known_if_it_goes_unavailable_in_the_step(
+        self, second_look_seconds: int
+    ) -> None:
+        """Keep held motion evidence known when its current read is missing."""
+        other_pir = "binary_sensor.room_motion_2"
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR, other_pir], [rt.KIND_PIR, rt.KIND_PIR], rt.GROUP_OTHER)
+        look = {"doors_open": False, "neighbour_present": {}, "night": False}
+        tracker.observe(
+            T0,
+            channel_on={PIR: True, other_pir: False},
+            **look,
+        )
+        tracker.observe(
+            T0 + timedelta(seconds=second_look_seconds),
+            channel_on={PIR: None, other_pir: False},
+            **look,
+        )
+        steps = tracker.state.history.steps(2, None, None)
+        assert steps.on[0, -1]
+        assert steps.known is not None and steps.known[0, -1]
+        params = rt.default_params(rt.GROUP_OTHER, [rt.KIND_PIR, rt.KIND_PIR])
+        emissions = rt._emission_matrix(  # noqa: SLF001
+            params, steps, kinds=[rt.KIND_PIR, rt.KIND_PIR]
+        )
+        steps.known[0, -1] = False
+        without_held_evidence = rt._emission_matrix(  # noqa: SLF001
+            params, steps, kinds=[rt.KIND_PIR, rt.KIND_PIR]
+        )
+        assert not np.allclose(emissions[-1], without_held_evidence[-1])
+
     def test_unknown_neighbour_baseline_is_not_an_onset(self) -> None:
+        """A direct unknown-to-active neighbour read is not a rising edge."""
         tracker = rt.RoomTracker()
         tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
         for index, neighbour in enumerate((None, True)):
@@ -483,6 +585,41 @@ class TestTracker:
         assert steps.edge.tolist() == [0, 0]
         assert steps.neighbour_known is not None
         assert steps.neighbour_known.tolist() == [False, True]
+
+    def test_readable_neighbour_recovery_within_step_is_an_onset(self) -> None:
+        """Use an earlier readable off look after an unknown step baseline."""
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
+        for seconds, neighbour in ((0, None), (1, False), (2, None), (3, True)):
+            tracker.observe(
+                T0 + timedelta(seconds=seconds),
+                channel_on={PIR: False},
+                doors_open=False,
+                neighbour_present={"Hall": neighbour},
+                night=False,
+            )
+        steps = tracker.state.history.steps(1, None, None)
+        assert steps.edge.tolist() == [1]
+
+    def test_neighbour_flicker_does_not_override_readable_step_baseline(self) -> None:
+        """Do not count a false-to-true flicker after a step started active."""
+        tracker = rt.RoomTracker()
+        tracker.configure([PIR], [rt.KIND_PIR], rt.GROUP_OTHER)
+        for seconds, neighbour in (
+            (0, True),
+            (STEP, True),
+            (STEP + 1, False),
+            (STEP + 2, True),
+        ):
+            tracker.observe(
+                T0 + timedelta(seconds=seconds),
+                channel_on={PIR: False},
+                doors_open=False,
+                neighbour_present={"Hall": neighbour},
+                night=False,
+            )
+        steps = tracker.state.history.steps(1, None, None)
+        assert steps.edge.tolist() == [0, 0]
 
     def test_fit_does_not_assign_unknown_predecessor_to_off_cell(self) -> None:
         params = rt.TrackerParams(rt.initial_transitions(), [rt.initial_emissions()])

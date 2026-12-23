@@ -943,7 +943,9 @@ def learn_partial(
     """Which presence channels cover only part of the room, from history.
 
     Only presence channels are judged, and only in a room with a PIR to
-    judge them against. ``None`` means not known (treated as room-wide).
+    judge them against. A PIR onset needs readable readings before and after;
+    each presence channel is judged only at its readable onsets. ``None``
+    means not known (treated as room-wide).
 
     Args:
         steps: The room's history.
@@ -951,8 +953,14 @@ def learn_partial(
         previous: Each channel's last answer, for the hysteresis band.
     """
     observed = steps.observed.astype(bool)
+    readable = (
+        np.ones_like(steps.on, dtype=bool)
+        if steps.known is None
+        else steps.known.astype(bool)
+    )
     # An onset needs the step before seen too: a PIR already on when a break
-    # ends didn't just switch on.
+    # ends didn't just switch on, and an unreadable PIR reading can't prove
+    # the sensor changed state.
     seen_before = np.concatenate(([False], observed[:-1]))
     onsets = np.zeros(steps.length, dtype=bool)
     for c, kind in enumerate(kinds):
@@ -960,15 +968,20 @@ def learn_partial(
             continue
         on = steps.on[c].astype(bool)
         prev = np.concatenate(([False], on[:-1]))
-        onsets |= on & ~prev & observed & seen_before
+        prev_readable = np.concatenate(([False], readable[c, :-1]))
+        onsets |= on & ~prev & readable[c] & prev_readable & observed & seen_before
     out: list[bool | None] = []
     for c, kind in enumerate(kinds):
         last = previous[c] if c < len(previous) else None
-        count = int(onsets.sum())
-        if kind != KIND_PRESENCE or count < PARTIAL_MIN_ONSETS:
-            out.append(last if kind == KIND_PRESENCE else None)
+        if kind != KIND_PRESENCE:
+            out.append(None)
             continue
-        share = float(steps.on[c][onsets].mean())
+        readable_onsets = onsets & readable[c]
+        count = int(readable_onsets.sum())
+        if count < PARTIAL_MIN_ONSETS:
+            out.append(last)
+            continue
+        share = float(steps.on[c][readable_onsets].mean())
         if last is None:
             out.append(share < PARTIAL_MAX_SHARE)
         elif share < PARTIAL_BAND_LOW:
@@ -1001,12 +1014,20 @@ def _rising(
     )
 
 
+def _last_readable_neighbours(
+    previous: dict[str, bool | None], current: dict[str, bool | None]
+) -> dict[str, bool | None]:
+    """Keep the last readable activity for each currently adjacent room."""
+    return {
+        name: reading if reading is not None else previous.get(name)
+        for name, reading in current.items()
+    }
+
+
 def _record(
     on: list[bool],
     edge: bool,
     neighbour: bool,
-    known: list[bool] | None = None,
-    neighbour_known: bool | None = None,
 ) -> int:
     """Pack one step's channels, edge and neighbour activity."""
     mask = 0
@@ -1014,16 +1035,19 @@ def _record(
         if value:
             mask |= 1 << index
     channels = len(on)
-    record = mask | (int(edge) << channels) | (int(neighbour) << (channels + 1))
-    if known is not None:
-        # The marker lets legacy records without this mask decode as readable.
-        record |= 1 << (channels + 2)
-        record |= sum(
-            int(readable) << (channels + 3 + index)
-            for index, readable in enumerate(known)
-        )
-        record |= int(neighbour_known is True) << (2 * channels + 3)
-    return record
+    return mask | (int(edge) << channels) | (int(neighbour) << (channels + 1))
+
+
+def _readability_record(
+    known: list[bool] | None, neighbour_known: bool | None
+) -> int | None:
+    """Pack readability separately from the legacy-compatible step record."""
+    if known is None:
+        return None
+    channels = len(known)
+    return sum(int(readable) << index for index, readable in enumerate(known)) | (
+        int(neighbour_known is True) << channels
+    )
 
 
 def on_step_grid(at: datetime) -> datetime:
@@ -1054,10 +1078,13 @@ class History:
         start: When the first step was.
         runs: ``[record, count]`` pairs; a record of ``_BREAK`` marks steps
             nothing was seen (a restart).
+        readability_runs: Per-step readability masks. Missing masks mean the
+            legacy record was readable.
     """
 
     start: datetime | None = None
     runs: list[list[int]] = field(default_factory=list)
+    readability_runs: list[tuple[int | None, int]] = field(default_factory=list)
     #: ``length``, kept up to date by the methods below so a step doesn't
     #: re-sum the whole history (once per tick live, and 86,400 times in a
     #: 10-day backfill). Recounted if ``runs`` is replaced.
@@ -1085,8 +1112,8 @@ class History:
             return 0
         return math.floor((at - self.start).total_seconds() / STEP_SECONDS + 0.5)
 
-    def replace_last(self, record: int) -> None:
-        """Replace the latest step's record: a later look within the same step."""
+    def replace_last(self, record: int, readability: int | None = None) -> None:
+        """Replace the latest step's record and its mask, if provided."""
         if not self.runs:
             return
         self.runs[-1][1] -= 1
@@ -1096,9 +1123,37 @@ class History:
             self.runs[-1][1] += 1
         else:
             self.runs.append([record, 1])
+        if readability is not None or self.readability_runs:
+            length = self.length
+            if not self.readability_runs and length:
+                self.readability_runs = [(None, length)]
+            if self.readability_runs:
+                previous_record, previous_count = self.readability_runs[-1]
+                if previous_count == 1:
+                    _ = self.readability_runs.pop()
+                else:
+                    self.readability_runs[-1] = (
+                        previous_record,
+                        previous_count - 1,
+                    )
+                if (
+                    self.readability_runs
+                    and self.readability_runs[-1][0] == readability
+                ):
+                    previous_record, previous_count = self.readability_runs[-1]
+                    self.readability_runs[-1] = (previous_record, previous_count + 1)
+                else:
+                    self.readability_runs.append((readability, 1))
 
-    def append(self, record: int, at: datetime, count: int = 1) -> None:
-        """Add ``count`` steps, then drop anything older than ``HISTORY_DAYS``."""
+    def append(
+        self,
+        record: int,
+        at: datetime,
+        count: int = 1,
+        *,
+        readability: int | None = None,
+    ) -> None:
+        """Append steps and their readability mask, then trim old history."""
         if count <= 0:
             return
         if self.start is None:
@@ -1108,8 +1163,17 @@ class History:
             self.runs[-1][1] += count
         else:
             self.runs.append([record, count])
+        if readability is not None or self.readability_runs:
+            if not self.readability_runs and length:
+                self.readability_runs = [(None, length)]
+            if self.readability_runs and self.readability_runs[-1][0] == readability:
+                previous_record, previous_count = self.readability_runs[-1]
+                self.readability_runs[-1] = (previous_record, previous_count + count)
+            else:
+                self.readability_runs.append((readability, count))
         self._length = length + count
         excess = self._length - _HISTORY_STEPS
+        trim = excess
         while excess > 0 and self.runs:
             first = self.runs[0]
             drop = min(first[1], excess)
@@ -1119,6 +1183,17 @@ class History:
             self.start = self.start + timedelta(seconds=drop * STEP_SECONDS)
             if first[1] == 0:
                 _ = self.runs.pop(0)
+        has_readability_history = bool(self.readability_runs)
+        while trim > 0 and self.readability_runs:
+            first_record, first_count = self.readability_runs[0]
+            drop = min(first_count, trim)
+            trim -= drop
+            if first_count == drop:
+                _ = self.readability_runs.pop(0)
+            else:
+                self.readability_runs[0] = (first_record, first_count - drop)
+        if trim > 0 and has_readability_history:
+            raise ValueError("malformed room tracker readability history")
 
     def steps(
         self, channels: int, sleep_start: str | None, sleep_end: str | None
@@ -1137,17 +1212,25 @@ class History:
         ).reshape(channels, total)
         edge = ((clean >> channels) & 1).astype(np.int8)
         neighbour = ((clean >> (channels + 1)) & 1).astype(np.int8)
-        has_known_mask = ((clean >> (channels + 2)) & 1).astype(bool)
-        neighbour_known = ~has_known_mask | (
-            ((clean >> (2 * channels + 3)) & 1).astype(bool)
-        )
-        known = np.array(
-            [
-                ~has_known_mask | (((clean >> (channels + 3 + c)) & 1).astype(bool))
-                for c in range(channels)
-            ],
-            dtype=bool,
-        ).reshape(channels, total)
+        if self.readability_runs:
+            readability = np.empty(total, dtype=object if channels > 29 else np.int64)
+            position = 0
+            all_readable = (1 << (channels + 1)) - 1
+            for record, count in self.readability_runs:
+                readability[position : position + count] = (
+                    all_readable if record is None else record
+                )
+                position += count
+            if position != total:
+                raise ValueError("malformed room tracker readability history")
+            neighbour_known = ((readability >> channels) & 1).astype(bool)
+            known = np.array(
+                [((readability >> c) & 1).astype(bool) for c in range(channels)],
+                dtype=bool,
+            ).reshape(channels, total)
+        else:
+            neighbour_known = np.ones(total, dtype=bool)
+            known = np.ones((channels, total), dtype=bool)
         known &= observed
         night = np.zeros(total, dtype=np.int8)
         if self.start is not None and total:
@@ -1175,23 +1258,65 @@ class History:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize (JSON-safe)."""
-        return {
+        data: dict[str, Any] = {
             "start": self.start.isoformat() if self.start else None,
             "runs": self.runs,
         }
+        if self.readability_runs:
+            data["readability_runs"] = [
+                [record, count] for record, count in self.readability_runs
+            ]
+        return data
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> History:
+    def from_dict(cls, data: dict[str, Any], channels: int | None = None) -> History:
         """Restore; raises ValueError on malformed data."""
         start = data.get("start")
         runs = [[int(r), int(c)] for r, c in data.get("runs", [])]
         if any(c <= 0 for _, c in runs):
             raise ValueError("malformed room tracker history")
+        readability_runs = [
+            (None if r is None else int(r), int(c))
+            for r, c in data.get("readability_runs", [])
+        ]
+        if any(c <= 0 for _, c in readability_runs) or (
+            readability_runs
+            and sum(c for _, c in readability_runs) != sum(c for _, c in runs)
+        ):
+            raise ValueError("malformed room tracker readability history")
+        if not readability_runs and channels is not None:
+            marker = 1 << (channels + 2)
+            if any(record != _BREAK and record & marker for record, _ in runs):
+                old_runs: list[list[int]] = []
+                old_readability: list[tuple[int | None, int]] = []
+                all_channels = (1 << (channels + 2)) - 1
+                for record, count in runs:
+                    if record == _BREAK or not record & marker:
+                        legacy_record = record
+                        readable = None
+                    else:
+                        legacy_record = record & all_channels
+                        readable = sum(
+                            ((record >> (channels + 3 + index)) & 1) << index
+                            for index in range(channels)
+                        ) | (((record >> (2 * channels + 3)) & 1) << channels)
+                    if old_runs and old_runs[-1][0] == legacy_record:
+                        old_runs[-1][1] += count
+                    else:
+                        old_runs.append([legacy_record, count])
+                    if old_readability and old_readability[-1][0] == readable:
+                        previous_record, previous_count = old_readability[-1]
+                        old_readability[-1] = (previous_record, previous_count + count)
+                    else:
+                        old_readability.append((readable, count))
+                runs = old_runs
+                readability_runs = old_readability
         # A history saved before #879 starts anywhere: moving it onto the
         # clock shifts it by at most half a step.
         return cls(
             start=on_step_grid(datetime.fromisoformat(start)) if start else None,
             runs=runs,
+            readability_runs=readability_runs,
         )
 
 
@@ -1267,7 +1392,7 @@ class TrackerState:
             channels=channels,
             kinds=[str(k) for k in data.get("kinds", [])],
             group=str(data.get("group", GROUP_OTHER)),
-            history=History.from_dict(data.get("history") or {}),
+            history=History.from_dict(data.get("history") or {}, len(channels)),
             params=TrackerParams.from_dict(params, len(channels)) if params else None,
             fitted_at=ensure_utc_datetime(datetime.fromisoformat(fitted))
             if fitted
@@ -1887,6 +2012,10 @@ class RoomTracker:
         else:
             carried, self._last_look = self._last_look, list(on)
             on = held_pir(on, carried, self.state.kinds)
+        known = [
+            readable or (active and kind == KIND_PIR)
+            for active, readable, kind in zip(on, known, self.state.kinds, strict=True)
+        ]
         self._started = True
         edge = (
             resumed
@@ -1910,7 +2039,9 @@ class RoomTracker:
         self._step_on = list(on)
         self._edge = edge
         self._doors_open = doors_open
-        self._neighbours = dict(neighbour_present)
+        self._neighbours = _last_readable_neighbours(
+            self._neighbours, neighbour_present
+        )
         neighbour_values = list(neighbour_present.values())
         neighbour_known = (
             not neighbour_values
@@ -1922,13 +2053,12 @@ class RoomTracker:
                 on,
                 edge,
                 any(value is True for value in neighbour_values),
-                known,
-                neighbour_known,
             ),
             now,
+            readability=_readability_record(known, neighbour_known),
         )
         self._window.append((on, edge, known))
-        self._step(on, night, known)
+        _ = self._step(on, night, known)
 
     def _skip(self, count: int, now: datetime, night: bool) -> None:
         """Record ``count`` unseen steps ending now, and carry the belief on."""
@@ -1970,11 +2100,21 @@ class RoomTracker:
             known = [True] * len(on)
         self._last_look = list(on)
         on = held_pir(on, self._step_on, self.state.kinds)
+        known = [
+            readable or (active and kind == KIND_PIR)
+            for active, readable, kind in zip(on, known, self.state.kinds, strict=True)
+        ]
         self._step_on = list(on)
         belief, doors_before, neighbours_before = self._before
+        neighbour_baseline = {
+            name: reading if reading is not None else self._neighbours.get(name)
+            for name, reading in neighbours_before.items()
+        }
+        for name, reading in self._neighbours.items():
+            _ = neighbour_baseline.setdefault(name, reading)
         self._edge = (
             self._edge
-            or _rising(doors_open, neighbour_present, doors_before, neighbours_before)
+            or _rising(doors_open, neighbour_present, doors_before, neighbour_baseline)
             or (not has_doors and self._onset(on, self._quiet_before))
         )
         if masked:
@@ -1991,7 +2131,9 @@ class RoomTracker:
             0 if any(on) or not motion_known or masked else self._quiet_before + 1
         )
         self._doors_open = doors_open
-        self._neighbours = dict(neighbour_present)
+        self._neighbours = _last_readable_neighbours(
+            self._neighbours, neighbour_present
+        )
         neighbour_values = list(neighbour_present.values())
         neighbour_known = (
             not neighbour_values
@@ -2003,13 +2145,12 @@ class RoomTracker:
                 on,
                 self._edge,
                 any(value is True for value in neighbour_values),
-                known,
-                neighbour_known,
-            )
+            ),
+            readability=_readability_record(known, neighbour_known),
         )
         self._window[-1] = (on, self._edge, known)
         self._belief = list(belief)
-        self._step(on, night, known)
+        _ = self._step(on, night, known)
 
     def _coast(self, missing: int, night: bool) -> None:
         """Carry the belief across ``missing`` unseen steps (no evidence)."""
