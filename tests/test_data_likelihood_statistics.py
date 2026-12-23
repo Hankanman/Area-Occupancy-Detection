@@ -13,6 +13,10 @@ import pytest
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
 from custom_components.area_occupancy.data.entity_type import InputType
+from custom_components.area_occupancy.data.intervals import (
+    merge_with_tolerance,
+    subtract_intervals,
+)
 from custom_components.area_occupancy.data.likelihood_statistics import (
     BinaryHour,
     NumericHour,
@@ -30,10 +34,6 @@ from custom_components.area_occupancy.data.occupancy_statistics import (
 from custom_components.area_occupancy.db.correlation import (
     analyze_binary_likelihoods,
     analyze_correlation,
-)
-from custom_components.area_occupancy.db.utils import (
-    merge_with_tolerance,
-    subtract_intervals,
 )
 
 NOW = utc(2026, 11, 29, 14, 37)

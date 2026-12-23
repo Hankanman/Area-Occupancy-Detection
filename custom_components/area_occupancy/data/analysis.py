@@ -23,10 +23,6 @@ from ..const import (
     TIME_PRIOR_MAX_BOUND,
     TIME_PRIOR_MIN_BOUND,
 )
-from ..db.correlation import (
-    CORRELATION_FAILURE_ERRORS,
-    get_correlatable_entities_by_area,
-)
 from ..time_utils import ensure_utc_datetime, to_local, to_utc
 from .entity import entity_signature
 from .intervals import (
@@ -34,7 +30,9 @@ from .intervals import (
     merge_overlapping_intervals,
     observed_coverage,
 )
+from .likelihood_statistics import CORRELATION_FAILURE_ERRORS
 from .prior import DEFAULT_SLOT_MINUTES, Prior
+from .sensor_statistics import get_correlatable_entities_by_area
 from .types import ZonePriors
 
 if TYPE_CHECKING:

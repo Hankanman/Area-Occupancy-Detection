@@ -25,17 +25,26 @@ from custom_components.area_occupancy.data.analysis import (
     start_prior_analysis,
     truth_intervals,
 )
+from custom_components.area_occupancy.data.decay import Decay
+from custom_components.area_occupancy.data.entity import Entity
+from custom_components.area_occupancy.data.entity_type import EntityType, InputType
 from custom_components.area_occupancy.data.health import HealthIssueType
+from custom_components.area_occupancy.data.intervals import merge_overlapping_intervals
+from custom_components.area_occupancy.data.likelihood_statistics import (
+    CORRELATION_FAILURE_ERRORS,
+)
 from custom_components.area_occupancy.data.metrics import TickSample
 from custom_components.area_occupancy.data.occupancy_statistics import PriorsFromHours
-from custom_components.area_occupancy.db.correlation import CORRELATION_FAILURE_ERRORS
+from custom_components.area_occupancy.data.sensor_statistics import (
+    get_correlatable_entities_by_area,
+)
 from custom_components.area_occupancy.db.utils import (
     apply_motion_timeout,
     find_overlapping_motion_intervals,
     is_timestamp_occupied,
-    merge_overlapping_intervals,
     segment_interval_with_motion,
 )
+from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
@@ -1483,3 +1492,104 @@ class TestTruthIntervals:
 
     def test_no_ticks_no_truth(self) -> None:
         assert truth_intervals([], _h(1)) == []
+
+
+class TestGetCorrelatableEntitiesByArea:
+    """Test get_correlatable_entities_by_area function.
+
+    Tests discovery of entities that can be analyzed for correlation:
+    - Binary sensors (media, appliances, doors, windows)
+    - Numeric sensors (temperature, humidity, etc.)
+    - Exclusion of motion sensors (they define occupancy, not correlate with it)
+    """
+
+    @pytest.mark.parametrize(
+        (
+            "entity_id",
+            "input_type",
+            "is_binary",
+            "active_states",
+            "active_range",
+            "state_provider",
+            "description",
+        ),
+        [
+            (
+                "media_player.tv",
+                InputType.MEDIA,
+                True,
+                [STATE_ON],
+                None,
+                lambda x: STATE_ON,
+                "binary sensors",
+            ),
+            (
+                "sensor.temperature",
+                InputType.TEMPERATURE,
+                False,
+                None,
+                None,
+                lambda x: "20.0",
+                "numeric sensors",
+            ),
+        ],
+    )
+    def test_get_correlatable_entities(
+        self,
+        coordinator: AreaOccupancyCoordinator,
+        entity_id,
+        input_type,
+        is_binary,
+        active_states,
+        active_range,
+        state_provider,
+        description,
+    ):
+        """Test discovery of correlatable entities (binary and numeric)."""
+        area_name = coordinator.get_area_names()[0]
+        area = coordinator.get_area(area_name)
+
+        # Create entity type
+        entity_type = EntityType(
+            input_type=input_type,
+            weight=0.7 if is_binary else 0.1,
+            prob_given_true=0.5,
+            prob_given_false=0.5,
+            active_states=active_states,
+            active_range=active_range,
+        )
+
+        # Create entity
+        entity = Entity(
+            entity_id=entity_id,
+            type=entity_type,
+            prob_given_true=0.5,
+            prob_given_false=0.5,
+            decay=Decay(half_life=60.0),
+            state_provider=state_provider,
+            last_updated=dt_util.utcnow(),
+        )
+        area.entities.entities[entity_id] = entity
+
+        result = get_correlatable_entities_by_area(coordinator)
+
+        assert area_name in result
+        assert entity_id in result[area_name]
+        assert result[area_name][entity_id]["is_binary"] is is_binary
+        assert result[area_name][entity_id]["active_states"] == active_states
+
+    def test_get_correlatable_entities_excludes_motion(
+        self, coordinator: AreaOccupancyCoordinator
+    ):
+        """Test that motion sensors are excluded from correlatable entities."""
+        area_name = coordinator.get_area_names()[0]
+
+        # Motion sensors should not appear in correlatable entities
+        result = get_correlatable_entities_by_area(coordinator)
+
+        # Check that motion sensors are not included
+        if area_name in result:
+            for entity_id in result[area_name]:
+                entity_info = result[area_name][entity_id]
+                # Should not have motion sensors
+                assert entity_info["input_type"] != InputType.MOTION

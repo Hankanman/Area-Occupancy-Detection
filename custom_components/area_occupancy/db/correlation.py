@@ -27,12 +27,8 @@ from ..const import (
     MIN_CORRELATION_SAMPLES,
     RETENTION_RAW_NUMERIC_SAMPLES_DAYS,
 )
-from ..data.entity_type import (
-    BINARY_INPUT_TYPES,
-    NUMERIC_INPUT_TYPES,
-    CorrelationType,
-    InputType,
-)
+from ..data.entity_type import CorrelationType, InputType
+from ..data.sensor_statistics import get_correlatable_entities_by_area
 from ..time_utils import from_db_utc, to_db_utc, to_local, to_utc
 from ..utils import clamp_probability, map_binary_state_to_semantic
 from .utils import (
@@ -49,33 +45,6 @@ if TYPE_CHECKING:
     from .core import AreaOccupancyDB
 
 _LOGGER = logging.getLogger(__name__)
-
-# ``analysis_error`` strings emitted by this module to mark correlation
-# failures (as opposed to designed exclusions like ``not_analyzed`` or
-# ``motion_sensor_excluded``). Single source of truth — the pipeline
-# health monitor in ``data.health`` imports this set to compute the
-# correlation_failures ratio. Keep in sync with the literal strings
-# assigned to ``analysis_error`` in this file. ``no_correlation`` is left out:
-# the analysis ran and found that the sensor doesn't follow occupancy, which
-# is a result, not a failure (#843).
-CORRELATION_FAILURE_ERRORS: frozenset[str] = frozenset(
-    {
-        "no_occupied_intervals",
-        "no_occupied_time",
-        "no_unoccupied_time",
-        "no_occupancy_data",
-        "no_sensor_data",
-        "no_state_changes",
-        "no_active_intervals",
-        "no_active_during_occupied",
-        "no_occupied_samples",
-        "no_unoccupied_samples",
-        "insufficient_data",
-        "too_few_samples",
-        "too_few_samples_after_filtering",
-        "zero_samples_after_filtering",
-    }
-)
 
 
 class AnalysisCancelled(RuntimeError):
@@ -1690,62 +1659,6 @@ def get_correlation_for_entity(
     ) as e:
         _LOGGER.error("Error getting correlation: %s", e)
         return None
-
-
-def get_correlatable_entities_by_area(
-    coordinator: AreaOccupancyCoordinator,
-) -> dict[str, dict[str, dict[str, Any]]]:
-    """Return mapping of area_name to correlatable entities with metadata.
-
-    Args:
-        coordinator: The coordinator instance containing areas
-
-    Returns:
-        Dict mapping area_name to dict of entity_id -> {
-            'is_binary': bool,
-            'active_states': list[str] | None
-        }
-    """
-    # Binary sensors that should be analyzed. MOTION is deliberately absent
-    # from BINARY_INPUT_TYPES (it is ground truth, not a correlate), so this
-    # is exactly the analysable binary set -- shared rather than duplicated
-    # so a new binary channel is picked up here automatically.
-    binary_inputs = BINARY_INPUT_TYPES
-
-    # Numeric sensors
-    numeric_inputs = NUMERIC_INPUT_TYPES
-
-    correlatable_entities: dict[str, dict[str, dict[str, Any]]] = {}
-
-    for area_name, area in coordinator.areas.items():
-        entities_container = getattr(area.entities, "entities", {})
-        area_entities: dict[str, dict[str, Any]] = {}
-
-        for entity_id, entity in entities_container.items():
-            entity_type = getattr(entity, "type", None)
-            input_type = getattr(entity_type, "input_type", None)
-
-            if input_type in binary_inputs:
-                # Binary sensor - get active_states
-                active_states = getattr(entity_type, "active_states", None)
-                if active_states:
-                    area_entities[entity_id] = {
-                        "is_binary": True,
-                        "active_states": active_states,
-                        "input_type": input_type,
-                    }
-            elif input_type in numeric_inputs:
-                # Numeric sensor
-                area_entities[entity_id] = {
-                    "is_binary": False,
-                    "active_states": None,
-                    "input_type": input_type,
-                }
-
-        if area_entities:
-            correlatable_entities[area_name] = area_entities
-
-    return correlatable_entities
 
 
 async def _analyze_area_sensors(

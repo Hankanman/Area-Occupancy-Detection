@@ -12,7 +12,7 @@ from custom_components.area_occupancy.data.ground_truth import (
     is_pulse_like,
     pulse_like_sensors,
 )
-from custom_components.area_occupancy.db.utils import merge_overlapping_intervals
+from custom_components.area_occupancy.data.intervals import merge_overlapping_intervals
 
 T = datetime(2026, 10, 6, 12, 0, tzinfo=UTC)
 

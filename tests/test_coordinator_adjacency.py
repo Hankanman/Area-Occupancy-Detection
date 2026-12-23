@@ -13,7 +13,7 @@ from typing import Any
 from unittest.mock import patch
 
 from custom_components.area_occupancy.coordinator import AreaOccupancyCoordinator
-from custom_components.area_occupancy.db.transitions import LEVEL_2HOP_HOUR_OF_WEEK
+from custom_components.area_occupancy.data.adjacency import LEVEL_2HOP_HOUR_OF_WEEK
 from custom_components.area_occupancy.time_utils import to_local
 from homeassistant.util import dt as dt_util
 from tests.conftest import create_test_area

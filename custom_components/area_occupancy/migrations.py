@@ -31,6 +31,7 @@ from .const import (
     CONF_PERSON_SLEEP_SENSORS,
     CONF_VERSION,
     CONF_WASP_ENABLED,
+    DB_NAME,
     DEFAULT_MOTION_TIMEOUT,
     DOMAIN,
     LEGACY_DEFAULT_MOTION_TIMEOUT,
@@ -38,7 +39,6 @@ from .const import (
     RETIRED_WASP_KEYS,
     SUBENTRY_TYPE_AREA,
 )
-from .db import DB_NAME
 
 _LOGGER = logging.getLogger(__name__)
 

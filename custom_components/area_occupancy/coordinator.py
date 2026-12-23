@@ -84,7 +84,7 @@ from .const import (
     TRANSITION_SHADOW_STORE_KEY_PREFIX,
     TRANSITION_SHADOW_STORE_VERSION,
 )
-from .data.adjacency import Trajectory
+from .data.adjacency import AdjacencySnapshot, Trajectory
 from .data.analysis import run_full_analysis
 from .data.away import AwayPrior, AwayPriorState, Home, HouseholdAway, anyone_home
 from .data.config import IntegrationConfig
@@ -149,7 +149,7 @@ from .data.transition_shadow import (
     TransitionShadow,
     TransitionShadowState,
 )
-from .db.transitions import AdjacencySnapshot, load_adjacency_snapshot
+from .db.transitions import load_adjacency_snapshot
 from .time_utils import to_local
 from .utils import evidence_value, format_area_names, fusion_logit, logit, sigmoid
 
