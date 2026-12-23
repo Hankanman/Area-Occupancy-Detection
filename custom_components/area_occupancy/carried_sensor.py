@@ -7,7 +7,7 @@ each area's sensor reads from it.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, final, override
@@ -20,8 +20,9 @@ from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     ConfigEntry,
     ConfigEntryChange,
+    ConfigEntryState,
 )
-from homeassistant.const import ATTR_RESTORED, Platform
+from homeassistant.const import ATTR_RESTORED, STATE_UNAVAILABLE, Platform
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -52,7 +53,7 @@ from .data.entity_type import InputType
 from .utils import generate_entity_unique_id
 
 if TYPE_CHECKING:
-    from .area import AreaDeviceHandle
+    from .area import Area, AreaDeviceHandle
     from .coordinator import AreaOccupancyCoordinator
 
 _UNIQUE_ID_SUFFIX = "_" + NAME_CARRIED_DEVICES.lower().replace(" ", "_")
@@ -73,8 +74,12 @@ class _Reading:
 
 def _location(state: State | None) -> tuple[str | None, bool]:
     """What of an "Area" sensor's state matters here."""
-    restored = state is None or bool(state.attributes.get(ATTR_RESTORED))
-    return area_id_from_state(state), restored
+    unusable = (
+        state is None
+        or state.state == STATE_UNAVAILABLE
+        or bool(state.attributes.get(ATTR_RESTORED))
+    )
+    return area_id_from_state(state), unusable
 
 
 @final
@@ -304,7 +309,14 @@ class CarriedDevicesSensor(BinarySensorEntity):
     async def async_will_remove_from_hass(self) -> None:
         """Stop being an input of the area."""
         area = self._handle.resolve()
-        if area is not None and area.carried_entity_id == self.entity_id:
+        entry = self._handle.coordinator.config_entry
+        # Unloading saves what each input learned after this: stay in for it.
+        unloading = entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+        if (
+            not unloading
+            and area is not None
+            and area.carried_entity_id == self.entity_id
+        ):
             area.carried_entity_id = None
             area.entities.deregister_entity(self.entity_id)
         await super().async_will_remove_from_hass()
@@ -351,6 +363,32 @@ class CarriedDevicesSensor(BinarySensorEntity):
     def _changed(self) -> None:
         if self._update():
             self.async_write_ha_state()
+
+
+@callback
+def register_known_sensors(
+    hass: HomeAssistant, entry: ConfigEntry, areas: Iterable[Area]
+) -> None:
+    """Make each area's sensor an input before what it learned is restored.
+
+    The sensors themselves are only added once the platforms are set up.
+    """
+    if not entry.options.get(CONF_CARRIED_DEVICES):
+        return
+    registry = er.async_get(hass)
+    for area in areas:
+        entity_id = registry.async_get_entity_id(
+            Platform.BINARY_SENSOR,
+            DOMAIN,
+            generate_entity_unique_id(
+                entry.entry_id, area.device_info(), NAME_CARRIED_DEVICES
+            ),
+        )
+        known = registry.async_get(entity_id) if entity_id else None
+        if known is None or known.disabled:
+            continue
+        area.carried_entity_id = known.entity_id
+        area.entities.register_entity(known.entity_id, InputType.CARRIED_DEVICES)
 
 
 def carried_sensors(

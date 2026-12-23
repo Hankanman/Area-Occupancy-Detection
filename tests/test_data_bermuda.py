@@ -239,6 +239,8 @@ def test_missing_and_waiting(hass: HomeAssistant) -> None:
     hass.states.async_set(sensor, "unavailable", {"restored": True})
     assert found() == ("missing", None)
     hass.states.async_set(sensor, "unavailable")
+    assert found() == ("waiting", None)
+    hass.states.async_set(sensor, "unknown")
     assert found() == ("present", None)
 
     hass.states.async_remove(sensor)

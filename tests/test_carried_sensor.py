@@ -22,11 +22,13 @@ from custom_components.area_occupancy.coordinator import (
     _ground_truth_present,
 )
 from custom_components.area_occupancy.data.door_hold import DOOR_HOLD_CONFIRMING_TYPES
+from custom_components.area_occupancy.data.entity import entity_signature
 from custom_components.area_occupancy.data.entity_type import (
     DEFAULT_TYPES,
     GROUND_TRUTH_INPUT_TYPES,
     InputType,
 )
+from custom_components.area_occupancy.data.fusion import FusionLearner, FusionState
 from homeassistant.components.recorder import Recorder
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import CoreState, HomeAssistant
@@ -245,9 +247,10 @@ async def test_flipping_faster_than_ten_seconds_counts_nowhere(
     await wait(hass, freezer, 6)
     hass.states.async_set(sensor, "unavailable")
     await hass.async_block_till_done()
+    assert read(hass, "office")[0] == "unavailable"
     await move(hass, sensor, "office")
     await wait(hass, freezer, 6)
-    assert read(hass, "office") == ("off", 0)
+    assert read(hass, "office") == ("unknown", 0)
     # Other attributes changing don't.
     hass.states.async_set(sensor, "Office", {"area_id": "office", "distance": 2})
     await wait(hass, freezer, 5)
@@ -323,6 +326,35 @@ async def test_no_flash_after_a_restart(
     hass.bus.async_fire("homeassistant_started")
     await hass.async_block_till_done()
     assert read(hass, "office") == ("on", 1)
+    await unload(hass, entry)
+
+
+async def test_what_it_learned_survives_a_reload(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    phone, _, _ = add_device(hass, "aa", "Phone", area="office")
+    entry = make_entry(hass, [phone.id])
+    await setup(hass, entry)
+    await wait(hass, freezer, 11)
+    entity_id = carried(hass, "office")
+    office = area_of(entry, "office")
+    entity = office.entities.get_entity(entity_id)
+    entity.prob_given_true, entity.prob_given_false = 0.71, 0.13
+    learner = entry.runtime_data._fusion_learners.setdefault(  # noqa: SLF001
+        office.area_name, FusionLearner(FusionState())
+    )
+    learner.sync_entities({entity_id: entity_signature(entity)})
+    learner.state.weights[entity_id] = 0.9
+
+    for _ in range(2):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    again = area_of(entry, "office").entities.get_entity(entity_id)
+    assert again is not entity
+    assert (again.prob_given_true, again.prob_given_false) == (0.71, 0.13)
+    kept = entry.runtime_data._fusion_learners[office.area_name]  # noqa: SLF001
+    assert kept.state.weights.get(entity_id) == 0.9
     await unload(hass, entry)
 
 
