@@ -63,8 +63,9 @@ used directly.
 #### `conditioned_forecast(posterior, slot_forecast, slots_ahead, tau) -> float`
 
 Blends the live posterior into a future slot's baseline, with the evidence weight
-decaying as `exp(-slots_ahead / tau)`. Slot 0 returns the posterior unchanged;
-distant slots return the baseline untouched.
+decaying as `exp(-slots_ahead / tau)`. Slot 0 returns the posterior clamped to
+`[MIN_PRIOR, MAX_PRIOR]`; a non-positive `tau` (no persistence) or a distant slot
+returns the baseline untouched.
 
 #### `slots_ahead_of(day, slot, now_day, now_slot, slots_per_day) -> int`
 
@@ -97,7 +98,11 @@ observation window, and a prior plus week count per slot.
   busiest member (and the weakest member's `data_points`), a lower bound on
   "anyone".
 
-Returns `None` when there are no members.
+Returns `None` when there are no members. The response has the same keys as an
+area payload, plus `name`, `aggregate` and `members`; `global_prior` is the
+zone's own empirical prior (`null` before the first analysis), while
+`threshold` and `tau_slots` are `null` — a zone has no threshold of its own and
+each member keeps its own persistence.
 
 ## The maths, end to end
 
@@ -183,8 +188,9 @@ slots[k] = sigmoid( w · logit(posterior) + (1 - w) · logit(baseline[k]) )
 ```
 
 At `k = 0` the result is the posterior itself, so `slots[current_slot]` equals the
-area's `occupancy_probability` sensor exactly — which is what lets a consumer treat
-this one series as its only source instead of reconciling two.
+area's `occupancy_probability` sensor up to rounding to four decimal places —
+which is what lets a consumer treat this one series as its only source instead of
+reconciling two.
 
 It cuts both ways, which matters more than the obvious direction: a room that just
 emptied reads *below* its habit, so a controller does not pre-heat for a routine
@@ -214,10 +220,14 @@ bedroom does not. So it is remapped monotonically onto a plausible persistence
 range:
 
 ```text
-tau = clamp(half_life / 600, 0.5, 3.0)   # slots, at 60-minute resolution
+tau_hours = clamp(half_life / 600, 0.5, 3.0)   # hours
+tau_slots = tau_hours * 60 / slot_minutes
 ```
 
-giving passageway 0.5, working 1.0, sleeping 2.0. This is a heuristic, not a
+giving passageway 0.5, working 1.0, sleeping 2.0 slots at the default hourly
+resolution — and 2.0, 4.0, 8.0 at 15-minute slots. The clamp bounds *hours*
+before the slot conversion, so a room keeps the same physical persistence at any
+resolution instead of shrinking as slots get finer. This is a heuristic, not a
 measurement, and it is deliberately visible: `tau_slots` is echoed in the service
 response so a consumer can see what was assumed. Learning `tau` per area from the
 median occupied-run length — data the integration already has — is the principled
@@ -243,8 +253,12 @@ areas:
     data_points:    { "6,21": 4,      "6,22": 4,      ... }  # weeks of evidence; 0 = unlearned
   Piano Terra:
     area_id: piano_terra
+    name: Piano Terra
     aggregate: true
     members: [salotto, cucina, sala_da_pranzo]
+    global_prior: 0.0831     # the zone's own prior; null before the first analysis
+    threshold: null          # a zone has no threshold of its own
+    tau_slots: null          # each member keeps its own persistence
     ...
 ```
 
