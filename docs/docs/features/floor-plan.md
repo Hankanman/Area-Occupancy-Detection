@@ -332,7 +332,7 @@ These figures come from simulated homes with made-up noise in the distances, **n
 
 **A circle is shown more often than the "gives an answer" column says**, because it is kept for up to 30 seconds: for a simulated phone lying still in a 4 × 4 m room it was on screen 43–82% of the time, against 21–56% without keeping.
 
-With receivers spread through a home as usual, a fresh answer is mostly not to be had. When there is one, its centre is typically about 1 m out: about 0.4 m better than guessing the room's centre, though the bad cases are no better, and about a third of answers are worse than the centre. Only several receivers in the same room clearly help. `scripts/simulate_plan_position.py` reproduces the figures.
+With receivers spread through a home as usual, a fresh answer is mostly not to be had. When there is one, its centre is typically about 1 m out: about 0.4 m better than guessing the room's centre, though the bad cases are no better, and about a third of answers are worse than the centre. Only several receivers in the same room clearly help. `scripts/simulate_plan_position.py` reproduces the table; how often a kept circle shows was measured separately.
 
 ### Tap and hold
 

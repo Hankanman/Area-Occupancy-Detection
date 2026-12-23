@@ -459,19 +459,27 @@ async def test_one_devices_trouble_leaves_the_others_circles(
     ]
 
 
-async def test_permission_withdrawn_during_the_wait_sends_nothing(
+@pytest.mark.parametrize("gone", ["permission", "tick", "AOD"])
+async def test_what_goes_during_the_wait_is_not_sent(
     hass: HomeAssistant,
     home: Home,
     freezer: FrozenDateTimeFactory,
     monkeypatch: pytest.MonkeyPatch,
+    gone: str,
 ) -> None:
     await home.build()
     connection = await _subscribe(hass, may_read=True)
+    coordinator = hass.data[DOMAIN]
     real = panel_position._async_shared  # noqa: SLF001
 
     async def withdrawn(*args: Any) -> Any:
         rows = await real(*args)
-        connection.user.permissions.check_entity.return_value = False
+        if gone == "permission":
+            connection.user.permissions.check_entity.return_value = False
+        elif gone == "tick":
+            coordinator.config_entry.options = {CONF_CARRIED_DEVICES: []}
+        else:
+            del hass.data[DOMAIN]
         return rows
 
     monkeypatch.setattr(panel_position, "_async_shared", withdrawn)
@@ -479,6 +487,27 @@ async def test_permission_withdrawn_during_the_wait_sends_nothing(
     await _later(hass, freezer)
     assert [len(p) for p in _pushed(connection)] == [1, 0]
     connection.subscriptions[7]()
+    hass.data[DOMAIN] = coordinator
+
+
+async def test_a_circle_that_runs_out_during_the_maths_is_dropped(
+    hass: HomeAssistant,
+    home: Home,
+    freezer: FrozenDateTimeFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await home.build()
+    memory = Memory()
+    devices = carried_device_candidates(hass)
+    assert await async_positions(hass, devices, memory)
+    freezer.tick(timedelta(seconds=HOLD - 1))
+    home.distances(at=(3.0, 3.0))
+
+    def slow(*_: Any) -> None:
+        freezer.tick(timedelta(seconds=2))
+
+    monkeypatch.setattr(panel_position, "estimate", slow)
+    assert await async_positions(hass, devices, memory) == []
 
 
 async def test_a_run_out_circle_does_not_start_the_next_leniently(

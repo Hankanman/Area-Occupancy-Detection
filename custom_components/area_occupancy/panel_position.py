@@ -88,7 +88,8 @@ class Memory:
         if found:
             self.held[device_id] = (place, found, now)
             return found
-        if held:
+        # Asked again: the maths may have waited its turn.
+        if held and hass.loop.time() - held[2] <= HOLD:
             return held[1]
         _ = self.held.pop(device_id, None)
         return None
@@ -246,6 +247,14 @@ _POSITIONS_SCHEMA: VolDictType = {
 }
 
 
+def _ticked(hass: HomeAssistant) -> list[str]:
+    """The carried devices ticked now; none while AOD is unloaded."""
+    coordinator: AreaOccupancyCoordinator | None = hass.data.get(DOMAIN)
+    if coordinator is None:
+        return []
+    return coordinator.config_entry.options.get(CONF_CARRIED_DEVICES, [])
+
+
 @websocket_command(_POSITIONS_SCHEMA)
 @callback
 def ws_positions(
@@ -274,17 +283,20 @@ def ws_positions(
                 _ = hass.data.pop(_SHARED, None)
                 found = []
             else:
-                ticked = coordinator.config_entry.options.get(CONF_CARRIED_DEVICES, [])
+                ticked = _ticked(hass)
                 rows = []
                 if ticked:
                     rows = await _async_shared(hass, coordinator, ticked)
                 else:
                     _ = hass.data.pop(_SHARED, None)
-                # Asked after the wait: permission may have gone during it.
+                # Asked after the wait: permission, the tick or AOD itself may
+                # have gone during it.
+                still = _ticked(hass)
                 found = [
                     row
                     for sensor, row in rows
-                    if connection.user.permissions.check_entity(sensor, POLICY_READ)
+                    if row["device_id"] in still
+                    and connection.user.permissions.check_entity(sensor, POLICY_READ)
                 ]
         except Exception as err:  # noqa: BLE001 - a rough extra must not spam the log
             _LOGGER.debug("Positions failed: %s", err)
