@@ -1,4 +1,4 @@
-"""A real setup, learning, then a reload or restart: nothing learned is lost."""
+"""A real setup: nothing learned is lost by a reload or restart, and AOD listens."""
 
 from datetime import timedelta
 from typing import Any
@@ -7,11 +7,16 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.area_occupancy.binary_sensor import SleepPresenceSensor
 from custom_components.area_occupancy.const import (
     CONF_AREA_ID,
     CONF_CLOSED_DOOR_HOLD,
     CONF_DOOR_SENSORS,
     CONF_MOTION_SENSORS,
+    CONF_PEOPLE,
+    CONF_PERSON_ENTITY,
+    CONF_PERSON_SLEEP_AREA,
+    CONF_PERSON_SLEEP_SENSORS,
     CONF_VERSION,
     DOMAIN,
     SENSOR_HEALTH_IGNORE_STORE_KEY,
@@ -343,3 +348,41 @@ async def test_a_crash_while_carrying_over_loses_nothing(
         assert coordinator.accuracy_days_for(name)["2026-12-01"].samples == marker
         assert coordinator.fusion_learner_for(name).state.samples == marker
     coordinator._cancel_timers_and_listeners()
+
+
+async def test_a_room_reacts_as_soon_as_its_sleeping_sensor_changes(
+    recorder_mock: Recorder,
+    enable_custom_integrations: None,
+    hass: HomeAssistant,
+    no_analysis: None,
+) -> None:
+    """The sensor registers after AOD first lists what it listens to (#1081)."""
+    (bedroom,), entry = _house(hass, "Bedroom")
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            CONF_PEOPLE: [
+                {
+                    CONF_PERSON_ENTITY: "person.sam",
+                    CONF_PERSON_SLEEP_AREA: bedroom,
+                    CONF_PERSON_SLEEP_SENSORS: ["binary_sensor.in_bed"],
+                }
+            ]
+        },
+    )
+    hass.states.async_set("person.sam", "home")
+    hass.states.async_set("binary_sensor.in_bed", "off")
+    with patch.object(SleepPresenceSensor, "_in_sleep_window", return_value=True):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        coordinator = entry.runtime_data
+        (name,) = coordinator.areas
+        awake = coordinator.data[name]["probability"]
+
+        hass.states.async_set("binary_sensor.in_bed", "on")
+        await hass.async_block_till_done()
+
+        assert hass.states.get(coordinator.areas[name].sleep_entity_id).state == "on"
+        assert coordinator.data[name]["probability"] > awake
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
