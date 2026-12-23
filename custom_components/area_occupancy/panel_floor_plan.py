@@ -26,6 +26,7 @@ from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
     config_validation as cv,
+    device_registry as dr,
     floor_registry as fr,
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -34,11 +35,13 @@ from homeassistant.helpers.typing import VolDictType
 
 from .const import (
     ALL_AREAS_IDENTIFIER,
+    CONF_CARRIED_DEVICES,
     DOMAIN,
     FLOOR_PLAN_STORE_KEY,
     FLOOR_PLAN_STORE_VERSION,
     SIGNAL_PLAN_SAVED,
 )
+from .data.bermuda import carried_device_candidates
 from .data.external_plan import (
     TOOLS,
     ExternalPlan,
@@ -402,6 +405,40 @@ def floor_plan(
     }
 
 
+def _carried(
+    hass: HomeAssistant, coordinator: AreaOccupancyCoordinator
+) -> list[dict[str, Any]]:
+    """The ticked carried devices, for the page to follow by their states (#1076).
+
+    Only what any user of the page can read already: each device's name, its
+    "Area" sensor and whose tracker it uses. Where it is now stays in that
+    sensor's state. Empty without a tick or without Bermuda.
+    """
+    ticked: list[str] = coordinator.config_entry.options.get(CONF_CARRIED_DEVICES, [])
+    if not ticked or not (candidates := carried_device_candidates(hass)):
+        return []
+    found = {device.device_id: device for device in candidates}
+    registry = dr.async_get(hass)
+    rows: list[dict[str, Any]] = []
+    for device_id in ticked:
+        if device := found.get(device_id):
+            name, sensor, people = device.name, device.area_sensor, list(device.people)
+        else:
+            # Bermuda no longer has it: listed as not found.
+            entry = registry.async_get(device_id)
+            name = (entry and (entry.name_by_user or entry.name)) or ""
+            sensor, people = None, []
+        rows.append(
+            {
+                "device_id": device_id,
+                "name": name,
+                "area_sensor": sensor,
+                "people": people,
+            }
+        )
+    return sorted(rows, key=lambda row: (row["name"].casefold(), row["device_id"]))
+
+
 def _other_areas(
     hass: HomeAssistant,
     coordinator: AreaOccupancyCoordinator,
@@ -490,6 +527,8 @@ async def ws_floor_plan(
     if external.tool is not None and external.building is not None:
         source = external.tool.source
         result = floor_plan(hass, coordinator, {}, []) | reasons
+        if carried := _carried(hass, coordinator):
+            result["carried"] = carried
         result["building"] = _named_by_ha(hass, for_page(external.building))
         result["placements"] = placements_view(hass, external.building, source=source)
         result["source"] = source
@@ -515,6 +554,8 @@ async def ws_floor_plan(
         result["areas_removed"] = True
     result["placements"] = placements_view(hass, building)
     result["source"] = "aod"
+    if carried := _carried(hass, coordinator):
+        result["carried"] = carried
     # Where the sketch must draw no door: a person has settled it (#1013).
     if decided := decided_doors(building):
         result["decided_doors"] = decided

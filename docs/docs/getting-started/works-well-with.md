@@ -88,6 +88,8 @@ Each room then gets a [Carried devices](../features/entities.md#primary-entities
 - It counts for as much as a custom sensor (weight 0.40), far less than motion, and doesn't teach AOD when the room is in use.
 - It is never evidence that a room is empty. When it is off, or unavailable because Bermuda is, it adds nothing.
 
+The [floor plan](../features/floor-plan.md#carried-devices) also shows each ticked device in the room it's in.
+
 **A phone isn't a person.** It stays on the desk when its owner leaves. Tick only what people carry: a tag on keys, a pet or a suitcase says nothing about whether somebody is in the room.
 
 **Who is probably there.** Where a ticked device's tracker is one of a [person](https://www.home-assistant.io/integrations/person/)'s trackers, the sensor's `people_here` attribute names them while the room is occupied, and the Occupancy page says "Probably Alex". It means probably, not certainly: it follows the device, not the person. People without a tracked device are never named or guessed, so an empty list doesn't mean nobody is there. It doesn't change the occupancy probability. For example, to light a desk lamp when Alex is probably in the office:

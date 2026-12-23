@@ -1,5 +1,6 @@
 // The drawn plan (#970): the stored plan to scale, built up in layers.
 
+import { carriedLayer, carriedNote, focusedCarried } from "./floor-plan-carried.js";
 import { coverageLegend } from "./floor-plan-coverage.js";
 import { floorView, floorsUpdate, focusedTab, hideElsewhere, revealFloor } from "./floor-plan-floors.js";
 import { paint, seeInSide, uncover } from "./floor-plan-frame.js";
@@ -51,7 +52,7 @@ export function renderDrawn(el) {
   // `_owed`: focus sent somewhere that couldn't take it yet. Devices keep it
   // in the plain view too, where they're buttons (#937).
   const due = editing ? DRAWN_LAYERS.map((layer) => layer.focus?.(el)).find(Boolean) : null;
-  const focusAfter = typed ? null : due ?? el._focusAfter ?? focusedTab(el) ?? (editing ? (focusedHandle(el) ?? el._owed) : (focusedDevice(el) ?? (el.devices ? el._owed : null)));
+  const focusAfter = typed ? null : due ?? el._focusAfter ?? focusedTab(el) ?? (editing ? (focusedHandle(el) ?? el._owed) : (focusedDevice(el) ?? focusedCarried(el) ?? (el.devices ? el._owed : null)));
   el._focusAfter = null;
   // The room and the opening being edited, as they're being drawn.
   const shaped = el._outlinePoints
@@ -183,7 +184,7 @@ export function renderDrawn(el) {
     view: `<div class="floor-view">${shown.tabs}<div class="floors">${html.join("")}</div></div>`,
     // A refusal's reason heads what's picked, and sticks in view.
     mid: (editing ? `<div class="note" role="status">${escape(el._note || "")}</div>` : "") + bar + beside + foot,
-    foot: offplan + key,
+    foot: offplan + carriedNote(el) + key,
   });
   el._fit();
   drawnUpdate(el);
@@ -368,7 +369,7 @@ const belowLayer = {
  * using them in the plain view (#937) is the layer over that. A room being
  * drawn (#942) is last, to take each press.
  */
-export const DRAWN_LAYERS = [pictureLayer, osmLayer, groundLayer, wallsLayer, roomsLayer, belowLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, osmMoveLayer, traceLayer];
+export const DRAWN_LAYERS = [pictureLayer, osmLayer, groundLayer, wallsLayer, roomsLayer, belowLayer, openingsLayer, outlineLayer, openingEditLayer, roomEditLayer, resketchLayer, pictureEditLayer, placementsLayer, liveLayer, carriedLayer, osmMoveLayer, traceLayer];
 
 /** Offer an event to the layers, the top one first. True when one took it. */
 export function drawnEvent(el, type, event) {
