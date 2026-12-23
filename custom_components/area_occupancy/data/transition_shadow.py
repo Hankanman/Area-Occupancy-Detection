@@ -21,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import math
-from typing import Any, cast
+from typing import Any, Final, cast
 
 from ..const import (
     ADJACENCY_RECENCY_HALF_LIFE_DAYS,
@@ -29,6 +29,10 @@ from ..const import (
     ADJACENCY_TRANSITION_WINDOW_S,
 )
 from ..time_utils import ensure_utc_datetime, to_local
+
+#: Starts the key of an area that isn't configured. No area name has it, so
+#: its counts never merge with those of an area named like its id (#1052).
+UNCONFIGURED: Final = "\0"
 
 # A conditional next-room share needs this much decayed count behind it
 # before it is compared (a single walk-through is not a distribution).

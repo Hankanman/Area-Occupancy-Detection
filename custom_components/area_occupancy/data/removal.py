@@ -35,6 +35,7 @@ from .house_context import HOUSE_STATISTICS_KEY, house_statistic_ids
 from .prior_statistics import recorder_ready, zone_statistics_keys
 from .sensor_statistics import statistic_ids as sensor_statistic_ids
 from .statistics_store import KINDS, async_recorder_settled, clear_series, statistic_id
+from .transition_shadow import UNCONFIGURED
 
 if TYPE_CHECKING:
     from ..coordinator import AreaOccupancyCoordinator
@@ -45,7 +46,7 @@ STORE_VERSION: Final = 1
 STORE_KEY_PREFIX: Final = f"{DOMAIN}.removed"
 REMOVED_GRACE_DAYS: Final = 7
 # A count starts over after a longer gap between sightings than this.
-REMOVED_MAX_GAP_DAYS: Final = 2
+REMOVED_MAX_GAP_DAYS: Final = 3  # a home or office off over a weekend
 
 
 def _entity_ids(area_data: object) -> list[str]:
@@ -193,7 +194,9 @@ async def async_sweep_removed(coordinator: AreaOccupancyCoordinator) -> None:
     orphans = existing - wanted
     orphans |= {
         f"transitions:{key}"
-        for key in shadow.areas() - configured - set(coordinator.areas)
+        for key in shadow.areas()
+        if key.startswith(UNCONFIGURED)
+        and key.removeprefix(UNCONFIGURED) not in configured
     }
 
     marks = _marks(stored)
@@ -223,7 +226,7 @@ async def async_sweep_removed(coordinator: AreaOccupancyCoordinator) -> None:
     if due:
         _LOGGER.info(
             "Deleted what was left of removed areas and sensors: %s",
-            ", ".join(sorted(due)),
+            ", ".join(sorted(due)).replace(UNCONFIGURED, ""),
         )
     if waiting != stored and (waiting or stored is not None):
         await store.async_save(waiting)

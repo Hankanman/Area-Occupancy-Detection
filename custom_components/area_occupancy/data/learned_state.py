@@ -322,6 +322,10 @@ class LearnedState:
         self.migrated: bool = False
         # statistics key -> saved area
         self.areas: dict[str, dict[str, Any]] = {}
+        # statistics key -> name when Stores were still keyed by name (#1052).
+        # Set once and never updated, so a Store that couldn't be rewritten
+        # is matched however often areas are renamed afterwards.
+        self.legacy_names: dict[str, str] = {}
         self.loaded: bool = False
 
     async def async_load(self) -> None:
@@ -338,11 +342,23 @@ class LearnedState:
             if isinstance(areas, dict)
             else {}
         )
+        legacy = stored.get("legacy_names")
+        self.legacy_names = (
+            {str(k): str(v) for k, v in cast("dict[object, object]", legacy).items()}
+            if isinstance(legacy, dict)
+            else {}
+        )
         self.loaded = bool(stored)
 
     async def async_save(self) -> None:
         """Write the Store."""
-        await self._store.async_save({"migrated": self.migrated, "areas": self.areas})
+        await self._store.async_save(
+            {
+                "migrated": self.migrated,
+                "areas": self.areas,
+                "legacy_names": self.legacy_names,
+            }
+        )
 
     async def async_remove(self) -> None:
         """Delete the Store (the entry was removed)."""

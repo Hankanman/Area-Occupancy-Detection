@@ -85,7 +85,8 @@ Assistant keeps it, including two areas swapping names.
 history) by area name. They are carried over at the first start: the learned
 state records the name each area had when it was last saved, so this also
 works for a rename made while Home Assistant was off, or one not yet
-followed by a restart. It can't recover what an earlier release had already
+followed by a restart. Those names are kept, so a Store that couldn't be
+rewritten at the time is still matched at a later start. It can't recover what an earlier release had already
 dropped, that is, after a rename followed by a restart on 2026.12.x.
 
 Going back to 2026.12.x is safe but loses that learning: it reads those
@@ -105,7 +106,7 @@ from Home Assistant's area registry.
   running area uses (those left by earlier releases included) are marked
   with the day. They are deleted once they have been seen unused on more
   than **seven separate days**, so a clock that jumps can't delete anything
-  early. After more than two days without a sighting (AOD not running, or
+  early. After more than three days without a sighting (AOD not running, or
   its analyses failing) the count starts again. A removed area's area
   transitions go with them.
 - **Added back before then**, a sensor carries on from its history, and so

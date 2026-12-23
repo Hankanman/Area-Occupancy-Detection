@@ -1,6 +1,7 @@
 """Removing and renaming areas and sensors, and what was learned (#1052)."""
 
 from datetime import timedelta
+from types import MappingProxyType
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -73,8 +74,10 @@ from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
     get_metadata,
 )
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, floor_registry as fr
+from homeassistant.helpers.storage import Store
 
 # ruff: noqa: SLF001
 
@@ -144,6 +147,21 @@ def _entry(hass: HomeAssistant, areas: list[dict[str, Any]]) -> MockConfigEntry:
     )
     entry.add_to_hass(hass)
     return entry
+
+
+def _running(hass: HomeAssistant, entry: MockConfigEntry) -> AreaOccupancyCoordinator:
+    """A coordinator with its areas loaded: without any, nothing is swept."""
+    coordinator = AreaOccupancyCoordinator(hass, entry)
+    coordinator._load_areas_from_config()
+    assert coordinator.areas
+    return coordinator
+
+
+def _marks(
+    hass_storage: dict[str, Any], entry: MockConfigEntry
+) -> dict[str, list[str]]:
+    """What the sweep has seen unused, and on which days."""
+    return hass_storage.get(f"{DOMAIN}.removed.{entry.entry_id}", {}).get("data", {})
 
 
 # --- Removing ---
@@ -235,8 +253,7 @@ async def test_removed_things_are_deleted_after_a_week(
 ) -> None:
     freezer.move_to("2026-12-01 12:00:00+00:00")
     entry = _entry(hass, [_hall_config(house, "binary_sensor.door")])
-    coordinator = AreaOccupancyCoordinator(hass, entry)
-    coordinator._load_areas_from_config()
+    coordinator = _running(hass, entry)
     wanted, orphans = _series_ids(house)
     _write(hass, *wanted, *orphans)
     # Someone else's, with a look-alike id.
@@ -246,8 +263,8 @@ async def test_removed_things_are_deleted_after_a_week(
         [{"start": utc(2026, 11, 1, 10), "state": 1.0, "sum": 1.0}],
     )
     coordinator.transition_shadow.state.counts = {
-        "Hall|": {1: {house["loft"]: 2.0, "Hall": 1.0}},
-        f"{house['loft']}|": {1: {"Hall": 2.0}},
+        "Hall|": {1: {f"\0{house['loft']}": 2.0, "Hall": 1.0}},
+        f"\0{house['loft']}|": {1: {"Hall": 2.0}},
     }
     hass_storage[TAGS_STORE_KEY] = {
         "version": 1,
@@ -289,20 +306,24 @@ async def test_removed_things_are_deleted_after_a_week(
 async def test_a_wrong_clock_does_not_use_up_the_wait(
     recorder_mock: Recorder,
     hass: HomeAssistant,
+    hass_storage: dict[str, Any],
     house: dict[str, str],
     freezer: FrozenDateTimeFactory,
     jump: timedelta,
 ) -> None:
     freezer.move_to("2026-12-01 12:00:00+00:00")
     entry = _entry(hass, [_hall_config(house)])
-    coordinator = AreaOccupancyCoordinator(hass, entry)
+    coordinator = _running(hass, entry)
     door = _sensor(house["hall"], "binary_sensor.door")
     _write(hass, door)
 
     await _analyse(coordinator)
+    assert _marks(hass_storage, entry) == {door: ["2026-12-01"]}
     freezer.tick(jump)
     for _ in range(10):
         await _analyse(coordinator)
+    # However often it ran, that was one day.
+    assert len(_marks(hass_storage, entry)[door]) == 1
     freezer.tick(-jump)
     await _analyse(coordinator)
 
@@ -312,12 +333,13 @@ async def test_a_wrong_clock_does_not_use_up_the_wait(
 async def test_a_sensor_added_back_in_time_keeps_its_history(
     recorder_mock: Recorder,
     hass: HomeAssistant,
+    hass_storage: dict[str, Any],
     house: dict[str, str],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to("2026-12-01 12:00:00+00:00")
     entry = _entry(hass, [_hall_config(house)])
-    coordinator = AreaOccupancyCoordinator(hass, entry)
+    coordinator = _running(hass, entry)
     door = _sensor(house["hall"], "binary_sensor.door")
     _write(hass, door)
 
@@ -328,29 +350,49 @@ async def test_a_sensor_added_back_in_time_keeps_its_history(
         )
 
     await _days(coordinator, freezer, 5)
+    assert len(_marks(hass_storage, entry)[door]) == 5
     configure("binary_sensor.door")
     await _days(coordinator, freezer, 1)
+    assert door not in _marks(hass_storage, entry)
     # Removed again much later: its count starts over.
     configure()
     await _days(coordinator, freezer, 7)
 
+    assert len(_marks(hass_storage, entry)[door]) == 7
     assert door in await _ids(hass)
 
 
 async def test_nothing_is_deleted_while_an_area_is_missing_from_the_registry(
     recorder_mock: Recorder,
     hass: HomeAssistant,
+    hass_storage: dict[str, Any],
     house: dict[str, str],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to("2026-12-01 12:00:00+00:00")
-    entry = _entry(hass, [{CONF_AREA_ID: "not_loaded_yet"}])
-    coordinator = AreaOccupancyCoordinator(hass, entry)
-    zone = object_id(f"zone_floor_{house['up']}", "observed_time")
-    _write(hass, zone)
+    entry = _entry(hass, [_hall_config(house)])
+    coordinator = _running(hass, entry)
+    gone = _sensor(house["hall"], "binary_sensor.gone")
+    _write(hass, gone)
+    await _analyse(coordinator)
+    marked = _marks(hass_storage, entry)
+    assert list(marked) == [gone]
+
+    # A second configured area the registry doesn't have, beside a running one.
+    hass.config_entries.async_add_subentry(
+        entry,
+        ConfigSubentry(
+            data=MappingProxyType({CONF_AREA_ID: "not_loaded_yet"}),
+            subentry_type=SUBENTRY_TYPE_AREA,
+            title="Not loaded yet",
+            unique_id="not_loaded_yet",
+        ),
+    )
+    freezer.tick(timedelta(days=1))
     await _days(coordinator, freezer, 10)
 
-    assert zone in await _ids(hass)
+    assert _marks(hass_storage, entry) == marked
+    assert gone in await _ids(hass)
 
 
 async def test_removing_aod_deletes_its_statistics_and_keeps_hand_made_things(
@@ -473,8 +515,7 @@ async def test_nothing_is_deleted_with_no_area_configured(
 ) -> None:
     freezer.move_to("2026-12-01 12:00:00+00:00")
     entry = _entry(hass, [_hall_config(house)])
-    coordinator = AreaOccupancyCoordinator(hass, entry)
-    coordinator._load_areas_from_config()
+    coordinator = _running(hass, entry)
     door = _sensor(house["hall"], "binary_sensor.door")
     _write(hass, door)
     hass.config_entries.async_remove_subentry(entry, next(iter(entry.subentries)))
@@ -515,8 +556,7 @@ async def test_a_sensor_added_back_while_the_sweep_waits_is_kept(
 ) -> None:
     freezer.move_to("2026-12-01 12:00:00+00:00")
     entry = _entry(hass, [_hall_config(house)])
-    coordinator = AreaOccupancyCoordinator(hass, entry)
-    coordinator._load_areas_from_config()
+    coordinator = _running(hass, entry)
     door = _sensor(house["hall"], "binary_sensor.door")
     _write(hass, door)
     await _days(coordinator, freezer, 7)
@@ -549,8 +589,7 @@ async def test_a_marks_file_of_the_wrong_shape_is_ignored(
     stored: Any,
 ) -> None:
     entry = _entry(hass, [_hall_config(house)])
-    coordinator = AreaOccupancyCoordinator(hass, entry)
-    coordinator._load_areas_from_config()
+    coordinator = _running(hass, entry)
     door = _sensor(house["hall"], "binary_sensor.door")
     _write(hass, door)
     key = f"{DOMAIN}.removed.{entry.entry_id}"
@@ -559,6 +598,56 @@ async def test_a_marks_file_of_the_wrong_shape_is_ignored(
     await removal.async_sweep_removed(coordinator)
 
     assert list(hass_storage[key]["data"]) == [door]
+
+
+@pytest.mark.parametrize(("off_for", "deleted"), [(3, True), (4, False)])
+async def test_a_weekend_off_does_not_restart_the_count(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    house: dict[str, str],
+    freezer: FrozenDateTimeFactory,
+    off_for: int,
+    deleted: bool,
+) -> None:
+    freezer.move_to("2026-12-01 12:00:00+00:00")
+    entry = _entry(hass, [_hall_config(house)])
+    coordinator = _running(hass, entry)
+    door = _sensor(house["hall"], "binary_sensor.door")
+    _write(hass, door)
+    await _days(coordinator, freezer, 7)
+    freezer.tick(timedelta(days=off_for - 1))
+
+    await _analyse(coordinator)
+
+    assert (door not in await _ids(hass)) is deleted
+
+
+@pytest.mark.parametrize("why", ["stopping", "unloaded"])
+async def test_a_sweep_overtaken_by_an_unload_does_nothing(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    house: dict[str, str],
+    why: str,
+) -> None:
+    entry = _entry(hass, [_hall_config(house)])
+    coordinator = _running(hass, entry)
+    _write(hass, _sensor(house["hall"], "binary_sensor.door"))
+    if why == "stopping":
+        coordinator._stop_requested = True
+    else:
+        coordinator.areas.clear()
+
+    await removal.async_sweep_removed(coordinator)
+
+    assert not _marks(hass_storage, entry)
+
+
+def test_nothing_is_seeded_without_areas(hass: HomeAssistant) -> None:
+    coordinator = AreaOccupancyCoordinator(hass, _entry(hass, []))
+    coordinator.transition_shadow.state.seeded = True
+
+    assert not coordinator.statistics_seeded()
 
 
 async def test_old_sightings_do_not_count(
@@ -570,8 +659,7 @@ async def test_old_sightings_do_not_count(
     """Analyses failing for weeks: it may have come and gone meanwhile."""
     freezer.move_to("2026-12-01 12:00:00+00:00")
     entry = _entry(hass, [_hall_config(house)])
-    coordinator = AreaOccupancyCoordinator(hass, entry)
-    coordinator._load_areas_from_config()
+    coordinator = _running(hass, entry)
     door = _sensor(house["hall"], "binary_sensor.door")
     _write(hass, door)
     await _days(coordinator, freezer, 7)
@@ -717,4 +805,124 @@ async def test_learning_follows_renames_from_name_keyed_files(
     assert _read(coordinator, "Library") == _expected(1)
     assert _read(coordinator, b) == _expected(2)
     assert coordinator.transition_shadow.state.counts["Library|"] == {5: {b: 3.0}}
+    await coordinator.async_shutdown()
+
+
+def _put(
+    hass_storage: dict[str, Any],
+    entry: MockConfigEntry,
+    kind: str,
+    data: dict[str, Any],
+    version: int = 1,
+) -> None:
+    key = f"{DOMAIN}.{kind}.{entry.entry_id}"
+    hass_storage[key] = {"version": version, "key": key, "data": data}
+
+
+async def test_a_removed_areas_id_and_an_areas_name_stay_apart(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """A removed area's id is "office", which another area is now called."""
+    registry = ar.async_get(hass)
+    den = registry.async_create("Den").id
+    registry.async_update(den, name="office")
+    entry = _entry(hass, [{CONF_AREA_ID: den}])
+    counts = {f"{den}|": {"5": {"office": 3.0, den: 1.0}}, "office|": {"5": {den: 2.0}}}
+    _put(
+        hass_storage,
+        entry,
+        "transition_shadow",
+        {
+            **TransitionShadowState(seeded=True).to_dict(),
+            "counts": counts,
+            "_keyed_by": "statistics_key",
+        },
+    )
+
+    coordinator = await _start(hass, entry)
+    expected = {
+        "office|": {5: {"\0office": 3.0, "office": 1.0}},
+        "\0office|": {5: {"office": 2.0}},
+    }
+    assert coordinator.transition_shadow.state.counts == expected
+    await coordinator.async_shutdown()
+    coordinator = await _start(hass, entry)
+    assert coordinator.transition_shadow.state.counts == expected
+    coordinator.transition_shadow.forget_area("\0office")
+    assert coordinator.transition_shadow.state.counts == {
+        "office|": {5: {"office": 1.0}}
+    }
+    await coordinator.async_shutdown()
+
+
+async def test_a_transition_name_no_area_has_waits_for_the_sweep(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    den = ar.async_get(hass).async_create("Den").id
+    entry = _entry(hass, [{CONF_AREA_ID: den}])
+    _put(
+        hass_storage,
+        entry,
+        "transition_shadow",
+        TransitionShadowState(counts={"Den|": {5: {"Cellar": 3.0}}}).to_dict(),
+    )
+
+    coordinator = await _start(hass, entry)
+    await coordinator.async_shutdown()
+    coordinator = await _start(hass, entry)
+
+    assert coordinator.transition_shadow.state.counts == {
+        "Den|": {5: {"\0?Cellar": 3.0}}
+    }
+    saved = hass_storage[f"{DOMAIN}.transition_shadow.{entry.entry_id}"]["data"]
+    assert saved["counts"][f"{den}|"] == {"5": {"\0?Cellar": 3.0}}
+    # A name that was never marked is not written under the keyed-by-id marker.
+    coordinator.transition_shadow.state.counts["Den|"][5]["Stray"] = 1.0
+    await coordinator.async_save_transition_shadow()
+    saved = hass_storage[f"{DOMAIN}.transition_shadow.{entry.entry_id}"]["data"]
+    assert saved["counts"][f"{den}|"] == {"5": {"\0?Cellar": 3.0}}
+    await coordinator.async_shutdown()
+
+
+@pytest.mark.parametrize("failure", ["raises", "silent"])
+async def test_a_store_that_cannot_be_rewritten_keeps_its_old_names(
+    hass: HomeAssistant, hass_storage: dict[str, Any], failure: str
+) -> None:
+    """Renamed before upgrading; Home Assistant may only log a failed write."""
+    registry = ar.async_get(hass)
+    office = registry.async_create("Office").id
+    registry.async_update(office, name="Study")
+    entry = _entry(hass, [{CONF_AREA_ID: office}])
+    _put(
+        hass_storage,
+        entry,
+        "learned_state",
+        {"migrated": True, "areas": {office: {"name": "Office"}}},
+    )
+    for kind, data in _learned(1).items():
+        _put(
+            hass_storage,
+            entry,
+            kind,
+            {"Office": data},
+            2 if kind == "accuracy" else 1,
+        )
+    real = Store.async_save
+
+    async def unwritable(store: Store[Any], data: Any) -> None:
+        if store.key != f"{DOMAIN}.learned_fusion.{entry.entry_id}":
+            await real(store, data)
+        elif failure == "raises":
+            raise OSError("read only")
+
+    with patch.object(Store, "async_save", unwritable):
+        coordinator = await _start(hass, entry)
+        await coordinator.async_save_stores()
+        await coordinator.async_shutdown()
+    stored = hass_storage[f"{DOMAIN}.learned_fusion.{entry.entry_id}"]["data"]
+    assert list(stored) == ["Office"]
+
+    coordinator = await _start(hass, entry)
+
+    assert _read(coordinator, "Study") == _expected(1)
     await coordinator.async_shutdown()

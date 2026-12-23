@@ -143,7 +143,11 @@ from .data.sensor_statistics import (
     learnable_sensors,
 )
 from .data.trajectory import TrajectoryTracker
-from .data.transition_shadow import TransitionShadow, TransitionShadowState
+from .data.transition_shadow import (
+    UNCONFIGURED,
+    TransitionShadow,
+    TransitionShadowState,
+)
 from .db.transitions import AdjacencySnapshot, load_adjacency_snapshot
 from .time_utils import to_local
 from .utils import evidence_value, format_area_names, fusion_logit, logit, sigmoid
@@ -586,7 +590,8 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_restore_transitions(self, names_then: Mapping[str, str]) -> None:
         """Restore the live transition counts (#603), back under area names.
 
-        An area that isn't configured keeps its id until the sweep for
+        An area that isn't configured is marked (``UNCONFIGURED``), so it
+        can't be taken for one with the same name, until the sweep for
         removed areas forgets it.
         """
         stored = await self._transition_shadow_store.async_load()
@@ -595,8 +600,13 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         shadow = TransitionShadow(TransitionShadowState.from_dict(stored))
         ids = self._area_statistics_keys()
         names = {key: name for name, key in ids.items()}
+
+        def name_of(key: str) -> str:
+            area_id = key.removeprefix(UNCONFIGURED)
+            return names.get(area_id, UNCONFIGURED + area_id)
+
         if stored.get(KEYED_MARKER) == KEYED_BY_STATISTICS_KEY:
-            shadow.rekey(lambda key: names.get(key, key))
+            shadow.rekey(name_of)
         else:
             # Name to id then; where two areas had one name, a configured
             # area wins over a leftover.
@@ -608,8 +618,12 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
 
             def name_now(old: str) -> str:
-                area_id = ids_then.get(old) or ids.get(old, old)
-                return names.get(area_id, area_id)
+                area_id = ids_then.get(old)
+                # An area with no recorded name goes by its current one.
+                if area_id is None and ids.get(old) not in names_then:
+                    area_id = ids.get(old)
+                # No area known by it: "?" can't be in an area id.
+                return name_of(f"?{old}" if area_id is None else area_id)
 
             shadow.rekey(name_now)
         self._transition_shadow = shadow
@@ -1039,13 +1053,16 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # What was learned, keyed by area id: read before the orphan
             # cleanup, which looks removed areas' names and sensors up in it.
             await self.learned_state.async_load()
-            # The name each area had when it was last saved, read before the
-            # pruning and capture below, for Stores still keyed by name.
-            names_then = {
-                key: str(saved["name"])
-                for key, saved in self.learned_state.areas.items()
-                if saved.get("name")
-            }
+            # For Stores still keyed by name: the name each area had at the
+            # last save before they were keyed by id, read before the pruning
+            # and capture below, and kept from then on.
+            if not self.learned_state.legacy_names:
+                self.learned_state.legacy_names = {
+                    key: str(saved["name"])
+                    for key, saved in self.learned_state.areas.items()
+                    if saved.get("name")
+                } or {key: name for name, key in self._area_statistics_keys().items()}
+            names_then = self.learned_state.legacy_names
 
             # Clean up areas whose HA area was deleted (removes config, device,
             # entities and statistics so the user isn't left with orphans)
@@ -1180,8 +1197,6 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # periodic save tries again.
             self._stores_loaded = True
             try:
-                # These first: saving the learned state replaces the names
-                # that a Store still keyed by name is read with.
                 await self.async_save_transition_shadow()
                 await self.async_save_ground_truth()
                 await self.async_save_room_trackers()
@@ -1539,14 +1554,14 @@ class AreaOccupancyCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self._can_save:
             return
         ids = self._area_ids()
-        registry = ar.async_get(self.hass)
         shadow = TransitionShadow(
             TransitionShadowState.from_dict(self._transition_shadow.state.to_dict())
         )
-        # A removed area is already its id; a name no area has is dropped.
+        # A removed area is already marked; an unmarked name no area has is
+        # never written.
         shadow.rekey(
             lambda name: (
-                ids.get(name) or (name if registry.async_get_area(name) else None)
+                ids.get(name) or (name if name.startswith(UNCONFIGURED) else None)
             )
         )
         await self._transition_shadow_store.async_save(
