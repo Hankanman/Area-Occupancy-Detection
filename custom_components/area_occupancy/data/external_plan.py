@@ -18,6 +18,11 @@ A newer minor version only adds fields, so it is read; a major version,
 or a building version, AOD doesn't know is not, so AOD never draws half a
 plan it misunderstood.
 
+Either tool can also link a model (a lamp, a TV, a sensor from a pack), kept
+in a floor's ``furniture``, to an entity in its ``entity`` field (#1110). A
+link set by hand is read as a placement of that entity, flagged
+``from_model``; the page shows only those it has a use for (panel_devices).
+
 Both tools keep outdoor surfaces (lawns, terraces, drives) apart from
 rooms, in a floor's ``outdoor``. As they do themselves, those with a Home
 Assistant area are read as that area's room, here flagged ``outdoor``.
@@ -28,6 +33,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal, cast
 
+from homeassistant.core import valid_entity_id
+
 from .floor_plan import clean_building
 from .plan_links import dicts, finite
 
@@ -37,6 +44,10 @@ STORE_VERSION: Final = 1
 BUILDING_VERSION: Final = 1
 # Outdoor kinds that stand on the ground, with no surface to be a room.
 _STANDING: Final = frozenset({"hedge", "fence", "pergola"})
+# A model wider or deeper than this (m) is furniture, not a sensor: the way a
+# bed or a sofa is turned says nothing about where its sensor looks.
+_SENSOR_SIZE: Final = 0.3
+_MAX_HEIGHT: Final = 20.0
 # What the ground is, for its colour on the page (#1068).
 _GROUNDS: Final = frozenset(
     {"lawn", "wild", "terrace", "path", "driveway", "pool", "bed", "balcony"}
@@ -133,6 +144,70 @@ def _with_outdoor_rooms(floor: dict[str, Any]) -> dict[str, Any]:
         and item["id"] not in taken
     ]
     return {**floor, "rooms": [*outdoor, *floor["rooms"]]}
+
+
+def _heading(model: dict[str, Any]) -> float | None:
+    """The way a model faces, where its turn can be read as a sensor's.
+
+    Only a small model is a sensor, and one hanging from the ceiling is
+    round: neither a bed's turn nor a ceiling disc's aims anything.
+    """
+    kind = model.get("type")
+    if not isinstance(kind, str) or "ceiling" in kind.rsplit(":", 1)[-1]:
+        return None
+    for key in ("w", "d"):
+        size = finite(model.get(key))
+        if size is None or not 0 < size <= _SENSOR_SIZE:
+            return None
+    return finite(model.get("rotation"))
+
+
+def _model_placement(model: dict[str, Any]) -> dict[str, Any] | None:
+    """A model linked to an entity by hand, as a placement of that entity.
+
+    No link (null) leaves the tool to guess one, and "none" is no entity:
+    neither is the user's word, so neither is read.
+    """
+    entity_id = model.get("entity")
+    x, z = finite(model.get("x")), finite(model.get("z"))
+    if not isinstance(entity_id, str) or not valid_entity_id(entity_id):
+        return None
+    if x is None or z is None:
+        return None
+    # Its own height above the floor, when the user set one.
+    y = finite(model.get("mount_y"))
+    return {
+        "entity_id": entity_id,
+        "x": x,
+        "z": z,
+        "y": y if y is not None and 0 <= y <= _MAX_HEIGHT else None,
+        "rotation": _heading(model),
+        "from_model": True,
+    }
+
+
+def _with_models(floors: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The floors with their linked models among their placements.
+
+    An entity is placed once: a placement of it on any floor wins, and of
+    two models the first does.
+    """
+    taken = {
+        item.get("entity_id")
+        for floor in floors
+        for item in dicts(floor.get("placements"))
+        if isinstance(item.get("entity_id"), str)
+    }
+    result: list[dict[str, Any]] = []
+    for floor in floors:
+        placements = list(floor["placements"])
+        for model in dicts(floor.get("furniture")):
+            placed = _model_placement(model)
+            if placed is not None and placed["entity_id"] not in taken:
+                taken.add(placed["entity_id"])
+                placements.append(placed)
+        result.append({**floor, "placements": placements})
+    return result
 
 
 def _without_inverts(floor: dict[str, Any]) -> dict[str, Any]:
@@ -237,7 +312,7 @@ def parse_plan(raw: object, tool: Tool) -> PlanRead:
     if not any(floor["rooms"] for floor in cleaned["floors"]):
         return PlanRead(None, reason="empty")
     floors = [_with_outdoor_rooms(floor) for floor in cleaned["floors"]]
-    floors = _without_layers(floors)
+    floors = _without_layers(_with_models(floors))
     if not tool.inverts_contacts:
         floors = [_without_inverts(floor) for floor in floors]
     return PlanRead(

@@ -20,7 +20,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import DOMAIN
-from .data.device_kind import RADIO_KINDS, SENSING_DEFAULTS, DeviceFacts, suggest_kind
+from .data.device_kind import (
+    ENVIRONMENT_CLASSES,
+    RADIO_KINDS,
+    SENSING_DEFAULTS,
+    DeviceFacts,
+    suggest_kind,
+)
 from .data.plan_links import dicts
 from .data.plan_placements import number, room_at, text
 from .data.room_tracker import KIND_PRESENCE
@@ -99,6 +105,16 @@ def _entity_kind(
     """The kind of an entity that has no device."""
     sensing = _sensing(hass, [(entity_id, domain, cls)])
     return suggest_kind(DeviceFacts([(domain, cls)], sensing=sensing))
+
+
+# A model's link is shown when it names one of these, or a sensor of a class
+# below; a fridge's plug or a car's charger would only crowd the plan.
+_MODEL_DOMAINS: Final = frozenset({"camera", "light", "media_player"})
+_MODEL_CLASSES: Final = {
+    "binary_sensor": _SENSING
+    | {"moving", "vibration", "sound", "door", "garage_door", "window", "opening"},
+    "sensor": ENVIRONMENT_CLASSES,
+}
 
 
 @final
@@ -222,6 +238,29 @@ class Registry:
         )
         name = public_name(device.name_by_user or device.name, *self.private(device))
         return suggest_kind(facts), sorted(radios), name
+
+    def model_shown(self, entity_id: str) -> bool:
+        """Whether a model linked to this entity is a device to show (#1110).
+
+        What AOD draws or reads is, and so is anything on a Bluetooth
+        receiver, which positions are worked out from.
+        """
+        entry = self.entities.async_get(entity_id)
+        state = self.hass.states.get(entity_id)
+        domain = entity_id.split(".", 1)[0]
+        if entry is not None and (
+            entry.device_id in self.proxies or entry.device_id in self.shadows
+        ):
+            return True
+        if domain in _MODEL_DOMAINS:
+            return True
+        cls = None
+        if entry is not None:
+            cls = entry.device_class or entry.original_device_class
+        elif state is not None:
+            cls = state.attributes.get("device_class")
+        # Another integration's attribute: text or nothing.
+        return isinstance(cls, str) and cls in _MODEL_CLASSES.get(domain, ())
 
     def entity(self, placement: Mapping[str, Any]) -> er.RegistryEntry | None:
         """The placed entity, found by registry id first: it may be renamed."""
@@ -468,6 +507,12 @@ def placements_view(
                 continue
             stored_entity = text(item.get("entity_id"))
             of_entity = stored_entity is not None
+            if (
+                external
+                and item.get("from_model") is True
+                and not registry.model_shown(stored_entity or "")
+            ):
+                continue
             entry = registry.entity(item) if of_entity else None
             entity_id = entry.entity_id if entry else stored_entity
             device_id = entry.device_id if entry else text(item.get("device_id"))

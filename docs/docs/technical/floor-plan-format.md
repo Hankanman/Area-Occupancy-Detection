@@ -25,6 +25,8 @@ When NeonPlan 3D, or its fork [NextFloor](https://github.com/therealMRBK/NextFlo
 - While another tool's plan is the source, AOD's own editor doesn't save: the plan is edited in that tool. AOD's own plan is kept as it was.
 - All of them go through the same cleaning, so a damaged room is dropped rather than failing the page, and the home's location is never sent to it.
 
+A model in a floor's `furniture` whose `entity` is an entity id is read as a placement of that entity (#1110): `x`, `z`, `y` from `mount_y` (else unknown), and `rotation` only for a model at most 0.3 m in `w` and `d` whose `type` (after the last `:`) doesn't say `ceiling`. A null (automatic) or `"none"` link is not read, nor are `power`, `state_entity` or the other links. A placement of the same entity on any floor wins, and of two models the first. The page and the public document list only those whose entity is a camera, light or media player, a binary sensor of class motion, occupancy, presence, moving, vibration, sound, door, garage door, window or opening, a sensor of an environment class, or on a Bluetooth receiver's device. The fields are NextFloor's; NeonPlan's plan is read the same way, though that it names them so is unconfirmed.
+
 NextFloor's plan differs in a few places. It has no `contact_invert`, so any left in the file is ignored. A layer with no room (all the trees, say) isn't shown as a floor; its devices go to the one floor with the same `ha_floor` (or, if it names none, the same `elevation`), and are left out if there is no such floor. A device marked *outside* belongs to no room. Its staircase keeps its shape in `stair.shape`. A wall split into parts with a thickness each doesn't matter to AOD, which doesn't use wall thicknesses per wall.
 
 ## Conventions
