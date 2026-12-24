@@ -234,6 +234,32 @@ test("a name keeps off the floor its room's doors swing over (#1102)", () => {
   assert.equal(labelled({ ...HALL, openings: gaps }).nodes[0]._box.y, 2 * 72 + 3);
 });
 
+test("a double door's leaves are half its width, so they sweep half as far", () => {
+  const rooms = [labelled_room("Lounge", 0, 0, 4, 3)];
+  const pair = { id: "d", type: "door", room_id: "Lounge", edge: 0, offset: 2, width: 2.4, swing: "in" };
+  assert.equal(labelled({ rooms, openings: [{ ...pair, leaves: 2 }] }).nodes[0]._box.y, 1.5 * 72 + 3);
+  assert.notEqual(labelled({ rooms, openings: [pair] }).nodes[0]._box.y, 1.5 * 72 + 3);
+});
+
+test("a door never sends a garden's name under the house", () => {
+  const rooms = [labelled_room("Hall", 3, 0, 4, 4), { ...labelled_room("Garden", 0, 0, 10, 10), label: [5, 4.4], outdoor: true }];
+  const front = { id: "d", type: "door", room_id: "Hall", edge: 2, offset: 2, width: 0.9, swing: "out" };
+  const { nodes } = labelled({ rooms, openings: [front] });
+  const { x, y, w, h } = nodes[1]._box;
+  // Clear of the door's sweep (4.1 to 5 m down, 4.55 to 5.45 m across) and of the house.
+  assert.ok(y - h / 2 >= 5 * 72 - 0.5 || x + w / 2 <= 4.55 * 72 + 0.5 || x - w / 2 >= 5.45 * 72 - 0.5, `under the door at ${x}, ${y}`);
+  assert.ok(y - h / 2 >= 4 * 72 - 0.5 || x + w / 2 <= 3 * 72 || x - w / 2 >= 7 * 72, `under the house at ${x}, ${y}`);
+});
+
+test("a door never sends a name across a wall of its own room", () => {
+  // A U: a notch 0.5 m wide comes down between its two arms.
+  const points = [[0, 0], [1.2, 0], [1.2, 2], [1.7, 2], [1.7, 0], [3.5, 0], [3.5, 3], [0, 3]];
+  const openings = [{ id: "d", type: "door", room_id: "Kitchen diner", edge: 6, offset: 1.3, width: 0.9, swing: "in" }];
+  const { nodes } = labelled({ rooms: [{ id: "Kitchen diner", name: "Kitchen diner", points, label: [1.45, 2.3] }], openings });
+  const { x, y, w, h } = nodes[0]._box;
+  assert.ok(y - h / 2 >= 2 * 72 - 0.5 || x + w / 2 <= 1.2 * 72 + 0.5 || x - w / 2 >= 1.7 * 72 - 0.5, `across the notch at ${x}, ${y}`);
+});
+
 test("with a door over the whole room its name and figure stay, and no icon moves", () => {
   // 1.4 x 0.8 m: the door's 0.8 m sweep leaves no place for them.
   const mine = icon("a", 90, 8);
@@ -279,7 +305,7 @@ test("the sketch's words are never under size either, and the figure goes first"
 });
 
 test("a card too narrow for its top line drops the icon, then the figure (#1102)", () => {
-  const drawn = (width) => {
+  const drawn = (width, dataset = {}) => {
     const piece = (w) => ({ hidden: false, scrollWidth: w, clientWidth: w });
     const [name, pct, mark] = [piece(60), piece(26), piece(18)];
     const top = {
@@ -288,13 +314,15 @@ test("a card too narrow for its top line drops the icon, then the figure (#1102)
         return [name, pct, mark].reduce((sum, n) => sum + (n.hidden ? 0 : n.scrollWidth), 0);
       },
     };
-    const tile = { scrollHeight: 50, clientHeight: 60, querySelector: (s) => ({ ".name": name, ".pct": pct, ".top > ha-icon": mark, ".top": top })[s] };
+    const tile = { dataset, scrollHeight: 50, clientHeight: 60, querySelector: (s) => ({ ".name": name, ".pct": pct, ".top > ha-icon": mark, ".top": top })[s] };
     layoutTiles({ shadowRoot: { querySelectorAll: () => [tile] } });
     return [name.hidden, pct.hidden, mark.hidden];
   };
   assert.deepEqual(drawn(104), [false, false, false]);
   assert.deepEqual(drawn(90), [false, false, true]);
   assert.deepEqual(drawn(70), [false, true, true]);
+  // A slim card's figure is on a row of its own: hiding it wouldn't help.
+  assert.deepEqual(drawn(50, { slim: "" }), [false, false, false]);
 });
 
 // --- Items 3 and 4: what appears is seen, and drawing has room ---

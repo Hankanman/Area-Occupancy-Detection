@@ -64,11 +64,12 @@ export const within = ([x, y], w, h, points) =>
 /**
  * The nearest place to `at` for a w by h label, wholly in the room, with no
  * icon over it; null when there is none. Up and down are tried before across.
+ * `good` can turn a place down for more.
  */
-export function freeSpot(points, at, w, h, icons, step = STEP) {
+export function freeSpot(points, at, w, h, icons, step = STEP, good = () => true) {
   if (!icons.some((icon) => hits(at, w, h, icon))) return at;
   const far = ([x, y]) => Math.abs(x - at[0]) * 1.5 + Math.abs(y - at[1]);
-  const fits = (spot) => !icons.some((icon) => hits(spot, w, h, icon)) && within(spot, w, h, points);
+  const fits = (spot) => !icons.some((icon) => hits(spot, w, h, icon)) && within(spot, w, h, points) && good(spot);
   return places(points, [w, h], step, far).find(fits) ?? null;
 }
 
@@ -104,7 +105,8 @@ export function doorways({ floor, px, wall }) {
     .filter((o) => o.type !== "window")
     .map((o) => {
       const swings = o.type === "door" && o.style !== "passage";
-      const [near, far] = !swings ? [0.2, -o.depth - 0.2] : o.swing === "in" ? [o.width, -o.depth] : [0, -o.depth - o.width];
+      const leaf = o.width / o.leaves;
+      const [near, far] = !swings ? [0.2, -o.depth - 0.2] : o.swing === "in" ? [leaf, -o.depth] : [0, -o.depth - leaf];
       const corner = (along, into) => px([o.c[0] + o.u[0] * along + o.n[0] * into, o.c[1] + o.u[1] * along + o.n[1] * into]);
       return { ...boxOf([-1, 1].flatMap((side) => [near, far].map((into) => corner((side * o.width) / 2, into)))), swings };
     });
@@ -142,11 +144,12 @@ export function layoutLabels(el) {
     });
     // Open or shut, so that a name doesn't jump as its door moves.
     const doors = doorways({ floor, px, wall }).filter((d) => d.swings);
+    const indoors = () => floor.rooms.filter((r) => !r.outdoor && r.points?.length >= 3).map((r) => r.points.map(px));
     let above = "";
     for (const group of groups) {
       const room = floor.rooms.find((r) => r.id === group.dataset.room);
       const name = group.querySelector(".name");
-      if (room && name) above += label(el, group, room, room.points.map(px), px(room.label), unzoom, icons, doors);
+      if (room && name) above += label(el, group, room, room.points.map(px), px(room.label), unzoom, icons, doors, room.outdoor ? indoors() : []);
     }
     const names = plan.querySelector?.("svg.names");
     if (names) names.innerHTML = above;
@@ -168,7 +171,7 @@ function shorten(name, full, most) {
   return width;
 }
 
-function label(el, group, room, points, [lx, ly], unzoom, icons, doors) {
+function label(el, group, room, points, [lx, ly], unzoom, icons, doors, house) {
   const name = group.querySelector(".name");
   const detail = group.querySelector(".detail");
   const xs = points.map((p) => p[0]);
@@ -198,7 +201,13 @@ function label(el, group, room, points, [lx, ly], unzoom, icons, doors) {
   let box = roomy ? both : alone;
   const step = STEP * unzoom;
   // Clear of the doors if it can be, but never at the cost of the figure.
-  const spot = () => freeSpot(points, home(box), box.w, box.h, [...icons, ...doors], step) ?? freeSpot(points, home(box), box.w, box.h, icons, step);
+  // Nor across a wall, nor from a garden to under the house, where it's hidden.
+  const open = ([x, y]) => {
+    const edges = [x - box.w / 2, y - box.h / 2, x + box.w / 2, y + box.h / 2];
+    return !walled(points, edges) && !house.some((room) => inside([x, y], room) || walled(room, edges));
+  };
+  const spot = () =>
+    freeSpot(points, home(box), box.w, box.h, [...icons, ...doors], step, open) ?? freeSpot(points, home(box), box.w, box.h, icons, step);
   let at = spot();
   if (!at && box === both) {
     box = alone;
@@ -249,7 +258,8 @@ export function layoutTiles(el) {
     if (name) name.hidden = false;
     if (state && (state.scrollWidth > state.clientWidth || tile.scrollHeight > tile.clientHeight + 2)) state.hidden = true;
     // The name keeps its width, so a line too long for the tile shows on the line.
-    const top = tile.querySelector(".top");
+    // A slim tile's wraps instead: its figure has a row of its own.
+    const top = tile.dataset?.slim === undefined ? tile.querySelector(".top") : null;
     const over = () => [name, top].some((n) => n && n.scrollWidth > n.clientWidth);
     for (const node of [mark, pct]) if (node && name && over()) node.hidden = true;
     // Cut to nothing that can be read: the colour says it, the label stays.
