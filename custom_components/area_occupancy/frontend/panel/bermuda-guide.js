@@ -1,0 +1,505 @@
+/**
+ * The step-by-step Bermuda setup (#1109), admins only. It shows what the
+ * bermuda_setup command says, one step at a time; the server works out each
+ * step's state. The only thing saved here is the Carried devices setting.
+ */
+import { errorText } from "./errors.js";
+import { escape, sheetStyle } from "./setup.js";
+import { sheet } from "./styles.js";
+
+const SETUP = "area_occupancy/bermuda_setup";
+const HOUSE_SAVE = "area_occupancy/house/save";
+
+export const STEPS = [
+  { key: "bermuda", title: "Bermuda" },
+  { key: "receivers", title: "Bluetooth proxies" },
+  { key: "devices", title: "Devices" },
+  { key: "people", title: "People" },
+  { key: "placement", title: "Placement", optional: true },
+  { key: "distances", title: "Distance sensors", optional: true },
+];
+
+const STATES = {
+  done: { text: "Done", icon: "mdi:check-circle" },
+  todo: { text: "To do", icon: "mdi:circle-outline" },
+  blocked: { text: "Later", icon: "mdi:circle-off-outline" },
+};
+
+const BERMUDA_PAGE = "/config/integrations/integration/bermuda";
+const DOCS = "https://hankanman.github.io/Area-Occupancy-Detection/getting-started/works-well-with/";
+const PACK = "https://github.com/Hankanman/Area-Occupancy-Detection/tree/main/extras/nextfloor";
+
+/** Where to open the guide: the first step still to do. */
+export const firstUnfinished = (steps = {}) => {
+  const at = STEPS.findIndex((step) => steps[step.key] !== "done");
+  return at < 0 ? 0 : at;
+};
+
+/** The steps before the optional extras are all done. */
+export const roomsReady = (steps = {}) => STEPS.filter((s) => !s.optional).every((s) => steps[s.key] === "done");
+
+const devicePage = (id) => `/config/devices/device/${encodeURIComponent(id)}`;
+
+/** A link to a Home Assistant page: a new tab, so the guide stays put. */
+const haLink = (ctx, href, text) =>
+  ctx.app
+    ? `<a class="link" href="${escape(href)}" data-navigate>${escape(text)}</a>`
+    : `<a class="link" href="${escape(href)}" target="_blank" rel="noopener">${escape(text)}</a>`;
+
+const webLink = (href, text) => `<a class="link" href="${escape(href)}" target="_blank" rel="noopener">${escape(text)}</a>`;
+
+const para = (text) => `<p>${text}</p>`;
+const hint = (text) => `<p class="hint">${text}</p>`;
+
+/** Rows of a name, what is so about it, and perhaps a link. */
+const rows = (items) =>
+  items.length
+    ? `<ul class="rows">${items
+        .map((r) => `<li><span><strong>${escape(r.name)}</strong> <span class="hint">${escape(r.detail)}</span></span>${r.link ?? ""}</li>`)
+        .join("")}</ul>`
+    : "";
+
+const BERMUDA_STATES = {
+  ready: () => para("Bermuda is set up and running."),
+  not_installed: (ctx) =>
+    para("Bermuda isn't installed. In Home Assistant's Marketplace (HACS), search for <strong>Bermuda</strong>, download it and restart Home Assistant.") +
+    haLink(ctx, "/marketplace", "Open the Marketplace"),
+  not_set_up: (ctx) =>
+    para("Bermuda is installed but not added yet.") + haLink(ctx, "/config/integrations/dashboard/add?domain=bermuda", "Add Bermuda"),
+  disabled: (ctx) => para("Bermuda is turned off. Turn it on from its page.") + haLink(ctx, BERMUDA_PAGE, "Open Bermuda"),
+  starting: () => para("Bermuda is starting. Wait a moment, then press Check again."),
+  failed: (ctx) =>
+    para("Bermuda couldn't start. Its page says why, and the logs have more.") + haLink(ctx, BERMUDA_PAGE, "Open Bermuda"),
+};
+
+const bermudaStep = (data, ctx) =>
+  para("Bermuda is a free integration that works out which room a phone, watch or tag is in, using Bluetooth.") +
+  BERMUDA_STATES[data.bermuda.state](ctx);
+
+const receiversStep = (data, ctx) => {
+  const intro = para(
+    "A Bluetooth proxy is a small gadget, such as an ESP32 board or a Shelly plug, that listens for phones and tags and tells Home Assistant."
+  );
+  if (!data.receivers.length) {
+    return (
+      intro +
+      para("None found yet. Two or three, in the rooms that matter, make a good start.") +
+      webLink("https://esphome.io/projects/?type=bluetooth", "Make one with ESPHome")
+    );
+  }
+  const list = data.receivers.map((r) => ({
+    name: r.name,
+    detail: [
+      ctx.area(r.area_id) || "No area",
+      data.bluetooth && !r.known_from.includes("bluetooth") ? "not listening now" : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    link: r.area_id ? "" : haLink(ctx, devicePage(r.device_id), "Set its area"),
+  }));
+  const bare = data.receivers.some((r) => !r.area_id)
+    ? hint("Bermuda names a room after its proxy's area, so one without an area can't name a room.")
+    : "";
+  const uncovered = [...new Set(data.rooms_without_receiver.map((r) => r.name))];
+  const advice = uncovered.length
+    ? hint(
+        `Rooms with no proxy of their own: ${escape(uncovered.join(", "))}. That's normal. Bermuda names the nearest proxy's room instead, so add one where that matters.`
+      )
+    : "";
+  return intro + rows(list) + bare + advice;
+};
+
+const deviceDetail = (d, ctx) =>
+  ({
+    present: ctx.area(d.area_id) ? `In ${ctx.area(d.area_id)}` : "Not in a room right now",
+    sensor_off: "Its Area sensor is turned off",
+    missing: "Not seen yet",
+    waiting: "Waiting for Bermuda",
+  })[d.status];
+
+/** Bermuda's sensors take a moment to come back after it starts. */
+const startingHint = (data) =>
+  data.bermuda.state === "ready" && (!data.devices.length || data.devices.some((d) => d.status === "missing"))
+    ? hint(
+        "Just after Bermuda starts, devices can take a minute to appear: press Check again. One that stays unseen is no longer listed by Bermuda."
+      )
+    : "";
+
+const devicesStep = (data, ctx) => {
+  if (data.bermuda.state !== "ready" && !data.devices.length) return para("Finish the Bermuda step first.");
+  if (data.steps.devices === "blocked" && data.bermuda.state === "ready") {
+    return para("Add a Bluetooth proxy first: without one, Bermuda hears nothing to choose from.");
+  }
+  const list = data.devices.map((d) => ({
+    name: d.name || "Unknown device",
+    detail: deviceDetail(d, ctx),
+    link: d.status === "sensor_off" ? haLink(ctx, devicePage(d.device_id), "Open its page") : "",
+  }));
+  return (
+    para(data.devices.length ? "Bermuda follows these:" : "Bermuda isn't following anything yet.") +
+    rows(list) +
+    startingHint(data) +
+    para("To choose devices, open Bermuda, press <strong>Configure</strong>, then <strong>Select Devices</strong>.") +
+    haLink(ctx, BERMUDA_PAGE, "Open Bermuda") +
+    hint("Phones often change their Bluetooth address. Add one with Home Assistant's Private BLE Device and Bermuda follows it by itself.")
+  );
+};
+
+const peopleStep = (data, ctx) => {
+  if (!data.devices.length) {
+    return para("There's nothing to tick yet: Bermuda has to follow a device first.") + startingHint(data);
+  }
+  const checks = data.devices.map((d) => {
+    const who = d.people.map(ctx.name).join(", ") || "No person linked";
+    return `<label class="check carried"><input type="checkbox" data-carried="${escape(d.device_id)}" data-key="tick-${escape(d.device_id)}"${ctx.ticks.includes(d.device_id) ? " checked" : ""}>
+      <span>${escape(d.name || "Unknown device")} <small class="hint">${escape(`${who} · ${deviceDetail(d, ctx)}`)}</small></span></label>`;
+  });
+  const unlinked = data.devices.some((d) => !d.people.length)
+    ? hint(`To show whose a device is, add its tracker to that person. ${haLink(ctx, "/config/person", "Open People")}`)
+    : "";
+  return (
+    para("Tick what people carry. A phone isn't a person: it stays on the desk when you go out. Leave out pets and appliances.") +
+    checks.join("") +
+    startingHint(data) +
+    unlinked
+  );
+};
+
+const PLACEMENT_WHY = "Only needed to show roughly <em>where in a room</em> someone is. Knowing which room works without it.";
+
+const placementStep = (data) => {
+  const why = para(PLACEMENT_WHY);
+  const { source } = data.plan;
+  if (source === "none") {
+    return (
+      why +
+      para("There's no floor plan yet. We recommend <strong>NextFloor</strong>, a free floor plan editor that this page draws live.") +
+      webLink(`${DOCS}#nextfloor-or-neonplan-3d`, "How to use NextFloor") +
+      para("Or draw a simple one here: open the floor plan and add your rooms.") +
+      `<ha-button appearance="plain" data-plan data-key="plan">Open the floor plan</ha-button>`
+    );
+  }
+  if (!data.receivers.length) return why + para("Add a Bluetooth proxy first.");
+  const done = data.steps.placement === "done";
+  const list = data.receivers.map((r) => ({
+    name: r.name,
+    detail: r.problem ?? (r.on_plan ? "On the plan" : done ? "Not placed (optional)" : "Not placed yet"),
+  }));
+  const goal = done ? "Enough proxies are placed. Any others are optional." : "At least three on one floor are needed.";
+  let where;
+  if (source === "nextfloor") {
+    where =
+      para(
+        `In <strong>NextFloor</strong>, put each proxy where it really is: add its device, or a Bluetooth proxy model from the free ${webLink(PACK, "sensor pack")}. For a model, pick the proxy's status entity yourself under <strong>State from</strong>. Then press Check again.`
+      ) + para(goal);
+  } else if (source === "neonplan") {
+    where =
+      para(`In <strong>NeonPlan 3D</strong>, put each proxy where it really is, then press Check again. ${goal}`) +
+      webLink(`${DOCS}#nextfloor-or-neonplan-3d`, "About plans from other tools");
+  } else {
+    where =
+      para(done ? goal : `Put each proxy where it really is. ${goal}`) + `<ha-button data-place data-key="place">Place devices</ha-button>`;
+  }
+  return why + rows(list) + where;
+};
+
+const distancesStep = (data, ctx) => {
+  const why = para("Bermuda leaves its <strong>Distance to</strong> sensors off. Turning them on shows roughly where in a room a carried device is.");
+  if (data.steps.distances === "blocked") {
+    const first =
+      data.bermuda.state !== "ready"
+        ? "Finish the Bermuda step first."
+        : !data.devices.some((d) => d.ticked)
+          ? "Tick a carried device first, under People."
+          : !data.devices.some((d) => d.ticked && d.status !== "missing")
+          ? "Your carried devices aren't seen yet. Press Check again in a minute."
+          : "Place at least three proxies on one floor first, under Placement.";
+    return why + para(first);
+  }
+  const name = (id) => data.devices.find((d) => d.device_id === id)?.name || "Unknown device";
+  const list = data.distances.devices.map((d) => {
+    if (d.off.length) {
+      return {
+        name: name(d.device_id),
+        detail: `Turn on: ${d.off.map((s) => s.name).join(", ")}`,
+        link: haLink(ctx, devicePage(d.device_id), "Open its page"),
+      };
+    }
+    // Three receivers give a position; Bermuda makes a sensor for each it hears.
+    return { name: name(d.device_id), detail: d.found >= 3 ? "All on" : "Bermuda hasn't made them yet. Check again in a minute." };
+  });
+  const how = data.distances.devices.some((d) => d.off.length)
+    ? hint("On the device's page, show the disabled entities, open each one named here and turn it on.")
+    : "";
+  return why + rows(list) + how;
+};
+
+const BODIES = {
+  bermuda: bermudaStep,
+  receivers: receiversStep,
+  devices: devicesStep,
+  people: peopleStep,
+  placement: placementStep,
+  distances: distancesStep,
+};
+
+/**
+ * One step's markup. `ctx` gives names (`area(id)`, `name(entityId)`), the
+ * ticks as edited and whether this is the companion app.
+ */
+export const stepHtml = (key, data, ctx) => {
+  const step = STEPS.find((s) => s.key === key);
+  const ready =
+    roomsReady(data.steps) && (step.optional || key === "people")
+      ? `<ha-alert alert-type="success">Room detection is set up. The last two steps are optional extras.</ha-alert>`
+      : "";
+  return `<h3>${escape(step.title)}${step.optional ? ` <span class="hint">Optional</span>` : ""}</h3>${ready}${BODIES[key](data, ctx)}`;
+};
+
+/** The list of steps and their state. */
+export const listHtml = (steps, current) =>
+  STEPS.map((step, i) => {
+    const state = STATES[steps[step.key]] ?? STATES.todo;
+    const about = [state.text, step.optional ? "optional" : ""].filter(Boolean).join(", ");
+    return `<li><button type="button" class="step ${escape(steps[step.key])}" data-step="${i}" data-key="step-${i}"
+      title="${escape(`${step.title}: ${about}`)}" aria-label="${escape(`${i + 1}. ${step.title}: ${about}`)}"${i === current ? ' aria-current="step"' : ""}>
+      <ha-icon icon="${state.icon}"></ha-icon><span class="words">${escape(step.title)}<small>${escape(about)}</small></span></button></li>`;
+  }).join("");
+
+const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+
+const css = `
+.sheet { width: min(760px, calc(100vw - 32px)); height: min(620px, calc(100vh - 32px)); }
+header { display: flex; align-items: center; justify-content: space-between; gap: var(--ha-space-2, 8px); padding: var(--ha-space-3, 12px) var(--ha-space-3, 12px) var(--ha-space-2, 8px) var(--ha-space-6, 24px); }
+header h2 { padding: 0; }
+.close, .step { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; border-radius: var(--ha-border-radius-md, 8px); }
+.close { width: 44px; height: 44px; flex: none; }
+.columns { flex: 1; min-height: 0; display: grid; grid-template-columns: 210px minmax(0, 1fr); border-block: 1px solid var(--divider-color, #0000001f); }
+ol { list-style: none; margin: 0; padding: var(--ha-space-2, 8px); border-inline-end: 1px solid var(--divider-color, #0000001f); overflow: auto; }
+.step { display: flex; align-items: center; gap: var(--ha-space-3, 12px); width: 100%; min-height: 48px; padding: var(--ha-space-1, 4px) var(--ha-space-2, 8px); text-align: start; }
+.step ha-icon { flex: none; color: var(--secondary-text-color, #5e5e5e); }
+.step.done ha-icon { color: var(--success-color, #43a047); }
+.step small { display: block; color: var(--secondary-text-color, #5e5e5e); font-size: var(--ha-font-size-s, 12px); }
+.step[aria-current] { background: color-mix(in srgb, var(--primary-color, #009ac7) 14%, transparent); font-weight: var(--ha-font-weight-medium, 500); }
+@media (hover: hover) { .step:hover, .close:hover { background: var(--secondary-background-color, #e5e5e5); } }
+.close:focus-visible { outline: 2px solid var(--primary-color, #009ac7); }
+.body { padding-block: var(--ha-space-4, 16px); line-height: 1.5; overflow-wrap: anywhere; }
+.body h3 { margin: 0 0 var(--ha-space-3, 12px); }
+.body h3 .hint { display: inline; margin-inline-start: var(--ha-space-2, 8px); font-weight: var(--ha-font-weight-normal, 400); }
+.body p { margin: 0 0 var(--ha-space-3, 12px); }
+.body p.hint { font-size: var(--ha-font-size-m, 14px); }
+.body ha-alert { display: block; margin-block-end: var(--ha-space-3, 12px); }
+.body > .link { display: inline-flex; align-items: center; min-height: 44px; margin-block-end: var(--ha-space-2, 8px); }
+.body > ha-button { display: block; width: fit-content; margin-block-end: var(--ha-space-3, 12px); }
+a { color: var(--primary-color, #009ac7); }
+.rows { list-style: none; margin: 0 0 var(--ha-space-3, 12px); padding: 0; }
+.rows li { display: flex; align-items: center; justify-content: space-between; gap: var(--ha-space-3, 12px); min-height: 44px; border-block-end: 1px solid var(--divider-color, #0000001f); }
+.rows .hint { display: block; }
+.rows .link { flex: none; display: inline-flex; align-items: center; min-height: 44px; }
+.check.carried { margin: 0; }
+.check.carried input { width: 20px; height: 20px; }
+.actions { align-items: center; padding-block: var(--ha-space-3, 12px); padding-inline: var(--ha-space-4, 16px); }
+.actions [data-refresh] { margin-inline-end: auto; }
+ha-button { --ha-button-height: 44px; }
+.error:not([hidden]) { margin: 0; padding-block: var(--ha-space-2, 8px); }
+@media (max-width: 600px) {
+  .sheet { width: 100vw; height: 100vh; height: 100dvh; max-height: none; border-radius: 0; padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom); }
+  header { padding-inline-start: var(--ha-space-4, 16px); }
+  .columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  ol { display: flex; justify-content: space-between; border-inline-end: 0; border-block-end: 1px solid var(--divider-color, #0000001f); overflow: visible; }
+  .step { justify-content: center; width: 48px; }
+  .step .words { display: none; }
+  .body { padding-inline: var(--ha-space-4, 16px); }
+  .actions { padding-inline: var(--ha-space-2, 8px); gap: var(--ha-space-1, 4px); }
+}
+`;
+const guideStyle = sheet(css);
+
+class BermudaGuide extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this.shadowRoot.adoptedStyleSheets = [sheetStyle, guideStyle];
+    this.shadowRoot.innerHTML = `
+      <div class="backdrop" data-close></div>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="guide-title" tabindex="-1">
+        <header><h2 id="guide-title">Set up Bermuda</h2>
+          <button type="button" class="close" data-close aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></header>
+        <div class="columns"><ol aria-label="Steps"></ol><div class="body" tabindex="-1"><ha-spinner></ha-spinner></div></div>
+        <p class="error" role="alert" hidden></p>
+        <div class="actions">
+          <ha-button appearance="plain" data-refresh>Check again</ha-button>
+          <ha-button appearance="plain" data-back disabled>Back</ha-button>
+          <ha-button data-next disabled>Next</ha-button>
+        </div>
+      </div>`;
+    this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
+    this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
+    this.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") this._emit("setup-close");
+    });
+    this._onFocus = () => this.refresh();
+  }
+
+  connectedCallback() {
+    globalThis.addEventListener?.("focus", this._onFocus);
+  }
+
+  disconnectedCallback() {
+    globalThis.removeEventListener?.("focus", this._onFocus);
+  }
+
+  focusDialog() {
+    this.shadowRoot.querySelector(".sheet").focus();
+  }
+
+  /** Load and show the first unfinished step. */
+  open(hass) {
+    this._hass = hass;
+    return this.refresh();
+  }
+
+  /** Read the state again, keeping the step on screen and any unsaved ticks. */
+  async refresh() {
+    if (!this._hass || this._busy) return;
+    this._busy = true;
+    try {
+      const data = await this._call({ type: SETUP });
+      const dirty = this._dirty();
+      this._data = data;
+      this._current ??= firstUnfinished(data.steps);
+      if (!dirty) this._ticks = data.devices.filter((d) => d.ticked).map((d) => d.device_id);
+      this._error("");
+      this._render();
+    } catch (err) {
+      this._error(errorText(err));
+      if (!this._data) this.shadowRoot.querySelector(".body").textContent = "";
+    } finally {
+      this._busy = false;
+    }
+  }
+
+  /** A save reloads the integration, which leaves it not loaded for a moment. */
+  async _call(message, wait = 1500) {
+    for (let tries = 0; ; tries++) {
+      try {
+        return await this._hass.callWS(message);
+      } catch (err) {
+        if (err?.code !== "not_loaded" || tries >= 10) throw err;
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+    }
+  }
+
+  _dirty() {
+    if (!this._data) return false;
+    const saved = this._data.devices.filter((d) => d.ticked).map((d) => d.device_id);
+    return !sameSet(saved, this._ticks);
+  }
+
+  async _save() {
+    this._busy = true;
+    this.shadowRoot.querySelector(".body").inert = true;
+    try {
+      await this._call({ type: HOUSE_SAVE, carried_devices: this._ticks });
+      // Saved: the next read is the truth.
+      this._data = null;
+      return true;
+    } catch (err) {
+      this._error(errorText(err));
+      return false;
+    } finally {
+      this._busy = false;
+      this.shadowRoot.querySelector(".body").inert = false;
+    }
+  }
+
+  _error(message) {
+    const error = this.shadowRoot.querySelector(".error");
+    error.textContent = message;
+    error.hidden = !message;
+  }
+
+  _context() {
+    const hass = this._hass;
+    return {
+      app: Boolean(hass.auth?.external),
+      ticks: this._ticks,
+      area: (id) => (id ? (hass.areas?.[id]?.name ?? id) : ""),
+      name: (id) => hass.states[id]?.attributes?.friendly_name || id,
+    };
+  }
+
+  _render() {
+    const root = this.shadowRoot;
+    const key = STEPS[this._current].key;
+    const body = root.querySelector(".body");
+    const focused = root.activeElement?.dataset?.key;
+    const scroll = this._shown === key ? body.scrollTop : 0;
+    this._shown = key;
+    root.querySelector("ol").innerHTML = listHtml(this._data.steps, this._current);
+    body.innerHTML = stepHtml(key, this._data, this._context());
+    body.scrollTop = scroll;
+    root.querySelector("[data-back]").toggleAttribute("disabled", this._current === 0);
+    this._renderNext();
+    if (focused) root.querySelector(`[data-key="${focused}"]`)?.focus();
+  }
+
+  _renderNext() {
+    const next = this.shadowRoot.querySelector("[data-next]");
+    next.removeAttribute("disabled");
+    next.textContent = this._dirty() ? "Save and next" : this._current === STEPS.length - 1 ? "Done" : "Next";
+  }
+
+  _go(index) {
+    this._current = index;
+    this._render();
+    // A screen reader starts the new step from its top.
+    this.shadowRoot.querySelector(".body").focus();
+  }
+
+  _onChange(event) {
+    const id = event.target.dataset?.carried;
+    if (!id) return;
+    this._ticks = [...this._ticks.filter((other) => other !== id), ...(event.target.checked ? [id] : [])];
+    this._renderNext();
+  }
+
+  async _onClick(event) {
+    const t = event.target;
+    const link = t.closest("a[data-navigate]");
+    if (link) {
+      // The companion app has no tabs: go there as Home Assistant does.
+      event.preventDefault();
+      history.pushState(null, "", link.getAttribute("href"));
+      globalThis.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+      return;
+    }
+    if (t.closest("[data-close]")) return this._emit("setup-close");
+    if (t.closest("[data-refresh]")) return this.refresh();
+    if (!this._data || this._busy) return;
+    if (t.closest("[data-place]")) return this._emit("setup-place", { devices: true });
+    if (t.closest("[data-plan]")) return this._emit("setup-place", { devices: false });
+    const step = t.closest("[data-step]");
+    if (step) return this._go(Number(step.dataset.step));
+    if (t.closest("[data-back]")) return this._go(Math.max(0, this._current - 1));
+    if (!t.closest("[data-next]")) return;
+    const last = this._current === STEPS.length - 1;
+    if (this._dirty()) {
+      if (!(await this._save())) return;
+      this._current += 1;
+      await this.refresh();
+      return;
+    }
+    if (last) return this._emit("setup-close");
+    this._go(this._current + 1);
+  }
+
+  _emit(type, detail) {
+    this.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
+  }
+}
+
+if (!customElements.get("aod-bermuda-guide")) {
+  customElements.define("aod-bermuda-guide", BermudaGuide);
+}

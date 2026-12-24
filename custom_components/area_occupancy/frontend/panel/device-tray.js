@@ -438,7 +438,8 @@ class AodDeviceTray extends HTMLElement {
         ? `<button type="button" name="receiver" data-device="${escape(r.device_id)}">${escape(r.name)}</button>`
         : `<span>${escape(r.name)}</span>`
     );
-    const html = (names.length ? `<p class="hint">${MISSING} ${names.join(" ")}</p>` : "") + sensorsNote(this.data);
+    const note = (names.length ? `<p class="hint">${MISSING} ${names.join(" ")}</p>` : "") + sensorsNote(this.data);
+    const html = note && `${note}<button type="button" name="bermuda">Set up Bermuda</button>`;
     if (this._receivers !== html) node.innerHTML = this._receivers = html;
   }
 
@@ -673,7 +674,8 @@ class AodDeviceTray extends HTMLElement {
     }
     const name = button.getAttribute("name");
     if (button.getAttribute("aria-disabled") === "true") return;
-    if (name === "auto") this._autoPlace();
+    if (name === "bermuda") this.dispatchEvent(new CustomEvent("aod-bermuda", { bubbles: true, composed: true }));
+    else if (name === "auto") this._autoPlace();
     else if (name === "guesses") this._askGuesses(true);
     else if (name === "guesses-keep") this._askGuesses(false);
     else if (name === "devices") this._open();

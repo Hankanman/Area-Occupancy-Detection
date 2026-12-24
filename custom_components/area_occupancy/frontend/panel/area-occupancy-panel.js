@@ -82,6 +82,7 @@ import "./config.js";
 import "./setup.js";
 import "./house.js";
 import "./auto.js";
+import "./bermuda-guide.js";
 
 const OVERVIEW = "area_occupancy/overview";
 const FLOOR_PLAN = "area_occupancy/floor_plan";
@@ -978,6 +979,45 @@ class AreaOccupancyPanel extends HTMLElement {
     });
   }
 
+  /**
+   * The step-by-step Bermuda setup (#1109). Closing it goes back to
+   * ``opener``, the button it was opened from.
+   */
+  _openBermuda(opener = "[data-house]") {
+    if (this._sheet?.isConnected) return;
+    const guide = document.createElement("aod-bermuda-guide");
+    this._sheet = guide;
+    const close = () => {
+      guide.remove();
+      this._appBar.inert = false;
+    };
+    guide.addEventListener("setup-close", () => {
+      close();
+      // Its ticks may have been saved.
+      this._fetchHome();
+      this._refreshPlan();
+      this._body.querySelector(opener)?.focus();
+    });
+    guide.addEventListener("setup-place", (e) => {
+      close();
+      this._showPlan(e.detail.devices);
+    });
+    this.shadowRoot.append(guide);
+    this._appBar.inert = true;
+    guide.focusDialog();
+    guide.open(this._hass);
+  }
+
+  /** Go to the floor plan, with **Place devices** open where asked. */
+  async _showPlan(devices) {
+    this._showTab("plan");
+    await this._fetchPlan();
+    const state = this._plan;
+    if (!devices || state.devices || !state.data) return;
+    state.outlines = false;
+    await this._toggleOutlines("devices");
+  }
+
   /** Open auto setup: what Home Assistant's areas suggest adding. */
   _openAuto() {
     this._openSheet("aod-auto-setup", "[data-auto]", {
@@ -1052,6 +1092,10 @@ class AreaOccupancyPanel extends HTMLElement {
       }
       if (sheet.isConnected) close();
       saved();
+    });
+    sheet.addEventListener("setup-bermuda", () => {
+      close();
+      this._openBermuda(opener);
     });
     this.shadowRoot.append(sheet);
     // Behind a modal: nothing there takes focus or clicks.
@@ -1272,6 +1316,8 @@ class AreaOccupancyPanel extends HTMLElement {
       { capture: true, passive: true }
     );
     this._content.addEventListener("click", (event) => this._onClick(event));
+    // From the tray, whose buttons are out of reach of the handler above.
+    this._content.addEventListener("aod-bermuda", () => this._openBermuda());
     // On the whole page, ahead of the tabs: a click there closes a help too.
     this.shadowRoot.addEventListener?.("click", (event) => this._closeHelp(event), true);
     // So does focus moving on from inside it. Its own text takes no focus
@@ -3650,6 +3696,10 @@ class AreaOccupancyPanel extends HTMLElement {
     }
     if (event.target.closest("[data-auto]")) {
       if (event.type === "click") this._openAuto();
+      return;
+    }
+    if (event.target.closest("[data-bermuda]")) {
+      if (event.type === "click") this._openBermuda("[data-bermuda]");
       return;
     }
     if (event.target.closest("[data-house]")) {
