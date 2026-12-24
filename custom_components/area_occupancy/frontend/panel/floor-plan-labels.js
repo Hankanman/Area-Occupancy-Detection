@@ -2,7 +2,8 @@
 // (#1023). Text is never drawn under its full size on screen (a name 14px, a
 // figure 12px): the figure goes first, then the name is shortened. Only what
 // is drawn moves, never a stored position: the label moves to the nearest
-// place in its room that no icon covers. Where there is none (a tiny room) the
+// place in its room that no icon covers and, if there is one, that no door
+// swings over (#1102). Where every place has an icon (a tiny room) the
 // name wins: the icons over it go to a free place in their own room, if there
 // is one (except while devices are placed, when an icon is where the device
 // is), and a name still covered is drawn again above them, with a halo of the
@@ -10,6 +11,7 @@
 
 import { sizeIcons, tight } from "./floor-plan-zoom.js";
 import { escape, PX_PER_M } from "./floor-plan-shared.js";
+import { placeOpenings } from "./plan-geometry.js";
 
 /** An icon's radius on screen (px), with a little air round it. */
 const ICON = 18;
@@ -25,8 +27,11 @@ function inside([x, y], points) {
   return is;
 }
 
-const hits = ([x, y], w, h, icon) =>
-  Math.hypot(Math.max(Math.abs(icon.x - x) - w / 2, 0), Math.max(Math.abs(icon.y - y) - h / 2, 0)) < icon.r;
+/** Whether a w by h label at a place touches an icon (a circle) or a door's box. */
+const hits = ([x, y], w, h, o) =>
+  "x0" in o
+    ? x + w / 2 > o.x0 && x - w / 2 < o.x1 && y + h / 2 > o.y0 && y - h / 2 < o.y1
+    : Math.hypot(Math.max(Math.abs(o.x - x) - w / 2, 0), Math.max(Math.abs(o.y - y) - h / 2, 0)) < o.r;
 
 /** The points of a grid over a room's box, nearest first by `far`. */
 export function places(points, [w, h], step, far) {
@@ -84,9 +89,30 @@ function aside(points, own, label, others, step) {
   return spot ? [spot[0] - icon.x, spot[1] - icon.y] : null;
 }
 
+const boxOf = (points) => {
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+};
+
+/**
+ * The floor each door needs, as boxes: what its leaf sweeps (`swings`), or a
+ * step either side of a gap.
+ */
+export function doorways({ floor, px, wall }) {
+  return placeOpenings(floor, wall)
+    .filter((o) => o.type !== "window")
+    .map((o) => {
+      const swings = o.type === "door" && o.style !== "passage";
+      const [near, far] = !swings ? [0.2, -o.depth - 0.2] : o.swing === "in" ? [o.width, -o.depth] : [0, -o.depth - o.width];
+      const corner = (along, into) => px([o.c[0] + o.u[0] * along + o.n[0] * into, o.c[1] + o.u[1] * along + o.n[1] * into]);
+      return { ...boxOf([-1, 1].flatMap((side) => [near, far].map((into) => corner((side * o.width) / 2, into)))), swings };
+    });
+}
+
 /** Each room's label placed, at the plan's scale now. */
 export function layoutLabels(el) {
-  for (const { floor, origin } of el._views ?? []) {
+  for (const { floor, origin, wall } of el._views ?? []) {
     const plan = el.shadowRoot.querySelector(`.plan[data-floor="${CSS.escape(floor.id)}"]`);
     if (!plan?.querySelectorAll) continue;
     const devices = [...plan.querySelectorAll(".device")];
@@ -114,11 +140,13 @@ export function layoutLabels(el) {
       const reading = [-14, 0, 14].map((dx) => ({ node, x: x + dx * unzoom, y: y + 24 * unzoom, r: 10 * unzoom }));
       return node.querySelector(".badge") && !node.classList?.contains("cramped") ? [icon, ...reading] : [icon];
     });
+    // Open or shut, so that a name doesn't jump as its door moves.
+    const doors = doorways({ floor, px, wall }).filter((d) => d.swings);
     let above = "";
     for (const group of groups) {
       const room = floor.rooms.find((r) => r.id === group.dataset.room);
       const name = group.querySelector(".name");
-      if (room && name) above += label(el, group, room, room.points.map(px), px(room.label), unzoom, icons);
+      if (room && name) above += label(el, group, room, room.points.map(px), px(room.label), unzoom, icons, doors);
     }
     const names = plan.querySelector?.("svg.names");
     if (names) names.innerHTML = above;
@@ -140,7 +168,7 @@ function shorten(name, full, most) {
   return width;
 }
 
-function label(el, group, room, points, [lx, ly], unzoom, icons) {
+function label(el, group, room, points, [lx, ly], unzoom, icons, doors) {
   const name = group.querySelector(".name");
   const detail = group.querySelector(".detail");
   const xs = points.map((p) => p[0]);
@@ -169,10 +197,12 @@ function label(el, group, room, points, [lx, ly], unzoom, icons) {
   }
   let box = roomy ? both : alone;
   const step = STEP * unzoom;
-  let at = freeSpot(points, home(box), box.w, box.h, icons, step);
+  // Clear of the doors if it can be, but never at the cost of the figure.
+  const spot = () => freeSpot(points, home(box), box.w, box.h, [...icons, ...doors], step) ?? freeSpot(points, home(box), box.w, box.h, icons, step);
+  let at = spot();
   if (!at && box === both) {
     box = alone;
-    at = freeSpot(points, home(box), box.w, box.h, icons, step);
+    at = spot();
   }
   if (!at) {
     at = home(box);
