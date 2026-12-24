@@ -251,6 +251,15 @@ test("a door never sends a garden's name under the house", () => {
   assert.ok(y - h / 2 >= 4 * 72 - 0.5 || x + w / 2 <= 3 * 72 || x - w / 2 >= 7 * 72, `under the house at ${x}, ${y}`);
 });
 
+test("nor under the house's outer wall, which stands outside its rooms", () => {
+  // The garden's name starts in the hall, under a device: down is the way out.
+  const rooms = [labelled_room("Hall", 1, 0, 8, 4), { ...labelled_room("Garden", 0, 0, 10, 10), label: [5, 3.5], outdoor: true }];
+  const { nodes } = labelled({ rooms, icons: [icon("a", 5 * 72, 3.5 * 72)] });
+  const top = nodes[1]._box.y - nodes[1]._box.h / 2;
+  // 0.1 m of wall below the hall's 4 m.
+  assert.ok(top >= 4.1 * 72 - 0.5, `under the wall at ${top}`);
+});
+
 test("a door never sends a name across a wall of its own room", () => {
   // A U: a notch 0.5 m wide comes down between its two arms.
   const points = [[0, 0], [1.2, 0], [1.2, 2], [1.7, 2], [1.7, 0], [3.5, 0], [3.5, 3], [0, 3]];

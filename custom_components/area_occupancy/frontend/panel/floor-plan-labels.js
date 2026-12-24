@@ -149,7 +149,7 @@ export function layoutLabels(el) {
     for (const group of groups) {
       const room = floor.rooms.find((r) => r.id === group.dataset.room);
       const name = group.querySelector(".name");
-      if (room && name) above += label(el, group, room, room.points.map(px), px(room.label), unzoom, icons, doors, room.outdoor ? indoors() : []);
+      if (room && name) above += label(el, group, room, room.points.map(px), px(room.label), unzoom, icons, doors, { rooms: room.outdoor ? indoors() : [], wall: (wall || 0) * PX_PER_M });
     }
     const names = plan.querySelector?.("svg.names");
     if (names) names.innerHTML = above;
@@ -201,10 +201,11 @@ function label(el, group, room, points, [lx, ly], unzoom, icons, doors, house) {
   let box = roomy ? both : alone;
   const step = STEP * unzoom;
   // Clear of the doors if it can be, but never at the cost of the figure.
-  // Nor across a wall, nor from a garden to under the house, where it's hidden.
+  // Nor across a wall, nor from a garden to under the house, where it's hidden,
+  // its outer walls included.
   const open = ([x, y]) => {
-    const edges = [x - box.w / 2, y - box.h / 2, x + box.w / 2, y + box.h / 2];
-    return !walled(points, edges) && !house.some((room) => inside([x, y], room) || walled(room, edges));
+    const edges = (more) => [x - box.w / 2 - more, y - box.h / 2 - more, x + box.w / 2 + more, y + box.h / 2 + more];
+    return !walled(points, edges(0)) && !house.rooms.some((room) => inside([x, y], room) || walled(room, edges(house.wall)));
   };
   const spot = () =>
     freeSpot(points, home(box), box.w, box.h, [...icons, ...doors], step, open) ?? freeSpot(points, home(box), box.w, box.h, icons, step);
