@@ -273,6 +273,8 @@ export const listHtml = (steps, current) =>
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 
 const css = `
+/* Over the floor plan's bar and docked dialog (z-index 30), on a phone too. */
+:host { z-index: 31; }
 .sheet { width: min(760px, calc(100vw - 32px)); height: min(620px, calc(100vh - 32px)); }
 header { display: flex; align-items: center; justify-content: space-between; gap: var(--ha-space-2, 8px); padding: var(--ha-space-3, 12px) var(--ha-space-3, 12px) var(--ha-space-2, 8px) var(--ha-space-6, 24px); }
 header h2 { padding: 0; }

@@ -280,3 +280,12 @@ test("saving on the last step closes the guide", async () => {
   assert.deepEqual(el.sent, [["setup-close", null]]);
   assert.equal(el._current, 5);
 });
+
+test("the guide lies over the floor plan's bar and docked dialog", async () => {
+  const { readFileSync } = await import("node:fs");
+  const read = (name) => readFileSync(new URL(`${panel}/${name}`, import.meta.url), "utf8");
+  const level = (source, rule) => Number(source.match(new RegExp(`^${rule}[^}]*?z-index: (\\d+)`, "m"))[1]);
+  const guide = level(read("bermuda-guide.js"), ":host \\{");
+  const tray = read("device-tray.js");
+  for (const rule of ["\\.dock \\{", ":host\\(\\[below\\]\\) \\.place \\{"]) assert.ok(guide > level(tray, rule), rule);
+});
