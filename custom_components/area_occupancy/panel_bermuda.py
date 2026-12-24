@@ -199,9 +199,10 @@ def _distance_rows(
         useful = set[str]().union(
             *(mine for mine in per_floor if len(mine) >= MIN_RECEIVERS)
         )
-        off = [
+        off: list[dict[str, Any]] = [
             {
                 "entity_id": sensors[receiver].entity_id,
+                "disabled_by": sensors[receiver].disabled_by,
                 "receiver": receiver,
                 # Named as its device page names it.
                 "name": sensors[receiver].name

@@ -1,8 +1,10 @@
 /**
  * The step-by-step Bermuda setup (#1109), admins only. It shows what the
  * bermuda_setup command says, one step at a time; the server works out each
- * step's state. The only thing saved here is the Carried devices setting.
+ * step's state. It saves the Carried devices setting, and through
+ * bermuda-actions.js Bermuda's device choice and distance sensors.
  */
+import * as actions from "./bermuda-actions.js";
 import { errorText } from "./errors.js";
 import { escape, sheetStyle } from "./setup.js";
 import { sheet } from "./styles.js";
@@ -125,23 +127,43 @@ const startingHint = (data) =>
       )
     : "";
 
+/** How to choose in Bermuda's own pages, when it can't be done here. */
+const byHand = (ctx) =>
+  para("To choose devices, open Bermuda, press <strong>Configure</strong>, then <strong>Select Devices</strong>.") +
+  haLink(ctx, BERMUDA_PAGE, "Open Bermuda");
+
+const PRIVATE_BLE = hint(
+  "Phones often change their Bluetooth address. Add one with Home Assistant's Private BLE Device and Bermuda follows it by itself."
+);
+
+const notice = (ctx) => (ctx.notice ? `<ha-alert alert-type="info" role="status">${escape(ctx.notice)}</ha-alert>` : "");
+
 const devicesStep = (data, ctx) => {
   if (data.bermuda.state !== "ready" && !data.devices.length) return para("Finish the Bermuda step first.");
   if (data.steps.devices === "blocked" && data.bermuda.state === "ready") {
     return para("Add a Bluetooth proxy first: without one, Bermuda hears nothing to choose from.");
   }
+  if (ctx.chooser) return actions.chooserHtml(ctx.chooser, ctx.choices, ctx.filter);
   const list = data.devices.map((d) => ({
     name: d.name || "Unknown device",
     detail: deviceDetail(d, ctx),
     link: d.status === "sensor_off" ? haLink(ctx, devicePage(d.device_id), "Open its page") : "",
   }));
+  let choose = byHand(ctx);
+  if (data.bermuda.state === "ready" && !ctx.chooserFailed) {
+    choose = `<ha-button data-choose data-key="choose">Choose devices</ha-button>`;
+  } else if (ctx.chooserFailed) {
+    choose = para(`Choosing here didn't work: ${escape(ctx.chooserFailed)}`) + choose;
+  }
+  // Just after a save the notice says it: an empty list would seem to deny it.
+  const lead = data.devices.length ? "Bermuda follows these:" : ctx.notice ? "" : "Bermuda isn't following anything yet.";
   return (
-    para(data.devices.length ? "Bermuda follows these:" : "Bermuda isn't following anything yet.") +
+    notice(ctx) +
+    (lead ? para(lead) : "") +
     rows(list) +
-    startingHint(data) +
-    para("To choose devices, open Bermuda, press <strong>Configure</strong>, then <strong>Select Devices</strong>.") +
-    haLink(ctx, BERMUDA_PAGE, "Open Bermuda") +
-    hint("Phones often change their Bluetooth address. Add one with Home Assistant's Private BLE Device and Bermuda follows it by itself.")
+    (ctx.notice ? "" : startingHint(data)) +
+    choose +
+    PRIVATE_BLE
   );
 };
 
@@ -222,20 +244,27 @@ const distancesStep = (data, ctx) => {
   }
   const name = (id) => data.devices.find((d) => d.device_id === id)?.name || "Unknown device";
   const list = data.distances.devices.map((d) => {
-    if (d.off.length) {
-      return {
-        name: name(d.device_id),
-        detail: `Turn on: ${d.off.map((s) => s.name).join(", ")}`,
-        link: haLink(ctx, devicePage(d.device_id), "Open its page"),
-      };
+    const names = (by) => d.off.filter((s) => by(s.disabled_by)).map((s) => s.name);
+    const ours = names((by) => by === "integration");
+    const hand = names((by) => by === "user");
+    const other = names((by) => by !== "integration" && by !== "user");
+    const detail = [
+      ours.length ? `Off: ${ours.join(", ")}` : "",
+      hand.length ? `Turned off by hand, so left alone: ${hand.join(", ")}` : "",
+      other.length ? `Off with their device or Bermuda: ${other.join(", ")}` : "",
+    ].filter(Boolean);
+    if (detail.length) {
+      return { name: name(d.device_id), detail: detail.join(". "), link: haLink(ctx, devicePage(d.device_id), "Open its page") };
     }
     // Three receivers give a position; Bermuda makes a sensor for each it hears.
     return { name: name(d.device_id), detail: d.found >= 3 ? "All on" : "Bermuda hasn't made them yet. Check again in a minute." };
   });
-  const how = data.distances.devices.some((d) => d.off.length)
-    ? hint("On the device's page, show the disabled entities, open each one named here and turn it on.")
+  const ready = actions.enableable(data).length;
+  const button = ready
+    ? para(`This turns on the ${ready === 1 ? "sensor" : `${ready} sensors`} listed as off above, and nothing else.`) +
+      `<ha-button data-enable data-key="enable">Turn on ${ready === 1 ? "1 sensor" : `${ready} sensors`}</ha-button>`
     : "";
-  return why + rows(list) + how;
+  return why + notice(ctx) + rows(list) + button;
 };
 
 const BODIES = {
@@ -290,6 +319,7 @@ ol { list-style: none; margin: 0; padding: var(--ha-space-2, 8px); border-inline
 @media (hover: hover) { .step:hover, .close:hover { background: var(--secondary-background-color, #e5e5e5); } }
 .close:focus-visible { outline: 2px solid var(--primary-color, #009ac7); }
 .body { padding-block: var(--ha-space-4, 16px); line-height: 1.5; overflow-wrap: anywhere; }
+.body:focus { outline: none; }
 .body h3 { margin: 0 0 var(--ha-space-3, 12px); }
 .body h3 .hint { display: inline; margin-inline-start: var(--ha-space-2, 8px); font-weight: var(--ha-font-weight-normal, 400); }
 .body p { margin: 0 0 var(--ha-space-3, 12px); }
@@ -304,6 +334,10 @@ a { color: var(--primary-color, #009ac7); }
 .rows .link { flex: none; display: inline-flex; align-items: center; min-height: 44px; }
 .check.carried { margin: 0; }
 .check.carried input { width: 20px; height: 20px; }
+.check[hidden] { display: none; }
+.check.carried { min-height: 44px; align-items: center; }
+.choose-bar { position: sticky; top: calc(-1 * var(--ha-space-4, 16px)); z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ha-space-2, 8px); padding-block: var(--ha-space-2, 8px); background: var(--card-background-color, #fff); }
+.choose-bar input { flex: 1 1 160px; min-width: 0; height: 44px; box-sizing: border-box; font: inherit; color: inherit; background: none; padding-inline: var(--ha-space-3, 12px); border: 1px solid var(--divider-color, #0000001f); border-radius: var(--ha-border-radius-md, 8px); }
 .actions { align-items: center; padding-block: var(--ha-space-3, 12px); padding-inline: var(--ha-space-4, 16px); }
 .actions [data-refresh] { margin-inline-end: auto; }
 ha-button { --ha-button-height: 44px; }
@@ -341,10 +375,15 @@ class BermudaGuide extends HTMLElement {
       </div>`;
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
+    this.shadowRoot.addEventListener("input", (e) => this._onFilter(e));
     this.addEventListener("keydown", (e) => {
       if (e.key === "Escape") this._emit("setup-close");
     });
     this._onFocus = () => this.refresh();
+    this._choices = [];
+    this._filter = "";
+    // Counts the times the chooser was left, to drop a late reply.
+    this._left = 0;
   }
 
   connectedCallback() {
@@ -353,6 +392,15 @@ class BermudaGuide extends HTMLElement {
 
   disconnectedCallback() {
     globalThis.removeEventListener?.("focus", this._onFocus);
+    this._drop();
+  }
+
+  /** Leave the chooser, aborting its flow. */
+  _drop() {
+    this._left++;
+    if (this._chooser) actions.abortFlow(this._hass, this._chooser.flowId);
+    this._chooser = null;
+    this._filter = "";
   }
 
   focusDialog() {
@@ -367,7 +415,8 @@ class BermudaGuide extends HTMLElement {
 
   /** Read the state again, keeping the step on screen and any unsaved ticks. */
   async refresh() {
-    if (!this._hass || this._busy) return;
+    // A new reading would redraw the choices under the person's hand.
+    if (!this._hass || this._busy || this._chooser) return;
     this._busy = true;
     try {
       const data = await this._call({ type: SETUP });
@@ -397,28 +446,105 @@ class BermudaGuide extends HTMLElement {
     }
   }
 
+  async _choose() {
+    const left = this._left;
+    const button = this.shadowRoot.querySelector("[data-choose]");
+    this._busy = true;
+    button?.setAttribute("disabled", "");
+    this._notice = "";
+    try {
+      const chooser = await actions.openChooser(this._hass, this._data.bermuda.entry_id);
+      // Closed or moved on while it loaded.
+      if (left !== this._left) return actions.abortFlow(this._hass, chooser.flowId);
+      this._chooser = chooser;
+      this._choices = [...chooser.chosen];
+    } catch (err) {
+      this._chooserFailed = actions.reason(err);
+    } finally {
+      this._busy = false;
+    }
+    if (left !== this._left) return;
+    this._render();
+    if (this._chooser) this._focus("[data-filter]");
+  }
+
+  /** Save the choice. True once the chooser is gone and saved. */
+  async _saveChoices() {
+    const chooser = this._chooser;
+    if (sameSet(chooser.chosen, this._choices)) {
+      this._drop();
+      return true;
+    }
+    this._busy = true;
+    let saved = true;
+    try {
+      await actions.saveChooser(this._hass, chooser, this._choices);
+      this._notice = "Saved. Bermuda is restarting; new devices take up to a minute to appear. Then press Check again.";
+    } catch (err) {
+      saved = false;
+      this._chooserFailed = `Couldn't save (${actions.reason(err)}). Press Check again to see what Bermuda follows.`;
+    } finally {
+      this._busy = false;
+    }
+    // The flow is over either way.
+    this._chooser = null;
+    this._filter = "";
+    return saved;
+  }
+
+  async _enable() {
+    const listed = actions.enableable(this._data);
+    const left = this._left;
+    this._busy = true;
+    this.shadowRoot.querySelector("[data-enable]")?.setAttribute("disabled", "");
+    try {
+      const now = await this._call({ type: SETUP });
+      const result = await actions.enableSensors(this._hass, listed, now);
+      if (left === this._left) this._notice = actions.enabledText(result);
+    } catch (err) {
+      this._error(errorText(err));
+    } finally {
+      this._busy = false;
+    }
+    await this.refresh();
+  }
+
+  _onFilter(event) {
+    if (event.target.dataset?.filter === undefined) return;
+    this._filter = event.target.value;
+    for (const row of this.shadowRoot.querySelectorAll("[data-label]")) {
+      row.hidden = !actions.matches(row.dataset.label, this._filter);
+    }
+  }
+
   _dirty() {
+    if (this._chooser) return !sameSet(this._chooser.chosen, this._choices);
     if (!this._data) return false;
     const saved = this._data.devices.filter((d) => d.ticked).map((d) => d.device_id);
     return !sameSet(saved, this._ticks);
   }
 
-  /** Save the ticks, then show the next step, or close after the last. */
-  async _saveAndMove(last) {
+  /**
+   * Save, then read it back, with the step inert until it's on screen so
+   * nothing is edited only to be overwritten. `move` goes on a step, or
+   * closes after the last one.
+   */
+  async _saveAndShow(save, move) {
     const body = this.shadowRoot.querySelector(".body");
-    // Until the new view is up, so no tick is made only to be overwritten.
     body.inert = true;
     try {
-      if (!(await this._save())) return;
-      if (last) {
+      if (!(await save())) return this._render();
+      if (move?.last) {
         // Closed by hand while it saved, it has nothing left to close.
         if (this.isConnected) this._emit("setup-close");
         return;
       }
-      this._current += 1;
+      if (move) this._current += 1;
       await this.refresh();
     } finally {
       body.inert = false;
+      // Inert took the focus, and Escape with it.
+      if (!this.shadowRoot.activeElement) body.focus();
     }
   }
 
@@ -448,6 +574,11 @@ class BermudaGuide extends HTMLElement {
     return {
       app: Boolean(hass.auth?.external),
       ticks: this._ticks,
+      chooser: this._chooser,
+      choices: this._choices,
+      filter: this._filter,
+      chooserFailed: this._chooserFailed,
+      notice: this._notice,
       area: (id) => (id ? (hass.areas?.[id]?.name ?? id) : ""),
       name: (id) => hass.states[id]?.attributes?.friendly_name || id,
     };
@@ -466,6 +597,12 @@ class BermudaGuide extends HTMLElement {
     root.querySelector("[data-back]").toggleAttribute("disabled", this._current === 0);
     this._renderNext();
     if (focused) root.querySelector(`[data-key="${focused}"]`)?.focus();
+    // A control that went away takes focus with it, and Escape with that.
+    if (!root.activeElement) body.focus();
+  }
+
+  _focus(selector) {
+    this.shadowRoot.querySelector(selector)?.focus();
   }
 
   _renderNext() {
@@ -476,6 +613,8 @@ class BermudaGuide extends HTMLElement {
   }
 
   _go(index) {
+    this._drop();
+    this._notice = "";
     this._current = index;
     this._render();
     // A screen reader starts the new step from its top.
@@ -483,6 +622,12 @@ class BermudaGuide extends HTMLElement {
   }
 
   _onChange(event) {
+    const choice = event.target.dataset?.choice;
+    if (choice !== undefined) {
+      this._choices = [...this._choices.filter((other) => other !== choice), ...(event.target.checked ? [choice] : [])];
+      this._renderNext();
+      return;
+    }
     const id = event.target.dataset?.carried;
     if (!id) return;
     this._ticks = [...this._ticks.filter((other) => other !== id), ...(event.target.checked ? [id] : [])];
@@ -500,15 +645,31 @@ class BermudaGuide extends HTMLElement {
       return;
     }
     if (t.closest("[data-close]")) return this._emit("setup-close");
-    if (t.closest("[data-refresh]")) return this.refresh();
-    if (!this._data || this._busy) return;
+    if (!this._data || this._busy) return t.closest("[data-refresh]") ? this.refresh() : undefined;
+    if (t.closest("[data-refresh]")) {
+      this._drop();
+      this._notice = "";
+      this._chooserFailed = "";
+      return this.refresh();
+    }
+    if (t.closest("[data-choose]")) return this._choose();
+    if (t.closest("[data-cancel]")) {
+      this._drop();
+      this._render();
+      return this._focus("[data-choose]");
+    }
+    if (t.closest("[data-save]")) {
+      return this._saveAndShow(() => this._saveChoices());
+    }
+    if (t.closest("[data-enable]")) return this._enable();
     if (t.closest("[data-place]")) return this._emit("setup-place");
     const step = t.closest("[data-step]");
     if (step) return this._go(Number(step.dataset.step));
     if (t.closest("[data-back]")) return this._go(Math.max(0, this._current - 1));
     if (!t.closest("[data-next]")) return;
     const last = this._current === STEPS.length - 1;
-    if (this._dirty()) return this._saveAndMove(last);
+    if (this._chooser) return this._saveAndShow(() => this._saveChoices(), { last });
+    if (this._dirty()) return this._saveAndShow(() => this._save(), { last });
     if (last) return this._emit("setup-close");
     this._go(this._current + 1);
   }

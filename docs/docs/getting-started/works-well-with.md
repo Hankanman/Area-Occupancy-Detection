@@ -83,10 +83,10 @@ Administrators can follow a step-by-step guide: on the **Occupancy** page, open 
 
 1. **Bermuda:** installed, added and running, with a link to the page that fixes it.
 2. **Bluetooth proxies:** the proxies found, with their areas. A proxy without an area can't name a room. Rooms without a proxy are normal.
-3. **Devices:** what Bermuda follows. For now you choose them in Bermuda's own settings.
+3. **Devices:** what Bermuda follows. **Choose devices** lists what Bermuda offers; tick and save without leaving the guide. It goes through Bermuda's own settings, and Bermuda restarts, so new devices take up to a minute to appear. If that doesn't work, the guide links to Bermuda's page instead.
 4. **People:** tick the devices people carry.
 5. **Placement** (optional): put at least three proxies of one floor on the floor plan, or in NextFloor or NeonPlan if your plan comes from there. In NextFloor, a proxy model from AOD's [sensor pack](https://github.com/Hankanman/Area-Occupancy-Detection/tree/main/extras/nextfloor) counts once you pick the proxy's status entity under **State from**.
-6. **Distance sensors** (optional): which **Distance to** sensors to turn on.
+6. **Distance sensors** (optional): which **Distance to** sensors are off, and a button that turns on the ones named. A sensor you turned off yourself stays off. Home Assistant reloads Bermuda about 30 seconds later.
 
 The last two only add [roughly where in the room](../features/floor-plan.md#roughly-where-in-the-room) a device is. Press **Check again** after changing something elsewhere.
 
