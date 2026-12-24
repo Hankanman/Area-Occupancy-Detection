@@ -534,7 +534,11 @@ class BermudaGuide extends HTMLElement {
     body.inert = true;
     try {
       if (!(await save())) return this._render();
-      if (move?.last) return this._emit("setup-close");
+      if (move?.last) {
+        // Closed by hand while it saved, it has nothing left to close.
+        if (this.isConnected) this._emit("setup-close");
+        return;
+      }
       if (move) this._current += 1;
       await this.refresh();
     } finally {

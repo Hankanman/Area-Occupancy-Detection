@@ -168,6 +168,7 @@ test("distance sensors are named to turn on, or what comes first is", () => {
 
 const guide = (calls, data = DATA) => {
   const el = new (defined.get("aod-bermuda-guide"))();
+  el.isConnected = true;
   el._hass = {
     states: {},
     areas: {},
@@ -280,6 +281,13 @@ test("saving on the last step closes the guide", async () => {
   await press(el, "[data-next]");
   assert.deepEqual(el.sent, [["setup-close", null]]);
   assert.equal(el._current, 5);
+});
+
+test("a guide closed while its last step saves asks for nothing more", async () => {
+  const el = await ticked(5);
+  el.isConnected = false;
+  await press(el, "[data-next]");
+  assert.deepEqual(el.sent, []);
 });
 
 test("the guide lies over the floor plan's bar and docked dialog", async () => {
