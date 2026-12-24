@@ -175,15 +175,19 @@ const placementStep = (data) => {
       why +
       para("There's no floor plan yet. We recommend <strong>NextFloor</strong>, a free floor plan editor that this page draws live.") +
       webLink(`${DOCS}#nextfloor-or-neonplan-3d`, "How to use NextFloor") +
-      para("Or draw a simple one here: open the floor plan and add your rooms.") +
-      `<ha-button appearance="plain" data-plan data-key="plan">Open the floor plan</ha-button>`
+      para("Or place your proxies now, on this page's own layout of your rooms.") +
+      `<ha-button appearance="plain" data-place data-key="place">Place devices</ha-button>`
     );
   }
   if (!data.receivers.length) return why + para("Add a Bluetooth proxy first.");
   const done = data.steps.placement === "done";
   const list = data.receivers.map((r) => ({
     name: r.name,
-    detail: r.problem ?? (r.on_plan ? "On the plan" : done ? "Not placed (optional)" : "Not placed yet"),
+    detail:
+      r.problem ??
+      (!r.on_plan
+        ? done ? "Not placed (optional)" : "Not placed yet"
+        : r.known_from.includes("bermuda") ? "On the plan" : "On the plan · doesn't count until Bermuda knows it"),
   }));
   const goal = done ? "Enough proxies are placed. Any others are optional." : "At least three on one floor are needed.";
   let where;
@@ -397,9 +401,23 @@ class BermudaGuide extends HTMLElement {
     return !sameSet(saved, this._ticks);
   }
 
+  /** Save the ticks, then show the next step, or close after the last. */
+  async _saveAndMove(last) {
+    const body = this.shadowRoot.querySelector(".body");
+    // Until the new view is up, so no tick is made only to be overwritten.
+    body.inert = true;
+    try {
+      if (!(await this._save())) return;
+      if (last) return this._emit("setup-close");
+      this._current += 1;
+      await this.refresh();
+    } finally {
+      body.inert = false;
+    }
+  }
+
   async _save() {
     this._busy = true;
-    this.shadowRoot.querySelector(".body").inert = true;
     try {
       await this._call({ type: HOUSE_SAVE, carried_devices: this._ticks });
       // Saved: the next read is the truth.
@@ -410,7 +428,6 @@ class BermudaGuide extends HTMLElement {
       return false;
     } finally {
       this._busy = false;
-      this.shadowRoot.querySelector(".body").inert = false;
     }
   }
 
@@ -448,7 +465,8 @@ class BermudaGuide extends HTMLElement {
   _renderNext() {
     const next = this.shadowRoot.querySelector("[data-next]");
     next.removeAttribute("disabled");
-    next.textContent = this._dirty() ? "Save and next" : this._current === STEPS.length - 1 ? "Done" : "Next";
+    const last = this._current === STEPS.length - 1;
+    next.textContent = this._dirty() ? (last ? "Save and close" : "Save and next") : last ? "Done" : "Next";
   }
 
   _go(index) {
@@ -478,19 +496,13 @@ class BermudaGuide extends HTMLElement {
     if (t.closest("[data-close]")) return this._emit("setup-close");
     if (t.closest("[data-refresh]")) return this.refresh();
     if (!this._data || this._busy) return;
-    if (t.closest("[data-place]")) return this._emit("setup-place", { devices: true });
-    if (t.closest("[data-plan]")) return this._emit("setup-place", { devices: false });
+    if (t.closest("[data-place]")) return this._emit("setup-place");
     const step = t.closest("[data-step]");
     if (step) return this._go(Number(step.dataset.step));
     if (t.closest("[data-back]")) return this._go(Math.max(0, this._current - 1));
     if (!t.closest("[data-next]")) return;
     const last = this._current === STEPS.length - 1;
-    if (this._dirty()) {
-      if (!(await this._save())) return;
-      this._current += 1;
-      await this.refresh();
-      return;
-    }
+    if (this._dirty()) return this._saveAndMove(last);
     if (last) return this._emit("setup-close");
     this._go(this._current + 1);
   }

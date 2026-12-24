@@ -166,3 +166,38 @@ test("the page shows that note to admins, on another tool's plan alone, and redr
   assert.match(source, /\$\{tool && admin \? receiverNote\(state\.data\) : ""\}/);
   assert.match(source, /drawnBy\(data\) \? receiverNote\(data\) : ""\]\)/);
 });
+
+test("the tray takes focus back to its button, or on a phone to its bar", () => {
+  const el = tray();
+  const focused = [];
+  el.shadowRoot.found.set('button[name="bermuda"]', { focus: () => focused.push("button") });
+  el.focusBermuda();
+  Object.assign(el, { _sheet: {}, _dock: { querySelector: () => ({ focus: () => focused.push("bar") }) } });
+  el.focusBermuda();
+  assert.deepEqual(focused, ["button", "bar"]);
+});
+
+test("closing the guide goes back to the tray it was opened from", async () => {
+  let Panel;
+  const { get, define } = globalThis.customElements;
+  Object.assign(globalThis.customElements, { get: () => undefined, define: (name, cls) => name === "area-occupancy-panel" && (Panel = cls), whenDefined: () => new Promise(() => {}) });
+  globalThis.window ??= globalThis;
+  window.customCards ??= [];
+  await import(`${panel}/area-occupancy-panel.js`);
+  Object.assign(globalThis.customElements, { get, define });
+  const heard = {};
+  globalThis.document = { createElement: () => ({ addEventListener: (type, fn) => (heard[type] = fn), remove() {}, focusDialog() {}, open() {} }) };
+  let back = 0;
+  const page = Object.assign(Object.create(Panel.prototype), {
+    shadowRoot: { append() {} },
+    _appBar: {},
+    _body: { querySelector: () => null },
+    _fetchHome() {},
+    _refreshPlan() {},
+  });
+  page._openBermuda({ focusBermuda: () => (back += 1) });
+  heard["setup-close"]();
+  assert.equal(back, 1);
+  const source = readFileSync(new URL(`${panel}/area-occupancy-panel.js`, import.meta.url), "utf8");
+  assert.match(source, /"aod-bermuda", \(event\) => this\._openBermuda\(event\.composedPath\(\)\[0\]\)/);
+});

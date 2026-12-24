@@ -178,6 +178,24 @@ test("choosing a device shuts the sheet, so the plan can be pressed", () => {
   assert.deepEqual(el.sent, [{ do: "hold", device: LAMP }]);
 });
 
+test("the Bermuda guide is asked for only once the sheet has gone", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sheet = Object.assign(new Node("ha-bottom-sheet"), { open: true });
+  const el = sheeted({ _sheet: sheet });
+  press(el, "bermuda");
+  assert.deepEqual([sheet.open, el.sent.length], [false, 0]);
+  sheet.fire("closed");
+  t.mock.timers.tick(2000);
+  assert.equal(el.sent.length, 1);
+  // One that never says it has closed still gets there, and an open list isn't needed.
+  sheet.open = true;
+  press(el, "bermuda");
+  t.mock.timers.tick(2000);
+  assert.equal(el.sent.length, 2);
+  press(el, "bermuda");
+  assert.equal(el.sent.length, 3);
+});
+
 test("the bar opens the list, then names the device being placed", () => {
   const el = sheeted({ _sheet: { open: false } });
   el._renderDock();

@@ -6,9 +6,16 @@ import pytest
 
 from custom_components.area_occupancy.data.bermuda_setup import bermuda_steps
 
-PROXY = {"area_id": "hall", "on_plan": True, "floor_id": "eg", "problem": None}
+PROXY = {
+    "area_id": "hall",
+    "known_from": ["bermuda", "bluetooth"],
+    "on_plan": True,
+    "floor_id": "eg",
+    "problem": None,
+}
 OFF_PLAN = {**PROXY, "on_plan": False, "floor_id": None}
 UPSTAIRS = {**PROXY, "floor_id": "og"}
+SCANNER = {**PROXY, "known_from": ["bluetooth"]}
 WATCH = {"status": "present", "ticked": True}
 ON = {"found": 3, "off": []}
 FINISHED: dict[str, Any] = {
@@ -56,6 +63,11 @@ ORDER = ("bermuda", "receivers", "devices", "people", "placement", "distances")
         ({"receivers": [PROXY] * 3 + [OFF_PLAN]}, "done done done done done done"),
         (
             {"receivers": [PROXY] * 2 + [OFF_PLAN]},
+            "done done done done todo done",
+        ),
+        # A scanner Bermuda doesn't name can't help with a position.
+        (
+            {"receivers": [PROXY] * 2 + [SCANNER]},
             "done done done done todo done",
         ),
         # Two floors of two are no floor's three.
